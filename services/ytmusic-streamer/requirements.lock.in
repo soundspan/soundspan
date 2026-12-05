@@ -17,7 +17,7 @@
 #
 # Regenerate the lock: see the header of requirements.lock.
 fastapi>=0.163.2
-uvicorn>=0.54.0
+uvicorn>=0.55.0
 mutagen>=1.48.1
 pydantic>=2.14.3
 httpx>=0.28.1
