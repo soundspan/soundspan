@@ -16,11 +16,11 @@
 # with yt-dlp.
 #
 # Regenerate the lock: see the header of requirements.lock.
-fastapi>=0.163.2
-uvicorn>=0.54.0
+fastapi>=0.165.0
+uvicorn>=0.55.0
 mutagen>=1.48.1
-pydantic>=2.14.3
-httpx>=0.28.1
+pydantic>=2.14.4
+httpx>=0.29.0
 requests>=2.34.2
 # yt-dlp[default] stable extras (see requirements-exempt.txt)
 brotli>=1.2.1
