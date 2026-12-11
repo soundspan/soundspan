@@ -395,6 +395,27 @@ describe("youtubeMusic service", () => {
         ]);
     });
 
+    it("bounds hostile match text before stripping parenthesized tags", async () => {
+        const searchSpy = jest
+            .spyOn(ytMusicService, "search")
+            .mockResolvedValue({ results: [], total: 0 } as any);
+        const hostileArtist = " ".repeat(200_000) + "x";
+        const started = Date.now();
+
+        await expect(
+            ytMusicService.findMatchForTrack("u1", hostileArtist, "Song Title"),
+        ).resolves.toBeNull();
+
+        expect(Date.now() - started).toBeLessThan(1_000);
+        expect(searchSpy).toHaveBeenCalled();
+        for (const call of searchSpy.mock.calls) {
+            expect(call[1].length).toBeLessThanOrEqual(
+                1_024 + " Song Title".length,
+            );
+        }
+        searchSpy.mockRestore();
+    });
+
     it("falls back to individual matching when batch search fails", async () => {
         jest.spyOn(ytMusicService, "searchBatch").mockRejectedValueOnce(
             new Error("batch failed"),

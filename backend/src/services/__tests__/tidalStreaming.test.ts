@@ -733,6 +733,29 @@ describe("tidal streaming service", () => {
             scoreSpy.mockRestore();
         });
 
+        it("bounds hostile match text before stripping feat./bracket tags", async () => {
+            mockClient.post.mockResolvedValueOnce({ data: { tracks: [] } });
+            const hostileArtist = "(feat".repeat(40_000);
+            const started = Date.now();
+
+            await expect(
+                tidalStreamingService.findMatchForTrack(
+                    "user-1",
+                    hostileArtist,
+                    "Song Name",
+                ),
+            ).resolves.toBeNull();
+
+            expect(Date.now() - started).toBeLessThan(1_000);
+            const body = mockClient.post.mock.calls[0]?.[1] as {
+                query: string;
+            };
+            expect(body.query.length).toBeLessThanOrEqual(
+                1_024 + " Song Name".length,
+            );
+            expect(body.query.endsWith(" Song Name")).toBe(true);
+        });
+
         it("finds a single track match using sanitized search text", async () => {
             mockClient.post.mockResolvedValueOnce({
                 data: {

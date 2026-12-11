@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A signed-in user can no longer stall the backend by sending a very long artist, title, or album name to the YouTube Music or TIDAL track-match endpoints. The text clean-up before a match search took time that grew with the square of the input length, so a 200,000-character name blocked the server for about 15 seconds. Match text is now cut to 1,024 characters before clean-up.
+
 ## [2.7.2] - 2026-11-07
 
 ### Added

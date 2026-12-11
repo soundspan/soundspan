@@ -18,6 +18,9 @@ import { prisma } from "../utils/db";
 import { encrypt } from "../utils/encryption";
 import { cachedSingleflight } from "../utils/singleflight";
 
+/** Upper bound on match text fed to sanitizeQuery (CodeQL js/polynomial-redos). */
+const MAX_MATCH_QUERY_INPUT_LENGTH = 1024;
+
 const SIDECAR_AGENT_OPTIONS = {
     keepAlive: true,
     maxSockets: 64,
@@ -460,7 +463,11 @@ class TidalStreamingService {
      * Sanitize a search query (remove feat., brackets, etc.)
      */
     private sanitizeQuery(text: string): string {
+        // The strip patterns below are quadratic on long inputs, and the match
+        // routes take artist/title text from the request body. Truncating first
+        // bounds their cost; no real artist, title, or album name is this long.
         return text
+            .slice(0, MAX_MATCH_QUERY_INPUT_LENGTH)
             .replace(/\s*\(feat\.?.*?\)/gi, "")
             .replace(/\s*\[.*?\]/g, "")
             .replace(
