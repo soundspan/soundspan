@@ -10,10 +10,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+### Fixed
+
+## [2.7.3] - 2026-12-11
+
+### Added
+
+### Changed
+
 - The Python images move to `opentelemetry-api` 1.45.2, which fixes CVE-2026-126360. The TIDAL and YouTube Music sidecars also move to FastAPI 0.165.0, pydantic 2.14.4, and a refreshed Python 3.15 base image, and the frontend moves to Next.js 16.4.6. These are maintenance updates with no behavior change.
 - Dependency security sweep: the backend and frontend move to `ws` 8.23.2, `cross-spawn` 7.1.2, `minimatch` 11.0.12, and `dompurify` 3.5.1, the backend to `engine.io` 6.6.13, `glob` 14.0.9, and `effect` 3.22.6 (under Prisma's config loader), and the Python images to `filelock` 4.5.0, which together clear the open npm and pip-audit advisories. The TIDAL and YouTube Music sidecars move to httpx 0.29.0, uvicorn 0.56.0, and yt-dlp 2026.11.23 or newer, and the frontend moves to framer-motion 14.14.0. These are maintenance updates with no intended behavior change.
 
 ### Fixed
+
+### Security
 
 - A signed-in user can no longer stall the backend by sending a very long artist, title, or album name to the YouTube Music or TIDAL track-match endpoints. The text clean-up before a match search took time that grew with the square of the input length, so a 200,000-character name blocked the server for about 15 seconds. Match text is now cut to 1,024 characters before clean-up.
 
