@@ -18,6 +18,9 @@ import { logger } from "../utils/logger";
 import type { CanonicalMediaSearchResult } from "@soundspan/media-metadata-contract";
 import { cachedSingleflight } from "../utils/singleflight";
 
+/** Upper bound on match text fed to sanitizeQuery (CodeQL js/polynomial-redos). */
+const MAX_MATCH_QUERY_INPUT_LENGTH = 1024;
+
 // ── Sidecar URL ────────────────────────────────────────────────────
 const YTMUSIC_STREAMER_URL = config.ytmusicStreamer.url;
 const SIDECAR_AGENT_OPTIONS = {
@@ -760,7 +763,11 @@ class YouTubeMusicService {
      * parentheses, brackets, featuring tags, remaster suffixes, etc.
      */
     private sanitizeQuery(text: string): string {
+        // The strip patterns below are quadratic on long inputs, and the match
+        // routes take artist/title text from the request body. Truncating first
+        // bounds their cost; no real artist, title, or album name is this long.
         return text
+            .slice(0, MAX_MATCH_QUERY_INPUT_LENGTH)
             .replace(/\s*\(.*?\)\s*/g, " ") // Remove (Deluxe Edition), (feat. X), etc.
             .replace(/\s*\[.*?\]\s*/g, " ") // Remove [Remastered], [Explicit], etc.
             .replace(/[^\p{L}\p{N}\s'-]/gu, " ") // Keep letters, numbers, spaces, hyphens, apostrophes
