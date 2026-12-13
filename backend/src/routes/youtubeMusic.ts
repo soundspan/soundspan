@@ -165,7 +165,7 @@ async function requireYtMusicEnabled(
 ) {
     try {
         const settings = await getSystemSettings();
-        if (!settings.ytMusicEnabled) {
+        if (!settings?.ytMusicEnabled) {
             return res
                 .status(403)
                 .json({ error: "YouTube Music integration is not enabled" });
@@ -558,15 +558,13 @@ router.get(
         try {
             const userId = req.user!.id;
             const settings = await getSystemSettings();
-            const available = await ytMusicService.isAvailable();
-
             const oauthConfigured = !!(
                 settings?.ytMusicClientId && settings?.ytMusicClientSecret
             );
 
-            if (!available) {
+            if (!settings || !(await ytMusicService.isAvailable())) {
                 return res.json({
-                    enabled: settings.ytMusicEnabled,
+                    enabled: settings?.ytMusicEnabled ?? false,
                     available: false,
                     authenticated: false,
                     credentialsConfigured: oauthConfigured,

@@ -128,21 +128,42 @@ describe("youtube music public stream routes integration", () => {
         );
     });
 
-    it("returns 403 when ytmusic is disabled", async () => {
-        mockGetSystemSettings.mockResolvedValueOnce({ ytMusicEnabled: false });
-
+    it("reports a disabled integration before settings exist", async () => {
+        mockGetSystemSettings.mockResolvedValueOnce(null);
         const res = await request(app)
-            .get("/api/ytmusic/stream-info-public/video-1")
+            .get("/api/ytmusic/status")
             .set(AUTH_HEADER, AUTH_VALUE);
 
-        expect(res.status).toBe(403);
-        expect(res.body).toEqual(
-            expect.objectContaining({
-                error: expect.stringContaining("not enabled"),
-            }),
-        );
-        expect(mockGetStreamInfo).not.toHaveBeenCalled();
+        expect(res.status).toBe(200);
+        expect(res.body).toEqual({
+            enabled: false,
+            available: false,
+            authenticated: false,
+            credentialsConfigured: false,
+            oauthConfigured: false,
+        });
+        expect(ytMusicService.isAvailable).not.toHaveBeenCalled();
+        expect(ytMusicService.getAuthStatus).not.toHaveBeenCalled();
     });
+
+    it.each([null, { ytMusicEnabled: false }])(
+        "returns 403 for disabled or missing settings (%j)",
+        async (settings) => {
+            mockGetSystemSettings.mockResolvedValueOnce(settings);
+
+            const res = await request(app)
+                .get("/api/ytmusic/stream-info-public/video-1")
+                .set(AUTH_HEADER, AUTH_VALUE);
+
+            expect(res.status).toBe(403);
+            expect(res.body).toEqual(
+                expect.objectContaining({
+                    error: expect.stringContaining("not enabled"),
+                }),
+            );
+            expect(mockGetStreamInfo).not.toHaveBeenCalled();
+        },
+    );
 
     it("uses __public__ sentinel user for stream-info-public", async () => {
         mockGetStreamInfo.mockResolvedValueOnce({
