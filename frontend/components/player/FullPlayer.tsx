@@ -675,6 +675,12 @@ export function FullPlayer() {
                                 )}
 
                             {/* Vibe */}
+                            {featuresLoading && (
+                                <span
+                                    aria-hidden="true"
+                                    className="h-8 w-8 shrink-0"
+                                />
+                            )}
                             {!featuresLoading && vibeEmbeddings && (
                                 <button
                                     onClick={handleVibeToggle}

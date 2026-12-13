@@ -791,6 +791,12 @@ export function OverlayPlayer() {
                                                             </button>
                                                         )}
 
+                                                    {featuresLoading && (
+                                                        <span
+                                                            aria-hidden="true"
+                                                            className="h-11 w-11 shrink-0"
+                                                        />
+                                                    )}
                                                     {!featuresLoading &&
                                                         vibeEmbeddings && (
                                                             <button
