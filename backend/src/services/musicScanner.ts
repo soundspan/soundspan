@@ -1152,18 +1152,18 @@ export class MusicScannerService {
         const title =
             metadata.common.title ||
             path.basename(relativePath, path.extname(relativePath));
-        const trackNo = metadata.common.track.no || 0;
-        const discNo = metadata.common.disk?.no || 1;
+        const trackNo = metadata.common.trackNumber || 0;
+        const discNo = metadata.common.discNumber || 1;
         const duration = Math.floor(metadata.format.duration || 0);
         const mime = deriveAudioFormatLabel(metadata.format, relativePath);
         const { recordingMbid, isrc } = extractTrackIdentityTags(metadata);
 
         // Artist and album info
-        // IMPORTANT: Prefer albumartist over artist to keep albums grouped under the primary artist
+        // IMPORTANT: Prefer albumArtist over artist to keep albums grouped under the primary artist
         // This prevents featured artists from creating separate album entries
         // e.g., "Artist A feat. Artist B" track should still be under "Artist A"'s album
         let rawArtistName =
-            metadata.common.albumartist || metadata.common.artist || "";
+            metadata.common.albumArtist || metadata.common.artist || "";
 
         // Folder fallback: If metadata is empty, try to parse from folder structure
         if (!rawArtistName || rawArtistName.trim() === "") {
@@ -1225,7 +1225,7 @@ export class MusicScannerService {
         // Canonicalize Various Artists variations (VA, V.A., <Various Artists>, etc.)
         artistName = canonicalizeVariousArtists(artistName);
 
-        const artistMbid = metadata.common.musicbrainz_artistid?.[0];
+        const artistMbid = metadata.common.mbArtistId?.[0];
         const artistResolution = await resolveScannerArtist({
             artistMbid,
             artistName,
@@ -1257,7 +1257,7 @@ export class MusicScannerService {
             }
         }
 
-        const albumMbid = metadata.common.musicbrainz_releasegroupid;
+        const albumMbid = metadata.common.mbReleaseGroupId;
 
         const isDiscoveryByPath = this.isDiscoveryPath(relativePath);
         const isDiscoveryByJob = await this.isDiscoveryDownload(

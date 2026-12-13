@@ -1,7 +1,7 @@
 type ParsedIdentityMetadata = {
     common: {
-        musicbrainz_recordingid?: string;
-        isrc?: string | string[];
+        mbRecordingId?: string;
+        isrcs?: string[];
     };
 };
 
@@ -56,8 +56,8 @@ describe("audioHashBackfillProcessor", () => {
             [string, { skipCovers: boolean }]
         >(async () => ({
             common: {
-                musicbrainz_recordingid: " recording-default ",
-                isrc: [" USRC17607839 "],
+                mbRecordingId: " recording-default ",
+                isrcs: [" USRC17607839 "],
             },
         }));
         const access = jest.fn(async (filePath: string) => {
@@ -263,22 +263,22 @@ describe("audioHashBackfillProcessor", () => {
         );
     });
 
-    it("normalizes string and array ISRC tag shapes", async () => {
+    it("keeps the first ISRC and ignores blank identity tags", async () => {
         const { module, prisma, parseFile } = loadProcessor([
             { id: "track-array", filePath: "Artist/Array.flac" },
-            { id: "track-string", filePath: "Artist/String.flac" },
+            { id: "track-blank", filePath: "Artist/Blank.flac" },
         ]);
         parseFile
             .mockResolvedValueOnce({
                 common: {
-                    musicbrainz_recordingid: " recording-array ",
-                    isrc: [" ARRAY-FIRST ", "ARRAY-SECOND"],
+                    mbRecordingId: " recording-array ",
+                    isrcs: [" ARRAY-FIRST ", "ARRAY-SECOND"],
                 },
             })
             .mockResolvedValueOnce({
                 common: {
-                    musicbrainz_recordingid: "recording-string",
-                    isrc: " STRING-ISRC ",
+                    mbRecordingId: " ",
+                    isrcs: [" "],
                 },
             });
 
@@ -297,8 +297,8 @@ describe("audioHashBackfillProcessor", () => {
             2,
             expect.objectContaining({
                 data: expect.objectContaining({
-                    recordingMbid: "recording-string",
-                    isrc: "STRING-ISRC",
+                    recordingMbid: null,
+                    isrc: null,
                 }),
             }),
         );

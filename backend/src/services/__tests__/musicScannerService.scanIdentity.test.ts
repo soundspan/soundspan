@@ -49,9 +49,9 @@ describe("MusicScannerService.scanLibrary", () => {
         mockParseFile.mockResolvedValue({
             common: {
                 title: "Test Track",
-                track: { no: 3 },
-                disk: { no: 1 },
-                albumartist: "Test Artist",
+                trackNumber: 3,
+                discNumber: 1,
+                albumArtist: "Test Artist",
                 album: "Test Album",
                 year: 2024,
             },
@@ -223,9 +223,9 @@ describe("MusicScannerService.scanLibrary", () => {
             mockParseFile.mockResolvedValue({
                 common: {
                     title: "Test Track",
-                    track: { no: 1 },
-                    disk: { no: 1 },
-                    albumartist: "Test Artist",
+                    trackNumber: 1,
+                    discNumber: 1,
+                    albumArtist: "Test Artist",
                     album: "Test Album",
                 },
                 format: { duration: 218.7 },
@@ -250,9 +250,9 @@ describe("MusicScannerService.scanLibrary", () => {
         mockParseFile.mockResolvedValue({
             common: {
                 title: "Test Track",
-                track: { no: 1 },
-                disk: { no: 1 },
-                albumartist: "Test Artist",
+                trackNumber: 1,
+                discNumber: 1,
+                albumArtist: "Test Artist",
                 album: "Test Album",
             },
             format: { duration: 218.7 },
@@ -277,13 +277,13 @@ describe("MusicScannerService.scanLibrary", () => {
         mockParseFile.mockResolvedValue({
             common: {
                 title: "Test Track",
-                track: { no: 3 },
-                disk: { no: 1 },
-                albumartist: "Test Artist",
+                trackNumber: 3,
+                discNumber: 2,
+                albumArtist: "Test Artist",
                 album: "Test Album",
                 year: 2024,
-                musicbrainz_recordingid: "b1a9c0e5-d987-4042-ae91-78d6a3267d69",
-                isrc: ["USRC17607839", "GBUM71029601"],
+                mbRecordingId: "b1a9c0e5-d987-4042-ae91-78d6a3267d69",
+                isrcs: ["USRC17607839", "GBUM71029601"],
             },
             format: { duration: 218.7, codec: "audio/flac" },
         } as any);
@@ -294,6 +294,8 @@ describe("MusicScannerService.scanLibrary", () => {
 
         expect(mockComputeAudioStreamHash).toHaveBeenCalledWith(audioFile);
         const identityFields = {
+            trackNo: 3,
+            discNo: 2,
             audioHash: expectedHash,
             audioHashedAt: expect.any(Date),
             recordingMbid: "b1a9c0e5-d987-4042-ae91-78d6a3267d69",
@@ -534,9 +536,9 @@ describe("MusicScannerService.scanLibrary", () => {
         mockParseFile.mockResolvedValue({
             common: {
                 title: "Test Track",
-                track: { no: 3 },
-                disk: { no: 1 },
-                albumartist: "Test Artist",
+                trackNumber: 3,
+                discNumber: 1,
+                albumArtist: "Test Artist",
                 album: "Test Album",
             },
             format: { duration: 200, codec: "audio/flac" },
@@ -593,8 +595,8 @@ describe("MusicScannerService.scanLibrary", () => {
 
         const common = {
             title: "YouTube Rip",
-            track: { no: 1 },
-            disk: { no: 1 },
+            trackNumber: 1,
+            discNumber: 1,
             album: "Test Album",
             artist: "Test Artist",
         };
@@ -647,9 +649,9 @@ describe("MusicScannerService.scanLibrary", () => {
             async (audioFile: string, options?: { duration?: boolean }) => {
                 const common = {
                     title: audioFile.includes("First") ? "First" : "Second",
-                    track: { no: 1 },
-                    disk: { no: 1 },
-                    albumartist: "Test Artist",
+                    trackNumber: 1,
+                    discNumber: 1,
+                    albumArtist: "Test Artist",
                     album: "Test Album",
                 };
                 if (!options?.duration) {
@@ -672,9 +674,9 @@ describe("MusicScannerService.scanLibrary", () => {
         firstFallback.resolve({
             common: {
                 title: "First",
-                track: { no: 1 },
-                disk: { no: 1 },
-                albumartist: "Test Artist",
+                trackNumber: 1,
+                discNumber: 1,
+                albumArtist: "Test Artist",
                 album: "Test Album",
             },
             format: { duration: 180, codec: "opus" },
@@ -683,9 +685,9 @@ describe("MusicScannerService.scanLibrary", () => {
         secondFallback.resolve({
             common: {
                 title: "Second",
-                track: { no: 2 },
-                disk: { no: 1 },
-                albumartist: "Test Artist",
+                trackNumber: 2,
+                discNumber: 1,
+                albumArtist: "Test Artist",
                 album: "Test Album",
             },
             format: { duration: 181, codec: "opus" },
@@ -707,12 +709,12 @@ describe("MusicScannerService.scanLibrary", () => {
         mockParseFile.mockResolvedValue({
             common: {
                 title: "Fainting Spells",
-                track: { no: 1 },
-                disk: { no: 1 },
+                trackNumber: 1,
+                discNumber: 1,
                 album: "Crystal Castles",
-                albumartist: "Crystal Castles",
+                albumArtist: "Crystal Castles",
                 year: 2010,
-                musicbrainz_releasegroupid: "rg-2010",
+                mbReleaseGroupId: "rg-2010",
             },
             format: { duration: 200, codec: "audio/flac" },
         } as any);
@@ -754,9 +756,9 @@ describe("MusicScannerService.scanLibrary", () => {
         mockParseFile.mockResolvedValue({
             common: {
                 title: "Test Track",
-                track: { no: 1 },
-                disk: { no: 1 },
-                albumartist: "Test Artist",
+                trackNumber: 1,
+                discNumber: 1,
+                albumArtist: "Test Artist",
                 album: "Cafe and Rain",
             },
             format: { duration: 180, codec: "audio/flac" },
@@ -911,9 +913,9 @@ describe("MusicScannerService.scanLibrary", () => {
         mockParseFile.mockResolvedValue({
             common: {
                 title: "Over My Dead Body",
-                track: { no: 1 },
-                disk: { no: 1 },
-                albumartist: "Test Artist",
+                trackNumber: 1,
+                discNumber: 1,
+                albumArtist: "Test Artist",
                 album: "Take Care (Deluxe)",
             },
             format: { duration: 180, codec: "audio/flac" },
@@ -970,9 +972,9 @@ describe("MusicScannerService.scanLibrary", () => {
         mockParseFile.mockImplementation(async (audioFile: string) => ({
             common: {
                 title: audioFile.endsWith("01.flac") ? "First" : "Second",
-                track: { no: audioFile.endsWith("01.flac") ? 1 : 2 },
-                disk: { no: 1 },
-                albumartist: "Test Artist",
+                trackNumber: audioFile.endsWith("01.flac") ? 1 : 2,
+                discNumber: 1,
+                albumArtist: "Test Artist",
                 album: audioFile.endsWith("01.flac")
                     ? "Café & Rain"
                     : "Cafe and Rain",
@@ -2036,9 +2038,9 @@ describe("MusicScannerService.scanLibrary", () => {
             .mockResolvedValueOnce({
                 common: {
                     title: "Good Track",
-                    track: { no: 3 },
-                    disk: { no: 1 },
-                    albumartist: "Good Artist",
+                    trackNumber: 3,
+                    discNumber: 1,
+                    albumArtist: "Good Artist",
                     album: "Good Album",
                     year: 2024,
                 },

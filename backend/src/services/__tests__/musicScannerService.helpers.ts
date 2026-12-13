@@ -365,9 +365,9 @@ beforeEach(() => {
     mockParseFile.mockResolvedValue({
         common: {
             title: "Test Track",
-            track: { no: 3 },
-            disk: { no: 1 },
-            albumartist: "Test Artist",
+            trackNumber: 3,
+            discNumber: 1,
+            albumArtist: "Test Artist",
             album: "Test Album",
             year: 2024,
         },
