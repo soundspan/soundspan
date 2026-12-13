@@ -368,7 +368,7 @@ export function FullPlayer() {
                 <div className="absolute top-1 left-0 right-0 h-px bg-gradient-to-r from-transparent via-white/10 to-transparent pointer-events-none" />
                 <div
                     className={cn(
-                        "grid grid-cols-[1fr_auto_1fr] items-center h-full px-6 pt-1",
+                        "grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center h-full px-6 pt-1",
                         hasMedia && "cursor-pointer",
                     )}
                     onClick={handleBarClick}
@@ -630,10 +630,10 @@ export function FullPlayer() {
                         </div>
                     </div>
 
-                    {/* Right Controls — right-aligned */}
-                    <div className="flex items-center justify-end ml-4 gap-4">
+                    {/* Stack metadata above the actions when one row would push the transport off center. */}
+                    <div className="ml-4 grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 min-[1360px]:flex min-[1360px]:gap-4">
                         {/* Quality badge — centered in space between controls and time */}
-                        <div className="flex-1 flex justify-center">
+                        <div className="flex min-w-0 flex-1 justify-end min-[1360px]:justify-center">
                             {qualityBadge && (
                                 <PlaybackQualityBadgeWithStats
                                     badge={qualityBadge}
@@ -655,7 +655,7 @@ export function FullPlayer() {
                         </span>
 
                         {/* Icon group: radio, vibe, heart, 3-dot, volume, chevron — equally spaced, vertically centered */}
-                        <div className="flex items-center gap-2.5">
+                        <div className="col-span-2 flex items-center justify-end gap-2.5">
                             {/* Radio */}
                             {currentTrack?.artist?.id &&
                                 playbackType === "track" && (

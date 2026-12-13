@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Keep the player overlay visible while it opens and closes. Keep playback buttons above the tabs on short screens and centered on smaller desktop screens as audio quality and track actions load.
+
 ## [2.7.4] - 2026-12-13
 
 ### Added

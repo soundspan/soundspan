@@ -560,27 +560,28 @@ export function OverlayPlayer() {
                 className={cn(
                     "flex-1 min-h-0 px-4 pt-2",
                     isMobileOrTablet
-                        ? "overflow-hidden pb-24"
+                        ? "overflow-x-hidden overflow-y-auto pb-12"
                         : "overflow-hidden pb-6 landscape:px-8",
                 )}
                 style={isMobileOrTablet ? undefined : { paddingRight: "50%" }}
             >
                 <div className="mx-auto flex h-full w-full max-w-5xl flex-col items-center justify-center gap-4 landscape:gap-6">
-                    {/* Left Rail: artwork + transport */}
+                    {/* Let artwork shrink before controls. In landscape, keep
+                        artwork and metadata to the left of the controls. */}
                     <div
                         className={cn(
                             "w-full",
                             isMobileOrTablet
-                                ? "max-w-[560px]"
+                                ? "grid max-h-full max-w-[560px] grid-cols-1 grid-rows-[minmax(0,1fr)_auto] landscape:max-w-4xl landscape:grid-cols-[minmax(0,1fr)_minmax(320px,1.5fr)] landscape:grid-rows-[auto_auto_auto] landscape:items-center landscape:gap-x-4"
                                 : "max-w-[min(40vw,calc(100vh-20rem))]",
                         )}
                     >
                         <div
                             className={cn(
-                                "mx-auto aspect-square w-full relative",
+                                "mx-auto aspect-square relative",
                                 isMobileOrTablet
-                                    ? "max-w-[min(92vw,52vh)]"
-                                    : "max-w-[min(40vw,calc(100vh-20rem))]",
+                                    ? "min-h-0 max-h-full max-w-full self-center portrait:h-[min(100vw_-_2rem,52dvh)] portrait:w-auto landscape:row-span-2 landscape:w-full landscape:max-w-[min(32vw,32dvh)]"
+                                    : "w-full max-w-[min(40vw,calc(100vh-20rem))]",
                             )}
                             style={{
                                 transform: `translateX(${swipeOffset * 0.5}px)`,
@@ -646,14 +647,16 @@ export function OverlayPlayer() {
                             className={cn(
                                 "mx-auto w-full",
                                 isMobileOrTablet
-                                    ? "mt-3 p-3"
+                                    ? "mt-3 p-3 landscape:contents"
                                     : "mt-5 max-w-[420px] p-4 landscape:max-w-none",
                             )}
                         >
                             <div
                                 className={cn(
                                     "text-center",
-                                    isMobileOrTablet ? "mb-4" : "mb-2",
+                                    isMobileOrTablet
+                                        ? "mb-4 min-w-0 landscape:col-start-1 landscape:row-start-3 landscape:mb-0"
+                                        : "mb-2",
                                 )}
                             >
                                 <div className="flex min-w-0 items-center justify-center gap-2">
