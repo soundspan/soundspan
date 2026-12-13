@@ -10,6 +10,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+### Fixed
+
+## [2.7.5] - 2026-12-13
+
+### Added
+
+### Changed
+
 - The frontend uses the runtime dependencies from 2.7.3, including Next.js 16.4.6, Framer Motion 14.14.0 and React Query 5.108.4.
 
 ### Fixed
