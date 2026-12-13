@@ -420,9 +420,9 @@ describe("MusicScannerService.processAudioFile artist fallbacks", () => {
         mockParseFile.mockResolvedValue({
             common: {
                 title: "Track Title",
-                track: { no: 1 },
-                disk: { no: 1 },
-                albumartist: "",
+                trackNumber: 1,
+                discNumber: 1,
+                albumArtist: "",
                 artist: "",
                 album: "Album Name",
                 year: 2024,
@@ -638,13 +638,13 @@ describe("MusicScannerService.processAudioFile artist fallbacks", () => {
         mockParseFile.mockResolvedValue({
             common: {
                 title: "Track Title",
-                track: { no: 1 },
-                disk: { no: 1 },
-                albumartist: "Real Artist",
-                artist: "Real Artist",
+                trackNumber: 1,
+                discNumber: 1,
+                albumArtist: "Real Artist",
+                artist: "Guest Artist",
                 album: "Album Name",
                 year: 2024,
-                musicbrainz_artistid: ["mbid-real"],
+                mbArtistId: ["mbid-real"],
             },
             format: {
                 duration: 222.3,
@@ -695,13 +695,13 @@ describe("MusicScannerService.processAudioFile artist fallbacks", () => {
         mockParseFile.mockResolvedValue({
             common: {
                 title: "Track Title",
-                track: { no: 1 },
-                disk: { no: 1 },
-                albumartist: "Existing Artist",
+                trackNumber: 1,
+                discNumber: 1,
+                albumArtist: "Existing Artist",
                 artist: "Existing Artist",
                 album: "Album Name",
                 year: 2024,
-                musicbrainz_artistid: ["mbid-existing"],
+                mbArtistId: ["mbid-existing"],
             },
             format: {
                 duration: 222.3,
@@ -754,9 +754,9 @@ describe("MusicScannerService.processAudioFile artist fallbacks", () => {
         mockParseFile.mockResolvedValue({
             common: {
                 title: "Track Title",
-                track: { no: 1 },
-                disk: { no: 1 },
-                albumartist: "",
+                trackNumber: 1,
+                discNumber: 1,
+                albumArtist: "",
                 artist: "",
                 album: "Album Name",
                 year: 2024,
@@ -800,9 +800,9 @@ describe("MusicScannerService.processAudioFile artist fallbacks", () => {
         mockParseFile.mockResolvedValue({
             common: {
                 title: "Track Title",
-                track: { no: 1 },
-                disk: { no: 1 },
-                albumartist: rawArtistName,
+                trackNumber: 1,
+                discNumber: 1,
+                albumArtist: rawArtistName,
                 artist: rawArtistName,
                 album: "Album Name",
                 year: 2024,
@@ -844,9 +844,9 @@ describe("MusicScannerService.processAudioFile artist fallbacks", () => {
         mockParseFile.mockResolvedValue({
             common: {
                 title: "Track Title",
-                track: { no: 1 },
-                disk: { no: 1 },
-                albumartist: "Artist Name",
+                trackNumber: 1,
+                discNumber: 1,
+                albumArtist: "Artist Name",
                 artist: "Artist Name",
                 album: "Album Name",
                 year: 2024,
@@ -890,9 +890,9 @@ describe("MusicScannerService.processAudioFile artist fallbacks", () => {
         mockParseFile.mockResolvedValue({
             common: {
                 title: "Track Title",
-                track: { no: 1 },
-                disk: { no: 1 },
-                albumartist: "The Weeknd",
+                trackNumber: 1,
+                discNumber: 1,
+                albumArtist: "The Weeknd",
                 artist: "The Weeknd",
                 album: "Album Name",
                 year: 2024,
@@ -937,13 +937,13 @@ describe("MusicScannerService.processAudioFile artist fallbacks", () => {
         mockParseFile.mockResolvedValue({
             common: {
                 title: "Track Title",
-                track: { no: 1 },
-                disk: { no: 1 },
-                albumartist: "Artist Temp",
+                trackNumber: 1,
+                discNumber: 1,
+                albumArtist: "Artist Temp",
                 artist: "Artist Temp",
                 album: "Album Name",
                 year: 2024,
-                musicbrainz_artistid: ["mbid-collision"],
+                mbArtistId: ["mbid-collision"],
             },
             format: {
                 duration: 222.3,
@@ -990,13 +990,13 @@ describe("MusicScannerService.processAudioFile artist fallbacks", () => {
         mockParseFile.mockResolvedValue({
             common: {
                 title: "Track Title",
-                track: { no: 1 },
-                disk: { no: 1 },
-                albumartist: "Artist Temp",
+                trackNumber: 1,
+                discNumber: 1,
+                albumArtist: "Artist Temp",
                 artist: "Artist Temp",
                 album: "Album Name",
                 year: 2024,
-                musicbrainz_artistid: ["mbid-non-unique-failure"],
+                mbArtistId: ["mbid-non-unique-failure"],
             },
             format: {
                 duration: 222.3,
@@ -1033,13 +1033,13 @@ describe("MusicScannerService.processAudioFile artist fallbacks", () => {
         mockParseFile.mockResolvedValue({
             common: {
                 title: "Track Title",
-                track: { no: 1 },
-                disk: { no: 1 },
-                albumartist: "Unknown Conflict Artist",
+                trackNumber: 1,
+                discNumber: 1,
+                albumArtist: "Unknown Conflict Artist",
                 artist: "Unknown Conflict Artist",
                 album: "Album Name",
                 year: 2024,
-                musicbrainz_artistid: ["mbid-conflict"],
+                mbArtistId: ["mbid-conflict"],
             },
             format: {
                 duration: 222.3,
@@ -1075,9 +1075,9 @@ describe("MusicScannerService.processAudioFile artist fallbacks", () => {
         mockParseFile.mockResolvedValue({
             common: {
                 title: "Track Title",
-                track: { no: 1 },
-                disk: { no: 1 },
-                albumartist: "No MBID Artist",
+                trackNumber: 1,
+                discNumber: 1,
+                albumArtist: "No MBID Artist",
                 artist: "No MBID Artist",
                 album: "Album Name",
                 year: 2024,
@@ -1107,13 +1107,13 @@ describe("MusicScannerService.processAudioFile artist fallbacks", () => {
         mockParseFile.mockResolvedValue({
             common: {
                 title: "Track Title",
-                track: { no: 1 },
-                disk: { no: 1 },
-                albumartist: "Album Band",
+                trackNumber: 1,
+                discNumber: 1,
+                albumArtist: "Album Band",
                 artist: "Album Band",
                 album: "Album Name",
                 year: 2024,
-                musicbrainz_releasegroupid: "rg-123",
+                mbReleaseGroupId: "rg-123",
             },
             format: {
                 duration: 222.3,
@@ -1153,9 +1153,9 @@ describe("MusicScannerService.processAudioFile artist fallbacks", () => {
         mockParseFile.mockResolvedValue({
             common: {
                 title: "Track Title",
-                track: { no: 1 },
-                disk: { no: 1 },
-                albumartist: "John Williams",
+                trackNumber: 1,
+                discNumber: 1,
+                albumArtist: "John Williams",
                 artist: "John Williams",
                 album: "Hook (Original Motion Picture Soundtrack)",
                 year: 1991,
@@ -1224,9 +1224,9 @@ describe("MusicScannerService.processAudioFile artist fallbacks", () => {
         mockParseFile.mockResolvedValue({
             common: {
                 title: "Track Title",
-                track: { no: 1 },
-                disk: { no: 1 },
-                albumartist: "Discovery Artist",
+                trackNumber: 1,
+                discNumber: 1,
+                albumArtist: "Discovery Artist",
                 artist: "Discovery Artist",
                 album: "Discovery Album",
                 year: 2024,
@@ -1277,9 +1277,9 @@ describe("MusicScannerService.processAudioFile artist fallbacks", () => {
         mockParseFile.mockResolvedValue({
             common: {
                 title: "Track Title",
-                track: { no: 1 },
-                disk: { no: 1 },
-                albumartist: "Cover Artist",
+                trackNumber: 1,
+                discNumber: 1,
+                albumArtist: "Cover Artist",
                 artist: "Cover Artist",
                 album: "Album Name",
                 year: 2024,
@@ -1375,13 +1375,13 @@ describe("MusicScannerService.processAudioFile album resolution (PR #5 regressio
         mockParseFile.mockResolvedValue({
             common: {
                 title: "Track Title",
-                track: { no: 1 },
-                disk: { no: 1 },
-                albumartist: "Artist B",
+                trackNumber: 1,
+                discNumber: 1,
+                albumArtist: "Artist B",
                 artist: "Artist B",
                 album,
                 year: 2020,
-                musicbrainz_releasegroupid: rgMbid,
+                mbReleaseGroupId: rgMbid,
             },
             format: {
                 duration: 200,
@@ -1495,14 +1495,14 @@ describe("MusicScannerService.processAudioFile album resolution (PR #5 regressio
 
     it("matches un-tagged files to a same-titled sibling album with a real rgMbid", async () => {
         const scanner = new MusicScannerService() as any;
-        // Un-tagged file (no musicbrainz_releasegroupid) in a folder whose
+        // Un-tagged file (no mbReleaseGroupId) in a folder whose
         // tagged siblings already created a real-rgMbid album.
         mockParseFile.mockResolvedValue({
             common: {
                 title: "Untagged Track",
-                track: { no: 2 },
-                disk: { no: 1 },
-                albumartist: "Artist B",
+                trackNumber: 2,
+                discNumber: 1,
+                albumArtist: "Artist B",
                 artist: "Artist B",
                 album: "Mixed Album",
                 year: 2020,

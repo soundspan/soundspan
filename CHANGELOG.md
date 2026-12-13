@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Library scans and audio hash backfills use `music-metadata` 13.2.0. Scans retain track and disc numbers, album artist credits, MusicBrainz identifiers, and ISRCs.
+- The streaming sidecars use FastAPI 0.168.0. TIDAL uses `tidalapi` 0.9.0 with request backoff. YouTube Music uses Deno 2.9.9 and requires `yt-dlp` 2026.12.6 or later.
+- The frontend uses Next.js 16.5.1 and Framer Motion 15.0.2. The backend uses Axios 1.22.0 and Helmet 9.0.0.
+
 ### Fixed
 
 ## [2.7.3] - 2026-12-11

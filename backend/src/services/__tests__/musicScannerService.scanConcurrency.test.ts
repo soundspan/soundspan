@@ -54,9 +54,9 @@ describe("MusicScannerService.scanLibrary", () => {
         mockParseFile.mockResolvedValue({
             common: {
                 title: "Test Track",
-                track: { no: 3 },
-                disk: { no: 1 },
-                albumartist: "Test Artist",
+                trackNumber: 3,
+                discNumber: 1,
+                albumArtist: "Test Artist",
                 album: "Test Album",
                 year: 2024,
             },
@@ -270,9 +270,9 @@ describe("MusicScannerService.scanLibrary", () => {
         mockParseFile.mockImplementation(async (audioFile: string) => ({
             common: {
                 title: audioFile.includes("01") ? "Track 1" : "Track 2",
-                track: { no: audioFile.includes("01") ? 1 : 2 },
-                disk: { no: 1 },
-                albumartist: "New Artist",
+                trackNumber: audioFile.includes("01") ? 1 : 2,
+                discNumber: 1,
+                albumArtist: "New Artist",
                 album: audioFile.includes("01")
                     ? "New Album"
                     : "  NEW   ALBUM ",
@@ -379,9 +379,9 @@ describe("MusicScannerService.scanLibrary", () => {
         mockParseFile.mockImplementation(async (audioFile: string) => ({
             common: {
                 title: audioFile.includes("01") ? "Track 1" : "Track 2",
-                track: { no: audioFile.includes("01") ? 1 : 2 },
-                disk: { no: 1 },
-                albumartist: audioFile.includes("Guest A")
+                trackNumber: audioFile.includes("01") ? 1 : 2,
+                discNumber: 1,
+                albumArtist: audioFile.includes("Guest A")
                     ? "Artist & Guest A"
                     : "Artist & Guest B",
                 album: "Shared Album",
@@ -475,9 +475,9 @@ describe("MusicScannerService.scanLibrary", () => {
         mockParseFile.mockImplementation(async (audioFile: string) => ({
             common: {
                 title: audioFile.includes("01") ? "Track 1" : "Track 2",
-                track: { no: audioFile.includes("01") ? 1 : 2 },
-                disk: { no: 1 },
-                albumartist: audioFile.includes("Guest A")
+                trackNumber: audioFile.includes("01") ? 1 : 2,
+                discNumber: 1,
+                albumArtist: audioFile.includes("Guest A")
                     ? "Artist feat. Guest A"
                     : "Artist feat. Guest B",
                 album: "Shared Album",
@@ -594,9 +594,9 @@ describe("MusicScannerService.scanLibrary", () => {
             return {
                 common: {
                     title: first ? "Track 1" : "Track 2",
-                    track: { no: first ? 1 : 2 },
-                    disk: { no: 1 },
-                    albumartist: first ? "The Weeknd" : "the weekend",
+                    trackNumber: first ? 1 : 2,
+                    discNumber: 1,
+                    albumArtist: first ? "The Weeknd" : "the weekend",
                     album: "Shared Album",
                 },
                 format: { duration: 180, codec: "audio/flac" },
@@ -693,11 +693,11 @@ describe("MusicScannerService.scanLibrary", () => {
         mockParseFile.mockImplementation(async (audioFile: string) => ({
             common: {
                 title: audioFile.includes("01") ? "Track 1" : "Track 2",
-                track: { no: audioFile.includes("01") ? 1 : 2 },
-                disk: { no: 1 },
-                albumartist: "Test Artist",
+                trackNumber: audioFile.includes("01") ? 1 : 2,
+                discNumber: 1,
+                albumArtist: "Test Artist",
                 album: "Tagged Album",
-                musicbrainz_releasegroupid: "rg-tagged",
+                mbReleaseGroupId: "rg-tagged",
             },
             format: { duration: 180, codec: "audio/flac" },
         }));
@@ -747,11 +747,11 @@ describe("MusicScannerService.scanLibrary", () => {
             return {
                 common: {
                     title: first ? "Track 1" : "Track 2",
-                    track: { no: first ? 1 : 2 },
-                    disk: { no: 1 },
-                    albumartist: "Test Artist",
+                    trackNumber: first ? 1 : 2,
+                    discNumber: 1,
+                    albumArtist: "Test Artist",
                     album: "Self Titled",
-                    musicbrainz_releasegroupid: first ? "rg-one" : "rg-two",
+                    mbReleaseGroupId: first ? "rg-one" : "rg-two",
                 },
                 format: { duration: 180, codec: "audio/flac" },
             };

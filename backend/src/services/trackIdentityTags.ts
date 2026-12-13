@@ -1,20 +1,15 @@
+import type { ICommonMetadata } from "music-metadata";
+
 type ParsedTrackIdentityMetadata = Readonly<{
-    common: Readonly<{
-        musicbrainz_recordingid?: string;
-        isrc?: string | readonly string[];
-    }>;
+    common: Readonly<Pick<ICommonMetadata, "mbRecordingId" | "isrcs">>;
 }>;
 
 /** Extracts normalized durable track identity keys from parsed audio metadata. */
 export function extractTrackIdentityTags(
     metadata: ParsedTrackIdentityMetadata,
 ): { recordingMbid: string | null; isrc: string | null } {
-    const recordingMbid =
-        metadata.common.musicbrainz_recordingid?.trim() || null;
-    const rawIsrc = metadata.common.isrc;
-    const firstIsrc = typeof rawIsrc === "string" ? rawIsrc : rawIsrc?.[0];
     return {
-        recordingMbid,
-        isrc: firstIsrc?.trim() || null,
+        recordingMbid: metadata.common.mbRecordingId?.trim() || null,
+        isrc: metadata.common.isrcs?.[0]?.trim() || null,
     };
 }
