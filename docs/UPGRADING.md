@@ -36,6 +36,7 @@ restore; see [`BACKUP_AND_RESTORE.md`](BACKUP_AND_RESTORE.md).
 
 | Upgrading across | Action needed? |
 | ---------------- | -------------- |
+| **2.7.5** | From 2.7.3 or the withdrawn 2.7.4, update the chart or all image pins to 2.7.5. Restart and reload open player tabs. No database migration or settings change is required. |
 | **2.7.4** | **Withdrawn.** Skip this version. If you installed it, replace all 2.7.4 pins with a supported release. You can return to 2.7.3 without reverting a database migration or changing settings. |
 | **2.7.3** | None — plain rolling update; no database migrations and no new settings. Security release: fixes a way for a signed-in user to stall the server with an oversized track-match request, and moves the images to patched dependencies and current Debian security updates. |
 | **2.7.2** | None — plain rolling update; no database migrations. Fixes YouTube Music playback when the YouTube Music sidecar has a tight memory limit: on 2.7.x each song lookup started a JavaScript solver of about 300 MB, and the sidecar ran out of memory. Optional: `YTMUSIC_JS_CLIENT_FALLBACK=true` retries songs the regular YouTube clients cannot play; give the sidecar at least 512 MB of memory before you turn it on. |
