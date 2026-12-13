@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The player overlay stays on screen as it opens and closes. Playback buttons stay above the tabs on short screens. In landscape on phones and tablets, the artwork and track details sit beside the controls.
 - Desktop playback controls stay centered as audio quality information loads. The player reserves space for Match Vibe while it checks availability.
+- The all-in-one image starts with a generated PostgreSQL password and reuses it on restart when no password is supplied.
+- Fresh installs report YouTube Music as disabled until settings exist. Opening the player during setup no longer returns a server error from the status check.
 
 ## [2.7.4] - 2026-12-13
 

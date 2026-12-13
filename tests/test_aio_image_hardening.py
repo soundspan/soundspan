@@ -348,14 +348,6 @@ def test_secret_files_are_chmod_600() -> None:
     )
 
 
-def test_postgres_password_not_hardcoded_weak() -> None:
-    """The AIO database password must be persisted and absent from weak DSNs."""
-    dockerfile = DOCKERFILE.read_text(encoding="utf-8")
-
-    assert "postgresql://soundspan:soundspan@localhost" not in dockerfile
-    assert "/data/secrets/postgres_password" in dockerfile
-
-
 def test_postgres_listen_localhost_only() -> None:
     """Embedded PostgreSQL must listen only on the container loopback interface."""
     dockerfile = DOCKERFILE.read_text(encoding="utf-8")
@@ -376,38 +368,76 @@ def test_postgres_pg_hba_not_world_open() -> None:
     assert "127.0.0.1/32" in dockerfile
 
 
-def test_postgres_password_migration_for_existing_volumes() -> None:
-    """Startup must synchronize the password for new and existing database users."""
-    dockerfile = DOCKERFILE.read_text(encoding="utf-8")
-    start_script = _heredoc(dockerfile, "/app/start.sh")
-    credentials_script = POSTGRES_CREDENTIALS.read_text(encoding="utf-8")
+def _postgres_startup(tmp_path: Path) -> str:
+    """Exercise secret resolution and both helper calls without starting Postgres."""
+    script = _heredoc(DOCKERFILE.read_text(encoding="utf-8"), "/app/start.sh")
+    url = script[
+        script.index("# Resolve the PostgreSQL URL") : script.index("# Clean up stale PID")
+    ]
+    role = script[
+        script.index("# Create the user if needed") : script.index(
+            'gosu postgres psql -tc "SELECT 1 FROM pg_database'
+        )
+    ]
+    startup = _secret_resolution_block(script, tmp_path) + url + role
+    return startup.replace("/app/aio-postgres-credentials.sh", 'bash "$HELPER"')
 
-    assert re.search(
-        r"(?im)^COPY\s+(?:--\S+\s+)*scripts/aio-postgres-credentials\.sh\s+"
-        r"/app/aio-postgres-credentials\.sh\s*$",
-        dockerfile,
-    )
-    assert re.search(
-        r"(?m)^\s*/app/aio-postgres-credentials\.sh\s+sync-role(?:\s*(?:#.*)?)?$",
-        start_script,
-    )
 
-    role_absent_branch = re.search(
-        r"(?is)\bif\s+!\s+.*?\bpg_roles\b.*?\brolname\s*=\s*['\"]soundspan['\"]"
-        r".*?\bthen\b(?P<body>.*?)\bfi\b",
-        credentials_script,
+def _mock_postgres(tmp_path: Path) -> None:
+    """Check the role password without recording it in test output."""
+    gosu = tmp_path / "gosu"
+    gosu.write_text(
+        r"""#!/usr/bin/env bash
+set -eu
+test "$POSTGRES_PASSWORD" = "$(cat postgres_password)"
+case "${!#}" in
+    *pg_roles*) if test "$ROLE" = existing; then echo 1; fi ;;
+    *"CREATE USER soundspan"*) touch created ;;
+    *) grep -Fq "ALTER USER soundspan WITH PASSWORD :'postgres_password';"
+       touch synced ;;
+esac
+""",
+        encoding="utf-8",
     )
-    assert role_absent_branch is not None
-    assert re.search(
-        r"\bCREATE\s+USER\s+soundspan\b",
-        role_absent_branch.group("body"),
-        re.IGNORECASE,
+    gosu.chmod(0o700)
+
+
+@pytest.mark.parametrize("source", ["generated", "persisted", "provided"])
+def test_postgres_startup_credentials(tmp_path: Path, source: str) -> None:
+    """Pass the resolved password to both helpers on fresh and existing volumes."""
+    _mock_postgres(tmp_path)
+    env = {
+        "PATH": f"{tmp_path}:{os.environ['PATH']}",
+        "HELPER": str(POSTGRES_CREDENTIALS),
+        "ROLE": "existing" if source == "persisted" else "missing",
+    }
+    password = tmp_path / "postgres_password"
+    fixture = "fixture:/?#@%+"
+    if source == "persisted":
+        password.write_text(fixture, encoding="utf-8")
+    elif source == "provided":
+        env["POSTGRES_PASSWORD"] = fixture
+
+    check_url = """
+DATABASE_URL="$DATABASE_URL" node -e '
+    const url = new URL(process.env.DATABASE_URL);
+    const pw = require("node:fs").readFileSync("postgres_password", "utf8");
+    if (!pw || decodeURIComponent(url.password) !== pw) process.exit(1);
+'
+"""
+    subprocess.run(
+        ["bash", "-c", _postgres_startup(tmp_path) + check_url],
+        cwd=tmp_path,
+        env=env,
+        check=True,
+        timeout=15,
     )
-    assert re.search(
-        r"\bALTER\s+USER\s+soundspan\s+WITH\s+PASSWORD\s+:'postgres_password'\s*;",
-        credentials_script,
-        re.IGNORECASE,
-    )
+    assert (tmp_path / "synced").exists()
+    assert (tmp_path / "created").exists() == (source != "persisted")
+    if source == "generated":
+        assert password.stat().st_size == 64
+    else:
+        assert password.read_text(encoding="utf-8") == fixture
 
 
 def test_analysis_tuning_env_is_parameterized() -> None:

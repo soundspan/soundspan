@@ -553,7 +553,7 @@ secure_secret_file /data/secrets/internal_api_secret
 secure_secret_file /data/secrets/postgres_password
 
 # Resolve the PostgreSQL URL after its validated password is persisted.
-DATABASE_URL=$(/app/aio-postgres-credentials.sh database-url)
+DATABASE_URL=$(POSTGRES_PASSWORD="$POSTGRES_PASSWORD" /app/aio-postgres-credentials.sh database-url)
 
 # Clean up stale PID file if exists
 rm -f /data/postgres/postmaster.pid 2>/dev/null || true
@@ -579,7 +579,8 @@ fi
 gosu postgres $PG_BIN/pg_ctl -D /data/postgres -o "-c listen_addresses=127.0.0.1" -w start
 
 # Create the user if needed, then always synchronize its persisted password.
-/app/aio-postgres-credentials.sh sync-role
+POSTGRES_PASSWORD="$POSTGRES_PASSWORD" /app/aio-postgres-credentials.sh sync-role
+unset POSTGRES_PASSWORD
 gosu postgres psql -tc "SELECT 1 FROM pg_database WHERE datname = 'soundspan'" | grep -q 1 || \
     gosu postgres psql -c "CREATE DATABASE soundspan OWNER soundspan;"
 
