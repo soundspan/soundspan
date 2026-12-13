@@ -8,6 +8,14 @@ import { FullPlayer } from "./FullPlayer";
 import { OverlayPlayer } from "./OverlayPlayer";
 import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
 
+// A transform here would anchor the fixed players to a zero-height wrapper.
+// OverlayPlayer owns the slide and drag transforms on its fixed element.
+const playerFade = {
+    initial: { opacity: 0 },
+    animate: { opacity: 1 },
+    exit: { opacity: 0 },
+};
+
 /**
  * UniversalPlayer - Manages player UI rendering based on mode and device
  * NOTE: The AudioElement is rendered by ConditionalAudioProvider, NOT here
@@ -44,9 +52,8 @@ export function UniversalPlayer() {
                         {playerMode === "overlay" && hasMedia ? (
                             <motion.div
                                 key="overlay-player"
-                                initial={{ opacity: 0, y: 18, scale: 0.995 }}
-                                animate={{ opacity: 1, y: 0, scale: 1 }}
-                                exit={{ opacity: 0, y: 52, scale: 0.992 }}
+                                className="relative z-[9999]"
+                                {...playerFade}
                                 transition={{
                                     duration: 0.2,
                                     ease: [0.22, 1, 0.36, 1],
@@ -58,9 +65,8 @@ export function UniversalPlayer() {
                             /* On mobile/tablet: only mini player (no full player) */
                             <motion.div
                                 key="mini-player"
-                                initial={{ opacity: 0, y: 20 }}
-                                animate={{ opacity: 1, y: 0 }}
-                                exit={{ opacity: 0, y: 20 }}
+                                className="relative z-50"
+                                {...playerFade}
                                 transition={{
                                     duration: 0.2,
                                     ease: [0.22, 1, 0.36, 1],
@@ -79,9 +85,8 @@ export function UniversalPlayer() {
                         {playerMode === "overlay" && hasMedia && (
                             <motion.div
                                 key="desktop-overlay-player"
-                                initial={{ opacity: 0, y: 18, scale: 0.995 }}
-                                animate={{ opacity: 1, y: 0, scale: 1 }}
-                                exit={{ opacity: 0, y: 22, scale: 0.998 }}
+                                className="relative z-[9999]"
+                                {...playerFade}
                                 transition={{
                                     duration: 0.18,
                                     ease: [0.22, 1, 0.36, 1],

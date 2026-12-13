@@ -10,9 +10,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The frontend uses the runtime dependencies from 2.7.3, including Next.js 16.4.6, Framer Motion 14.14.0 and React Query 5.108.4.
+
 ### Fixed
 
+- The player overlay stays on screen as it opens and closes. Playback buttons stay above the tabs on short screens. In landscape on phones and tablets, the artwork and track details sit beside the controls.
+- Desktop playback controls stay centered as audio quality information loads. The player reserves space for Match Vibe while it checks availability.
+
 ## [2.7.4] - 2026-12-13
+
+**Withdrawn.** Users reported flickering and missing player controls. Skip this version.
 
 ### Added
 
