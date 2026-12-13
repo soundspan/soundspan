@@ -46,14 +46,15 @@ Federation (#451) amplifies this on both sides: a host reorganizing files floods
 **Primary content identity: an audio-stream hash.** Not a whole-file hash — tags live *inside* audio files (ID3, Vorbis comments, MP4 atoms), so a whole-file hash changes on every retag and would defeat the Picard retag-and-rename case. Instead, hash only the encoded audio packets, which survive any tag edit:
 
 ```
-ffmpeg -i <file> -map 0:a:0 -c copy -f streamhash -   # e.g. "0,a,SHA256=..."
+ffmpeg -abort_on empty_output -i <file> -map 0:a:0 -c copy -f hash -hash sha256 -   # SHA256=<hex>
 ```
 
-Demux-only (no decode), so it is I/O-bound like a plain byte hash. ffmpeg is already shipped for transcoding. Properties:
+The [hash muxer](https://ffmpeg.org/ffmpeg-formats.html#hash) combines all mapped streams into one digest. Mapping only the first audio stream and copying its packets preserves the stored `sha256:<hex>` identity across retags. This operation is I/O-bound and requires no decoding. Properties:
 
 - **Retag / rename / move:** audio packets unchanged → hash unchanged → exact identity match.
 - **Quality upgrade (re-rip, re-encode, mp3→flac):** audio packets differ → hash differs → correctly treated as *replacement*, never mistaken for the same bytes.
 - **Untagged files:** hash works where tag-based keys can't.
+- **Empty streams:** FFmpeg exits with an error if it copies no packets. The scanner returns no hash because the digest of zero bytes is identical for all empty streams.
 
 Schema:
 
@@ -78,7 +79,8 @@ The tension in any durable-identity scheme: identity by **location** (path) vers
 
 1. **A file present at a known `filePath` IS that track.** The existing upsert keyed on `filePath` stays authoritative; no content check may override a path match.
    - Same path, same `audioHash` → unchanged (or pure retag: refresh tag-derived metadata only).
-   - Same path, **different non-null `audioHash`** → **replacement**: keep `Track.id`, update file fields + hash, re-queue audio analysis, CLAP embedding, and transcode-cache invalidation for that row. A hash failure leaves derived data intact because content identity is unknown: the stored hash is retained as the comparison baseline, and the backfill retries hashing later. This is the "upgraded file at the exact path" rule: identity survives, derived data refreshes. (Consequence, accepted: overwriting a path with a genuinely different recording keeps the old row's id. Path wins by design.)
+   - Same path, **different non-null `audioHash`** → **replacement**. Keep `Track.id`, update the file fields and hash, re-queue audio analysis and CLAP embedding, and invalidate the transcode cache.
+   - Same path, **hash failure**. The scanner keeps any stored hash as the comparison baseline and skips replacement processing. A detected content change still clears track loudness and true peak. Startup backfill retries only tracks with a null hash. A retained hash can remain stale until a later file change triggers another hash attempt.
 2. **Content tiers arbitrate the leftovers.** Paths that disappeared this scan are matched against (a) paths that appeared this scan and (b) — thanks to soft delete — files that appear in *any future* scan, via the removed pool (below). First match wins:
    1. `audioHash` equal — exact, works for untagged files, immune to retags;
    2. `recordingMbid` equal (duration ignored — upgrades may change master);
