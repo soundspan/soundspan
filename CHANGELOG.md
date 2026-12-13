@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Library scans and backfills preserve audio hashes on FFmpeg versions that emit the extended `streamhash` report. This restores exact matching for moved and retagged tracks.
+
 ## [2.7.3] - 2026-12-11
 
 ### Added

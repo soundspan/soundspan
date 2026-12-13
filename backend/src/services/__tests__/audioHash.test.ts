@@ -1,4 +1,5 @@
 import { execFileSync } from "child_process";
+import { createHash } from "crypto";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
@@ -65,10 +66,10 @@ describe("computeAudioStreamHash (unit)", () => {
         mockExecFile.mockReset();
     });
 
-    it("returns an algorithm-prefixed lowercase hash from streamhash output", async () => {
+    it("normalizes the single SHA-256 digest from the hash muxer", async () => {
         mockExecFileResult(
             null,
-            "0,a,SHA256=301ED5B7E54808DBB8B3DE0B57A05D5CDAB1BCC69E1594E414952E6D2CEC59E8\n",
+            "SHA256=301ED5B7E54808DBB8B3DE0B57A05D5CDAB1BCC69E1594E414952E6D2CEC59E8\r\n",
         );
 
         const hash = await computeAudioStreamHash("/music/a.flac");
@@ -79,7 +80,7 @@ describe("computeAudioStreamHash (unit)", () => {
     });
 
     it("invokes ffmpeg demux-only against the first audio stream", async () => {
-        mockExecFileResult(null, "0,a,SHA256=abc123\n");
+        mockExecFileResult(null, `SHA256=${"ab".repeat(32)}\n`);
 
         await computeAudioStreamHash("/music/a.flac");
 
@@ -101,7 +102,7 @@ describe("computeAudioStreamHash (unit)", () => {
             "-c",
             "copy",
             "-f",
-            "streamhash",
+            "hash",
             "-hash",
             "sha256",
             "-",
@@ -122,16 +123,22 @@ describe("computeAudioStreamHash (unit)", () => {
         expect(hash).toBeNull();
     });
 
-    it("returns null when the output has no parsable hash line", async () => {
-        mockExecFileResult(null, "unexpected output\n");
-
-        const hash = await computeAudioStreamHash("/music/a.flac");
-
-        expect(hash).toBeNull();
+    it.each([
+        ["missing digest", ""],
+        ["short digest", "SHA256=abc123\n"],
+        ["non-hex digest", `SHA256=${"z".repeat(64)}\n`],
+        ["wrong algorithm", `SHA512=${"ab".repeat(32)}\n`],
+        ["multiple digests", `SHA256=${"ab".repeat(32)}\n`.repeat(2)],
+        ["extra output", `#header\nSHA256=${"ab".repeat(32)}\n`],
+    ])("returns null for %s", async (_reason, stdout) => {
+        mockExecFileResult(null, stdout);
+        await expect(
+            computeAudioStreamHash("/music/a.flac"),
+        ).resolves.toBeNull();
     });
 
     it("bounds the ffmpeg invocation with a timeout", async () => {
-        mockExecFileResult(null, "0,a,SHA256=abc123\n");
+        mockExecFileResult(null, `SHA256=${"ab".repeat(32)}\n`);
 
         await computeAudioStreamHash("/music/a.flac");
 
@@ -197,11 +204,30 @@ describeIntegration("computeAudioStreamHash (real ffmpeg)", () => {
         fs.rmSync(tmpDir, { recursive: true, force: true });
     });
 
-    it("produces identical hashes for a file and its retagged copy", async () => {
+    it("hashes the encoded audio packets and preserves the digest across retags", async () => {
+        const packets = execFileSync(
+            FFMPEG,
+            [
+                "-v",
+                "error",
+                "-i",
+                original,
+                "-map",
+                "0:a:0",
+                "-c",
+                "copy",
+                "-f",
+                "data",
+                "-",
+            ],
+            { timeout: 5000, maxBuffer: 1024 * 1024 },
+        );
+        expect(packets.length).toBeGreaterThan(0);
+        const expected = createHash("sha256").update(packets).digest("hex");
         const hashOriginal = await computeAudioStreamHash(original);
         const hashRetagged = await computeAudioStreamHash(retagged);
 
-        expect(hashOriginal).toMatch(/^sha256:[0-9a-f]{64}$/);
+        expect(hashOriginal).toBe(`sha256:${expected}`);
         expect(hashRetagged).toBe(hashOriginal);
     });
 
