@@ -1,5 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 
+// Route every fixture request through Playwright, including after reload.
+test.use({ serviceWorkers: "block" });
+
 const track = {
     id: "layout-track",
     title: "A track with a long title that has to fit beside the controls",
@@ -216,7 +219,8 @@ for (const width of [390, 1080]) {
         page,
     }) => {
         const errors: string[] = [];
-        page.on("pageerror", (error) => errors.push(error.message));
+        const recordError = (error: Error) => errors.push(error.message);
+        page.on("pageerror", recordError);
         await loadPlayer(page, width);
         const play = page.getByRole("button", { name: "Play", exact: true });
         const open = page.getByRole("button", {
@@ -224,7 +228,12 @@ for (const width of [390, 1080]) {
         });
         await expect(open).toBeEnabled();
         await expect(page.getByText(track.title).first()).toBeVisible();
-        await page.reload();
+        expect(errors).toEqual([]);
+        // WebKit reports canceled prefetches from the outgoing document as
+        // page errors. Resume error checks when the new document commits.
+        page.off("pageerror", recordError);
+        await page.reload({ waitUntil: "commit" });
+        page.on("pageerror", recordError);
         await expect(open).toBeEnabled();
         await play.click();
         await page.mouse.move(1, 1);
