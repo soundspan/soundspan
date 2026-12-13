@@ -46,7 +46,7 @@ Federation (#451) amplifies this on both sides: a host reorganizing files floods
 **Primary content identity: an audio-stream hash.** Not a whole-file hash — tags live *inside* audio files (ID3, Vorbis comments, MP4 atoms), so a whole-file hash changes on every retag and would defeat the Picard retag-and-rename case. Instead, hash only the encoded audio packets, which survive any tag edit:
 
 ```
-ffmpeg -i <file> -map 0:a:0 -c copy -f hash -hash sha256 -   # SHA256=<hex>
+ffmpeg -abort_on empty_output -i <file> -map 0:a:0 -c copy -f hash -hash sha256 -   # SHA256=<hex>
 ```
 
 The [hash muxer](https://ffmpeg.org/ffmpeg-formats.html#hash) combines all mapped streams into one digest. Mapping only the first audio stream and copying its packets preserves the stored `sha256:<hex>` identity across retags. This operation is I/O-bound and requires no decoding. Properties:
@@ -54,6 +54,7 @@ The [hash muxer](https://ffmpeg.org/ffmpeg-formats.html#hash) combines all mappe
 - **Retag / rename / move:** audio packets unchanged → hash unchanged → exact identity match.
 - **Quality upgrade (re-rip, re-encode, mp3→flac):** audio packets differ → hash differs → correctly treated as *replacement*, never mistaken for the same bytes.
 - **Untagged files:** hash works where tag-based keys can't.
+- **Empty streams:** FFmpeg exits with an error if it copies no packets. The scanner returns no hash because the digest of zero bytes is identical for all empty streams.
 
 Schema:
 

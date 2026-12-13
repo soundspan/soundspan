@@ -91,6 +91,8 @@ describe("computeAudioStreamHash (unit)", () => {
             "-nostats",
             "-v",
             "error",
+            "-abort_on",
+            "empty_output",
             "-probesize",
             "5M",
             "-analyzeduration",
@@ -229,6 +231,18 @@ describeIntegration("computeAudioStreamHash (real ffmpeg)", () => {
 
         expect(hashOriginal).toBe(`sha256:${expected}`);
         expect(hashRetagged).toBe(hashOriginal);
+    });
+
+    it("returns null for a valid audio stream with zero packets", async () => {
+        const empty = path.join(tmpDir, "empty.flac");
+        execFileSync(
+            FFMPEG,
+            ["-v", "error", "-i", original, "-t", "0", "-c", "copy", empty],
+            { timeout: 5000 },
+        );
+
+        expect(fs.statSync(empty).size).toBeGreaterThan(0);
+        await expect(computeAudioStreamHash(empty)).resolves.toBeNull();
     });
 
     it("returns null for a file that is not audio", async () => {

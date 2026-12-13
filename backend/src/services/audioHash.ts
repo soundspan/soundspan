@@ -25,7 +25,7 @@ const HASH_OUTPUT_PATTERN = /^SHA256=([0-9a-fA-F]{64})(?:\r?\n)?$/;
  *
  * @param filePath Absolute path to the audio file.
  * @returns `"sha256:<hex>"` on success, or null when the file cannot be
- *   hashed (missing, corrupt, no audio stream, ffmpeg failure/timeout).
+ *   hashed (missing, corrupt, no audio packets, ffmpeg failure/timeout).
  *   Callers treat null as "identity unknown" and fall back to tag tiers.
  */
 export async function computeAudioStreamHash(
@@ -44,6 +44,9 @@ export async function computeAudioStreamHash(
         "-nostats",
         "-v",
         "error",
+        // All empty streams share one digest, which would falsely match tracks.
+        "-abort_on",
+        "empty_output",
         // Pin ffmpeg's current probe defaults so a build cannot raise them.
         "-probesize",
         "5M",
