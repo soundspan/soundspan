@@ -216,10 +216,11 @@ Album downloads run through a queue. One album downloads at a time across the wh
 Open `Activity → Active` as an admin to see your active downloads.
 
 - `Cancel` stops a queued album or artist download before its worker starts. Cancelling an artist does not stop albums already queued separately. Approved music requests and playlist imports keep their downloads.
-- YouTube video downloads have their own stop control. `Cancellation pending` means the provider has yet to confirm the stop.
-- `Cancel all` applies to the displayed jobs with a Cancel button. Its count excludes protected and unsupported jobs. If a stop fails, check the named jobs and retry each one that still needs to stop.
+- For a running YouTube Music library album, `Cancel` asks the provider to stop the saved transfer. Soundspan verifies both the job and the album. A shared transfer stays active. YouTube video downloads use a separate stop control.
+- `Cancellation pending` means the stop is unconfirmed. The download can still finish. Check Activity for the result. If the request fails or is interrupted, check the transfer before selecting `Retry cancellation`. Repeating a stop does not delete downloaded files.
+- `Cancel all` applies to the displayed jobs with a `Cancel` or `Retry cancellation` button. It sends up to three requests at a time. Check each named failure before retrying.
 - `Manage in Lidarr` means the transfer stays active. Lidarr queue removal can delete downloaded data. Soundspan leaves the transfer, files and monitoring settings alone.
-- `Dismiss` hides a running library download from your Activity. Work continues. A fallback that returns to the queue can appear again. Clearing history only hides finished entries.
+- `Dismiss` hides a running library download from your Activity without sending a stop or withdrawing a pending one. Running TIDAL and Soulseek transfers and albums without verified transfer IDs have no stop control here. A fallback that returns to the queue can appear again. Clearing history only hides finished entries.
 
 #### Retrying downloads
 

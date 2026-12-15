@@ -402,12 +402,27 @@ class YouTubeDownloadService {
     async getAlbumDownloadJobStatus(
         jobId: string,
         browseId?: string,
+        signal?: AbortSignal,
     ): Promise<YtAlbumDownloadJobStatus> {
         const response = await this.client.get<unknown>(
             albumTransferPath(jobId),
-            albumRequest,
+            { ...albumRequest, signal },
         );
         return readAlbumSnapshot(response.data, jobId, browseId);
+    }
+
+    /** Request a stop of a verified album. The returned job can still be active. */
+    async cancelAlbumDownload(
+        jobId: string,
+        browseId: string,
+        signal: AbortSignal,
+    ): Promise<YtAlbumDownloadJobStatus> {
+        const expected = requireBrowseId(browseId);
+        const response = await this.client.delete<unknown>(
+            albumTransferPath(jobId),
+            { ...albumRequest, signal },
+        );
+        return readAlbumSnapshot(response.data, jobId, expected);
     }
 
     /**

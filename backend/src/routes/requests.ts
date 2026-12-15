@@ -81,6 +81,14 @@ function sendReviewConflict(
     reason: RequestConflictReason,
     action: "approved" | "denied",
 ) {
+    if (reason === "cancellation_pending") {
+        return sendRouteError(
+            res,
+            409,
+            "Wait for the current download to finish before approving this request",
+            { code: reason },
+        );
+    }
     const message =
         reason === "open_request_exists"
             ? "This user already has an open request for this album"
@@ -550,7 +558,7 @@ router.post(
  *       401: { description: Not authenticated }
  *       403: { description: Admin access required }
  *       404: { description: Request not found }
- *       409: { description: Conflict code is not_reviewable or open_request_exists }
+ *       409: { description: "Conflict code is not_reviewable, open_request_exists or cancellation_pending" }
  */
 router.post("/:id/approve", requireAdmin, asyncHandler(handleApprove));
 

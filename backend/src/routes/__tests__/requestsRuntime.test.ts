@@ -477,6 +477,12 @@ describe("requests route runtime", () => {
             "open_request_exists",
             "This user already has an open request for this album",
         ],
+        [
+            "/:id/approve",
+            mockApproveRequest,
+            "cancellation_pending",
+            "Wait for the current download to finish before approving this request",
+        ],
     ] as const)(
         "maps review conflicts on %s",
         async (path, service, reason, message) => {

@@ -68,6 +68,7 @@ mock.module("@/lib/auth-context", {
 mock.module("@/lib/download-context", {
     namedExports: {
         useDownloadContext: () => ({
+            downloadBatch: { observe: () => undefined },
             pendingDownloads: [],
             downloadStatus: {
                 activeDownloads: state.downloads,

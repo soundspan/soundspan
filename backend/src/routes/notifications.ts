@@ -319,7 +319,7 @@ router.get(
  * /api/notifications/downloads/active:
  *   get:
  *     summary: Get active downloads
- *     description: Returns up to 200 visible pending or processing jobs, newest first, with cancelAction (cancel, shared, lidarr or unavailable)
+ *     description: Returns up to 200 visible pending or processing jobs, newest first, with cancelAction (cancel, pending, retry, finished, shared, lidarr or unavailable)
  *     tags: [Notifications]
  *     security:
  *       - apiKeyAuth: []

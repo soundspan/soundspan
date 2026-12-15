@@ -96,8 +96,10 @@ beforeEach(() => {
     stop = async () => ({ success: true, status: "cancelled" });
 });
 
-async function mount(t: TestContext) {
+async function mount(t: TestContext, popup = false) {
     const { DownloadProvider } = await import("../../lib/download-context");
+    const { DownloadNotifications } =
+        await import("../../components/DownloadNotifications");
     const { ActivityPanel } =
         await import("../../components/layout/ActivityPanel");
     const { createRoot } = await import("react-dom/client");
@@ -122,6 +124,7 @@ async function mount(t: TestContext) {
                         activeTab,
                         onToggle: () => undefined,
                     }),
+                    popup && React.createElement(DownloadNotifications),
                 ),
             ),
         );
@@ -133,6 +136,16 @@ async function mount(t: TestContext) {
         );
     return { element, render, all };
 }
+
+test("a failed stop does not report a failed dismissal in the popup", async (t) => {
+    stop = async () => {
+        throw new Error("network");
+    };
+    const { element, all } = await mount(t, true);
+    await React.act(async () => all()?.click());
+    assert.match(element.textContent ?? "", /Could not confirm.*A job 0/i);
+    assert.doesNotMatch(element.textContent ?? "", /Could not dismiss/i);
+});
 
 test("a new admin cannot see or stop jobs from the previous poll or a late response", async (t) => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -204,6 +217,128 @@ test("a failed library refresh after a stop warns and a successful poll clears t
     });
     assert.equal(freshPoll.mock.callCount(), 1);
     assert.doesNotMatch(element.textContent ?? "", /could not refresh/i);
+});
+
+async function pollLibrary(t: TestContext) {
+    await React.act(async () => {
+        window.dispatchEvent(new CustomEvent("download-status-changed"));
+        t.mock.timers.tick(0);
+    });
+}
+
+function albumPoll(action: string) {
+    return async () =>
+        rows("A").map((row) => ({
+            ...row,
+            status: "processing",
+            cancelAction: action,
+        }));
+}
+
+test("a retry stays pending after polling behind History or a closed mobile panel", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    library = albumPoll("retry");
+    const { element, render, all } = await mount(t);
+    for (const hidden of ["history", "closed mobile"]) {
+        const hold = Promise.withResolvers<unknown>();
+        stop = () => hold.promise;
+        library = albumPoll("retry");
+        await pollLibrary(t);
+        assert.ok(all());
+        await React.act(async () => all()?.click());
+        mobile = hidden === "closed mobile";
+        await render("history", !mobile);
+        await pollLibrary(t);
+        library = async () => {
+            throw new Error("offline");
+        };
+        await React.act(async () =>
+            hold.resolve({ success: true, deleted: false, status: "pending" }),
+        );
+        await React.act(async () => t.mock.timers.tick(0));
+        await render();
+        assert.match(element.textContent ?? "", /Cancellation pending/, hidden);
+        assert.doesNotMatch(
+            element.textContent ?? "",
+            /Cancel all|Retry cancellation/,
+        );
+        assert.match(element.textContent ?? "", /could not refresh/i);
+    }
+});
+
+test("a retry response supersedes a sending poll until a later successful poll", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    library = albumPoll("cancel");
+    const hold = Promise.withResolvers<unknown>();
+    stop = () => hold.promise;
+    const { element, all } = await mount(t);
+    await React.act(async () => all()?.click());
+    library = albumPoll("pending");
+    await pollLibrary(t);
+    assert.match(element.textContent ?? "", /Cancellation pending/);
+    library = async () => {
+        throw new Error("offline");
+    };
+    await React.act(async () =>
+        hold.reject(
+            Object.assign(new Error("offline"), {
+                status: 503,
+                data: { code: "retry" },
+            }),
+        ),
+    );
+    await React.act(async () => t.mock.timers.tick(0));
+    assert.match(element.textContent ?? "", /Retry cancellation/);
+    assert.doesNotMatch(element.textContent ?? "", /Cancellation pending/);
+    library = albumPoll("pending");
+    await pollLibrary(t);
+    assert.match(element.textContent ?? "", /Cancellation pending/);
+    assert.doesNotMatch(element.textContent ?? "", /Retry cancellation/);
+});
+
+test("later batch entries cannot overwrite a fresh poll of an earlier stop", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const threeAlbums =
+        (...actions: string[]) =>
+        async () =>
+            rows("A", 3).map((row, i) => ({
+                ...row,
+                status: "processing",
+                cancelAction: actions[i],
+            }));
+    library = threeAlbums("cancel", "cancel", "cancel");
+    const hold = Promise.withResolvers<unknown>();
+    stop = async (id) => {
+        if (id === "A2") return hold.promise;
+        const finished = id === "A0";
+        throw Object.assign(new Error("conflict"), {
+            status: finished ? 409 : 503,
+            data: { code: finished ? "finished" : "retry" },
+        });
+    };
+    const { element, all } = await mount(t);
+    await React.act(async () => all()?.click());
+    assert.deepEqual(requested, ["A0", "A1", "A2"]);
+    library = threeAlbums("finished", "pending", "cancel");
+    await pollLibrary(t);
+    library = async () => {
+        throw new Error("offline");
+    };
+    await React.act(async () =>
+        hold.resolve({ success: true, deleted: false, status: "pending" }),
+    );
+    await React.act(async () => t.mock.timers.tick(0));
+    assert.match(element.textContent ?? "", /provider.*finished/i);
+    assert.ok(element.querySelector('[aria-label="Dismiss A job 0"]'));
+    assert.equal(
+        element.textContent?.match(/Cancellation pending/g)?.length,
+        2,
+    );
+    assert.doesNotMatch(
+        element.textContent ?? "",
+        /Cancel all|Retry cancellation/,
+    );
+    assert.match(element.textContent ?? "", /could not refresh/i);
 });
 
 test("a failed YouTube poll warns while library actions stay available", async (t) => {

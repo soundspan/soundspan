@@ -44,7 +44,7 @@ function usePopupJobs() {
         (job) => job.status === "completed" || job.status === "failed",
     );
     const failed = allJobs.filter(
-        (job) => results.get(activityDownloadKey(job))?.outcome === "failed",
+        (job) => results.get(activityDownloadKey(job))?.dismissFailed,
     );
     return {
         allJobs,

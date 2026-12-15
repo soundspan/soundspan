@@ -1,4 +1,4 @@
-import { Prisma } from "@prisma/client";
+import { Prisma, type DownloadJob } from "@prisma/client";
 import { asPlainObject } from "../../utils/plainObject";
 import type { DownloadSource } from "../downloadSourcePolicy";
 
@@ -7,6 +7,21 @@ const processorSources = [
     "tidal",
     "soulseek",
 ] as const satisfies readonly DownloadSource[];
+
+/** Confirm that a legacy or interactive job is managed by Lidarr. */
+export function hasLidarrReference(job: DownloadJob): boolean {
+    const metadata = asPlainObject(job.metadata);
+    return Boolean(
+        job.lidarrRef ||
+        job.lidarrAlbumId ||
+        job.correlationId ||
+        metadata.downloadId ||
+        metadata.lidarrAlbumId ||
+        metadata.source === "lidarr-auto-grab" ||
+        metadata.interactiveDownload ||
+        metadata.currentSource === "lidarr",
+    );
+}
 
 /** Album processors own progress and completion until they explicitly hand off the job. */
 export function hasProviderProcessor(metadata: unknown): boolean {

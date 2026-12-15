@@ -1,5 +1,6 @@
 "use client";
 
+import { useLayoutEffect } from "react";
 import { Download, Music, Disc } from "lucide-react";
 import { cn } from "@/utils/cn";
 import { formatRelativeTime } from "@/utils/formatTime";
@@ -79,20 +80,86 @@ function DownloadDetails({ item }: { item: Item }) {
 }
 
 function guidance(item: Item) {
+    if (item.cancelAction === "finished")
+        return "The provider finished. Waiting for the library update.";
     if (item.cancelAction === "lidarr")
         return "Manage in Lidarr. Dismissing keeps the transfer running.";
     if (item.cancelAction === "shared")
-        return "An approved request needs this download.";
+        return "Another job or approved request needs this download.";
+    if (item.cancelAction === "retry")
+        return "Cancellation unconfirmed for " + item.subject + ".";
     if (item.status === "processing")
         return "Dismissing keeps the transfer running.";
     return "Cancellation unavailable.";
 }
 
-function DownloadRow({ item, actions }: { item: Item; actions: Actions }) {
-    const result = actions.results.get(activityDownloadKey(item));
-    const pending = result?.outcome === "pending";
+type RowProps = { item: Item; actions: Actions };
+
+function RowActions({ item, actions }: RowProps) {
     const cancel = canCancelDownload(item);
-    const label = cancel ? "Cancel" : "Dismiss";
+    const dismiss =
+        item.status === "processing" && item.metadata?.ytSidecarJob !== true;
+    const retry = item.cancelAction === "retry";
+    if (!cancel && !dismiss) return null;
+    const buttonStyle =
+        "min-h-9 px-1 text-xs text-white/80 hover:text-red-400 disabled:opacity-50";
+    return (
+        <div className="flex shrink-0 flex-col items-end">
+            {cancel && (
+                <button
+                    type="button"
+                    onClick={() => void actions.run([item], "cancel")}
+                    disabled={actions.busy}
+                    className={buttonStyle}
+                    aria-label={
+                        (retry ? "Retry cancellation for " : "Cancel ") +
+                        item.subject
+                    }
+                >
+                    {retry ? "Retry cancellation" : "Cancel"}
+                </button>
+            )}
+            {dismiss && (
+                <button
+                    type="button"
+                    onClick={() => void actions.run([item], "dismiss")}
+                    disabled={actions.busy}
+                    className={buttonStyle}
+                    aria-label={"Dismiss " + item.subject}
+                >
+                    Dismiss
+                </button>
+            )}
+        </div>
+    );
+}
+
+function RowStatus({ item, actions }: RowProps) {
+    const bulk = item.metadata?.ytSidecarJob === true;
+    const pending =
+        item.cancelAction === "pending" ||
+        (bulk &&
+            actions.results.get(activityDownloadKey(item))?.outcome ===
+                "pending");
+    if (pending)
+        return (
+            <p role="status" className="mt-1 text-xs text-yellow-400">
+                Cancellation pending
+            </p>
+        );
+    if (bulk || (item.status !== "processing" && canCancelDownload(item)))
+        return null;
+    return (
+        <p
+            className="mt-1 text-xs text-white/70 break-words"
+            role={item.cancelAction === "retry" ? "alert" : undefined}
+        >
+            {guidance(item)}
+        </p>
+    );
+}
+
+function DownloadRow({ item, actions }: RowProps) {
     return (
         <li className="px-3 py-3 flex items-start gap-3 border-b border-white/5">
             <GradientSpinner size="sm" className="mt-1 shrink-0" />
@@ -104,45 +171,48 @@ function DownloadRow({ item, actions }: { item: Item; actions: Actions }) {
                     {item.subject}
                 </p>
                 <DownloadDetails item={item} />
-                {pending && (
-                    <p role="status" className="mt-1 text-xs text-yellow-400">
-                        Cancellation pending
-                    </p>
-                )}
-                {!cancel && (
-                    <p className="mt-1 text-xs text-white/70">
-                        {guidance(item)}
-                    </p>
-                )}
+                <RowStatus item={item} actions={actions} />
             </div>
-            {(cancel || item.status === "processing") && (
-                <button
-                    type="button"
-                    onClick={() =>
-                        void actions.run([item], cancel ? "cancel" : "dismiss")
-                    }
-                    disabled={actions.busy}
-                    className="min-h-9 px-1 text-xs text-white/80 hover:text-red-400 disabled:opacity-50"
-                    aria-label={label + " " + item.subject}
-                >
-                    {label}
-                </button>
-            )}
+            <RowActions item={item} actions={actions} />
         </li>
     );
 }
 
-function BatchFeedback({ actions }: { actions: Actions }) {
-    const results = Array.from(actions.results.values());
-    const failed = results
-        .filter((r) => r.outcome === "failed")
-        .map((r) => r.subject);
-    const finished = results
-        .filter((r) => r.outcome === "finished")
-        .map((r) => r.subject);
+function feedbackFor(items: Item[], actions: Actions) {
+    const visible = new Map(
+        items.map((item) => [activityDownloadKey(item), item]),
+    );
+    const failed: string[] = [];
+    const dismissals: string[] = [];
+    const finished: string[] = [];
+    actions.results.forEach(({ outcome, source, dismissFailed }, key) => {
+        const item = visible.get(key);
+        if (!item && outcome === "finished") finished.push(source.subject);
+        if (!item) return;
+        if (dismissFailed) dismissals.push(item.subject);
+        else if (
+            outcome === "failed" &&
+            canCancelDownload(item) &&
+            item.cancelAction !== "retry"
+        )
+            failed.push(item.subject);
+    });
+    return { failed, dismissals, finished };
+}
+
+function BatchFeedback({
+    actions,
+    items,
+}: {
+    actions: Actions;
+    items: Item[];
+}) {
+    const { failed, dismissals, finished } = feedbackFor(items, actions);
+    const alert =
+        failed.length > 0 || dismissals.length > 0 || actions.refreshFailed;
     return (
         <>
-            {(failed.length > 0 || actions.refreshFailed) && (
+            {alert && (
                 <div
                     role="alert"
                     className="px-3 py-2 text-xs text-red-300 break-words"
@@ -151,6 +221,12 @@ function BatchFeedback({ actions }: { actions: Actions }) {
                         <p>
                             Could not confirm the action for {failed.join(", ")}
                             . Check the latest download status.
+                        </p>
+                    )}
+                    {dismissals.length > 0 && (
+                        <p>
+                            Could not dismiss {dismissals.join(", ")}. Try
+                            again.
                         </p>
                     )}
                     {actions.refreshFailed && (
@@ -194,17 +270,31 @@ function ActiveHeader({ items, actions }: { items: Item[]; actions: Actions }) {
 }
 
 function visibleItems(item: Item, actions: Actions): Item[] {
-    const outcome = actions.results.get(activityDownloadKey(item))?.outcome;
+    const result = actions.results.get(activityDownloadKey(item));
+    const outcome = result?.outcome;
     if (
-        outcome === "finished" ||
+        (outcome === "finished" &&
+            (result?.source === item ||
+                item.metadata?.ytSidecarJob === true)) ||
         outcome === "dismissed" ||
         outcome === "cancelled"
     )
         return [];
     if (
-        item.cancelAction === "cancel" &&
+        item.metadata?.ytSidecarJob === true ||
+        (!canCancelDownload(item) && item.cancelAction !== "pending")
+    )
+        return [item];
+    if (
+        outcome === "pending" &&
+        (item.cancelAction === "cancel" || result?.source === item)
+    )
+        return [{ ...item, cancelAction: "pending" }];
+    if (
+        result?.source === item &&
         (outcome === "shared" ||
             outcome === "lidarr" ||
+            outcome === "retry" ||
             outcome === "unavailable")
     ) {
         return [{ ...item, cancelAction: outcome }];
@@ -223,6 +313,10 @@ export function ActiveDownloadsTab({
     const query = useActiveDownloads({ enabled: queryEnabled });
     const items = downloads ?? query.downloads;
     const { downloadBatch } = useDownloadContext();
+    const { observe } = downloadBatch;
+    useLayoutEffect(() => {
+        if (queryEnabled) observe(items);
+    }, [observe, items, queryEnabled]);
     const actions = downloadActionsFor(
         downloadBatch,
         items,
@@ -256,7 +350,7 @@ function DownloadList({ items, actions }: { items: Item[]; actions: Actions }) {
                 <ActiveHeader items={visible} actions={actions} />
             )}
             <div className="flex-1 overflow-y-auto">
-                <BatchFeedback actions={actions} />
+                <BatchFeedback actions={actions} items={visible} />
                 {visible.length === 0 && !actions.refreshFailed && (
                     <div className="flex flex-col items-center py-12 text-center">
                         <Download
