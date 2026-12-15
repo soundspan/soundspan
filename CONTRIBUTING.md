@@ -82,7 +82,7 @@ Summary:
 
 - Backend automated tests: Jest + ts-jest under `backend/src/**/__tests__/`
 - Frontend CI-gated tests: unit tests under `frontend/tests/unit/`, component tests under `frontend/tests/component/`, and the standalone typecheck
-- Frontend Playwright tests: local/on-demand E2E flows under `frontend/tests/e2e/`
+- [Required Chromium journeys](docs/TESTING.md#required-chromium-journeys) use an isolated production frontend. Full E2E and predeploy runs use the configured server.
 - Backend manual diagnostics (not Jest): `backend/scripts/manual-tests/`
 - Python sidecars: all five sidecars have `pytest` suites under `services/*/tests/`
 
@@ -110,6 +110,8 @@ npm --prefix frontend run build
 npm --prefix frontend run test:unit
 npm --prefix frontend run test:component
 npm --prefix frontend run test:coverage
+(cd frontend && npm exec -- playwright install --only-shell chromium)
+npm --prefix frontend run test:journeys
 npm --prefix frontend run test:e2e
 npm --prefix frontend run test:predeploy
 ```
@@ -139,10 +141,11 @@ Enforcement jobs do not set `continue-on-error`. A failure in any of these jobs 
 - Enforcement Gates
 - Enforcement Gates Build runs `npm run verify:contract`, OpenAPI route synchronization and repository-wide formatting checks
 
-Visibility jobs set `continue-on-error` unless the repository variable `CI_NON_BLOCKING_TEST_VISIBILITY` is `false`. With the variable unset or set to any other value, their failures do not fail the workflow run:
+Frontend Quality Visibility always blocks pull requests. It runs lint, a production build, targeted unit coverage, component tests and the required Chromium journeys. On pushes and manual runs, it follows the visibility setting.
+
+The following jobs set `continue-on-error` unless `CI_NON_BLOCKING_TEST_VISIBILITY` is `false`.
 
 - Backend PostgreSQL Integration
-- Frontend Quality Visibility: frontend lint, build, targeted unit coverage, and component tests
 - Python Sidecar Tests: one job for each of the four sidecars
 - Helm Chart Visibility
 

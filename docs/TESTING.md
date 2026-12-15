@@ -74,6 +74,7 @@ These scripts intentionally run outside Jest because they are operator diagnosti
 ### Frontend Playwright tests
 
 - `*.spec.ts` for E2E flows.
+- `required/*.journey.ts` for [required Chromium journeys](#required-chromium-journeys).
 - `predeploy/` subtree for release-focused validation paths.
 - `predeploy/media-contract.spec.ts` validates media contract behavior (`Range` + `206`, CORS headers, content-type correctness; MP4 responses also get fast-start `moov` sanity checks).
 
@@ -287,6 +288,39 @@ long-audio test also self-skips when ffmpeg is unavailable.
 > `ALLOW_SCALE_TEST_REDIS_DB_ZERO=1` is set deliberately. The release workflow
 > uses database 13. Never point either URL at shared or production services.
 
+### Required Chromium journeys
+
+Install dependencies with `npm run setup:ci`. From the repository root, install the matching Playwright Chromium headless shell once per browser revision.
+
+```bash
+(cd frontend && npm exec -- playwright install --only-shell chromium)
+```
+
+Linux CI adds `--with-deps` to install operating system packages. Run the same suite locally with one command.
+
+```bash
+npm --prefix frontend run test:journeys
+```
+
+The command builds the production frontend. CI and `npm run verify:frontend` reuse the build with `npm --prefix frontend run test:journeys:built`. Leave port 41820 free. Playwright starts a private Next server on `127.0.0.1` and shuts down its process group on exit. Startup has 45 seconds. Each test has 30 seconds. The browser run has four minutes. The CI step has six minutes within a 30-minute job.
+
+The suite exercises the real frontend, browser storage, layout and native audio clock. Playwright supplies the API responses, test accounts, an in-memory WAV recording and simulated provider errors. No backend, live provider or personal library participates. The [predeploy suite](#frontend-e2e-on-host-run-1-ports-recommended) remains separate.
+
+- Session checks rejected credentials, reload, local removal of both tokens and protected navigation. The fixture keeps issued bearer tokens valid after logout to match the server.
+- Playback checks the active source and native time before and after pause, seek, resume and Next.
+- Queue checks the saved order and index, the previous recording and the current position across reload. It rejects a previous listener's queue and any attempt to save it under the next account.
+- Provider failure checks an unavailable YouTube Music stream, visible error feedback, bounded requests and native playback progress on the next recording.
+- M3U import checks order in the preview and both submissions, error feedback and a successful retry.
+- Player layout exercises all eleven fixture cases.
+
+The reporter matches all 16 cases by suite-relative path and title. Keep the expected cases in `frontend/tests/e2e/required/assessment.ts` in sync with intentional changes to the suite. A missing or extra case, a skip, a retry or an interrupted run fails the gate. The workflow publishes fixed labels, counts, durations and run status. It retains the summary artifact for one day. It uploads no traces, videos, screenshots, request bodies or raw test output.
+
+For a local failure, read `frontend/test-results/required/summary.md`. To diagnose one journey against the existing build, use the list reporter locally. Filtering or replacing the reporter bypasses the complete-suite check. Run the full command again before pushing.
+
+```bash
+(cd frontend && npm exec -- playwright test --config=playwright.required.config.ts --reporter=list playback.journey.ts)
+```
+
 ### Frontend E2E on host-run +1 ports (recommended)
 
 When a live/dev stack may already be using canonical ports (`3030`/`3006`), run local validation on `3031`/`3007`.
@@ -320,7 +354,7 @@ Quality visibility workflow:
 | -------------------------------------- | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Backend Tests + Coverage               | **Yes**      | Backend Jest tests plus coverage summary and artifacts. The summary step fails the job below the `COVERAGE_*_MIN` floors unless `CI_ENFORCE_TEST_GATE` is `false`.                                                                                                                                                    |
 | Backend PostgreSQL Integration         | Configurable | The analyzer queue-claim PostgreSQL test, a typecheck of `backend/tests-integration/`, and the backend real-PostgreSQL Jest suites, all against a pgvector service container. See [Backend PostgreSQL integration](#backend-postgresql-integration).                                                                  |
-| Frontend Quality Visibility            | Configurable | ESLint with the enforced 181-warning ceiling, Next build, targeted unit coverage, component tests, and E2E inventory visibility.                                                                                                                                                                                      |
+| Frontend Quality Visibility            | **PRs** | ESLint with the enforced 181-warning ceiling, Next build, targeted unit coverage, component tests and [required Chromium journeys](#required-chromium-journeys). Pushes and manual runs follow the configurable setting. |
 | Python Sidecar Tests (matrix)          | Configurable | The four sidecar `pytest` suites. The root AIO image-hardening suite runs in Python Quality and is also included by local `npm run verify:python`.                                                                                                                                                                    |
 | Backend Typecheck / Frontend Typecheck | **Yes**      | Standalone TypeScript checks.                                                                                                                                                                                                                                                                                         |
 | Helm Chart Visibility                  | Configurable | Helm lint and render assertions.                                                                                                                                                                                                                                                                                      |
