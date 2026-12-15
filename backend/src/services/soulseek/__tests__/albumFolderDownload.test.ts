@@ -42,6 +42,52 @@ function dependencies(): AlbumFolderDownloadDependencies {
 }
 
 describe("Soulseek album folder download orchestration", () => {
+    it("reads mixed track candidates only when a download slot is available", async () => {
+        const deps = dependencies();
+        const inspected: string[] = [];
+        const searches = ["First", "Second", "Third"].map((title, index) => {
+            const search = matchedTrack(title, index + 1);
+            search.track.album = title;
+            const matches = search.result.allMatches;
+            Object.defineProperty(search.result, "allMatches", {
+                get: () => {
+                    inspected.push(title);
+                    return matches;
+                },
+            });
+            return search;
+        });
+        let finish!: () => void;
+        const pending = new Promise<void>((resolve) => {
+            finish = resolve;
+        });
+        deps.downloadWithRetry = jest.fn(async ({ title }) => {
+            await pending;
+            return { success: true, filePath: "/" + title };
+        });
+        const result = downloadAlbumBatch(searches, 2, deps);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        const beforeSlot = inspected.slice();
+        finish();
+        expect((await result).files).toEqual(["/First", "/Second", "/Third"]);
+        expect(beforeSlot).toEqual(["First", "Second"]);
+    });
+
+    it.each([0, 1.5, 11, Number.NaN, Number.POSITIVE_INFINITY])(
+        "rejects invalid concurrency %s before attempting a transfer",
+        async (concurrency) => {
+            const deps = dependencies();
+            await expect(
+                downloadAlbumBatch(
+                    [matchedTrack("Only", 1)],
+                    concurrency,
+                    deps,
+                ),
+            ).rejects.toBeInstanceOf(RangeError);
+            expect(deps.downloadWithRetry).not.toHaveBeenCalled();
+        },
+    );
+
     it("keeps duplicates in request order when the second transfer finishes first", async () => {
         const deps = dependencies();
         let finishFirst!: () => void;

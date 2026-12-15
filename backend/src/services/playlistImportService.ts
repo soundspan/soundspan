@@ -7,6 +7,7 @@
  */
 
 import type { ResolvedMediaSource } from "@soundspan/media-metadata-contract";
+import { chunkArray } from "../utils/async";
 import { prisma } from "../utils/db";
 import { TRACK_VISIBLE_WHERE } from "../utils/librarySorting";
 import { logger } from "../utils/logger";
@@ -17,6 +18,7 @@ import { deezerService } from "./deezer";
 import { ytMusicService } from "./youtubeMusic";
 import { tidalStreamingService } from "./tidalStreaming";
 import { trackMappingService } from "./trackMappingService";
+import { mapWithConcurrency, validateTrackBatch } from "./trackBatch";
 import {
     buildM3UMatchIndex,
     buildTrackMatchIndex,
@@ -49,40 +51,6 @@ function parseProviderUrlCandidate(rawUrl: string): URL | null {
             return null;
         }
     }
-}
-
-function chunkArray<T>(values: T[], chunkSize: number): T[][] {
-    if (values.length === 0) return [];
-    const size = Math.max(1, chunkSize);
-    const chunks: T[][] = [];
-    for (let i = 0; i < values.length; i += size) {
-        chunks.push(values.slice(i, i + size));
-    }
-    return chunks;
-}
-
-async function mapWithConcurrency<T, R>(
-    values: T[],
-    concurrency: number,
-    worker: (value: T, index: number) => Promise<R>,
-): Promise<R[]> {
-    if (values.length === 0) return [];
-
-    const results = new Array<R>(values.length);
-    const limit = Math.max(1, Math.min(concurrency, values.length));
-    let cursor = 0;
-
-    async function runWorker() {
-        while (true) {
-            const index = cursor;
-            cursor += 1;
-            if (index >= values.length) return;
-            results[index] = await worker(values[index], index);
-        }
-    }
-
-    await Promise.all(Array.from({ length: limit }, () => runWorker()));
-    return results;
 }
 
 export interface ImportTrackMeta {
@@ -170,6 +138,56 @@ function matchLocalTracks(
     }
 
     return { resolved, unresolved, duplicateLocalMatches };
+}
+
+interface PlaylistPreview {
+    playlistName: string;
+    resolved: ResolvedTrack[];
+    summary: {
+        total: number;
+        local: number;
+        youtube: number;
+        tidal: number;
+        unresolved: number;
+    };
+}
+
+async function createImportedPlaylist(
+    userId: string,
+    name: string,
+    tracks: ResolvedTrack[],
+): Promise<string> {
+    return prisma.$transaction(async (tx) => {
+        const playlist = await tx.playlist.create({ data: { userId, name } });
+        const items = tracks.map((track, sort) => ({
+            playlistId: playlist.id,
+            trackId: track.trackId || null,
+            trackTidalId: track.trackTidalId || null,
+            trackYtMusicId: track.trackYtMusicId || null,
+            sort,
+        }));
+        if (items.length > 0) {
+            await tx.playlistItem.createMany({
+                data: items,
+                skipDuplicates: true,
+            });
+        }
+        return playlist.id;
+    });
+}
+
+async function createImportedMapping(track: ResolvedTrack): Promise<void> {
+    try {
+        await trackMappingService.createMapping({
+            trackId: track.trackId,
+            trackTidalId: track.trackTidalId,
+            trackYtMusicId: track.trackYtMusicId,
+            confidence: track.confidence / 100,
+            source: "import-match",
+        });
+    } catch {
+        log.warn("Track mapping creation failed after import");
+    }
 }
 
 class PlaylistImportService {
@@ -412,17 +430,7 @@ class PlaylistImportService {
     async previewImport(
         userId: string,
         sourceUrl: string,
-    ): Promise<{
-        playlistName: string;
-        resolved: ResolvedTrack[];
-        summary: {
-            total: number;
-            local: number;
-            youtube: number;
-            tidal: number;
-            unresolved: number;
-        };
-    }> {
+    ): Promise<PlaylistPreview> {
         const parsed = this.parseSourceUrl(sourceUrl);
         if (!parsed) throw new Error("Unsupported playlist URL");
 
@@ -432,6 +440,7 @@ class PlaylistImportService {
             userId,
         );
 
+        validateTrackBatch(tracks, MATCH_BATCH_CONCURRENCY);
         // Fetch local library for matching
         const localCandidates = await this.getLocalLibraryCandidates();
 
@@ -520,99 +529,30 @@ class PlaylistImportService {
      */
     async importPlaylist(
         userId: string,
-        previewData: {
-            playlistName: string;
-            resolved: ResolvedTrack[];
-            summary: {
-                total: number;
-                local: number;
-                youtube: number;
-                tidal: number;
-                unresolved: number;
-            };
-        },
+        previewData: PlaylistPreview,
         overrideName?: string,
-    ): Promise<{
-        playlistId: string;
-        summary: {
-            total: number;
-            local: number;
-            youtube: number;
-            tidal: number;
-            unresolved: number;
-        };
-    }> {
-        const effectivePlaylistName = overrideName || previewData.playlistName;
+    ): Promise<{ playlistId: string; summary: PlaylistPreview["summary"] }> {
+        const name = overrideName || previewData.playlistName;
         const { importableTracks, skippedDuplicateLocalTracks } =
             this.buildImportableTracks(previewData.resolved);
-
         await this.validateResolvedTrackIds(importableTracks);
-
-        const playlist = await prisma.$transaction(async (tx) => {
-            const createdPlaylist = await tx.playlist.create({
-                data: {
-                    userId,
-                    name: effectivePlaylistName,
-                },
-            });
-
-            const items = importableTracks.map((r, sort) => ({
-                playlistId: createdPlaylist.id,
-                trackId: r.trackId || null,
-                trackTidalId: r.trackTidalId || null,
-                trackYtMusicId: r.trackYtMusicId || null,
-                sort,
-            }));
-
-            if (items.length > 0) {
-                await tx.playlistItem.createMany({
-                    data: items,
-                    skipDuplicates: true,
-                });
-            }
-
-            return createdPlaylist;
-        });
-
+        const playlistId = await createImportedPlaylist(
+            userId,
+            name,
+            importableTracks,
+        );
         await mapWithConcurrency(
             importableTracks,
             MAPPING_CREATE_CONCURRENCY,
-            async (resolvedTrack) => {
-                try {
-                    await trackMappingService.createMapping({
-                        trackId: resolvedTrack.trackId,
-                        trackTidalId: resolvedTrack.trackTidalId,
-                        trackYtMusicId: resolvedTrack.trackYtMusicId,
-                        confidence: resolvedTrack.confidence / 100,
-                        source: "import-match",
-                    });
-                } catch (err) {
-                    log.warn(
-                        "Track mapping creation failed after import:",
-                        err,
-                    );
-                }
-            },
+            createImportedMapping,
         );
-
         if (skippedDuplicateLocalTracks > 0) {
-            log.warn(
-                `Skipped ${skippedDuplicateLocalTracks} duplicate local matches ` +
-                    `for playlist "${effectivePlaylistName}" to satisfy unique (playlistId, trackId)`,
-            );
+            log.warn("Skipped duplicate local matches", {
+                skippedDuplicateLocalTracks,
+            });
         }
-
-        log.info(
-            `Imported playlist "${effectivePlaylistName}" for user ${userId}: ` +
-                `${previewData.summary.total} tracks (${previewData.summary.local} local, ` +
-                `${previewData.summary.youtube} YT, ${previewData.summary.tidal} Tidal, ` +
-                `${previewData.summary.unresolved} unresolved)`,
-        );
-
-        return {
-            playlistId: playlist.id,
-            summary: previewData.summary,
-        };
+        log.info("Imported playlist", { trackCount: importableTracks.length });
+        return { playlistId, summary: previewData.summary };
     }
 
     /**
@@ -697,6 +637,7 @@ class PlaylistImportService {
         importableTracks: ResolvedTrack[];
         skippedDuplicateLocalTracks: number;
     } {
+        validateTrackBatch(resolvedTracks, MAPPING_CREATE_CONCURRENCY);
         const importableTracks: ResolvedTrack[] = [];
         const seenLocalTrackIds = new Set<string>();
         let skippedDuplicateLocalTracks = 0;

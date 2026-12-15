@@ -31,7 +31,7 @@ soundspan is built for people who want streaming convenience without giving up o
 - Federated library sharing between trusted soundspan instances, opt-in and disabled by default
 - Whole-server backup from the Admin page and restore on a fresh install's first-run screen, with no rescan or re-analysis
 - OIDC/SSO login with explicit account linking and revocable app passwords for OpenSubsonic clients
-- Deezer previews plus Spotify/Deezer playlist import flows and provider track mapping APIs
+- Deezer previews plus Spotify/Deezer playlist import flows and provider track mapping APIs. [Playlist and Soulseek batches](docs/INTEGRATIONS.md#track-mapping-and-playlist-import-apis) accept up to 100,000 entries within provider and request limits.
 - [Album downloads](docs/USAGE_GUIDE.md#album-downloads) with separate stop and dismiss controls in Activity. Soulseek batches keep successful results when another track fails.
 - [Soulseek searches](docs/INTEGRATIONS.md#soulseek) share a connection. Search retries protect other active transfers.
 - OpenSubsonic-compatible `/rest` API surface for third-party client access

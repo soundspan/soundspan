@@ -29,6 +29,7 @@ import {
 import { categorizeDownloadError } from "./soulseek/downloadErrorCategory";
 import { normalizeSoulseekTrackTitle } from "./soulseek/trackTitleNormalization";
 import { normalizeSoulseekSearchTerm } from "./soulseek/searchTermNormalization";
+import { validateTrackBatch } from "./trackBatch";
 
 export type { SearchResult } from "./soulseek/slskSession";
 
@@ -1353,6 +1354,7 @@ class SoulseekService {
         concurrency: number = 4,
         _expectedTrackCount: number = tracks.length,
     ): Promise<AlbumBatchDownloadResult> {
+        validateTrackBatch(tracks, concurrency);
         sessionLog(
             "SOULSEEK",
             `Searching for ${tracks.length} tracks in parallel...`,
