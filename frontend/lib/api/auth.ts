@@ -1,4 +1,4 @@
-import { type ApiClientConstructor } from "./core";
+import { parseSessionTokens, type ApiClientConstructor } from "./core";
 
 /** Public authentication capabilities returned by the backend. */
 export interface AuthConfig {
@@ -65,16 +65,32 @@ interface LoginResponse {
     user: AuthenticatedUser;
 }
 
+interface LocalLoginResponse extends Partial<AuthenticatedUser> {
+    token?: string;
+    refreshToken?: string;
+    user?: AuthenticatedUser;
+}
+
 /** Add auth-domain operations to an API client base class. */
 export function WithAuth<TBase extends ApiClientConstructor>(Base: TBase) {
     abstract class AuthApi extends Base {
-        private storeAuthTokens(token: string, refreshToken?: string): void {
-            this.setToken(token, refreshToken);
-        }
-
-        private completeLogin(response: LoginResponse): AuthenticatedUser {
-            this.storeAuthTokens(response.token, response.refreshToken);
-            return response.user;
+        private async requestLogin<T extends object>(
+            endpoint: string,
+            payload: object,
+        ): Promise<T> {
+            const isCurrent = this.captureSession();
+            const data = await this.post<T>(endpoint, payload);
+            if (!isCurrent()) throw new Error("Session changed");
+            if (!data || typeof data !== "object") {
+                throw new Error("Invalid sign-in response");
+            }
+            if ("requires2FA" in data && data.requires2FA === true) return data;
+            if ("token" in data) {
+                const pair = parseSessionTokens(data);
+                if (!pair) throw new Error("Invalid sign-in response");
+                this.setToken(pair.token, pair.refreshToken);
+            }
+            return data;
         }
 
         async getOnboardingStatus(): Promise<{
@@ -92,32 +108,10 @@ export function WithAuth<TBase extends ApiClientConstructor>(Base: TBase) {
             password: string,
             token?: string,
         ): Promise<AuthenticatedUser> {
-            const data = await this.request<{
-                token?: string;
-                refreshToken?: string;
-                user?: {
-                    id: string;
-                    username: string;
-                    displayName?: string | null;
-                    role: string;
-                    requires2FA?: boolean;
-                    onboardingComplete?: boolean;
-                };
-                id?: string;
-                username?: string;
-                displayName?: string | null;
-                role?: string;
-                requires2FA?: boolean;
-                onboardingComplete?: boolean;
-            }>("/auth/login", {
-                method: "POST",
-                body: JSON.stringify({ username, password, token }),
-            });
-
-            // If login returned JWT tokens, store them
-            if (data.token) {
-                this.storeAuthTokens(data.token, data.refreshToken);
-            }
+            const data = await this.requestLogin<LocalLoginResponse>(
+                "/auth/login",
+                { username, password, token },
+            );
 
             // Return user data in consistent format
             if (data.user) {
@@ -198,42 +192,32 @@ export function WithAuth<TBase extends ApiClientConstructor>(Base: TBase) {
 
         /** Exchanges a one-time OIDC callback code and stores login tokens. */
         async exchangeOidcCode(code: string): Promise<AuthenticatedUser> {
-            const response = await this.request<LoginResponse>(
+            const response = await this.requestLogin<LoginResponse>(
                 "/auth/oidc/exchange",
-                {
-                    method: "POST",
-                    body: JSON.stringify({ code }),
-                },
+                { code },
             );
-            return this.completeLogin(response);
+            return response.user;
         }
 
         /** Confirms an OIDC link and stores tokens unless 2FA is required. */
         async confirmOidcLink(
             payload: ConfirmOidcLinkPayload,
         ): Promise<AuthenticatedUser | RequiresTwoFactorResponse> {
-            const response = await this.request<
+            const response = await this.requestLogin<
                 LoginResponse | RequiresTwoFactorResponse
-            >("/auth/oidc/confirm-link", {
-                method: "POST",
-                body: JSON.stringify(payload),
-            });
-            if ("requires2FA" in response) return response;
-            return this.completeLogin(response);
+            >("/auth/oidc/confirm-link", payload);
+            return "requires2FA" in response ? response : response.user;
         }
 
         /** Redeems an invite for OIDC provisioning and stores login tokens. */
         async redeemOidcInvite(
             payload: RedeemOidcInvitePayload,
         ): Promise<AuthenticatedUser> {
-            const response = await this.request<LoginResponse>(
+            const response = await this.requestLogin<LoginResponse>(
                 "/auth/oidc/redeem-invite",
-                {
-                    method: "POST",
-                    body: JSON.stringify(payload),
-                },
+                payload,
             );
-            return this.completeLogin(response);
+            return response.user;
         }
 
         async register(fields: {
@@ -244,7 +228,7 @@ export function WithAuth<TBase extends ApiClientConstructor>(Base: TBase) {
             confirmPassword: string;
             email: string;
         }) {
-            const data = await this.request<{
+            return this.requestLogin<{
                 token: string;
                 refreshToken: string;
                 user: {
@@ -253,15 +237,7 @@ export function WithAuth<TBase extends ApiClientConstructor>(Base: TBase) {
                     displayName: string | null;
                     role: string;
                 };
-            }>("/auth/register", {
-                method: "POST",
-                body: JSON.stringify(fields),
-            });
-            // Store tokens on success
-            if (data.token) {
-                this.storeAuthTokens(data.token, data.refreshToken);
-            }
-            return data;
+            }>("/auth/register", fields);
         }
 
         async createInviteCode(ttl: string, maxUses?: number) {
