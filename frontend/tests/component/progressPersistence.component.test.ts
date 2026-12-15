@@ -500,3 +500,32 @@ test("a manual skip ten seconds into a replay saves before the first periodic ti
         false,
     ]);
 });
+
+test("a fresh reset after restarting the same book clears it again", async (t) => {
+    const h = await setup(t);
+    const reset = {
+        kind: "audiobook",
+        id: "one",
+        intent: "reset",
+        currentTime: 0,
+        duration: 100,
+        isFinished: false,
+    } as const;
+    assert.equal(await h.submit(reset), true);
+    assert.equal(h.state.currentAudiobook, null);
+    h.state.currentAudiobook = book("one");
+    h.render();
+    const slow = Promise.withResolvers<Response>();
+    h.replies.push(() => slow.promise);
+    const first = h.submit(reset);
+    const duplicate = h.submit(reset);
+    await h.saveBook();
+    slow.resolve(response());
+    assert.deepEqual(await Promise.all([first, duplicate]), [true, true]);
+    assert.deepEqual(
+        h.calls,
+        Array(2).fill(["audiobooks/one/progress", "DELETE"]),
+    );
+    assert.equal(h.state.currentAudiobook, null);
+    assert.equal(h.events.length, 2);
+});

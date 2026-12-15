@@ -166,7 +166,14 @@ export class ProgressWriter {
     private update(entry: Entry, save: ProgressSave) {
         if (entry.state === "failed" && entry.notBefore > this.effects.now())
             return Promise.resolve(false);
-        if (entry.state !== "failed" && samePosition(entry.latest, save))
+        // A restarted book can be reset again before any new position is saved.
+        // Only concurrent resets share a DELETE and its player cleanup.
+        const freshReset = entry.state === "saved" && save.intent === "reset";
+        if (
+            !freshReset &&
+            entry.state !== "failed" &&
+            samePosition(entry.latest, save)
+        )
             return entry.result.promise;
         if (supersededByManualAction(entry, save))
             return Promise.resolve(false);
