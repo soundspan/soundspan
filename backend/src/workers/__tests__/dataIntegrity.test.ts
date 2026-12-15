@@ -180,7 +180,7 @@ describe("dataIntegrity worker", () => {
             expect.stringContaining(
                 "runDataIntegrityCheck.discoverExclusion.deleteMany failed",
             ),
-            expect.any(Error),
+            { code: "P2037" },
         );
     });
 

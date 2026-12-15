@@ -37,7 +37,7 @@ const BASELINE = Object.freeze({
     "backend/src/routes/onboarding.ts": 7,
     "backend/src/routes/playbackState.ts": 3,
     "backend/src/routes/playlistImport.ts": 8,
-    "backend/src/routes/playlists.ts": 15,
+    "backend/src/routes/playlists.ts": 14,
     "backend/src/routes/plays.ts": 4,
     "backend/src/routes/podcasts.ts": 17,
     "backend/src/routes/recommendations.ts": 4,
@@ -65,13 +65,11 @@ const LEAK_BASELINE = Object.freeze({
     // library/artists.ts remaining 1: admin-only Lidarr deletion diagnostics (lidarrError = err?.message) returned to the initiating admin, not a general-user 500 leak.
     "backend/src/routes/library/artists.ts": 1,
     "backend/src/routes/listenTogether.ts": 1,
-    // notifications.ts remaining 1: stored downloadJob.error from the soulseek retry result (~L676), returned to the owning user via GET /api/downloads — client-reachable and flagged for follow-up sanitization under the slice-J scope guard.
-    "backend/src/routes/notifications.ts": 1,
     "backend/src/routes/playbackState.ts": 0,
     // playlistImport.ts remaining 2: substring-guarded 400 echoes of playlistImportService's own thrown validation messages (~L434 preview, ~L516 "Invalid track reference" execute); code-owned text, not raw transport errors.
     "backend/src/routes/playlistImport.ts": 2,
-    // playlists.ts remaining 2: prefix-guarded ensureRemoteTrack validation message (code-owned 400 detail, ~L904); plus stored downloadJob.error from the soulseek retry result (~L2161), stored-then-returned to the owning user via GET /api/downloads — flagged for follow-up sanitization under the slice-J scope guard (the sessionLog WARN leak was sanitized).
-    "backend/src/routes/playlists.ts": 2,
+    // playlists.ts remaining 1: prefix-guarded ensureRemoteTrack validation message (code-owned 400 detail).
+    "backend/src/routes/playlists.ts": 1,
     // podcasts.ts remaining 2: Prisma-retry classification helper (~L83) and logger-only describeAxiosError (~L133); neither reaches a response body.
     // podcasts.ts +1: retry classification's ternary-consequent error.message (~L108); frozen under the ratchet-widening (slice-X1) scope guard.
     "backend/src/routes/podcasts.ts": 3,

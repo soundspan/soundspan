@@ -221,6 +221,12 @@ Open `Activity → Active` as an admin to see your active downloads.
 - `Manage in Lidarr` means the transfer stays active. Lidarr queue removal can delete downloaded data. Soundspan leaves the transfer, files and monitoring settings alone.
 - `Dismiss` hides a running library download from your Activity. Work continues. A fallback that returns to the queue can appear again. Clearing history only hides finished entries.
 
+#### Retrying downloads
+
+Admins can retry their own failed downloads in Activity. A pending track must still belong to the original playlist, and the admin must own that playlist. The failed entry stays visible if Soundspan cannot create its replacement.
+
+A completed retry stays complete if Soundspan cannot start the follow-up scan. Run a library scan if the downloaded track is missing from the library.
+
 Technical admin configuration and security notes are in [`CONFIGURATION_AND_SECURITY.md`](CONFIGURATION_AND_SECURITY.md).
 
 ### Sharing libraries between servers (Federation)

@@ -14,6 +14,15 @@ export function hasProviderProcessor(metadata: unknown): boolean {
     return processorSources.some((source) => source === currentSource);
 }
 
+/** Inline Soulseek work loses ownership when the album queue takes over. */
+export function inlineRetryWhere(): Prisma.DownloadJobWhereInput {
+    return {
+        status: "processing",
+        metadata: { path: ["currentSource"], equals: "soulseek" },
+        AND: [{ metadata: { path: ["queuedVia"], equals: Prisma.AnyNull } }],
+    };
+}
+
 /** Recheck ownership at write time. Legacy jobs may have no metadata or source. */
 export function reconcilableSource(): Prisma.DownloadJobWhereInput {
     const path = ["currentSource"];

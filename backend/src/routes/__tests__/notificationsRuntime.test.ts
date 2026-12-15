@@ -8,7 +8,11 @@ jest.mock("../../middleware/auth", () => ({
     },
 }));
 
+jest.mock("../../utils/playlistLogger", () => ({ sessionLog: jest.fn() }));
 const mockLogger = {
+    child() {
+        return this;
+    },
     debug: jest.fn(),
     info: jest.fn(),
     warn: jest.fn(),
@@ -29,6 +33,8 @@ jest.mock("../../services/notificationService", () => ({
 }));
 
 const prisma = {
+    $transaction: jest.fn(),
+    $connect: jest.fn(async () => {}),
     downloadJob: {
         findMany: jest.fn(),
         updateMany: jest.fn(),
@@ -75,8 +81,10 @@ jest.mock("../../services/simpleDownloadManager", () => ({
 }));
 
 const enqueueAlbumDownload = jest.fn();
-jest.mock("../../services/albumDownloadQueueService", () => ({
-    enqueueAlbumDownload: (...args: unknown[]) => enqueueAlbumDownload(...args),
+jest.mock("../../workers/queues", () => ({
+    albumDownloadQueue: {
+        add: (_name: string, payload: unknown) => enqueueAlbumDownload(payload),
+    },
 }));
 
 import router from "../notifications";
@@ -162,13 +170,13 @@ async function captureUnhandledRejections(
     }
 }
 
-function prepareSpotifyImportFallback(id: string): void {
+function prepareImportJob(id: string, targetMbid: string): void {
     prisma.downloadJob.findFirst.mockResolvedValueOnce({
         id: `job-${id}`,
         userId: "u1",
         subject: "Artist - Album",
         type: "album",
-        targetMbid: `mbid-${id}`,
+        targetMbid,
         artistMbid: "artist-mbid",
         metadata: {
             downloadType: "spotify_import",
@@ -180,6 +188,10 @@ function prepareSpotifyImportFallback(id: string): void {
         id: `job-new-${id}`,
         metadata: {},
     });
+}
+
+function prepareSpotifyImportFallback(id: string): void {
+    prepareImportJob(id, `mbid-${id}`);
     getSystemSettings.mockResolvedValueOnce({ musicPath: "/music" });
     soulseekService.searchAndDownloadBatch.mockResolvedValueOnce({
         successful: 0,
@@ -202,6 +214,9 @@ describe("notifications route runtime", () => {
 
     beforeEach(() => {
         jest.clearAllMocks();
+        prisma.$transaction.mockImplementation(async (callback) =>
+            callback(prisma),
+        );
 
         notificationService.getForUser.mockResolvedValue([{ id: "n1" }]);
         notificationService.getUnreadCount.mockResolvedValue(3);
@@ -406,14 +421,25 @@ describe("notifications route runtime", () => {
             newJobId: "job-new-generic-failed",
             error: null,
         });
-        expect(prisma.downloadJob.update).not.toHaveBeenCalledWith(
+        expect(prisma.downloadJob.updateMany).toHaveBeenCalledWith(
             expect.objectContaining({
-                where: { id: "job-new-generic-failed" },
+                where: expect.objectContaining({
+                    id: "job-new-generic-failed",
+                    status: "pending",
+                }),
+                data: {
+                    metadata: {
+                        statusText: "Queue admission failed — retrying",
+                    },
+                },
             }),
         );
+        expect(JSON.stringify(mockLogger.error.mock.calls)).not.toContain(
+            "queue-secret",
+        );
         expect(mockLogger.error).toHaveBeenCalledWith(
-            "[Retry] Album enqueue error:",
-            enqueueError,
+            "Album download enqueue failed",
+            { jobId: "job-new-generic-failed" },
         );
         expect(simpleDownloadManager.startDownload).not.toHaveBeenCalled();
     });
@@ -697,6 +723,209 @@ describe("notifications route runtime", () => {
         expect(res.body).toEqual({ error: "Download not found or not failed" });
     });
 
+    function prepareTrack(id = "failed") {
+        prisma.downloadJob.findFirst.mockResolvedValueOnce({
+            id,
+            type: "track",
+            targetMbid: "album",
+            userId: "u1",
+            metadata: {
+                downloadType: "pending-track-retry",
+                playlistId: "pl-1",
+                pendingTrackId: "pt-1",
+            },
+        });
+        getSystemSettings.mockResolvedValue({
+            musicPath: "/music",
+            soulseekUsername: "user",
+            soulseekPassword: "pass",
+        });
+        return { user: { id: "u1", role: "admin" }, params: { id } };
+    }
+
+    it("ties a history retry to both the playlist and pending track before touching history", async () => {
+        const req = prepareTrack();
+        prisma.playlistPendingTrack.findUnique.mockImplementationOnce(
+            async ({ where }) =>
+                where.playlistId === "pl-1"
+                    ? null
+                    : { id: "pt-1", spotifyArtist: "Different" },
+        );
+        const res = createRes();
+        await retryDownload(req, res);
+        expect(res.statusCode).toBe(404);
+        expect(prisma.playlistPendingTrack.findUnique).toHaveBeenCalledWith(
+            expect.objectContaining({
+                where: { id: "pt-1", playlistId: "pl-1" },
+            }),
+        );
+        expect(prisma.downloadJob.create).not.toHaveBeenCalled();
+        expect(prisma.downloadJob.update).not.toHaveBeenCalled();
+        expect(soulseekService.searchTrack).not.toHaveBeenCalled();
+    });
+
+    it("settles the new job safely if a pending-track search rejects", async () => {
+        const req = prepareTrack();
+        soulseekService.searchTrack.mockRejectedValueOnce(
+            new Error("private-search-detail"),
+        );
+        const res = createRes();
+        await retryDownload(req, res);
+        expect(res.statusCode).toBe(500);
+        expect(prisma.downloadJob.updateMany).toHaveBeenCalledWith(
+            expect.objectContaining({
+                where: expect.objectContaining({
+                    id: "job-new",
+                    status: "processing",
+                }),
+                data: expect.objectContaining({
+                    status: "failed",
+                    error: "Download exception",
+                }),
+            }),
+        );
+        expect(
+            JSON.stringify([
+                mockLogger.error.mock.calls,
+                res.body,
+                prisma.downloadJob.updateMany.mock.calls,
+            ]),
+        ).not.toContain("private-search-detail");
+    });
+
+    it("does not fail a successful Spotify retry if the scan cannot be queued", async () => {
+        prisma.downloadJob.findFirst.mockResolvedValueOnce({
+            id: "old",
+            type: "album",
+            targetMbid: "album",
+            metadata: {
+                downloadType: "spotify_import",
+                artistName: "Artist",
+                albumTitle: "Album",
+            },
+        });
+        getSystemSettings.mockResolvedValueOnce({ musicPath: "/music" });
+        soulseekService.searchAndDownloadBatch.mockResolvedValueOnce({
+            successful: 1,
+            files: ["track"],
+        });
+        requestCoalescedLibraryScan.mockRejectedValueOnce(
+            new Error("private-scan"),
+        );
+        const res = createRes();
+        await retryDownload({ user: { id: "u1" }, params: { id: "old" } }, res);
+        await flushAsyncWork();
+        expect(res.body.success).toBe(true);
+        expect(prisma.downloadJob.updateMany).toHaveBeenCalledTimes(1);
+        expect(prisma.downloadJob.updateMany).toHaveBeenCalledWith(
+            expect.objectContaining({
+                data: expect.objectContaining({ status: "completed" }),
+            }),
+        );
+        expect(JSON.stringify(mockLogger.error.mock.calls)).not.toContain(
+            "private-scan",
+        );
+    });
+
+    it("retries a transient fallback write without repeating the transfer or logging database details", async () => {
+        jest.useFakeTimers();
+        try {
+            prepareSpotifyImportFallback("transient");
+            prisma.downloadJob.updateMany.mockRejectedValueOnce(
+                new Error("Connection reset: private database detail"),
+            );
+            await retryDownload(
+                { user: { id: "u1" }, params: { id: "job-transient" } },
+                createRes(),
+            );
+            await jest.advanceTimersByTimeAsync(300);
+            expect(prisma.downloadJob.updateMany).toHaveBeenCalledTimes(2);
+            expect(enqueueAlbumDownload).toHaveBeenCalledTimes(1);
+            expect(
+                soulseekService.searchAndDownloadBatch,
+            ).toHaveBeenCalledTimes(1);
+            expect(mockLogger.warn).toHaveBeenCalledWith(
+                expect.stringContaining("retrying"),
+                { code: "transient" },
+            );
+        } finally {
+            jest.useRealTimers();
+        }
+    });
+
+    it("requests one scan when a retry confirms an uncertain completion commit", async () => {
+        jest.useFakeTimers();
+        try {
+            const req = prepareTrack();
+            soulseekService.searchTrack.mockResolvedValueOnce({
+                found: true,
+                allMatches: [{ id: "m1" }],
+            });
+            soulseekService.downloadBestMatch.mockResolvedValueOnce({
+                success: true,
+                filePath: "track.flac",
+            });
+            prisma.downloadJob.updateMany
+                .mockRejectedValueOnce(new Error("Connection reset"))
+                .mockResolvedValueOnce({ count: 0 });
+            prisma.downloadJob.findFirst.mockResolvedValue({ id: "job-new" });
+            await retryDownload(req, createRes());
+            await jest.advanceTimersByTimeAsync(300);
+            const { completedAt } =
+                prisma.downloadJob.updateMany.mock.calls[0][0].data;
+            expect(prisma.downloadJob.findFirst).toHaveBeenLastCalledWith(
+                expect.objectContaining({
+                    where: expect.objectContaining({
+                        id: "job-new",
+                        status: "completed",
+                        completedAt,
+                    }),
+                }),
+            );
+            expect(soulseekService.downloadBestMatch).toHaveBeenCalledTimes(1);
+            expect(requestCoalescedLibraryScan).toHaveBeenCalledTimes(1);
+        } finally {
+            jest.useRealTimers();
+        }
+    });
+
+    it("does not trigger a scan after losing the original inline retry", async () => {
+        const req = prepareTrack();
+        soulseekService.searchTrack.mockResolvedValueOnce({
+            found: true,
+            allMatches: [{ id: "m1" }],
+        });
+        soulseekService.downloadBestMatch.mockResolvedValueOnce({
+            success: true,
+            filePath: "track.flac",
+        });
+        prisma.downloadJob.updateMany.mockResolvedValueOnce({ count: 0 });
+        await retryDownload(req, createRes());
+        await flushAsyncWork();
+        expect(prisma.downloadJob.updateMany).toHaveBeenCalledTimes(1);
+        expect(requestCoalescedLibraryScan).not.toHaveBeenCalled();
+    });
+
+    it("does not enqueue the Spotify fallback if provider ownership changed", async () => {
+        prepareSpotifyImportFallback("replaced");
+        prisma.downloadJob.updateMany.mockResolvedValueOnce({ count: 0 });
+        await retryDownload(
+            { user: { id: "u1" }, params: { id: "job-replaced" } },
+            createRes(),
+        );
+        await flushAsyncWork();
+        expect(prisma.downloadJob.updateMany).toHaveBeenCalledWith(
+            expect.objectContaining({
+                where: expect.objectContaining({
+                    id: "job-new-replaced",
+                    status: "processing",
+                    metadata: { path: ["currentSource"], equals: "soulseek" },
+                }),
+            }),
+        );
+        expect(enqueueAlbumDownload).not.toHaveBeenCalled();
+    });
+
     it("validates pending-track retry metadata and ownership checks", async () => {
         prisma.downloadJob.findFirst.mockResolvedValueOnce({
             id: "job-1",
@@ -824,68 +1053,32 @@ describe("notifications route runtime", () => {
         );
     });
 
-    it("handles pending-track retry search and background download outcomes", async () => {
-        prisma.downloadJob.findFirst.mockResolvedValueOnce({
-            id: "job-pending-search",
-            userId: "u1",
-            subject: "Artist - Title",
-            type: "track",
-            targetMbid: "target-pending-search",
-            artistMbid: null,
-            metadata: {
-                downloadType: "pending-track-retry",
-                playlistId: "pl-1",
-                pendingTrackId: "pt-1",
-            },
-        });
+    it("returns a pending-track search miss", async () => {
+        const req = prepareTrack("job-pending-search");
         prisma.downloadJob.create.mockResolvedValueOnce({
             id: "job-new-search",
             metadata: {},
-        });
-        getSystemSettings.mockResolvedValueOnce({
-            musicPath: "/music",
-            soulseekUsername: "user",
-            soulseekPassword: "pass",
         });
         soulseekService.searchTrack.mockResolvedValueOnce({
             found: false,
             allMatches: [],
         });
 
-        const noMatchReq = {
-            user: { id: "u1" },
-            params: { id: "job-pending-search" },
-        } as any;
         const noMatchRes = createRes();
-        await retryDownload(noMatchReq, noMatchRes);
+        await retryDownload(req, noMatchRes);
         expect(noMatchRes.statusCode).toBe(200);
         expect(noMatchRes.body).toEqual({
             success: false,
             newJobId: "job-new-search",
             error: "No matching files found",
         });
+    });
 
-        prisma.downloadJob.findFirst.mockResolvedValueOnce({
-            id: "job-pending-success",
-            userId: "u1",
-            subject: "Artist - Title",
-            type: "track",
-            targetMbid: "target-pending-success",
-            artistMbid: null,
-            metadata: {
-                downloadType: "pending-track-retry",
-                playlistId: "pl-1",
-                pendingTrackId: "pt-1",
-            },
-        });
+    it("completes an owned pending track and requests the scan", async () => {
+        const req = prepareTrack("job-pending-success");
         prisma.downloadJob.create.mockResolvedValueOnce({
             id: "job-new-success",
             metadata: {},
-        });
-        getSystemSettings.mockResolvedValueOnce({
-            musicPath: "/music",
-            soulseekUsername: "user",
-            soulseekPassword: "pass",
         });
         soulseekService.searchTrack.mockResolvedValueOnce({
             found: true,
@@ -896,21 +1089,20 @@ describe("notifications route runtime", () => {
             filePath: "/music/Artist/Album/track.flac",
         });
 
-        const successReq = {
-            user: { id: "u1" },
-            params: { id: "job-pending-success" },
-        } as any;
         const successRes = createRes();
-        await retryDownload(successReq, successRes);
+        await retryDownload(req, successRes);
         await flushAsyncWork();
         expect(successRes.statusCode).toBe(200);
         expect(successRes.body).toEqual({
             success: true,
             newJobId: "job-new-success",
         });
-        expect(prisma.downloadJob.update).toHaveBeenCalledWith(
+        expect(prisma.downloadJob.updateMany).toHaveBeenCalledWith(
             expect.objectContaining({
-                where: { id: "job-new-success" },
+                where: expect.objectContaining({
+                    id: "job-new-success",
+                    status: "processing",
+                }),
                 data: expect.objectContaining({
                     status: "completed",
                     metadata: expect.objectContaining({
@@ -923,28 +1115,13 @@ describe("notifications route runtime", () => {
             "u1",
             "retry-pending-track",
         );
+    });
 
-        prisma.downloadJob.findFirst.mockResolvedValueOnce({
-            id: "job-pending-failed",
-            userId: "u1",
-            subject: "Artist - Title",
-            type: "track",
-            targetMbid: "target-pending-failed",
-            artistMbid: null,
-            metadata: {
-                downloadType: "pending-track-retry",
-                playlistId: "pl-1",
-                pendingTrackId: "pt-1",
-            },
-        });
+    it("sanitizes a failed pending-track result", async () => {
+        const req = prepareTrack("job-pending-failed");
         prisma.downloadJob.create.mockResolvedValueOnce({
             id: "job-new-failed",
             metadata: {},
-        });
-        getSystemSettings.mockResolvedValueOnce({
-            musicPath: "/music",
-            soulseekUsername: "user",
-            soulseekPassword: "pass",
         });
         soulseekService.searchTrack.mockResolvedValueOnce({
             found: true,
@@ -952,48 +1129,32 @@ describe("notifications route runtime", () => {
         });
         soulseekService.downloadBestMatch.mockResolvedValueOnce({
             success: false,
-            error: "download failed",
+            error: "private-provider-details",
         });
 
-        const failedReq = {
-            user: { id: "u1" },
-            params: { id: "job-pending-failed" },
-        } as any;
         const failedRes = createRes();
-        await retryDownload(failedReq, failedRes);
+        await retryDownload(req, failedRes);
         await flushAsyncWork();
         expect(failedRes.statusCode).toBe(200);
-        expect(prisma.downloadJob.update).toHaveBeenCalledWith(
+        expect(prisma.downloadJob.updateMany).toHaveBeenCalledWith(
             expect.objectContaining({
-                where: { id: "job-new-failed" },
+                where: expect.objectContaining({
+                    id: "job-new-failed",
+                    status: "processing",
+                }),
                 data: expect.objectContaining({
                     status: "failed",
-                    error: "download failed",
+                    error: "Download failed",
                 }),
             }),
         );
+    });
 
-        prisma.downloadJob.findFirst.mockResolvedValueOnce({
-            id: "job-pending-throw",
-            userId: "u1",
-            subject: "Artist - Title",
-            type: "track",
-            targetMbid: "target-pending-throw",
-            artistMbid: null,
-            metadata: {
-                downloadType: "pending-track-retry",
-                playlistId: "pl-1",
-                pendingTrackId: "pt-1",
-            },
-        });
+    it("sanitizes a rejected pending-track download", async () => {
+        const req = prepareTrack("job-pending-throw");
         prisma.downloadJob.create.mockResolvedValueOnce({
             id: "job-new-throw",
             metadata: {},
-        });
-        getSystemSettings.mockResolvedValueOnce({
-            musicPath: "/music",
-            soulseekUsername: "user",
-            soulseekPassword: "pass",
         });
         soulseekService.searchTrack.mockResolvedValueOnce({
             found: true,
@@ -1005,17 +1166,16 @@ describe("notifications route runtime", () => {
             new Error(pendingRawError),
         );
 
-        const throwReq = {
-            user: { id: "u1" },
-            params: { id: "job-pending-throw" },
-        } as any;
         const throwRes = createRes();
-        await retryDownload(throwReq, throwRes);
+        await retryDownload(req, throwRes);
         await flushAsyncWork();
         expect(throwRes.statusCode).toBe(200);
-        expect(prisma.downloadJob.update).toHaveBeenCalledWith(
+        expect(prisma.downloadJob.updateMany).toHaveBeenCalledWith(
             expect.objectContaining({
-                where: { id: "job-new-throw" },
+                where: expect.objectContaining({
+                    id: "job-new-throw",
+                    status: "processing",
+                }),
                 data: expect.objectContaining({
                     status: "failed",
                     error: "Download exception",
@@ -1023,7 +1183,7 @@ describe("notifications route runtime", () => {
             }),
         );
         expect(
-            JSON.stringify(prisma.downloadJob.update.mock.calls),
+            JSON.stringify(prisma.downloadJob.updateMany.mock.calls),
         ).not.toContain(pendingRawError);
     });
 
@@ -1058,9 +1218,7 @@ describe("notifications route runtime", () => {
             new Error("download unavailable"),
         );
         const persistenceError = new Error("database unavailable");
-        prisma.downloadJob.update
-            .mockResolvedValueOnce({})
-            .mockRejectedValueOnce(persistenceError);
+        prisma.downloadJob.updateMany.mockRejectedValueOnce(persistenceError);
         const req = {
             user: { id: "u1" },
             params: { id: "job-pending-persistence-failed" },
@@ -1075,8 +1233,8 @@ describe("notifications route runtime", () => {
             newJobId: "job-new-pending-persistence-failed",
         });
         expect(mockLogger.error).toHaveBeenCalledWith(
-            "[Retry] Failed to persist download exception:",
-            persistenceError,
+            "Failed to persist retry outcome",
+            { jobId: "job-new-pending-persistence-failed" },
         );
     });
 
@@ -1210,27 +1368,22 @@ describe("notifications route runtime", () => {
         await flushAsyncWork();
         expect(
             prisma.downloadJob.create.mock.calls[0][0].data.metadata,
-        ).toEqual({ ...metadata, retryAttempt: true });
+        ).toEqual({
+            ...metadata,
+            retryAttempt: true,
+            currentSource: "soulseek",
+        });
+        const fallback = prisma.downloadJob.updateMany.mock.calls.find(
+            ([args]) => args.data.status === "pending",
+        )?.[0];
+        expect(fallback?.data.metadata).toMatchObject({
+            queuedVia: "album-download-queue",
+        });
+        expect(fallback?.data.metadata).not.toHaveProperty("currentSource");
     });
 
-    it("handles spotify_import retry async success/fallback/catch branches", async () => {
-        prisma.downloadJob.findFirst.mockResolvedValueOnce({
-            id: "job-spotify-success",
-            userId: "u1",
-            subject: "Artist - Album",
-            type: "album",
-            targetMbid: "mbid-spotify-success",
-            artistMbid: "artist-mbid",
-            metadata: {
-                downloadType: "spotify_import",
-                artistName: "Artist",
-                albumTitle: "Album",
-            },
-        });
-        prisma.downloadJob.create.mockResolvedValueOnce({
-            id: "job-new-spotify-success",
-            metadata: {},
-        });
+    it("completes a Spotify retry and requests the scan", async () => {
+        prepareImportJob("spotify-success", "mbid-spotify-success");
         getSystemSettings.mockResolvedValueOnce({
             musicPath: "/music",
             soulseekConcurrentDownloads: 3,
@@ -1243,7 +1396,7 @@ describe("notifications route runtime", () => {
         const successReq = {
             user: { id: "u1" },
             params: { id: "job-spotify-success" },
-        } as any;
+        };
         const successRes = createRes();
         await retryDownload(successReq, successRes);
         await flushAsyncWork();
@@ -1252,9 +1405,12 @@ describe("notifications route runtime", () => {
             success: true,
             newJobId: "job-new-spotify-success",
         });
-        expect(prisma.downloadJob.update).toHaveBeenCalledWith(
+        expect(prisma.downloadJob.updateMany).toHaveBeenCalledWith(
             expect.objectContaining({
-                where: { id: "job-new-spotify-success" },
+                where: expect.objectContaining({
+                    id: "job-new-spotify-success",
+                    status: "processing",
+                }),
                 data: expect.objectContaining({
                     status: "completed",
                     metadata: expect.objectContaining({
@@ -1268,24 +1424,10 @@ describe("notifications route runtime", () => {
             "u1",
             "retry-spotify-import",
         );
+    });
 
-        prisma.downloadJob.findFirst.mockResolvedValueOnce({
-            id: "job-spotify-lidarr-fail",
-            userId: "u1",
-            subject: "Artist - Album",
-            type: "album",
-            targetMbid: "mbid-spotify-lidarr-fail",
-            artistMbid: "artist-mbid",
-            metadata: {
-                downloadType: "spotify_import",
-                artistName: "Artist",
-                albumTitle: "Album",
-            },
-        });
-        prisma.downloadJob.create.mockResolvedValueOnce({
-            id: "job-new-spotify-lidarr-fail",
-            metadata: {},
-        });
+    it("hands off a missed Spotify retry to the queue", async () => {
+        prepareImportJob("spotify-lidarr-fail", "mbid-spotify-lidarr-fail");
         getSystemSettings.mockResolvedValueOnce({ musicPath: "/music" });
         soulseekService.searchAndDownloadBatch.mockResolvedValueOnce({
             successful: 0,
@@ -1294,7 +1436,7 @@ describe("notifications route runtime", () => {
         const lidarrFailReq = {
             user: { id: "u1" },
             params: { id: "job-spotify-lidarr-fail" },
-        } as any;
+        };
         const lidarrFailRes = createRes();
         await retryDownload(lidarrFailReq, lidarrFailRes);
         await flushAsyncWork();
@@ -1307,9 +1449,12 @@ describe("notifications route runtime", () => {
             artistName: "Artist",
             albumTitle: "Album",
         });
-        expect(prisma.downloadJob.update).toHaveBeenCalledWith(
+        expect(prisma.downloadJob.updateMany).toHaveBeenCalledWith(
             expect.objectContaining({
-                where: { id: "job-new-spotify-lidarr-fail" },
+                where: expect.objectContaining({
+                    id: "job-new-spotify-lidarr-fail",
+                    status: "processing",
+                }),
                 data: expect.objectContaining({
                     status: "pending",
                     cleared: false,
@@ -1321,24 +1466,10 @@ describe("notifications route runtime", () => {
             }),
         );
         expect(simpleDownloadManager.startDownload).not.toHaveBeenCalled();
+    });
 
-        prisma.downloadJob.findFirst.mockResolvedValueOnce({
-            id: "job-spotify-no-mbid",
-            userId: "u1",
-            subject: "Artist - Album",
-            type: "album",
-            targetMbid: "retry_123",
-            artistMbid: "artist-mbid",
-            metadata: {
-                downloadType: "spotify_import",
-                artistName: "Artist",
-                albumTitle: "Album",
-            },
-        });
-        prisma.downloadJob.create.mockResolvedValueOnce({
-            id: "job-new-spotify-no-mbid",
-            metadata: {},
-        });
+    it("fails an empty Spotify retry without a fallback target", async () => {
+        prepareImportJob("spotify-no-mbid", "retry_123");
         getSystemSettings.mockResolvedValueOnce({ musicPath: "/music" });
         soulseekService.searchAndDownloadBatch.mockResolvedValueOnce({
             successful: 0,
@@ -1348,38 +1479,27 @@ describe("notifications route runtime", () => {
         const noMbidFallbackReq = {
             user: { id: "u1" },
             params: { id: "job-spotify-no-mbid" },
-        } as any;
+        };
         const noMbidFallbackRes = createRes();
         await retryDownload(noMbidFallbackReq, noMbidFallbackRes);
         await flushAsyncWork();
         expect(noMbidFallbackRes.statusCode).toBe(200);
-        expect(prisma.downloadJob.update).toHaveBeenCalledWith(
+        expect(prisma.downloadJob.updateMany).toHaveBeenCalledWith(
             expect.objectContaining({
-                where: { id: "job-new-spotify-no-mbid" },
+                where: expect.objectContaining({
+                    id: "job-new-spotify-no-mbid",
+                    status: "processing",
+                }),
                 data: expect.objectContaining({
                     status: "failed",
                     error: "No tracks found on Soulseek, no MBID for Lidarr fallback",
                 }),
             }),
         );
+    });
 
-        prisma.downloadJob.findFirst.mockResolvedValueOnce({
-            id: "job-spotify-catch",
-            userId: "u1",
-            subject: "Artist - Album",
-            type: "album",
-            targetMbid: "mbid-spotify-catch",
-            artistMbid: "artist-mbid",
-            metadata: {
-                downloadType: "spotify_import",
-                artistName: "Artist",
-                albumTitle: "Album",
-            },
-        });
-        prisma.downloadJob.create.mockResolvedValueOnce({
-            id: "job-new-spotify-catch",
-            metadata: {},
-        });
+    it("sanitizes a rejected Spotify download", async () => {
+        prepareImportJob("spotify-catch", "mbid-spotify-catch");
         getSystemSettings.mockResolvedValueOnce({ musicPath: "/music" });
         const spotifyRawError =
             "ECONNREFUSED soulseek-internal token=spotify-secret";
@@ -1390,14 +1510,17 @@ describe("notifications route runtime", () => {
         const catchReq = {
             user: { id: "u1" },
             params: { id: "job-spotify-catch" },
-        } as any;
+        };
         const catchRes = createRes();
         await retryDownload(catchReq, catchRes);
         await flushAsyncWork();
         expect(catchRes.statusCode).toBe(200);
-        expect(prisma.downloadJob.update).toHaveBeenCalledWith(
+        expect(prisma.downloadJob.updateMany).toHaveBeenCalledWith(
             expect.objectContaining({
-                where: { id: "job-new-spotify-catch" },
+                where: expect.objectContaining({
+                    id: "job-new-spotify-catch",
+                    status: "processing",
+                }),
                 data: expect.objectContaining({
                     status: "failed",
                     error: "Soulseek error",
@@ -1405,7 +1528,7 @@ describe("notifications route runtime", () => {
             }),
         );
         expect(
-            JSON.stringify(prisma.downloadJob.update.mock.calls),
+            JSON.stringify(prisma.downloadJob.updateMany.mock.calls),
         ).not.toContain(spotifyRawError);
     });
 
@@ -1426,15 +1549,18 @@ describe("notifications route runtime", () => {
         );
 
         expect(res.statusCode).toBe(200);
-        expect(prisma.downloadJob.update).not.toHaveBeenCalledWith(
+        expect(prisma.downloadJob.updateMany).not.toHaveBeenCalledWith(
             expect.objectContaining({
-                where: { id: "job-new-spotify-dispatch-failed" },
+                where: expect.objectContaining({
+                    id: "job-new-spotify-dispatch-failed",
+                    status: "processing",
+                }),
                 data: expect.objectContaining({ status: "failed" }),
             }),
         );
         expect(mockLogger.error).toHaveBeenCalledWith(
-            "[Retry] Album enqueue error:",
-            enqueueError,
+            "Album download enqueue failed",
+            { jobId: "job-new-spotify-dispatch-failed" },
         );
         expect(unhandledRejections).toEqual([]);
     });
@@ -1462,9 +1588,7 @@ describe("notifications route runtime", () => {
             new Error("soulseek unavailable"),
         );
         const persistenceError = new Error("database unavailable");
-        prisma.downloadJob.update
-            .mockResolvedValueOnce({})
-            .mockRejectedValueOnce(persistenceError);
+        prisma.downloadJob.updateMany.mockRejectedValueOnce(persistenceError);
         const req = {
             user: { id: "u1" },
             params: { id: "job-spotify-persistence-failed" },
@@ -1479,8 +1603,8 @@ describe("notifications route runtime", () => {
             newJobId: "job-new-spotify-persistence-failed",
         });
         expect(mockLogger.error).toHaveBeenCalledWith(
-            "[Retry] Failed to persist Soulseek error:",
-            persistenceError,
+            "Failed to persist retry outcome",
+            { jobId: "job-new-spotify-persistence-failed" },
         );
     });
 

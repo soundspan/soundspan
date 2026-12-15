@@ -15,7 +15,11 @@ import { lidarrErrorLogFields } from "../lidarr/lidarrHttpClient";
 import type { AlbumRetryResult } from "./albumRetryStrategy";
 import type { DownloadJobEvents } from "./downloadJobEvents";
 import { namedDownload } from "./albumIdentity";
-import { hasProviderProcessor, reconcilableSource } from "./providerOwnership";
+import {
+    hasProviderProcessor,
+    inlineRetryWhere,
+    reconcilableSource,
+} from "./providerOwnership";
 
 /** Maximum age for a grabbed download before Lidarr activity is checked. */
 export const IMPORT_TIMEOUT_MS = 15 * 60 * 1000;
@@ -27,6 +31,7 @@ export const NO_SOURCE_TIMEOUT_MS = 5 * 60 * 1000;
 interface StaleJobClassification {
     stalePendingJobs: DownloadJob[];
     staleProcessingJobs: DownloadJob[];
+    abandonedRetries: string[];
     jobsToExtend: DownloadJob[];
 }
 
@@ -44,6 +49,37 @@ type DownloadActivityLookup = (
     downloadId: string,
 ) => { active: boolean; progress?: number };
 
+// Inline retries have no Bull worker to recover them after a process restart.
+// Use the import window. A search plus five peer attempts can outlast the
+// shorter no-source timeout even for a single track.
+function isAbandonedRetry(
+    job: DownloadJob,
+    metadata: Record<string, unknown>,
+    cutoff: number,
+) {
+    if (metadata.currentSource !== "soulseek" || metadata.queuedVia)
+        return false;
+    if (
+        job.status !== "processing" ||
+        !job.startedAt ||
+        job.startedAt.getTime() >= cutoff
+    )
+        return false;
+    return (
+        metadata.downloadType === "pending-track-retry" ||
+        (metadata.downloadType === "spotify_import" &&
+            metadata.retryAttempt === true)
+    );
+}
+
+function isPendingTimeout(job: DownloadJob, cutoff: number) {
+    return (
+        !job.startedAt &&
+        !isAlbumDownloadQueueOwned(job.metadata) &&
+        job.createdAt.getTime() < cutoff
+    );
+}
+
 /** Classify active jobs against fixed staleness windows. */
 export function classifyStaleDownloadJobs(
     activeJobs: DownloadJob[],
@@ -57,19 +93,19 @@ export function classifyStaleDownloadJobs(
     const stalePendingJobs: DownloadJob[] = [];
     const staleProcessingJobs: DownloadJob[] = [];
     const jobsToExtend: DownloadJob[] = [];
+    const abandonedRetries: string[] = [];
 
     for (const job of activeJobs) {
         const metadata = asPlainObject(job.metadata);
-        if (hasProviderProcessor(metadata)) continue;
+        if (hasProviderProcessor(metadata)) {
+            if (isAbandonedRetry(job, metadata, importCutoff))
+                abandonedRetries.push(job.id);
+            continue;
+        }
         const startedAt = getStartedAt(job, metadata);
         if (job.status === "pending") {
-            if (
-                !job.startedAt &&
-                !isAlbumDownloadQueueOwned(metadata) &&
-                job.createdAt.getTime() < pendingCutoff
-            ) {
+            if (isPendingTimeout(job, pendingCutoff))
                 stalePendingJobs.push(job);
-            }
             continue;
         }
         if (
@@ -86,7 +122,29 @@ export function classifyStaleDownloadJobs(
         if (activity.active) jobsToExtend.push(job);
         else staleProcessingJobs.push(job);
     }
-    return { stalePendingJobs, staleProcessingJobs, jobsToExtend };
+    return {
+        stalePendingJobs,
+        staleProcessingJobs,
+        jobsToExtend,
+        abandonedRetries,
+    };
+}
+
+async function failAbandonedRetries(ids: string[], now: Date): Promise<number> {
+    if (ids.length === 0) return 0;
+    const result = await prisma.downloadJob.updateMany({
+        where: {
+            id: { in: ids },
+            ...inlineRetryWhere(),
+            startedAt: { lt: new Date(now.getTime() - IMPORT_TIMEOUT_MS) },
+        },
+        data: {
+            status: "failed",
+            error: "Download timed out",
+            completedAt: now,
+        },
+    });
+    return result.count;
 }
 
 function getStartedAt(
@@ -257,6 +315,10 @@ export async function markStaleJobsAsFailed(
         (snapshot, downloadId) =>
             lidarrService.isDownloadActiveInSnapshot(snapshot, downloadId),
     );
+    const timedOut = await failAbandonedRetries(
+        classified.abandonedRetries,
+        now,
+    );
     const failed = await failStalePendingJobs(classified.stalePendingJobs);
     await checkDiscoveryBatches(
         new Set(
@@ -270,5 +332,5 @@ export async function markStaleJobsAsFailed(
         classified.staleProcessingJobs,
         dependencies,
     );
-    return failed.length + processed;
+    return failed.length + processed + timedOut;
 }

@@ -7,10 +7,12 @@ import {
     ARTIST_DOWNLOAD_EXPANSION_OWNER,
     albumDownloadQueueJobId,
 } from "./albumDownloadQueueOwnership";
+import { ACTIVE_DOWNLOAD_JOB_STATUSES } from "./downloadJobStatus";
+import { asPlainObject } from "../utils/plainObject";
 import {
-    ACTIVE_DOWNLOAD_JOB_STATUSES,
-    patchDownloadJobMetadata,
-} from "./downloadJobStatus";
+    hasProviderProcessor,
+    reconcilableSource,
+} from "./download/providerOwnership";
 
 const log = logger.child("AlbumDownloadQueueService");
 const ALBUM_DOWNLOAD_JOB_NAME = "album-download";
@@ -40,13 +42,30 @@ function readMetadataString(
 
 async function persistQueueAdmissionFailure(jobId: string): Promise<void> {
     try {
-        await patchDownloadJobMetadata(jobId, {
-            statusText: "Queue admission failed — retrying",
+        const job = await prisma.downloadJob.findUnique({
+            where: { id: jobId, status: "pending" },
+            select: { metadata: true, updatedAt: true },
         });
-    } catch (error) {
+        if (!job || hasProviderProcessor(job.metadata)) return;
+        const result = await prisma.downloadJob.updateMany({
+            where: {
+                id: jobId,
+                status: "pending",
+                updatedAt: job.updatedAt,
+                ...reconcilableSource(),
+            },
+            data: {
+                metadata: {
+                    ...asPlainObject(job.metadata),
+                    statusText: "Queue admission failed — retrying",
+                },
+            },
+        });
+        if (result.count === 0)
+            log.debug("Queue admission raced a job transition", { jobId });
+    } catch {
         log.error("Failed to persist album download queue admission failure", {
             jobId,
-            error,
         });
     }
 }
@@ -299,10 +318,9 @@ export async function recoverUnqueuedArtistDownloadExpansions(
 export function enqueueAlbumDownloadInBackground(
     params: AlbumDownloadDispatchParams,
 ): void {
-    void enqueueAlbumDownload(params).catch((error) => {
+    void enqueueAlbumDownload(params).catch(() => {
         log.error("Album download enqueue failed", {
             jobId: params.jobId,
-            error,
         });
     });
 }

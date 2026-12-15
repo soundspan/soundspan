@@ -4,19 +4,14 @@ import { notificationService } from "../services/notificationService";
 import { requireAdmin, requireAuth } from "../middleware/auth";
 import { asyncHandler } from "../middleware/asyncHandler";
 import { prisma } from "../utils/db";
-import { enqueueAlbumDownload } from "../services/albumDownloadQueueService";
+import { retryFailedDownload } from "../services/download/notificationRetry";
 import { withDownloadActions } from "../services/download/cancellation";
-import { ALBUM_DOWNLOAD_QUEUE_OWNER } from "../services/albumDownloadQueueOwnership";
-import { requestCoalescedLibraryScan } from "../services/coalescedLibraryScan";
 import {
     sendRouteError,
     sendInternalRouteError,
 } from "../utils/routeErrorResponse";
-import { parseArtistAlbumSubject } from "../utils/downloadSubject";
 import {
     ACTIVE_DOWNLOAD_JOB_STATUSES,
-    failDownloadJob,
-    patchDownloadJobMetadata,
     TERMINAL_DOWNLOAD_JOB_STATUSES,
 } from "../services/downloadJobStatus";
 
@@ -465,39 +460,12 @@ router.post(
     }),
 );
 
-// A fresh job keeps the album identity, never the prior provider session.
-function retryMetadata(metadata: Record<string, unknown> | null) {
-    const keys = [
-        "albumTitle",
-        "artistName",
-        "artistMbid",
-        "albumMbid",
-        "downloadType",
-        "rootFolderPath",
-        "spotifyImportJobId",
-    ] as const;
-    const values: Record<string, string | number | boolean> = {};
-    for (const key of keys) {
-        const value = metadata?.[key];
-        if (typeof value === "string") values[key] = value;
-    }
-    const expected = metadata?.expectedTracks;
-    if (
-        typeof expected === "number" &&
-        Number.isSafeInteger(expected) &&
-        expected > 0
-    )
-        values.expectedTracks = expected;
-    if (metadata?.noFallback === true) values.noFallback = true;
-    return values;
-}
-
 /**
  * @openapi
  * /api/notifications/downloads/{id}/retry:
  *   post:
  *     summary: Retry a failed download (admin only)
- *     description: Retries a failed or exhausted download job. Generic album work is queued for serialized background processing through the configured download source. Validation failures, artist retries, and pending-track or spotify_import preconditions can still return a domain result with success false.
+ *     description: Retries a failed or exhausted download job owned by this admin. Pending tracks must still belong to the same playlist. Generic album work is queued for serialized background processing through the configured download source. Validation failures, artist retries, and pending-track or spotify_import preconditions can still return a domain result with success false.
  *     tags: [Notifications]
  *     security:
  *       - apiKeyAuth: []
@@ -528,7 +496,7 @@ function retryMetadata(metadata: Record<string, unknown> | null) {
  *       400:
  *         description: Cannot retry - missing required metadata
  *       404:
- *         description: Download not found or not in failed state
+ *         description: Download, owned playlist or pending track not found, or job not in failed state
  *       401:
  *         description: Not authenticated
  *       403:
@@ -540,464 +508,20 @@ router.post(
     requireAdmin,
     asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
         try {
-            // Get the failed download
-            const failedJob = await prisma.downloadJob.findFirst({
-                where: {
-                    id: req.params.id,
-                    userId: req.user!.id,
-                    status: { in: ["failed", "exhausted"] },
-                },
-            });
-
-            if (!failedJob) {
-                return sendRouteError(
-                    res,
-                    404,
-                    "Download not found or not failed",
-                );
-            }
-
-            // If this was a pending-track retry job, re-run the pending-track retry flow
-            const metadata = failedJob.metadata as Record<
-                string,
-                unknown
-            > | null;
-            if (metadata?.downloadType === "pending-track-retry") {
-                const playlistId = metadata.playlistId as string | undefined;
-                const pendingTrackId = metadata.pendingTrackId as
-                    string | undefined;
-
-                if (!playlistId || !pendingTrackId) {
-                    return sendRouteError(
-                        res,
-                        400,
-                        "Cannot retry: missing playlistId or pendingTrackId",
-                    );
-                }
-
-                // Mark old job as cleared
-                await prisma.downloadJob.update({
-                    where: { id: failedJob.id },
-                    data: { cleared: true },
-                });
-
-                // Validate playlist ownership and pending track exists
-                const playlist = await prisma.playlist.findUnique({
-                    where: { id: playlistId },
-                });
-                if (!playlist || playlist.userId !== req.user!.id) {
-                    return sendRouteError(res, 404, "Playlist not found");
-                }
-
-                const pendingTrack =
-                    await prisma.playlistPendingTrack.findUnique({
-                        where: { id: pendingTrackId },
-                    });
-                if (!pendingTrack) {
-                    return sendRouteError(res, 404, "Pending track not found");
-                }
-
-                const retryTargetId =
-                    pendingTrack.albumMbid ||
-                    pendingTrack.artistMbid ||
-                    `pendingTrack:${pendingTrack.id}`;
-
-                const newJobRecord = await prisma.downloadJob.create({
-                    data: {
-                        userId: req.user!.id,
-                        subject: `${pendingTrack.spotifyArtist} - ${pendingTrack.spotifyTitle}`,
-                        type: "track",
-                        targetMbid: retryTargetId,
-                        artistMbid: pendingTrack.artistMbid,
-                        status: "processing",
-                        attempts: 1,
-                        startedAt: new Date(),
-                        metadata: {
-                            downloadType: "pending-track-retry",
-                            source: "soulseek",
-                            playlistId,
-                            pendingTrackId,
-                            spotifyArtist: pendingTrack.spotifyArtist,
-                            spotifyTitle: pendingTrack.spotifyTitle,
-                            spotifyAlbum: pendingTrack.spotifyAlbum,
-                            albumMbid: pendingTrack.albumMbid,
-                        },
-                    },
-                });
-
-                const { soulseekService } =
-                    await import("../services/soulseek");
-                const { getSystemSettings } =
-                    await import("../utils/systemSettings");
-
-                const settings = await getSystemSettings();
-                if (!settings?.musicPath) {
-                    await failDownloadJob(
-                        newJobRecord.id,
-                        "Music path not configured",
-                    );
-                    return res.json({
-                        success: false,
-                        newJobId: newJobRecord.id,
-                        error: "Music path not configured",
-                    });
-                }
-
-                if (
-                    !settings?.soulseekUsername ||
-                    !settings?.soulseekPassword
-                ) {
-                    await failDownloadJob(
-                        newJobRecord.id,
-                        "Soulseek credentials not configured",
-                    );
-                    return res.json({
-                        success: false,
-                        newJobId: newJobRecord.id,
-                        error: "Soulseek credentials not configured",
-                    });
-                }
-
-                const albumName =
-                    pendingTrack.spotifyAlbum !== "Unknown Album"
-                        ? pendingTrack.spotifyAlbum
-                        : pendingTrack.spotifyArtist;
-
-                const searchResult = await soulseekService.searchTrack(
-                    pendingTrack.spotifyArtist,
-                    pendingTrack.spotifyTitle,
-                );
-
-                if (
-                    !searchResult.found ||
-                    searchResult.allMatches.length === 0
-                ) {
-                    await failDownloadJob(
-                        newJobRecord.id,
-                        "No matching files found",
-                    );
-                    return res.json({
-                        success: false,
-                        newJobId: newJobRecord.id,
-                        error: "No matching files found",
-                    });
-                }
-
-                // Start download in background (don't await)
-                soulseekService
-                    .downloadBestMatch(
-                        pendingTrack.spotifyArtist,
-                        pendingTrack.spotifyTitle,
-                        albumName,
-                        searchResult.allMatches,
-                        settings.musicPath,
-                    )
-                    .then(async (result) => {
-                        if (result.success) {
-                            await patchDownloadJobMetadata(
-                                newJobRecord.id,
-                                { filePath: result.filePath },
-                                {
-                                    status: "completed",
-                                    completedAt: new Date(),
-                                },
-                            );
-
-                            try {
-                                await requestCoalescedLibraryScan(
-                                    req.user!.id,
-                                    "retry-pending-track",
-                                );
-                            } catch {
-                                // Best-effort; job status already reflects download
-                            }
-                        } else {
-                            await failDownloadJob(
-                                newJobRecord.id,
-                                result.error || "Download failed",
-                            );
-                        }
-                    })
-                    .catch(async (error) => {
-                        logger.error(`[Retry] Download error:`, error);
-                        // downloadJob rows (including error) are returned to the owning user via GET /api/downloads.
-                        await failDownloadJob(
-                            newJobRecord.id,
-                            "Download exception",
-                        );
-                    })
-                    .catch((persistenceError) => {
-                        logger.error(
-                            `[Retry] Failed to persist download exception:`,
-                            persistenceError,
-                        );
-                    });
-
-                return res.json({ success: true, newJobId: newJobRecord.id });
-            }
-
-            // If this was a spotify_import job, retry with Soulseek first
-            if (metadata?.downloadType === "spotify_import") {
-                const artistName = metadata.artistName as string;
-                const albumTitle = metadata.albumTitle as string;
-
-                if (!artistName || !albumTitle) {
-                    return sendRouteError(
-                        res,
-                        400,
-                        "Cannot retry: missing artist/album info",
-                    );
-                }
-
-                // Mark old job as cleared
-                await prisma.downloadJob.update({
-                    where: { id: failedJob.id },
-                    data: { cleared: true },
-                });
-
-                // Create a NEW download job record for the retry
-                const newJobRecord = await prisma.downloadJob.create({
-                    data: {
-                        userId: req.user!.id,
-                        type: "album",
-                        targetMbid:
-                            failedJob.targetMbid || `retry_${Date.now()}`,
-                        artistMbid: failedJob.artistMbid,
-                        subject: `${artistName} - ${albumTitle}`,
-                        status: "processing",
-                        attempts: 1,
-                        startedAt: new Date(),
-                        metadata: {
-                            ...retryMetadata(metadata),
-                            retryAttempt: true,
-                        },
-                    },
-                });
-
-                // Try Soulseek first (async)
-                const { soulseekService } =
-                    await import("../services/soulseek");
-                const { getSystemSettings } =
-                    await import("../utils/systemSettings");
-
-                const settings = await getSystemSettings();
-                const musicPath = settings?.musicPath;
-
-                if (!musicPath) {
-                    await failDownloadJob(
-                        newJobRecord.id,
-                        "Music path not configured",
-                    );
-                    return res.json({
-                        success: false,
-                        newJobId: newJobRecord.id,
-                        error: "Music path not configured",
-                    });
-                }
-
-                // Build track from album info (single track search using album as title)
-                const tracks = [
-                    {
-                        artist: artistName,
-                        title: albumTitle,
-                        album: albumTitle,
-                    },
-                ];
-
-                logger.debug(
-                    `[Retry] Trying Soulseek for ${artistName} - ${albumTitle}`,
-                );
-
-                // Run Soulseek search async
-                soulseekService
-                    .searchAndDownloadBatch(
-                        tracks,
-                        musicPath,
-                        settings?.soulseekConcurrentDownloads || 4,
-                    )
-                    .then(async (result) => {
-                        if (result.successful > 0) {
-                            await patchDownloadJobMetadata(
-                                newJobRecord.id,
-                                {
-                                    source: "soulseek",
-                                    tracksDownloaded: result.successful,
-                                    files: result.files,
-                                },
-                                {
-                                    status: "completed",
-                                    completedAt: new Date(),
-                                    error: null,
-                                },
-                            );
-                            logger.debug(
-                                `[Retry] ✓ Soulseek downloaded ${result.successful} tracks for ${artistName} - ${albumTitle}`,
-                            );
-
-                            // Trigger library scan
-                            await requestCoalescedLibraryScan(
-                                req.user!.id,
-                                "retry-spotify-import",
-                            );
-                        } else {
-                            // Soulseek failed, try the configured source if we have an MBID
-                            logger.debug(
-                                `[Retry] Soulseek failed, trying configured source for ${artistName} - ${albumTitle}`,
-                            );
-
-                            if (
-                                failedJob.targetMbid &&
-                                !failedJob.targetMbid.startsWith("retry_")
-                            ) {
-                                await patchDownloadJobMetadata(
-                                    newJobRecord.id,
-                                    {
-                                        queuedVia: ALBUM_DOWNLOAD_QUEUE_OWNER,
-                                        statusText: "Queued",
-                                    },
-                                    {
-                                        status: "pending",
-                                        // A dismissed Soulseek attempt must not hide
-                                        // a new pending fallback from queue recovery.
-                                        cleared: false,
-                                    },
-                                );
-                                await enqueueAlbumDownload({
-                                    jobId: newJobRecord.id,
-                                    type: "album",
-                                    mbid: failedJob.targetMbid,
-                                    subject: `${artistName} - ${albumTitle}`,
-                                    artistName,
-                                    albumTitle,
-                                }).catch((error) => {
-                                    logger.error(
-                                        `[Retry] Album enqueue error:`,
-                                        error,
-                                    );
-                                });
-                            } else {
-                                await failDownloadJob(
-                                    newJobRecord.id,
-                                    "No tracks found on Soulseek, no MBID for Lidarr fallback",
-                                );
-                            }
-                        }
-                    })
-                    .catch(async (error) => {
-                        logger.error(`[Retry] Soulseek error:`, error);
-                        // downloadJob rows (including error) are returned to the owning user via GET /api/downloads.
-                        await failDownloadJob(
-                            newJobRecord.id,
-                            "Soulseek error",
-                        );
-                    })
-                    .catch((persistenceError) => {
-                        logger.error(
-                            `[Retry] Failed to persist Soulseek error:`,
-                            persistenceError,
-                        );
-                    });
-
-                return res.json({ success: true, newJobId: newJobRecord.id });
-            }
-
-            // Validate that we have the required MBIDs
-            if (!failedJob.targetMbid) {
-                return sendRouteError(
-                    res,
-                    400,
-                    "Cannot retry: missing album MBID",
-                );
-            }
-
-            // Mark old job as cleared
-            await prisma.downloadJob.update({
-                where: { id: failedJob.id },
-                data: { cleared: true },
-            });
-
-            // Extract parameters from the failed job
-            // Subject is typically "Artist - Album" format
-            const parsedSubject = parseArtistAlbumSubject(failedJob.subject, {
-                trim: false,
-            });
-            const artistName = parsedSubject.artist || failedJob.subject;
-            const albumTitle =
-                (metadata?.albumTitle as string) ||
-                parsedSubject.album ||
-                failedJob.subject;
-
-            // Create a NEW download job record for the retry
-            const newJobRecord = await prisma.downloadJob.create({
-                data: {
-                    userId: req.user!.id,
-                    type: failedJob.type as "artist" | "album",
-                    targetMbid: failedJob.targetMbid,
-                    artistMbid: failedJob.artistMbid,
-                    subject: failedJob.subject,
-                    ...(failedJob.type === "album"
-                        ? { status: "pending" }
-                        : { status: "processing", startedAt: new Date() }),
-                    metadata: {
-                        ...retryMetadata(metadata),
-                        ...(failedJob.type === "album"
-                            ? { queuedVia: ALBUM_DOWNLOAD_QUEUE_OWNER }
-                            : {}),
-                        statusText: "Queued",
-                    },
-                },
-            });
-
-            if (failedJob.type === "album") {
-                enqueueAlbumDownload({
-                    jobId: newJobRecord.id,
-                    type: failedJob.type,
-                    mbid: failedJob.targetMbid,
-                    subject: failedJob.subject,
-                    artistName,
-                    artistMbid:
-                        failedJob.artistMbid ??
-                        (typeof metadata?.artistMbid === "string"
-                            ? metadata.artistMbid
-                            : undefined),
-                    albumTitle,
-                }).catch((error) => {
-                    logger.error(`[Retry] Album enqueue error:`, error);
-                });
-
-                return res.json({
-                    success: true,
-                    newJobId: newJobRecord.id,
-                    error: null,
-                });
-            }
-
-            // Artist retries preserve the existing Lidarr-backed path.
-            const { simpleDownloadManager } =
-                await import("../services/simpleDownloadManager");
-            const result = await simpleDownloadManager.startDownload(
-                newJobRecord.id,
-                artistName,
-                albumTitle,
-                failedJob.targetMbid,
+            const result = await retryFailedDownload(
+                req.params.id,
                 req.user!.id,
-                false,
             );
-            if (!result.success) {
-                logger.warn(
-                    `[Retry] Download failed for job ${newJobRecord.id}: ${result.error}`,
+            if ("kind" in result)
+                return sendRouteError(
+                    res,
+                    result.kind === "invalid" ? 400 : 404,
+                    result.message,
                 );
-            }
-            res.json({
-                success: result.success,
-                newJobId: newJobRecord.id,
-                error: result.success
-                    ? null
-                    : "Download failed (details in server log)",
-            });
-        } catch (error: any) {
-            logger.error("Error retrying download:", error);
-            sendInternalRouteError(res, "Failed to retry download");
+            return res.json(result);
+        } catch {
+            logger.child("NotificationRetry").error("Failed to retry download");
+            return sendInternalRouteError(res, "Failed to retry download");
         }
     }),
 );
