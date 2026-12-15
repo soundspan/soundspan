@@ -1,4 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
+import { silence } from "./fixtures/audio";
+import { isolateBrowser } from "./fixtures/isolateBrowser";
 
 // Route every fixture request through Playwright, including after reload.
 test.use({ serviceWorkers: "block" });
@@ -11,15 +13,6 @@ const track = {
     duration: 30,
     filePath: "example.mp3",
 };
-
-// Thirty seconds of silent 8-bit mono PCM. An invalid preload clears the track.
-const silence = Buffer.concat([
-    Buffer.from(
-        "UklGRqSpAwBXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YYCpAwA=",
-        "base64",
-    ),
-    Buffer.alloc(30 * 8000, 128),
-]);
 
 function playerResponse(path: string) {
     switch (path) {
@@ -61,6 +54,7 @@ async function loadPlayer(
     height = 850,
     featuresReady?: Promise<void>,
 ) {
+    await isolateBrowser(page);
     await page.setViewportSize({ width, height });
     await page.route("**/api/**", async (route) => {
         const path = new URL(route.request().url()).pathname;

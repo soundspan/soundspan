@@ -221,7 +221,7 @@ jobs:
     name: Frontend Quality Visibility
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    continue-on-error: ${{ vars.CI_NON_BLOCKING_TEST_VISIBILITY != 'false' }}
+    continue-on-error: ${{ github.event_name != 'pull_request' && vars.CI_NON_BLOCKING_TEST_VISIBILITY != 'false' }}
     env:
       NPM_CONFIG_CACHE: ${{ github.workspace }}/.npm
     steps:
@@ -255,12 +255,18 @@ jobs:
         working-directory: frontend
         run: npm run test:component
 
+      - name: Install Chromium headless shell
+        working-directory: frontend
+        timeout-minutes: 5
+        run: npm exec -- playwright install --with-deps --only-shell chromium
+
+      - name: Run required Chromium journeys
+        working-directory: frontend
+        timeout-minutes: 6
+        run: npm run test:journeys:built
+
       - name: Build frontend quality summary
         run: |
-          E2E_TEST_COUNT=$(rg --files frontend/tests/e2e 2>/dev/null | rg -c '\.(spec|test)\.(ts|tsx)$' || true)
-          if [ -z "$E2E_TEST_COUNT" ]; then
-            E2E_TEST_COUNT=0
-          fi
           SRC_FILE_COUNT=$(rg --files frontend/app frontend/components frontend/features frontend/hooks frontend/lib frontend/utils 2>/dev/null | wc -l | tr -d ' ')
           {
             echo "## Frontend Quality Visibility"
@@ -270,7 +276,7 @@ jobs:
             echo "| Lint | ✅ Passed |"
             echo "| Build | ✅ Passed |"
             echo "| Unit Coverage (targeted social/history modules) | ✅ Passed (100% lines/branches/functions) |"
-            echo "| E2E Spec Files Discovered | ${E2E_TEST_COUNT} |"
+            echo "| Component tests | ✅ Passed |"
             echo "| Frontend Source Files (app/components/features/hooks/lib/utils) | ${SRC_FILE_COUNT} |"
           } > frontend-quality-summary.md
 
@@ -284,6 +290,12 @@ jobs:
             echo "" >> "$GITHUB_STEP_SUMMARY"
             echo "Frontend summary file was not generated." >> "$GITHUB_STEP_SUMMARY"
           fi
+          if [ -f frontend/test-results/required/summary.md ]; then
+            cat frontend/test-results/required/summary.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Required Chromium results are unavailable." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
 
       - name: Upload frontend quality artifacts
         if: always()
@@ -292,6 +304,8 @@ jobs:
           name: frontend-quality-${{ github.run_id }}
           path: |
             frontend-quality-summary.md
+            frontend/test-results/required/summary.md
+          retention-days: 1
           if-no-files-found: warn
 
   python-sidecar-tests:

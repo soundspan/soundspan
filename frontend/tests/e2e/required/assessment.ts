@@ -1,0 +1,114 @@
+import type { TestCase, TestResult } from "@playwright/test/reporter";
+
+/** The subset of browser results used to check coverage without retaining error payloads. */
+export interface JourneyCase {
+    file: string;
+    title: string;
+    expectedStatus: TestCase["expectedStatus"];
+    results: ReadonlyArray<Pick<TestResult, "status" | "retry" | "duration">>;
+}
+
+/** Required suite-relative paths and test identities. A matching count alone is insufficient. */
+export const requiredJourneys = [
+    [
+        "required/session.journey.ts",
+        "Session",
+        [
+            "login rejects invalid credentials, survives reload and protects the last route after logout",
+        ],
+    ],
+    [
+        "required/playback.journey.ts",
+        "Playback",
+        ["native audio advances, pauses, seeks, resumes and changes tracks"],
+    ],
+    [
+        "required/queue.journey.ts",
+        "Queue",
+        ["restores a saved queue and seek position only for its owner"],
+    ],
+    [
+        "required/provider.journey.ts",
+        "Provider failure",
+        [
+            "an unavailable source gives way to the next playable queue entry within the retry limit",
+        ],
+    ],
+    [
+        "required/import.journey.ts",
+        "Playlist import",
+        ["M3U import keeps file order and retries a failed submission"],
+    ],
+    [
+        "playerLayout.spec.ts",
+        "Player layout",
+        [
+            "desktop transport stays centered with quality and Vibe controls",
+            "overlay stays onscreen while opening at 390px",
+            "overlay stays onscreen while opening at 1440px",
+            "overlay controls clear the tabs at 320×568",
+            "overlay controls clear the tabs at 568×320",
+            "overlay controls clear the tabs at 844×390",
+            "track actions stay in place as features load at 390px",
+            "track actions stay in place as features load at 1080px",
+            "track actions stay in place as features load at 1440px",
+            "restored player stays usable through playback and overlay at 390px",
+            "restored player stays usable through playback and overlay at 1080px",
+        ],
+    ],
+] as const;
+
+function passedOnce(test: JourneyCase): boolean {
+    const [result] = test.results;
+    return (
+        test.expectedStatus === "passed" &&
+        test.results.length === 1 &&
+        result?.retry === 0 &&
+        result.status === "passed"
+    );
+}
+
+function inspectGroup(
+    cases: readonly JourneyCase[],
+    [file, name, titles]: (typeof requiredJourneys)[number],
+) {
+    const group = cases.filter((item) => item.file === file);
+    const count = titles.length;
+    const passed = titles.filter((title) =>
+        group.some((item) => item.title === title && passedOnce(item)),
+    ).length;
+    const ok = group.length === count && passed === count;
+    const duration = group.reduce(
+        (ms, item) => ms + (item.results[0]?.duration ?? 0),
+        0,
+    );
+    return {
+        ok,
+        row: `| ${name} | ${ok ? "PASS" : "FAIL"} | ${passed}/${count} | ${Math.round(duration)} ms |`,
+    };
+}
+
+/** Require an exact first-attempt pass for each selected case. Print only fixed labels and numeric counts. */
+export function assessJourneys(cases: readonly JourneyCase[]) {
+    const expected = requiredJourneys.reduce(
+        (sum, [, , titles]) => sum + titles.length,
+        0,
+    );
+    const selection = cases.slice(0, expected + 1);
+    const groups = requiredJourneys.map((rule) =>
+        inspectGroup(selection, rule),
+    );
+    const passed =
+        cases.length === expected && groups.every((group) => group.ok);
+    const markdown = [
+        "## Required Chromium journeys",
+        "",
+        "| Journey | Result | Passed / required | First attempt |",
+        "| --- | --- | ---: | ---: |",
+        ...groups.map((group) => group.row),
+        "",
+        `Collected ${cases.length} of ${expected} required tests. Each must pass once without a retry.`,
+        "",
+    ].join("\n");
+    return { passed, markdown };
+}

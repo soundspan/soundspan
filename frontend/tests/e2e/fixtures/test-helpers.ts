@@ -1,15 +1,13 @@
 import { Page, TestInfo } from "@playwright/test";
+import { submitLogin } from "./login";
 
 const username = process.env.SOUNDSPAN_TEST_USERNAME || "predeploy";
 const password = process.env.SOUNDSPAN_TEST_PASSWORD || "predeploy-password";
 const baseUrl = process.env.SOUNDSPAN_UI_BASE_URL || "http://127.0.0.1:3030";
 
+/** Open a session with the configured predeploy account. */
 export async function loginAsTestUser(page: Page): Promise<void> {
-    await page.goto("/login");
-    await page.locator("#username").fill(username);
-    await page.locator("#password").fill(password);
-    await page.getByRole("button", { name: "Sign In" }).click();
-    await page.waitForURL(/\/($|\?|home)/);
+    await submitLogin(page, username, password);
 }
 
 export function skipIfNoEnv(envVar: string, testInfo: TestInfo): void {

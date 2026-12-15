@@ -36,6 +36,8 @@
         "test:component:coverage:changed": "bash -lc 'set -o pipefail; npm run test:component:coverage 2>&1 | node scripts/check-social-changed-coverage.mjs'",
         "test:coverage:social": "npm run test:coverage && npm run test:component:coverage:changed",
         "test:e2e": "playwright test",
+        "test:journeys": "npm run build && npm run test:journeys:built",
+        "test:journeys:built": "playwright test --config=playwright.required.config.ts",
         "test:predeploy": "playwright test tests/e2e/predeploy --reporter=list",
         "test:predeploy:ui": "playwright test tests/e2e/predeploy --ui",
         "test:predeploy:headed": "playwright test tests/e2e/predeploy --headed",
