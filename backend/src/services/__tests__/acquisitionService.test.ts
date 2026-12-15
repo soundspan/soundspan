@@ -131,10 +131,6 @@ describe("acquisitionService", () => {
         });
 
         soulseekService.isAvailable.mockResolvedValue(true);
-        soulseekService.searchAndDownloadBatch.mockResolvedValue({
-            successful: 2,
-            errors: [],
-        });
         probeDownloadSourceAvailability.mockResolvedValue({
             tidal: false,
             lidarr: false,
@@ -199,7 +195,67 @@ describe("acquisitionService", () => {
         expect(svc.albumQueue.concurrency).toBe(7);
     });
 
-    it("acquires tracks and handles unavailable, missing path, success, and batch exceptions", async () => {
+    it("does not call Soulseek for an empty acquisition", async () => {
+        await expect(
+            acquisitionService.acquireTracks([], { userId: "owner" }),
+        ).resolves.toEqual([]);
+        expect(soulseekService.isAvailable).not.toHaveBeenCalled();
+        expect(soulseekService.searchAndDownloadBatch).not.toHaveBeenCalled();
+    });
+
+    it("keeps distinct failures for duplicate and prefix titles", async () => {
+        const requests = ["A", "A Live", "A", "B"].map((trackTitle) => ({
+            artistName: "Artist",
+            trackTitle,
+        }));
+        const errors = ["Artist - A Live: offline", "Artist - A: no match"];
+        soulseekService.searchAndDownloadBatch.mockResolvedValueOnce({
+            successful: 2,
+            failed: 2,
+            files: ["/one", "/two"],
+            errors,
+            outcomes: [
+                { success: true, file: "/one" },
+                { success: false, error: errors[0] },
+                { success: false, error: errors[1] },
+                { success: true, file: "/two" },
+            ],
+        });
+
+        const results = await acquisitionService.acquireTracks(requests, {
+            userId: "owner",
+        });
+        expect(results.map((r) => r.error)).toEqual([
+            undefined,
+            ...errors,
+            undefined,
+        ]);
+        expect(results.map((r) => r.tracksDownloaded)).toEqual([1, 0, 0, 1]);
+        expect(results.filter((r) => r.success)).toHaveLength(2);
+    });
+
+    it("does not guess success when a position is missing", async () => {
+        soulseekService.searchAndDownloadBatch.mockResolvedValueOnce({
+            successful: 0,
+            failed: 0,
+            files: [],
+            errors: [],
+            outcomes: [],
+        });
+        const results = await acquisitionService.acquireTracks(
+            [{ artistName: "Artist", trackTitle: "Middle" }],
+            { userId: "owner" },
+        );
+        expect(results).toMatchObject([
+            {
+                success: false,
+                tracksDownloaded: 0,
+                error: "Missing Soulseek result",
+            },
+        ]);
+    });
+
+    it("reports unavailable Soulseek and a missing music path", async () => {
         soulseekService.isAvailable.mockResolvedValueOnce(false);
         const unavailableResults = await svc.acquireTracks(
             [{ artistName: "A", trackTitle: "T" }],
@@ -224,15 +280,16 @@ describe("acquisitionService", () => {
                 error: "Music path not configured",
             },
         ]);
+    });
 
-        soulseekService.isAvailable.mockResolvedValueOnce(true);
-        getSystemSettings.mockResolvedValueOnce({
-            musicPath: "/music",
-            soulseekConcurrentDownloads: 4,
-        });
+    it("acquires individual track results in request order", async () => {
         soulseekService.searchAndDownloadBatch.mockResolvedValueOnce({
             successful: 1,
             errors: ["Artist B - Track B: not found"],
+            outcomes: [
+                { success: true, file: "/first" },
+                { success: false, error: "Artist B - Track B: not found" },
+            ],
         });
         const successResults = await svc.acquireTracks(
             [
@@ -257,14 +314,31 @@ describe("acquisitionService", () => {
                 error: "Artist B - Track B: not found",
             },
         ]);
+    });
 
-        soulseekService.isAvailable.mockResolvedValueOnce(true);
-        getSystemSettings.mockResolvedValueOnce({
-            musicPath: "/music",
-            soulseekConcurrentDownloads: 4,
+    it("covers settings failures without reporting an unstarted track as successful", async () => {
+        getSystemSettings.mockRejectedValueOnce(
+            new Error("private storage detail"),
+        );
+        const requests = ["First", "Second"].map((trackTitle) => ({
+            artistName: "Artist",
+            trackTitle,
+        }));
+        const results = await acquisitionService.acquireTracks(requests, {
+            userId: "owner",
         });
+        expect(results).toEqual(
+            requests.map(() => ({
+                success: false,
+                error: "Soulseek batch failed",
+            })),
+        );
+        expect(soulseekService.searchAndDownloadBatch).not.toHaveBeenCalled();
+    });
+
+    it("returns a safe failure for every input on a batch exception", async () => {
         soulseekService.searchAndDownloadBatch.mockRejectedValueOnce(
-            new Error("batch failed"),
+            new Error("private provider detail"),
         );
         const errorResults = await svc.acquireTracks(
             [{ artistName: "Artist A", trackTitle: "Track A" }],
@@ -273,7 +347,7 @@ describe("acquisitionService", () => {
         expect(errorResults).toEqual([
             {
                 success: false,
-                error: "batch failed",
+                error: "Soulseek batch failed",
             },
         ]);
     });

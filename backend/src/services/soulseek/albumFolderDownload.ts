@@ -19,6 +19,7 @@ export interface AlbumBatchTrack {
 export interface AlbumBatchSearch {
     track: AlbumBatchTrack;
     result: SearchTrackResult;
+    searchError?: string;
 }
 
 interface TrackDownloadResult {
@@ -43,15 +44,17 @@ export interface AlbumFolderDownloadDependencies {
         track: AlbumBatchTrack,
         matches: TrackMatch[],
     ) => Promise<TrackDownloadResult>;
-    formatError: (
-        track: AlbumBatchTrack,
-        result: TrackDownloadResult,
-    ) => string;
     recordDecision: (decision: AlbumFolderDecision) => void;
 }
 
-/** Existing aggregate result returned by Soulseek batch downloads. */
+/** The file or failure at one input position, including repeated titles. */
+export type AlbumTrackOutcome =
+    | { readonly success: true; readonly file: string }
+    | { readonly success: false; readonly error: string };
+
+/** Acquisition consumes ordered outcomes. Album jobs and retries use the derived totals. */
 export interface AlbumBatchDownloadResult {
+    outcomes: readonly AlbumTrackOutcome[];
     successful: number;
     failed: number;
     files: string[];
@@ -75,21 +78,52 @@ function matchesInFolderFirst(
     ];
 }
 
-function missingTrackError(search: AlbumBatchSearch): string {
-    return `${search.track.artist} - ${search.track.title}: No match found on Soulseek`;
+function failedTrack(
+    track: AlbumBatchTrack,
+    reason: string,
+): AlbumTrackOutcome {
+    return {
+        success: false,
+        error: `${track.artist} - ${track.title}: ${reason}`,
+    };
 }
 
 async function downloadSearch(
-    search: AlbumBatchSearch,
+    { track, result, searchError }: AlbumBatchSearch,
     matches: TrackMatch[],
     dependencies: AlbumFolderDownloadDependencies,
-): Promise<{ file?: string; error?: string }> {
-    if (!search.result.found || matches.length === 0) {
-        return { error: missingTrackError(search) };
+): Promise<AlbumTrackOutcome> {
+    if (searchError) return failedTrack(track, searchError);
+    if (!result.found || matches.length === 0) {
+        return failedTrack(track, "No match found on Soulseek");
     }
-    const result = await dependencies.downloadWithRetry(search.track, matches);
-    if (result.success && result.filePath) return { file: result.filePath };
-    return { error: dependencies.formatError(search.track, result) };
+    try {
+        const download = await dependencies.downloadWithRetry(track, matches);
+        if (download.success && download.filePath) {
+            return { success: true, file: download.filePath };
+        }
+        return failedTrack(track, download.error || "Unknown error");
+    } catch {
+        return failedTrack(track, "Soulseek download failed");
+    }
+}
+
+function summarizeDownloads(
+    outcomes: readonly AlbumTrackOutcome[],
+): AlbumBatchDownloadResult {
+    const files: string[] = [];
+    const errors: string[] = [];
+    outcomes.forEach((outcome) => {
+        if (outcome.success) files.push(outcome.file);
+        else errors.push(outcome.error);
+    });
+    return {
+        outcomes,
+        successful: files.length,
+        failed: errors.length,
+        files,
+        errors,
+    };
 }
 
 async function runDownloads(
@@ -105,15 +139,7 @@ async function runDownloads(
             : search.result.allMatches;
         return queue.add(() => downloadSearch(search, matches, dependencies));
     });
-    const outcomes = await Promise.all(promises);
-    const files = outcomes.flatMap((outcome) => outcome?.file ?? []);
-    const errors = outcomes.flatMap((outcome) => outcome?.error ?? []);
-    return {
-        successful: files.length,
-        failed: errors.length,
-        files,
-        errors,
-    };
+    return summarizeDownloads(await Promise.all(promises));
 }
 
 function decideFolder(

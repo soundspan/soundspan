@@ -1,3 +1,4 @@
+import type { ImportJob, ImportPreview } from "../spotifyImport/types";
 import {
     makeSpotifyTrack,
     setupSpotifyImportMocks,
@@ -1537,20 +1538,8 @@ describe("spotify import runtime behavior", () => {
         );
     });
 
-    it("processes unknown-album imports via track acquisition and triggers completion check", async () => {
-        const { prisma, acquisitionService } = setupSpotifyImportMocks();
-        (acquisitionService.acquireTracks as jest.Mock).mockResolvedValueOnce([
-            { success: true },
-            { success: false },
-        ]);
-
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const { spotifyImportService } = require("../spotifyImport");
-        const completionSpy = jest
-            .spyOn(spotifyImportService, "checkImportCompletion")
-            .mockResolvedValue(undefined);
-
-        const job = {
+    function unknownAlbumJob(total: number): ImportJob {
+        return {
             id: "job-process-unknown",
             userId: "u1",
             spotifyPlaylistId: "sp-unknown",
@@ -1560,36 +1549,38 @@ describe("spotify import runtime behavior", () => {
             albumsTotal: 1,
             albumsCompleted: 0,
             tracksMatched: 0,
-            tracksTotal: 2,
-            tracksDownloadable: 2,
+            tracksTotal: total,
+            tracksDownloadable: total,
             createdPlaylistId: null,
             error: null,
             createdAt: new Date("2026-01-09T00:00:00.000Z"),
             updatedAt: new Date("2026-01-09T00:00:00.000Z"),
             pendingTracks: [],
         };
-        const unknownTrackA = makeSpotifyTrack({
-            spotifyId: "sp-unk-a",
-            artist: "Artist U",
-            title: "Unknown A",
-            album: "Unknown Album",
-            albumId: "sp-unk",
-        });
-        const unknownTrackB = makeSpotifyTrack({
-            spotifyId: "sp-unk-b",
-            artist: "Artist U",
-            title: "Unknown B",
-            album: "Unknown Album",
-            albumId: "sp-unk",
-        });
-        const preview = {
+    }
+
+    function unknownAlbumPreview(
+        job: ImportJob,
+        titles: string[],
+    ): ImportPreview {
+        const total = titles.length;
+        const tracksNeeded = titles.map((title, index) =>
+            makeSpotifyTrack({
+                spotifyId: `sp-unk-${index}`,
+                title,
+                artist: "Artist U",
+                album: "Unknown Album",
+                albumId: "sp-unk",
+            }),
+        );
+        return {
             playlist: {
-                id: "sp-unknown",
-                name: "Unknown Album Import",
+                id: job.spotifyPlaylistId,
+                name: job.playlistName,
                 description: null,
                 owner: "owner-1",
                 imageUrl: null,
-                trackCount: 2,
+                trackCount: total,
             },
             matchedTracks: [],
             albumsToDownload: [
@@ -1600,39 +1591,73 @@ describe("spotify import runtime behavior", () => {
                     artistMbid: null,
                     albumMbid: null,
                     coverUrl: null,
-                    trackCount: 2,
-                    tracksNeeded: [unknownTrackA, unknownTrackB],
+                    trackCount: total,
+                    tracksNeeded,
                 },
             ],
-            summary: {
-                total: 2,
-                inLibrary: 0,
-                downloadable: 2,
-                notFound: 0,
-            },
+            summary: { total, inLibrary: 0, downloadable: total, notFound: 0 },
         };
+    }
 
-        await expect(
-            (spotifyImportService as any).processImport(
+    function importObservers(job: ImportJob) {
+        const { spotifyImportService } =
+            jest.requireActual<typeof import("../spotifyImport")>(
+                "../spotifyImport",
+            );
+        const { jobLoggers } = jest.requireActual<
+            typeof import("../spotifyImport/state")
+        >("../spotifyImport/state");
+        const { createPlaylistLogger } = jest.requireMock<
+            typeof import("../../utils/playlistLogger")
+        >("../../utils/playlistLogger");
+        const log = createPlaylistLogger(job.id);
+        jobLoggers.set(job.id, log);
+        const completion = jest
+            .spyOn(spotifyImportService, "checkImportCompletion")
+            .mockResolvedValue(undefined);
+        return { spotifyImportService, log, completion };
+    }
+
+    it.each([
+        { successes: [true, false], failed: false },
+        { successes: [false, false], failed: true },
+        { successes: [true, false, false], failed: true },
+        { successes: [true, false, true], failed: false },
+    ])(
+        "checks the unknown-album threshold for $successes",
+        async ({ successes, failed }) => {
+            const { prisma, acquisitionService } = setupSpotifyImportMocks();
+            (
+                acquisitionService.acquireTracks as jest.Mock
+            ).mockResolvedValueOnce(successes.map((success) => ({ success })));
+            const job = unknownAlbumJob(successes.length);
+            const titles = ["A", "A Live", "A"].slice(0, successes.length);
+            const { spotifyImportService, log, completion } =
+                importObservers(job);
+
+            await spotifyImportService["processImport"](
                 job,
                 ["sp-unk"],
-                preview,
-            ),
-        ).resolves.toBeUndefined();
+                unknownAlbumPreview(job, titles),
+            );
 
-        expect(acquisitionService.acquireTracks).toHaveBeenCalledWith(
-            expect.arrayContaining([
-                expect.objectContaining({ trackTitle: "Unknown A" }),
-                expect.objectContaining({ trackTitle: "Unknown B" }),
-            ]),
-            expect.objectContaining({
-                userId: "u1",
-                spotifyImportJobId: "job-process-unknown",
-            }),
-        );
-        expect(completionSpy).toHaveBeenCalledWith("job-process-unknown");
-        expect(prisma.spotifyImportJob.upsert).toHaveBeenCalled();
-    });
+            expect(acquisitionService.acquireTracks).toHaveBeenCalledWith(
+                titles.map((trackTitle) => ({
+                    artistName: "Artist U",
+                    trackTitle,
+                    albumTitle: "Unknown Album",
+                })),
+                { userId: job.userId, spotifyImportJobId: job.id },
+            );
+            expect(log.logAlbumFailed).toHaveBeenCalledTimes(failed ? 1 : 0);
+            if (!failed)
+                expect(log.info).toHaveBeenCalledWith(
+                    expect.stringContaining("Unknown Album tracks success"),
+                );
+            expect(completion).toHaveBeenCalledWith(job.id);
+            expect(prisma.spotifyImportJob.upsert).toHaveBeenCalled();
+        },
+    );
 
     it("fails processImport when a download phase receives an invalid user id", async () => {
         const { acquisitionService } = setupSpotifyImportMocks();

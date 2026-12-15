@@ -16,6 +16,7 @@ import { prisma } from "../utils/db";
 import { getSystemSettings } from "../utils/systemSettings";
 import { simpleDownloadManager } from "./simpleDownloadManager";
 import { soulseekService } from "./soulseek";
+import type { AlbumTrackOutcome } from "./soulseek/albumFolderDownload";
 import { lastFmService } from "./lastfm";
 import type { AcquisitionErrorType } from "./lidarr";
 import PQueue from "p-queue";
@@ -169,6 +170,38 @@ async function resolveAcquisitionBehavior(): Promise<DownloadBehavior> {
         settings?.primaryFailureFallback,
         availability,
     );
+}
+
+const trackLog = logger.child("Acquisition");
+
+function unavailableTracks(
+    requests: readonly TrackAcquisitionRequest[],
+    error: string,
+): AcquisitionResult[] {
+    trackLog.error(error, { trackCount: requests.length });
+    return requests.map(() => ({ success: false, error }));
+}
+
+function trackAcquisition(
+    outcome: AlbumTrackOutcome | undefined,
+): AcquisitionResult {
+    return {
+        source: "soulseek",
+        success: outcome?.success ?? false,
+        tracksDownloaded: outcome?.success ? 1 : 0,
+        tracksTotal: 1,
+        error: outcome?.success
+            ? undefined
+            : (outcome?.error ?? "Missing Soulseek result"),
+    };
+}
+
+function toBatchTrack(request: TrackAcquisitionRequest) {
+    return {
+        artist: request.artistName,
+        title: request.trackTitle,
+        album: request.albumTitle || "Unknown Album",
+    };
 }
 
 class AcquisitionService {
@@ -358,92 +391,34 @@ class AcquisitionService {
         return result;
     }
 
-    /**
-     * Acquire individual tracks via Soulseek (for Unknown Album case)
-     * Batch downloads tracks without album MBID
-     *
-     * @param requests - Tracks to acquire
-     * @param context - Tracking context
-     * @returns Array of acquisition results
-     */
+    /** Acquire unknown-album tracks in request order for playlist import. */
     async acquireTracks(
         requests: TrackAcquisitionRequest[],
-        context: AcquisitionContext,
+        _context: AcquisitionContext,
     ): Promise<AcquisitionResult[]> {
-        logger.debug(
-            `\n[Acquisition] Acquiring ${requests.length} individual tracks via Soulseek`,
-        );
-
-        // Check Soulseek availability
-        const soulseekAvailable = await soulseekService.isAvailable();
-        if (!soulseekAvailable) {
-            logger.error(
-                `[Acquisition] Soulseek not available for track downloads`,
-            );
-            return requests.map(() => ({
-                success: false,
-                error: "Soulseek not configured",
-            }));
-        }
-
-        // Get music path
-        const settings = await getSystemSettings();
-        const musicPath = settings?.musicPath;
-        if (!musicPath) {
-            logger.error(`[Acquisition] Music path not configured`);
-            return requests.map(() => ({
-                success: false,
-                error: "Music path not configured",
-            }));
-        }
-
-        // Prepare tracks for batch download
-        const tracksToDownload = requests.map((req) => ({
-            artist: req.artistName,
-            title: req.trackTitle,
-            album: req.albumTitle || "Unknown Album",
-        }));
-
+        if (requests.length === 0) return [];
         try {
-            // Use Soulseek batch download
-            const batchResult = await soulseekService.searchAndDownloadBatch(
-                tracksToDownload,
-                musicPath,
-                settings?.soulseekConcurrentDownloads || 4, // concurrency
+            if (!(await soulseekService.isAvailable())) {
+                return unavailableTracks(requests, "Soulseek not configured");
+            }
+            const settings = await getSystemSettings();
+            if (!settings?.musicPath) {
+                return unavailableTracks(requests, "Music path not configured");
+            }
+            const batch = await soulseekService.searchAndDownloadBatch(
+                requests.map(toBatchTrack),
+                settings.musicPath,
+                settings.soulseekConcurrentDownloads || 4,
             );
-
-            logger.debug(
-                `[Acquisition] Batch result: ${batchResult.successful}/${requests.length} tracks downloaded`,
-            );
-
-            // Create individual results for each track
-            // Note: Batch doesn't return per-track success mapping, so we use error messages to determine failures
-            const results: AcquisitionResult[] = requests.map((req) => {
-                // Check if this specific track had an error in the batch result
-                const trackKey = `${req.artistName} - ${req.trackTitle}`;
-                const trackError = batchResult.errors.find((e) =>
-                    e.startsWith(trackKey),
-                );
-                const success = !trackError;
-
-                return {
-                    success,
-                    source: "soulseek" as const,
-                    tracksDownloaded: success ? 1 : 0,
-                    tracksTotal: 1,
-                    error: trackError || undefined,
-                };
+            trackLog.debug("Track acquisition finished", {
+                successful: batch.successful,
+                trackCount: requests.length,
             });
-
-            return results;
-        } catch (error: any) {
-            logger.error(
-                `[Acquisition] Batch track download error: ${error.message}`,
+            return requests.map((_, index) =>
+                trackAcquisition(batch.outcomes[index]),
             );
-            return requests.map(() => ({
-                success: false,
-                error: error.message,
-            }));
+        } catch {
+            return unavailableTracks(requests, "Soulseek batch failed");
         }
     }
 
@@ -672,5 +647,5 @@ class AcquisitionService {
     }
 }
 
-// Export singleton instance
+/** Shared acquisition queue for discovery and playlist imports. */
 export const acquisitionService = new AcquisitionService();

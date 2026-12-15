@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Soulseek batches keep repeated and similarly named tracks separate. A single search or download error preserves the other results.
 - Activity can stop a running YouTube Music library album when the saved transfer matches and no other job or approved request needs it. Pending stops and manual retries stay visible across reloads.
 - The Imports tab shows the current admin’s background playlist imports in both desktop and mobile Activity.
 - A restarted worker resumes the saved YouTube Music album transfer. Soundspan checks for an outstanding YouTube Music or TIDAL submission before starting another download. Late provider responses preserve cancelled jobs.

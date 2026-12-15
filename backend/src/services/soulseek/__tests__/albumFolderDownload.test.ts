@@ -37,13 +37,81 @@ function dependencies(): AlbumFolderDownloadDependencies {
             success: true,
             filePath: "/music/download.flac",
         }),
-        formatError: (track, result) =>
-            `${track.artist} - ${track.title}: ${result.error || "Unknown error"}`,
         recordDecision: jest.fn(),
     };
 }
 
 describe("Soulseek album folder download orchestration", () => {
+    it("keeps duplicates in request order when the second transfer finishes first", async () => {
+        const deps = dependencies();
+        let finishFirst!: () => void;
+        const first = new Promise<void>((resolve) => {
+            finishFirst = resolve;
+        });
+        deps.downloadWithRetry = jest
+            .fn()
+            .mockImplementationOnce(async () => {
+                await first;
+                return { success: true, filePath: "/first" };
+            })
+            .mockImplementationOnce(async () => {
+                setImmediate(finishFirst);
+                return { success: false, error: "offline" };
+            });
+        const tracks = [matchedTrack("Same", 1), matchedTrack("Same", 2)];
+
+        await expect(downloadAlbumBatch(tracks, 2, deps)).resolves.toEqual({
+            successful: 1,
+            failed: 1,
+            files: ["/first"],
+            errors: ["Artist - Same: offline"],
+            outcomes: [
+                { success: true, file: "/first" },
+                { success: false, error: "Artist - Same: offline" },
+            ],
+        });
+    });
+
+    it("keeps sibling results when a download rejects or has no file", async () => {
+        const deps = dependencies();
+        deps.downloadWithRetry = jest
+            .fn()
+            .mockRejectedValueOnce(new Error("private peer detail"))
+            .mockResolvedValueOnce({ success: true })
+            .mockResolvedValueOnce({ success: true, filePath: "/third" });
+        const tracks = ["A", "B", "C"].map((title, i) =>
+            matchedTrack(title, i + 1),
+        );
+        const errors = [
+            "Artist - A: Soulseek download failed",
+            "Artist - B: Unknown error",
+        ];
+
+        await expect(downloadAlbumBatch(tracks, 1, deps)).resolves.toEqual({
+            successful: 1,
+            failed: 2,
+            files: ["/third"],
+            errors,
+            outcomes: [
+                { success: false, error: errors[0] },
+                { success: false, error: errors[1] },
+                { success: true, file: "/third" },
+            ],
+        });
+    });
+
+    it("returns an empty batch without starting downloads", async () => {
+        const deps = dependencies();
+        await expect(downloadAlbumBatch([], 2, deps)).resolves.toEqual({
+            successful: 0,
+            failed: 0,
+            files: [],
+            errors: [],
+            outcomes: [],
+        });
+        expect(deps.downloadWithRetry).not.toHaveBeenCalled();
+    });
+
     it("selects one coherent peer folder for an album-shaped batch", async () => {
         const searches = [
             matchedTrack("Opening", 1),
@@ -57,6 +125,10 @@ describe("Soulseek album folder download orchestration", () => {
         expect(result).toEqual({
             successful: 3,
             failed: 0,
+            outcomes: searches.map(() => ({
+                success: true,
+                file: "/music/download.flac",
+            })),
             files: [
                 "/music/download.flac",
                 "/music/download.flac",

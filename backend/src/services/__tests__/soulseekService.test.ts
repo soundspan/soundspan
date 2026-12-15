@@ -1136,7 +1136,46 @@ describe("soulseek service", () => {
         },
     );
 
-    it("searchAndDownloadBatch retries per-track and returns mixed outcomes", async () => {
+    it("keeps the other searches when one track rejects", async () => {
+        const match = makeTrackMatch();
+        jest.spyOn(soulseekService, "searchTrack")
+            .mockRejectedValueOnce(new Error("private provider detail"))
+            .mockResolvedValueOnce({
+                found: true,
+                bestMatch: match,
+                allMatches: [match],
+            });
+        jest.spyOn(soulseekService, "downloadTrack").mockResolvedValue({
+            success: true,
+        });
+        const tracks = ["A", "A Live"].map((title) => ({
+            artist: "Artist",
+            title,
+            album: "Album",
+        }));
+        const file = expectedDownloadDestination(
+            "/music",
+            "Artist",
+            "Album",
+            "Track.mp3",
+        ).finalPath;
+        const error = "Artist - A: Soulseek search failed";
+
+        await expect(
+            soulseekService.searchAndDownloadBatch(tracks, "/music"),
+        ).resolves.toEqual({
+            successful: 1,
+            failed: 1,
+            files: [file],
+            errors: [error],
+            outcomes: [
+                { success: false, error },
+                { success: true, file },
+            ],
+        });
+    });
+
+    function retryTrackSearch() {
         const first = makeTrackMatch({
             username: "first-user",
             filename: "Retry?.flac",
@@ -1175,6 +1214,20 @@ describe("soulseek service", () => {
                 },
             );
 
+        return { first, second, searchTrackSpy };
+    }
+
+    function retryDestination(filename: string) {
+        return expectedDownloadDestination(
+            "/music",
+            "Artist_One",
+            "Album_One",
+            filename,
+        );
+    }
+
+    it("searchAndDownloadBatch retries per-track and returns mixed outcomes", async () => {
+        const { first, second, searchTrackSpy } = retryTrackSearch();
         const downloadTrackSpy = jest
             .spyOn(soulseekService, "downloadTrack")
             .mockResolvedValueOnce({ success: false, error: "timeout" })
@@ -1197,19 +1250,9 @@ describe("soulseek service", () => {
             1,
             2,
         );
-        const firstDestination = expectedDownloadDestination(
-            "/music",
-            "Artist_One",
-            "Album_One",
-            "Retry_.flac",
-        );
-        const secondDestination = expectedDownloadDestination(
-            "/music",
-            "Artist_One",
-            "Album_One",
-            "Recovered_.flac",
-        );
-
+        const firstDestination = retryDestination("Retry_.flac");
+        const secondDestination = retryDestination("Recovered_.flac");
+        const error = "Artist Two - Missing Track: No match found on Soulseek";
         expect(searchTrackSpy).toHaveBeenCalledTimes(2);
         expect(downloadTrackSpy).toHaveBeenCalledTimes(2);
         expect(downloadTrackSpy).toHaveBeenNthCalledWith(
@@ -1230,7 +1273,11 @@ describe("soulseek service", () => {
             successful: 1,
             failed: 1,
             files: [secondDestination.finalPath],
-            errors: ["Artist Two - Missing Track: No match found on Soulseek"],
+            errors: [error],
+            outcomes: [
+                { success: true, file: secondDestination.finalPath },
+                { success: false, error },
+            ],
         });
     });
 
@@ -1351,6 +1398,12 @@ describe("soulseek service", () => {
             errors: [
                 "Artist - Track: batch-primary: timeout; batch-fallback: user offline",
             ],
+            outcomes: [
+                {
+                    success: false,
+                    error: "Artist - Track: batch-primary: timeout; batch-fallback: user offline",
+                },
+            ],
         });
     });
 
@@ -1374,6 +1427,12 @@ describe("soulseek service", () => {
             failed: 1,
             files: [],
             errors: ["Artist - Track: Invalid download destination"],
+            outcomes: [
+                {
+                    success: false,
+                    error: "Artist - Track: Invalid download destination",
+                },
+            ],
         });
         expect(downloadTrackSpy).not.toHaveBeenCalled();
     });
@@ -1420,14 +1479,16 @@ describe("soulseek service", () => {
             1,
         );
 
+        const errors = [
+            "Ghost Artist - Missing: No match found on Soulseek",
+            "Fallback Artist - Slow Song: batch-user: timeout",
+        ];
         expect(result).toEqual({
             successful: 0,
             failed: 2,
             files: [],
-            errors: [
-                "Ghost Artist - Missing: No match found on Soulseek",
-                "Fallback Artist - Slow Song: batch-user: timeout",
-            ],
+            errors,
+            outcomes: errors.map((error) => ({ success: false, error })),
         });
     });
 
