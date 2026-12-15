@@ -6,6 +6,31 @@ GlobalRegistrator.register();
 
 const originalFetch = globalThis.fetch;
 
+function authRequired() {
+    return Response.json(
+        { error: "Not authenticated", code: "AUTH_REQUIRED" },
+        { status: 401, statusText: "Unauthorized" },
+    );
+}
+
+function rejectedRefresh() {
+    return Response.json(
+        { error: "Invalid refresh token" },
+        { status: 401, statusText: "Unauthorized" },
+    );
+}
+
+function unavailableRefresh(status: 429 | 503) {
+    return Response.json(
+        { error: "Authentication temporarily unavailable" },
+        {
+            status,
+            statusText: "Unavailable",
+            headers: status === 429 ? { "Retry-After": "300" } : undefined,
+        },
+    );
+}
+
 afterEach(async () => {
     const { api } = await import("../../lib/api");
     api.clearToken();
@@ -54,15 +79,7 @@ test("shares one token refresh across concurrent 401 responses", async () => {
 
         const authorization = new Headers(init?.headers).get("Authorization");
         if (authorization === "Bearer access-old") {
-            return {
-                ok: false,
-                status: 401,
-                statusText: "Unauthorized",
-                json: async () => ({
-                    error: "Not authenticated",
-                    code: "AUTH_REQUIRED",
-                }),
-            } as Response;
+            return authRequired();
         }
         if (authorization === "Bearer access-new") {
             return Response.json({ ok: true });
@@ -90,6 +107,7 @@ test("keeps the session when refresh is temporarily unavailable", async () => {
     const unavailableCases = [429, 503, "network"] as const;
 
     for (const unavailableCase of unavailableCases) {
+        let refreshCount = 0;
         let sessionExpiredCount = 0;
         const onSessionExpired = () => {
             sessionExpiredCount += 1;
@@ -102,32 +120,13 @@ test("keeps the session when refresh is temporarily unavailable", async () => {
         ) => {
             const url = String(input);
             if (url.endsWith("/api/auth/refresh")) {
+                refreshCount++;
                 if (unavailableCase === "network") {
                     throw new TypeError("network unavailable");
                 }
-                return {
-                    ok: false,
-                    status: unavailableCase,
-                    statusText: "Unavailable",
-                    headers: new Headers(
-                        unavailableCase === 429
-                            ? { "Retry-After": "300" }
-                            : undefined,
-                    ),
-                    json: async () => ({
-                        error: "Authentication temporarily unavailable",
-                    }),
-                } as Response;
+                return unavailableRefresh(unavailableCase);
             }
-            return {
-                ok: false,
-                status: 401,
-                statusText: "Unauthorized",
-                json: async () => ({
-                    error: "Not authenticated",
-                    code: "AUTH_REQUIRED",
-                }),
-            } as Response;
+            return authRequired();
         }) as typeof fetch;
 
         try {
@@ -142,6 +141,7 @@ test("keeps the session when refresh is temporarily unavailable", async () => {
             assert.equal(api.getToken(), "access-old");
             assert.equal(api.getRefreshToken(), "refresh-old");
             assert.equal(sessionExpiredCount, 0);
+            assert.equal(refreshCount, 1);
         } finally {
             window.removeEventListener(
                 "auth:session-expired",
@@ -164,22 +164,9 @@ test("clears the session when refresh credentials are rejected", async () => {
         input: Parameters<typeof fetch>[0],
     ) => {
         if (String(input).endsWith("/api/auth/refresh")) {
-            return {
-                ok: false,
-                status: 401,
-                statusText: "Unauthorized",
-                json: async () => ({ error: "Invalid refresh token" }),
-            } as Response;
+            return rejectedRefresh();
         }
-        return {
-            ok: false,
-            status: 401,
-            statusText: "Unauthorized",
-            json: async () => ({
-                error: "Not authenticated",
-                code: "AUTH_REQUIRED",
-            }),
-        } as Response;
+        return authRequired();
     }) as typeof fetch;
 
     try {
@@ -218,15 +205,7 @@ test("refreshes a second time after one spurious post-refresh 401", async () => 
         if (authorization === "Bearer access-2") {
             return Response.json({ ok: true });
         }
-        return {
-            ok: false,
-            status: 401,
-            statusText: "Unauthorized",
-            json: async () => ({
-                error: "Not authenticated",
-                code: "AUTH_REQUIRED",
-            }),
-        } as Response;
+        return authRequired();
     }) as typeof fetch;
 
     await assert.doesNotReject(async () => {
@@ -257,22 +236,9 @@ test("logs out when the second refresh is rejected", async () => {
                     refreshToken: "refresh-1",
                 });
             }
-            return {
-                ok: false,
-                status: 401,
-                statusText: "Unauthorized",
-                json: async () => ({ error: "Invalid refresh token" }),
-            } as Response;
+            return rejectedRefresh();
         }
-        return {
-            ok: false,
-            status: 401,
-            statusText: "Unauthorized",
-            json: async () => ({
-                error: "Not authenticated",
-                code: "AUTH_REQUIRED",
-            }),
-        } as Response;
+        return authRequired();
     }) as typeof fetch;
 
     try {

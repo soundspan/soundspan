@@ -1,14 +1,25 @@
 import { resolveApiBaseUrl } from "../api-base-url";
 import { frontendLogger as sharedFrontendLogger } from "@/lib/logger";
+import {
+    discardResponse,
+    parseRetryAfterMs,
+    readApiJson,
+    waitForRetry,
+    withRequestDeadline,
+    type RequestLifetime,
+} from "./requestLifetime";
 
 const AUTH_TOKEN_KEY = "auth_token";
 const REFRESH_TOKEN_KEY = "refresh_token";
 const PLAYBACK_DEVICE_ID_KEY = "soundspan_playback_device_id";
 const DEFAULT_API_TIMEOUT_MS = 15_000;
 const AUTH_REFRESH_TIMEOUT_MS = 30_000;
+/** Both playlist preview endpoints receive a minute to resolve the input. */
 export const IMPORT_PREVIEW_TIMEOUT_MS = 60_000;
 const DEFAULT_TIMEOUT_RETRY_BACKOFF_MS = 350;
 const MAX_TIMEOUT_RETRIES = 1;
+const MAX_AUTH_RETRIES = 2;
+const MAX_ATTEMPTS = 1 + MAX_AUTH_RETRIES + MAX_TIMEOUT_RETRIES;
 const PROACTIVE_REFRESH_LIFETIME_RATIO = 0.8;
 const INITIAL_PROACTIVE_REFRESH_BACKOFF_MS = 60_000;
 const MAX_PROACTIVE_REFRESH_BACKOFF_MS = 10 * 60_000;
@@ -18,6 +29,68 @@ interface ApiError extends Error {
     status?: number;
     retryAfterMs?: number;
     data?: Record<string, unknown>;
+}
+
+interface ApiRequestOptions extends RequestInit {
+    silent404?: boolean;
+    timeoutMs?: number;
+}
+
+interface ApiOperation {
+    endpoint: string;
+    generation: number;
+    method: string;
+    options: RequestInit;
+    silent404?: boolean;
+    lifetime: RequestLifetime;
+}
+
+function sharedGetKey(
+    endpoint: string,
+    generation: number,
+    options: ApiRequestOptions,
+): string | null {
+    const {
+        method = "GET",
+        signal,
+        silent404,
+        timeoutMs: budget = DEFAULT_API_TIMEOUT_MS,
+        ...overrides
+    } = options;
+    if (
+        method.toUpperCase() !== "GET" ||
+        signal ||
+        !Number.isInteger(budget) ||
+        Object.keys(overrides).length > 0
+    )
+        return null;
+    return JSON.stringify([endpoint, budget, generation, Boolean(silent404)]);
+}
+
+function asErrorData(
+    value: unknown,
+    statusText: string,
+): Record<string, unknown> {
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+        return value as Record<string, unknown>;
+    }
+    return { error: statusText };
+}
+
+/** Validate credentials before a login or rotation can change local storage. */
+export function parseSessionTokens(value: unknown) {
+    if (!value || typeof value !== "object" || !("token" in value)) return null;
+    const { token } = value;
+    if (typeof token !== "string" || !token.trim()) return null;
+    const refreshToken =
+        "refreshToken" in value ? value.refreshToken : undefined;
+    if (
+        refreshToken !== undefined &&
+        (typeof refreshToken !== "string" || !refreshToken.trim())
+    ) {
+        return null;
+    }
+    return { token, refreshToken };
 }
 
 type TokenRefreshResult = "ok" | "rejected" | "unavailable";
@@ -35,25 +108,24 @@ export function hasApiErrorStatus(
     );
 }
 
+/** Optional status fields returned by service connection tests. */
 export interface ServiceTestResult {
     success?: boolean;
     version?: string;
     error?: string;
 }
 
-// API response data type - represents unvalidated JSON from the server.
-// Using a single suppression here allows all 100+ API methods to return
-// properly loose types without scattering suppressions across the file.
+/** Unvalidated API payload for legacy domain methods with loose responses. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type ApiData = any;
 
-// Mixin base constructor for domain modules. `any[]` is required by the TS
-// mixin pattern; scoped to this single alias.
+/** Base constructor for domain clients. TypeScript mixins require an any[] rest parameter. */
 export type ApiClientConstructor = abstract new (
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     ...args: any[]
 ) => ApiClientCore;
 
+/** Serialize defined request parameters while preserving false and zero. */
 export function toSearchParams(
     params: Record<string, string | number | boolean | undefined>,
 ): URLSearchParams {
@@ -82,6 +154,7 @@ const getApiBaseUrl = () => {
     });
 };
 
+/** Session state and authenticated JSON transport shared by domain clients. */
 export abstract class ApiClientCore {
     private baseUrl: string;
     protected token: string | null = null;
@@ -310,23 +383,6 @@ export abstract class ApiClientCore {
             );
     }
 
-    private parseRetryAfterMs(response: Response): number | null {
-        const retryAfter = response.headers.get("Retry-After")?.trim();
-        if (!retryAfter) {
-            return null;
-        }
-
-        const seconds = Number(retryAfter);
-        if (Number.isFinite(seconds) && seconds >= 0) {
-            return seconds * 1000;
-        }
-
-        const retryAtMs = Date.parse(retryAfter);
-        return Number.isFinite(retryAtMs)
-            ? Math.max(0, retryAtMs - Date.now())
-            : null;
-    }
-
     private scheduleProactiveRefreshRetry(retryAfterMs: number | null): void {
         this.cancelProactiveRefreshTimer();
         const retryDelayMs = Math.min(
@@ -366,7 +422,9 @@ export abstract class ApiClientCore {
             return "unavailable";
         }
         const retryAfterMs =
-            response?.status === 429 ? this.parseRetryAfterMs(response) : null;
+            response?.status === 429
+                ? parseRetryAfterMs(response.headers.get("Retry-After"))
+                : null;
         this.scheduleProactiveRefreshRetry(retryAfterMs);
         return "unavailable";
     }
@@ -389,21 +447,6 @@ export abstract class ApiClientCore {
         return `${this.getBaseUrl()}${normalizedPath}`;
     }
 
-    private isTimeoutError(error: unknown): boolean {
-        return error instanceof Error && (error as ApiError).status === 408;
-    }
-
-    private async delay(ms: number): Promise<void> {
-        await new Promise((resolve) => {
-            setTimeout(resolve, ms);
-        });
-    }
-
-    /**
-     * Refresh the access token using the refresh token
-     * @returns `ok` on rotation, `rejected` for invalid refresh credentials,
-     * or `unavailable` when refresh could not be completed temporarily.
-     */
     private rejectRefreshForCurrentSession(): TokenRefreshResult {
         this.clearToken();
         if (typeof window !== "undefined") {
@@ -416,33 +459,23 @@ export abstract class ApiClientCore {
         response: Response,
         generation: number,
         isCurrent: () => boolean,
+        lifetime: RequestLifetime,
     ): Promise<TokenRefreshResult> {
-        if (!isCurrent()) {
-            return "unavailable";
-        }
-        if (!response.ok) {
+        if (!isCurrent() || !response.ok) {
+            discardResponse(response);
+            lifetime.check();
+            if (!isCurrent()) return "unavailable";
             return response.status === 401 || response.status === 403
                 ? this.rejectRefreshForCurrentSession()
                 : this.unavailableRefresh(generation, response);
         }
 
-        const data: unknown = await response.json();
-        if (!isCurrent()) {
-            return "unavailable";
-        }
-        if (!data || typeof data !== "object") {
-            return this.unavailableRefresh(generation, response);
-        }
-
-        const tokens = data as Record<string, unknown>;
-        if (typeof tokens.token !== "string") {
-            return this.unavailableRefresh(generation, response);
-        }
-        const refreshToken =
-            typeof tokens.refreshToken === "string"
-                ? tokens.refreshToken
-                : undefined;
-        this.storeTokensForCurrentSession(tokens.token, refreshToken);
+        const data = await readApiJson(response, lifetime);
+        lifetime.check();
+        if (!isCurrent()) return "unavailable";
+        const pair = parseSessionTokens(data);
+        if (!pair) return this.unavailableRefresh(generation, response);
+        this.storeTokensForCurrentSession(pair.token, pair.refreshToken);
         return "ok";
     }
 
@@ -455,50 +488,40 @@ export abstract class ApiClientCore {
         if (!isCurrent()) return "unavailable";
         const refreshToken = this.getRefreshToken();
         if (!refreshToken) {
-            if (this.isCurrentSession(generation)) {
-                this.clearProactiveRefreshSchedule();
-            }
+            this.clearProactiveRefreshSchedule();
             return "unavailable";
         }
 
-        for (let attempt = 0; attempt <= MAX_TIMEOUT_RETRIES; attempt++) {
-            try {
-                const response = await this.fetchWithTimeout(
-                    `${this.getBaseUrl()}/api/auth/refresh`,
-                    {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ refreshToken }),
-                        credentials: "include",
-                        priority: "high",
-                    },
-                    AUTH_REFRESH_TIMEOUT_MS,
-                );
-                return await this.applyRefreshResponse(
-                    response,
-                    generation,
-                    isCurrent,
-                );
-            } catch (error) {
-                if (!isCurrent()) {
-                    return "unavailable";
-                }
-                if (
-                    this.isTimeoutError(error) &&
-                    attempt < MAX_TIMEOUT_RETRIES
-                ) {
-                    await this.delay(DEFAULT_TIMEOUT_RETRY_BACKOFF_MS);
-                    if (!isCurrent()) {
-                        return "unavailable";
-                    }
-                    continue;
-                }
-                sharedFrontendLogger.child("API").error("Token refresh failed");
-                return this.unavailableRefresh(generation);
-            }
+        // Rotation is a shared write. Give it its own deadline and never replay it on timeout.
+        try {
+            return await withRequestDeadline(
+                AUTH_REFRESH_TIMEOUT_MS,
+                null,
+                async (lifetime) => {
+                    const response = await fetch(
+                        `${this.getBaseUrl()}/api/auth/refresh`,
+                        {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ refreshToken }),
+                            credentials: "include",
+                            priority: "high",
+                            signal: lifetime.signal,
+                        },
+                    );
+                    return this.applyRefreshResponse(
+                        response,
+                        generation,
+                        isCurrent,
+                        lifetime,
+                    );
+                },
+            );
+        } catch {
+            if (!isCurrent()) return "unavailable";
+            sharedFrontendLogger.child("API").error("Token refresh failed");
+            return this.unavailableRefresh(generation);
         }
-
-        return this.unavailableRefresh(generation);
     }
 
     /**
@@ -524,275 +547,191 @@ export abstract class ApiClientCore {
         }
     }
 
-    /**
-     * Make an authenticated API request
-     * Public method for components that need custom API calls
-     */
-    private async fetchWithTimeout(
-        url: string,
-        options: RequestInit,
-        timeoutMs: number,
-    ): Promise<Response> {
-        const controller = new AbortController();
-        const upstreamSignal = options.signal;
-        let timeoutId: ReturnType<typeof setTimeout> | null = null;
-        let timedOut = false;
-
-        const abortFromUpstream = () => {
-            controller.abort((upstreamSignal as AbortSignal).reason);
-        };
-
-        if (upstreamSignal) {
-            if (upstreamSignal.aborted) {
-                abortFromUpstream();
-            } else {
-                upstreamSignal.addEventListener("abort", abortFromUpstream, {
-                    once: true,
-                });
-            }
+    private dispatch(request: ApiOperation): Promise<Response> {
+        const { endpoint, options, lifetime } = request;
+        lifetime.check();
+        // A rotation can finish just before another listener signs in.
+        if (!this.isCurrentSession(request.generation)) {
+            throw new Error("Session changed");
         }
-
-        if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
-            timeoutId = setTimeout(() => {
-                timedOut = true;
-                controller.abort();
-            }, timeoutMs);
+        const headers = new Headers(options.headers);
+        if (!headers.has("Content-Type")) {
+            headers.set("Content-Type", "application/json");
         }
+        if (this.token) headers.set("Authorization", `Bearer ${this.token}`);
+        return fetch(`${this.getBaseUrl()}/api${endpoint}`, {
+            ...options,
+            headers,
+            credentials: "include",
+            signal: lifetime.signal,
+        });
+    }
 
-        try {
-            return await fetch(url, {
-                ...options,
-                signal: controller.signal,
-            });
-        } catch (error) {
-            if (timedOut) {
-                const timeoutError = new Error(
-                    `Request timed out after ${timeoutMs}ms`,
-                );
-                (timeoutError as ApiError).status = 408;
-                (timeoutError as ApiError).data = {
-                    error: "Request timeout",
-                    timeoutMs,
-                };
-                throw timeoutError;
+    private apiFailure(
+        response: Response,
+        data: Record<string, unknown>,
+    ): ApiError {
+        const message =
+            typeof data.error === "string" && data.error
+                ? data.error
+                : "An error occurred";
+        const failure: ApiError = Object.assign(new Error(message), {
+            status: response.status,
+            data,
+        });
+        if (response.status === 429 || response.status === 503) {
+            failure.retryAfterMs =
+                parseRetryAfterMs(response.headers.get("Retry-After")) ??
+                undefined;
+        }
+        return failure;
+    }
+
+    private async resolveHttpFailure(
+        request: ApiOperation,
+        response: Response,
+        raw: unknown,
+        rotations: number,
+    ): Promise<ApiError | null> {
+        const { endpoint, generation, lifetime } = request;
+        const data = asErrorData(raw, response.statusText);
+        const marked = response.status === 401 && data.code === "AUTH_REQUIRED";
+        const current = this.isCurrentSession(generation);
+        if (!current && endpoint !== "/auth/logout") {
+            if (marked) {
+                return this.createAuthError(401, { code: "AUTH_REQUIRED" });
             }
+            throw new Error("Session changed");
+        }
+        if (
+            endpoint === "/auth/refresh" &&
+            response.status === 401 &&
+            current
+        ) {
+            return this.expireSession(response.status, data);
+        }
+        const error = this.apiFailure(response, data);
+        if (!marked || !current || rotations >= MAX_AUTH_RETRIES) return error;
+
+        const refresh = await this.refreshAccessToken();
+        lifetime.check();
+        if (refresh === "rejected") {
+            return this.createAuthError(response.status, data);
+        }
+        return refresh === "ok" && this.isCurrentSession(generation)
+            ? null
+            : error;
+    }
+
+    private reportFailure(
+        error: ApiError,
+        request: ApiOperation,
+        attempts: number,
+    ): never {
+        if (!(request.silent404 && error.status === 404)) {
+            sharedFrontendLogger
+                .child("API")
+                .error("Request failed", { status: error.status, attempts });
+        }
+        throw error;
+    }
+
+    private async retryRead(
+        request: ApiOperation,
+        error: unknown,
+        retries: number,
+    ) {
+        const { lifetime, method } = request;
+        lifetime.check();
+        if (
+            (method !== "GET" && method !== "HEAD") ||
+            retries >= MAX_TIMEOUT_RETRIES ||
+            !hasApiErrorStatus(error, 408)
+        ) {
             throw error;
-        } finally {
-            if (timeoutId) {
-                clearTimeout(timeoutId);
-            }
-            if (upstreamSignal) {
-                upstreamSignal.removeEventListener("abort", abortFromUpstream);
-            }
         }
+        // One early transport retry, jittered within the original backoff window.
+        const delay =
+            (DEFAULT_TIMEOUT_RETRY_BACKOFF_MS * (1 + Math.random())) / 2;
+        await waitForRetry(Math.floor(delay), lifetime);
+        if (!this.isCurrentSession(request.generation)) throw error;
     }
 
-    private buildInFlightGetKey(
-        endpoint: string,
-        timeoutMs: number,
-        hasSignal: boolean,
-    ): string | null {
-        if (hasSignal) return null;
-        return `${endpoint}|timeout=${timeoutMs}|session=${this.sessionGeneration}`;
-    }
-
-    async request<T>(
-        endpoint: string,
-        options: RequestInit & {
-            silent404?: boolean;
-            _retryCount?: number;
-            _timeoutRetryCount?: number;
-            _authSessionGeneration?: number;
-            timeoutMs?: number;
-        } = {},
-    ): Promise<T> {
-        const {
-            silent404,
-            _retryCount = 0,
-            _timeoutRetryCount = 0,
-            _authSessionGeneration = this.sessionGeneration,
-            timeoutMs = DEFAULT_API_TIMEOUT_MS,
-            ...fetchOptions
-        } = options;
-        const headers: HeadersInit = {
-            "Content-Type": "application/json",
-            ...fetchOptions.headers,
-        };
-
-        // Add Authorization header if token exists
-        if (this.token) {
-            (headers as Record<string, string>)["Authorization"] =
-                `Bearer ${this.token}`;
-        }
-
-        // All API endpoints are prefixed with /api
-        const url = `${this.getBaseUrl()}/api${endpoint}`;
-        const method = (fetchOptions.method || "GET").toUpperCase();
-        const isIdempotentMethod = method === "GET" || method === "HEAD";
-        const isRetryAttempt = _retryCount > 0 || _timeoutRetryCount > 0;
-        const inFlightGetKey =
-            method === "GET" && !isRetryAttempt
-                ? this.buildInFlightGetKey(
-                      endpoint,
-                      timeoutMs,
-                      Boolean(fetchOptions.signal),
-                  )
-                : null;
-
-        if (inFlightGetKey) {
-            const existingRequest =
-                this.inFlightGetRequests.get(inFlightGetKey);
-            if (existingRequest) {
-                return existingRequest as Promise<T>;
-            }
-        }
-
-        const performRequest = async (): Promise<T> => {
+    private async performRequest<T>(request: ApiOperation): Promise<T> {
+        const { lifetime, endpoint, generation } = request;
+        let rotations = 0;
+        let timeouts = 0;
+        for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
             let response: Response;
             try {
-                response = await this.fetchWithTimeout(
-                    url,
-                    {
-                        ...fetchOptions,
-                        headers,
-                        credentials: "include", // Still send cookies for backward compatibility
-                    },
-                    timeoutMs,
-                );
+                response = await this.dispatch(request);
             } catch (error) {
-                if (
-                    this.isTimeoutError(error) &&
-                    isIdempotentMethod &&
-                    _timeoutRetryCount < MAX_TIMEOUT_RETRIES
-                ) {
-                    await this.delay(DEFAULT_TIMEOUT_RETRY_BACKOFF_MS);
-                    if (!this.isCurrentSession(_authSessionGeneration)) {
-                        throw error;
-                    }
-                    return this.request<T>(endpoint, {
-                        ...options,
-                        _timeoutRetryCount: _timeoutRetryCount + 1,
-                        _authSessionGeneration,
-                    });
-                }
-                throw error;
+                await this.retryRead(request, error, timeouts);
+                timeouts++;
+                continue;
             }
-
+            const data = await readApiJson(response, lifetime);
+            lifetime.check();
             if (!response.ok) {
-                const error = await response.json().catch(() => ({
-                    error: response.statusText,
-                }));
-
-                if (
-                    endpoint !== "/auth/logout" &&
-                    !this.isCurrentSession(_authSessionGeneration)
-                ) {
-                    if (
-                        response.status === 401 &&
-                        error?.code === "AUTH_REQUIRED"
-                    ) {
-                        throw this.createAuthError(401, {
-                            code: "AUTH_REQUIRED",
-                        });
-                    }
-                    throw new Error("Session changed");
-                }
-
-                // Only log non-404 errors (404s are often expected)
-                if (!(silent404 && response.status === 404)) {
-                    sharedFrontendLogger
-                        .child("API")
-                        .error("Request failed", { status: response.status });
-                }
-
-                const isAuthRequired =
-                    response.status === 401 && error.code === "AUTH_REQUIRED";
-                const requestError = new Error(
-                    error.error || "An error occurred",
+                const failure = await this.resolveHttpFailure(
+                    request,
+                    response,
+                    data,
+                    rotations,
                 );
-                (requestError as ApiError).status = response.status;
-                (requestError as ApiError).data = error;
-                if (response.status === 429 || response.status === 503) {
-                    (requestError as ApiError).retryAfterMs =
-                        this.parseRetryAfterMs(response) ?? undefined;
-                }
-
-                // Handle marked session-auth failures with bounded token refresh.
-                if (
-                    isAuthRequired &&
-                    _retryCount < 2 &&
-                    endpoint !== "/auth/refresh"
-                ) {
-                    if (!this.isCurrentSession(_authSessionGeneration)) {
-                        throw requestError;
-                    }
-                    const refreshResult = await this.refreshAccessToken();
-
-                    if (refreshResult === "ok") {
-                        if (!this.isCurrentSession(_authSessionGeneration)) {
-                            throw requestError;
-                        }
-                        // Retry the request with new token
-                        return this.request<T>(endpoint, {
-                            ...options,
-                            _retryCount: _retryCount + 1,
-                            _authSessionGeneration,
-                        });
-                    }
-
-                    if (refreshResult === "unavailable") {
-                        throw requestError;
-                    }
-
-                    throw this.createAuthError(response.status, error);
-                }
-
-                if (
-                    response.status === 401 &&
-                    endpoint === "/auth/refresh" &&
-                    this.isCurrentSession(_authSessionGeneration)
-                ) {
-                    throw this.expireSession(response.status, error);
-                }
-
-                throw requestError;
+                lifetime.check();
+                if (failure) this.reportFailure(failure, request, attempt + 1);
+                rotations++;
+                continue;
             }
-
-            // 204/205 and other empty bodies have nothing to parse; WebKit
-            // rejects response.json() on them even when the request succeeded.
-            const rawBody =
-                response.status === 204 || response.status === 205
-                    ? ""
-                    : await response.text();
             if (
                 endpoint !== "/auth/logout" &&
-                !this.isCurrentSession(_authSessionGeneration)
+                !this.isCurrentSession(generation)
             ) {
                 throw new Error("Session changed");
             }
-            if (rawBody === "") {
-                return undefined as T;
-            }
-            return JSON.parse(rawBody) as T;
-        };
-
-        if (!inFlightGetKey) {
-            return performRequest();
+            return data as T;
         }
+        throw new Error("Request retry limit reached");
+    }
 
-        const requestPromise = performRequest();
-        this.inFlightGetRequests.set(inFlightGetKey, requestPromise);
-        void requestPromise
-            .finally(() => {
-                if (
-                    this.inFlightGetRequests.get(inFlightGetKey) ===
-                    requestPromise
-                ) {
-                    this.inFlightGetRequests.delete(inFlightGetKey);
-                }
-            })
-            .catch(() => undefined);
-        return requestPromise;
+    /** Send JSON under one deadline. Only identical, uncancelled GETs share work. */
+    async request<T>(
+        endpoint: string,
+        options: ApiRequestOptions = {},
+    ): Promise<T> {
+        const {
+            silent404,
+            timeoutMs = DEFAULT_API_TIMEOUT_MS,
+            ...init
+        } = options;
+        const generation = this.sessionGeneration;
+        const method = (init.method || "GET").toUpperCase();
+        const key = sharedGetKey(endpoint, generation, options);
+        const existing = key && this.inFlightGetRequests.get(key);
+        if (existing) return existing as Promise<T>;
+        const request = withRequestDeadline(
+            timeoutMs,
+            init.signal,
+            (lifetime) =>
+                this.performRequest<T>({
+                    endpoint,
+                    method,
+                    generation,
+                    lifetime,
+                    silent404,
+                    options: init,
+                }),
+        );
+        if (!key) return request;
+        this.inFlightGetRequests.set(key, request);
+        try {
+            return await request;
+        } finally {
+            if (this.inFlightGetRequests.get(key) === request) {
+                this.inFlightGetRequests.delete(key);
+            }
+        }
     }
 
     // Generic POST method for convenience

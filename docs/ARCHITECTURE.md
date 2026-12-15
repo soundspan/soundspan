@@ -81,6 +81,12 @@ Browser → frontend:3030 → custom-server streaming proxy /api/* → backend:3
 
 The frontend's custom server (`frontend/server.js` + `frontend/server-proxy.js`) streams all `/api/*` requests to the backend via http-proxy-middleware — no body buffering, backend gzip and streaming preserved — enforcing a configurable time-to-first-byte budget (`PROXY_REQUEST_TIMEOUT_MS`, default 20s; `PROXY_IMPORT_PREVIEW_TIMEOUT_MS`, default 90s; bulk music-request actions under `/api/requests/bulk/` never below 90s; restore uploads under `/api/restore/uploads` never below 120s → `504 UPSTREAM_TIMEOUT`). The upstream proxy request retains a bounded timeout, while reused browser sockets do not receive per-request timeout listeners. The Next route handler at `app/api/[...path]` remains as a fallback. The browser never talks to the backend directly. `frontend/lib/api.ts` is the canonical API boundary — no direct `fetch` calls from components.
 
+The browser JSON client gives a request one deadline across the response body, token refresh wait and retries. The default is 15 seconds. Both playlist previews have 60 seconds. Bulk request actions have 85 seconds. Creating and completing a restore upload have 120 seconds. The caller can cancel at any point. Audio and file streams use separate paths.
+
+Plain GETs in one session share work when their endpoint, deadline length and error reporting agree. A request with its own cancellation signal or transport options runs independently. An early transport timeout permits one staggered retry for GET and HEAD within the remaining budget. An expired deadline ends the operation. The client never replays a write on a timeout.
+
+Only a 401 carrying the authentication middleware's `AUTH_REQUIRED` marker permits session recovery before dispatching again, at most twice. One token rotation serves concurrent callers. It has its own 30-second deadline. Each caller can stop waiting without interrupting another. Credential publication and dispatch both check the session that started the operation.
+
 ### Music Playback (Local Library)
 
 ```

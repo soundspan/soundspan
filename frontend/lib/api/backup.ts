@@ -1,4 +1,8 @@
 import { type ApiClientConstructor } from "./core";
+import { parseRetryAfterMs } from "./requestLifetime";
+
+/** Shared HTTP retry delay parser, also available to backup clients. */
+export { parseRetryAfterMs };
 
 /** Phases a restore reports while it runs, in order. */
 export type RestoreState =
@@ -77,21 +81,6 @@ const CHUNK_REQUEST_TIMEOUT_MS = 120_000;
  * paths 120 seconds too.
  */
 const RESTORE_REQUEST_TIMEOUT_MS = 120_000;
-
-/**
- * Parse an HTTP `Retry-After` value (delay seconds or an HTTP date) into a
- * wait in milliseconds; null when the header is missing, blank, or invalid.
- */
-export function parseRetryAfterMs(
-    value: string | null,
-    now: number = Date.now(),
-): number | null {
-    const trimmed = value?.trim();
-    if (!trimmed) return null;
-    if (/^\d+$/.test(trimmed)) return Number(trimmed) * 1000;
-    const date = Date.parse(trimmed);
-    return Number.isNaN(date) ? null : Math.max(0, date - now);
-}
 
 async function toChunkError(response: Response): Promise<RestoreChunkError> {
     const data = (await response.json().catch(() => ({}))) as {
