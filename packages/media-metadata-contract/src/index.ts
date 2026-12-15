@@ -325,3 +325,5 @@ export const toAudioEngineSourceType = (
     }
     return source;
 };
+
+export { separateArtists } from "./separateArtists";

@@ -580,3 +580,86 @@ test("repeat toggle resets two prior failures before the next failure", async ()
     assert.equal(tripped, false);
     assert.equal(breaker.getErrorCount(), 1);
 });
+
+test("a replacement queue separates artists from the pinned playing track", async (t) => {
+    t.mock.method(Math, "random", () => 0.99);
+    const state = createDeferredAudioState({ isShuffle: true });
+    const controls = await renderControls({
+        state,
+        playback: createPlaybackStub(),
+    });
+    controls.playTracks(
+        [makeTrack("one", "a"), makeTrack("two", "a"), makeTrack("three", "b")],
+        0,
+    );
+    state.commit();
+    assert.deepEqual(state.shuffleIndices, [0, 2, 1]);
+});
+
+test("setUpcoming keeps a restored track and shuffles exactly the replacement queue", async (t) => {
+    t.mock.method(Math, "random", () => 0.99);
+    const playing = makeTrack("one", "a");
+    const state = createDeferredAudioState({
+        isShuffle: true,
+        currentTrack: playing,
+        playbackType: "track",
+    });
+    const controls = await renderControls({
+        state,
+        playback: createPlaybackStub(),
+    });
+    const upcoming = [makeTrack("two", "a"), makeTrack("three", "b")];
+    controls.setUpcoming(upcoming);
+    state.commit();
+    assert.deepEqual(state.queue, [playing, ...upcoming]);
+    assert.deepEqual(state.shuffleIndices, [0, 2, 1]);
+});
+
+test("a delayed radio callback pins the latest committed track", async (t) => {
+    const { GlobalRegistrator } = await import("@happy-dom/global-registrator");
+    GlobalRegistrator.register();
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+    const { createRoot } = await import("react-dom/client");
+    const { AudioControlsProvider, useAudioControls } =
+        await import("../../lib/audio-controls-context");
+    const root = createRoot(document.createElement("div"));
+    t.after(async () => {
+        React.act(() => root.unmount());
+        await GlobalRegistrator.unregister();
+    });
+    playbackHolder.current = createPlaybackStub();
+    let delayed: ReturnType<typeof useAudioControls>["setUpcoming"] | undefined;
+    function Probe() {
+        const controls = useAudioControls();
+        delayed ??= controls.setUpcoming;
+        return null;
+    }
+    const render = (track: ReturnType<typeof makeTrack>) => {
+        const state = createDeferredAudioState({
+            currentTrack: track,
+            queue: [track],
+            playbackType: "track",
+            isShuffle: true,
+        });
+        stateHolder.current = state;
+        React.act(() =>
+            root.render(
+                React.createElement(
+                    AudioControlsProvider,
+                    null,
+                    React.createElement(Probe),
+                ),
+            ),
+        );
+        return state;
+    };
+    render(makeTrack("old", "a"));
+    const current = makeTrack("playing", "b");
+    const state = render(current);
+    const upcoming = [makeTrack("one", "b"), makeTrack("two", "c")];
+    assert.ok(delayed);
+    delayed(upcoming);
+    state.commit();
+    assert.deepEqual(state.queue, [current, ...upcoming]);
+    assert.deepEqual(state.shuffleIndices, [0, 2, 1]);
+});

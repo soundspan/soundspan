@@ -54,6 +54,7 @@ import {
 } from "./queue-item";
 import { resolveQueueAdvance } from "./audio/queue-advance-policy";
 import type { Episode } from "@/features/podcast/types";
+import { useLatestRef } from "@/hooks/useLatestRef";
 import { separateArtists } from "./separate-artists";
 import { frontendLogger as sharedFrontendLogger } from "@/lib/logger";
 import {
@@ -257,7 +258,7 @@ export interface GenerateSeparatedShuffleIndicesInput {
 }
 
 /**
- * Executes generateSeparatedShuffleIndices.
+ * Pins the playing item and separates the remaining shuffled artists.
  */
 export function generateSeparatedShuffleIndices(
     input: GenerateSeparatedShuffleIndicesInput,
@@ -270,11 +271,22 @@ export function generateSeparatedShuffleIndices(
         const j = Math.floor(random() * (i + 1));
         [indices[i], indices[j]] = [indices[j], indices[i]];
     }
-    const separated = separateArtists(indices, (idx) => {
+    const artist = (idx: number) => {
         const t = queue[idx];
         return t?.artist?.id ?? t?.artist?.name ?? `unknown:${idx}`;
+    };
+    return [
+        currentIdx,
+        ...separateArtists(indices, artist, artist(currentIdx)),
+    ];
+}
+
+function generateShuffleIndices(queue: QueueItem[], currentIdx: number) {
+    return generateSeparatedShuffleIndices({
+        length: queue.length,
+        currentIdx,
+        queue,
     });
-    return [currentIdx, ...separated];
 }
 
 const AudioControlsContext = createContext<
@@ -303,12 +315,6 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
     const lastQueueInsertAtRef = useRef<number | null>(null);
     const lastCursorTrackIndexRef = useRef<number | null>(null);
     const lastCursorIsShuffleRef = useRef<boolean | null>(null);
-
-    const queueRef = useRef(state.queue);
-
-    useEffect(() => {
-        queueRef.current = state.queue;
-    }, [state.queue]);
 
     // Identity of the media the player is currently on, readable from async
     // callbacks. Guards late progress-fetch resolutions (see
@@ -406,18 +412,6 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
         state.shuffleIndices,
         state.queue.length,
     ]);
-
-    // Generate shuffled indices with artist separation
-    const generateShuffleIndices = useCallback(
-        (length: number, currentIdx: number) => {
-            return generateSeparatedShuffleIndices({
-                length,
-                currentIdx,
-                queue: queueRef.current,
-            });
-        },
-        [],
-    );
 
     const getActiveListenTogetherSession = useCallback(() => {
         return resolveActiveListenTogetherSession({
@@ -624,15 +618,10 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
             playbackState.setCurrentTime(0);
             state.setRepeatOneCount(0);
             state.setShuffleIndices(
-                generateShuffleIndices(tracks.length, normalizedStartIndex),
+                generateShuffleIndices(tracks, normalizedStartIndex),
             );
         },
-        [
-            state,
-            generateShuffleIndices,
-            getActiveListenTogetherSession,
-            getPlaybackView,
-        ],
+        [state, getActiveListenTogetherSession, getPlaybackView],
     );
 
     const playAudiobook = useCallback(
@@ -747,7 +736,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                 state.setShuffleIndices(
                     state.isShuffle
                         ? generateShuffleIndices(
-                              placement.items.length,
+                              placement.items,
                               placement.startIndex,
                           )
                         : [],
@@ -778,7 +767,6 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
         },
         [
             state,
-            generateShuffleIndices,
             getActiveListenTogetherSession,
             persistEpisodeProgressBeforeSwitch,
             getPlaybackView,
@@ -1198,9 +1186,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                 playbackState.setIsPlaying(true);
                 playbackState.setCurrentTime(0);
                 state.setRepeatOneCount(0);
-                state.setShuffleIndices(
-                    generateShuffleIndices(validTracks.length, 0),
-                );
+                state.setShuffleIndices(generateShuffleIndices(validTracks, 0));
                 queueDebugLog("addTracksToQueue() started fresh queue", {
                     count: validTracks.length,
                     firstTrackId: validTracks[0]?.id,
@@ -1234,7 +1220,10 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                     // position 0); identity indices would silently play the
                     // "shuffled" queue sequentially.
                     state.setShuffleIndices(
-                        generateShuffleIndices(validTracks.length + 1, 0),
+                        generateShuffleIndices(
+                            [episodeItem, ...validTracks],
+                            0,
+                        ),
                     );
                 }
                 if (shouldToastSuccess) {
@@ -1309,12 +1298,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                 }
             }
         },
-        [
-            state,
-            generateShuffleIndices,
-            getActiveListenTogetherSession,
-            getPlaybackView,
-        ],
+        [state, getActiveListenTogetherSession, getPlaybackView],
     );
 
     const addToQueue = useCallback(
@@ -1372,7 +1356,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                 playbackState.setIsPlaying(true);
                 playbackState.setCurrentTime(0);
                 state.setRepeatOneCount(0);
-                state.setShuffleIndices(generateShuffleIndices(1, 0));
+                state.setShuffleIndices([0]);
                 toast.success(`Playing "${track.title}" next`);
                 return;
             }
@@ -1432,12 +1416,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                 queueLen: state.queue.length + 1,
             });
         },
-        [
-            state,
-            generateShuffleIndices,
-            getActiveListenTogetherSession,
-            getPlaybackView,
-        ],
+        [state, getActiveListenTogetherSession, getPlaybackView],
     );
 
     const playNow = useCallback(
@@ -1525,7 +1504,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
             const newShuffleIndices =
                 state.isShuffle && computedShuffleIndices.length > 0
                     ? computedShuffleIndices
-                    : generateShuffleIndices(newQueue.length, insertAt);
+                    : generateShuffleIndices(newQueue, insertAt);
 
             // Bump upNextInsertRef to account for the inserted track
             upNextInsertRef.current =
@@ -1545,7 +1524,6 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
         },
         [
             state,
-            generateShuffleIndices,
             getActiveListenTogetherSession,
             persistEpisodeProgressBeforeSwitch,
             getPlaybackView,
@@ -1850,10 +1828,18 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
         void api.clearPlaybackState().catch(() => undefined);
     }, [state, getActiveListenTogetherSession, getPlaybackView]);
 
+    const latestState = useLatestRef(state);
     // Set upcoming tracks without interrupting current playback
     // preserveOrder=true will skip shuffle index generation (used for vibe mode)
     const setUpcoming = useCallback(
         (tracks: Track[], preserveOrder = false) => {
+            // Radio results can arrive after playback has moved on.
+            const latest = latestState.current;
+            if (
+                state.playbackType === "track" &&
+                latest.playbackType !== "track"
+            )
+                return;
             const playbackState = getPlaybackView();
             const ltSession = getActiveListenTogetherSession();
             if (ltSession) {
@@ -1862,57 +1848,44 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                 return;
             }
 
-            if (!state.currentTrack || state.playbackType !== "track") {
+            if (!latest.currentTrack || latest.playbackType !== "track") {
                 // No current track, just start playing the new tracks
                 if (tracks.length > 0) {
                     if (!tracks[0]?.id) {
                         return;
                     }
                     resetPersistedTrackStartPosition(tracks[0].id);
-                    state.setQueue(tracks);
-                    state.setCurrentIndex(0);
-                    state.setCurrentTrack(tracks[0]);
-                    state.setPlaybackType("track");
+                    latest.setQueue(tracks);
+                    latest.setCurrentIndex(0);
+                    latest.setCurrentTrack(tracks[0]);
+                    latest.setPlaybackType("track");
                     playbackState.setIsPlaying(true);
                     playbackState.setCurrentTime(0);
                     // Don't generate shuffle indices if preserving order (vibe mode)
-                    if (!preserveOrder && !state.vibeMode) {
-                        state.setShuffleIndices(
-                            generateShuffleIndices(tracks.length, 0),
+                    if (!preserveOrder && !latest.vibeMode) {
+                        latest.setShuffleIndices(
+                            generateShuffleIndices(tracks, 0),
                         );
                     } else {
-                        state.setShuffleIndices([]);
+                        latest.setShuffleIndices([]);
                     }
                 }
                 return;
             }
 
-            // Keep current track, replace everything after it
-            state.setQueue((prev) => {
-                const currentTrack = prev[state.currentIndex];
-                if (!currentTrack) return tracks;
-
-                // New queue: current track + new tracks
-                return [currentTrack, ...tracks];
-            });
-
-            // Reset index to 0 (current track is now at index 0)
-            state.setCurrentIndex(0);
-
-            // Update shuffle indices for new queue
-            // Skip if preserveOrder=true (vibe mode) or already in vibe mode
-            if (state.isShuffle && !preserveOrder && !state.vibeMode) {
-                state.setShuffleIndices(
-                    generateShuffleIndices(tracks.length + 1, 0),
-                );
-            } else {
-                // Clear shuffle indices for vibe mode or non-shuffle
-                state.setShuffleIndices([]);
-            }
+            // Playback restoration can supply a current track without a queue.
+            const queue = [latest.currentTrack, ...tracks];
+            latest.setQueue(queue);
+            latest.setCurrentIndex(0);
+            latest.setShuffleIndices(
+                latest.isShuffle && !preserveOrder && !latest.vibeMode
+                    ? generateShuffleIndices(queue, 0)
+                    : [],
+            );
         },
         [
-            state,
-            generateShuffleIndices,
+            state.playbackType,
+            latestState,
             getActiveListenTogetherSession,
             getPlaybackView,
         ],
@@ -1932,15 +1905,12 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
             const newShuffle = !prev;
             if (newShuffle && state.queue.length > 0) {
                 state.setShuffleIndices(
-                    generateShuffleIndices(
-                        state.queue.length,
-                        state.currentIndex,
-                    ),
+                    generateShuffleIndices(state.queue, state.currentIndex),
                 );
             }
             return newShuffle;
         });
-    }, [state, generateShuffleIndices, getActiveListenTogetherSession]);
+    }, [state, getActiveListenTogetherSession]);
 
     const toggleRepeat = useCallback(() => {
         const ltSession = getActiveListenTogetherSession();
