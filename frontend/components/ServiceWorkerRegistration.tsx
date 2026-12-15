@@ -1,26 +1,22 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
+import { useAuth } from "@/lib/auth-context";
+import { useLatestRef } from "@/hooks/useLatestRef";
+import { createPlaybackStorageKeys } from "@/lib/playback-storage";
 import { createFrontendLogger } from "@/lib/logger";
-import {
-    createMigratingStorageKey,
-    readMigratingStorageItem,
-} from "@/lib/storage-migration";
+import { readMigratingStorageItem } from "@/lib/storage-migration";
 
 type BrowserServiceWorkerRegistration = globalThis.ServiceWorkerRegistration;
 
-const IS_PLAYING_KEY = createMigratingStorageKey("is_playing");
 const WAITING_WORKER_CHECK_INTERVAL_MS = 2000;
 const logger = createFrontendLogger("ServiceWorker");
-
-function isPlaybackActive(): boolean {
-    return readMigratingStorageItem(IS_PLAYING_KEY) === "true";
-}
 
 function maybeActivateWaitingWorker(
     registration: BrowserServiceWorkerRegistration,
     context: string,
     deferredLogRef: { value: boolean },
+    defer: boolean,
 ) {
     const waitingWorker = registration.waiting;
     if (!waitingWorker) {
@@ -28,10 +24,10 @@ function maybeActivateWaitingWorker(
         return;
     }
 
-    if (isPlaybackActive()) {
+    if (defer) {
         if (!deferredLogRef.value) {
             deferredLogRef.value = true;
-            logger.info("Update ready but deferred while playback is active", {
+            logger.info("Update deferred until playback is idle", {
                 context,
             });
         }
@@ -42,125 +38,98 @@ function maybeActivateWaitingWorker(
     waitingWorker.postMessage({ type: "SKIP_WAITING" });
 }
 
-/**
- * Renders the ServiceWorkerRegistration component.
- */
-export function ServiceWorkerRegistration() {
-    useEffect(() => {
-        if (typeof window === "undefined") return;
-        if (!("serviceWorker" in navigator)) return;
-
-        let disposed = false;
-        let waitingWorkerIntervalId: number | null = null;
-        let registrationRef: BrowserServiceWorkerRegistration | null = null;
-        let updateFoundHandler: (() => void) | null = null;
-        const deferredLogRef = { value: false };
-
-        const handleControllerChange = () => {
-            logger.info("Service worker controller updated");
+function watchInstalling(
+    registration: BrowserServiceWorkerRegistration,
+    check: (context: string) => void,
+) {
+    let detach: (() => void) | undefined;
+    const watch = () => {
+        detach?.();
+        const worker = registration.installing;
+        if (!worker) return;
+        const changed = () => {
+            if (worker.state !== "installed" && worker.state !== "redundant")
+                return;
+            worker.removeEventListener("statechange", changed);
+            if (
+                worker.state === "installed" &&
+                navigator.serviceWorker.controller
+            )
+                check("updatefound");
         };
+        detach = () => worker.removeEventListener("statechange", changed);
+        worker.addEventListener("statechange", changed);
+    };
+    registration.addEventListener("updatefound", watch);
+    return () => {
+        registration.removeEventListener("updatefound", watch);
+        detach?.();
+    };
+}
 
-        const handleVisibilityChange = () => {
-            if (document.hidden) return;
-            if (!registrationRef) return;
-            maybeActivateWaitingWorker(
-                registrationRef,
-                "visibilitychange",
-                deferredLogRef,
-            );
-        };
-
-        navigator.serviceWorker.addEventListener(
-            "controllerchange",
-            handleControllerChange,
+function watchWaiting(
+    registration: BrowserServiceWorkerRegistration,
+    shouldDefer: () => boolean,
+) {
+    const deferred = { value: false };
+    const check = (context: string) =>
+        maybeActivateWaitingWorker(
+            registration,
+            context,
+            deferred,
+            shouldDefer(),
         );
-        document.addEventListener("visibilitychange", handleVisibilityChange);
+    const onVisible = () => {
+        if (!document.hidden) check("visibilitychange");
+    };
+    logger.info("Service worker registered", { scope: registration.scope });
+    check("register");
+    const stopWatching = watchInstalling(registration, check);
+    document.addEventListener("visibilitychange", onVisible);
+    const timer = window.setInterval(
+        () => check("poll"),
+        WAITING_WORKER_CHECK_INTERVAL_MS,
+    );
+    return () => {
+        window.clearInterval(timer);
+        document.removeEventListener("visibilitychange", onVisible);
+        stopWatching();
+    };
+}
 
-        navigator.serviceWorker
+/** Defer service worker activation during the current listener's playback. */
+export function ServiceWorkerRegistration() {
+    const { user, isLoading } = useAuth();
+    const key = useMemo(
+        () => createPlaybackStorageKeys(user?.id).IS_PLAYING,
+        [user?.id],
+    );
+    const playback = useLatestRef({ key, isLoading });
+    useEffect(() => {
+        if (typeof window === "undefined" || !("serviceWorker" in navigator))
+            return;
+        let disposed = false;
+        let stop: (() => void) | undefined;
+        const shouldDefer = () =>
+            playback.current.isLoading ||
+            readMigratingStorageItem(playback.current.key) === "true";
+        const onChange = () => logger.info("Service worker controller updated");
+        navigator.serviceWorker.addEventListener("controllerchange", onChange);
+        void navigator.serviceWorker
             .register("/sw.js")
             .then((registration) => {
-                if (disposed) return;
-                registrationRef = registration;
-
-                updateFoundHandler = () => {
-                    const installingWorker = registration.installing;
-                    if (!installingWorker) return;
-
-                    const handleInstallingStateChange = () => {
-                        if (installingWorker.state !== "installed") return;
-
-                        installingWorker.removeEventListener(
-                            "statechange",
-                            handleInstallingStateChange,
-                        );
-
-                        if (!navigator.serviceWorker.controller) return;
-
-                        maybeActivateWaitingWorker(
-                            registration,
-                            "updatefound",
-                            deferredLogRef,
-                        );
-                    };
-
-                    installingWorker.addEventListener(
-                        "statechange",
-                        handleInstallingStateChange,
-                    );
-                };
-
-                registration.addEventListener(
-                    "updatefound",
-                    updateFoundHandler,
-                );
-
-                logger.info("Service worker registered", {
-                    scope: registration.scope,
-                });
-                maybeActivateWaitingWorker(
-                    registration,
-                    "register",
-                    deferredLogRef,
-                );
-
-                waitingWorkerIntervalId = window.setInterval(() => {
-                    if (!registrationRef) return;
-                    maybeActivateWaitingWorker(
-                        registrationRef,
-                        "poll",
-                        deferredLogRef,
-                    );
-                }, WAITING_WORKER_CHECK_INTERVAL_MS);
+                if (!disposed) stop = watchWaiting(registration, shouldDefer);
             })
-            .catch((error) => {
-                logger.error("Service worker registration failed", error);
-            });
-
+            .catch(() => logger.error("Service worker registration failed"));
         return () => {
             disposed = true;
-
-            if (waitingWorkerIntervalId !== null) {
-                window.clearInterval(waitingWorkerIntervalId);
-                waitingWorkerIntervalId = null;
-            }
-
-            document.removeEventListener(
-                "visibilitychange",
-                handleVisibilityChange,
-            );
+            stop?.();
             navigator.serviceWorker.removeEventListener(
                 "controllerchange",
-                handleControllerChange,
+                onChange,
             );
-
-            if (registrationRef && updateFoundHandler) {
-                registrationRef.removeEventListener(
-                    "updatefound",
-                    updateFoundHandler,
-                );
-            }
         };
-    }, []);
+    }, [playback]);
 
     return null;
 }

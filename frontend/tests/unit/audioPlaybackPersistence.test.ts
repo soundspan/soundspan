@@ -96,7 +96,7 @@ async function persistTrackSnapshot(
             root.render(
                 React.createElement(
                     AudioStateProvider,
-                    null,
+                    { userId: "listener" },
                     React.createElement(
                         AudioPlaybackProvider,
                         null,

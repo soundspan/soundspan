@@ -43,12 +43,12 @@ export const OVERLAY_ACTIVE_TAB_STORAGE_KEY = createExplicitMigratingStorageKey(
 );
 
 /**
- * Executes readMigratingStorageItem.
+ * Read a key when storage is enabled. A null key disables access for an unknown owner.
  */
 export function readMigratingStorageItem(
-    key: MigratingStorageKey,
+    key: MigratingStorageKey | null,
 ): string | null {
-    if (typeof window === "undefined") {
+    if (key === null || typeof window === "undefined") {
         return null;
     }
 
@@ -77,13 +77,13 @@ export function readMigratingStorageItem(
 }
 
 /**
- * Executes writeMigratingStorageItem.
+ * Write the current value unless the storage key is disabled.
  */
 export function writeMigratingStorageItem(
-    key: MigratingStorageKey,
+    key: MigratingStorageKey | null,
     value: string,
 ): void {
-    if (typeof window === "undefined") {
+    if (key === null || typeof window === "undefined") {
         return;
     }
 
@@ -95,10 +95,12 @@ export function writeMigratingStorageItem(
 }
 
 /**
- * Executes removeMigratingStorageItem.
+ * Remove both versions of an enabled storage key.
  */
-export function removeMigratingStorageItem(key: MigratingStorageKey): void {
-    if (typeof window === "undefined") {
+export function removeMigratingStorageItem(
+    key: MigratingStorageKey | null,
+): void {
+    if (key === null || typeof window === "undefined") {
         return;
     }
 

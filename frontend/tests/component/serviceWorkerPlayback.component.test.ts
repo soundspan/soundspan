@@ -1,0 +1,72 @@
+import assert from "node:assert/strict";
+import { after, mock, test } from "node:test";
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { act, createElement } from "react";
+import { createPlaybackStorageKeys } from "../../lib/playback-storage";
+
+GlobalRegistrator.register();
+(
+    globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
+const auth = { user: { id: "one" }, isLoading: true };
+mock.module("@/lib/auth-context", { exports: { useAuth: () => auth } });
+after(() => GlobalRegistrator.unregister());
+
+test("defers an update for the active listener and ignores unowned play intent", async () => {
+    const { createRoot } = await import("react-dom/client");
+    const { ServiceWorkerRegistration } =
+        await import("../../components/ServiceWorkerRegistration");
+    const root = createRoot(document.createElement("div"));
+    const send = mock.fn();
+    const installing = new EventTarget();
+    const detach = mock.method(installing, "removeEventListener");
+    const registration = Object.assign(new EventTarget(), {
+        waiting: { postMessage: send },
+        installing,
+        scope: "/",
+    });
+    const serviceWorker = Object.assign(new EventTarget(), {
+        register: mock.fn(async () => registration),
+    });
+    Object.defineProperty(navigator, "serviceWorker", {
+        value: serviceWorker,
+        configurable: true,
+    });
+    Object.defineProperty(document, "hidden", {
+        value: false,
+        configurable: true,
+    });
+    const render = () =>
+        act(async () => root.render(createElement(ServiceWorkerRegistration)));
+    const visible = () => document.dispatchEvent(new Event("visibilitychange"));
+    try {
+        await render();
+        assert.equal(send.mock.callCount(), 0);
+        registration.dispatchEvent(new Event("updatefound"));
+        const playing = createPlaybackStorageKeys("one").IS_PLAYING;
+        assert.ok(playing);
+        localStorage.setItem(playing.current, "true");
+        auth.isLoading = false;
+        await render();
+        visible();
+        assert.equal(send.mock.callCount(), 0);
+        auth.user = { id: "two" };
+        localStorage.setItem("soundspan_is_playing", "true");
+        await render();
+        visible();
+        assert.equal(serviceWorker.register.mock.callCount(), 1);
+        assert.deepEqual(
+            send.mock.calls.map((call) => call.arguments),
+            [[{ type: "SKIP_WAITING" }]],
+        );
+    } finally {
+        await act(async () => root.unmount());
+        Reflect.deleteProperty(navigator, "serviceWorker");
+        Reflect.deleteProperty(document, "hidden");
+    }
+    visible();
+    assert.equal(send.mock.callCount(), 1);
+    assert.ok(
+        detach.mock.calls.some((call) => call.arguments[0] === "statechange"),
+    );
+});

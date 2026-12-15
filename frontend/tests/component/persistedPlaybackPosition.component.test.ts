@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
-import { resetPersistedTrackStartPosition } from "../../lib/persisted-playback-position";
+import { createPlaybackStorageKeys } from "../../lib/playback-storage";
+import {
+    readPersistedTrackPosition,
+    resetPersistedTrackStartPosition,
+} from "../../lib/persisted-playback-position";
 
 type StorageLike = {
     getItem: (key: string) => string | null;
@@ -13,6 +17,7 @@ type GlobalScope = typeof globalThis & {
     localStorage?: unknown;
 };
 
+const keys = createPlaybackStorageKeys("listener");
 const globalScope = globalThis as GlobalScope;
 
 let previousWindow: unknown;
@@ -63,7 +68,7 @@ afterEach(() => {
 test("no-ops when track id is missing", () => {
     const values = installStorage();
 
-    resetPersistedTrackStartPosition("");
+    resetPersistedTrackStartPosition(keys, "");
 
     assert.equal(values.size, 0);
 });
@@ -71,17 +76,41 @@ test("no-ops when track id is missing", () => {
 test("writes reset playback position and track id keys", () => {
     const values = installStorage();
 
-    resetPersistedTrackStartPosition("track-42");
+    resetPersistedTrackStartPosition(keys, "track-42");
 
-    assert.equal(values.get("soundspan_current_time"), "0");
-    assert.equal(values.get("soundspan_current_time_track_id"), "track-42");
+    assert.ok(keys.CURRENT_TIME && keys.CURRENT_TIME_TRACK_ID);
+    assert.equal(values.get(keys.CURRENT_TIME.current), "0");
+    assert.equal(values.get(keys.CURRENT_TIME_TRACK_ID.current), "track-42");
+    assert.equal(values.has("soundspan_current_time"), false);
+    assert.equal(values.has("soundspan_current_time_track_id"), false);
+});
+
+test("resumes only a matching track for the same account", () => {
+    const values = installStorage();
+    assert.ok(keys.CURRENT_TIME && keys.CURRENT_TIME_TRACK_ID);
+    values.set(keys.CURRENT_TIME.current, "42.25");
+    values.set(keys.CURRENT_TIME_TRACK_ID.current, "track");
+    assert.equal(readPersistedTrackPosition(keys, "track"), 42.25);
+    assert.equal(readPersistedTrackPosition(keys, "changed"), 0);
+    assert.equal(
+        readPersistedTrackPosition(createPlaybackStorageKeys("other"), "track"),
+        0,
+    );
+    assert.equal(
+        readPersistedTrackPosition(createPlaybackStorageKeys(null), "track"),
+        0,
+    );
+    for (const invalid of ["42extra", "-5", "Infinity", "NaN"]) {
+        values.set(keys.CURRENT_TIME.current, invalid);
+        assert.equal(readPersistedTrackPosition(keys, "track"), 0);
+    }
 });
 
 test("ignores storage write failures", () => {
     installStorage({ throwOnSet: true });
 
     assert.doesNotThrow(() => {
-        resetPersistedTrackStartPosition("track-99");
+        resetPersistedTrackStartPosition(keys, "track-99");
     });
 });
 
@@ -90,6 +119,6 @@ test("no-ops when window is unavailable", () => {
     Reflect.deleteProperty(globalScope, "localStorage");
 
     assert.doesNotThrow(() => {
-        resetPersistedTrackStartPosition("track-11");
+        resetPersistedTrackStartPosition(keys, "track-11");
     });
 });

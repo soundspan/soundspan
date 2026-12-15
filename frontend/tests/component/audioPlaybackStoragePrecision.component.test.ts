@@ -9,7 +9,7 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
  * The playback provider's throttled "save currentTime to localStorage" effect
  * must write the FULL-PRECISION engine clock (currentTimeRef), not the quantized
  * published state: AudioPlaybackOrchestrator reads that key
- * (`<brand>_current_time`) on initial track load to compute the engine's resume
+ * (scoped to the listener) on initial track load to compute the engine's resume
  * startTime, so a quantized write regresses resume-after-reload precision from
  * ~250ms to ~1s.
  *
@@ -32,11 +32,14 @@ GlobalRegistrator.register();
 
 // Any api method resolves to null so mount-time playback-state hydration is a
 // no-op. The audio contexts and the storage-migration module stay REAL.
-const apiStub = new Proxy({}, { get: () => async () => null }) as Record<
-    string,
-    unknown
->;
-mock.module("@/lib/api", { namedExports: { api: apiStub } });
+const apiStub = new Proxy(
+    {},
+    {
+        get: (_, key) =>
+            key === "captureSession" ? () => () => true : async () => null,
+    },
+) as Record<string, unknown>;
+mock.module("@/lib/api", { exports: { api: apiStub } });
 
 after(() => {
     try {
@@ -57,9 +60,12 @@ test("localStorage resume snapshot stores the full-precision engine clock, not t
         await import("../../lib/audio-state-context");
     const { AudioPlaybackProvider, usePlaybackStatus } =
         await import("../../lib/audio-playback-context");
-    const { createMigratingStorageKey, readMigratingStorageItem } =
+    const { createPlaybackStorageKeys } =
+        await import("../../lib/playback-storage");
+    const { readMigratingStorageItem } =
         await import("../../lib/storage-migration");
-    const currentTimeKey = createMigratingStorageKey("current_time");
+    const currentTimeKey = createPlaybackStorageKeys("listener").CURRENT_TIME;
+    assert.ok(currentTimeKey);
 
     type EngineTickFn = (
         time: number,
@@ -85,7 +91,7 @@ test("localStorage resume snapshot stores the full-precision engine clock, not t
         root.render(
             React.createElement(
                 AudioStateProvider,
-                null,
+                { userId: "listener" },
                 React.createElement(
                     AudioPlaybackProvider,
                     null,

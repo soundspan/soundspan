@@ -66,44 +66,15 @@ import { resolveListenTogetherNavigationIndex } from "@/lib/listen-together-navi
 import { writePlaybackAdvanceOrigin } from "@/lib/audio-engine/playbackAdvanceOrigin";
 import type { PlaybackAdvanceOrigin } from "@/lib/audio-engine/playbackAdvanceOrigin";
 import { toAddToPlaylistRef } from "@/lib/trackRef";
-import {
-    createMigratingStorageKey,
-    writeMigratingStorageItem,
-} from "@/lib/storage-migration";
-import {
-    LAST_PLAYBACK_STATE_SAVE_AT_KEY_SUFFIX,
-    QUEUE_CLEARED_AT_KEY_SUFFIX,
-} from "@/lib/playback-state-cadence";
-
-const LAST_PLAYBACK_STATE_SAVE_AT_KEY = createMigratingStorageKey(
-    LAST_PLAYBACK_STATE_SAVE_AT_KEY_SUFFIX,
-);
-const QUEUE_CLEARED_AT_KEY = createMigratingStorageKey(
-    QUEUE_CLEARED_AT_KEY_SUFFIX,
-);
+import { writeMigratingStorageItem } from "./storage-migration";
+import { usePlaybackStorage } from "./playback-storage";
+import { queueDebugLog } from "./queue-debug";
 
 // How long queue dispatch waits for an episode's saved-progress lookup
 // before starting the episode from the beginning. The lookup result is
 // baked into the media state before the audio load, so resume positions
 // are applied deterministically instead of racing a post-load seek.
 const EPISODE_PROGRESS_LOOKUP_TIMEOUT_MS = 2000;
-
-function queueDebugEnabled(): boolean {
-    try {
-        return (
-            typeof window !== "undefined" &&
-            window.localStorage?.getItem("soundspanQueueDebug") === "1"
-        );
-    } catch {
-        // Intentionally ignored: localStorage may throw in SSR or restricted contexts
-        return false;
-    }
-}
-
-function queueDebugLog(message: string, data?: Record<string, unknown>) {
-    if (!queueDebugEnabled()) return;
-    sharedFrontendLogger.info(`[QueueDebug] ${message}`, data || {});
-}
 
 function toListenTogetherQueueTrack(
     track: Track | null | undefined,
@@ -298,6 +269,8 @@ const AudioControlsContext = createContext<
  */
 export function AudioControlsProvider({ children }: { children: ReactNode }) {
     const state = useAudioState();
+    const storage = usePlaybackStorage();
+    const { keys } = storage;
     const volumeMode = useAudioVolumeMode();
     // Non-ticking status subscription; the clock reaches callbacks through
     // currentTimeRef via the bridge below, so the 2,000-line provider body no
@@ -441,7 +414,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                 targetTrack.id &&
                 optimisticSelectionPolicy.resetPersistedTrackStartPosition
             ) {
-                resetPersistedTrackStartPosition(targetTrack.id);
+                resetPersistedTrackStartPosition(keys, targetTrack.id);
             }
 
             // Stop the current audible source immediately while the host emit
@@ -457,7 +430,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
             playbackState.setCurrentTime(0);
             playbackState.setIsPlaying(true);
         },
-        [state, getPlaybackView],
+        [keys, state, getPlaybackView],
     );
 
     const playTrack = useCallback(
@@ -502,7 +475,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                 state.setVibeQueueIds([]);
             }
 
-            resetPersistedTrackStartPosition(track.id);
+            resetPersistedTrackStartPosition(keys, track.id);
             state.setPlaybackType("track");
             state.setCurrentTrack(track);
             state.setCurrentAudiobook(null);
@@ -514,7 +487,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
             state.setShuffleIndices([0]);
             state.setRepeatOneCount(0);
         },
-        [state, getActiveListenTogetherSession, getPlaybackView],
+        [keys, state, getActiveListenTogetherSession, getPlaybackView],
     );
 
     const playTracks = useCallback(
@@ -608,7 +581,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                 state.setVibeQueueIds([]);
             }
 
-            resetPersistedTrackStartPosition(startTrack.id);
+            resetPersistedTrackStartPosition(keys, startTrack.id);
             state.setPlaybackType("track");
             state.setCurrentAudiobook(null);
             state.setCurrentPodcast(null);
@@ -622,7 +595,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                 generateShuffleIndices(tracks, normalizedStartIndex),
             );
         },
-        [state, getActiveListenTogetherSession, getPlaybackView],
+        [keys, state, getActiveListenTogetherSession, getPlaybackView],
     );
 
     const playAudiobook = useCallback(
@@ -867,7 +840,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                 return;
             }
 
-            resetPersistedTrackStartPosition(item.id);
+            resetPersistedTrackStartPosition(keys, item.id);
             state.setCurrentIndex(index);
             state.setCurrentAudiobook(null);
             state.setCurrentPodcast(null);
@@ -876,7 +849,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
             playbackState.setCurrentTime(0);
             playbackState.setIsPlaying(true);
         },
-        [state, persistEpisodeProgressBeforeSwitch, getPlaybackView],
+        [keys, state, persistEpisodeProgressBeforeSwitch, getPlaybackView],
     );
 
     const resume = useCallback(
@@ -1169,7 +1142,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
             // is playing. Episodes and tracks share one queue, so queueing
             // music must never interrupt the playing episode (and vice versa).
             if (state.queue.length === 0 && state.playbackType !== "podcast") {
-                resetPersistedTrackStartPosition(validTracks[0].id);
+                resetPersistedTrackStartPosition(keys, validTracks[0].id);
                 state.setPlaybackType("track");
                 state.setQueue(validTracks);
                 state.setCurrentIndex(0);
@@ -1291,7 +1264,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                 }
             }
         },
-        [state, getActiveListenTogetherSession, getPlaybackView],
+        [keys, state, getActiveListenTogetherSession, getPlaybackView],
     );
 
     const addToQueue = useCallback(
@@ -1339,7 +1312,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
 
             // If nothing is playing (empty queue, no episode), just start the track
             if (state.queue.length === 0 && state.playbackType !== "podcast") {
-                resetPersistedTrackStartPosition(track.id);
+                resetPersistedTrackStartPosition(keys, track.id);
                 state.setPlaybackType("track");
                 state.setQueue([track]);
                 state.setCurrentIndex(0);
@@ -1409,7 +1382,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                 queueLen: state.queue.length + 1,
             });
         },
-        [state, getActiveListenTogetherSession, getPlaybackView],
+        [keys, state, getActiveListenTogetherSession, getPlaybackView],
     );
 
     const playNow = useCallback(
@@ -1468,7 +1441,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                 state.queue.length === 0 ||
                 state.playbackType === "audiobook"
             ) {
-                resetPersistedTrackStartPosition(track.id);
+                resetPersistedTrackStartPosition(keys, track.id);
                 state.setPlaybackType("track");
                 state.setCurrentTrack(track);
                 state.setCurrentAudiobook(null);
@@ -1504,7 +1477,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                 Math.max(upNextInsertRef.current, insertAt) + 1;
 
             // Atomically commit all state together so React batches the update
-            resetPersistedTrackStartPosition(track.id);
+            resetPersistedTrackStartPosition(keys, track.id);
             state.setQueue(newQueue);
             state.setShuffleIndices(newShuffleIndices);
             state.setCurrentIndex(insertAt);
@@ -1519,6 +1492,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
             state,
             getActiveListenTogetherSession,
             persistEpisodeProgressBeforeSwitch,
+            keys,
             getPlaybackView,
         ],
     );
@@ -1796,6 +1770,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
     );
 
     const clearQueue = useCallback(() => {
+        if (!storage.isCurrent()) return;
         writePlaybackAdvanceOrigin("manual", state.currentTrack?.id ?? null);
         const ltSession = getActiveListenTogetherSession();
         if (ltSession) {
@@ -1816,10 +1791,10 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
         // timestamp to activate the 25 s poll cooldown, and the cleared-at
         // timestamp so the poll ignores stale server state for 60 s.
         const now = Date.now().toString();
-        writeMigratingStorageItem(LAST_PLAYBACK_STATE_SAVE_AT_KEY, now);
-        writeMigratingStorageItem(QUEUE_CLEARED_AT_KEY, now);
-        void api.clearPlaybackState().catch(() => undefined);
-    }, [state, getActiveListenTogetherSession, getPlaybackView]);
+        writeMigratingStorageItem(keys.LAST_PLAYBACK_STATE_SAVE_AT, now);
+        writeMigratingStorageItem(keys.QUEUE_CLEARED_AT, now);
+        void storage.clearRemote();
+    }, [keys, storage, state, getActiveListenTogetherSession, getPlaybackView]);
 
     const latestState = useLatestRef(state);
     // Set upcoming tracks without interrupting current playback
@@ -1847,7 +1822,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                     if (!tracks[0]?.id) {
                         return;
                     }
-                    resetPersistedTrackStartPosition(tracks[0].id);
+                    resetPersistedTrackStartPosition(keys, tracks[0].id);
                     latest.setQueue(tracks);
                     latest.setCurrentIndex(0);
                     latest.setCurrentTrack(tracks[0]);
@@ -1880,6 +1855,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
             state.playbackType,
             latestState,
             getActiveListenTogetherSession,
+            keys,
             getPlaybackView,
         ],
     );

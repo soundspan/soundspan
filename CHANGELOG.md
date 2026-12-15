@@ -38,6 +38,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Playback queues, media selections and resume positions stay with the signed-in listener on shared browsers. Soundspan ignores unowned browser entries. An unsynced queue without an owner may disappear from the player. Volume stays device-wide.
+
 - Browser API and proxy failure logs omit request URLs, share tokens and server error bodies.
 - Signing out clears credentials and cached account data even when the backend is unreachable. A replacement login cannot inherit the previous refresh token.
 

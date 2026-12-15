@@ -75,6 +75,12 @@ When your library already has the matched album, for example after you add it, s
 
 After the files arrive and the next library scan matches the song to them, only your own copy shows, without the badge.
 
+## Playback on a shared browser
+
+Soundspan saves the queue, selected media, playback position, play intent, shuffle and repeat settings for each account. It can also restore the signed-in account’s server state for this device. Volume, mute and player layout apply to the whole browser profile.
+
+Soundspan leaves browser playback entries without an account untouched. It cannot restore an unsynced queue from those entries. Account separation in the player does not encrypt browser storage. Use separate browser profiles to keep locally saved data private from other people who use the device.
+
 ## Artist Playback Order
 
 Artist-level Play queues owned albums newest-to-oldest, with track ordering by disc and track number.

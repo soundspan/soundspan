@@ -27,7 +27,8 @@ import {
     resolveTrackFormatHint,
     shouldAttemptRecoveryOnUnexpectedPause,
 } from "./audioPlaybackOrchestratorPolicy";
-import { readMigratingStorageItem } from "@/lib/storage-migration";
+import { usePlaybackStorage } from "@/lib/playback-storage";
+import { readPersistedTrackPosition } from "@/lib/persisted-playback-position";
 import { playbackStateMachine } from "@/lib/audio";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, memo } from "react";
@@ -41,8 +42,6 @@ import {
     AUDIO_LOAD_RETRY_DELAY_MS,
     AUDIO_LOAD_TIMEOUT_MS,
     AUDIO_LOAD_TIMEOUT_RETRIES,
-    CURRENT_TIME_KEY,
-    CURRENT_TIME_TRACK_ID_KEY,
     FORMAT_TO_CODEC,
     STARTUP_AUDIBLE_THRESHOLD_SEC,
     TRACK_END_WATCHDOG_BOUNDARY_SEC,
@@ -65,6 +64,7 @@ import * as H from "./hooks";
  */
 export const AudioPlaybackOrchestrator = memo(
     function AudioPlaybackOrchestrator() {
+        const { keys } = usePlaybackStorage();
         const {
             currentTrack,
             currentAudiobook,
@@ -1176,32 +1176,11 @@ export const AudioPlaybackOrchestrator = memo(
                         listenTogetherActiveOrPending:
                             isListenTogetherActiveOrPending(),
                     });
-                if (allowPersistedResume && typeof window !== "undefined") {
-                    let resumeTrackId: string | null = null;
-                    let persistedCurrentTime = 0;
-                    try {
-                        resumeTrackId = readMigratingStorageItem(
-                            CURRENT_TIME_TRACK_ID_KEY,
-                        );
-                        const persistedRaw =
-                            readMigratingStorageItem(CURRENT_TIME_KEY);
-                        const parsed = Number.parseFloat(
-                            String(persistedRaw ?? "0"),
-                        );
-                        persistedCurrentTime = Number.isFinite(parsed)
-                            ? Math.max(0, parsed)
-                            : 0;
-                    } catch {
-                        resumeTrackId = null;
-                        persistedCurrentTime = 0;
-                    }
-
-                    if (
-                        resumeTrackId === currentTrack.id &&
-                        persistedCurrentTime > 0
-                    ) {
-                        startTime = persistedCurrentTime;
-                    }
+                if (allowPersistedResume) {
+                    startTime = readPersistedTrackPosition(
+                        keys,
+                        currentTrack.id,
+                    );
                 }
             } else if (playbackType === "audiobook" && currentAudiobook) {
                 streamUrl = api.getAudiobookStreamUrl(currentAudiobook.id);
@@ -1530,6 +1509,7 @@ export const AudioPlaybackOrchestrator = memo(
             clearTransientTrackRecovery,
             applyCurrentOutputState,
             markStartupStabilityWindow,
+            keys,
         ]);
         H.useNextTrackPreload({
             playbackType,
