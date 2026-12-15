@@ -631,7 +631,9 @@ describe("library catalog list runtime coverage", () => {
             error: "Radio type is required",
         });
 
-        mockPrismaQueryRaw.mockResolvedValueOnce([{ id: "u1" }, { id: "u2" }]);
+        mockTrackFindMany
+            .mockResolvedValueOnce([{ id: "u1" }, { id: "u2" }])
+            .mockResolvedValueOnce([]);
         mockTrackFindMany
             .mockResolvedValueOnce([]) // GH #46 diversify: pool artist lookup
             .mockResolvedValueOnce([
@@ -647,12 +649,20 @@ describe("library catalog list runtime coverage", () => {
         await radioHandler(discoveryReq, discoveryRes);
         expect(discoveryRes.statusCode).toBe(200);
         expect(discoveryRes.body.tracks).toHaveLength(2);
-        expectBoundedRandomQuery(mockPrismaQueryRaw.mock.calls[0], 8);
+        expect(mockTrackFindMany).toHaveBeenCalledWith(
+            expect.objectContaining({
+                take: 8,
+                where: expect.objectContaining({
+                    plays: { none: { userId: "user-1" } },
+                }),
+            }),
+        );
         expectNoUnboundedIdPoolFetch();
 
-        mockPrismaQueryRaw
-            .mockResolvedValueOnce([{ id: "u3" }])
-            .mockResolvedValueOnce([{ id: "lp1" }, { id: "lp2" }]);
+        mockTrackFindMany
+            .mockResolvedValueOnce([{ id: "lp1" }])
+            .mockResolvedValueOnce([]);
+        mockPlayGroupBy.mockResolvedValueOnce([{ trackId: "lp2" }]);
         mockTrackFindMany
             .mockResolvedValueOnce([]) // GH #46 diversify: pool artist lookup
             .mockResolvedValueOnce([
@@ -666,7 +676,12 @@ describe("library catalog list runtime coverage", () => {
         } as any;
         const fallbackRes = createRes();
         await radioHandler(fallbackReq, fallbackRes);
-        expectBoundedRandomQuery(mockPrismaQueryRaw.mock.calls[1], 8);
+        expect(mockPlayGroupBy).toHaveBeenCalledWith(
+            expect.objectContaining({
+                take: 3,
+                where: expect.objectContaining({ userId: "user-1" }),
+            }),
+        );
         expect(fallbackRes.statusCode).toBe(200);
         expect(fallbackRes.body.tracks.map((track: any) => track.id)).toEqual([
             "lp1",
@@ -1266,9 +1281,7 @@ describe("library catalog list runtime coverage", () => {
     });
 
     it("covers favorites, decade, genre, mood, and all radio branches", async () => {
-        mockPrismaQueryRaw.mockResolvedValueOnce([
-            { id: "fav-1", play_count: 15n },
-        ]);
+        mockPlayGroupBy.mockResolvedValueOnce([{ trackId: "fav-1" }]);
         mockTrackFindMany
             .mockResolvedValueOnce([]) // GH #46 diversify: pool artist lookup
             .mockResolvedValueOnce([createRadioTrack("fav-1")]);
@@ -1283,8 +1296,10 @@ describe("library catalog list runtime coverage", () => {
             "fav-1",
         ]);
 
-        mockPrismaQueryRaw.mockResolvedValueOnce([]);
-        mockPrismaQueryRaw.mockResolvedValueOnce([{ id: "rand-fav-1" }]);
+        mockPlayGroupBy.mockResolvedValueOnce([]);
+        mockTrackFindMany
+            .mockResolvedValueOnce([{ id: "rand-fav-1" }])
+            .mockResolvedValueOnce([]);
         mockTrackFindMany
             .mockResolvedValueOnce([]) // GH #46 diversify: pool artist lookup
             .mockResolvedValueOnce([createRadioTrack("rand-fav-1")]);
@@ -1296,7 +1311,7 @@ describe("library catalog list runtime coverage", () => {
         await radioHandler(fallbackFavoritesReq, fallbackFavoritesRes);
         expect(fallbackFavoritesRes.statusCode).toBe(200);
         expect(fallbackFavoritesRes.body.tracks[0].id).toBe("rand-fav-1");
-        expectBoundedRandomQuery(mockPrismaQueryRaw.mock.calls[2], 4);
+        expectNoUnboundedIdPoolFetch();
 
         mockPrismaQueryRaw.mockResolvedValueOnce([{ id: "dec-1" }]);
         mockTrackFindMany
@@ -1310,7 +1325,7 @@ describe("library catalog list runtime coverage", () => {
         await radioHandler(decadeReq, decadeRes);
         expect(decadeRes.statusCode).toBe(200);
         expect(decadeRes.body.tracks[0].id).toBe("dec-1");
-        expectBoundedRandomQuery(mockPrismaQueryRaw.mock.calls[3], 4);
+        expectBoundedRandomQuery(mockPrismaQueryRaw.mock.calls[0], 4);
 
         mockPrismaQueryRaw.mockResolvedValueOnce([{ id: "genre-1" }]);
         mockTrackFindMany
@@ -1337,7 +1352,7 @@ describe("library catalog list runtime coverage", () => {
         await radioHandler(moodReq, moodRes);
         expect(moodRes.statusCode).toBe(200);
         expect(moodRes.body.tracks[0].id).toBe("mood-1");
-        expectBoundedRandomQuery(mockPrismaQueryRaw.mock.calls[5], 4);
+        expectBoundedRandomQuery(mockPrismaQueryRaw.mock.calls[2], 4);
 
         mockPrismaQueryRaw.mockResolvedValueOnce([{ id: "mood-2" }]);
         mockTrackFindMany

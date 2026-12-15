@@ -21,7 +21,7 @@ soundspan is built for people who want streaming convenience without giving up o
 - DCLAP ONNX-powered vibe matching and mood mixer presets
 - Podcast search/subscribe via RSS with resume, played-state tracking, and mobile skip controls
 - Audiobookshelf integration with unified browsing/playback and progress sync
-- Programmatic playlist generation, artist-diversity balancing, and library radio stations
+- Programmatic playlist generation, artist-diversity balancing, and library radio stations. Favorites and Discovery use each listener’s own play history.
 - Synced lyrics, source/quality badges, and browser/PWA/overlay player flows
 - Per-user Last.fm and ListenBrainz scrobbling with now-playing updates, including plays from Subsonic clients
 - Unified song search that ranks owned and discoverable songs together, with shareable per-song links. Set an optional future expiry when creating a link.

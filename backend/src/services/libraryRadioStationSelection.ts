@@ -56,58 +56,84 @@ export interface LibraryRadioStationSelection {
     tracks: LibraryRadioStationTrack[];
 }
 
+const stationVisibility = { ...TRACK_VISIBLE_WHERE, ...TRACK_BROWSE_WHERE };
+
+// Sample the indexed random key, wrapping once when the pivot is near the end.
+async function sampleStationIds(
+    client: RadioSelectionClient,
+    take: number,
+    unplayedBy?: string,
+): Promise<string[]> {
+    const pivot = Math.random();
+    const where = {
+        ...stationVisibility,
+        ...(unplayedBy === undefined
+            ? {}
+            : { plays: { none: { userId: unplayedBy } } }),
+    };
+    const page = (random: Prisma.FloatFilter, size: number) =>
+        client.track.findMany({
+            where: { ...where, random },
+            orderBy: { random: "asc" },
+            select: { id: true },
+            take: size,
+        });
+    const rows = await page({ gte: pivot }, take);
+    if (rows.length < take) {
+        rows.push(...(await page({ lt: pivot }, take - rows.length)));
+    }
+    return rows.map((row) => row.id);
+}
+
+async function playedStationIds(
+    client: RadioSelectionClient,
+    userId: string,
+    take: number,
+    order: Prisma.SortOrder,
+): Promise<string[]> {
+    const rows = await client.play.groupBy({
+        by: ["trackId"],
+        where: {
+            userId,
+            trackId: { not: null },
+            track: { is: stationVisibility },
+        },
+        orderBy: [{ _count: { id: order } }, { trackId: "asc" }],
+        take,
+    });
+    return rows.flatMap((row) => (row.trackId === null ? [] : [row.trackId]));
+}
+
 async function selectDiscoveryIds(
     client: RadioSelectionClient,
-    limit: number,
+    { limit, userId }: LibraryRadioStationSelectionInput,
 ): Promise<string[]> {
-    const unplayed = await client.$queryRaw<{ id: string }[]>`
-        SELECT t.id FROM "Track" t
-        WHERE ${VISIBLE_TRACK_SQL} AND ${TRACK_BROWSE_SQL} AND NOT EXISTS (
-            SELECT 1 FROM "Play" p WHERE p."trackId" = t.id
-        )
-        ORDER BY random()
-        LIMIT ${limit * 4}
-    `;
-    if (unplayed.length >= limit) return unplayed.map((track) => track.id);
+    const unplayed = await sampleStationIds(client, limit * 4, userId);
+    if (unplayed.length >= limit) return unplayed;
 
-    const leastPlayed = await client.$queryRaw<{ id: string }[]>`
-        SELECT t.id
-        FROM "Track" t
-        LEFT JOIN "Play" p ON p."trackId" = t.id
-        WHERE ${VISIBLE_TRACK_SQL} AND ${TRACK_BROWSE_SQL}
-        GROUP BY t.id
-        ORDER BY COUNT(p.id) ASC
-        LIMIT ${limit * 2}
-    `;
-    return leastPlayed.map((track) => track.id);
+    const leastPlayed = await playedStationIds(
+        client,
+        userId,
+        limit * 2 - unplayed.length,
+        "asc",
+    );
+    return [...new Set([...unplayed, ...leastPlayed])];
 }
 
 async function selectFavoritesIds(
     client: RadioSelectionClient,
-    limit: number,
+    { limit, userId }: LibraryRadioStationSelectionInput,
 ): Promise<string[]> {
-    const mostPlayed = await client.$queryRaw<
-        { id: string; play_count: bigint }[]
-    >`
-        SELECT t.id, COUNT(p.id) as play_count
-        FROM "Track" t
-        LEFT JOIN "Play" p ON p."trackId" = t.id
-        WHERE ${VISIBLE_TRACK_SQL} AND ${TRACK_BROWSE_SQL}
-        GROUP BY t.id
-        HAVING COUNT(p.id) > 0
-        ORDER BY play_count DESC
-        LIMIT ${limit * 2}
-    `;
-    if (mostPlayed.length > 0) return mostPlayed.map((track) => track.id);
+    const mostPlayed = await playedStationIds(
+        client,
+        userId,
+        limit * 2,
+        "desc",
+    );
+    if (mostPlayed.length > 0) return mostPlayed;
 
-    selectionLogger.debug("No favorites play data; using random tracks");
-    const randomTracks = await client.$queryRaw<{ id: string }[]>`
-        SELECT t.id FROM "Track" t
-        WHERE ${VISIBLE_TRACK_SQL} AND ${TRACK_BROWSE_SQL}
-        ORDER BY random()
-        LIMIT ${limit * 4}
-    `;
-    return randomTracks.map((track) => track.id);
+    selectionLogger.debug("No favorites play data, using random tracks");
+    return sampleStationIds(client, limit * 4);
 }
 
 async function selectDecadeIds(
@@ -293,9 +319,9 @@ async function selectCandidateIds(
 ): Promise<string[]> {
     switch (input.type) {
         case "discovery":
-            return selectDiscoveryIds(client, input.limit);
+            return selectDiscoveryIds(client, input);
         case "favorites":
-            return selectFavoritesIds(client, input.limit);
+            return selectFavoritesIds(client, input);
         case "decade":
             return selectDecadeIds(client, input.value, input.limit);
         case "genre":
@@ -379,8 +405,10 @@ export async function selectLibraryRadioStationTracks(
     input: LibraryRadioStationSelectionInput,
     client: RadioSelectionClient = prisma,
 ): Promise<LibraryRadioStationSelection> {
+    // Play history is private and can be cleared independently of catalog changes.
+    const personal = input.type === "discovery" || input.type === "favorites";
     const candidateIds =
-        client === prisma
+        client === prisma && !personal
             ? await loadRadioIdCandidatePool(
                   `${input.type}:${input.value ?? ""}:${input.limit}`,
                   () => selectCandidateIds(input, client),

@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Favorites and Discovery radio use each listener’s own play history, including when creating, extending or regenerating a station playlist.
 - Share links require a future expiry when one is set. The share dialog stops offering expired links for copying. Shared cover responses disable HTTP caching.
 
 ### Security
