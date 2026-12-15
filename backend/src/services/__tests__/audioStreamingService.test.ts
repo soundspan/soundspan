@@ -1,8 +1,10 @@
-import * as crypto from "crypto";
 import * as path from "path";
 import { Readable } from "node:stream";
 
 const mockLogger = {
+    child() {
+        return this;
+    },
     debug: jest.fn(),
     info: jest.fn(),
     warn: jest.fn(),
@@ -14,6 +16,8 @@ const mockFsMkdirSync = jest.fn();
 const mockFsCreateReadStream = jest.fn();
 const mockFsCreateWriteStream = jest.fn();
 const mockFsStat = jest.fn();
+const mockFsLstat = jest.fn();
+const sourceTime = new Date("2025-01-10T00:00:00Z");
 const mockFsReaddir = jest.fn();
 const mockPipeline = jest.fn();
 const mockFsUnlink = jest.fn();
@@ -24,12 +28,13 @@ const mockFsUnlinkCallback = jest.fn(
 );
 
 const mockPrisma = {
+    track: { findUnique: jest.fn() },
     transcodedFile: {
         findFirst: jest.fn(),
-        delete: jest.fn(),
-        update: jest.fn(),
-        create: jest.fn(),
-        upsert: jest.fn(),
+        createMany: jest.fn(),
+        deleteMany: jest.fn(),
+        updateMany: jest.fn(),
+        aggregate: jest.fn(),
         findMany: jest.fn(),
     },
 };
@@ -143,6 +148,7 @@ jest.mock("fs", () => ({
     unlink: mockFsUnlinkCallback,
     promises: {
         stat: mockFsStat,
+        lstat: mockFsLstat,
         readdir: mockFsReaddir,
         unlink: mockFsUnlink,
         rename: mockFsRename,
@@ -337,10 +343,36 @@ describe("AudioStreamingService", () => {
             .mockImplementation(() => undefined);
 
         mockFsExistsSync.mockReturnValue(true);
+        mockPrisma.track.findUnique.mockImplementation(async ({ where }) => ({
+            filePath: where.id.startsWith("track-concurrency-")
+                ? "source-" + where.id.slice(-1) + ".flac"
+                : "source.flac",
+        }));
         mockFsMkdirSync.mockReturnValue(undefined);
         mockFsCreateReadStream.mockReturnValue(createMockReadStream());
         mockFsCreateWriteStream.mockReturnValue({});
-        mockFsStat.mockResolvedValue({ size: 1024 });
+        mockFsStat
+            .mockReset()
+            .mockImplementation(
+                async (_path: string, options?: { bigint?: boolean }) =>
+                    options?.bigint
+                        ? {
+                              size: 5000n,
+                              mtimeNs:
+                                  BigInt(sourceTime.getTime()) * 1_000_000n,
+                              isFile: () => true,
+                          }
+                        : { size: 1024 },
+            );
+        mockFsLstat.mockResolvedValue({ size: 1024, isFile: () => true });
+        mockPrisma.transcodedFile.createMany
+            .mockReset()
+            .mockResolvedValue({ count: 1 });
+        mockPrisma.transcodedFile.deleteMany.mockResolvedValue({ count: 1 });
+        mockPrisma.transcodedFile.updateMany.mockResolvedValue({ count: 1 });
+        mockPrisma.transcodedFile.aggregate.mockResolvedValue({
+            _sum: { cacheSize: null },
+        });
         mockFsReaddir.mockResolvedValue([]);
         mockFsUnlink.mockResolvedValue(undefined);
         mockFsRename.mockResolvedValue(undefined);
@@ -352,10 +384,6 @@ describe("AudioStreamingService", () => {
         );
 
         mockPrisma.transcodedFile.findFirst.mockResolvedValue(null);
-        mockPrisma.transcodedFile.delete.mockResolvedValue(undefined);
-        mockPrisma.transcodedFile.update.mockResolvedValue(undefined);
-        mockPrisma.transcodedFile.create.mockResolvedValue(undefined);
-        mockPrisma.transcodedFile.upsert.mockResolvedValue(undefined);
         mockPrisma.transcodedFile.findMany.mockResolvedValue([]);
 
         mockParseFile.mockResolvedValue({ format: { bitrate: 500000 } });
@@ -536,7 +564,8 @@ describe("AudioStreamingService", () => {
 
             expect(mockPrisma.transcodedFile.findFirst).not.toHaveBeenCalled();
             expect(mockPrisma.transcodedFile.findMany).not.toHaveBeenCalled();
-            expect(mockPrisma.transcodedFile.upsert).not.toHaveBeenCalled();
+            expect(mockPrisma.transcodedFile.aggregate).not.toHaveBeenCalled();
+            expect(mockPrisma.transcodedFile.createMany).not.toHaveBeenCalled();
             expect(mockParseFile).not.toHaveBeenCalled();
             expect(ffmpegControl.lastCommand.inputOptions).toHaveBeenCalledWith(
                 "-ss",
@@ -678,89 +707,104 @@ describe("AudioStreamingService", () => {
             expect(mockParseFile).not.toHaveBeenCalled();
         });
 
-        it("uses cached transcode when cache is valid", async () => {
+        it("reuses only a complete transcode for the observed source", async () => {
             const service = createService();
-            const transcodeSpy = jest.spyOn(service as any, "transcodeToCache");
-
-            mockPrisma.transcodedFile.findFirst.mockResolvedValueOnce({
-                id: "cache-1",
-                trackId: "track-1",
-                quality: "high",
-                cachePath: "cached-file.mp3",
-                sourceModified: new Date("2025-01-01T00:00:00.000Z"),
-                lastAccessed: new Date("2025-01-02T00:00:00.000Z"),
-            });
-            mockFsExistsSync.mockImplementation((filePath: string) => {
-                if (filePath === "/cache/cached-file.mp3") {
-                    return true;
-                }
-                return true;
-            });
-
-            const result = await service.getStreamFilePath(
+            const args = [
                 "track-1",
                 "high",
-                new Date("2024-01-01T00:00:00.000Z"),
+                new Date(0),
                 "/music/source.flac",
-            );
-
-            expect(result).toEqual({
-                filePath: "/cache/cached-file.mp3",
-                mimeType: "audio/mpeg",
+            ] as const;
+            const first = await service.getStreamFilePath(...args);
+            const row =
+                mockPrisma.transcodedFile.createMany.mock.calls[0][0].data;
+            mockPrisma.transcodedFile.findFirst.mockResolvedValueOnce({
+                ...row,
+                id: "cache-1",
+                track: { filePath: "source.flac" },
+                lastAccessed: sourceTime,
             });
-            expect(mockPrisma.transcodedFile.update).toHaveBeenCalledWith({
-                where: { id: "cache-1" },
+            await expect(service.getStreamFilePath(...args)).resolves.toEqual(
+                first,
+            );
+            expect(mockPrisma.transcodedFile.updateMany).toHaveBeenCalledWith({
+                where: expect.objectContaining({
+                    id: "cache-1",
+                    cachePath: path.basename(first.filePath),
+                }),
                 data: { lastAccessed: expect.any(Date) },
             });
-            expect(mockParseFile).not.toHaveBeenCalled();
-            expect(transcodeSpy).not.toHaveBeenCalled();
+            expect(mockParseFile).toHaveBeenCalledTimes(1);
+            expect(mockFfmpeg).toHaveBeenCalledTimes(1);
         });
 
-        it("invalidates stale cache entry before transcoding", async () => {
+        it("guards stale removal with the observed id and path", async () => {
             const service = createService();
-            const transcodeSpy = jest
-                .spyOn(service as any, "transcodeToCache")
-                .mockResolvedValue("/cache/new-file.mp3");
-
-            mockPrisma.transcodedFile.findFirst.mockResolvedValueOnce({
+            const stale = {
                 id: "cache-stale",
+                track: { filePath: "source.flac" },
+                cachePath: "a".repeat(32) + ".mp3",
+                cacheSize: 1024,
                 trackId: "track-2",
                 quality: "high",
-                cachePath: "stale-file.mp3",
-                sourceModified: new Date("2024-01-01T00:00:00.000Z"),
-                lastAccessed: new Date("2024-01-02T00:00:00.000Z"),
+                sourceModified: new Date(0),
+                lastAccessed: sourceTime,
+            };
+            mockPrisma.transcodedFile.findFirst.mockResolvedValueOnce(stale);
+            mockPrisma.transcodedFile.deleteMany.mockResolvedValueOnce({
+                count: 0,
             });
-            mockParseFile.mockResolvedValueOnce({
-                format: { bitrate: 512000 },
-            });
-
-            const sourceModified = new Date("2025-01-01T00:00:00.000Z");
             const result = await service.getStreamFilePath(
                 "track-2",
                 "high",
-                sourceModified,
+                new Date(0),
                 "/music/source.flac",
             );
+            expect(mockPrisma.transcodedFile.deleteMany).toHaveBeenCalledWith({
+                where: expect.objectContaining({
+                    id: stale.id,
+                    cachePath: stale.cachePath,
+                }),
+            });
+            expect(mockFsUnlink).not.toHaveBeenCalledWith(
+                "/cache/" + stale.cachePath,
+            );
+            expect(result.filePath).not.toBe("/cache/" + stale.cachePath);
+        });
 
-            expect(mockPrisma.transcodedFile.delete).toHaveBeenCalledWith({
-                where: { id: "cache-stale" },
-            });
-            expect(mockFsUnlink).toHaveBeenCalledWith("/cache/stale-file.mp3");
-            expect(transcodeSpy).toHaveBeenCalledWith(
-                "track-2",
+        it("reuses a concurrent winner without keeping the losing file", async () => {
+            const service = createService();
+            const args = [
+                "track-race",
                 "high",
+                new Date(0),
                 "/music/source.flac",
-                sourceModified,
+            ] as const;
+            const hit = await service.getStreamFilePath(...args);
+            const data =
+                mockPrisma.transcodedFile.createMany.mock.calls[0][0].data;
+            mockPrisma.transcodedFile.createMany.mockImplementationOnce(
+                async () => {
+                    mockPrisma.transcodedFile.findFirst.mockResolvedValueOnce({
+                        ...data,
+                        track: { filePath: "source.flac" },
+                        id: "winner",
+                        lastAccessed: sourceTime,
+                    });
+                    return { count: 0 };
+                },
             );
-            expect(result).toEqual({
-                filePath: "/cache/new-file.mp3",
-                mimeType: "audio/mpeg",
-            });
+            await expect(service.getStreamFilePath(...args)).resolves.toEqual(
+                hit,
+            );
+            expect(mockFsUnlink).toHaveBeenCalledWith(
+                mockFsRename.mock.calls[1][1],
+            );
+            expect(mockFsUnlink).not.toHaveBeenCalledWith(hit.filePath);
         });
 
         it("serves original file when source bitrate is below target to avoid upsampling", async () => {
             const service = createService();
-            const transcodeSpy = jest.spyOn(service as any, "transcodeToCache");
 
             mockParseFile.mockResolvedValueOnce({
                 format: { bitrate: 192000 },
@@ -777,15 +821,50 @@ describe("AudioStreamingService", () => {
                 filePath: "/music/source.m4a",
                 mimeType: "audio/mp4",
             });
-            expect(transcodeSpy).not.toHaveBeenCalled();
+            expect(mockFfmpeg).not.toHaveBeenCalled();
             expect(mockPrisma.transcodedFile.findMany).not.toHaveBeenCalled();
+        });
+
+        it("cleans up when every competing insert loses to a vanished row", async () => {
+            mockPrisma.transcodedFile.createMany.mockResolvedValue({
+                count: 0,
+            });
+            await expect(
+                createService().getStreamFilePath(
+                    "track",
+                    "high",
+                    sourceTime,
+                    "/music/source.flac",
+                ),
+            ).rejects.toMatchObject({ code: ErrorCode.TRANSCODE_FAILED });
+            expect(mockPrisma.transcodedFile.createMany).toHaveBeenCalledTimes(
+                2,
+            );
+            expect(mockFfmpeg).toHaveBeenCalledTimes(1);
+            expect(mockFsUnlink).toHaveBeenCalledWith(
+                mockFsRename.mock.calls[0][1],
+            );
+        });
+
+        it("does not pass an oversized encoded output to the integer cache column", async () => {
+            mockFsLstat.mockResolvedValueOnce({
+                size: 2 ** 31,
+                isFile: () => true,
+            });
+            await expect(
+                createService().getStreamFilePath(
+                    "track",
+                    "high",
+                    sourceTime,
+                    "/music/source.flac",
+                ),
+            ).rejects.toMatchObject({ code: ErrorCode.TRANSCODE_FAILED });
+            expect(mockPrisma.transcodedFile.createMany).not.toHaveBeenCalled();
+            expect(mockFsUnlink).toHaveBeenCalledWith(ffmpegControl.outputPath);
         });
 
         it("falls back to transcoding when metadata parsing fails", async () => {
             const service = createService();
-            const transcodeSpy = jest
-                .spyOn(service as any, "transcodeToCache")
-                .mockResolvedValue("/cache/fallback.mp3");
             const evictSpy = jest
                 .spyOn(service, "evictCache")
                 .mockResolvedValue();
@@ -794,9 +873,9 @@ describe("AudioStreamingService", () => {
                 new Error("metadata unavailable"),
             );
             const oneGb = 1024 * 1024 * 1024;
-            mockPrisma.transcodedFile.findMany.mockResolvedValueOnce([
-                { cacheSize: Math.floor(oneGb * 1.95) },
-            ]);
+            mockPrisma.transcodedFile.aggregate.mockResolvedValueOnce({
+                _sum: { cacheSize: Math.floor(oneGb * 1.95) },
+            });
 
             const result = await service.getStreamFilePath(
                 "track-4",
@@ -810,19 +889,13 @@ describe("AudioStreamingService", () => {
                 expect.any(Error),
             );
             expect(evictSpy).toHaveBeenCalledWith(1.6);
-            expect(transcodeSpy).toHaveBeenCalledWith(
-                "track-4",
-                "high",
-                "/music/source.flac",
-                new Date("2025-01-01T00:00:00.000Z"),
-            );
+            expect(mockFfmpeg).toHaveBeenCalledWith("/music/source.flac");
             expect(result).toEqual({
-                filePath: "/cache/fallback.mp3",
+                filePath: expect.stringMatching(/\.mp3$/),
                 mimeType: "audio/mpeg",
             });
         });
     });
-
     describe("federated stream cache", () => {
         it("populates a miss through a temporary file and persists accounting", async () => {
             const service = createService();
@@ -854,29 +927,78 @@ describe("AudioStreamingService", () => {
                 expect.stringContaining(".tmp-"),
                 result.filePath,
             );
-            expect(mockPrisma.transcodedFile.upsert).toHaveBeenCalledWith(
-                expect.objectContaining({
-                    where: {
-                        trackId_quality: {
-                            trackId: "fed-track-1",
-                            quality: "original",
-                        },
-                    },
-                    create: expect.objectContaining({
-                        trackId: "fed-track-1",
-                        quality: "original",
+            expect(mockPrisma.transcodedFile.createMany).toHaveBeenCalledWith({
+                data: expect.objectContaining({
+                    trackId: "fed-track-1",
+                    quality: "original",
+                    cacheSize: 1024,
+                }),
+                skipDuplicates: true,
+            });
+            expect(result.mimeType).toBe("audio/flac");
+        });
+
+        it("keeps the winning peer fill when a concurrent insert wins", async () => {
+            const service = createService();
+            const winner = "a".repeat(32) + ".audio";
+            mockPrisma.transcodedFile.createMany.mockImplementationOnce(
+                async () => {
+                    mockPrisma.transcodedFile.findFirst.mockResolvedValueOnce({
+                        id: "winner",
+                        cachePath: winner,
                         cacheSize: 1024,
-                    }),
+                        lastAccessed: sourceTime,
+                    });
+                    return { count: 0 };
+                },
+            );
+            const result = await service.cacheFederatedStream(
+                "fed-race",
+                "high",
+                sourceTime,
+                "audio/flac",
+                async () => ({
+                    stream: Readable.from(["bytes"]),
+                    contentLength: null,
+                    mimeType: "audio/flac",
+                    status: 200,
                 }),
             );
-            expect(result.mimeType).toBe("audio/flac");
+            expect(result).toEqual({
+                filePath: "/cache/" + winner,
+                mimeType: "audio/flac",
+            });
+            expect(mockFsUnlink).toHaveBeenCalledWith(
+                mockFsRename.mock.calls[0][1],
+            );
+            expect(mockFsUnlink).not.toHaveBeenCalledWith("/cache/" + winner);
+        });
+
+        it("rejects a peer index path outside the cache without deleting the target", async () => {
+            const service = createService();
+            mockPrisma.transcodedFile.findFirst.mockResolvedValueOnce({
+                id: "bad",
+                cachePath: "../private.audio",
+                cacheSize: 1024,
+                lastAccessed: sourceTime,
+            });
+            await expect(
+                service.getCachedFederatedStreamFilePath(
+                    "fed",
+                    "original",
+                    "audio/flac",
+                ),
+            ).resolves.toBeNull();
+            expect(mockFsUnlink).not.toHaveBeenCalled();
         });
 
         it("returns an existing federated cache entry without loading the peer", async () => {
             const service = createService();
             mockPrisma.transcodedFile.findFirst.mockResolvedValueOnce({
                 id: "fed-cache-1",
-                cachePath: "federated.cache",
+                cachePath: "a".repeat(32) + ".audio",
+                cacheSize: 1024,
+                lastAccessed: sourceTime,
             });
             const loadStream = jest.fn();
 
@@ -887,12 +1009,15 @@ describe("AudioStreamingService", () => {
                     "audio/flac",
                 ),
             ).resolves.toEqual({
-                filePath: "/cache/federated.cache",
+                filePath: "/cache/" + "a".repeat(32) + ".audio",
                 mimeType: "audio/flac",
             });
             expect(loadStream).not.toHaveBeenCalled();
-            expect(mockPrisma.transcodedFile.update).toHaveBeenCalledWith({
-                where: { id: "fed-cache-1" },
+            expect(mockPrisma.transcodedFile.updateMany).toHaveBeenCalledWith({
+                where: expect.objectContaining({
+                    id: "fed-cache-1",
+                    cachePath: "a".repeat(32) + ".audio",
+                }),
                 data: { lastAccessed: expect.any(Date) },
             });
         });
@@ -932,7 +1057,9 @@ describe("AudioStreamingService", () => {
 
             await expect(Promise.all([first, second])).resolves.toHaveLength(2);
             expect(loadStream).toHaveBeenCalledTimes(1);
-            expect(mockPrisma.transcodedFile.upsert).toHaveBeenCalledTimes(1);
+            expect(mockPrisma.transcodedFile.createMany).toHaveBeenCalledTimes(
+                1,
+            );
         });
 
         it("returns an oversized known-length response for direct passthrough", async () => {
@@ -956,7 +1083,7 @@ describe("AudioStreamingService", () => {
             ).resolves.toBe(source);
             expect(mockPipeline).not.toHaveBeenCalled();
             expect(mockFsCreateWriteStream).not.toHaveBeenCalled();
-            expect(mockPrisma.transcodedFile.upsert).not.toHaveBeenCalled();
+            expect(mockPrisma.transcodedFile.createMany).not.toHaveBeenCalled();
         });
 
         it("gives coalesced oversized callers independent passthrough streams", async () => {
@@ -999,7 +1126,7 @@ describe("AudioStreamingService", () => {
                 secondSource,
             ]);
             expect(loadStream).toHaveBeenCalledTimes(2);
-            expect(mockPrisma.transcodedFile.upsert).not.toHaveBeenCalled();
+            expect(mockPrisma.transcodedFile.createMany).not.toHaveBeenCalled();
         });
 
         it.each([206, 416])(
@@ -1023,7 +1150,9 @@ describe("AudioStreamingService", () => {
                     ),
                 ).resolves.toBe(source);
                 expect(mockPipeline).not.toHaveBeenCalled();
-                expect(mockPrisma.transcodedFile.upsert).not.toHaveBeenCalled();
+                expect(
+                    mockPrisma.transcodedFile.createMany,
+                ).not.toHaveBeenCalled();
             },
         );
 
@@ -1070,7 +1199,7 @@ describe("AudioStreamingService", () => {
                 expect.stringMatching(/\.audio$/),
             ]);
             expect(mockFsRename).not.toHaveBeenCalled();
-            expect(mockPrisma.transcodedFile.upsert).not.toHaveBeenCalled();
+            expect(mockPrisma.transcodedFile.createMany).not.toHaveBeenCalled();
         });
 
         it("cleans both cache paths atomically when the file pipeline rejects", async () => {
@@ -1100,32 +1229,19 @@ describe("AudioStreamingService", () => {
                 expect.stringMatching(/\.audio$/),
             ]);
             expect(mockFsRename).not.toHaveBeenCalled();
-            expect(mockPrisma.transcodedFile.upsert).not.toHaveBeenCalled();
+            expect(mockPrisma.transcodedFile.createMany).not.toHaveBeenCalled();
         });
     });
 
-    describe("transcodeToCache", () => {
-        it("transcodes and persists cache record on success", async () => {
+    describe("local encoding", () => {
+        it("stages the output before storing its length and the observed file time", async () => {
             const service = createService();
-            const sourceModified = new Date("2025-01-10T00:00:00.000Z");
-
-            mockFsStat.mockResolvedValueOnce({ size: 4 * 1024 * 1024 });
-
-            const result = await (service as any).transcodeToCache(
+            const result = await service.getStreamFilePath(
                 "track-success",
                 "high",
+                new Date(0),
                 "/music/source.flac",
-                sourceModified,
             );
-
-            const expectedHash = crypto
-                .createHash("md5")
-                .update("track-success-high")
-                .digest("hex");
-            const expectedFileName = `${expectedHash}.mp3`;
-            const expectedPath = `/cache/${expectedFileName}`;
-
-            expect(result).toBe(expectedPath);
             expect(mockFfmpeg).toHaveBeenCalledWith("/music/source.flac");
             expect(ffmpegControl.lastCommand.audioBitrate).toHaveBeenCalledWith(
                 QUALITY_SETTINGS.high.bitrate,
@@ -1136,43 +1252,49 @@ describe("AudioStreamingService", () => {
             expect(ffmpegControl.lastCommand.format).toHaveBeenCalledWith(
                 "mp3",
             );
-            expect(ffmpegControl.lastCommand.save).toHaveBeenCalledWith(
-                expectedPath,
+            expect(ffmpegControl.outputPath).not.toBe(result.filePath);
+            expect(mockFsRename).toHaveBeenCalledWith(
+                ffmpegControl.outputPath,
+                result.filePath,
             );
-            expect(mockPrisma.transcodedFile.upsert).toHaveBeenCalledWith({
-                where: {
-                    trackId_quality: {
-                        trackId: "track-success",
-                        quality: "high",
-                    },
-                },
-                create: {
+            expect(mockPrisma.transcodedFile.createMany).toHaveBeenCalledWith({
+                data: expect.objectContaining({
                     trackId: "track-success",
                     quality: "high",
-                    cachePath: expectedFileName,
-                    cacheSize: 4 * 1024 * 1024,
-                    sourceModified,
-                    lastAccessed: expect.any(Date),
-                },
-                update: {
-                    cacheSize: 4 * 1024 * 1024,
-                    sourceModified,
-                    lastAccessed: expect.any(Date),
-                },
+                    cacheSize: 1024,
+                    cachePath: path.basename(result.filePath),
+                    sourceModified: sourceTime,
+                }),
+                skipDuplicates: true,
             });
         });
 
+        it("rejects a quality outside the available presets before encoding", async () => {
+            const service = createService();
+            await expect(
+                Reflect.apply(service.getStreamFilePath, service, [
+                    "track-invalid",
+                    "unexpected",
+                    new Date(0),
+                    "/music/source.flac",
+                ]),
+            ).rejects.toMatchObject({
+                code: ErrorCode.INVALID_CONFIG,
+                category: ErrorCategory.FATAL,
+            });
+            expect(mockFfmpeg).not.toHaveBeenCalled();
+        });
         it("throws fatal ffmpeg-not-found error when ffmpeg reports missing binary", async () => {
             const service = createService();
             ffmpegControl.mode = "error";
             ffmpegControl.errorMessage = "ffmpeg executable not found";
 
             await expect(
-                (service as any).transcodeToCache(
+                service.getStreamFilePath(
                     "track-fatal",
                     "high",
-                    "/music/source.flac",
                     new Date("2025-01-10T00:00:00.000Z"),
+                    "/music/source.flac",
                 ),
             ).rejects.toMatchObject({
                 name: "AppError",
@@ -1187,11 +1309,11 @@ describe("AudioStreamingService", () => {
             ffmpegControl.errorMessage = "decoder crashed";
 
             await expect(
-                (service as any).transcodeToCache(
+                service.getStreamFilePath(
                     "track-recoverable",
                     "high",
-                    "/music/source.flac",
                     new Date("2025-01-10T00:00:00.000Z"),
+                    "/music/source.flac",
                 ),
             ).rejects.toMatchObject({
                 name: "AppError",
@@ -1202,17 +1324,17 @@ describe("AudioStreamingService", () => {
 
         it("throws recoverable DB error when cache record persistence fails", async () => {
             const service = createService();
-            mockFsStat.mockResolvedValueOnce({ size: 100 });
-            mockPrisma.transcodedFile.upsert.mockRejectedValueOnce(
+
+            mockPrisma.transcodedFile.createMany.mockRejectedValueOnce(
                 new Error("db write failed"),
             );
 
             await expect(
-                (service as any).transcodeToCache(
+                service.getStreamFilePath(
                     "track-db",
                     "high",
-                    "/music/source.flac",
                     new Date("2025-01-10T00:00:00.000Z"),
+                    "/music/source.flac",
                 ),
             ).rejects.toMatchObject({
                 name: "AppError",
@@ -1226,32 +1348,15 @@ describe("AudioStreamingService", () => {
             ffmpegControl.mode = "throw";
 
             await expect(
-                (service as any).transcodeToCache(
+                service.getStreamFilePath(
                     "track-throw",
                     "high",
-                    "/music/source.flac",
                     new Date("2025-01-10T00:00:00.000Z"),
+                    "/music/source.flac",
                 ),
             ).rejects.toMatchObject({
                 name: "AppError",
                 code: ErrorCode.FFMPEG_NOT_FOUND,
-                category: ErrorCategory.FATAL,
-            });
-        });
-
-        it("throws invalid-config error when quality has no transcoding settings", async () => {
-            const service = createService();
-
-            await expect(
-                (service as any).transcodeToCache(
-                    "track-invalid",
-                    "original",
-                    "/music/source.flac",
-                    new Date("2025-01-10T00:00:00.000Z"),
-                ),
-            ).rejects.toMatchObject({
-                name: "AppError",
-                code: ErrorCode.INVALID_CONFIG,
                 category: ErrorCategory.FATAL,
             });
         });
@@ -1262,11 +1367,11 @@ describe("AudioStreamingService", () => {
             ffmpegControl.errorMessage = "ffmpeg executable not found";
 
             await expect(
-                (service as any).transcodeToCache(
+                service.getStreamFilePath(
                     "track-instance",
                     "high",
-                    "/music/source.flac",
                     new Date("2025-01-10T00:00:00.000Z"),
+                    "/music/source.flac",
                 ),
             ).rejects.toBeInstanceOf(AppError);
         });
@@ -1275,30 +1380,30 @@ describe("AudioStreamingService", () => {
             const service = createService();
             const sourceModified = new Date("2025-01-10T00:00:00.000Z");
 
-            mockFsStat.mockResolvedValue({ size: 2 * 1024 * 1024 });
-
-            const p1 = (service as any).transcodeToCache(
+            const p1 = service.getStreamFilePath(
                 "track-dedup",
                 "high",
-                "/music/source.flac",
                 sourceModified,
+                "/music/source.flac",
             );
-            const p2 = (service as any).transcodeToCache(
+            const p2 = service.getStreamFilePath(
                 "track-dedup",
                 "high",
-                "/music/source.flac",
                 sourceModified,
+                "/music/source.flac",
             );
 
             const [r1, r2] = await Promise.all([p1, p2]);
 
-            expect(r1).toBe(r2);
+            expect(r1.filePath).toBe(r2.filePath);
             // ffmpeg should only be invoked once for the deduplicated pair
             const ffmpegCallsForDedup = mockFfmpeg.mock.calls.filter(
                 (call: any[]) => call[0] === "/music/source.flac",
             );
             expect(ffmpegCallsForDedup).toHaveLength(1);
-            expect(mockPrisma.transcodedFile.upsert).toHaveBeenCalledTimes(1);
+            expect(mockPrisma.transcodedFile.createMany).toHaveBeenCalledTimes(
+                1,
+            );
         });
 
         it("coalesces identical transcodes across service instances", async () => {
@@ -1307,26 +1412,27 @@ describe("AudioStreamingService", () => {
             const sourceModified = new Date("2025-01-10T00:00:00.000Z");
             ffmpegControl.mode = "pending";
 
-            const first = (firstService as any).transcodeToCache(
+            const first = firstService.getStreamFilePath(
                 "track-shared-flight",
                 "high",
-                "/music/source.flac",
                 sourceModified,
+                "/music/source.flac",
             );
-            const second = (secondService as any).transcodeToCache(
+            const second = secondService.getStreamFilePath(
                 "track-shared-flight",
                 "high",
-                "/music/source.flac",
                 sourceModified,
+                "/music/source.flac",
             );
 
-            expect(second).toBe(first);
             await waitForFfmpegCommandCount(1);
             expect(mockFfmpeg).toHaveBeenCalledTimes(1);
 
             ffmpegControl.commands[0].__handlers.end();
             await expect(Promise.all([first, second])).resolves.toHaveLength(2);
-            expect(mockPrisma.transcodedFile.upsert).toHaveBeenCalledTimes(1);
+            expect(mockPrisma.transcodedFile.createMany).toHaveBeenCalledTimes(
+                1,
+            );
         });
 
         it("bounds concurrent transcodes across service instances", async () => {
@@ -1336,29 +1442,29 @@ describe("AudioStreamingService", () => {
             ffmpegControl.mode = "pending";
 
             const transcodes = [
-                (firstService as any).transcodeToCache(
+                firstService.getStreamFilePath(
                     "track-concurrency-1",
                     "high",
-                    "/music/source-1.flac",
                     sourceModified,
+                    "/music/source-1.flac",
                 ),
-                (secondService as any).transcodeToCache(
+                secondService.getStreamFilePath(
                     "track-concurrency-2",
                     "high",
-                    "/music/source-2.flac",
                     sourceModified,
+                    "/music/source-2.flac",
                 ),
-                (firstService as any).transcodeToCache(
+                firstService.getStreamFilePath(
                     "track-concurrency-3",
                     "high",
-                    "/music/source-3.flac",
                     sourceModified,
+                    "/music/source-3.flac",
                 ),
-                (secondService as any).transcodeToCache(
+                secondService.getStreamFilePath(
                     "track-concurrency-4",
                     "high",
-                    "/music/source-4.flac",
                     sourceModified,
+                    "/music/source-4.flac",
                 ),
             ];
 
@@ -1388,11 +1494,11 @@ describe("AudioStreamingService", () => {
                 }) as typeof setTimeout);
             ffmpegControl.mode = "pending";
 
-            const timedOut = (service as any).transcodeToCache(
+            const timedOut = service.getStreamFilePath(
                 "track-timeout",
                 "high",
-                "/music/source.flac",
                 sourceModified,
+                "/music/source.flac",
             );
             await waitForFfmpegCommandCount(1);
 
@@ -1414,13 +1520,15 @@ describe("AudioStreamingService", () => {
             setTimeoutSpy.mockRestore();
             ffmpegControl.mode = "success";
             await expect(
-                (service as any).transcodeToCache(
+                service.getStreamFilePath(
                     "track-timeout",
                     "high",
-                    "/music/source.flac",
                     sourceModified,
+                    "/music/source.flac",
                 ),
-            ).resolves.toEqual(expect.stringMatching(/\.mp3$/));
+            ).resolves.toMatchObject({
+                filePath: expect.stringMatching(/\.mp3$/),
+            });
             expect(mockFfmpeg).toHaveBeenCalledTimes(2);
         });
 
@@ -1430,23 +1538,22 @@ describe("AudioStreamingService", () => {
             ffmpegControl.errorMessage = "encoding failed";
 
             await expect(
-                (service as any).transcodeToCache(
+                service.getStreamFilePath(
                     "track-retry",
                     "high",
-                    "/music/source.flac",
                     new Date("2025-01-10T00:00:00.000Z"),
+                    "/music/source.flac",
                 ),
             ).rejects.toMatchObject({ name: "AppError" });
 
             // After failure, inflight map should be cleared so a retry can proceed
             ffmpegControl.mode = "success";
-            mockFsStat.mockResolvedValueOnce({ size: 1024 });
 
-            const result = await (service as any).transcodeToCache(
+            const result = await service.getStreamFilePath(
                 "track-retry",
                 "high",
-                "/music/source.flac",
                 new Date("2025-01-10T00:00:00.000Z"),
+                "/music/source.flac",
             );
 
             expect(result).toBeDefined();
@@ -1458,21 +1565,62 @@ describe("AudioStreamingService", () => {
             const service = createService();
             const oneGb = 1024 * 1024 * 1024;
 
-            mockPrisma.transcodedFile.findMany.mockResolvedValueOnce([
-                { cacheSize: oneGb },
-                { cacheSize: oneGb / 2 },
-            ]);
-
+            mockPrisma.transcodedFile.aggregate.mockResolvedValueOnce({
+                _sum: { cacheSize: oneGb * 1.5 },
+            });
             const size = await service.getCacheSize();
-
-            expect(mockPrisma.transcodedFile.findMany).toHaveBeenCalledWith({
-                select: { cacheSize: true },
+            expect(mockPrisma.transcodedFile.aggregate).toHaveBeenCalledWith({
+                _sum: { cacheSize: true },
             });
             expect(size).toBeCloseTo(1.5, 10);
         });
     });
 
     describe("evictCache", () => {
+        it("shares one eviction pass between simultaneous callers", async () => {
+            const services = [createService(), createService()];
+            const rows = Array.from({ length: 10 }, (_, n) => ({
+                id: String(n),
+                cachePath: n + ".mp3",
+                cacheSize: 1,
+                lastAccessed: sourceTime,
+            }));
+            const retired = new Set<string>();
+            const table = mockPrisma.transcodedFile;
+            table.aggregate.mockImplementation(async () => ({
+                _sum: { cacheSize: rows.length - retired.size },
+            }));
+            table.findMany.mockResolvedValue(rows);
+            table.deleteMany.mockImplementation(async ({ where }) => {
+                if (retired.has(where.id)) return { count: 0 };
+                retired.add(where.id);
+                return { count: 1 };
+            });
+            await Promise.all(
+                services.map((instance) => instance.evictCache(7 / 1024 ** 3)),
+            );
+            expect([...retired]).toEqual(["0", "1", "2"]);
+            expect(table.findMany).toHaveBeenCalledTimes(1);
+        });
+
+        it("stops at a contested row instead of evicting a newer candidate", async () => {
+            const service = createService();
+            const table = mockPrisma.transcodedFile;
+            table.aggregate.mockResolvedValue({ _sum: { cacheSize: 2 } });
+            table.findMany.mockResolvedValueOnce(
+                ["first", "next"].map((id) => ({
+                    id,
+                    cachePath: id + ".mp3",
+                    cacheSize: 1,
+                    lastAccessed: sourceTime,
+                })),
+            );
+            table.deleteMany.mockResolvedValueOnce({ count: 0 });
+            await service.evictCache(1 / 1024 ** 3);
+            expect(table.deleteMany).toHaveBeenCalledTimes(1);
+            expect(mockFsUnlink).not.toHaveBeenCalled();
+        });
+
         it("does nothing when current size is already below target", async () => {
             const service = createService();
             jest.spyOn(service, "getCacheSize").mockResolvedValueOnce(0.4);
@@ -1480,13 +1628,16 @@ describe("AudioStreamingService", () => {
             await service.evictCache(1);
 
             expect(mockPrisma.transcodedFile.findMany).not.toHaveBeenCalled();
-            expect(mockPrisma.transcodedFile.delete).not.toHaveBeenCalled();
+            expect(mockPrisma.transcodedFile.deleteMany).not.toHaveBeenCalled();
         });
 
         it("evicts least-recently-used files until target is reached", async () => {
             const service = createService();
             const oneGb = 1024 * 1024 * 1024;
             jest.spyOn(service, "getCacheSize").mockResolvedValueOnce(2.0);
+            mockPrisma.transcodedFile.aggregate.mockResolvedValueOnce({
+                _sum: { cacheSize: 2 * oneGb },
+            });
 
             mockPrisma.transcodedFile.findMany.mockResolvedValueOnce([
                 {
@@ -1516,19 +1667,28 @@ describe("AudioStreamingService", () => {
 
             expect(mockFsUnlink).toHaveBeenCalledWith("/cache/oldest.mp3");
             expect(mockFsUnlink).toHaveBeenCalledWith("/cache/older.mp3");
-            expect(mockPrisma.transcodedFile.delete).toHaveBeenNthCalledWith(
-                1,
-                {
-                    where: { id: "oldest" },
-                },
+            const deletions =
+                mockPrisma.transcodedFile.deleteMany.mock.calls.map(
+                    ([args]) => args.where,
+                );
+            expect(deletions).toEqual([
+                expect.objectContaining({
+                    id: "oldest",
+                    cachePath: "oldest.mp3",
+                    lastAccessed: expect.any(Date),
+                }),
+                expect.objectContaining({
+                    id: "older",
+                    cachePath: "older.mp3",
+                    lastAccessed: expect.any(Date),
+                }),
+            ]);
+            expect(mockPrisma.transcodedFile.findMany).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    take: expect.any(Number),
+                    orderBy: [{ lastAccessed: "asc" }, { id: "asc" }],
+                }),
             );
-            expect(mockPrisma.transcodedFile.delete).toHaveBeenNthCalledWith(
-                2,
-                {
-                    where: { id: "older" },
-                },
-            );
-            expect(mockPrisma.transcodedFile.delete).toHaveBeenCalledTimes(2);
         });
     });
 

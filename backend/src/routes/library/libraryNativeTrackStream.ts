@@ -7,6 +7,7 @@ import {
 import { config } from "../../config";
 import { safeResolvePath } from "../../utils/safeResolvePath";
 import { logger } from "../../utils/logger";
+import { AppError, ErrorCode } from "../../utils/errors";
 import {
     sendInternalRouteError,
     sendRouteError,
@@ -35,8 +36,14 @@ async function streamNativeFile(input: {
             streamFile.filePath,
             streamFile.mimeType,
         );
-    } catch (error: any) {
-        if (error.code !== "FFMPEG_NOT_FOUND" || input.quality === "original") {
+    } catch (error) {
+        if (
+            typeof error !== "object" ||
+            error === null ||
+            !("code" in error) ||
+            error.code !== ErrorCode.FFMPEG_NOT_FOUND ||
+            input.quality === "original"
+        ) {
             throw error;
         }
         const original = await input.service.getStreamFilePath(
@@ -88,7 +95,16 @@ export async function serveNativeLibraryTrack(input: {
             service,
         });
     } catch (error) {
-        log.error("Native streaming failed", { error });
+        if (
+            error instanceof AppError &&
+            error.code === ErrorCode.FILE_NOT_FOUND
+        ) {
+            return sendRouteError(input.res, 404, "Track not available");
+        }
+        log.error("Native streaming failed", {
+            trackId: input.track.id,
+            code: error instanceof AppError ? error.code : "INTERNAL",
+        });
         return sendInternalRouteError(input.res, "Failed to stream track");
     } finally {
         service.destroy();

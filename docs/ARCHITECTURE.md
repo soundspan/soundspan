@@ -89,6 +89,12 @@ Browser → GET /api/library/tracks/:id/stream → backend reads file from /musi
 
 Local files are served directly from the mounted `/music` volume. Transcoded variants are cached in `backend_cache` volume. The `/api/streaming` router carries authenticated playback client metrics; it does not serve audio.
 
+The local cache key combines the track, quality, path, source byte size and filesystem modification time at nanosecond precision in a versioned SHA-256 digest. `TranscodedFile.sourceModified` records the same time at database precision. `cacheSize` counts encoded bytes only. A legacy local row without the digest is a miss. Identical path, size and timestamp cannot distinguish two recordings. The scanner also invalidates known replacements.
+
+Each process shares a fill for the same source and quality. FFmpeg writes to a private staging path under the existing concurrency and timeout limits. A complete file gets a unique name before the index insert. A competing insert reuses the winner only after validation. Local fills check the current track path and source before and after insertion. Peer fills use independent names and retain catalog-based invalidation. The cache index contains no authorization decisions. Callers authorize playback before reading an entry.
+
+The cache uses size-based eviction without a fixed TTL. PostgreSQL sums encoded bytes. Eviction considers up to 100 pages of 100 entries in last-access and ID order per pass. It stops when a candidate changes, so the next admission can recheck capacity. It removes files only after retiring the observed row. Files left by interrupted processes or failed unlinks can still consume disk space outside the index.
+
 ### Gap-Fill Playback (TIDAL)
 
 ```
