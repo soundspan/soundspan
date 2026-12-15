@@ -18,7 +18,7 @@ export function ConditionalAudioProvider({
     children: React.ReactNode;
 }) {
     const pathname = usePathname();
-    const { isAuthenticated } = useAuth();
+    const { isAuthenticated, user } = useAuth();
 
     // Don't load audio provider on public pages or when not authenticated
     const publicPages = ["/login", "/register", "/onboarding", "/setup"];
@@ -34,7 +34,7 @@ export function ConditionalAudioProvider({
     // Wrapped in error boundary to prevent audio errors from crashing the app
     return (
         <AudioErrorBoundary>
-            <AudioStateProvider>
+            <AudioStateProvider key={user?.id}>
                 <AudioPlaybackProvider>
                     <AudioControlsProvider>
                         {/* AudioRuntimeElement bridges engine selection with legacy-safe fallback */}

@@ -763,6 +763,15 @@ mock.module("@/lib/audio-playback-context", {
 mock.module("@/lib/audio-controls-context", {
     exports: {
         useAudioControls: () => ({
+            saveProgress: useProgressWriter(
+                {
+                    currentAudiobook: null,
+                    playbackType: null,
+                    setCurrentAudiobook: () => undefined,
+                    setPlaybackType: () => undefined,
+                },
+                { setCurrentTime: () => undefined },
+            ),
             pause: () => {
                 controlCalls.pause += 1;
             },
@@ -808,6 +817,7 @@ mock.module("@/lib/audio-load-preemption", {
 mock.module("@/lib/api", {
     exports: {
         api: {
+            captureSession: () => () => true,
             getStreamUrl: (trackId: string) => {
                 apiCalls.getStreamUrl.push(trackId);
                 return `https://stream.test/direct/${trackId}`;
@@ -836,7 +846,7 @@ mock.module("@/lib/api", {
                     downloadProgress: podcastCacheStatus.downloadProgress,
                 };
             },
-            updateAudiobookProgress: async () => undefined,
+            updateAudiobookProgress: async () => ({ success: true }),
             updatePodcastProgress: async (
                 podcastId: string,
                 episodeId: string,
@@ -851,6 +861,7 @@ mock.module("@/lib/api", {
                     durationSec,
                     isFinished,
                 });
+                return { success: true };
             },
             reportPlaybackClientMetric: async (
                 payload: Record<string, unknown>,
@@ -1132,9 +1143,11 @@ mock.module("@soundspan/media-metadata-contract", {
     },
 });
 
+let useProgressWriter: typeof import("../../hooks/useProgressWriter").useProgressWriter;
 let orchestratorComponent: (() => null) | null = null;
 
 before(async () => {
+    ({ useProgressWriter } = await import("../../hooks/useProgressWriter"));
     const orchestratorModule =
         await import("../../components/player/AudioPlaybackOrchestrator");
     orchestratorComponent =

@@ -74,9 +74,10 @@ mock.module("@/lib/audio-playback-context", {
 mock.module("@/lib/api", {
     namedExports: {
         api: {
+            captureSession: () => () => true,
             updatePodcastProgress: (...args: unknown[]) => {
-                apiCalls.updatePodcastProgress.push(args);
-                return Promise.resolve({});
+                apiCalls.updatePodcastProgress.push(args.slice(0, 5));
+                return Promise.resolve({ success: true });
             },
             getPodcast: (id: string) => getPodcastImpl.current(id),
             clearPlaybackState: async () => ({}),
@@ -662,4 +663,31 @@ test("a delayed radio callback pins the latest committed track", async (t) => {
     state.commit();
     assert.deepEqual(state.queue, [current, ...upcoming]);
     assert.deepEqual(state.shuffleIndices, [0, 2, 1]);
+});
+
+test("natural episode advance ignores a lagging controls clock", async () => {
+    const first = await makeEpisodeQueueItem("pod", "one", 100);
+    const next = makeTrack("next", "artist");
+    const state = createDeferredAudioState({
+        queue: [first, next],
+        playbackType: "podcast",
+        currentPodcast: { ...first, progress: null },
+    });
+    const controls = await renderControls({
+        state,
+        playback: createPlaybackStub({ currentTime: 97, duration: 100 }),
+    });
+    controls.saveProgress({
+        kind: "podcast",
+        id: first.id,
+        currentTime: 100,
+        duration: 100,
+        isFinished: true,
+    });
+    controls.advanceQueue(null);
+    state.commit();
+    await flushAsync();
+    assert.deepEqual(apiCalls.updatePodcastProgress, [
+        ["pod", "one", 100, 100, true],
+    ]);
 });

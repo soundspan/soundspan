@@ -96,8 +96,8 @@ export const AudioPlaybackOrchestrator = memo(
             setDownloadProgress,
             setStreamProfile,
         } = usePlaybackStatus();
-        // Controls context
-        const { pause, advanceQueue: next, startVibeMode } = useAudioControls();
+        const controls = useAudioControls();
+        const { pause, advanceQueue: next, startVibeMode } = controls;
         const queryClient = useQueryClient();
         const orchestratorRefs = H.usePlaybackOrchestratorRefs({
             currentTrack,
@@ -113,7 +113,6 @@ export const AudioPlaybackOrchestrator = memo(
             lastPlayingStateRef,
             advancePlayIntentAtMsRef,
             progressSaveIntervalRef,
-            lastProgressSaveRef,
             isUserInitiatedRef,
             isLoadingRef,
             outputStateRef,
@@ -228,8 +227,7 @@ export const AudioPlaybackOrchestrator = memo(
                 currentAudiobook,
                 currentPodcast,
                 isBuffering,
-                setCurrentAudiobook,
-                lastProgressSaveRef,
+                saveProgress: controls.saveProgress,
             });
         // Refresh event behavior after every render without detaching listeners.
         useLayoutEffect(() => {

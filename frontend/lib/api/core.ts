@@ -16,6 +16,7 @@ const MAX_TIMER_DELAY_MS = 2_147_483_647;
 
 interface ApiError extends Error {
     status?: number;
+    retryAfterMs?: number;
     data?: Record<string, unknown>;
 }
 
@@ -341,6 +342,12 @@ export abstract class ApiClientCore {
             retryDelayMs * 2,
             MAX_PROACTIVE_REFRESH_BACKOFF_MS,
         );
+    }
+
+    /** Capture a session boundary for delayed work without retaining credentials. */
+    captureSession(): () => boolean {
+        const generation = this.sessionGeneration;
+        return () => this.isCurrentSession(generation);
     }
 
     private isCurrentSession(generation: number): boolean {
@@ -705,6 +712,10 @@ export abstract class ApiClientCore {
                 );
                 (requestError as ApiError).status = response.status;
                 (requestError as ApiError).data = error;
+                if (response.status === 429 || response.status === 503) {
+                    (requestError as ApiError).retryAfterMs =
+                        this.parseRetryAfterMs(response) ?? undefined;
+                }
 
                 // Handle marked session-auth failures with bounded token refresh.
                 if (

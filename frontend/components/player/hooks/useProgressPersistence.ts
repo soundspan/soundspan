@@ -1,124 +1,81 @@
 import { useCallback, useEffect, type MutableRefObject } from "react";
-import { api } from "@/lib/api";
 import type { Audiobook, Podcast } from "@/lib/audio-state-context";
-import { dispatchQueryEvent } from "@/lib/query-events";
-import { frontendLogger as sharedFrontendLogger } from "@/lib/logger";
+import type { ProgressSave } from "@/lib/audio/progressWriter";
+import { audioSeekEmitter } from "@/lib/audio-seek-emitter";
 import { audioEngine } from "@/lib/audio-engine/audioPlaybackOrchestratorRuntime";
 
 interface UseProgressSaveCallbacksOptions {
     currentAudiobook: Audiobook | null;
     currentPodcast: Podcast | null;
     isBuffering: boolean;
-    setCurrentAudiobook: (
-        audiobook:
-            | Audiobook
-            | null
-            | ((previous: Audiobook | null) => Audiobook | null),
-    ) => void;
-    lastProgressSaveRef: MutableRefObject<number>;
+    saveProgress: (save: ProgressSave) => Promise<boolean>;
 }
 
-/** Returns the existing audiobook and podcast progress writers. */
+function useMediaSave(
+    kind: ProgressSave["kind"],
+    item: Audiobook | Podcast | null,
+    buffering: boolean,
+    save: UseProgressSaveCallbacksOptions["saveProgress"],
+) {
+    const id = item?.id;
+    const fallback = item?.duration;
+    useEffect(() => {
+        if (!id) return;
+        return audioSeekEmitter.subscribe((currentTime) => {
+            const duration = audioEngine.getDuration() || fallback || 0;
+            void save({
+                kind,
+                id,
+                currentTime,
+                duration,
+                isFinished: false,
+                intent: "seek",
+            });
+        });
+    }, [kind, id, fallback, save]);
+    return useCallback(
+        (isFinished = false) => {
+            if (!id || (buffering && !isFinished)) return;
+            const duration = audioEngine.getDuration() || fallback || 0;
+            const currentTime =
+                isFinished && duration > 0
+                    ? duration
+                    : audioEngine.getCurrentTime();
+            if (!isFinished && currentTime <= 0) return;
+            void save({ kind, id, currentTime, duration, isFinished });
+        },
+        [kind, id, fallback, buffering, save],
+    );
+}
+
+/** Capture the item and engine clock at the point of pause or completion. */
 export function useProgressSaveCallbacks({
     currentAudiobook,
     currentPodcast,
     isBuffering,
-    setCurrentAudiobook,
-    lastProgressSaveRef,
-}: UseProgressSaveCallbacksOptions): {
-    saveAudiobookProgress: (isFinished?: boolean) => Promise<void>;
-    savePodcastProgress: (isFinished?: boolean) => Promise<void>;
-} {
-    // Save audiobook progress
-    const saveAudiobookProgress = useCallback(
-        async (isFinished: boolean = false) => {
-            if (!currentAudiobook) return;
-
-            const currentTime = audioEngine.getCurrentTime();
-            const duration =
-                audioEngine.getDuration() || currentAudiobook.duration;
-
-            if (currentTime === lastProgressSaveRef.current && !isFinished)
-                return;
-            lastProgressSaveRef.current = currentTime;
-
-            try {
-                await api.updateAudiobookProgress(
-                    currentAudiobook.id,
-                    isFinished ? duration : currentTime,
-                    duration,
-                    isFinished,
-                );
-
-                setCurrentAudiobook({
-                    ...currentAudiobook,
-                    progress: {
-                        currentTime: isFinished ? duration : currentTime,
-                        progress:
-                            duration > 0
-                                ? ((isFinished ? duration : currentTime) /
-                                      duration) *
-                                  100
-                                : 0,
-                        isFinished,
-                        lastPlayedAt: new Date(),
-                    },
-                });
-
-                dispatchQueryEvent("audiobook-progress-updated");
-            } catch (err) {
-                sharedFrontendLogger.error(
-                    "[AudioPlaybackOrchestrator] Failed to save audiobook progress:",
-                    err,
-                );
-            }
-        },
-        // eslint-disable-next-line react-hooks/exhaustive-deps -- Preserve the relocated ref access and original hook scheduling.
-        [currentAudiobook, setCurrentAudiobook],
-    );
-
-    // Save podcast progress
-    const savePodcastProgress = useCallback(
-        async (isFinished: boolean = false) => {
-            if (!currentPodcast) return;
-
-            if (isBuffering && !isFinished) return;
-
-            const currentTime = audioEngine.getCurrentTime();
-            const duration =
-                audioEngine.getDuration() || currentPodcast.duration;
-
-            if (currentTime <= 0 && !isFinished) return;
-
-            try {
-                const [podcastId, episodeId] = currentPodcast.id.split(":");
-                await api.updatePodcastProgress(
-                    podcastId,
-                    episodeId,
-                    isFinished ? duration : currentTime,
-                    duration,
-                    isFinished,
-                );
-
-                dispatchQueryEvent("podcast-progress-updated");
-            } catch (err) {
-                sharedFrontendLogger.error(
-                    "[AudioPlaybackOrchestrator] Failed to save podcast progress:",
-                    err,
-                );
-            }
-        },
-        [currentPodcast, isBuffering],
-    );
-
-    return { saveAudiobookProgress, savePodcastProgress };
+    saveProgress,
+}: UseProgressSaveCallbacksOptions) {
+    return {
+        saveAudiobookProgress: useMediaSave(
+            "audiobook",
+            currentAudiobook,
+            false,
+            saveProgress,
+        ),
+        savePodcastProgress: useMediaSave(
+            "podcast",
+            currentPodcast,
+            isBuffering,
+            saveProgress,
+        ),
+    };
 }
 
 interface UseProgressPersistenceOptions {
     playbackType: "track" | "audiobook" | "podcast" | null;
     isPlaying: boolean;
-    saveAudiobookProgress: (isFinished?: boolean) => Promise<void>;
-    savePodcastProgress: (isFinished?: boolean) => Promise<void>;
+    saveAudiobookProgress: (isFinished?: boolean) => void;
+    savePodcastProgress: (isFinished?: boolean) => void;
     progressSaveIntervalRef: MutableRefObject<NodeJS.Timeout | null>;
 }
 
