@@ -73,6 +73,17 @@ test("scans test files while excluding dependencies and non-tests", () => {
             "backend/src/__tests__/guard.test.ts",
             scrape,
         );
+        for (const directory of [
+            ".claude/worktrees",
+            ".worktrees",
+            ".codex/worktrees",
+        ]) {
+            writeFixture(
+                fixtureRoot,
+                directory + "/other/backend/ignored.test.ts",
+                scrape,
+            );
+        }
         writeFixture(fixtureRoot, "backend/src/ordinary.ts", scrape);
         writeFixture(
             fixtureRoot,

@@ -15,7 +15,7 @@ It defines:
 | ------------------------------ | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Backend (`backend/`)           | Jest + ts-jest                                                                       | `npm --prefix backend test`, `npm --prefix backend run test:coverage`                                                                                                                                                                                                                                                                                                                                                                                                                                        | Unit/integration/contract/runtime tests under `backend/src/**/__tests__`                                                                                                                                                                                                                     |
 | Frontend (`frontend/`)         | Node test runner (unit + component + coverage), Playwright (E2E), ESLint, TypeScript | `npm --prefix frontend run typecheck`, `npm --prefix frontend run test:unit`, `npm --prefix frontend run test:coverage`, `npm --prefix frontend run test:component`, `npm --prefix frontend run test:component:coverage`, `npm --prefix frontend run test:component:coverage:changed`, `npm --prefix frontend run test:coverage:social`, `npm --prefix frontend run test:config:runtime`, `npm --prefix frontend run test:e2e`, `npm --prefix frontend run test:predeploy`, `npm --prefix frontend run lint` | Standalone typecheck covers source and test files; unit specs live under `frontend/tests/unit`; component specs under `frontend/tests/component`; E2E specs under `frontend/tests/e2e`; the runtime-config smoke reloads production Next.js config after dependency pruning in the AIO image |
-| Python sidecars (`services/*`) | `pytest`, Ruff, mypy                                                                 | `npm run verify:python`, `npm run verify:python-quality`, or `pytest services/<service>/tests -q` per service                                                                                                                                                                                                                                                                                                                                                                                                | Test suites run through the `Python Sidecar Tests` matrix; blocking static-analysis and format checks run through `Python Quality`. Counts drift; see CI output for the current totals.                                                                                                      |
+| Python sidecars (`services/*`) | `pytest`, Ruff, mypy                                                                 | [Isolated test and quality commands](#python-sidecars)                                                                                                                                                                                                                                                                                                                                                                                                | Test suites run through the `Python Sidecar Tests` matrix; blocking static-analysis and format checks run through `Python Quality`. Counts drift; see CI output for the current totals.                                                                                                      |
 
 ## Directory Structure (Canonical)
 
@@ -97,8 +97,8 @@ These scripts intentionally run outside Jest because they are operator diagnosti
 ### Repository orchestration
 
 `npm run verify` runs the backend, frontend, Helm, and enforcement-gate checks.
-Run `npm run verify:python` and `npm run verify:python-quality` separately for
-the Python sidecar tests and blocking Python quality checks.
+Run the [Python sidecar commands](#python-sidecars) in separate environments.
+The `verify:ci` and `verify:python` shortcuts use a single Python interpreter.
 
 ### Backend
 
@@ -165,22 +165,29 @@ Notes:
 
 ### Python sidecars
 
-Use a Python 3.13+ environment with the quality tools from
-`services/requirements-quality.txt` and each sidecar's test requirements
-installed. The CI quality job uses Python 3.14 because tiddl requires Python
-3.13 or newer, while mypy retains Python 3.11 semantics through `pyproject.toml`;
-the shared environment mirrors local verification.
+Use separate environments for analyzer tests and static checks. The analyzer
+test manifest pins NumPy below 2 for the model ABI. Its CI job uses Python
+3.12. The quality job uses Python 3.14 with the streamer dependencies and
+the DCLAP test manifest. Ruff and mypy target Python 3.11 semantics.
+The following commands use isolated environments through `uv`.
 
 ```bash
-pip install \
-  -r services/requirements-quality.txt \
-  -r services/audio-analyzer/requirements-test.txt \
-  -r services/vibe-provider-dclap/requirements-test.txt \
-  -r services/tidal-streamer/requirements-test.txt \
-  -r services/ytmusic-streamer/requirements-test.txt
-npm run verify:python
-npm run verify:python-quality
+uv run --no-project -p 3.12 --with-requirements services/audio-analyzer/requirements-test.txt -- pytest -q services/audio-analyzer/tests
+uv run --no-project -p 3.12 --with-requirements services/vibe-provider-dclap/requirements-test.txt -- pytest -q services/vibe-provider-dclap/tests
+uv run --no-project -p 3.15 --with-requirements services/tidal-streamer/requirements-test.txt -- pytest -q services/tidal-streamer/tests
+uv run --no-project -p 3.15 --with-requirements services/ytmusic-streamer/requirements-test.txt -- pytest -q services/ytmusic-streamer/tests
+uv run --no-project -p 3.14 \
+  --with-requirements services/requirements-quality.txt \
+  --with-requirements services/vibe-provider-dclap/requirements-test.txt \
+  --with-requirements services/tidal-streamer/requirements-test.txt \
+  --with-requirements services/ytmusic-streamer/requirements-test.txt \
+  -- sh -c 'pytest tests/ -q && npm run verify:python-quality'
 ```
+
+The [sidecar matrix](../.github/workflows/quality-visibility.yml) defines the
+test interpreters. The quality environment also runs AIO image hardening.
+The shared quality command runs both the per-service
+type checks and the broader service-tree check with its module exclusions.
 
 ### Backend PostgreSQL integration
 

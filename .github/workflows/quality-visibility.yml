@@ -339,6 +339,11 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+
       - name: Setup Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -347,7 +352,6 @@ jobs:
           cache: pip
           cache-dependency-path: |
             services/requirements-quality.txt
-            services/audio-analyzer/requirements-test.txt
             services/vibe-provider-dclap/requirements-test.txt
             services/tidal-streamer/requirements-test.txt
             services/ytmusic-streamer/requirements-test.txt
@@ -356,7 +360,6 @@ jobs:
         run: |
           pip install \
             -r services/requirements-quality.txt \
-            -r services/audio-analyzer/requirements-test.txt \
             -r services/vibe-provider-dclap/requirements-test.txt \
             -r services/tidal-streamer/requirements-test.txt \
             -r services/ytmusic-streamer/requirements-test.txt
@@ -364,19 +367,8 @@ jobs:
       - name: Run AIO image hardening tests
         run: pytest tests/ -q
 
-      - name: Ruff lint
-        run: ruff check services/
-
-      - name: Ruff format check
-        run: ruff format --check services/
-
-      - name: Mypy services
-        run: >-
-          MYPYPATH=. mypy
-          --exclude 'services/(?:[^/]+)/(?:tests|tests-scale)(?:/|$)'
-          --exclude 'services/ytmusic-streamer/app\.py$'
-          --exclude 'services/audio-analyzer/music_path\.py$'
-          services
+      - name: Run shared Python quality checks
+        run: npm run verify:python-quality
 
   enforcement-gates:
     name: Enforcement Gates
