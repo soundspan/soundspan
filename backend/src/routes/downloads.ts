@@ -49,7 +49,7 @@ const manualStatus = z.object({
 });
 const cancellationConflict = {
     lidarr: "Manage in Lidarr. Soundspan cannot stop this transfer without risking file deletion.",
-    shared: "An approved request needs this download.",
+    shared: "Another job or approved request needs this download.",
     unavailable: "This download cannot be stopped here.",
     finished: "This download has already finished.",
 };
@@ -953,8 +953,8 @@ router.patch("/:id", async (req, res) => {
  * @openapi
  * /api/downloads/{id}:
  *   delete:
- *     summary: Cancel an unshared, queued download as its owner or an administrator
- *     description: Retains the cancelled job. Repeated cancellation returns the same result. Running or unsupported transfers stay active. Use the notification history routes to dismiss entries.
+ *     summary: Cancel a queued job or request a stop for a running YouTube Music library album
+ *     description: Only the owner or an administrator may cancel an unshared download. A running album requires the original job and album IDs. A duplicate request reuses the active stop. The worker can still report completion. Dismiss entries separately through notification history.
  *     tags: [Downloads]
  *     security:
  *       - apiKeyAuth: []
@@ -982,6 +982,17 @@ router.patch("/:id", async (req, res) => {
  *                 status:
  *                   type: string
  *                   enum: [cancelled]
+ *       202:
+ *         description: The stop is pending. Follow the active job for the result.
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               required: [success, deleted, status]
+ *               properties:
+ *                 success: { type: boolean, enum: [true] }
+ *                 deleted: { type: boolean, enum: [false] }
+ *                 status: { type: string, enum: [pending] }
  *       400:
  *         description: Invalid job ID
  *       401:
@@ -989,9 +1000,11 @@ router.patch("/:id", async (req, res) => {
  *       404:
  *         description: Job unknown to this user
  *       409:
- *         description: Shared, already finished or unsupported transfer
+ *         description: Conflict code is shared, finished, lidarr or unavailable
  *       500:
  *         description: Cancellation could not be confirmed
+ *       503:
+ *         description: Code retry means the stop is unconfirmed. Check the current transfer before retrying.
  */
 router.delete("/:id", async (req, res) => {
     const id = downloadId.safeParse(req.params.id);
@@ -1000,6 +1013,17 @@ router.delete("/:id", async (req, res) => {
         const outcome = await cancelDownload(id.data, req.user!);
         if (outcome === "missing")
             return sendRouteError(res, 404, "Download job not found");
+        if (outcome === "pending")
+            return res
+                .status(202)
+                .json({ success: true, deleted: false, status: outcome });
+        if (outcome === "retry")
+            return sendRouteError(
+                res,
+                503,
+                "Cancellation could not be confirmed. Check the transfer and retry.",
+                { code: "retry" },
+            );
         if (outcome !== "cancelled")
             return sendRouteError(res, 409, cancellationConflict[outcome], {
                 code: outcome,
@@ -1048,7 +1072,7 @@ router.delete("/:id", async (req, res) => {
  *         description: Include cleared/dismissed jobs
  *     responses:
  *       200:
- *         description: List of download jobs. Active jobs include cancelAction (cancel, shared, lidarr or unavailable).
+ *         description: List of download jobs. Active jobs include cancelAction (cancel, pending, retry, finished, shared, lidarr or unavailable).
  *       401:
  *         description: Not authenticated
  */

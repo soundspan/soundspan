@@ -144,6 +144,213 @@ function conflict(code: string) {
     return Object.assign(new Error("private"), { status: 409, data: { code } });
 }
 
+function album(cancelAction: DownloadHistoryItem["cancelAction"] = "cancel") {
+    return row("music", {
+        status: "processing",
+        cancelAction,
+        metadata: { currentSource: "youtube" },
+    });
+}
+
+test("a running library album can be dismissed independently of cancellation", async (t) => {
+    const { element } = await mount(t, [album()]);
+    assert.ok(button(element, "Cancel Album music"));
+    assert.match(
+        element.textContent ?? "",
+        /dismiss.*keeps the transfer running/i,
+    );
+    await click(element, "Dismiss Album music");
+    assert.deepEqual(calls, ["dismiss music", "refresh"]);
+    assert.doesNotMatch(element.textContent ?? "", /Album music/);
+});
+
+test("accepted album cancellation prevents single and batch repeats while stale", async (t) => {
+    stop = async (id) => ({
+        success: true,
+        deleted: false,
+        status: id === "music" ? "pending" : "cancelled",
+    });
+    const { element, render } = await mount(t, [album(), row("queue")]);
+    await click(element, "Cancel Album music");
+    assert.match(element.textContent ?? "", /Cancellation pending/);
+    assert.ok(!element.querySelector('[role="alert"]'));
+    assert.ok(!element.querySelector('[aria-label="Cancel Album music"]'));
+    await render([album(), row("queue")]);
+    await click(element, "Cancel all (1)");
+    assert.deepEqual(calls, ["stop music", "refresh", "stop queue", "refresh"]);
+    assert.match(element.textContent ?? "", /Cancellation pending/);
+    assert.doesNotMatch(
+        element.textContent ?? "",
+        /keeps the transfer running/i,
+    );
+});
+
+test("a pending or finished album survives reload without another stop offer", async (t) => {
+    const { element, render } = await mount(t, [album("pending")]);
+    assert.match(element.textContent ?? "", /Cancellation pending/);
+    assert.doesNotMatch(
+        element.textContent ?? "",
+        /Cancel all|keeps the transfer running/,
+    );
+    await render([album("finished")]);
+    assert.match(element.textContent ?? "", /provider.*finished/i);
+    assert.doesNotMatch(
+        element.textContent ?? "",
+        /Cancellation pending|Cancel all|keeps the transfer running/,
+    );
+    assert.deepEqual(calls, []);
+});
+
+test("a failed stop offers a named manual retry and suppresses stale failures after acceptance", async (t) => {
+    stop = async () => {
+        throw Object.assign(new Error("private"), {
+            status: 503,
+            data: { code: "retry" },
+        });
+    };
+    const { element, render } = await mount(t, [album()]);
+    await click(element, "Cancel Album music");
+    assert.match(
+        element.querySelector('[role="alert"]')?.textContent ?? "",
+        /Album music/,
+    );
+    assert.ok(button(element, "Retry cancellation for Album music"));
+    assert.doesNotMatch(element.textContent ?? "", /private|pending/i);
+    await render([album("retry")]);
+    stop = async () => ({ success: true, deleted: false, status: "pending" });
+    await click(element, "Retry cancellation for Album music");
+    assert.ok(!element.querySelector('[role="alert"]'));
+    assert.match(element.textContent ?? "", /Cancellation pending/);
+    assert.doesNotMatch(
+        element.textContent ?? "",
+        /Retry cancellation|Cancel all/,
+    );
+    assert.deepEqual(calls, ["stop music", "refresh", "stop music", "refresh"]);
+    await render([album("retry")]);
+    assert.ok(button(element, "Retry cancellation for Album music"));
+    assert.doesNotMatch(element.textContent ?? "", /Cancellation pending/);
+});
+
+test("a failed stop is actionable on reload without automatically retrying", async (t) => {
+    const { element } = await mount(t, [album("retry")]);
+    assert.match(
+        element.querySelector('[role="alert"]')?.textContent ?? "",
+        /Album music/,
+    );
+    assert.deepEqual(calls, []);
+    await click(element, "Retry cancellation for Album music");
+    assert.deepEqual(calls, ["stop music", "refresh"]);
+    assert.doesNotMatch(element.textContent ?? "", /Retry cancellation/);
+});
+
+test("a stale conflict expires when the next poll permits a stop", async (t) => {
+    stop = async () => {
+        throw conflict("unavailable");
+    };
+    const { element, render } = await mount(t, [album()]);
+    await click(element, "Cancel all");
+    assert.doesNotMatch(element.textContent ?? "", /Cancel all/);
+    await render([album()]);
+    assert.ok(button(element, "Cancel Album music"));
+});
+
+test("unconfirmed or contradictory pending responses remain failures", async (t) => {
+    stop = async (id) => ({
+        success: id !== "failed",
+        status: "pending",
+        deleted: id === "deleted",
+    });
+    const { element } = await mount(t, [row("failed"), row("deleted")]);
+    await click(element, "Cancel all");
+    const feedback = element.querySelector('[role="alert"]')?.textContent ?? "";
+    assert.match(feedback, /Album failed/);
+    assert.match(feedback, /Album deleted/);
+    assert.doesNotMatch(element.textContent ?? "", /Cancellation pending/);
+});
+
+test("a refreshed provider result keeps its library row visible until reconciliation", async (t) => {
+    stop = async () => {
+        throw conflict("finished");
+    };
+    const { element, render } = await mount(t, [album()]);
+    await click(element, "Cancel all");
+    await render([album("finished")]);
+    assert.match(element.textContent ?? "", /provider.*finished/i);
+    assert.doesNotMatch(
+        element.textContent ?? "",
+        /already finished|no active downloads/i,
+    );
+    await click(element, "Dismiss Album music");
+    assert.deepEqual(calls, [
+        "stop music",
+        "refresh",
+        "dismiss music",
+        "refresh",
+    ]);
+});
+
+test("a failed dismissal preserves the stop and keeps stale stop buttons hidden", async (t) => {
+    stop = async (id) => {
+        if (id === "protected") throw conflict("shared");
+        return { success: true, deleted: false, status: "pending" };
+    };
+    dismiss = async () => {
+        throw new Error("unavailable");
+    };
+    const { element } = await mount(t, [
+        album(),
+        row("protected", { status: "processing" }),
+    ]);
+    await click(element, "Cancel all");
+    await click(element, "Dismiss Album music");
+    await click(element, "Dismiss Album protected");
+    assert.match(element.textContent ?? "", /Cancellation pending/);
+    assert.match(element.textContent ?? "", /approved request/);
+    assert.doesNotMatch(element.textContent ?? "", /Cancel all/);
+    assert.match(
+        element.querySelector('[role="alert"]')?.textContent ?? "",
+        /dismiss.*Album music.*Album protected/i,
+    );
+    assert.equal(calls.filter((c) => c.startsWith("stop ")).length, 2);
+});
+
+test("a stop response outranks a poll that finished before the request", async (t) => {
+    const reply = Promise.withResolvers<unknown>();
+    stop = () => reply.promise;
+    refresh = async () => {
+        throw new Error("offline");
+    };
+    const { element, render } = await mount(t, [album("retry")]);
+    await click(element, "Retry cancellation for Album music");
+    await render([album("retry")]);
+    await React.act(async () =>
+        reply.resolve({ success: true, deleted: false, status: "pending" }),
+    );
+    assert.match(element.textContent ?? "", /Cancellation pending/);
+    assert.doesNotMatch(
+        element.textContent ?? "",
+        /Cancel all|Retry cancellation/,
+    );
+    assert.match(
+        element.querySelector('[role="alert"]')?.textContent ?? "",
+        /refresh/i,
+    );
+    await render([album("retry")]);
+    assert.ok(button(element, "Retry cancellation for Album music"));
+});
+
+test("a later poll supersedes an unconfirmed stop after a network error", async (t) => {
+    stop = async () => {
+        throw new Error("offline");
+    };
+    const { element, render } = await mount(t, [album()]);
+    await click(element, "Cancel all");
+    assert.ok(element.querySelector('[role="alert"]'));
+    await render([album("pending")]);
+    assert.match(element.textContent ?? "", /Cancellation pending/);
+    assert.ok(!element.querySelector('[role="alert"]'), "superseded failure");
+});
+
 test("completion wins a library stop race without a stale retry prompt", async (t) => {
     stop = async () => {
         throw conflict("finished");
@@ -153,7 +360,7 @@ test("completion wins a library stop race without a stale retry prompt", async (
     await render([]);
     assert.match(element.textContent ?? "", /Album done already finished/i);
     assert.doesNotMatch(element.textContent ?? "", /retry|private/i);
-    assert.equal(element.querySelector('[role="alert"]'), null);
+    assert.ok(!element.querySelector('[role="alert"]'));
 });
 
 test("changed server capabilities replace stale stop buttons after a conflict", async (t) => {
@@ -168,7 +375,7 @@ test("changed server capabilities replace stale stop buttons after a conflict", 
     assert.doesNotMatch(element.textContent ?? "", /retry|private/i);
     assert.match(element.textContent ?? "", /Manage in Lidarr/);
     assert.match(element.textContent ?? "", /approved request/i);
-    assert.equal(element.querySelector("button"), null);
+    assert.ok(!element.querySelector("button"));
 });
 
 test("stale failures do not suggest retry after the last item leaves the queue", async (t) => {
@@ -294,7 +501,7 @@ test("limits concurrent work, ignores repeated clicks and reports partial failur
     assert.doesNotMatch(element.textContent ?? "", /private details/);
     stop = async () => ({ success: true, status: "cancelled" });
     await click(element, "Cancel Album 2");
-    assert.equal(element.querySelector('[role="alert"]'), null);
+    assert.ok(!element.querySelector('[role="alert"]'));
 });
 
 test("does not treat a legacy delete or mismatched YouTube response as cancellation", async (t) => {

@@ -11,6 +11,7 @@ import {
     type CreateAlbumDownloadJobParams,
 } from "./albumDownloadJobs";
 import { ALBUM_DOWNLOAD_QUEUE_OWNER } from "./albumDownloadQueueOwnership";
+import { hasAlbumStop } from "./download/youtubeStopPolicy";
 import { ACTIVE_DOWNLOAD_JOB_STATUSES } from "./downloadJobStatus";
 import {
     buildRequestNotificationMetadata,
@@ -47,7 +48,8 @@ export const MUSIC_REQUEST_STATUSES = [
 /** Persisted request status accepted by administrator list filtering. */
 export type MusicRequestStatus = (typeof MUSIC_REQUEST_STATUSES)[number];
 /** Stable reason returned when a request transition conflicts. */
-export type RequestConflictReason = "not_reviewable" | "open_request_exists";
+export type RequestConflictReason =
+    "not_reviewable" | "open_request_exists" | "cancellation_pending";
 /** Create-time conflict and quota decisions exposed to the route boundary. */
 export type MusicRequestErrorCode =
     | "already_in_library"
@@ -574,6 +576,7 @@ function approvalDispatch(
 }
 
 class ApprovalStatusConflict extends Error {}
+class ApprovalStopConflict extends Error {}
 
 async function transitionToApproved(
     transaction: Prisma.TransactionClient,
@@ -618,6 +621,8 @@ async function approveWithJob(
             transaction,
             verifiedArtistName,
         );
+        if (jobResult.duplicate && hasAlbumStop(jobResult.job.metadata))
+            throw new ApprovalStopConflict();
         const updated = await transaction.musicRequest.update({
             where: { id: request.id },
             data: { downloadJobId: jobResult.job.id },
@@ -736,6 +741,8 @@ async function approveWithActiveJobFallback(
                 verifiedArtistName,
             );
         } catch (error) {
+            if (error instanceof ApprovalStopConflict)
+                return { kind: "conflict", reason: "cancellation_pending" };
             if (error instanceof ApprovalStatusConflict)
                 return { kind: "conflict", reason: "open_request_exists" };
             if (!isP2002(error) || attempt === 1) throw error;

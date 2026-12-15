@@ -1,3 +1,14 @@
+jest.mock("../src/services/lastfm", () => ({
+    lastFmService: { getArtistCorrection: jest.fn() },
+}));
+jest.mock("../src/utils/systemSettings", () => ({
+    getSystemSettings: async () => ({ musicPath: "/music" }),
+}));
+jest.mock("../src/metrics", () => ({ recordMusicRequestAction: jest.fn() }));
+jest.mock("../src/services/notificationService", () => ({
+    buildRequestNotificationMetadata: () => ({}),
+    notificationService: { notifyRequestApproved: jest.fn() },
+}));
 jest.mock("../src/workers/queues", () => ({
     albumDownloadQueue: { add: jest.fn(), getJob: jest.fn() },
     artistExpansionQueue: { add: jest.fn(), getJob: jest.fn() },
@@ -27,6 +38,12 @@ import { prisma } from "../src/utils/db";
 import { albumDownloadQueue } from "../src/workers/queues";
 import { recoverUnqueuedAlbumDownloads } from "../src/services/albumDownloadQueueService";
 import { dispatchResolvedAlbumDownload } from "../src/services/downloadDispatcher";
+import {
+    cancelDownload,
+    withDownloadActions,
+} from "../src/services/download/cancellation";
+import { approveRequest } from "../src/services/musicRequestService";
+import * as albumStops from "../src/services/download/youtubeStop";
 import { markDownloadAttemptStarted } from "../src/services/downloadJobStatus";
 import { requestCoalescedLibraryScan as scan } from "../src/services/coalescedLibraryScan";
 import { processYoutubeDownload } from "../src/services/youtubeLibraryDownload";
@@ -106,6 +123,420 @@ function mockProvider() {
     jest.spyOn(provider, "getAlbumDownloadJobStatus").mockResolvedValue(
         completed,
     );
+}
+
+const owner = { id: userId, role: "user" };
+const admin = { id: "operator", role: "admin" };
+const active: YtAlbumDownloadJobStatus = {
+    ...completed,
+    status: "downloading",
+    progressPct: 50,
+    downloaded: 1,
+};
+const stopped: YtAlbumDownloadJobStatus = { ...active, status: "cancelled" };
+
+function mockStop() {
+    jest.mocked(provider.getAlbumDownloadJobStatus).mockResolvedValue(active);
+    jest.spyOn(provider, "cancelAlbumDownload").mockResolvedValue(stopped);
+}
+
+async function action() {
+    const [job] = await withDownloadActions([await stored()]);
+    return "cancelAction" in job ? job.cancelAction : null;
+}
+
+function seedRequest(status = "pending") {
+    return prisma.musicRequest.create({
+        data: {
+            userId: "listener",
+            artistName: "Artist",
+            albumTitle: "Album",
+            rgMbid: jobId + "-target",
+            status,
+            downloadJobId: status === "approved" ? jobId : null,
+        },
+    });
+}
+
+function testStopAuthorization() {
+    beforeEach(mockStop);
+    it("denies other users before contacting the sidecar", async () => {
+        const job = await seed(receipt);
+        expect(
+            await cancelDownload(job.id, { id: "listener", role: "user" }),
+        ).toBe("missing");
+        expect(provider.getAlbumDownloadJobStatus).not.toHaveBeenCalled();
+        expect(provider.cancelAlbumDownload).not.toHaveBeenCalled();
+        expect(await stored()).toEqual(job);
+    });
+    it.each([owner, admin])(
+        "accepts $role once with the verified receipt and skips redelivery",
+        async (actor) => {
+            await seed(receipt);
+            expect(await action()).toBe("cancel");
+            expect(await cancelDownload(jobId, actor)).toBe("cancelled");
+            expect(await cancelDownload(jobId, actor)).toBe("cancelled");
+            await runWorker();
+            expect(provider.getAlbumDownloadJobStatus).toHaveBeenCalledTimes(1);
+            expect(provider.getAlbumDownloadJobStatus).toHaveBeenCalledWith(
+                sidecarId,
+                browseId,
+                expect.any(AbortSignal),
+            );
+            const [id, album, signal] = jest.mocked(
+                provider.getAlbumDownloadJobStatus,
+            ).mock.calls[0];
+            expect(provider.cancelAlbumDownload).toHaveBeenCalledTimes(1);
+            expect(provider.cancelAlbumDownload).toHaveBeenCalledWith(
+                id,
+                album,
+                signal,
+            );
+            expect(await stored()).toMatchObject({
+                status: "cancelled",
+                completedAt: expect.any(Date),
+                cleared: true,
+                error: null,
+            });
+            expect(scan).not.toHaveBeenCalled();
+        },
+    );
+}
+
+function testInvalidStops() {
+    beforeEach(mockStop);
+    it.each([
+        { youtubeAlbumJobId: sidecarId },
+        { ...receipt, youtubeAlbumJobId: "invalid" },
+        { ...receipt, youtubeAlbumBrowseId: " " },
+        { ...receipt, downloadType: "discovery" },
+        { ...receipt, spotifyImportJobId: "import" },
+        { ...receipt, downloadType: "spotify_import" },
+        { ...receipt, queuedVia: "other" },
+        { ...receipt, currentSource: "soulseek" },
+        { ...receipt, tidalAlbumId: 12 },
+        { ...receipt, youtubeAlbumStop: { state: "garbage" } },
+    ])("protects incomplete or unrelated metadata %#", async (extra) => {
+        const job = await seed(extra);
+        expect(await action()).toBe("unavailable");
+        expect(await cancelDownload(job.id, admin)).toBe("unavailable");
+        expect(provider.getAlbumDownloadJobStatus).not.toHaveBeenCalled();
+        expect(provider.cancelAlbumDownload).not.toHaveBeenCalled();
+        expect(await stored()).toEqual(job);
+    });
+}
+
+function testSharedTransfers() {
+    beforeEach(mockStop);
+    it.each(["approval", "another job"])(
+        "keeps a transfer required by %s for both owner and admin",
+        async (kind) => {
+            const job = await seed(receipt);
+            if (kind === "approval") await seedRequest("approved");
+            else await seed({ youtubeAlbumJobId: sidecarId }, "other");
+            expect(await action()).toBe("shared");
+            for (const actor of [owner, admin])
+                expect(await cancelDownload(job.id, actor)).toBe("shared");
+            expect(provider.getAlbumDownloadJobStatus).not.toHaveBeenCalled();
+            expect(provider.cancelAlbumDownload).not.toHaveBeenCalled();
+            expect(await stored()).toEqual(job);
+        },
+    );
+}
+
+function testApprovalOverlap() {
+    beforeEach(mockStop);
+    it("prevents approval from attaching after the stop claim commits", async () => {
+        await seed(receipt);
+        const request = await seedRequest();
+        const results: unknown[] = [];
+        jest.mocked(provider.getAlbumDownloadJobStatus).mockImplementationOnce(
+            async () => {
+                results.push(
+                    await approveRequest(admin.id, request.id, {
+                        verifiedArtistName: "Artist",
+                    }),
+                );
+                return active;
+            },
+        );
+        expect(await cancelDownload(jobId, owner)).toBe("cancelled");
+        expect(results).toEqual([
+            { kind: "conflict", reason: "cancellation_pending" },
+        ]);
+        const saved = await prisma.musicRequest.findUniqueOrThrow({
+            where: { id: request.id },
+        });
+        expect(saved).toMatchObject({
+            status: "pending",
+            downloadJobId: null,
+            reviewedById: null,
+        });
+        expect(
+            await approveRequest(admin.id, request.id, {
+                verifiedArtistName: "Artist",
+            }),
+        ).toMatchObject({ kind: "updated", duplicate: false });
+    });
+    it("rechecks exclusivity between status and stop", async () => {
+        await seed(receipt);
+        jest.mocked(provider.getAlbumDownloadJobStatus).mockImplementationOnce(
+            async () => {
+                await seed(receipt, "other");
+                return active;
+            },
+        );
+        expect(await cancelDownload(jobId, owner)).toBe("shared");
+        expect(await action()).toBe("shared");
+        expect(await cancelDownload(jobId, owner)).toBe("shared");
+        expect((await stored()).metadata).not.toHaveProperty(
+            "youtubeAlbumStop",
+        );
+        expect(provider.cancelAlbumDownload).not.toHaveBeenCalled();
+        expect((await stored()).status).toBe("processing");
+    });
+}
+
+function testInterruptedStops() {
+    beforeEach(mockStop);
+    it("offers a bounded manual retry after a crash during a stop", async () => {
+        const youtubeAlbumStop = {
+            jobId: sidecarId,
+            browseId,
+            attempt: "729aa82d-f65d-45e9-b163-bcbae7b81a31",
+            phase: "sending",
+            requestedAt: Date.now() - 20_000,
+        };
+        await seed({ ...receipt, youtubeAlbumStop });
+        expect(await action()).toBe("retry");
+        expect(await cancelDownload(jobId, owner)).toBe("cancelled");
+        expect(provider.cancelAlbumDownload).toHaveBeenCalledTimes(1);
+    });
+
+    it("retains a prior unconfirmed stop if a retry encounters sharing", async () => {
+        await seed(receipt);
+        jest.mocked(provider.cancelAlbumDownload).mockRejectedValueOnce(
+            new Error("timeout"),
+        );
+        expect(await cancelDownload(jobId, owner)).toBe("retry");
+        jest.mocked(provider.getAlbumDownloadJobStatus).mockImplementationOnce(
+            async () => {
+                await seed(receipt, "other");
+                return active;
+            },
+        );
+        expect(await cancelDownload(jobId, owner)).toBe("shared");
+        expect(await action()).toBe("shared");
+        expect(await cancelDownload(jobId, owner)).toBe("shared");
+        expect(provider.cancelAlbumDownload).toHaveBeenCalledTimes(1);
+        expect((await stored()).metadata).toHaveProperty(
+            "youtubeAlbumStop.phase",
+            "retry",
+        );
+    });
+
+    it.each(["completed", "failed"] as const)(
+        "preserves %s when DELETE loses a race",
+        async (status) => {
+            await seed(receipt);
+            jest.mocked(provider.cancelAlbumDownload).mockResolvedValueOnce({
+                ...completed,
+                status,
+            });
+            expect(await cancelDownload(jobId, owner)).toBe("finished");
+            expect(await action()).toBe("finished");
+            expect(await cancelDownload(jobId, owner)).toBe("finished");
+            expect(provider.cancelAlbumDownload).toHaveBeenCalledTimes(1);
+            expect(provider.getAlbumDownloadJobStatus).toHaveBeenCalledTimes(1);
+            expect((await stored()).status).toBe("processing");
+        },
+    );
+}
+
+function testReservationRaces() {
+    beforeEach(mockStop);
+    it.each(["progress", "receipt", "attempt", "contention"])(
+        "rechecks the original transfer during a reservation race with %s",
+        async (kind) => {
+            const job = await seed(receipt);
+            const reserve = albumStops.reserveAlbumStop;
+            let pass = 0;
+            jest.spyOn(albumStops, "reserveAlbumStop").mockImplementation(
+                async (tx, snapshot, target) => {
+                    pass++;
+                    if (kind === "contention" || pass === 1) {
+                        const replacement =
+                            kind === "receipt"
+                                ? { youtubeAlbumJobId: "9".repeat(32) }
+                                : {};
+                        await prisma.downloadJob.update({
+                            where: { id: job.id },
+                            data: {
+                                startedAt:
+                                    kind === "attempt"
+                                        ? new Date(
+                                              job.startedAt!.getTime() + 1000,
+                                          )
+                                        : job.startedAt,
+                                metadata: {
+                                    ...metadata,
+                                    ...receipt,
+                                    ...replacement,
+                                    progress: pass,
+                                },
+                            },
+                        });
+                    }
+                    return reserve(tx, snapshot, target);
+                },
+            );
+            const outcome = await cancelDownload(jobId, owner);
+            if (kind === "progress") {
+                expect(outcome).toBe("cancelled");
+                expect(provider.cancelAlbumDownload).toHaveBeenCalledTimes(1);
+                expect((await stored()).metadata).toHaveProperty("progress", 1);
+                return;
+            }
+            expect(outcome).toBe(
+                kind === "contention" ? "retry" : "unavailable",
+            );
+            expect(pass).toBe(kind === "contention" ? 3 : 1);
+            expect(provider.getAlbumDownloadJobStatus).not.toHaveBeenCalled();
+            expect(provider.cancelAlbumDownload).not.toHaveBeenCalled();
+            expect((await stored()).metadata).not.toHaveProperty(
+                "youtubeAlbumStop",
+            );
+        },
+    );
+}
+
+function testStopRaces() {
+    beforeEach(mockStop);
+    it("keeps an accepted stop pending across a reload and concurrent requests", async () => {
+        await seed(receipt);
+        jest.mocked(provider.cancelAlbumDownload).mockResolvedValue(active);
+        const results = await Promise.all([
+            cancelDownload(jobId, owner),
+            cancelDownload(jobId, admin),
+        ]);
+        expect(results).toEqual(["pending", "pending"]);
+        expect(await action()).toBe("pending");
+        expect(await cancelDownload(jobId, owner)).toBe("pending");
+        expect(provider.cancelAlbumDownload).toHaveBeenCalledTimes(1);
+        expect(await stored()).toMatchObject({
+            status: "processing",
+            cleared: false,
+        });
+        jest.mocked(provider.getAlbumDownloadJobStatus).mockResolvedValue(
+            stopped,
+        );
+        await runWorker();
+        expect((await stored()).status).toBe("cancelled");
+        expect(provider.startAlbumDownload).not.toHaveBeenCalled();
+    });
+    it("lets completion after the stop request finish and scan once", async () => {
+        await seed(receipt);
+        jest.mocked(provider.cancelAlbumDownload).mockResolvedValueOnce(active);
+        expect(await cancelDownload(jobId, owner)).toBe("pending");
+        jest.mocked(provider.getAlbumDownloadJobStatus).mockResolvedValue(
+            completed,
+        );
+        await runWorker();
+        expect(await cancelDownload(jobId, owner)).toBe("finished");
+        expect((await stored()).status).toBe("completed");
+        expect(scan).toHaveBeenCalledTimes(1);
+    });
+    it.each(["completed", "failed", "cancelled"] as const)(
+        "skips DELETE for a provider that is %s",
+        async (status) => {
+            await seed(receipt);
+            jest.mocked(provider.getAlbumDownloadJobStatus).mockResolvedValue({
+                ...completed,
+                status,
+            });
+            expect(await cancelDownload(jobId, owner)).toBe(
+                status === "cancelled" ? "cancelled" : "finished",
+            );
+            if (status !== "cancelled") {
+                expect(await action()).toBe("finished");
+                expect(await cancelDownload(jobId, admin)).toBe("finished");
+                expect(
+                    provider.getAlbumDownloadJobStatus,
+                ).toHaveBeenCalledTimes(1);
+            }
+            expect(provider.cancelAlbumDownload).not.toHaveBeenCalled();
+            await runWorker();
+            expect((await stored()).status).toBe(status);
+        },
+    );
+}
+
+function testStopFailures() {
+    beforeEach(mockStop);
+    it.each(["status", "delete"])(
+        "shows an explicit retry after a failed %s without persisting peer errors",
+        async (step) => {
+            await seed(receipt);
+            const method =
+                step === "status"
+                    ? provider.getAlbumDownloadJobStatus
+                    : provider.cancelAlbumDownload;
+            jest.mocked(method).mockRejectedValueOnce(
+                new Error("private peer response"),
+            );
+            expect(await cancelDownload(jobId, owner)).toBe("retry");
+            expect(await action()).toBe("retry");
+            expect(await stored()).toMatchObject({
+                status: "processing",
+                cleared: false,
+            });
+            expect(JSON.stringify(await stored())).not.toContain(
+                "private peer response",
+            );
+            expect(provider.cancelAlbumDownload).toHaveBeenCalledTimes(
+                step === "status" ? 0 : 1,
+            );
+            expect(await cancelDownload(jobId, owner)).toBe("cancelled");
+        },
+    );
+}
+
+function testLateStops() {
+    beforeEach(mockStop);
+    it("blocks a stale DELETE if the original job finished during the status check", async () => {
+        await seed(receipt);
+        jest.mocked(provider.getAlbumDownloadJobStatus).mockImplementationOnce(
+            async () => {
+                await prisma.downloadJob.update({
+                    where: { id: jobId },
+                    data: { status: "completed" },
+                });
+                return active;
+            },
+        );
+        expect(await cancelDownload(jobId, owner)).toBe("finished");
+        expect(provider.cancelAlbumDownload).not.toHaveBeenCalled();
+        expect((await stored()).status).toBe("completed");
+    });
+    it("preserves a replacement receipt when a late cancellation reply arrives", async () => {
+        await seed(receipt);
+        const replacement = { ...receipt, youtubeAlbumJobId: "9".repeat(32) };
+        jest.mocked(provider.cancelAlbumDownload).mockImplementationOnce(
+            async () => {
+                await prisma.downloadJob.update({
+                    where: { id: jobId },
+                    data: { metadata: { ...metadata, ...replacement } },
+                });
+                return stopped;
+            },
+        );
+        expect(await cancelDownload(jobId, owner)).toBe("unavailable");
+        expect(await stored()).toMatchObject({
+            status: "processing",
+            metadata: replacement,
+            cleared: false,
+        });
+    });
 }
 
 function testRecovery() {
@@ -481,7 +912,12 @@ describeWithPostgres("YouTube album lifecycle", () => {
             throw new Error("PostgreSQL integration environment is missing");
         admin = await createScaleDatabase(integrationUrl, databaseName);
         await applyScaleMigrations(url);
-        await prisma.user.create({ data: { id: userId, username: userId } });
+        await prisma.user.createMany({
+            data: [userId, "operator", "listener"].map((id) => ({
+                id,
+                username: id,
+            })),
+        });
     });
     beforeEach(() => {
         jest.clearAllMocks();
@@ -492,12 +928,22 @@ describeWithPostgres("YouTube album lifecycle", () => {
     });
     afterEach(async () => {
         jest.restoreAllMocks();
+        await prisma.musicRequest.deleteMany({});
         await prisma.downloadJob.deleteMany({});
     });
     afterAll(async () => {
         await prisma.$disconnect();
         if (admin && databaseName) await dropScaleDatabase(admin, databaseName);
     });
+    describe("stop authorization", testStopAuthorization);
+    describe("interrupted stops", testInterruptedStops);
+    describe("reservation races", testReservationRaces);
+    describe("shared transfers", testSharedTransfers);
+    describe("stop races", testStopRaces);
+    describe("stop failures", testStopFailures);
+    describe("invalid transfers", testInvalidStops);
+    describe("stop approvals", testApprovalOverlap);
+    describe("late stops", testLateStops);
     describe("recovery", testRecovery);
     describe("outcomes", testOutcomes);
     describe("routing", testStaleRouting);

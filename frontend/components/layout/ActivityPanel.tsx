@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useState } from "react";
 import {
     useNotifications,
     type DownloadHistoryItem,
@@ -66,7 +66,8 @@ function usePanelTabs(props: ActivityPanelProps, isAdmin: boolean) {
 }
 
 function usePanelDownloads(options: { enabled: boolean }) {
-    const { downloadStatus } = useDownloadContext();
+    const { downloadStatus, downloadBatch } = useDownloadContext();
+    const { observe } = downloadBatch;
     const { jobs, activeCount, isError, refetch } =
         useActiveYouTubeDownloads(options);
     const active = downloadStatus.activeDownloads;
@@ -85,6 +86,8 @@ function usePanelDownloads(options: { enabled: boolean }) {
             ...jobs.map((job) => youtubeJobToDownloadItem(job, nowIso)),
         ];
     }, [library, jobs]);
+    // The request can settle while a different tab or a closed overlay is visible.
+    useLayoutEffect(() => observe(downloads), [observe, downloads]);
     const refresh = useCallback(async () => {
         window.dispatchEvent(new CustomEvent("download-status-changed"));
         await refetch();

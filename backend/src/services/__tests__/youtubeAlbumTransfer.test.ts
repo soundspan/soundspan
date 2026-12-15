@@ -1,8 +1,11 @@
 const mockGet = jest.fn();
 const mockPost = jest.fn();
+const mockDelete = jest.fn();
 jest.mock("axios", () => ({
     __esModule: true,
-    default: { create: () => ({ get: mockGet, post: mockPost }) },
+    default: {
+        create: () => ({ get: mockGet, post: mockPost, delete: mockDelete }),
+    },
 }));
 jest.mock("../../config", () => ({
     config: { ytmusicStreamer: { url: "http://streamer.invalid" } },
@@ -32,6 +35,64 @@ const status = {
     error: null,
     created_at: 123,
 };
+
+describe("YouTube Music album stops", () => {
+    beforeEach(() => jest.clearAllMocks());
+    it("sends one non-redirecting stop to the verified album route", async () => {
+        const signal = AbortSignal.timeout(10000);
+        mockDelete.mockResolvedValueOnce({
+            data: { ...status, status: "cancelled" },
+        });
+        const result = await provider.cancelAlbumDownload(
+            jobId,
+            browseId,
+            signal,
+        );
+        expect(result).toMatchObject({ jobId, browseId, status: "cancelled" });
+        expect(mockDelete).toHaveBeenCalledTimes(1);
+        expect(mockDelete).toHaveBeenCalledWith(
+            "/yt/download/album/" + jobId,
+            expect.objectContaining({
+                signal,
+                maxRedirects: 0,
+                timeout: expect.any(Number),
+            }),
+        );
+    });
+    it.each([{ job_id: "3".repeat(32) }, { browse_id: "another" }])(
+        "rejects an unrelated stop reply %j",
+        async (patch) => {
+            mockDelete.mockResolvedValueOnce({
+                data: { ...status, status: "cancelled", ...patch },
+            });
+            await expect(
+                provider.cancelAlbumDownload(
+                    jobId,
+                    browseId,
+                    AbortSignal.timeout(10000),
+                ),
+            ).rejects.toThrow("Invalid YouTube album status");
+        },
+    );
+    it.each([
+        ["../other", browseId],
+        [jobId, " "],
+    ])("fails closed for invalid saved identifiers %#", async (id, album) => {
+        await expect(
+            provider.cancelAlbumDownload(id, album, AbortSignal.timeout(10000)),
+        ).rejects.toThrow("Invalid YouTube album");
+        expect(mockDelete).not.toHaveBeenCalled();
+    });
+    it("passes the shared stop deadline to the preflight status read", async () => {
+        const signal = AbortSignal.timeout(10000);
+        mockGet.mockResolvedValueOnce({ data: status });
+        await provider.getAlbumDownloadJobStatus(jobId, browseId, signal);
+        expect(mockGet).toHaveBeenCalledWith(
+            "/yt/download/album/" + jobId,
+            expect.objectContaining({ signal, maxRedirects: 0 }),
+        );
+    });
+});
 
 describe("YouTube album receipts", () => {
     it("validates the start receipt with bounded non-redirecting requests", async () => {

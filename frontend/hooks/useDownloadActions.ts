@@ -16,12 +16,13 @@ type Outcome =
     | "cancelled"
     | "dismissed"
     | "pending"
+    | "retry"
     | "failed"
     | "finished"
     | "shared"
     | "lidarr"
     | "unavailable";
-type Result = { subject: string; outcome: Outcome };
+type Result = { source: Item; outcome: Outcome; dismissFailed: boolean };
 type Results = Map<string, Result>;
 
 /** Library and sidecar jobs have independent ID spaces, even on the same source. */
@@ -34,7 +35,9 @@ export function activityDownloadKey(item: Item) {
 /** An older server may accept DELETE without stopping work. Require a positive capability. */
 export function canCancelDownload(item: Item) {
     return (
-        item.metadata?.ytSidecarJob === true || item.cancelAction === "cancel"
+        item.metadata?.ytSidecarJob === true ||
+        item.cancelAction === "cancel" ||
+        item.cancelAction === "retry"
     );
 }
 
@@ -49,16 +52,32 @@ async function requestStop(item: Item): Promise<Outcome> {
             : "failed";
     }
     if (!canCancelDownload(item)) return "failed";
-    const result = await api.deleteDownload(item.id);
-    return result?.success === true && result.status === "cancelled"
-        ? "cancelled"
-        : "failed";
+    return libraryStopResult(await api.deleteDownload(item.id));
+}
+
+function libraryStopResult(result: unknown): Outcome {
+    if (
+        !result ||
+        typeof result !== "object" ||
+        !("success" in result) ||
+        result.success !== true ||
+        !("status" in result) ||
+        ("deleted" in result && result.deleted !== false)
+    )
+        return "failed";
+    if (result.status === "pending" && "deleted" in result) return "pending";
+    return result.status === "cancelled" ? "cancelled" : "failed";
 }
 
 function stopConflict(error: unknown): Outcome {
-    if (!hasApiErrorStatus(error, 409) || !("data" in error)) return "failed";
+    if (
+        (!hasApiErrorStatus(error, 409) && !hasApiErrorStatus(error, 503)) ||
+        !("data" in error)
+    )
+        return "failed";
     const data = error.data;
     if (!data || typeof data !== "object" || !("code" in data)) return "failed";
+    if (error.status === 503) return data.code === "retry" ? "retry" : "failed";
     switch (data.code) {
         case "finished":
         case "shared":
@@ -96,14 +115,18 @@ async function runBatch(
     items: Item[],
     action: "cancel" | "dismiss",
     current: () => boolean,
+    atSettlement: (key: string) => Item | undefined,
 ) {
     const results: Results = new Map();
     await mapLimit(items, BULK_DOWNLOAD_CONCURRENCY, async (item) => {
         if (!current()) return;
         const outcome = await performAction(item, action);
-        results.set(activityDownloadKey(item), {
-            subject: item.subject,
+        const key = activityDownloadKey(item);
+        // Slower siblings may finish after the next successful poll.
+        results.set(key, {
+            source: action === "cancel" ? (atSettlement(key) ?? item) : item,
             outcome,
+            dismissFailed: action === "dismiss" && outcome === "failed",
         });
     });
     return results;
@@ -115,10 +138,18 @@ function mergeResults(
     latest: Results,
 ): Results {
     const visible = new Set(items.map(activityDownloadKey));
-    return new Map([
-        ...Array.from(previous).filter(([key]) => visible.has(key)),
-        ...latest,
-    ]);
+    const results: Results = new Map(
+        Array.from(previous).filter(([key]) => visible.has(key)),
+    );
+    latest.forEach((result, key) => {
+        const previousStop = previous.get(key);
+        if (result.dismissFailed && previousStop) {
+            results.set(key, { ...previousStop, dismissFailed: true });
+            return;
+        }
+        results.set(key, result);
+    });
+    return results;
 }
 
 type Action = "cancel" | "dismiss";
@@ -141,9 +172,32 @@ function initialProgress(scope: Scope): Progress {
     return { scope, results: new Map(), busy: false, refreshFailed: false };
 }
 
+// A poll can finish during a stop. Only a later poll can supersede its response.
+function useActivityRows(scope: Scope) {
+    const latest = useRef<{ scope: Scope; rows: Map<string, Item> } | null>(
+        null,
+    );
+    return useMemo(
+        () => ({
+            observe: (items: Item[]) => {
+                const rows = new Map(
+                    items.map((item) => [activityDownloadKey(item), item]),
+                );
+                latest.current = { scope, rows };
+            },
+            atSettlement: (key: string) =>
+                latest.current?.scope === scope
+                    ? latest.current.rows.get(key)
+                    : undefined,
+        }),
+        [scope],
+    );
+}
+
 /** Preserve the running batch and reports across tab switches within one account. */
 export function useDownloadBatch(userId: string | null) {
     const scope = useMemo(() => ({ userId }), [userId]);
+    const activity = useActivityRows(scope);
     const running = useRef<Scope | null>(null);
     const empty = useMemo(() => initialProgress(scope), [scope]);
     const [state, setState] = useState(empty);
@@ -159,7 +213,12 @@ export function useDownloadBatch(userId: string | null) {
                 refreshFailed: false,
             }));
             try {
-                const latest = await runBatch(selected, action, current);
+                const latest = await runBatch(
+                    selected,
+                    action,
+                    current,
+                    activity.atSettlement,
+                );
                 if (!current() || running.current !== scope) return;
                 setState((previous) => ({
                     ...previous,
@@ -179,10 +238,13 @@ export function useDownloadBatch(userId: string | null) {
                 }
             }
         },
-        [scope, empty],
+        [scope, empty, activity],
     );
     const progress = state.scope === scope ? state : empty;
-    return useMemo(() => ({ ...progress, run }), [progress, run]);
+    return useMemo(
+        () => ({ ...progress, run, observe: activity.observe }),
+        [progress, run, activity],
+    );
 }
 
 /** Bind an Activity surface to the shared session batch and its own refresh callback. */

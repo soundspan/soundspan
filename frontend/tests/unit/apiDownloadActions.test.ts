@@ -8,6 +8,20 @@ GlobalRegistrator.register();
 after(() => GlobalRegistrator.unregister());
 class Client extends WithDownloads(ApiClientCore) {}
 
+test("an accepted album stop returns pending without replaying the request", async (t) => {
+    const expected: Awaited<ReturnType<Client["deleteDownload"]>> = {
+        success: true,
+        status: "pending",
+        deleted: false,
+    };
+    const fetch = t.mock.method(globalThis, "fetch", async () =>
+        Response.json(expected, { status: 202 }),
+    );
+    const client = new Client("http://soundspan.test");
+    assert.deepEqual(await client.deleteDownload("album"), expected);
+    assert.equal(fetch.mock.callCount(), 1);
+});
+
 test("a download ID cannot select a collection action or another path", async (t) => {
     const fetch = t.mock.method(globalThis, "fetch", async () =>
         Response.json({ success: true }),

@@ -64,6 +64,7 @@ Start-here guide for business logic modules in `backend/src/services`.
 | `backend/src/services/download/albumIdentity.ts` | Exact artist and album name matching for grabs, timeouts and retries |
 | `backend/src/services/download/albumRetryStrategy.ts` | Same-artist fallback decisions and retry orchestration |
 | `backend/src/services/download/albumSubmission.ts` | Provider selection and in-flight submission checks for redelivered album jobs |
+| `backend/src/services/download/cancellation.ts` | Download actions, ownership checks, queued cancellation and manual job updates |
 | `backend/src/services/download/downloadJobEvents.ts` | Closed typed download-job notification event vocabulary |
 | `backend/src/services/download/downloadJobNotificationSubscriber.ts` | Notification-policy subscriber and delivery side effects |
 | `backend/src/services/download/lidarrQueueReconciler.ts` | Snapshot-based Lidarr library and queue reconciliation |
@@ -74,6 +75,8 @@ Start-here guide for business logic modules in `backend/src/services`.
 | `backend/src/services/download/retryJob.ts` | Atomic history replacement, guarded retry outcomes and follow-up scans |
 | `backend/src/services/download/staleDownloadSweeper.ts` | Time-window-based stale download cleanup |
 | `backend/src/services/download/youtubeAlbumTransfer.ts` | YouTube Music album transfer identity, receipt and status validation |
+| `backend/src/services/download/youtubeStop.ts` | Conditional album stop reservations, shared transfer checks and provider responses |
+| `backend/src/services/download/youtubeStopPolicy.ts` | Eligibility and retry decisions for running YouTube Music library albums |
 | `backend/src/services/embeddingSpaceLifecycle.ts` | Blue/green embedding-space cutover and retirement cleanup |
 | `backend/src/services/embeddingSpaces.ts` | Provider-space registry resolution, active cache, and worker target |
 | `backend/src/services/enrichment.ts` | Enrichment settings and compatibility facade over shared metadata field rules |

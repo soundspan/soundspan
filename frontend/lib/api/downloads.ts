@@ -3,7 +3,13 @@ import { type ApiClientConstructor, type ApiData } from "./core";
 
 /** Server guidance for one active library job. Omission disables stop on older servers. */
 export type DownloadCancelAction =
-    "cancel" | "shared" | "lidarr" | "unavailable";
+    | "cancel"
+    | "shared"
+    | "lidarr"
+    | "unavailable"
+    | "pending"
+    | "retry"
+    | "finished";
 
 function downloadActionId(id: string): string {
     if (
@@ -95,7 +101,7 @@ export function WithDownloads<TBase extends ApiClientConstructor>(Base: TBase) {
             return this.request<{
                 success: boolean;
                 deleted: false;
-                status: "cancelled";
+                status: "cancelled" | "pending";
             }>(`/downloads/${downloadActionId(id)}`, {
                 method: "DELETE",
             });

@@ -65,6 +65,8 @@ jest.mock("../../services/tidalTrackDownloadQueue", () => {
 jest.mock("../../services/youtubeDownload", () => ({
     youtubeDownloadService: {
         isAvailable: jest.fn(),
+        getAlbumDownloadJobStatus: jest.fn(),
+        cancelAlbumDownload: jest.fn(),
     },
 }));
 
@@ -1359,6 +1361,64 @@ describe("downloads routes runtime", () => {
         expect(mockDownloadDeleteMany).not.toHaveBeenCalled();
     });
 
+    it.each(["pending", "retry"])(
+        "returns a truthful %s result for an album stop",
+        async (expected) => {
+            const job = {
+                ...queued,
+                status: "processing",
+                startedAt: new Date(),
+                metadata: {
+                    ...queued.metadata,
+                    currentSource: "youtube",
+                    youtubeAlbumJobId: "729aa82df65d45e9b163bcbae7b81a31",
+                    youtubeAlbumBrowseId: "MPRE123",
+                },
+            };
+            mockTransaction.mockImplementation((operation) =>
+                operation(prisma),
+            );
+            mockDownloadFindFirst.mockImplementation(({ where }) =>
+                typeof where.id === "string" ? job : null,
+            );
+            mockDownloadUpdateMany.mockImplementation(({ data }) => {
+                Object.assign(job, data);
+                return { count: 1 };
+            });
+            const status = {
+                status: "downloading",
+                jobId: job.metadata.youtubeAlbumJobId,
+                browseId: job.metadata.youtubeAlbumBrowseId,
+            };
+            const get =
+                youtubeDownloadService.getAlbumDownloadJobStatus as jest.Mock;
+            get.mockResolvedValueOnce(status);
+            const stop =
+                youtubeDownloadService.cancelAlbumDownload as jest.Mock;
+            if (expected === "pending") stop.mockResolvedValueOnce(status);
+            else
+                stop.mockRejectedValueOnce(
+                    new Error("private provider response"),
+                );
+            const res = createRes();
+            await deleteJobHandler(cancellationRequest(), res);
+            expect(res.statusCode).toBe(expected === "pending" ? 202 : 503);
+            if (expected === "pending")
+                expect(res.body).toEqual({
+                    success: true,
+                    deleted: false,
+                    status: "pending",
+                });
+            else expect(res.body).toMatchObject({ code: "retry" });
+            expect(JSON.stringify(res.body)).not.toContain(
+                "private provider response",
+            );
+            expect(stop).toHaveBeenCalledTimes(1);
+            expect(job.status).toBe("processing");
+            expect(mockDownloadDeleteMany).not.toHaveBeenCalled();
+        },
+    );
+
     it("does not disclose a missing or foreign job", async () => {
         mockTransaction.mockImplementation((operation) => operation(prisma));
         const res = createRes();
@@ -1397,6 +1457,9 @@ describe("downloads routes runtime", () => {
     it.each([
         { currentSource: "lidarr" },
         { youtubeAlbumJobId: "old" },
+        { youtubeAlbumBrowseId: "MPRE123" },
+        { youtubeAlbumJobId: "" },
+        { youtubeAlbumStop: false },
         { currentSource: "soulseek" },
         { source: "lidarr-auto-grab" },
         { spotifyImportJobId: "playlist-work" },
@@ -1414,6 +1477,31 @@ describe("downloads routes runtime", () => {
             expect(mockDownloadUpdateMany).not.toHaveBeenCalled();
         },
     );
+
+    it("checks the original queue metadata even during the same timestamp", async () => {
+        mockTransaction.mockImplementation((operation) => operation(prisma));
+        const updated = {
+            ...queued,
+            metadata: { ...queued.metadata, currentSource: "youtube" },
+        };
+        mockDownloadFindFirst
+            .mockResolvedValueOnce(queued)
+            .mockResolvedValueOnce(updated);
+        mockDownloadUpdateMany.mockImplementationOnce(({ where }) => ({
+            count: where.metadata?.equals ? 0 : 1,
+        }));
+        const res = createRes();
+        await deleteJobHandler(cancellationRequest(), res);
+        expect(res.statusCode).toBe(409);
+        expect(mockDownloadUpdateMany).toHaveBeenCalledWith(
+            expect.objectContaining({
+                where: expect.objectContaining({
+                    metadata: { equals: queued.metadata },
+                    type: "album",
+                }),
+            }),
+        );
+    });
 
     it("reports completion winning the cancellation race", async () => {
         mockTransaction.mockImplementation((operation) => operation(prisma));
