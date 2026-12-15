@@ -9,12 +9,15 @@ describe("app version", () => {
     });
 
     it.each(["{}", '{"version":0}', '{"version":""}'])(
-        "rejects a manifest without a usable version: %s",
+        "rejects a bad manifest and reads the valid version on retry: %s",
         (manifest) => {
-            jest.spyOn(fs, "readFileSync").mockReturnValue(manifest);
+            const version = resolveAppVersion();
+            // Jest reads source maps through the same API while formatting thrown errors.
+            jest.spyOn(fs, "readFileSync").mockReturnValueOnce(manifest);
             expect(() => resolveAppVersion()).toThrow(
                 "missing a string version",
             );
+            expect(resolveAppVersion()).toBe(version);
         },
     );
 });
