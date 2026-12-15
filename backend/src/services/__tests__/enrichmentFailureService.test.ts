@@ -759,10 +759,14 @@ describe("enrichmentFailureService", () => {
             prisma.enrichmentFailure.findMany.mockResolvedValueOnce([
                 { id: "a-recovered", entityType: "audio", entityId: "a-1" },
                 { id: "a-failed", entityType: "audio", entityId: "a-2" },
+                { id: "a-pending", entityType: "audio", entityId: "a-4" },
+                { id: "a-processing", entityType: "audio", entityId: "a-5" },
                 { id: "a-missing", entityType: "audio", entityId: "a-3" },
             ]);
             prisma.track.findMany.mockResolvedValueOnce([
                 { id: "a-1", analysisStatus: "completed", removedAt: null },
+                { id: "a-4", analysisStatus: "pending", removedAt: null },
+                { id: "a-5", analysisStatus: "processing", removedAt: null },
                 { id: "a-2", analysisStatus: "failed", removedAt: null },
             ]);
             prisma.enrichmentFailure.updateMany.mockResolvedValueOnce({
@@ -773,7 +777,7 @@ describe("enrichmentFailureService", () => {
                 await enrichmentFailureService.reconcileWithLiveState();
 
             expect(prisma.track.findMany).toHaveBeenCalledWith({
-                where: { id: { in: ["a-1", "a-2", "a-3"] } },
+                where: { id: { in: ["a-1", "a-2", "a-4", "a-5", "a-3"] } },
                 select: { id: true, analysisStatus: true, removedAt: true },
             });
             expect(prisma.enrichmentFailure.updateMany).toHaveBeenCalledWith(
@@ -783,7 +787,7 @@ describe("enrichmentFailureService", () => {
                     }),
                 }),
             );
-            expect(result).toEqual({ resolved: 2, checked: 3 });
+            expect(result).toEqual({ resolved: 2, checked: 5 });
         });
 
         it("resolves track failures after terminal tags or disappearance", async () => {

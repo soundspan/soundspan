@@ -353,3 +353,126 @@ def test_lookup_owner_lock_excludes_second_replica_for_whole_pass(
         first_database.close()
         second_database.close()
         _drop_test_schema(schema_name)
+
+
+def _seed_recovery_fixture(database) -> None:
+    """Include independent vectors and an unresolved failure for each audio state."""
+    cursor = database.get_cursor()
+    try:
+        cursor.execute("""
+            ALTER TABLE "Track" ADD COLUMN origin TEXT DEFAULT 'LOCAL',
+                ADD COLUMN "removedAt" TIMESTAMP, ADD COLUMN "analysisError" TEXT,
+                ADD COLUMN title TEXT DEFAULT 'Song';
+            CREATE TABLE track_embeddings (track_id TEXT PRIMARY KEY);
+            INSERT INTO track_embeddings SELECT id FROM "Track";
+            CREATE TABLE "EnrichmentFailure" (
+                id TEXT PRIMARY KEY, "entityType" TEXT, "entityId" TEXT, "entityName" TEXT,
+                "errorMessage" TEXT, "errorCode" TEXT, "lastFailedAt" TIMESTAMP DEFAULT NOW(),
+                "retryCount" INT DEFAULT 0, "maxRetries" INT DEFAULT 3, skipped BOOLEAN DEFAULT false, resolved BOOLEAN DEFAULT false, "resolvedAt" TIMESTAMP,
+                UNIQUE ("entityType", "entityId")
+            );
+            INSERT INTO "EnrichmentFailure" (id, "entityType", "entityId")
+                SELECT id, 'audio', id FROM "Track" WHERE id <> 'claim-track-c';
+            UPDATE "Track" SET "analysisStatus" = 'processing',
+                "analysisStartedAt" = NOW() - INTERVAL '1 day';
+            UPDATE "Track" SET "analysisStatus" = 'failed' WHERE id = 'claim-track-b';
+            UPDATE "Track" SET "analysisRetryCount" = 2 WHERE id = 'claim-track-c';
+            UPDATE "Track" SET "analysisStartedAt" = NOW() WHERE id = 'claim-track-d';
+        """)
+        database.commit()
+    finally:
+        cursor.close()
+
+
+def test_recovery_never_uses_vectors_as_audio_results(
+    loaded_analyzer: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify retry limits, recent claims and unresolved failures across repeated startup."""
+    schema_name = f"analyzer_recovery_{uuid.uuid4().hex}"
+    _create_test_schema(schema_name)
+    database = _configure_database(loaded_analyzer, schema_name)
+    try:
+        _seed_recovery_fixture(database)
+        worker = object.__new__(loaded_analyzer.AnalysisWorker)
+        worker.db = database
+        monkeypatch.setattr(loaded_analyzer, "MAX_RETRIES", 3)
+        monkeypatch.setattr(loaded_analyzer, "STALE_PROCESSING_MINUTES", 15)
+        for _ in range(2):
+            worker._cleanup_stale_processing()
+            worker._retry_failed_tracks()
+        cursor = database.get_cursor()
+        try:
+            cursor.execute('SELECT "analysisStatus", "analysisRetryCount" FROM "Track" ORDER BY id')
+            rows = [(r["analysisStatus"], r["analysisRetryCount"]) for r in cursor.fetchall()]
+            assert rows == [("pending", 1), ("pending", 0), ("failed", 3), ("processing", 0)]
+            cursor.execute(
+                'SELECT "entityId", resolved FROM "EnrichmentFailure" ORDER BY "entityId"'
+            )
+            assert [r["entityId"] for r in cursor.fetchall() if not r["resolved"]] == [
+                f"claim-track-{letter}" for letter in "abcd"
+            ]
+        finally:
+            cursor.close()
+    finally:
+        database.close()
+        _drop_test_schema(schema_name)
+
+
+@pytest.fixture
+def recovery_worker(loaded_analyzer: ModuleType, monkeypatch: pytest.MonkeyPatch):
+    """Use an isolated analyzer and a second connection to hold a real failure lock."""
+    schema = f"analyzer_recovery_{uuid.uuid4().hex}"
+    _create_test_schema(schema)
+    worker = object.__new__(loaded_analyzer.AnalysisWorker)
+    worker.db = _configure_database(loaded_analyzer, schema)
+    locker = _configure_database(loaded_analyzer, schema)
+    try:
+        _seed_recovery_fixture(worker.db)
+        monkeypatch.setattr(loaded_analyzer, "MAX_RETRIES", 3)
+        monkeypatch.setattr(loaded_analyzer, "STALE_PROCESSING_MINUTES", 15)
+        yield worker, locker
+    finally:
+        locker.close()
+        worker.db.close()
+        _drop_test_schema(schema)
+
+
+def test_retry_respects_skipped_failure(recovery_worker) -> None:
+    worker, _ = recovery_worker
+    with worker.db.get_cursor() as cursor:
+        cursor.execute(
+            """UPDATE "EnrichmentFailure" SET skipped = true WHERE "entityId" = 'claim-track-b'"""
+        )
+    worker.db.commit()
+    worker._retry_failed_tracks()
+    with worker.db.get_cursor() as cursor:
+        cursor.execute("""SELECT "analysisStatus" FROM "Track" WHERE id = 'claim-track-b'""")
+        assert cursor.fetchone()["analysisStatus"] == "failed"
+
+
+def test_locked_failure_rolls_back_and_allows_later_cleanup(
+    recovery_worker, loaded_analyzer, monkeypatch
+) -> None:
+    worker, locker = recovery_worker
+    errors = []
+    monkeypatch.setattr(loaded_analyzer.logger, "error", lambda *args: errors.append(args[-1]))
+    with worker.db.get_cursor() as cursor:
+        cursor.execute("SET statement_timeout = '4s'")
+        cursor.execute("""UPDATE "Track" SET "analysisRetryCount" = 2 WHERE id = 'claim-track-a'""")
+    worker.db.commit()
+    with locker.get_cursor() as cursor:
+        cursor.execute(
+            """SELECT id FROM "EnrichmentFailure" WHERE "entityId" = 'claim-track-a' FOR UPDATE"""
+        )
+    worker._cleanup_stale_processing()
+    locker.rollback()
+    assert errors == ["LockNotAvailable"]
+    with worker.db.get_cursor() as cursor:
+        cursor.execute("""SELECT "analysisStatus" FROM "Track" WHERE id = 'claim-track-a'""")
+        assert cursor.fetchone()["analysisStatus"] == "processing"
+    worker._cleanup_stale_processing()
+    with worker.db.get_cursor() as cursor:
+        cursor.execute("""SELECT "analysisStatus" FROM "Track" WHERE id = 'claim-track-a'""")
+        assert cursor.fetchone()["analysisStatus"] == "failed"
+        cursor.execute("SHOW statement_timeout")
+        assert cursor.fetchone()["statement_timeout"] == "4s"

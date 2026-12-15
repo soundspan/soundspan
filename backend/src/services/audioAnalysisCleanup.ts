@@ -1,8 +1,13 @@
 import { prisma } from "../utils/db";
-import { LOCAL_TRACK_WHERE } from "../utils/librarySorting";
+import {
+    LOCAL_TRACK_WHERE,
+    ENRICHABLE_TRACK_WHERE,
+} from "../utils/librarySorting";
 import { logger } from "../utils/logger";
 import { enrichmentFailureService } from "./enrichmentFailureService";
-import { getActiveSpace } from "./embeddingSpaces";
+
+const log = logger.child("AudioAnalysisCleanup");
+const CLEANUP_PAGE_SIZE = 100;
 
 const STALE_THRESHOLD_MINUTES = 15;
 const MAX_RETRIES = 3;
@@ -10,6 +15,80 @@ const CIRCUIT_BREAKER_THRESHOLD = 30;
 const CIRCUIT_BREAKER_WINDOW_MS = 5 * 60 * 1000;
 
 type CircuitState = "closed" | "open" | "half-open";
+
+function loadStaleClaims(cutoff: Date) {
+    return prisma.track.findMany({
+        where: {
+            ...ENRICHABLE_TRACK_WHERE,
+            analysisStatus: "processing",
+            OR: [
+                { analysisStartedAt: { lt: cutoff } },
+                { analysisStartedAt: null, updatedAt: { lt: cutoff } },
+            ],
+        },
+        orderBy: [{ analysisStartedAt: "asc" }, { id: "asc" }],
+        take: CLEANUP_PAGE_SIZE,
+        select: {
+            id: true,
+            title: true,
+            filePath: true,
+            updatedAt: true,
+            analysisRetryCount: true,
+            analysisStartedAt: true,
+            album: { select: { artist: { select: { name: true } } } },
+        },
+    });
+}
+
+type StaleClaim = Awaited<ReturnType<typeof loadStaleClaims>>[number];
+
+async function releaseClaim(track: StaleClaim) {
+    const retryCount = track.analysisRetryCount + 1;
+    const where = {
+        ...ENRICHABLE_TRACK_WHERE,
+        id: track.id,
+        analysisStatus: "processing",
+        analysisStartedAt: track.analysisStartedAt,
+        analysisRetryCount: track.analysisRetryCount,
+        updatedAt: track.updatedAt,
+    };
+    const data = { analysisStartedAt: null, analysisRetryCount: retryCount };
+    if (retryCount < MAX_RETRIES) {
+        const reset = await prisma.track.updateMany({
+            where,
+            data: {
+                ...data,
+                analysisStatus: "pending",
+                analysisError: `Reset after stale processing (attempt ${retryCount}/${MAX_RETRIES})`,
+            },
+        });
+        return reset.count === 1 ? "reset" : null;
+    }
+
+    return prisma.$transaction(async (tx) => {
+        const failed = await tx.track.updateMany({
+            where,
+            data: {
+                ...data,
+                analysisStatus: "failed",
+                analysisError: `Exceeded ${MAX_RETRIES} retry attempts (stale processing)`,
+            },
+        });
+        if (failed.count !== 1) return null;
+        await enrichmentFailureService.recordFailure(
+            {
+                entityType: "audio",
+                entityId: track.id,
+                entityName: `${track.album.artist.name} - ${track.title}`,
+                errorMessage: `Analysis timed out ${MAX_RETRIES} times - track may be corrupted or unsupported`,
+                errorCode: "MAX_RETRIES_EXCEEDED",
+                metadata: { filePath: track.filePath, retryCount },
+            },
+            tx,
+        );
+        return "permanentlyFailed" as const;
+    });
+}
 
 class AudioAnalysisCleanupService {
     private state: CircuitState = "closed";
@@ -24,25 +103,20 @@ class AudioAnalysisCleanupService {
 
     private onSuccess(): void {
         if (this.state === "half-open") {
-            logger.info(
-                `[AudioAnalysisCleanup] Circuit breaker CLOSED - recovery successful after ${this.failureCount} failures`,
+            log.info(
+                `Circuit breaker CLOSED - recovery successful after ${this.failureCount} failures`,
             );
             this.state = "closed";
             this.failureCount = 0;
             this.lastFailureTime = null;
         } else if (this.state === "closed" && this.failureCount > 0) {
-            logger.debug(
-                "[AudioAnalysisCleanup] Resetting failure counter on success",
-            );
+            log.debug("Resetting failure counter on success");
             this.failureCount = 0;
             this.lastFailureTime = null;
         }
     }
 
-    private onFailure(
-        resetCount: number,
-        permanentlyFailedCount: number,
-    ): void {
+    private onFailure(): void {
         // Count cleanup runs, not individual tracks -- a single batch of stale
         // tracks shouldn't immediately trip the breaker
         this.failureCount += 1;
@@ -50,13 +124,13 @@ class AudioAnalysisCleanupService {
 
         if (this.state === "half-open") {
             this.state = "open";
-            logger.warn(
-                `[AudioAnalysisCleanup] Circuit breaker REOPENED - recovery attempt failed (${this.failureCount} total failures)`,
+            log.warn(
+                `Circuit breaker REOPENED - recovery attempt failed (${this.failureCount} total failures)`,
             );
         } else if (this.failureCount >= CIRCUIT_BREAKER_THRESHOLD) {
             this.state = "open";
-            logger.warn(
-                `[AudioAnalysisCleanup] Circuit breaker OPEN - ${this.failureCount} failures in window. ` +
+            log.warn(
+                `Circuit breaker OPEN - ${this.failureCount} failures in window. ` +
                     `Pausing audio analysis queuing until analyzer shows signs of life.`,
             );
         }
@@ -65,8 +139,8 @@ class AudioAnalysisCleanupService {
     isCircuitOpen(): boolean {
         if (this.state === "open" && this.shouldAttemptReset()) {
             this.state = "half-open";
-            logger.info(
-                `[AudioAnalysisCleanup] Circuit breaker HALF-OPEN - attempting recovery after ${
+            log.info(
+                `Circuit breaker HALF-OPEN - attempting recovery after ${
                     CIRCUIT_BREAKER_WINDOW_MS / 60000
                 } minute cooldown`,
             );
@@ -87,133 +161,19 @@ class AudioAnalysisCleanupService {
             Date.now() - STALE_THRESHOLD_MINUTES * 60 * 1000,
         );
 
-        const staleTracks = await prisma.track.findMany({
-            where: {
-                analysisStatus: "processing",
-                ...LOCAL_TRACK_WHERE,
-                OR: [
-                    { analysisStartedAt: { lt: cutoff } },
-                    {
-                        analysisStartedAt: null,
-                        updatedAt: { lt: cutoff },
-                    },
-                ],
-            },
-            include: {
-                album: {
-                    include: {
-                        artist: { select: { name: true } },
-                    },
-                },
-            },
-        });
-
-        if (staleTracks.length === 0) {
-            return { reset: 0, permanentlyFailed: 0, recovered: 0 };
+        // Only the analyzer can complete a claim by writing audio features.
+        // Each successful transition leaves the bounded page for the next sweep.
+        const tracks = await loadStaleClaims(cutoff);
+        const counts = { reset: 0, permanentlyFailed: 0, recovered: 0 };
+        for (const track of tracks) {
+            const outcome = await releaseClaim(track);
+            if (outcome) counts[outcome] += 1;
         }
-        const activeSpace = await getActiveSpace();
-
-        logger.debug(
-            `[AudioAnalysisCleanup] Found ${staleTracks.length} stale tracks (processing > ${STALE_THRESHOLD_MINUTES} min)`,
-        );
-
-        let resetCount = 0;
-        let permanentlyFailedCount = 0;
-        let recoveredCount = 0;
-
-        for (const track of staleTracks) {
-            const newRetryCount = (track.analysisRetryCount || 0) + 1;
-            const trackName = `${track.album.artist.name} - ${track.title}`;
-
-            const existingEmbedding = await prisma.$queryRaw<
-                { count: bigint }[]
-            >`
-                SELECT COUNT(*) as count
-                FROM track_embeddings
-                WHERE track_id = ${track.id}
-                  AND space_id = ${activeSpace.id}
-            `;
-
-            if (Number(existingEmbedding[0]?.count) > 0) {
-                await prisma.track.update({
-                    where: { id: track.id },
-                    data: {
-                        analysisStatus: "completed",
-                        analysisError: null,
-                        analysisStartedAt: null,
-                    },
-                });
-
-                logger.info(
-                    `[AudioAnalysisCleanup] Recovered stale track with existing embedding: ${trackName}`,
-                );
-
-                recoveredCount++;
-                continue;
-            }
-
-            if (newRetryCount >= MAX_RETRIES) {
-                await prisma.track.update({
-                    where: { id: track.id },
-                    data: {
-                        analysisStatus: "failed",
-                        analysisError: `Exceeded ${MAX_RETRIES} retry attempts (stale processing)`,
-                        analysisRetryCount: newRetryCount,
-                        analysisStartedAt: null,
-                    },
-                });
-
-                await enrichmentFailureService.recordFailure({
-                    entityType: "audio",
-                    entityId: track.id,
-                    entityName: trackName,
-                    errorMessage: `Analysis timed out ${MAX_RETRIES} times - track may be corrupted or unsupported`,
-                    errorCode: "MAX_RETRIES_EXCEEDED",
-                    metadata: {
-                        filePath: track.filePath,
-                        retryCount: newRetryCount,
-                    },
-                });
-
-                logger.warn(
-                    `[AudioAnalysisCleanup] Permanently failed: ${trackName}`,
-                );
-                permanentlyFailedCount++;
-            } else {
-                await prisma.track.update({
-                    where: { id: track.id },
-                    data: {
-                        analysisStatus: "pending",
-                        analysisStartedAt: null,
-                        analysisRetryCount: newRetryCount,
-                        analysisError: `Reset after stale processing (attempt ${newRetryCount}/${MAX_RETRIES})`,
-                    },
-                });
-
-                logger.debug(
-                    `[AudioAnalysisCleanup] Reset for retry (${newRetryCount}/${MAX_RETRIES}): ${trackName}`,
-                );
-                resetCount++;
-            }
+        if (counts.reset || counts.permanentlyFailed) {
+            this.onFailure();
+            log.debug("Stale claim cleanup complete", counts);
         }
-
-        if (resetCount > 0 || permanentlyFailedCount > 0) {
-            this.onFailure(resetCount, permanentlyFailedCount);
-        }
-
-        if (recoveredCount > 0) {
-            this.onSuccess();
-        }
-
-        logger.debug(
-            `[AudioAnalysisCleanup] Cleanup complete: ${resetCount} reset, ${permanentlyFailedCount} permanently failed, ${recoveredCount} recovered`,
-        );
-
-        return {
-            reset: resetCount,
-            permanentlyFailed: permanentlyFailedCount,
-            recovered: recoveredCount,
-        };
+        return counts;
     }
 
     async getStats(): Promise<{

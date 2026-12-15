@@ -307,6 +307,44 @@ _SAVE_ANALYSIS_RESULTS_SQL = """
     WHERE id = %s
 """
 
+# The backend may sweep the same rows concurrently. Lock each claim before
+# changing it and publish terminal failures in the same transaction.
+# A conflicting failure upsert can still block after SKIP LOCKED selected tracks.
+_RECOVERY_TIMEOUTS_SQL = "SET LOCAL lock_timeout = '1s'; SET LOCAL statement_timeout = '3s'"
+
+_RELEASE_STALE_AUDIO_SQL = """
+    WITH stale AS (
+        SELECT id FROM "Track"
+        WHERE "analysisStatus" = 'processing'
+          AND origin = 'LOCAL' AND "removedAt" IS NULL
+          AND COALESCE("analysisStartedAt", "updatedAt") < NOW() - %s * INTERVAL '1 minute'
+        ORDER BY "analysisStartedAt", id LIMIT 100
+        FOR UPDATE SKIP LOCKED
+    ), released AS (
+        UPDATE "Track" t
+        SET "analysisStatus" = CASE WHEN t."analysisRetryCount" + 1 >= %s
+                THEN 'failed' ELSE 'pending' END,
+            "analysisStartedAt" = NULL,
+            "analysisRetryCount" = t."analysisRetryCount" + 1,
+            "analysisError" = 'Audio analysis timed out',
+            "updatedAt" = NOW()
+        FROM stale WHERE t.id = stale.id
+        RETURNING t.id, t.title, t."analysisStatus"
+    ), failures AS (
+        INSERT INTO "EnrichmentFailure" (
+            id, "entityType", "entityId", "entityName", "errorMessage", "errorCode", "retryCount"
+        )
+        SELECT gen_random_uuid()::text, 'audio', id, title, 'Audio analysis timed out',
+               'MAX_RETRIES_EXCEEDED', 1
+        FROM released WHERE "analysisStatus" = 'failed'
+        ON CONFLICT ("entityType", "entityId") DO UPDATE SET
+            "errorMessage" = EXCLUDED."errorMessage", "errorCode" = EXCLUDED."errorCode",
+            "lastFailedAt" = NOW(), resolved = false, "resolvedAt" = NULL,
+            "retryCount" = LEAST("EnrichmentFailure"."retryCount" + 1, "EnrichmentFailure"."maxRetries")
+    )
+    SELECT COUNT(*) AS released FROM released
+"""
+
 _RESOLVE_AUDIO_FAILURES_SQL = """
     UPDATE "EnrichmentFailure"
     SET
@@ -1507,172 +1545,60 @@ class AnalysisWorker:
             except Exception as e:
                 logger.error(f"Failed to push re-queued tracks back to Redis: {e}")
 
-    def _cleanup_stale_processing(self):
-        """Reset tracks stuck in 'processing' status (from crashed workers).
-        Checks for existing embeddings first to avoid resetting completed work.
-        """
+    def _cleanup_stale_processing(self) -> None:
+        """Release one page of abandoned claims without inferring audio results from vectors."""
         cursor = self.db.get_cursor()
         try:
-            # First: recover tracks that have embeddings but are stuck in processing
+            cursor.execute(_RECOVERY_TIMEOUTS_SQL)
             cursor.execute(
-                """
-                UPDATE "Track" t
-                SET
-                    "analysisStatus" = 'completed',
-                    "analysisError" = NULL,
-                    "analysisStartedAt" = NULL,
-                    "updatedAt" = NOW()
-                FROM track_embeddings te
-                WHERE t.id = te.track_id
-                AND t."analysisStatus" = 'processing'
-                AND (
-                    (t."analysisStartedAt" IS NOT NULL AND t."analysisStartedAt" < NOW() - INTERVAL '%s minutes')
-                    OR
-                    (t."analysisStartedAt" IS NULL AND t."updatedAt" < NOW() - INTERVAL '%s minutes')
-                )
-                RETURNING t.id
-            """,
-                (STALE_PROCESSING_MINUTES, STALE_PROCESSING_MINUTES),
+                _RELEASE_STALE_AUDIO_SQL,
+                (STALE_PROCESSING_MINUTES, MAX_RETRIES),
             )
-
-            recovered_ids = cursor.fetchall()
-            recovered_count = len(recovered_ids)
-
-            if recovered_count > 0:
-                logger.info(f"Recovered {recovered_count} stale tracks that already had embeddings")
-                recovered_track_ids = [row["id"] for row in recovered_ids]
-                cursor.execute(
-                    """
-                    UPDATE "EnrichmentFailure"
-                    SET
-                        resolved = true,
-                        "resolvedAt" = NOW()
-                    WHERE "entityType" = 'audio'
-                    AND "entityId" = ANY(%s)
-                    AND resolved = false
-                """,
-                    (recovered_track_ids,),
-                )
-
-            # Then: reset truly stale tracks (no embedding) back to pending
-            cursor.execute(
-                """
-                UPDATE "Track" t
-                SET
-                    "analysisStatus" = 'pending',
-                    "analysisStartedAt" = NULL,
-                    "analysisRetryCount" = COALESCE(t."analysisRetryCount", 0) + 1,
-                    "updatedAt" = NOW()
-                WHERE t."analysisStatus" = 'processing'
-                AND (
-                    (t."analysisStartedAt" IS NOT NULL AND t."analysisStartedAt" < NOW() - INTERVAL '%s minutes')
-                    OR
-                    (t."analysisStartedAt" IS NULL AND t."updatedAt" < NOW() - INTERVAL '%s minutes')
-                )
-                AND COALESCE(t."analysisRetryCount", 0) < %s
-                AND NOT EXISTS (SELECT 1 FROM track_embeddings te WHERE te.track_id = t.id)
-                RETURNING t.id
-            """,
-                (STALE_PROCESSING_MINUTES, STALE_PROCESSING_MINUTES, MAX_RETRIES),
-            )
-
-            reset_ids = cursor.fetchall()
-            reset_count = len(reset_ids)
-
-            if reset_count > 0:
-                logger.info(f"Reset {reset_count} stale 'processing' tracks back to 'pending'")
-
+            result = cursor.fetchone()
             self.db.commit()
-        except Exception as e:
-            logger.error(f"Failed to cleanup stale tracks: {e}")
+            if result and result["released"]:
+                logger.info("Released stale audio claims: %s", result["released"])
+        except Exception as exc:
             self.db.rollback()
+            logger.error("Failed to release stale audio claims: %s", type(exc).__name__)
         finally:
             cursor.close()
 
-    def _retry_failed_tracks(self):
-        """Retry failed tracks that haven't exceeded max retries.
-        Recovers tracks that have embeddings but are incorrectly marked failed.
-        """
+    def _retry_failed_tracks(self) -> None:
+        """Retry eligible audio failures. Only a successful result resolves the failure."""
         cursor = self.db.get_cursor()
         try:
-            # First: recover tracks marked failed that actually have embeddings
-            cursor.execute("""
-                UPDATE "Track" t
-                SET
-                    "analysisStatus" = 'completed',
-                    "analysisError" = NULL,
-                    "analysisStartedAt" = NULL,
-                    "updatedAt" = NOW()
-                FROM track_embeddings te
-                WHERE t.id = te.track_id
-                AND t."analysisStatus" = 'failed'
-                RETURNING t.id
-            """)
-
-            recovered_ids = cursor.fetchall()
-            if len(recovered_ids) > 0:
-                logger.info(
-                    f"Recovered {len(recovered_ids)} 'failed' tracks that already had embeddings"
+            cursor.execute(_RECOVERY_TIMEOUTS_SQL)
+            cursor.execute(
+                """
+                WITH retryable AS (
+                    SELECT id FROM "Track"
+                    WHERE "analysisStatus" = 'failed'
+                      AND origin = 'LOCAL' AND "removedAt" IS NULL
+                      AND "analysisRetryCount" < %s
+                      AND NOT EXISTS (
+                          SELECT 1 FROM "EnrichmentFailure" f
+                          WHERE f."entityType" = 'audio' AND f."entityId" = "Track".id
+                            AND f.skipped AND NOT f.resolved
+                      )
+                    ORDER BY "updatedAt", id LIMIT 100
+                    FOR UPDATE SKIP LOCKED
                 )
-                recovered_track_ids = [row["id"] for row in recovered_ids]
-                cursor.execute(
-                    """
-                    UPDATE "EnrichmentFailure"
-                    SET
-                        resolved = true,
-                        "resolvedAt" = NOW()
-                    WHERE "entityType" = 'audio'
-                    AND "entityId" = ANY(%s)
-                    AND resolved = false
+                UPDATE "Track" t
+                SET "analysisStatus" = 'pending', "analysisError" = NULL,
+                    "analysisStartedAt" = NULL, "updatedAt" = NOW()
+                FROM retryable WHERE t.id = retryable.id
+                RETURNING t.id
                 """,
-                    (recovered_track_ids,),
-                )
-
-            # Then: retry truly failed tracks (no embedding)
-            cursor.execute(
-                """
-                UPDATE "Track" t
-                SET
-                    "analysisStatus" = 'pending',
-                    "analysisError" = NULL,
-                    "updatedAt" = NOW()
-                WHERE t."analysisStatus" = 'failed'
-                AND COALESCE(t."analysisRetryCount", 0) < %s
-                AND NOT EXISTS (SELECT 1 FROM track_embeddings te WHERE te.track_id = t.id)
-                RETURNING t.id
-            """,
                 (MAX_RETRIES,),
             )
-
-            retry_ids = cursor.fetchall()
-            retry_count = len(retry_ids)
-
-            if retry_count > 0:
-                logger.info(
-                    f"Re-queued {retry_count} failed tracks for retry (max retries: {MAX_RETRIES})"
-                )
-
-            # Also log tracks that have permanently failed
-            cursor.execute(
-                """
-                SELECT COUNT(*) as count
-                FROM "Track"
-                WHERE "analysisStatus" = 'failed'
-                AND COALESCE("analysisRetryCount", 0) >= %s
-            """,
-                (MAX_RETRIES,),
-            )
-
-            perm_failed = cursor.fetchone()
-            if perm_failed and perm_failed["count"] > 0:
-                logger.warning(
-                    f"{perm_failed['count']} tracks have permanently failed (exceeded {MAX_RETRIES} retries)"
-                )
-
+            retry_count = len(cursor.fetchall())
             self.db.commit()
-        except Exception as e:
-            logger.error(f"Failed to retry failed tracks: {e}")
+            if retry_count:
+                logger.info("Re-queued %s failed tracks for retry", retry_count)
+        except Exception as exc:
             self.db.rollback()
+            logger.error("Failed to retry audio tracks: %s", type(exc).__name__)
         finally:
             cursor.close()
 
