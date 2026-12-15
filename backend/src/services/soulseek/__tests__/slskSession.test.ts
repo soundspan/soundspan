@@ -66,6 +66,66 @@ describe("Soulseek session adapter", () => {
         expect(client.destroy).not.toHaveBeenCalled();
     });
 
+    it("never sends credentials for a cancelled session", async () => {
+        const client = makeClient();
+        const signal = AbortSignal.abort(new Error("disconnected"));
+        await expect(
+            loginSoulseekClient(
+                client as unknown as SlskClient,
+                "listener",
+                "secret",
+                { signal },
+            ),
+        ).rejects.toThrow("disconnected");
+        expect(client.login).not.toHaveBeenCalled();
+        expect(client.destroy).toHaveBeenCalledTimes(1);
+    });
+
+    it("destroys a connecting client and observes a late rejection after abort", async () => {
+        const client = makeClient();
+        const controller = new AbortController();
+        let rejectLogin!: (error: Error) => void;
+        client.login.mockReturnValueOnce(
+            new Promise<void>((_, reject) => {
+                rejectLogin = reject;
+            }),
+        );
+        const login = loginSoulseekClient(
+            client as unknown as SlskClient,
+            "listener",
+            "secret",
+            { signal: controller.signal },
+        );
+        controller.abort(new Error("disconnected"));
+        rejectLogin(new Error("late login rejection"));
+        await expect(login).rejects.toThrow("disconnected");
+        expect(client.destroy).toHaveBeenCalledTimes(1);
+    });
+
+    it("bounds the initial socket wait before the provider login timeout starts", async () => {
+        const client = makeClient();
+        const controller = new AbortController();
+        const deadline = jest
+            .spyOn(AbortSignal, "timeout")
+            .mockReturnValueOnce(controller.signal);
+        client.login.mockImplementationOnce(async () => {
+            controller.abort(new Error("expired"));
+        });
+        try {
+            await expect(
+                loginSoulseekClient(
+                    client as unknown as SlskClient,
+                    "listener",
+                    "secret",
+                ),
+            ).rejects.toThrow("expired");
+            expect(deadline).toHaveBeenCalledWith(10_000);
+            expect(client.destroy).toHaveBeenCalledTimes(1);
+        } finally {
+            deadline.mockRestore();
+        }
+    });
+
     it("destroys the client and rethrows the original login error", async () => {
         const loginError = new Error("login refused");
         const client = makeClient();
