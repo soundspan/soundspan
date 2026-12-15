@@ -10,22 +10,22 @@ import {
     resolveProxyTimeoutMs,
 } from "../../server-proxy";
 
-interface FakeLogger {
-    errors: string[][];
-    error(...args: string[]): void;
-}
-
 type FakeResponse = ServerResponse & {
     writeHeadCalls: Array<{ statusCode: number; headers: unknown }>;
     body: string | null;
     closeHandlers: Array<() => void>;
 };
 
-function createFakeLogger(): FakeLogger {
+function createFakeLogger() {
+    const errors: unknown[] = [];
     return {
-        errors: [],
-        error(...args: string[]) {
-            this.errors.push(args);
+        errors,
+        child(scope: string) {
+            return {
+                error(message: string, fields: unknown) {
+                    errors.push({ scope, message, fields });
+                },
+            };
         },
     };
 }
@@ -134,7 +134,11 @@ test("proxy error handler responds with the structured 503 JSON contract", () =>
     });
     assert.equal(logger.errors.length, 1);
     assert.doesNotMatch(JSON.stringify(logger.errors), /marker/);
-    assert.match(logger.errors[0]?.[0] ?? "", /\[api-proxy\] failed.*503/);
+    assert.deepEqual(logger.errors[0], {
+        scope: "api-proxy",
+        message: "Upstream unavailable",
+        fields: { status: 503, code: "API_PROXY_UNAVAILABLE" },
+    });
 });
 
 test("proxy error handler does not write once headers were already sent", () => {
@@ -346,10 +350,11 @@ test("first-byte timeout answers 504 UPSTREAM_TIMEOUT and aborts the upstream re
     })(new Error("upstream closed"), {}, res);
     assert.equal(logger.errors.length, 1);
     assert.doesNotMatch(JSON.stringify(logger.errors), /marker/);
-    assert.match(
-        logger.errors[0]?.[0] ?? "",
-        /\[api-proxy\] timed out after 20000ms/,
-    );
+    assert.deepEqual(logger.errors[0], {
+        scope: "api-proxy",
+        message: "Upstream timeout",
+        fields: { status: 504, code: "UPSTREAM_TIMEOUT", timeoutMs: 20000 },
+    });
 });
 
 test("first-byte timeout uses the import-preview budget for import preview paths", (t) => {

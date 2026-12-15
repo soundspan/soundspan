@@ -1,28 +1,9 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
 const { createProxyMiddleware } = require("http-proxy-middleware");
 
-// Time-to-first-byte budgets for backend requests, matching the Next
-// route-handler proxy (lib/apiProxy.ts): 20s for regular API calls, 90s for
-// the long-running import preview, both overridable via env, and at least
-// 120s for every backup-restore upload request under /api/restore/uploads
-// (creating an upload, its multi-megabyte chunks, and starting the restore).
-// Bulk music-request actions process up to 25 approvals (each may look up an
-// artist name) per call, so they also get at least the 90s budget.
-const DEFAULT_PROXY_TIMEOUT_MS = 20000;
-const DEFAULT_IMPORT_PREVIEW_PROXY_TIMEOUT_MS = 90000;
-const DEFAULT_RESTORE_UPLOAD_PROXY_TIMEOUT_MS = 120000;
-const DEFAULT_BULK_REQUEST_PROXY_TIMEOUT_MS = 90000;
-const IMPORT_PREVIEW_PATH_PREFIX = "/api/import/preview";
-const RESTORE_UPLOAD_PATH_PREFIX = "/api/restore/uploads";
-const BULK_REQUEST_PATH_PREFIX = "/api/requests/bulk";
+const { resolveProxyTimeoutMs, upstreamTimeout } = require("./proxyTimeout");
 
-function parsePositiveTimeoutMs(value) {
-    const parsed = Number(value);
-    if (Number.isFinite(parsed) && parsed > 0) {
-        return parsed;
-    }
-    return null;
-}
+/** @typedef {{ child: (scope: string) => { error: (message: string, fields: Record<string, string | number>) => void } }} ProxyLogger */
 
 function getRequestPathname(reqUrl) {
     try {
@@ -32,69 +13,23 @@ function getRequestPathname(reqUrl) {
     }
 }
 
-function matchesPathPrefix(pathname, pathPrefix) {
-    const normalized = String(pathname || "")
-        .replace(/\/+$/, "")
-        .toLowerCase();
-    // server.js dispatches from a raw createServer handler, so req.url keeps
-    // the full /api prefix — but also accept the mount-stripped form in case
-    // this proxy is ever Express-mounted under /api (which strips it).
-    const candidates = [pathPrefix, pathPrefix.replace(/^\/api/, "")];
-    return candidates.some(
-        (prefix) =>
-            normalized === prefix || normalized.startsWith(`${prefix}/`),
-    );
-}
-
-function isImportPreviewPath(pathname) {
-    return matchesPathPrefix(pathname, IMPORT_PREVIEW_PATH_PREFIX);
-}
-
-function isRestoreUploadPath(pathname) {
-    return matchesPathPrefix(pathname, RESTORE_UPLOAD_PATH_PREFIX);
-}
-
-function isBulkRequestPath(pathname) {
-    return matchesPathPrefix(pathname, BULK_REQUEST_PATH_PREFIX);
-}
-
-/**
- * Resolve the time-to-first-byte budget for a proxied backend request.
- * Honors PROXY_REQUEST_TIMEOUT_MS globally and
- * PROXY_IMPORT_PREVIEW_TIMEOUT_MS for the import-preview path prefix
- * (which otherwise never drops below its 90s default); restore upload
- * requests never drop below 120s, and bulk music-request actions never drop
- * below 90s.
- *
- * @param {string} pathname
- * @param {Record<string, string | undefined>} [env]
- * @returns {number}
- */
-function resolveProxyTimeoutMs(pathname, env = process.env) {
-    const globalTimeout =
-        parsePositiveTimeoutMs(env.PROXY_REQUEST_TIMEOUT_MS) ??
-        DEFAULT_PROXY_TIMEOUT_MS;
-
-    if (isRestoreUploadPath(pathname)) {
-        return Math.max(globalTimeout, DEFAULT_RESTORE_UPLOAD_PROXY_TIMEOUT_MS);
+function handleFirstByteTimeout(proxyReq, res, logger, timeoutMs) {
+    logger.error("Upstream timeout", {
+        status: 504,
+        code: upstreamTimeout.code,
+        timeoutMs,
+    });
+    if (
+        res &&
+        typeof res.writeHead === "function" &&
+        !res.headersSent &&
+        !res.writableEnded &&
+        !res.destroyed
+    ) {
+        res.writeHead(504, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(upstreamTimeout));
     }
-
-    if (isBulkRequestPath(pathname)) {
-        return Math.max(globalTimeout, DEFAULT_BULK_REQUEST_PROXY_TIMEOUT_MS);
-    }
-
-    if (!isImportPreviewPath(pathname)) {
-        return globalTimeout;
-    }
-
-    const importPreviewTimeout = parsePositiveTimeoutMs(
-        env.PROXY_IMPORT_PREVIEW_TIMEOUT_MS,
-    );
-    if (importPreviewTimeout !== null) {
-        return importPreviewTimeout;
-    }
-
-    return Math.max(globalTimeout, DEFAULT_IMPORT_PREVIEW_PROXY_TIMEOUT_MS);
+    proxyReq.destroy();
 }
 
 /**
@@ -105,53 +40,36 @@ function resolveProxyTimeoutMs(pathname, env = process.env) {
  * Once the upstream response starts, the timer is cancelled so streaming
  * responses are never cut off by this budget.
  *
- * @param {{ name: string, logger: { error: Function }, env?: Record<string, string | undefined> }} config
+ * @param {{ name: string, logger: ProxyLogger, env?: Record<string, string | undefined> }} config
  * @returns {(proxyReq: import("http").ClientRequest, req: { method?: string, url?: string }, res: import("http").ServerResponse) => void}
  */
 function createFirstByteTimeoutProxyReqHandler({ name, logger, env }) {
+    const log = logger.child(name);
     return (proxyReq, req, res) => {
         const timeoutMs = resolveProxyTimeoutMs(
             getRequestPathname(req?.url),
             env ?? process.env,
         );
 
+        const clear = () => {
+            clearTimeout(timer);
+            proxyReq.removeListener("response", clear);
+            proxyReq.removeListener("error", clear);
+            proxyReq.removeListener("close", clear);
+            res?.removeListener?.("close", clear);
+        };
         const timer = setTimeout(() => {
-            logger.error(
-                `[${name}] timed out after ${timeoutMs}ms waiting for the first upstream byte`,
-            );
-            if (
-                res &&
-                typeof res.writeHead === "function" &&
-                !res.headersSent &&
-                res.writableEnded !== true
-            ) {
-                res.writeHead(504, { "Content-Type": "application/json" });
-                res.end(
-                    JSON.stringify({
-                        error: "Upstream request timed out",
-                        code: "UPSTREAM_TIMEOUT",
-                        description:
-                            "The frontend could not get a response from the backend in time.",
-                    }),
-                );
-            }
-            if (typeof proxyReq.destroy === "function") {
-                proxyReq.destroy();
-            }
+            clear();
+            handleFirstByteTimeout(proxyReq, res, log, timeoutMs);
         }, timeoutMs);
-        if (typeof timer.unref === "function") {
-            timer.unref();
-        }
+        timer.unref?.();
 
-        const clear = () => clearTimeout(timer);
-        // First upstream byte arrived: streaming proceeds untimed.
-        proxyReq.on("response", clear);
-        // Upstream failed some other way; the error handler owns the reply.
-        proxyReq.on("error", clear);
-        // Client response finished/aborted; nothing left to time.
-        if (res && typeof res.on === "function") {
-            res.on("close", clear);
-        }
+        // httpxy destroys both upstream halves on a premature client close.
+        // This handler owns only its timer and temporary listeners.
+        proxyReq.once("response", clear);
+        proxyReq.once("error", clear);
+        proxyReq.once("close", clear);
+        res?.on("close", clear);
     };
 }
 
@@ -167,15 +85,19 @@ function createFirstByteTimeoutProxyReqHandler({ name, logger, env }) {
  * failures hand the handler a raw socket instead of a ServerResponse,
  * so socket-like targets are destroyed rather than written to.
  *
- * @param {{ name: string, logger: { error: Function }, errorMessage: string, errorCode: string }} config
+ * @param {{ name: string, logger: ProxyLogger, errorMessage: string, errorCode: string }} config
  * @returns {(err: unknown, req: { method?: string, url?: string }, res: unknown) => void}
  */
 function createProxyErrorHandler({ name, logger, errorMessage, errorCode }) {
+    const log = logger.child(name);
     return (_err, _req, res) => {
         // Both paths and upstream error messages can carry share credentials.
         if (res && typeof res.writeHead === "function") {
             if (!res.headersSent && !res.writableEnded) {
-                logger.error(`[${name}] failed (${errorCode}, 503)`);
+                log.error("Upstream unavailable", {
+                    status: 503,
+                    code: errorCode,
+                });
                 res.writeHead(503, { "Content-Type": "application/json" });
                 res.end(
                     JSON.stringify({
@@ -205,7 +127,7 @@ function createProxyErrorHandler({ name, logger, errorMessage, errorCode }) {
  * listener whenever its downstream `timeout` option is used, which accumulates
  * listeners on keep-alive client sockets.
  *
- * @param {{ name: string, target: string, ws?: boolean, logger: { error: Function }, errorMessage: string, errorCode: string, firstByteTimeout?: boolean, env?: Record<string, string | undefined> }} config
+ * @param {{ name: string, target: string, ws?: boolean, logger: ProxyLogger, errorMessage: string, errorCode: string, firstByteTimeout?: boolean, env?: Record<string, string | undefined> }} config
  * @returns {import("http-proxy-middleware").Options}
  */
 function buildBackendProxyOptions({
@@ -223,8 +145,8 @@ function buildBackendProxyOptions({
         ? Math.max(
               120000,
               resolveProxyTimeoutMs("/api/", activeEnv),
-              resolveProxyTimeoutMs(IMPORT_PREVIEW_PATH_PREFIX, activeEnv),
-              resolveProxyTimeoutMs(RESTORE_UPLOAD_PATH_PREFIX, activeEnv),
+              resolveProxyTimeoutMs("/api/import/preview", activeEnv),
+              resolveProxyTimeoutMs("/api/restore/uploads", activeEnv),
           )
         : 120000;
 
@@ -237,6 +159,11 @@ function buildBackendProxyOptions({
         }),
     };
     if (firstByteTimeout) {
+        // Node sends 100 Continue before dispatching a request. Repeating
+        // the handshake upstream also makes httpxy skip the proxyReq event.
+        on.start = (req) => {
+            delete req.headers.expect;
+        };
         on.proxyReq = createFirstByteTimeoutProxyReqHandler({
             name,
             logger,
@@ -259,7 +186,7 @@ function buildBackendProxyOptions({
  * proxies) that streams requests to the backend and answers with the
  * structured 503 JSON contract when the backend is unreachable.
  *
- * @param {{ name: string, target: string, ws?: boolean, logger: { error: Function }, errorMessage: string, errorCode: string }} config
+ * @param {{ name: string, target: string, ws?: boolean, logger: ProxyLogger, errorMessage: string, errorCode: string, firstByteTimeout?: boolean, env?: Record<string, string | undefined> }} config
  * @returns {import("http-proxy-middleware").RequestHandler}
  */
 function createBackendProxy(config) {
