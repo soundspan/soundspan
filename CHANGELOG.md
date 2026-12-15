@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Share links require a future expiry when one is set. The share dialog stops offering expired links for copying. Shared cover responses disable HTTP caching.
+- Audio recovery retries abandoned analysis independently of vibe embeddings. Cleanup preserves newer claims and records terminal failures atomically.
 
 ## [2.7.5] - 2026-12-13
 

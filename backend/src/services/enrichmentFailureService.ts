@@ -107,8 +107,11 @@ async function findAudioFailuresToResolve(
             select: { id: true, analysisStatus: true, removedAt: true },
         });
         for (const track of tracks) {
-            // Soft-removed tracks are non-enrichable, so their rows resolve.
-            if (track.removedAt === null && track.analysisStatus === "failed") {
+            // Requeueing a track does not prove that analysis succeeded.
+            if (
+                track.removedAt === null &&
+                track.analysisStatus !== "completed"
+            ) {
                 liveFailures.add(track.id);
             }
         }
@@ -238,7 +241,10 @@ class EnrichmentFailureService {
     /**
      * Record a failure (or increment retry count if already exists)
      */
-    async recordFailure(input: RecordFailureInput): Promise<EnrichmentFailure> {
+    async recordFailure(
+        input: RecordFailureInput,
+        client: Pick<typeof prisma, "enrichmentFailure"> = prisma,
+    ): Promise<EnrichmentFailure> {
         const {
             entityType,
             entityId,
@@ -249,7 +255,7 @@ class EnrichmentFailureService {
         } = input;
 
         // Try to find existing failure
-        const existing = await prisma.enrichmentFailure.findUnique({
+        const existing = await client.enrichmentFailure.findUnique({
             where: {
                 entityType_entityId: {
                     entityType,
@@ -265,7 +271,7 @@ class EnrichmentFailureService {
                 existing.maxRetries,
             );
 
-            return (await prisma.enrichmentFailure.update({
+            return (await client.enrichmentFailure.update({
                 where: { id: existing.id },
                 data: {
                     errorMessage,
@@ -281,7 +287,7 @@ class EnrichmentFailureService {
             })) as EnrichmentFailure;
         } else {
             // Create new failure
-            return (await prisma.enrichmentFailure.create({
+            return (await client.enrichmentFailure.create({
                 data: {
                     entityType,
                     entityId,

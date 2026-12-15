@@ -61,6 +61,8 @@ The AIO image includes the MusicCNN analyzer and a CPU-first DCLAP ONNX
 provider. The backend sends text and audio vibe embedding work to the provider
 over container loopback. Its vendored artifacts total a few hundred MB.
 
+Audio analysis and vibe embeddings have independent completion states. A vibe embedding alone cannot complete a stalled audio analysis job.
+
 ### Optional GPU mode for MusiCNN analysis
 
 ```bash
