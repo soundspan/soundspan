@@ -47,6 +47,12 @@ jest.mock("../../config", () => ({
     config: { workers: { trackRemovalRetentionDays: 90 } },
 }));
 
+// Loading the unrelated purge handlers starts Bull queues and imports Redis.
+jest.mock("../adminLibraryHealthPurge", () => ({
+    handlePurgeRemovedTracksNow: jest.fn(),
+    handlePurgeRemovedStatus: jest.fn(),
+}));
+
 import router from "../admin";
 import { prisma } from "../../utils/db";
 
