@@ -302,14 +302,15 @@ export function WithAuth<TBase extends ApiClientConstructor>(Base: TBase) {
         }
 
         async logout() {
-            await this.request<void>("/auth/logout", {
+            const pending = this.request<void>("/auth/logout", {
                 method: "POST",
             });
             // Clear the stored JWT token
             this.clearToken();
+            return pending;
         }
 
-        async getCurrentUser() {
+        async getCurrentUser(signal?: AbortSignal) {
             return this.request<{
                 id: string;
                 username: string;
@@ -318,7 +319,7 @@ export function WithAuth<TBase extends ApiClientConstructor>(Base: TBase) {
                 onboardingComplete?: boolean;
                 enrichmentSettings?: { enabled: boolean; lastRun?: string };
                 createdAt: string;
-            }>("/auth/me");
+            }>("/auth/me", { signal });
         }
 
         async createApiKey(deviceName: string): Promise<{

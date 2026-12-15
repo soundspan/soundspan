@@ -118,8 +118,8 @@ test("proxy error handler responds with the structured 503 JSON contract", () =>
     const res = createFakeResponse();
 
     handler(
-        new Error("connect ECONNREFUSED"),
-        { method: "GET", url: "/api/library" },
+        new Error("error-marker"),
+        { method: "GET", url: "/api/share/path-marker?token=query-marker" },
         res,
     );
 
@@ -133,10 +133,8 @@ test("proxy error handler responds with the structured 503 JSON contract", () =>
         code: "API_PROXY_UNAVAILABLE",
     });
     assert.equal(logger.errors.length, 1);
-    assert.match(
-        logger.errors[0]?.[0] ?? "",
-        /\[api-proxy\] GET \/api\/library failed:/,
-    );
+    assert.doesNotMatch(JSON.stringify(logger.errors), /marker/);
+    assert.match(logger.errors[0]?.[0] ?? "", /\[api-proxy\] failed.*503/);
 });
 
 test("proxy error handler does not write once headers were already sent", () => {
@@ -317,7 +315,11 @@ test("first-byte timeout answers 504 UPSTREAM_TIMEOUT and aborts the upstream re
     const proxyReq = createFakeProxyReq();
     const res = createFakeResponse();
 
-    handler(proxyReq, { method: "GET", url: "/api/library" }, res);
+    handler(
+        proxyReq,
+        { method: "GET", url: "/api/share/path-marker?token=query-marker" },
+        res,
+    );
 
     t.mock.timers.tick(19_999);
     assert.equal(res.writeHeadCalls.length, 0);
@@ -336,10 +338,17 @@ test("first-byte timeout answers 504 UPSTREAM_TIMEOUT and aborts the upstream re
             "The frontend could not get a response from the backend in time.",
     });
     assert.equal(proxyReq.destroyed, true);
+    createProxyErrorHandler({
+        name: "api-proxy",
+        logger,
+        errorMessage: "Unavailable",
+        errorCode: "API_PROXY_UNAVAILABLE",
+    })(new Error("upstream closed"), {}, res);
     assert.equal(logger.errors.length, 1);
+    assert.doesNotMatch(JSON.stringify(logger.errors), /marker/);
     assert.match(
         logger.errors[0]?.[0] ?? "",
-        /\[api-proxy\] GET \/api\/library timed out after 20000ms/,
+        /\[api-proxy\] timed out after 20000ms/,
     );
 });
 

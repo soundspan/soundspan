@@ -120,13 +120,6 @@ export abstract class ApiClientCore {
             }
             // Note: Refresh token is loaded on-demand via getRefreshToken()
         }
-
-        if (typeof window !== "undefined" && typeof document !== "undefined") {
-            document.addEventListener(
-                "visibilitychange",
-                this.handleVisibilityChange,
-            );
-        }
     }
 
     /**
@@ -139,10 +132,13 @@ export abstract class ApiClientCore {
         }
 
         const storedToken = localStorage.getItem(AUTH_TOKEN_KEY);
-        if (storedToken) {
+        if (storedToken !== this.token) {
+            // Another tab rotated the credentials. Its refresh supersedes ours.
+            this.refreshPromise = null;
             this.token = storedToken;
-            this.scheduleProactiveTokenRefresh(storedToken);
+            if (!storedToken) this.clearProactiveRefreshSchedule();
         }
+        if (storedToken) this.scheduleProactiveTokenRefresh(storedToken);
 
         this.tokenInitialized = true;
         return this.token;
@@ -167,10 +163,9 @@ export abstract class ApiClientCore {
         this.baseUrl = "";
     }
 
-    // Store JWT token and optionally refresh token
+    /** Replace the session. Only a same-session refresh may retain a refresh token. */
     setToken(token: string, refreshToken?: string) {
-        this.sessionGeneration += 1;
-        this.refreshPromise = null;
+        this.clearToken();
         this.storeTokensForCurrentSession(token, refreshToken);
     }
 
@@ -201,6 +196,7 @@ export abstract class ApiClientCore {
     clearToken() {
         this.sessionGeneration += 1;
         this.refreshPromise = null;
+        this.inFlightGetRequests.clear();
         this.token = null;
         this.proactiveRefreshBackoffMs = INITIAL_PROACTIVE_REFRESH_BACKOFF_MS;
         this.clearProactiveRefreshSchedule();
@@ -279,11 +275,20 @@ export abstract class ApiClientCore {
             Math.floor(remainingLifetimeMs * PROACTIVE_REFRESH_LIFETIME_RATIO),
             MAX_TIMER_DELAY_MS,
         );
-        this.proactiveRefreshAtMs = nowMs + refreshDelayMs;
+        this.watchProactiveRefresh(nowMs + refreshDelayMs);
         this.proactiveRefreshTimer = setTimeout(() => {
             this.proactiveRefreshTimer = null;
             void this.refreshAccessToken();
         }, refreshDelayMs);
+    }
+
+    private watchProactiveRefresh(deadline: number) {
+        this.proactiveRefreshAtMs = deadline;
+        if (typeof document !== "undefined")
+            document.addEventListener(
+                "visibilitychange",
+                this.handleVisibilityChange,
+            );
     }
 
     private cancelProactiveRefreshTimer(): void {
@@ -297,6 +302,11 @@ export abstract class ApiClientCore {
     private clearProactiveRefreshSchedule(): void {
         this.cancelProactiveRefreshTimer();
         this.proactiveRefreshAtMs = null;
+        if (typeof document !== "undefined")
+            document.removeEventListener(
+                "visibilitychange",
+                this.handleVisibilityChange,
+            );
     }
 
     private parseRetryAfterMs(response: Response): number | null {
@@ -322,7 +332,7 @@ export abstract class ApiClientCore {
             MAX_PROACTIVE_REFRESH_BACKOFF_MS,
             Math.max(this.proactiveRefreshBackoffMs, retryAfterMs ?? 0),
         );
-        this.proactiveRefreshAtMs = Date.now() + retryDelayMs;
+        this.watchProactiveRefresh(Date.now() + retryDelayMs);
         this.proactiveRefreshTimer = setTimeout(() => {
             this.proactiveRefreshTimer = null;
             void this.refreshAccessToken();
@@ -334,7 +344,11 @@ export abstract class ApiClientCore {
     }
 
     private isCurrentSession(generation: number): boolean {
-        return generation === this.sessionGeneration;
+        return (
+            generation === this.sessionGeneration &&
+            (typeof window === "undefined" ||
+                this.token === localStorage.getItem(AUTH_TOKEN_KEY))
+        );
     }
 
     private unavailableRefresh(
@@ -394,8 +408,9 @@ export abstract class ApiClientCore {
     private async applyRefreshResponse(
         response: Response,
         generation: number,
+        isCurrent: () => boolean,
     ): Promise<TokenRefreshResult> {
-        if (!this.isCurrentSession(generation)) {
+        if (!isCurrent()) {
             return "unavailable";
         }
         if (!response.ok) {
@@ -405,7 +420,7 @@ export abstract class ApiClientCore {
         }
 
         const data: unknown = await response.json();
-        if (!this.isCurrentSession(generation)) {
+        if (!isCurrent()) {
             return "unavailable";
         }
         if (!data || typeof data !== "object") {
@@ -427,6 +442,10 @@ export abstract class ApiClientCore {
     private async performTokenRefresh(
         generation: number,
     ): Promise<TokenRefreshResult> {
+        const accessToken = this.token;
+        const isCurrent = () =>
+            this.token === accessToken && this.isCurrentSession(generation);
+        if (!isCurrent()) return "unavailable";
         const refreshToken = this.getRefreshToken();
         if (!refreshToken) {
             if (this.isCurrentSession(generation)) {
@@ -448,9 +467,13 @@ export abstract class ApiClientCore {
                     },
                     AUTH_REFRESH_TIMEOUT_MS,
                 );
-                return await this.applyRefreshResponse(response, generation);
+                return await this.applyRefreshResponse(
+                    response,
+                    generation,
+                    isCurrent,
+                );
             } catch (error) {
-                if (!this.isCurrentSession(generation)) {
+                if (!isCurrent()) {
                     return "unavailable";
                 }
                 if (
@@ -458,15 +481,12 @@ export abstract class ApiClientCore {
                     attempt < MAX_TIMEOUT_RETRIES
                 ) {
                     await this.delay(DEFAULT_TIMEOUT_RETRY_BACKOFF_MS);
-                    if (!this.isCurrentSession(generation)) {
+                    if (!isCurrent()) {
                         return "unavailable";
                     }
                     continue;
                 }
-                sharedFrontendLogger.error(
-                    "[API] Token refresh failed:",
-                    error,
-                );
+                sharedFrontendLogger.child("API").error("Token refresh failed");
                 return this.unavailableRefresh(generation);
             }
         }
@@ -566,7 +586,7 @@ export abstract class ApiClientCore {
         hasSignal: boolean,
     ): string | null {
         if (hasSignal) return null;
-        return `${endpoint}|timeout=${timeoutMs}|token=${this.token ?? ""}`;
+        return `${endpoint}|timeout=${timeoutMs}|session=${this.sessionGeneration}`;
     }
 
     async request<T>(
@@ -656,12 +676,26 @@ export abstract class ApiClientCore {
                     error: response.statusText,
                 }));
 
+                if (
+                    endpoint !== "/auth/logout" &&
+                    !this.isCurrentSession(_authSessionGeneration)
+                ) {
+                    if (
+                        response.status === 401 &&
+                        error?.code === "AUTH_REQUIRED"
+                    ) {
+                        throw this.createAuthError(401, {
+                            code: "AUTH_REQUIRED",
+                        });
+                    }
+                    throw new Error("Session changed");
+                }
+
                 // Only log non-404 errors (404s are often expected)
                 if (!(silent404 && response.status === 404)) {
-                    sharedFrontendLogger.error(
-                        `[API] Request failed: ${url}`,
-                        error,
-                    );
+                    sharedFrontendLogger
+                        .child("API")
+                        .error("Request failed", { status: response.status });
                 }
 
                 const isAuthRequired =
@@ -702,7 +736,11 @@ export abstract class ApiClientCore {
                     throw this.createAuthError(response.status, error);
                 }
 
-                if (response.status === 401 && endpoint === "/auth/refresh") {
+                if (
+                    response.status === 401 &&
+                    endpoint === "/auth/refresh" &&
+                    this.isCurrentSession(_authSessionGeneration)
+                ) {
                     throw this.expireSession(response.status, error);
                 }
 
@@ -711,10 +749,16 @@ export abstract class ApiClientCore {
 
             // 204/205 and other empty bodies have nothing to parse; WebKit
             // rejects response.json() on them even when the request succeeded.
-            if (response.status === 204 || response.status === 205) {
-                return undefined as T;
+            const rawBody =
+                response.status === 204 || response.status === 205
+                    ? ""
+                    : await response.text();
+            if (
+                endpoint !== "/auth/logout" &&
+                !this.isCurrentSession(_authSessionGeneration)
+            ) {
+                throw new Error("Session changed");
             }
-            const rawBody = await response.text();
             if (rawBody === "") {
                 return undefined as T;
             }
