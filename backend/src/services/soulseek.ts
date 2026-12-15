@@ -13,7 +13,10 @@ import { safeResolvePath } from "../utils/safeResolvePath";
 import { recordSoulseekAlbumFolderDecision } from "../metrics";
 import {
     downloadAlbumBatch,
+    type AlbumBatchDownloadResult,
+    type AlbumBatchSearch,
     type AlbumBatchTrack,
+    type AlbumFolderDecision,
 } from "./soulseek/albumFolderDownload";
 import {
     createSoulseekClient,
@@ -29,6 +32,7 @@ export type { SearchResult } from "./soulseek/slskSession";
 
 const log = logger.child("Soulseek");
 
+/** Ranked peer file offered to single-track and album downloads. */
 export interface TrackMatch {
     username: string;
     filename: string;
@@ -41,6 +45,7 @@ export interface TrackMatch {
     speed?: number;
 }
 
+/** Ranked search matches in retry order for a single requested track. */
 export interface SearchTrackResult {
     found: boolean;
     bestMatch: TrackMatch | null;
@@ -68,6 +73,37 @@ const AUDIO_EXTENSIONS = [
     ".wav",
     ".aac",
 ] as const;
+
+function recordFolderDecision(decision: AlbumFolderDecision): void {
+    recordSoulseekAlbumFolderDecision(
+        decision.outcome,
+        decision.coherenceScore,
+    );
+    log.debug("Album folder selection decision", {
+        outcome: decision.outcome,
+        username: decision.username,
+        folderName: decision.folderName,
+        coherenceScore: decision.coherenceScore,
+        compositeScore: decision.compositeScore,
+        candidateCount: decision.candidateCount,
+    });
+}
+
+function logSearchCount(
+    searches: readonly AlbumBatchSearch[],
+    concurrency: number,
+): void {
+    const count = searches.reduce(
+        (total, { result }) =>
+            total + Number(result.found && result.allMatches.length > 0),
+        0,
+    );
+    sessionLog(
+        "SOULSEEK",
+        `Found matches for ${count}/${searches.length} tracks, downloading with concurrency ${concurrency}...`,
+    );
+}
+
 class SoulseekService {
     private client: SlskClient | null = null;
     private connecting = false;
@@ -1250,43 +1286,36 @@ class SoulseekService {
         };
     }
 
-    /**
-     * Search and download multiple tracks in parallel
-     * - Searches run fully parallel (fast, 15s timeout each)
-     * - Downloads limited to concurrency of 4 to prevent network saturation
-     */
+    private async searchBatchTrack(
+        track: AlbumBatchTrack,
+    ): Promise<AlbumBatchSearch> {
+        try {
+            const result = await this.searchTrack(track.artist, track.title);
+            return { track, result };
+        } catch {
+            return {
+                track,
+                result: this.emptySearchResult(),
+                searchError: "Soulseek search failed",
+            };
+        }
+    }
+
+    /** Search an album and retain one download outcome per request in input order. */
     async searchAndDownloadBatch(
         tracks: AlbumBatchTrack[],
         musicPath: string,
         concurrency: number = 4,
         _expectedTrackCount: number = tracks.length,
-    ): Promise<{
-        successful: number;
-        failed: number;
-        files: string[];
-        errors: string[];
-    }> {
-        // Phase 1: Search all tracks in parallel (searches are fast)
+    ): Promise<AlbumBatchDownloadResult> {
         sessionLog(
             "SOULSEEK",
             `Searching for ${tracks.length} tracks in parallel...`,
         );
-        const searchPromises = tracks.map((track) =>
-            this.searchTrack(track.artist, track.title).then((result) => ({
-                track,
-                result,
-            })),
+        const searchResults = await Promise.all(
+            tracks.map((track) => this.searchBatchTrack(track)),
         );
-        const searchResults = await Promise.all(searchPromises);
-
-        // Phase 2: Queue downloads with concurrency limit
-        const tracksWithMatches = searchResults.filter(
-            (r) => r.result.found && r.result.allMatches.length > 0,
-        );
-        sessionLog(
-            "SOULSEEK",
-            `Found matches for ${tracksWithMatches.length}/${tracks.length} tracks, downloading with concurrency ${concurrency}...`,
-        );
+        logSearchCount(searchResults, concurrency);
 
         const results = await downloadAlbumBatch(searchResults, concurrency, {
             downloadWithRetry: (track, matches) =>
@@ -1297,22 +1326,7 @@ class SoulseekService {
                     matches,
                     musicPath,
                 ),
-            formatError: (track, result) =>
-                `${track.artist} - ${track.title}: ${result.error || "Unknown error"}`,
-            recordDecision: (decision) => {
-                recordSoulseekAlbumFolderDecision(
-                    decision.outcome,
-                    decision.coherenceScore,
-                );
-                log.debug("Album folder selection decision", {
-                    outcome: decision.outcome,
-                    username: decision.username,
-                    folderName: decision.folderName,
-                    coherenceScore: decision.coherenceScore,
-                    compositeScore: decision.compositeScore,
-                    candidateCount: decision.candidateCount,
-                });
-            },
+            recordDecision: recordFolderDecision,
         });
 
         sessionLog(
@@ -1414,5 +1428,5 @@ class SoulseekService {
     }
 }
 
-// Export singleton instance
+/** Shared connection and transfer state for direct Soulseek operations. */
 export const soulseekService = new SoulseekService();

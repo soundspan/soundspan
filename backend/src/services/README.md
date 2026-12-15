@@ -12,7 +12,7 @@ Start-here guide for business logic modules in `backend/src/services`.
 
 | Service File | Area |
 | --- | --- |
-| `backend/src/services/acquisitionService.ts` | Core |
+| `backend/src/services/acquisitionService.ts` | Discovery and playlist acquisition with per-request results for individual tracks |
 | `backend/src/services/albumResolutionService.ts` | Core |
 | `backend/src/services/albumMatchPolicy.ts` | Shared fail-closed provider album artist/title matching policy |
 | `backend/src/services/albumDownloadJobs.ts` | Shared locked album download-job creation and active-job deduplication |
@@ -222,7 +222,7 @@ Start-here guide for business logic modules in `backend/src/services`.
 | `backend/src/services/search.ts` | Core |
 | `backend/src/services/simpleDownloadManager.ts` | Core |
 | `backend/src/services/soulseek/albumCoherence.ts` | Pure Soulseek album-folder grouping, coherence eligibility, and peer-signal ranking |
-| `backend/src/services/soulseek/albumFolderDownload.ts` | Soulseek coherent-folder batch orchestration with per-track retry fallback |
+| `backend/src/services/soulseek/albumFolderDownload.ts` | Soulseek folder selection and per-track retry. Ordered outcomes drive acquisition results, album totals and notification retries |
 | `backend/src/services/soulseek/downloadErrorCategory.ts` | Pure Soulseek download-failure classification that decides whether a peer counts toward the failed-user circuit breaker |
 | `backend/src/services/soulseek/slskSession.ts` | slsk-client adapter: client creation, login with cleanup on failure, the credential test, and search-result normalization |
 | `backend/src/services/soulseek/trackTitleNormalization.ts` | Pure track-title cleanup that strips live, remaster, and similar descriptors before a Soulseek search |
