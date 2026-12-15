@@ -69,7 +69,7 @@ const BASELINE = Object.freeze({
     "frontend/components/player/AudioPlaybackOrchestrator.tsx": 1595,
     "frontend/components/player/OverlayPlayer.tsx": 1352,
     "frontend/hooks/useQueries.ts": 1453,
-    "frontend/lib/audio-controls-context.tsx": 2305,
+    "frontend/lib/audio-controls-context.tsx": 2261,
     "frontend/lib/listen-together-context.tsx": 1948,
     "services/audio-analyzer/analyzer.py": 2248,
 });

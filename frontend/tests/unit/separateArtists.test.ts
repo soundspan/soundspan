@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import artistOrders from "../../../packages/media-metadata-contract/test/artistOrders.json";
 import { separateArtists } from "../../lib/separate-artists";
 
 type QueueItem = {
@@ -84,4 +85,12 @@ test("retains all tracks even when perfect separation is impossible", () => {
         output.map((item) => item.id).sort(),
         input.map((item) => item.id).sort(),
     );
+});
+
+test("shuffle indices follow the shared artist ordering", () => {
+    for (const [artists, expected] of artistOrders) {
+        const indices = Array.from(artists, (_, i) => i);
+        const result = separateArtists(indices, (i) => artists[i]);
+        assert.equal(result.map((i) => artists[i]).join(""), expected);
+    }
 });

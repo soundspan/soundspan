@@ -580,3 +580,37 @@ test("repeat toggle resets two prior failures before the next failure", async ()
     assert.equal(tripped, false);
     assert.equal(breaker.getErrorCount(), 1);
 });
+
+test("a replacement queue separates artists from the pinned playing track", async (t) => {
+    t.mock.method(Math, "random", () => 0.99);
+    const state = createDeferredAudioState({ isShuffle: true });
+    const controls = await renderControls({
+        state,
+        playback: createPlaybackStub(),
+    });
+    controls.playTracks(
+        [makeTrack("one", "a"), makeTrack("two", "a"), makeTrack("three", "b")],
+        0,
+    );
+    state.commit();
+    assert.deepEqual(state.shuffleIndices, [0, 2, 1]);
+});
+
+test("setUpcoming keeps a restored track and shuffles exactly the replacement queue", async (t) => {
+    t.mock.method(Math, "random", () => 0.99);
+    const playing = makeTrack("one", "a");
+    const state = createDeferredAudioState({
+        isShuffle: true,
+        currentTrack: playing,
+        playbackType: "track",
+    });
+    const controls = await renderControls({
+        state,
+        playback: createPlaybackStub(),
+    });
+    const upcoming = [makeTrack("two", "a"), makeTrack("three", "b")];
+    controls.setUpcoming(upcoming);
+    state.commit();
+    assert.deepEqual(state.queue, [playing, ...upcoming]);
+    assert.deepEqual(state.shuffleIndices, [0, 2, 1]);
+});

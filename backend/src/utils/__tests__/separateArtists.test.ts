@@ -1,3 +1,4 @@
+import artistOrders from "../../../../packages/media-metadata-contract/test/artistOrders.json";
 import {
     separateArtists,
     separateArtistsPreservingOrder,
@@ -18,7 +19,7 @@ function hasAdjacentSameArtist(items: FakeTrack[]): boolean {
     return false;
 }
 
-describe("separateArtists (round-robin)", () => {
+describe("separateArtists (unranked)", () => {
     it("returns empty array for empty input", () => {
         expect(separateArtists([], getArtist)).toEqual([]);
     });
@@ -226,3 +227,13 @@ describe("separateArtistsPreservingOrder (bounded swap)", () => {
         expect(result[1].artist).toBe("B");
     });
 });
+
+it.each(artistOrders)(
+    "orders %s by the shared artist contract",
+    (artists, expected) => {
+        const tracks = Array.from(artists, (artist, i) => track(i, artist));
+        expect(separateArtists(tracks, getArtist).map(getArtist).join("")).toBe(
+            expected,
+        );
+    },
+);
