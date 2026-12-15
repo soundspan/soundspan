@@ -13,23 +13,75 @@ import { DownloadJob } from "@/hooks/useDownloadStatus";
 import { GradientSpinner } from "./ui/GradientSpinner";
 import { cn } from "@/utils/cn";
 import { useDownloadContext } from "@/lib/download-context";
-import { api } from "@/lib/api";
+import {
+    activityDownloadKey,
+    downloadActionsFor,
+} from "@/hooks/useDownloadActions";
 import { useIsMobile, useIsTablet } from "@/hooks/useMediaQuery";
-import { frontendLogger as sharedFrontendLogger } from "@/lib/logger";
+
+async function refreshDownloadStatus() {
+    window.dispatchEvent(new CustomEvent("download-status-changed"));
+}
+
+function usePopupJobs() {
+    const { downloadStatus, downloadBatch } = useDownloadContext();
+    const jobs = [
+        ...downloadStatus.activeDownloads,
+        ...downloadStatus.recentDownloads,
+    ];
+    const { busy, results, run } = downloadActionsFor(
+        downloadBatch,
+        jobs,
+        refreshDownloadStatus,
+    );
+    const allJobs = jobs
+        .filter(
+            (job) =>
+                results.get(activityDownloadKey(job))?.outcome !== "dismissed",
+        )
+        .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+    const terminal = allJobs.filter(
+        (job) => job.status === "completed" || job.status === "failed",
+    );
+    const failed = allJobs.filter(
+        (job) => results.get(activityDownloadKey(job))?.outcome === "failed",
+    );
+    return {
+        allJobs,
+        hasActiveDownloads: downloadStatus.hasActiveDownloads,
+        activeCount: downloadStatus.activeDownloads.length,
+        canClear: terminal.length > 0,
+        busy,
+        error: failed.length
+            ? "Could not dismiss " +
+              failed.map((job) => job.subject).join(", ") +
+              ". Try again."
+            : null,
+        clearCompleted: () => void run(terminal, "dismiss"),
+        dismiss: (job: DownloadJob) => void run([job], "dismiss"),
+    };
+}
 
 /**
  * Renders the DownloadNotifications component.
  */
 export function DownloadNotifications() {
-    const { downloadStatus } = useDownloadContext();
+    const {
+        allJobs,
+        hasActiveDownloads,
+        activeCount,
+        canClear,
+        busy: isClearing,
+        error,
+        clearCompleted: handleClearCompleted,
+        dismiss,
+    } = usePopupJobs();
     const [isOpen, setIsOpen] = useState(false);
     const [dismissed, setDismissed] = useState(false);
     const [position, setPosition] = useState({ x: 0, y: 0 });
     const [isDragging, setIsDragging] = useState(false);
     const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
     const containerRef = useRef<HTMLDivElement>(null);
-    const [isClearing, setIsClearing] = useState(false);
-    const [deletedIds, setDeletedIds] = useState<Set<string>>(new Set());
     const isMobile = useIsMobile();
     const isTablet = useIsTablet();
     const isMobileOrTablet = isMobile || isTablet;
@@ -94,10 +146,7 @@ export function DownloadNotifications() {
     }, [isDragging, dragStart, position]);
 
     // Auto-open when there are active downloads or failures
-    const shouldShow =
-        downloadStatus.hasActiveDownloads ||
-        downloadStatus.failedDownloads.length > 0 ||
-        downloadStatus.recentDownloads.length > 0;
+    const shouldShow = allJobs.length > 0;
 
     // Keep visibility in sync when download activity appears/disappears.
     useEffect(() => {
@@ -118,53 +167,6 @@ export function DownloadNotifications() {
         setDismissed(true);
     };
 
-    // Function to clear completed/failed downloads
-    const handleClearCompleted = async () => {
-        try {
-            const jobIds = [
-                ...downloadStatus.recentDownloads.map((j) => j.id),
-                ...downloadStatus.failedDownloads.map((j) => j.id),
-            ];
-
-            if (jobIds.length === 0) {
-                setDismissed(true);
-                setIsOpen(false);
-                return;
-            }
-
-            setIsClearing(true);
-            await Promise.all(
-                jobIds.map((id) =>
-                    api
-                        .deleteDownload(id)
-                        .catch((error) =>
-                            sharedFrontendLogger.error(
-                                `Failed to delete job ${id}`,
-                                error,
-                            ),
-                        ),
-                ),
-            );
-            setIsClearing(false);
-            setDismissed(true);
-            setIsOpen(false);
-        } catch (error) {
-            setIsClearing(false);
-            sharedFrontendLogger.error("Failed to clear downloads:", error);
-        }
-    };
-
-    const allJobs = [
-        ...downloadStatus.activeDownloads,
-        ...downloadStatus.recentDownloads,
-    ]
-        .filter((job) => !deletedIds.has(job.id)) // Filter out optimistically deleted jobs
-        .sort(
-            (a, b) =>
-                new Date(b.createdAt).getTime() -
-                new Date(a.createdAt).getTime(),
-        );
-
     // Mobile: Compact floating pill at top
     if (isMobileOrTablet) {
         return (
@@ -180,10 +182,9 @@ export function DownloadNotifications() {
                             <span className="text-xs font-semibold text-white">
                                 Downloads
                             </span>
-                            {downloadStatus.hasActiveDownloads && (
+                            {hasActiveDownloads && (
                                 <span className="px-1.5 py-0.5 text-[10px] font-medium bg-green-500/20 text-green-400 rounded-full">
-                                    {downloadStatus.activeDownloads.length}{" "}
-                                    active
+                                    {activeCount} active
                                 </span>
                             )}
                         </div>
@@ -207,11 +208,6 @@ export function DownloadNotifications() {
                                     <DownloadJobItemCompact
                                         key={job.id}
                                         job={job}
-                                        onDelete={(id) =>
-                                            setDeletedIds((prev) =>
-                                                new Set(prev).add(id),
-                                            )
-                                        }
                                     />
                                 ))}
                                 {allJobs.length > 5 && (
@@ -223,9 +219,15 @@ export function DownloadNotifications() {
                         )}
                     </div>
 
-                    {/* Footer - Clear button */}
-                    {(downloadStatus.recentDownloads.length > 0 ||
-                        downloadStatus.failedDownloads.length > 0) && (
+                    {error && (
+                        <p
+                            role="alert"
+                            className="px-3 py-2 text-xs text-red-300"
+                        >
+                            {error}
+                        </p>
+                    )}
+                    {canClear && (
                         <div className="px-3 py-2 border-t border-white/10 bg-black/40">
                             <button
                                 onClick={handleClearCompleted}
@@ -273,9 +275,9 @@ export function DownloadNotifications() {
                         <h3 className="text-sm font-semibold text-white">
                             Downloads
                         </h3>
-                        {downloadStatus.hasActiveDownloads && (
+                        {hasActiveDownloads && (
                             <span className="px-2 py-0.5 text-xs font-medium bg-green-500/20 text-green-400 rounded-full">
-                                {downloadStatus.activeDownloads.length} active
+                                {activeCount} active
                             </span>
                         )}
                     </div>
@@ -302,20 +304,20 @@ export function DownloadNotifications() {
                                 <DownloadJobItem
                                     key={job.id}
                                     job={job}
-                                    onDelete={(id) =>
-                                        setDeletedIds((prev) =>
-                                            new Set(prev).add(id),
-                                        )
-                                    }
+                                    onDismiss={dismiss}
+                                    busy={isClearing}
                                 />
                             ))}
                         </div>
                     )}
                 </div>
 
-                {/* Footer - Clear button */}
-                {(downloadStatus.recentDownloads.length > 0 ||
-                    downloadStatus.failedDownloads.length > 0) && (
+                {error && (
+                    <p role="alert" className="px-3 py-2 text-xs text-red-300">
+                        {error}
+                    </p>
+                )}
+                {canClear && (
                     <div className="px-4 py-2 border-t border-white/10 bg-black/40">
                         <button
                             onClick={handleClearCompleted}
@@ -339,13 +341,13 @@ export function DownloadNotifications() {
 
 function DownloadJobItem({
     job,
-    onDelete,
+    onDismiss,
+    busy,
 }: {
     job: DownloadJob;
-    onDelete?: (id: string) => void;
+    onDismiss: (job: DownloadJob) => void;
+    busy: boolean;
 }) {
-    const [isDeleting, setIsDeleting] = useState(false);
-
     const getStatusIcon = () => {
         switch (job.status) {
             case "completed":
@@ -402,21 +404,7 @@ function DownloadJobItem({
         return null;
     };
 
-    const handleDelete = async () => {
-        try {
-            setIsDeleting(true);
-            // Optimistically remove from UI
-            onDelete?.(job.id);
-            // Then delete from backend
-            await api.deleteDownload(job.id);
-        } catch (error) {
-            sharedFrontendLogger.error("Failed to delete download:", error);
-            setIsDeleting(false);
-        }
-    };
-
-    // Show delete button for completed, failed, or stuck processing jobs
-    const canDelete =
+    const canDismiss =
         job.status === "completed" ||
         job.status === "failed" ||
         job.status === "processing";
@@ -462,15 +450,14 @@ function DownloadJobItem({
                         </p>
                     )}
                 </div>
-                {canDelete && (
+                {canDismiss && (
                     <button
-                        onClick={handleDelete}
-                        disabled={isDeleting}
-                        className={cn(
-                            "opacity-0 group-hover:opacity-100 transition-opacity p-1 hover:bg-white/10 rounded",
-                            isDeleting && "opacity-50 cursor-not-allowed",
-                        )}
-                        title="Delete"
+                        type="button"
+                        onClick={() => onDismiss(job)}
+                        disabled={busy}
+                        aria-label={"Dismiss " + job.subject}
+                        className="p-2 rounded hover:bg-white/10 disabled:opacity-50"
+                        title="Dismiss"
                     >
                         <X className="w-4 h-4 text-white/60 hover:text-white" />
                     </button>
@@ -481,12 +468,7 @@ function DownloadJobItem({
 }
 
 // Compact version for mobile
-function DownloadJobItemCompact({
-    job,
-}: {
-    job: DownloadJob;
-    onDelete?: (id: string) => void;
-}) {
+function DownloadJobItemCompact({ job }: { job: DownloadJob }) {
     const getStatusIcon = () => {
         switch (job.status) {
             case "completed":

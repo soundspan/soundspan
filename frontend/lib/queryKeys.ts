@@ -141,6 +141,8 @@ export const queryKeys = {
     // Downloads
     downloadHistory: () => ["download-history"] as const,
     activeDownloads: () => ["active-downloads"] as const,
+    activeYouTubeDownloads: (userId: string | undefined) =>
+        ["yt-active-downloads", userId] as const,
 
     // Enrichment admin surfaces
     enrichmentFailuresAll: () => ["enrichment-failures"] as const,

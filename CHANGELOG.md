@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Activity distinguishes cancelling queued downloads from dismissing running transfers. Approved requests keep their jobs. Cancel all limits simultaneous requests and identifies downloads that need attention.
 - Album and artist workers skip cancelled or missing jobs. Library scans, import recovery and pending-job cleanup preserve jobs that finished while reconciliation was running.
 - Audiobook and podcast playback retries temporary progress failures and preserves completion when playback advances to the next item.
 - Favorites and Discovery radio use each listener’s own play history, including when creating, extending or regenerating a station playlist.

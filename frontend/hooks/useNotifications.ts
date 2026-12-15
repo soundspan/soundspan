@@ -3,6 +3,7 @@
 import { useCallback } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import type { DownloadCancelAction } from "@/lib/api/downloads";
 import { createFrontendLogger } from "@/lib/logger";
 import {
     resolveAdaptivePollingInterval,
@@ -33,8 +34,10 @@ export interface Notification {
     createdAt: string;
 }
 
+/** Active or terminal library job shown in Activity. */
 export interface DownloadHistoryItem {
     id: string;
+    cancelAction?: DownloadCancelAction;
     subject: string;
     type: string;
     status: string;

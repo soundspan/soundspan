@@ -1,9 +1,6 @@
 "use client";
 
-import { useState } from "react";
-import { Download, Loader2, Music, Disc, X } from "lucide-react";
-import { api } from "@/lib/api";
-import { createFrontendLogger } from "@/lib/logger";
+import { Download, Music, Disc } from "lucide-react";
 import { cn } from "@/utils/cn";
 import { formatRelativeTime } from "@/utils/formatTime";
 import { GradientSpinner } from "../ui/GradientSpinner";
@@ -11,217 +8,275 @@ import {
     useActiveDownloads,
     type DownloadHistoryItem,
 } from "@/hooks/useNotifications";
-
-const logger = createFrontendLogger("Activity.ActiveDownloadsTab");
+import {
+    activityDownloadKey,
+    canCancelDownload,
+    downloadActionsFor,
+} from "@/hooks/useDownloadActions";
+import { useDownloadContext } from "@/lib/download-context";
 
 interface ActiveDownloadsTabProps {
     downloads?: DownloadHistoryItem[];
     loading?: boolean;
+    refreshFailed?: boolean;
     refetch?: () => Promise<unknown>;
     queryEnabled?: boolean;
 }
 
-/**
- * Renders the ActiveDownloadsTab component.
- */
-export function ActiveDownloadsTab({
-    downloads: downloadsProp,
-    loading: loadingProp,
-    refetch: refetchProp,
-    queryEnabled = true,
-}: ActiveDownloadsTabProps = {}) {
-    const downloadsQuery = useActiveDownloads({ enabled: queryEnabled });
-    const downloads = downloadsProp ?? downloadsQuery.downloads;
-    const loading = loadingProp ?? downloadsQuery.isLoading;
-    const refetch = refetchProp ?? downloadsQuery.refetch;
-    const [cancelling, setCancelling] = useState<Set<string>>(new Set());
+type Actions = ReturnType<typeof downloadActionsFor>;
+type Item = DownloadHistoryItem;
 
-    // YouTube bulk-download jobs live in the sidecar and cancel through a
-    // different endpoint than the library download manager. Library jobs with
-    // the YouTube source are regular DownloadJob rows, so the routing keys on
-    // the sidecar-row marker rather than currentSource.
-    const cancelById = async (id: string) => {
-        const download = downloads.find((d) => d.id === id);
-        if (download?.metadata?.ytSidecarJob === true) {
-            await api.cancelYouTubeDownload(id);
-        } else {
-            await api.deleteDownload(id);
-        }
-    };
-
-    const handleCancel = async (id: string) => {
-        setCancelling((prev) => new Set(prev).add(id));
-        try {
-            await cancelById(id);
-            // Refetch to get updated list
-            refetch();
-        } catch (error) {
-            logger.error("Failed to cancel download", { id, error });
-        } finally {
-            setCancelling((prev) => {
-                const next = new Set(prev);
-                next.delete(id);
-                return next;
-            });
-        }
-    };
-
-    const handleCancelAll = async () => {
-        const ids = downloads.map((d) => d.id);
-        setCancelling(new Set(ids));
-        try {
-            // Cancel all downloads in parallel
-            await Promise.all(ids.map((id) => cancelById(id)));
-            refetch();
-        } catch (error) {
-            logger.error("Failed to cancel all downloads", {
-                ids,
-                error,
-            });
-            refetch();
-        } finally {
-            setCancelling(new Set());
-        }
-    };
-
-    if (loading) {
-        return (
-            <div className="flex items-center justify-center py-8">
-                <div className="w-5 h-5 border-2 border-white/20 border-t-white/60 rounded-full animate-spin" />
-            </div>
-        );
+function sourceColor(source: unknown) {
+    switch (source) {
+        case "lidarr":
+            return "text-ai-hover";
+        case "tidal":
+            return "text-cyan-400";
+        case "youtube":
+            return "text-red-400";
+        default:
+            return "text-teal-400";
     }
+}
 
-    if (downloads.length === 0) {
-        return (
-            <div className="flex flex-col items-center justify-center py-12 text-center">
-                <Download className="w-8 h-8 text-white/20 mb-3" />
-                <p className="text-sm text-white/40">No active downloads</p>
-                <p className="text-xs text-white/30 mt-1">
-                    Downloads will appear here
+function DownloadDetails({ item }: { item: Item }) {
+    const Icon = item.type === "album" ? Disc : Music;
+    const text = item.metadata?.statusText;
+    return (
+        <div className="flex items-center gap-x-2 gap-y-1 mt-1 flex-wrap text-xs text-white/60">
+            <span
+                className={cn(
+                    "font-medium capitalize",
+                    item.status === "processing"
+                        ? "text-blue-400"
+                        : "text-yellow-400",
+                )}
+            >
+                {item.status}
+            </span>
+            {typeof text === "string" && text && (
+                <span
+                    className={cn(
+                        "font-medium break-words",
+                        sourceColor(item.metadata?.currentSource),
+                    )}
+                >
+                    {text}
+                </span>
+            )}
+            <span className="capitalize flex items-center gap-1">
+                <Icon aria-hidden className="w-3 h-3" />
+                {item.type}
+            </span>
+            <span>
+                {formatRelativeTime(item.createdAt, {
+                    justNowLabel: "Just started",
+                    suffix: "",
+                })}
+            </span>
+        </div>
+    );
+}
+
+function guidance(item: Item) {
+    if (item.cancelAction === "lidarr")
+        return "Manage in Lidarr. Dismissing keeps the transfer running.";
+    if (item.cancelAction === "shared")
+        return "An approved request needs this download.";
+    if (item.status === "processing")
+        return "Dismissing keeps the transfer running.";
+    return "Cancellation unavailable.";
+}
+
+function DownloadRow({ item, actions }: { item: Item; actions: Actions }) {
+    const result = actions.results.get(activityDownloadKey(item));
+    const pending = result?.outcome === "pending";
+    const cancel = canCancelDownload(item);
+    const label = cancel ? "Cancel" : "Dismiss";
+    return (
+        <li className="px-3 py-3 flex items-start gap-3 border-b border-white/5">
+            <GradientSpinner size="sm" className="mt-1 shrink-0" />
+            <div className="flex-1 min-w-0">
+                <p
+                    className="text-sm font-medium text-white truncate"
+                    title={item.subject}
+                >
+                    {item.subject}
                 </p>
+                <DownloadDetails item={item} />
+                {pending && (
+                    <p role="status" className="mt-1 text-xs text-yellow-400">
+                        Cancellation pending
+                    </p>
+                )}
+                {!cancel && (
+                    <p className="mt-1 text-xs text-white/70">
+                        {guidance(item)}
+                    </p>
+                )}
+            </div>
+            {(cancel || item.status === "processing") && (
+                <button
+                    type="button"
+                    onClick={() =>
+                        void actions.run([item], cancel ? "cancel" : "dismiss")
+                    }
+                    disabled={actions.busy}
+                    className="min-h-9 px-1 text-xs text-white/80 hover:text-red-400 disabled:opacity-50"
+                    aria-label={label + " " + item.subject}
+                >
+                    {label}
+                </button>
+            )}
+        </li>
+    );
+}
+
+function BatchFeedback({ actions }: { actions: Actions }) {
+    const results = Array.from(actions.results.values());
+    const failed = results
+        .filter((r) => r.outcome === "failed")
+        .map((r) => r.subject);
+    const finished = results
+        .filter((r) => r.outcome === "finished")
+        .map((r) => r.subject);
+    return (
+        <>
+            {(failed.length > 0 || actions.refreshFailed) && (
+                <div
+                    role="alert"
+                    className="px-3 py-2 text-xs text-red-300 break-words"
+                >
+                    {failed.length > 0 && (
+                        <p>
+                            Could not confirm the action for {failed.join(", ")}
+                            . Check the latest download status.
+                        </p>
+                    )}
+                    {actions.refreshFailed && (
+                        <p>
+                            Could not refresh downloads. Check progress again.
+                        </p>
+                    )}
+                </div>
+            )}
+            {finished.length > 0 && (
+                <p role="status" className="px-3 py-2 text-xs text-white/80">
+                    {finished.join(", ")} already finished before cancellation.
+                </p>
+            )}
+        </>
+    );
+}
+
+function ActiveHeader({ items, actions }: { items: Item[]; actions: Actions }) {
+    const eligible = items.filter(canCancelDownload);
+    return (
+        <div className="flex items-center justify-between px-3 py-2 border-b border-white/5">
+            <span role="status" className="text-xs text-white/70">
+                {actions.busy
+                    ? "Updating downloads…"
+                    : items.length + " active"}
+            </span>
+            {eligible.length > 0 && (
+                <button
+                    type="button"
+                    onClick={() => void actions.run(eligible, "cancel")}
+                    disabled={actions.busy}
+                    className="min-h-9 text-xs text-white/80 hover:text-red-400 disabled:opacity-50"
+                    title="Cancel only downloads that can be stopped here"
+                >
+                    Cancel all ({eligible.length})
+                </button>
+            )}
+        </div>
+    );
+}
+
+function visibleItems(item: Item, actions: Actions): Item[] {
+    const outcome = actions.results.get(activityDownloadKey(item))?.outcome;
+    if (
+        outcome === "finished" ||
+        outcome === "dismissed" ||
+        outcome === "cancelled"
+    )
+        return [];
+    if (
+        item.cancelAction === "cancel" &&
+        (outcome === "shared" ||
+            outcome === "lidarr" ||
+            outcome === "unavailable")
+    ) {
+        return [{ ...item, cancelAction: outcome }];
+    }
+    return [item];
+}
+
+/** Offer only supported stops. Dismissal hides a running library row without stopping work. */
+export function ActiveDownloadsTab({
+    downloads,
+    loading,
+    refreshFailed = false,
+    refetch,
+    queryEnabled = true,
+}: ActiveDownloadsTabProps) {
+    const query = useActiveDownloads({ enabled: queryEnabled });
+    const items = downloads ?? query.downloads;
+    const { downloadBatch } = useDownloadContext();
+    const actions = downloadActionsFor(
+        downloadBatch,
+        items,
+        refetch ?? query.refetch,
+    );
+    const stale = refreshFailed || (queryEnabled && !!query.error);
+    if (loading ?? query.isLoading) {
+        return (
+            <div role="status" className="flex justify-center py-8">
+                <GradientSpinner />
+                <span className="sr-only">Loading downloads</span>
             </div>
         );
     }
+    return (
+        <DownloadList
+            items={items}
+            actions={{
+                ...actions,
+                refreshFailed: actions.refreshFailed || stale,
+            }}
+        />
+    );
+}
 
+function DownloadList({ items, actions }: { items: Item[]; actions: Actions }) {
+    const visible = items.flatMap((item) => visibleItems(item, actions));
     return (
         <div className="flex flex-col h-full">
-            {/* Header */}
-            <div className="flex items-center justify-between px-3 py-2 border-b border-white/5">
-                <span className="text-xs text-white/40">
-                    {downloads.length} downloading
-                </span>
-                <div className="flex items-center gap-3">
-                    <button
-                        onClick={handleCancelAll}
-                        className="text-xs text-white/40 hover:text-red-400 transition-colors"
-                        title="Cancel all downloads"
-                    >
-                        Cancel all
-                    </button>
-                    <span className="flex items-center gap-1.5 text-xs text-green-400">
-                        <span className="w-1.5 h-1.5 rounded-full bg-green-400 animate-pulse" />
-                        Active
-                    </span>
-                </div>
-            </div>
-
-            {/* Download list */}
+            {visible.length > 0 && (
+                <ActiveHeader items={visible} actions={actions} />
+            )}
             <div className="flex-1 overflow-y-auto">
-                {downloads.map((download) => (
-                    <div
-                        key={download.id}
-                        className="px-3 py-3 border-b border-white/5 hover:bg-white/5 transition-colors group"
-                    >
-                        <div className="flex items-start gap-3">
-                            <div className="mt-0.5 shrink-0">
-                                {cancelling.has(download.id) ? (
-                                    <Loader2 className="w-4 h-4 text-white/40 animate-spin" />
-                                ) : (
-                                    <GradientSpinner size="sm" />
-                                )}
-                            </div>
-                            <div className="flex-1 min-w-0">
-                                <p className="text-sm font-medium text-white truncate">
-                                    {download.subject}
-                                </p>
-                                <div className="flex items-center gap-2 mt-1 flex-wrap">
-                                    <span
-                                        className={cn(
-                                            "text-xs font-medium capitalize",
-                                            download.status === "processing"
-                                                ? "text-blue-400"
-                                                : "text-yellow-400",
-                                        )}
-                                    >
-                                        {download.status}
-                                    </span>
-                                    {Boolean(download.metadata?.statusText) && (
-                                        <>
-                                            <span className="text-xs text-white/30">
-                                                •
-                                            </span>
-                                            <span
-                                                className={cn(
-                                                    "text-xs font-medium",
-                                                    download.metadata
-                                                        ?.currentSource ===
-                                                        "lidarr"
-                                                        ? "text-ai-hover"
-                                                        : download.metadata
-                                                                ?.currentSource ===
-                                                            "tidal"
-                                                          ? "text-cyan-400"
-                                                          : download.metadata
-                                                                  ?.currentSource ===
-                                                              "youtube"
-                                                            ? "text-red-400"
-                                                            : "text-teal-400",
-                                                )}
-                                            >
-                                                {String(
-                                                    download.metadata
-                                                        ?.statusText,
-                                                )}
-                                            </span>
-                                        </>
-                                    )}
-                                    <span className="text-xs text-white/30">
-                                        •
-                                    </span>
-                                    <span className="text-xs text-white/30 capitalize flex items-center gap-1">
-                                        {download.type === "album" ? (
-                                            <Disc className="w-3 h-3" />
-                                        ) : (
-                                            <Music className="w-3 h-3" />
-                                        )}
-                                        {download.type}
-                                    </span>
-                                    <span className="text-xs text-white/30">
-                                        •
-                                    </span>
-                                    <span className="text-xs text-white/30">
-                                        {formatRelativeTime(
-                                            download.createdAt,
-                                            {
-                                                justNowLabel: "Just started",
-                                                suffix: "",
-                                            },
-                                        )}
-                                    </span>
-                                </div>
-                            </div>
-                            <button
-                                onClick={() => handleCancel(download.id)}
-                                disabled={cancelling.has(download.id)}
-                                className="p-1 opacity-0 group-hover:opacity-100 hover:bg-white/10 rounded transition-all shrink-0"
-                                title="Cancel download"
-                            >
-                                <X className="w-4 h-4 text-white/40 hover:text-red-400" />
-                            </button>
-                        </div>
+                <BatchFeedback actions={actions} />
+                {visible.length === 0 && !actions.refreshFailed && (
+                    <div className="flex flex-col items-center py-12 text-center">
+                        <Download
+                            aria-hidden
+                            className="w-8 h-8 text-white/40 mb-3"
+                        />
+                        <p role="status" className="text-sm text-white/70">
+                            No active downloads
+                        </p>
                     </div>
-                ))}
+                )}
+                <ul aria-busy={actions.busy}>
+                    {visible.map((item) => (
+                        <DownloadRow
+                            key={activityDownloadKey(item)}
+                            item={item}
+                            actions={actions}
+                        />
+                    ))}
+                </ul>
             </div>
         </div>
     );

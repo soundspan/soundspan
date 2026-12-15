@@ -297,7 +297,18 @@ describe("notifications route runtime", () => {
             type: "album",
             targetMbid: "album-mbid",
             artistMbid: "artist-mbid",
-            metadata: {},
+            metadata: {
+                albumTitle: "Album",
+                artistName: "Artist",
+                expectedTracks: 12,
+                noFallback: true,
+                downloadId: "old",
+                source: "lidarr-auto-grab",
+                currentSource: "youtube",
+                youtubeAlbumJobId: "old-album",
+                lidarrAlbumId: 45,
+                interactiveDownload: true,
+            },
         });
         prisma.downloadJob.create.mockResolvedValueOnce({
             id: "job-new-generic",
@@ -348,6 +359,16 @@ describe("notifications route runtime", () => {
                 }),
             }),
         );
+        expect(
+            prisma.downloadJob.create.mock.calls[0][0].data.metadata,
+        ).toEqual({
+            artistName: "Artist",
+            albumTitle: "Album",
+            expectedTracks: 12,
+            noFallback: true,
+            queuedVia: "album-download-queue",
+            statusText: "Queued",
+        });
         resolveDispatch();
         await retryPromise;
         await flushAsyncWork();
@@ -405,7 +426,7 @@ describe("notifications route runtime", () => {
             type: "artist",
             targetMbid: "artist-target-mbid",
             artistMbid: "artist-mbid",
-            metadata: {},
+            metadata: { queuedVia: "artist-download-expansion" },
         });
         prisma.downloadJob.create.mockResolvedValueOnce({
             id: "job-new-artist",
@@ -419,6 +440,12 @@ describe("notifications route runtime", () => {
 
         await retryDownload(req, res);
 
+        expect(prisma.downloadJob.create).toHaveBeenCalledWith({
+            data: expect.objectContaining({
+                status: "processing",
+                startedAt: expect.any(Date),
+            }),
+        });
         expect(simpleDownloadManager.startDownload).toHaveBeenCalledWith(
             "job-new-artist",
             "Artist Name",
@@ -598,8 +625,22 @@ describe("notifications route runtime", () => {
         await getActiveDownloads(activeReq, activeRes);
         expect(activeRes.statusCode).toBe(200);
         expect(activeRes.body).toEqual([
-            { id: "active-1", status: "processing" },
+            {
+                id: "active-1",
+                status: "processing",
+                cancelAction: "unavailable",
+            },
         ]);
+        expect(prisma.downloadJob.findMany).toHaveBeenCalledWith(
+            expect.objectContaining({
+                take: 200,
+                where: {
+                    userId: "u1",
+                    status: { in: ["pending", "processing"] },
+                    cleared: false,
+                },
+            }),
+        );
 
         const clearReq = { user: { id: "u1" }, params: { id: "job-1" } } as any;
         const clearRes = createRes();
@@ -609,6 +650,9 @@ describe("notifications route runtime", () => {
             where: {
                 id: "job-1",
                 userId: "u1",
+                status: {
+                    in: ["completed", "failed", "exhausted", "processing"],
+                },
             },
             data: { cleared: true },
         });
@@ -624,6 +668,19 @@ describe("notifications route runtime", () => {
                 cleared: false,
             },
             data: { cleared: true },
+        });
+    });
+
+    it("does not confirm dismissal if no eligible row belongs to this listener", async () => {
+        prisma.downloadJob.updateMany.mockResolvedValueOnce({ count: 0 });
+        const res = createRes();
+        await clearDownload(
+            { user: { id: "u1" }, params: { id: "protected" } } as any,
+            res,
+        );
+        expect(res.statusCode).toBe(404);
+        expect(res.body).toEqual({
+            error: "Download not found or not dismissible",
         });
     });
 
@@ -1125,6 +1182,37 @@ describe("notifications route runtime", () => {
         });
     });
 
+    it("keeps the import identity and drops stale provider references on a Spotify retry", async () => {
+        const metadata = {
+            downloadType: "spotify_import",
+            spotifyImportJobId: "import-1",
+            artistName: "Artist",
+            albumTitle: "Album",
+        };
+        prisma.downloadJob.findFirst.mockResolvedValueOnce({
+            id: "failed",
+            targetMbid: "target",
+            metadata: {
+                ...metadata,
+                youtubeAlbumJobId: "old",
+                currentSource: "youtube",
+            },
+        });
+        getSystemSettings.mockResolvedValueOnce({ musicPath: "/music" });
+        soulseekService.searchAndDownloadBatch.mockResolvedValueOnce({
+            successful: 0,
+            files: [],
+        });
+        await retryDownload(
+            { user: { id: "u1" }, params: { id: "failed" } } as any,
+            createRes(),
+        );
+        await flushAsyncWork();
+        expect(
+            prisma.downloadJob.create.mock.calls[0][0].data.metadata,
+        ).toEqual({ ...metadata, retryAttempt: true });
+    });
+
     it("handles spotify_import retry async success/fallback/catch branches", async () => {
         prisma.downloadJob.findFirst.mockResolvedValueOnce({
             id: "job-spotify-success",
@@ -1224,6 +1312,7 @@ describe("notifications route runtime", () => {
                 where: { id: "job-new-spotify-lidarr-fail" },
                 data: expect.objectContaining({
                     status: "pending",
+                    cleared: false,
                     metadata: expect.objectContaining({
                         queuedVia: "album-download-queue",
                         statusText: "Queued",

@@ -210,6 +210,16 @@ Album downloads run through a queue. One album downloads at a time across the wh
 - A download that delivers only part of an album is reported as `Partial download: N/M tracks` instead of claiming success.
 - If the requested album cannot be found on the primary source, the job moves to your configured fallback source or fails with a clear reason. It never substitutes a different release.
 
+#### Stopping or dismissing downloads
+
+Open `Activity → Active` as an admin to see your active downloads.
+
+- `Cancel` stops a queued album or artist download before its worker starts. Cancelling an artist does not stop albums already queued separately. Approved music requests and playlist imports keep their downloads.
+- YouTube video downloads have their own stop control. `Cancellation pending` means the provider has yet to confirm the stop.
+- `Cancel all` applies to the displayed jobs with a Cancel button. Its count excludes protected and unsupported jobs. If a stop fails, check the named jobs and retry each one that still needs to stop.
+- `Manage in Lidarr` means the transfer stays active. Lidarr queue removal can delete downloaded data. Soundspan leaves the transfer, files and monitoring settings alone.
+- `Dismiss` hides a running library download from your Activity. Work continues. A fallback that returns to the queue can appear again. Clearing history only hides finished entries.
+
 Technical admin configuration and security notes are in [`CONFIGURATION_AND_SECURITY.md`](CONFIGURATION_AND_SECURITY.md).
 
 ### Sharing libraries between servers (Federation)
