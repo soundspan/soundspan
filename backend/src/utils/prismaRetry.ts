@@ -78,9 +78,15 @@ export async function withPrismaRetry<T>(
                 throw error;
             }
             const prefix = options.labelPrefix ? `${options.labelPrefix} ` : "";
+            // Known errors passed the code allowlist above. Connection messages
+            // and stack traces may include database or request details.
+            const code =
+                error instanceof Prisma.PrismaClientKnownRequestError
+                    ? error.code
+                    : "transient";
             log.warn(
                 `${prefix}${label} failed (attempt ${attempt}/${attempts}), retrying`,
-                error,
+                { code },
             );
             await reconnectForRetry(error, options);
             await new Promise((resolve) =>

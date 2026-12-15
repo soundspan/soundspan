@@ -387,7 +387,7 @@ describe("queueCleaner", () => {
             expect.stringContaining(
                 "reconcileWithLocalLibrary.downloadJob.findMany.processing failed",
             ),
-            expect.any(Error),
+            { code: "transient" },
         );
     });
 

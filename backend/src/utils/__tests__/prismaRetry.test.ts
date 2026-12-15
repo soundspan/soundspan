@@ -42,7 +42,9 @@ describe("withPrismaRetry", () => {
         jest.useFakeTimers();
         const operation = jest
             .fn()
-            .mockRejectedValueOnce(new Error("Connection reset"))
+            .mockRejectedValueOnce(
+                new Error("Connection reset: private connection details"),
+            )
             .mockResolvedValueOnce("ok");
 
         const result = withPrismaRetry("test.read", operation, {
@@ -52,6 +54,13 @@ describe("withPrismaRetry", () => {
 
         await expect(result).resolves.toBe("ok");
         expect(operation).toHaveBeenCalledTimes(2);
+        expect(mockWarn).toHaveBeenCalledWith(
+            expect.stringContaining("test.read failed (attempt 1/3), retrying"),
+            { code: "transient" },
+        );
+        expect(JSON.stringify(mockWarn.mock.calls)).not.toContain(
+            "private connection details",
+        );
         expect(mockConnect).toHaveBeenCalledTimes(1);
         jest.useRealTimers();
     });
@@ -77,6 +86,10 @@ describe("withPrismaRetry", () => {
 
         await expect(result).resolves.toBe("ok");
         expect(mockDisconnect).toHaveBeenCalledTimes(1);
+        expect(mockWarn).toHaveBeenCalledWith(
+            expect.stringContaining("test.enrichment"),
+            { code: "P2037" },
+        );
         expect(mockConnect).toHaveBeenCalledTimes(1);
         jest.useRealTimers();
     });

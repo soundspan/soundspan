@@ -4,7 +4,10 @@ import { logger } from "../utils/logger";
 import { z } from "zod";
 import { requireAdmin, requireAuthOrToken } from "../middleware/auth";
 import { prisma } from "../utils/db";
-import { sessionLog } from "../utils/playlistLogger";
+import {
+    sendRouteError,
+    sendInternalRouteError,
+} from "../utils/routeErrorResponse";
 import { trackMappingService } from "../services/trackMappingService";
 import {
     formatUnifiedTrackItem,
@@ -26,8 +29,7 @@ import {
     requirePlaylistMutationLock,
     reorderLockedPlaylistItems,
 } from "../services/playlistMutationLock";
-import { requestCoalescedLibraryScan } from "../services/coalescedLibraryScan";
-import { patchDownloadJobMetadataFrom } from "../services/downloadJobStatus";
+import { retryPendingTrack } from "../services/download/pendingTrackRetry";
 
 const router = Router();
 
@@ -1890,7 +1892,7 @@ router.get("/:id/pending/:trackId/preview", async (req, res) => {
  * /api/playlists/{id}/pending/{trackId}/retry:
  *   post:
  *     summary: Retry downloading a pending track from Soulseek (admin only)
- *     description: Returns immediately and downloads in background. Triggers a library scan after download.
+ *     description: Searches for a track on a playlist owned by the admin. Starts a background download for a match. Requests a scan when the active job completes.
  *     tags: [Playlists]
  *     security:
  *       - apiKeyAuth: []
@@ -1932,259 +1934,32 @@ router.get("/:id/pending/:trackId/preview", async (req, res) => {
  */
 router.post(pendingRetryPath, requireAdmin, async (req: RetryRequest, res) => {
     try {
-        const userId = req.user!.id;
-        const { id: playlistId, trackId: pendingTrackId } = req.params;
-
-        sessionLog(
-            "PENDING-RETRY",
-            `Request: userId=${userId} playlistId=${playlistId} pendingTrackId=${pendingTrackId}`,
-        );
-
-        // Check ownership
-        const playlist = await prisma.playlist.findUnique({
-            where: { id: playlistId },
+        const result = await retryPendingTrack({
+            userId: req.user!.id,
+            playlistId: req.params.id,
+            pendingTrackId: req.params.trackId,
         });
-
-        if (!playlist) {
-            sessionLog(
-                "PENDING-RETRY",
-                `Playlist not found: ${playlistId}`,
-                "WARN",
-            );
-            return res.status(404).json({ error: "Playlist not found" });
-        }
-
-        if (playlist.userId !== userId) {
-            sessionLog(
-                "PENDING-RETRY",
-                `Access denied: playlistId=${playlistId} userId=${userId}`,
-                "WARN",
-            );
-            return res.status(403).json({ error: "Access denied" });
-        }
-
-        // Get the pending track
-        const pendingTrack = await prisma.playlistPendingTrack.findUnique({
-            where: { id: pendingTrackId, playlistId },
-        });
-
-        if (!pendingTrack) {
-            sessionLog(
-                "PENDING-RETRY",
-                `Pending track not found: ${pendingTrackId}`,
-                "WARN",
-            );
-            return res.status(404).json({ error: "Pending track not found" });
-        }
-
-        sessionLog(
-            "PENDING-RETRY",
-            `Pending track: artist="${pendingTrack.spotifyArtist}" title="${pendingTrack.spotifyTitle}" album="${pendingTrack.spotifyAlbum}"`,
-        );
-
-        // Create a DownloadJob so this retry appears in Activity (active/history)
-        const retryTargetId =
-            pendingTrack.albumMbid ||
-            pendingTrack.artistMbid ||
-            `pendingTrack:${pendingTrack.id}`;
-
-        const downloadJob = await prisma.downloadJob.create({
-            data: {
-                userId,
-                subject: `${pendingTrack.spotifyArtist} - ${pendingTrack.spotifyTitle}`,
-                type: "track",
-                targetMbid: retryTargetId,
-                artistMbid: pendingTrack.artistMbid,
-                status: "processing",
-                attempts: 1,
-                startedAt: new Date(),
-                metadata: {
-                    downloadType: "pending-track-retry",
-                    source: "soulseek",
-                    playlistId,
-                    pendingTrackId,
-                    spotifyArtist: pendingTrack.spotifyArtist,
-                    spotifyTitle: pendingTrack.spotifyTitle,
-                    spotifyAlbum: pendingTrack.spotifyAlbum,
-                    albumMbid: pendingTrack.albumMbid,
-                },
-            },
-        });
-
-        sessionLog(
-            "PENDING-RETRY",
-            `Created download job: downloadJobId=${downloadJob.id} target=${retryTargetId}`,
-        );
-
-        // Import soulseek service and try to download
-        const { soulseekService } = await import("../services/soulseek");
-        const { getSystemSettings } = await import("../utils/systemSettings");
-
-        const settings = await getSystemSettings();
-        if (!settings?.musicPath) {
-            sessionLog("PENDING-RETRY", `Music path not configured`, "WARN");
-            await failDownloadJob(downloadJob.id, "Music path not configured");
-            return res.status(400).json({ error: "Music path not configured" });
-        }
-
-        if (!settings?.soulseekUsername || !settings?.soulseekPassword) {
-            sessionLog(
-                "PENDING-RETRY",
-                `Soulseek credentials not configured`,
-                "WARN",
-            );
-            await failDownloadJob(
-                downloadJob.id,
-                "Soulseek credentials not configured",
-            );
-            return res
-                .status(400)
-                .json({ error: "Soulseek credentials not configured" });
-        }
-
-        // Use a better album name if possible - extract from stored title or use artist name
-        const albumName =
-            pendingTrack.spotifyAlbum !== "Unknown Album"
-                ? pendingTrack.spotifyAlbum
-                : pendingTrack.spotifyArtist; // Use artist as fallback folder name
-
-        logger.debug(
-            `[Retry] Starting download for: ${pendingTrack.spotifyArtist} - ${pendingTrack.spotifyTitle}`,
-        );
-        sessionLog(
-            "PENDING-RETRY",
-            `Search: ${pendingTrack.spotifyArtist} - ${pendingTrack.spotifyTitle}`,
-        );
-
-        // First do a quick search to see if track is available (15s timeout)
-        // This way we can tell the user immediately if it's not found
-        const searchResult = await soulseekService.searchTrack(
-            pendingTrack.spotifyArtist,
-            pendingTrack.spotifyTitle,
-        );
-
-        if (!searchResult.found || searchResult.allMatches.length === 0) {
-            logger.debug(`[Retry] No results found on Soulseek`);
-            sessionLog("PENDING-RETRY", `No results found on Soulseek`, "INFO");
-
-            await failDownloadJob(downloadJob.id, "No matching files found");
-
-            return res.status(200).json({
+        if (result.kind === "denied")
+            return sendRouteError(res, 403, "Access denied");
+        if (result.kind === "missing")
+            return sendRouteError(res, 404, result.message);
+        if (result.kind === "configuration")
+            return sendRouteError(res, 400, result.message);
+        if (result.kind === "empty")
+            return res.json({
                 success: false,
                 message: "Track not found on Soulseek",
-                error: "No matching files found",
+                error: result.message,
             });
-        }
-
-        logger.debug(
-            `[Retry] ✓ Found ${searchResult.allMatches.length} results, starting download in background`,
-        );
-        sessionLog(
-            "PENDING-RETRY",
-            `Found ${searchResult.allMatches.length} candidate(s); starting background download`,
-        );
-
-        // Return immediately - download happens in background
-        res.json({
+        return res.json({
             success: true,
             message: "Download started",
-            note: `Found ${searchResult.allMatches.length} sources. Downloading... Track will appear after scan.`,
-            downloadJobId: downloadJob.id,
+            note: `Found ${result.count} sources. Downloading... Track will appear after scan.`,
+            downloadJobId: result.jobId,
         });
-
-        // Start download in background (don't await)
-        soulseekService
-            .downloadBestMatch(
-                pendingTrack.spotifyArtist,
-                pendingTrack.spotifyTitle,
-                albumName,
-                searchResult.allMatches,
-                settings.musicPath,
-            )
-            .then(async (result) => {
-                if (result.success) {
-                    logger.debug(
-                        `[Retry] ✓ Download complete: ${result.filePath}`,
-                    );
-                    sessionLog(
-                        "PENDING-RETRY",
-                        `Download complete: filePath=${result.filePath}`,
-                    );
-
-                    await patchDownloadJobMetadataFrom(
-                        downloadJob.metadata,
-                        downloadJob.id,
-                        { filePath: result.filePath },
-                        {
-                            status: "completed",
-                            completedAt: new Date(),
-                        },
-                    );
-
-                    // Trigger a library scan to add the track and reconcile pending
-                    try {
-                        await requestCoalescedLibraryScan(
-                            userId,
-                            "retry-pending-track",
-                        );
-                        logger.debug(
-                            `[Retry] Queued library scan to reconcile pending tracks`,
-                        );
-                        sessionLog(
-                            "PENDING-RETRY",
-                            "Queued coalesced library scan",
-                        );
-                    } catch (scanError) {
-                        logger.error(
-                            `[Retry] Failed to queue scan:`,
-                            scanError,
-                        );
-                        // Keep raw exception detail out of the persistent session log.
-                        sessionLog(
-                            "PENDING-RETRY",
-                            "Failed to queue scan (raw detail in server log)",
-                            "ERROR",
-                        );
-                    }
-                } else {
-                    logger.debug(`[Retry] Download failed: ${result.error}`);
-                    // Keep raw exception detail out of the persistent session log.
-                    sessionLog(
-                        "PENDING-RETRY",
-                        "Download failed (raw detail in server log)",
-                        "WARN",
-                    );
-
-                    await failDownloadJob(
-                        downloadJob.id,
-                        result.error || "Download failed",
-                    );
-                }
-            })
-            .catch((error) => {
-                logger.error(`[Retry] Download error:`, error);
-                // Keep raw exception detail out of the persistent session log.
-                sessionLog(
-                    "PENDING-RETRY",
-                    "Download exception (raw detail in server log)",
-                    "ERROR",
-                );
-
-                // downloadJob rows (including error) are returned to the owning user via GET /api/downloads.
-                failDownloadJob(downloadJob.id, "Download exception").catch(
-                    () => undefined,
-                );
-            });
-    } catch (error: any) {
-        logger.error("Retry pending track error:", error);
-        sessionLog(
-            "PENDING-RETRY",
-            "Handler error (raw detail in server log)",
-            "ERROR",
-        );
-        res.status(500).json({
-            error: "Failed to retry download",
-        });
+    } catch {
+        logger.child("PendingTrackRetry").error("Failed to retry download");
+        return sendInternalRouteError(res, "Failed to retry download");
     }
 });
 
@@ -2259,4 +2034,3 @@ router.post("/:id/pending/reconcile", async (req, res) => {
 });
 
 export default router;
-import { failDownloadJob } from "../services/downloadJobStatus";

@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Activity and playlist retries check that the pending track belongs to the playlist. A delayed queue error or failed library scan preserves the download result. Retry errors omit provider details.
 - Lidarr reconciliation leaves YouTube Music, TIDAL and Soulseek album jobs with their own processors. Late queue updates preserve cancelled jobs and replacement transfers.
 - Activity distinguishes cancelling queued downloads from dismissing running transfers. Approved requests keep their jobs. Cancel all limits simultaneous requests and identifies downloads that need attention.
 - Album and artist workers skip cancelled or missing jobs. Library scans, import recovery and pending-job cleanup preserve jobs that finished while reconciliation was running.

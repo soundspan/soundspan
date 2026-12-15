@@ -73,6 +73,7 @@ describe("album download queue service", () => {
         mockDownloadJobFindMany.mockResolvedValue([]);
         mockDownloadJobFindUnique.mockResolvedValue({
             metadata: { preserved: true },
+            updatedAt: new Date(100),
         });
         mockDownloadJobUpdate.mockResolvedValue({});
         mockDownloadJobUpdateMany.mockResolvedValue({ count: 1 });
@@ -106,8 +107,13 @@ describe("album download queue service", () => {
 
         await expect(enqueueAlbumDownload(payload)).rejects.toBe(enqueueError);
 
-        expect(mockDownloadJobUpdate).toHaveBeenCalledWith({
-            where: { id: payload.jobId },
+        expect(mockDownloadJobUpdateMany).toHaveBeenCalledWith({
+            where: {
+                id: payload.jobId,
+                status: "pending",
+                updatedAt: new Date(100),
+                OR: expect.any(Array),
+            },
             data: {
                 metadata: {
                     preserved: true,
@@ -152,8 +158,13 @@ describe("album download queue service", () => {
             }),
         ).rejects.toBe(enqueueError);
 
-        expect(mockDownloadJobUpdate).toHaveBeenCalledWith({
-            where: { id: "artist-job-1" },
+        expect(mockDownloadJobUpdateMany).toHaveBeenCalledWith({
+            where: {
+                id: "artist-job-1",
+                status: "pending",
+                updatedAt: new Date(100),
+                OR: expect.any(Array),
+            },
             data: {
                 metadata: {
                     preserved: true,
@@ -167,15 +178,45 @@ describe("album download queue service", () => {
         const enqueueError = new Error("redis unavailable");
         const persistenceError = new Error("database unavailable");
         mockQueueAdd.mockRejectedValueOnce(enqueueError);
-        mockDownloadJobUpdate.mockRejectedValueOnce(persistenceError);
+        mockDownloadJobUpdateMany.mockRejectedValueOnce(persistenceError);
 
         await expect(enqueueAlbumDownload(payload)).rejects.toBe(enqueueError);
 
         expect(mockLoggerError).toHaveBeenCalledWith(
             "Failed to persist album download queue admission failure",
-            { jobId: payload.jobId, error: persistenceError },
+            { jobId: payload.jobId },
         );
     });
+
+    it("leaves already claimed or terminal jobs alone after a late queue rejection", async () => {
+        const enqueueError = new Error("Redis unavailable");
+        mockQueueAdd.mockRejectedValueOnce(enqueueError);
+        mockDownloadJobFindUnique.mockResolvedValueOnce(null);
+        await expect(enqueueAlbumDownload(payload)).rejects.toBe(enqueueError);
+        expect(mockDownloadJobFindUnique).toHaveBeenCalledWith(
+            expect.objectContaining({
+                where: { id: payload.jobId, status: "pending" },
+            }),
+        );
+        expect(mockDownloadJobUpdateMany).not.toHaveBeenCalled();
+        expect(mockDownloadJobUpdate).not.toHaveBeenCalled();
+    });
+
+    it.each(["soulseek", "youtube", "tidal"])(
+        "does not replace live %s progress with an admission failure",
+        async (currentSource) => {
+            const enqueueError = new Error("Redis unavailable");
+            mockQueueAdd.mockRejectedValueOnce(enqueueError);
+            mockDownloadJobFindUnique.mockResolvedValueOnce({
+                metadata: { currentSource, statusText: "In progress" },
+                updatedAt: new Date(150),
+            });
+            await expect(enqueueAlbumDownload(payload)).rejects.toBe(
+                enqueueError,
+            );
+            expect(mockDownloadJobUpdateMany).not.toHaveBeenCalled();
+        },
+    );
 
     it("swallows background enqueue rejection after final logging", async () => {
         const enqueueError = new Error("redis unavailable");
@@ -186,7 +227,7 @@ describe("album download queue service", () => {
 
         expect(mockLoggerError).toHaveBeenCalledWith(
             "Album download enqueue failed",
-            { jobId: payload.jobId, error: enqueueError },
+            { jobId: payload.jobId },
         );
     });
 

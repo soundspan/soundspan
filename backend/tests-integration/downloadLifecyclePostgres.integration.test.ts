@@ -72,6 +72,11 @@ import {
     processScan,
     type ScanJobData,
 } from "../src/workers/processors/scanProcessor";
+import { retryFailedDownload } from "../src/services/download/notificationRetry";
+import {
+    createRetryJob,
+    updateSoulseekRetry,
+} from "../src/services/download/retryJob";
 import { queueCleaner } from "../src/jobs/queueCleaner";
 import { Prisma } from "@prisma/client";
 import { simpleDownloadManager } from "../src/services/simpleDownloadManager";
@@ -169,6 +174,181 @@ function snapshot(): ReconciliationSnapshot {
 
 async function stored(id: string) {
     return prisma.downloadJob.findUniqueOrThrow({ where: { id } });
+}
+
+function testRetryHistory() {
+    it("dismisses a failed row in the same transaction as its accepted replacement", async () => {
+        const original = await seedDownload("history", "failed");
+        const result = await retryFailedDownload(original.id, userId);
+        if ("kind" in result)
+            throw new Error("The owned job must be retryable");
+        expect(result.success).toBe(true);
+        expect((await stored(original.id)).cleared).toBe(true);
+        expect(await stored(result.newJobId)).toMatchObject({
+            status: "pending",
+            userId,
+            targetMbid: original.targetMbid,
+        });
+        expect(enqueueAlbumDownloadInBackground).toHaveBeenCalledWith(
+            expect.objectContaining({ jobId: result.newJobId }),
+        );
+    });
+
+    it("leaves history visible if an active album already occupies the target", async () => {
+        const original = await seedDownload("duplicate-retry", "exhausted");
+        await prisma.downloadJob.create({
+            data: {
+                userId,
+                subject: original.subject,
+                type: original.type,
+                targetMbid: original.targetMbid,
+                status: "processing",
+            },
+        });
+        await expect(
+            retryFailedDownload(original.id, userId),
+        ).rejects.toMatchObject({ code: "P2002" });
+        expect(await stored(original.id)).toEqual(original);
+        expect(enqueueAlbumDownloadInBackground).not.toHaveBeenCalled();
+    });
+
+    it("rolls back a replacement if the history row ceased to be retryable", async () => {
+        const original = await seedDownload("lost-retry", "completed");
+        await expect(
+            createRetryJob(
+                {
+                    userId,
+                    subject: original.subject,
+                    type: original.type,
+                    targetMbid: original.targetMbid,
+                    status: "processing",
+                },
+                original.id,
+            ),
+        ).rejects.toMatchObject({ code: "P2025" });
+        expect(await stored(original.id)).toEqual(original);
+        expect(
+            await prisma.downloadJob.count({
+                where: { targetMbid: original.targetMbid },
+            }),
+        ).toBe(1);
+    });
+}
+
+function testInlineTimeout() {
+    it.each(["spotify_import", "pending-track-retry"])(
+        "keeps a live %s retry through a slow search and peer attempts",
+        async (downloadType) => {
+            const original = await seedProviderJob("soulseek");
+            const startedAt = new Date(Date.now() - 6 * 60_000);
+            const live = await prisma.downloadJob.update({
+                where: { id: original.id },
+                data: {
+                    startedAt,
+                    createdAt: startedAt,
+                    metadata: {
+                        currentSource: "soulseek",
+                        downloadType,
+                        retryAttempt: true,
+                    },
+                },
+            });
+            expect(
+                await simpleDownloadManager.markStaleJobsAsFailed(snapshot()),
+            ).toBe(0);
+            expect(await stored(original.id)).toEqual(live);
+            expect(
+                await updateSoulseekRetry(original.id, {
+                    status: "completed",
+                    completedAt: new Date(),
+                }),
+            ).toBe(true);
+        },
+    );
+}
+function testInlineOwnership() {
+    it("rejects an old inline write after a queued worker selects the same provider", async () => {
+        const job = await seedProviderJob("soulseek");
+        expect(
+            await updateSoulseekRetry(job.id, {
+                status: "failed",
+                error: "Download failed",
+            }),
+        ).toBe(false);
+        expect(await stored(job.id)).toEqual(job);
+    });
+    it("guards an inline success on the active provider at write time", async () => {
+        const job = await seedProviderJob("soulseek");
+        await prisma.downloadJob.update({
+            where: { id: job.id },
+            data: {
+                metadata: {
+                    currentSource: "soulseek",
+                    downloadType: "pending-track-retry",
+                },
+            },
+        });
+        const completedAt = new Date();
+        expect(
+            await updateSoulseekRetry(job.id, {
+                status: "completed",
+                completedAt,
+            }),
+        ).toBe(true);
+        expect(await updateSoulseekRetry(job.id, { status: "failed" })).toBe(
+            false,
+        );
+        expect(await stored(job.id)).toMatchObject({
+            status: "completed",
+            completedAt,
+        });
+    });
+}
+function testAbandonedRetry() {
+    it.each(["spotify_import", "pending-track-retry"])(
+        "expires an abandoned inline %s without handing it to Lidarr",
+        async (downloadType) => {
+            const original = await seedProviderJob("soulseek");
+            const metadata = {
+                currentSource: "soulseek",
+                downloadType,
+                retryAttempt: true,
+                artistMbid: "artist",
+            };
+            await prisma.downloadJob.update({
+                where: { id: original.id },
+                data: { metadata },
+            });
+            expect(
+                await simpleDownloadManager.markStaleJobsAsFailed(snapshot()),
+            ).toBe(1);
+            expect(await stored(original.id)).toMatchObject({
+                status: "failed",
+                error: "Download timed out",
+                completedAt: expect.any(Date),
+            });
+            expect(lidarrService.getArtistAlbums).not.toHaveBeenCalled();
+            expect(lidarrService.blocklistAndRemove).not.toHaveBeenCalled();
+        },
+    );
+
+    it("keeps a queued Spotify fallback under worker ownership on Soulseek", async () => {
+        const job = await seedProviderJob("soulseek");
+        const metadata = {
+            currentSource: "soulseek",
+            downloadType: "spotify_import",
+            retryAttempt: true,
+            queuedVia: "album-download-queue",
+        };
+        const fallback = await prisma.downloadJob.update({
+            where: { id: job.id },
+            data: { metadata },
+        });
+        expect(
+            await simpleDownloadManager.markStaleJobsAsFailed(snapshot()),
+        ).toBe(0);
+        expect(await stored(job.id)).toEqual(fallback);
+    });
 }
 
 function testProviderReconciliation() {
@@ -888,6 +1068,10 @@ describeWithPostgres("durable download lifecycle", () => {
     describe("in-flight timeout", testInFlightRace);
     describe("stale transitions", testStaleTransitions);
     describe("provider ownership", testProviderReconciliation);
+    describe("retry history", testRetryHistory);
+    describe("live retry timeout", testInlineTimeout);
+    describe("inline retry owners", testInlineOwnership);
+    describe("abandoned retries", testAbandonedRetry);
     describe("late failures", testLateFailure);
     describe("legacy sources", testLegacySources);
     describe("provider failures", testCrossProviderFailure);

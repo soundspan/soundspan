@@ -66,7 +66,10 @@ Start-here guide for business logic modules in `backend/src/services`.
 | `backend/src/services/download/downloadJobNotificationSubscriber.ts` | Notification-policy subscriber and delivery side effects |
 | `backend/src/services/download/lidarrQueueReconciler.ts` | Snapshot-based Lidarr library and queue reconciliation |
 | `backend/src/services/download/lidarrWebhookJobs.ts` | Transactional matching and replay handling for Lidarr callbacks |
+| `backend/src/services/download/notificationRetry.ts` | Retry dispatch for owned Activity history and Spotify import fallback |
+| `backend/src/services/download/pendingTrackRetry.ts` | Playlist ownership checks, pending-track search and retry dispatch |
 | `backend/src/services/download/providerOwnership.ts` | Provider ownership predicates for reconciliation reads and writes |
+| `backend/src/services/download/retryJob.ts` | Atomic history replacement, guarded retry outcomes and follow-up scans |
 | `backend/src/services/download/staleDownloadSweeper.ts` | Time-window-based stale download cleanup |
 | `backend/src/services/embeddingSpaceLifecycle.ts` | Blue/green embedding-space cutover and retirement cleanup |
 | `backend/src/services/embeddingSpaces.ts` | Provider-space registry resolution, active cache, and worker target |
