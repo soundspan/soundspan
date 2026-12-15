@@ -22,10 +22,6 @@ describe("prisma connection resilience contract", () => {
         path.resolve(__dirname, "../workers/organizeSingles.ts"),
         "utf8",
     );
-    const dbSource = fs.readFileSync(
-        path.resolve(__dirname, "../utils/db.ts"),
-        "utf8",
-    );
 
     it("treats Prisma P2037 too-many-connections errors as transient in high-volume enrichment paths", () => {
         expect(enrichmentRetrySource).toContain("P2037");
@@ -42,21 +38,6 @@ describe("prisma connection resilience contract", () => {
         expect(organizeSinglesSource).toContain(
             'import { prisma } from "../utils/db"',
         );
-    });
-
-    it("uses role-aware pool defaults so backend workers do not overrun postgres connections", () => {
-        expect(dbSource).toContain("BACKEND_PROCESS_ROLE");
-        expect(dbSource).toContain("DATABASE_POOL_SIZE");
-        expect(dbSource).toContain("worker");
-        expect(dbSource).toContain("api: 8");
-        expect(dbSource).toContain("worker: 4");
-        expect(dbSource).toContain("all: 12");
-    });
-
-    it("infers worker role from worker entrypoint when BACKEND_PROCESS_ROLE is unset", () => {
-        expect(dbSource).toContain("process.argv");
-        expect(dbSource).toContain("worker.js");
-        expect(dbSource).toContain("role-inferred");
     });
 
     it("uses transactional enrichment progress reads to reduce connection churn under HA load", () => {

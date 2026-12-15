@@ -25,6 +25,8 @@ services:
             # An explicit DATABASE_URL passes through unchanged. When empty, the
             # app constructs it from these components and URL-encodes credentials.
             DATABASE_URL: "${DATABASE_URL:-}"
+            DATABASE_POOL_SIZE:
+            DATABASE_POOL_TIMEOUT:
             POSTGRES_HOST: postgres
             POSTGRES_PORT: "5432"
             POSTGRES_USER: ${POSTGRES_USER:-soundspan}
@@ -250,6 +252,8 @@ services:
             # Keep the component path identical to the API service. The worker
             # constructs an encoded URL unless an explicit DATABASE_URL is set.
             DATABASE_URL: "${DATABASE_URL:-}"
+            DATABASE_POOL_SIZE:
+            DATABASE_POOL_TIMEOUT:
             POSTGRES_HOST: postgres
             POSTGRES_PORT: "5432"
             POSTGRES_USER: ${POSTGRES_USER:-soundspan}
@@ -336,7 +340,7 @@ services:
                     "CMD",
                     "node",
                     "-e",
-                    "const http=require('http');const port=Number(process.env.WORKER_HEALTH_PORT||3010);const req=http.request({host:'127.0.0.1',port,path:'/health/live',method:'GET',timeout:5000},res=>process.exit(res.statusCode>=200&&res.statusCode<400?0:1));req.on('error',()=>process.exit(1));req.on('timeout',()=>{req.destroy();process.exit(1)});req.end();",
+                    "const http=require('http');const port=require('./dist/config/processRuntime').processRuntime.workerHealthPort;const req=http.request({host:'127.0.0.1',port,path:'/health/live',method:'GET',timeout:5000},res=>process.exit(res.statusCode>=200&&res.statusCode<400?0:1));req.on('error',()=>process.exit(1));req.on('timeout',()=>{req.destroy();process.exit(1)});req.end();",
                 ]
             interval: 30s
             timeout: 10s

@@ -67,6 +67,8 @@ When `backendWorker.enabled=true`, the chart automatically sets:
 - backend API pods: `BACKEND_PROCESS_ROLE=api`
 - backend worker pod(s): `BACKEND_PROCESS_ROLE=worker`
 
+The shared Prisma pool defaults to 12 connections per combined process, eight per API process and four per worker process. To override the pool size or its timeout in seconds, set `DATABASE_POOL_SIZE` or `DATABASE_POOL_TIMEOUT` in the corresponding `aio.env`, `backend.env` or `backendWorker.env` map. Budget for [all replicas and other database clients](../../docs/ARCHITECTURE.md#backend-process-roles).
+
 By default, worker pods use the dedicated worker image:
 - `ghcr.io/soundspan/soundspan-backend-worker:<tag>`
 

@@ -7,8 +7,10 @@ jest.mock("../../utils/logger", () => ({
     },
 }));
 
-// config transitively constructs the Prisma client; the watcher under test
-// only needs the sidecar base URL for the singleton's axios instance.
+// Isolate the watcher from database construction through system settings.
+jest.mock("../../utils/systemSettings", () => ({
+    getSystemSettings: jest.fn(),
+}));
 jest.mock("../../config", () => ({
     config: {
         ytmusicStreamer: { url: "http://127.0.0.1:8586" },

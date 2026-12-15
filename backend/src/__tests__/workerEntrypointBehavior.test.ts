@@ -295,39 +295,53 @@ describe("worker entrypoint behavior", () => {
     });
 
     it("warns and defaults to worker role for invalid BACKEND_PROCESS_ROLE", async () => {
+        const argv = jest.replaceProperty(process, "argv", [
+            process.execPath,
+            "/app/dist/worker.js",
+        ]);
         const { logger } = setupWorkerRuntime({
             envOverrides: { BACKEND_PROCESS_ROLE: "invalid-role" },
         });
 
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        require("../worker");
-        await Promise.resolve();
-        await Promise.resolve();
-
+        try {
+            await import("../worker");
+            await waitForWorkerReadyLog(logger);
+        } finally {
+            argv.restore();
+        }
+        expect((await import("../workers")).startWorkers).toHaveBeenCalledTimes(
+            1,
+        );
+        expect(JSON.stringify(logger.warn.mock.calls)).not.toContain(
+            "invalid-role",
+        );
         expect(logger.warn).toHaveBeenCalledWith(
-            'Invalid BACKEND_PROCESS_ROLE="invalid-role", defaulting to "worker"',
+            'Invalid BACKEND_PROCESS_ROLE, defaulting to "worker"',
         );
     });
 
-    it("warns and defaults WORKER_HEALTH_PORT when configured port is invalid", async () => {
-        const { logger, server } = setupWorkerRuntime({
-            envOverrides: { WORKER_HEALTH_PORT: "bad-port" },
-        });
+    it.each(["bad-port", "+3031", "3031.0", "3031junk", "65536", "0", "-1"])(
+        "warns and defaults a worker port of %s",
+        async (invalidPort) => {
+            const { logger, server } = setupWorkerRuntime({
+                envOverrides: { WORKER_HEALTH_PORT: invalidPort },
+            });
 
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        require("../worker");
-        await Promise.resolve();
-        await Promise.resolve();
+            // eslint-disable-next-line @typescript-eslint/no-var-requires
+            require("../worker");
+            await Promise.resolve();
+            await Promise.resolve();
 
-        expect(server.listen).toHaveBeenCalledWith(
-            3010,
-            "0.0.0.0",
-            expect.any(Function),
-        );
-        expect(logger.warn).toHaveBeenCalledWith(
-            'Invalid WORKER_HEALTH_PORT="bad-port", defaulting to 3010',
-        );
-    });
+            expect(server.listen).toHaveBeenCalledWith(
+                3010,
+                "0.0.0.0",
+                expect.any(Function),
+            );
+            expect(logger.warn).toHaveBeenCalledWith(
+                "Invalid WORKER_HEALTH_PORT, defaulting to 3010",
+            );
+        },
+    );
 
     it("serves health routes with expected live/ready/not-found semantics", async () => {
         const { requestHandler } = setupWorkerRuntime();

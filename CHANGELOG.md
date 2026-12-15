@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The combined server uses its documented 12-connection database pool when the process role is unset. Compose forwards explicit pool size and timeout settings to each backend process. Invalid numeric settings cannot supply a partial value or overflow a timer.
 - Local playback rebuilds cached audio when the source size or modification time changes, even before the next scan. Missing or truncated outputs trigger a fresh encode. A missing local recording returns “Track not available.”
 - Soulseek album batches share a bounded search queue. Disconnects and shutdown stop waiting searches and cancel active batch transfers. Each transfer attempt uses a separate temporary file.
 - TIDAL download account checks and searches retry at most once after an authorization failure. A delayed token refresh cannot replace a newer sign-in or switch the account on a retry.

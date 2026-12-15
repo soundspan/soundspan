@@ -472,6 +472,9 @@ describe("api entrypoint runtime behavior", () => {
     }
 
     beforeEach(() => {
+        jest.doMock("../services/federationCredentials", () => ({
+            backfillFederationOutboundTokens: jest.fn().mockResolvedValue(0),
+        }));
         jest.spyOn(global, "setInterval").mockImplementation(
             () => 1 as unknown as NodeJS.Timeout,
         );
@@ -1011,6 +1014,51 @@ describe("api entrypoint runtime behavior", () => {
         );
     });
 
+    it.each([
+        [undefined, "all", 1],
+        ["api", "api", 0],
+        ["ALL", "all", 1],
+    ] as const)(
+        "starts the expected queues for role %s",
+        async (input, expectedRole, workers) => {
+            process.env = { ...originalEnv };
+            if (input === undefined) delete process.env.BACKEND_PROCESS_ROLE;
+            else process.env.BACKEND_PROCESS_ROLE = input;
+            jest.spyOn(process, "exit").mockImplementation(() => {
+                throw new Error("Unexpected exit during startup");
+            });
+            const mocks = setupApiEntrypointMocks();
+            await import("../index");
+            await flushPromises();
+            expect(process.exit).not.toHaveBeenCalled();
+            expect(mocks.initializeFederationMetrics).toHaveBeenCalledWith(
+                expectedRole,
+            );
+            expect(
+                (await import("../workers")).startWorkers,
+            ).toHaveBeenCalledTimes(workers);
+        },
+    );
+
+    it("stops before starting queues if the credential backfill fails", async () => {
+        process.env = { ...originalEnv, BACKEND_PROCESS_ROLE: "all" };
+        jest.spyOn(process, "exit").mockImplementation(() => {
+            throw new Error("Startup stopped");
+        });
+        const mocks = setupApiEntrypointMocks({ invokeListenCallback: false });
+        const credentials = await import("../services/federationCredentials");
+        jest.mocked(
+            credentials.backfillFederationOutboundTokens,
+        ).mockRejectedValueOnce(new Error("backfill failed"));
+        await import("../index");
+        const start = mocks.server.listen.mock.calls[0][2];
+        await expect(start()).rejects.toThrow("Startup stopped");
+        expect(process.exit).toHaveBeenCalledWith(1);
+        expect(
+            (await import("../workers")).startWorkers,
+        ).not.toHaveBeenCalled();
+    });
+
     it("exits early when BACKEND_PROCESS_ROLE is worker on API entrypoint", () => {
         process.env = {
             ...originalEnv,
@@ -1048,7 +1096,13 @@ describe("api entrypoint runtime behavior", () => {
         await flushPromises();
 
         expect(mocks.logger.warn).toHaveBeenCalledWith(
-            '[Startup] Invalid BACKEND_PROCESS_ROLE="invalid-role", defaulting to "all"',
+            'Invalid BACKEND_PROCESS_ROLE, defaulting to "all"',
+        );
+        expect(JSON.stringify(mocks.logger.warn.mock.calls)).not.toContain(
+            "invalid-role",
+        );
+        expect((await import("../workers")).startWorkers).toHaveBeenCalledTimes(
+            1,
         );
         expect(mocks.setupListenTogetherSocket).toHaveBeenCalledWith(
             mocks.server,

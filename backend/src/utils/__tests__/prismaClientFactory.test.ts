@@ -14,6 +14,7 @@ jest.mock("@prisma/client", () => ({
 import { createPrismaClient } from "../prismaClientFactory";
 
 interface PgPoolOptions {
+    connectionString?: string;
     keepAlive?: boolean;
     keepAliveInitialDelayMillis?: number;
     max?: number;
@@ -78,5 +79,50 @@ describe("createPrismaClient", () => {
         expect(() => createPrismaClient({ poolTimeoutSeconds: 0 })).toThrow(
             "poolTimeoutSeconds must be > 0",
         );
+    });
+
+    it.each([
+        Number.NaN,
+        Number.POSITIVE_INFINITY,
+        1.5,
+        Number.MAX_SAFE_INTEGER + 1,
+    ])("rejects a non-integer or unsafe pool setting %s", (value) => {
+        expect(() => createPrismaClient({ connectionLimit: value })).toThrow(
+            /connectionLimit/,
+        );
+        expect(() => createPrismaClient({ poolTimeoutSeconds: value })).toThrow(
+            /poolTimeoutSeconds/,
+        );
+        expect(prismaClientConstructor).not.toHaveBeenCalled();
+    });
+
+    it("bounds driver timeouts to the Node timer range", async () => {
+        const { poolOptions } = await poolOptionsFor({
+            poolTimeoutSeconds: 2_147_483,
+        });
+        expect(poolOptions.connectionTimeoutMillis).toBe(2_147_483_000);
+        expect(() =>
+            createPrismaClient({ poolTimeoutSeconds: 2_147_484 }),
+        ).toThrow(/poolTimeoutSeconds/);
+    });
+
+    it("reads a script-provided database URL at construction, respecting explicit options", async () => {
+        const url = "postgresql://db.example:5432/app?schema=batch";
+        const env = jest.replaceProperty(process, "env", {
+            ...process.env,
+            DATABASE_URL: url,
+        });
+        try {
+            const first = await poolOptionsFor({});
+            const second = await poolOptionsFor({
+                databaseUrl: "postgresql://db.example:5432/app?schema=isolated",
+            });
+            expect(first.poolOptions.connectionString).toBe(url);
+            expect(second.poolOptions.connectionString).toContain(
+                "schema=isolated",
+            );
+        } finally {
+            env.restore();
+        }
     });
 });

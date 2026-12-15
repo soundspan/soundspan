@@ -3,6 +3,7 @@ import cors from "cors";
 import helmet from "helmet";
 import compression from "compression";
 import { config } from "./config";
+import { processRuntime } from "./config/processRuntime";
 import { redisClient } from "./utils/redis";
 import { prisma } from "./utils/db";
 import { logger } from "./utils/logger";
@@ -106,8 +107,6 @@ const app = express();
 // way they did on Express 4 (and to match the ParsedQs typing of req.query).
 app.set("query parser", "extended");
 
-type BackendProcessRole = "all" | "api" | "worker";
-
 function isCompressionExcludedPath(path: string): boolean {
     if (!path) return false;
 
@@ -125,21 +124,7 @@ function isCompressionExcludedPath(path: string): boolean {
     );
 }
 
-function resolveBackendProcessRole(): BackendProcessRole {
-    const raw = (process.env.BACKEND_PROCESS_ROLE || "all")
-        .trim()
-        .toLowerCase();
-    if (raw === "all" || raw === "api" || raw === "worker") {
-        return raw;
-    }
-
-    logger.warn(
-        `[Startup] Invalid BACKEND_PROCESS_ROLE="${process.env.BACKEND_PROCESS_ROLE}", defaulting to "all"`,
-    );
-    return "all";
-}
-
-const backendProcessRole = resolveBackendProcessRole();
+const backendProcessRole = processRuntime.role;
 const runApiRole = backendProcessRole === "all" || backendProcessRole === "api";
 const runWorkerRole =
     backendProcessRole === "all" || backendProcessRole === "worker";
