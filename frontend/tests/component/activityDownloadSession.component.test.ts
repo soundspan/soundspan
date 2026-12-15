@@ -135,14 +135,17 @@ async function mount(t: TestContext) {
 }
 
 test("a new admin cannot see or stop jobs from the previous poll or a late response", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
     const { element, render, all } = await mount(t);
     assert.match(element.textContent ?? "", /A job/);
     const late = Promise.withResolvers<ReturnType<typeof rows>>();
-    library = () => late.promise;
+    const previousPoll = mock.fn(() => late.promise);
+    library = previousPoll;
     await React.act(async () => {
         window.dispatchEvent(new CustomEvent("download-status-changed"));
-        await new Promise((resolve) => setTimeout(resolve, 10));
+        t.mock.timers.tick(0);
     });
+    assert.equal(previousPoll.mock.callCount(), 1);
     user = null;
     await render();
     user = "B";
@@ -182,21 +185,24 @@ test("the batch limit and outcomes survive leaving and reopening the active tab"
 });
 
 test("a failed library refresh after a stop warns and a successful poll clears the warning", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
     const { element, all } = await mount(t);
-    library = async () => {
+    const failedPoll = mock.fn(async () => {
         throw new Error("private details");
-    };
-    await React.act(async () => {
-        all()?.click();
-        await new Promise((resolve) => setTimeout(resolve, 15));
     });
+    library = failedPoll;
+    await React.act(async () => all()?.click());
+    await React.act(async () => t.mock.timers.tick(0));
+    assert.equal(failedPoll.mock.callCount(), 1);
     assert.match(element.textContent ?? "", /could not refresh/i);
     assert.doesNotMatch(element.textContent ?? "", /private details/);
-    library = async () => [];
+    const freshPoll = mock.fn(async () => []);
+    library = freshPoll;
     await React.act(async () => {
         window.dispatchEvent(new CustomEvent("download-status-changed"));
-        await new Promise((resolve) => setTimeout(resolve, 15));
+        t.mock.timers.tick(0);
     });
+    assert.equal(freshPoll.mock.callCount(), 1);
     assert.doesNotMatch(element.textContent ?? "", /could not refresh/i);
 });
 

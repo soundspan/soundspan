@@ -1,4 +1,7 @@
+import { isolateEntrypointListeners } from "./helpers/entrypointListeners";
+
 describe("api entrypoint runtime behavior", () => {
+    const getProcessHandler = isolateEntrypointListeners();
     const originalEnv = process.env;
     const originalExit = process.exit;
 
@@ -468,19 +471,6 @@ describe("api entrypoint runtime behavior", () => {
         return handlers[handlers.length - 1] as any;
     }
 
-    function getProcessHandler(
-        processOnSpy: jest.SpyInstance,
-        event: string,
-    ): (...args: any[]) => any {
-        const call = processOnSpy.mock.calls.find(
-            (args: [string | symbol]) => args[0] === event,
-        );
-        if (!call) {
-            throw new Error(`Process handler not registered: ${event}`);
-        }
-        return call[1] as (...args: any[]) => any;
-    }
-
     beforeEach(() => {
         jest.spyOn(global, "setInterval").mockImplementation(
             () => 1 as unknown as NodeJS.Timeout,
@@ -501,9 +491,6 @@ describe("api entrypoint runtime behavior", () => {
             BACKEND_PROCESS_ROLE: "api",
         };
 
-        const processOnSpy = jest
-            .spyOn(process, "on")
-            .mockImplementation(() => process as any);
         const setIntervalSpy = jest
             .spyOn(global, "setInterval")
             .mockImplementation(() => 1 as unknown as NodeJS.Timeout);
@@ -584,7 +571,7 @@ describe("api entrypoint runtime behavior", () => {
             "/api/docs.json",
             expect.any(Function),
         );
-        expect(processOnSpy).toHaveBeenCalled();
+        expect(process.on).toHaveBeenCalled();
         expect(setIntervalSpy).toHaveBeenCalled();
     });
 
@@ -623,7 +610,6 @@ describe("api entrypoint runtime behavior", () => {
             BACKEND_PROCESS_ROLE: "api",
         };
 
-        jest.spyOn(process, "on").mockImplementation(() => process as any);
         jest.spyOn(global, "setInterval").mockImplementation(
             () => 1 as unknown as NodeJS.Timeout,
         );
@@ -646,7 +632,6 @@ describe("api entrypoint runtime behavior", () => {
             BACKEND_PROCESS_ROLE: "api",
         };
 
-        jest.spyOn(process, "on").mockImplementation(() => process as any);
         jest.spyOn(global, "setInterval").mockImplementation(
             () => 1 as unknown as NodeJS.Timeout,
         );
@@ -714,7 +699,6 @@ describe("api entrypoint runtime behavior", () => {
             BACKEND_PROCESS_ROLE: "api",
         };
 
-        jest.spyOn(process, "on").mockImplementation(() => process as any);
         jest.spyOn(global, "setInterval").mockImplementation(
             () => 1 as unknown as NodeJS.Timeout,
         );
@@ -750,7 +734,6 @@ describe("api entrypoint runtime behavior", () => {
             BACKEND_PROCESS_ROLE: "api",
         };
 
-        jest.spyOn(process, "on").mockImplementation(() => process as any);
         jest.spyOn(global, "setInterval").mockImplementation(
             () => 1 as unknown as NodeJS.Timeout,
         );
@@ -949,7 +932,6 @@ describe("api entrypoint runtime behavior", () => {
             BACKEND_PROCESS_ROLE: "api",
         };
 
-        jest.spyOn(process, "on").mockImplementation(() => process as any);
         jest.spyOn(global, "setInterval").mockImplementation(
             () => 1 as unknown as NodeJS.Timeout,
         );
@@ -1218,9 +1200,6 @@ describe("api entrypoint runtime behavior", () => {
             BACKEND_PROCESS_ROLE: "all",
         };
 
-        const processOnSpy = jest
-            .spyOn(process, "on")
-            .mockImplementation(() => process as any);
         jest.spyOn(global, "setInterval").mockImplementation(
             () => 1 as unknown as NodeJS.Timeout,
         );
@@ -1238,7 +1217,7 @@ describe("api entrypoint runtime behavior", () => {
         require("../index");
         await flushPromises();
 
-        const sigtermHandler = getProcessHandler(processOnSpy, "SIGTERM");
+        const sigtermHandler = getProcessHandler("SIGTERM");
         await sigtermHandler();
         await flushPromises();
         await sigtermHandler();
@@ -1281,9 +1260,6 @@ describe("api entrypoint runtime behavior", () => {
             ...originalEnv,
             BACKEND_PROCESS_ROLE: "api",
         };
-        const processOnSpy = jest
-            .spyOn(process, "on")
-            .mockImplementation(() => process as any);
         jest.spyOn(global, "setInterval").mockImplementation(
             () => 1 as unknown as NodeJS.Timeout,
         );
@@ -1293,7 +1269,7 @@ describe("api entrypoint runtime behavior", () => {
         // eslint-disable-next-line @typescript-eslint/no-var-requires
         require("../index");
         await flushPromises();
-        const sigtermHandler = getProcessHandler(processOnSpy, "SIGTERM");
+        const sigtermHandler = getProcessHandler("SIGTERM");
         await sigtermHandler();
         await flushPromises();
 
@@ -1315,9 +1291,6 @@ describe("api entrypoint runtime behavior", () => {
             BACKEND_PROCESS_ROLE: "all",
         };
 
-        const processOnSpy = jest
-            .spyOn(process, "on")
-            .mockImplementation(() => process as any);
         jest.spyOn(global, "setInterval").mockImplementation(
             () => 1 as unknown as NodeJS.Timeout,
         );
@@ -1333,7 +1306,7 @@ describe("api entrypoint runtime behavior", () => {
         require("../index");
         await flushPromises();
 
-        const sigintHandler = getProcessHandler(processOnSpy, "SIGINT");
+        const sigintHandler = getProcessHandler("SIGINT");
         await sigintHandler();
         await flushPromises();
 
@@ -1350,9 +1323,6 @@ describe("api entrypoint runtime behavior", () => {
             BACKEND_PROCESS_ROLE: "api",
         };
 
-        const processOnSpy = jest
-            .spyOn(process, "on")
-            .mockImplementation(() => process as any);
         jest.spyOn(global, "setInterval").mockImplementation(
             () => 1 as unknown as NodeJS.Timeout,
         );
@@ -1364,14 +1334,8 @@ describe("api entrypoint runtime behavior", () => {
         require("../index");
         await flushPromises();
 
-        const unhandledRejection = getProcessHandler(
-            processOnSpy,
-            "unhandledRejection",
-        );
-        const uncaughtException = getProcessHandler(
-            processOnSpy,
-            "uncaughtException",
-        );
+        const unhandledRejection = getProcessHandler("unhandledRejection");
+        const uncaughtException = getProcessHandler("uncaughtException");
 
         unhandledRejection(
             new Error("api-unhandled-rejection"),
