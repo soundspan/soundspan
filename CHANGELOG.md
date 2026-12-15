@@ -42,6 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Browser API and proxy failure logs omit request URLs, share tokens and server error bodies.
 - Signing out clears credentials and cached account data even when the backend is unreachable. A replacement login cannot inherit the previous refresh token.
+- The backend and frontend lockfiles use `semver` 6.3.2 and 7.8.6 to address excessive work when parsing version ranges ([GHSA-rfgr-cjwv-66j6](https://github.com/advisories/GHSA-rfgr-cjwv-66j6)).
 
 ## [2.7.5] - 2026-12-13
 
