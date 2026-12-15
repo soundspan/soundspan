@@ -7,6 +7,10 @@ import { ALBUM_DOWNLOAD_QUEUE_OWNER } from "../albumDownloadQueueOwnership";
 import { enqueueAlbumDownloadInBackground } from "../albumDownloadQueueService";
 import { retryPendingTrack } from "./pendingTrackRetry";
 import {
+    SOULSEEK_INCOMPLETE_SEARCH,
+    type AlbumBatchDownloadResult,
+} from "../soulseek/albumFolderDownload";
+import {
     completeSoulseekRetry,
     createRetryJob,
     failSoulseekRetry,
@@ -126,6 +130,27 @@ async function queueFallback(
     });
 }
 
+function finishSpotifySearch(
+    job: DownloadJob,
+    album: AlbumRetry,
+    result: AlbumBatchDownloadResult,
+): Promise<void> {
+    if (result.successful > 0)
+        return completeSoulseekRetry(
+            job,
+            album.userId,
+            "retry-spotify-import",
+            {
+                source: "soulseek",
+                tracksDownloaded: result.successful,
+                files: result.files,
+            },
+        );
+    if (result.incompleteSearch)
+        return failSoulseekRetry(job.id, SOULSEEK_INCOMPLETE_SEARCH);
+    return queueFallback(job.id, album);
+}
+
 async function startSpotifySearch(
     job: DownloadJob,
     album: AlbumRetry,
@@ -139,7 +164,7 @@ async function startSpotifySearch(
         return { success: false, newJobId, error: "Music path not configured" };
     }
     const { soulseekService } = await import("../soulseek");
-    const { artistName, albumTitle, userId } = album;
+    const { artistName, albumTitle } = album;
     const tracks = [
         { artist: artistName, title: albumTitle, album: albumTitle },
     ];
@@ -151,14 +176,7 @@ async function startSpotifySearch(
                 musicPath,
                 settings.soulseekConcurrentDownloads || 4,
             ),
-        (result) =>
-            result.successful > 0
-                ? completeSoulseekRetry(job, userId, "retry-spotify-import", {
-                      source: "soulseek",
-                      tracksDownloaded: result.successful,
-                      files: result.files,
-                  })
-                : queueFallback(newJobId, album),
+        (result) => finishSpotifySearch(job, album, result),
         "Soulseek error",
     );
     return { success: true, newJobId };

@@ -70,15 +70,6 @@ jest.mock("fs/promises", () => ({
     stat: (...args: unknown[]) => mockStat(...args),
 }));
 
-jest.mock("p-queue", () => ({
-    __esModule: true,
-    default: class MockPQueue {
-        add<T>(task: () => Promise<T>): Promise<T> {
-            return task();
-        }
-    },
-}));
-
 const setIntervalSpy = jest
     .spyOn(global, "setInterval")
     .mockImplementation((() => 0 as unknown as NodeJS.Timeout) as any);
@@ -1576,6 +1567,7 @@ describe("soulseek service", () => {
             firstDestination.finalPath,
             0,
             firstDestination.tempPath,
+            { signal: expect.any(AbortSignal) },
         );
         expect(downloadTrackSpy).toHaveBeenNthCalledWith(
             2,
@@ -1583,6 +1575,7 @@ describe("soulseek service", () => {
             secondDestination.finalPath,
             1,
             secondDestination.tempPath,
+            { signal: expect.any(AbortSignal) },
         );
         expect(result).toEqual({
             successful: 1,
@@ -1658,6 +1651,7 @@ describe("soulseek service", () => {
             expect.stringContaining("01 - Opening.flac"),
             1,
             expect.stringContaining("01 - Opening.flac.part"),
+            { signal: expect.any(AbortSignal) },
         );
         expect(mockRecordSoulseekAlbumFolderDecision).toHaveBeenCalledWith(
             "folder_selected",

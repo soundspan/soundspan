@@ -42,6 +42,24 @@ function dependencies(): AlbumFolderDownloadDependencies {
 }
 
 describe("Soulseek album folder download orchestration", () => {
+    it("retains a successful transfer alongside a refused search", async () => {
+        const refused: AlbumBatchSearch = {
+            track: { artist: "Artist", title: "Busy", album: "Album" },
+            result: { found: false, bestMatch: null, allMatches: [] },
+            searchError: "Soulseek search queue is full",
+            searchFailure: "capacity",
+        };
+        const result = await downloadAlbumBatch(
+            [refused, matchedTrack("Hit", 2)],
+            2,
+            dependencies(),
+        );
+        expect(result.successful).toBe(1);
+        expect(result.failed).toBe(1);
+        expect(result.outcomes[0]).toMatchObject({ searchFailure: "capacity" });
+        expect(result.incompleteSearch).toBeUndefined();
+    });
+
     it("reads mixed track candidates only when a download slot is available", async () => {
         const deps = dependencies();
         const inspected: string[] = [];

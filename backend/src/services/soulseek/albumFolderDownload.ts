@@ -7,6 +7,12 @@ import {
     selectAlbumFolder,
 } from "./albumCoherence";
 
+/** Safe Activity message for an empty batch interrupted by queue pressure or a deadline. */
+export const SOULSEEK_INCOMPLETE_SEARCH =
+    "Soulseek search could not finish. Try again later.";
+
+type SearchFailure = "capacity" | "timeout";
+
 /** Track identity accepted by the Soulseek multi-track batch boundary. */
 export interface AlbumBatchTrack {
     artist: string;
@@ -20,6 +26,7 @@ export interface AlbumBatchSearch {
     track: AlbumBatchTrack;
     result: SearchTrackResult;
     searchError?: string;
+    searchFailure?: SearchFailure;
 }
 
 interface TrackDownloadResult {
@@ -40,6 +47,7 @@ export interface AlbumFolderDecision {
 
 /** I/O seams owned by the direct Soulseek service. */
 export interface AlbumFolderDownloadDependencies {
+    signal?: AbortSignal;
     downloadWithRetry: (
         track: AlbumBatchTrack,
         matches: TrackMatch[],
@@ -50,7 +58,11 @@ export interface AlbumFolderDownloadDependencies {
 /** The file or failure at one input position, including repeated titles. */
 export type AlbumTrackOutcome =
     | { readonly success: true; readonly file: string }
-    | { readonly success: false; readonly error: string };
+    | {
+          readonly success: false;
+          readonly error: string;
+          readonly searchFailure?: SearchFailure;
+      };
 
 /** Acquisition consumes ordered outcomes. Album jobs and retries use the derived totals. */
 export interface AlbumBatchDownloadResult {
@@ -59,6 +71,8 @@ export interface AlbumBatchDownloadResult {
     failed: number;
     files: string[];
     errors: string[];
+    /** No files were obtained and at least one search could not finish. */
+    incompleteSearch?: true;
 }
 
 function matchesInFolderFirst(
@@ -81,19 +95,21 @@ function matchesInFolderFirst(
 function failedTrack(
     track: AlbumBatchTrack,
     reason: string,
+    searchFailure?: SearchFailure,
 ): AlbumTrackOutcome {
     return {
         success: false,
         error: `${track.artist} - ${track.title}: ${reason}`,
+        ...(searchFailure && { searchFailure }),
     };
 }
 
 async function downloadSearch(
-    { track, result, searchError }: AlbumBatchSearch,
+    { track, result, searchError, searchFailure }: AlbumBatchSearch,
     matches: TrackMatch[],
     dependencies: AlbumFolderDownloadDependencies,
 ): Promise<AlbumTrackOutcome> {
-    if (searchError) return failedTrack(track, searchError);
+    if (searchError) return failedTrack(track, searchError, searchFailure);
     if (!result.found || matches.length === 0) {
         return failedTrack(track, "No match found on Soulseek");
     }
@@ -113,16 +129,21 @@ function summarizeDownloads(
 ): AlbumBatchDownloadResult {
     const files: string[] = [];
     const errors: string[] = [];
-    outcomes.forEach((outcome) => {
+    let interrupted = false;
+    for (const outcome of outcomes) {
         if (outcome.success) files.push(outcome.file);
-        else errors.push(outcome.error);
-    });
+        else {
+            errors.push(outcome.error);
+            if (outcome.searchFailure) interrupted = true;
+        }
+    }
     return {
         outcomes,
         successful: files.length,
         failed: errors.length,
         files,
         errors,
+        ...(interrupted && files.length === 0 && { incompleteSearch: true }),
     };
 }
 
@@ -141,6 +162,7 @@ async function runDownloads(
                 : search.result.allMatches;
             return downloadSearch(search, matches, dependencies);
         },
+        { signal: dependencies.signal },
     );
     return summarizeDownloads(outcomes);
 }
@@ -172,6 +194,7 @@ export async function downloadAlbumBatch(
     dependencies: AlbumFolderDownloadDependencies,
 ): Promise<AlbumBatchDownloadResult> {
     validateTrackBatch(searches, concurrency);
+    dependencies.signal?.throwIfAborted();
     if (!isAlbumShapedBatch(searches.map(({ track }) => track))) {
         return runDownloads(searches, concurrency, null, dependencies);
     }

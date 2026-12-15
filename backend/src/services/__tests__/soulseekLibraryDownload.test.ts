@@ -122,6 +122,31 @@ describe("processSoulseekDownload", () => {
         });
     });
 
+    it("persists a retryable search failure without claiming the tracks were searched", async () => {
+        mockSearchAndDownloadBatch.mockResolvedValueOnce({
+            successful: 0,
+            incompleteSearch: true,
+            errors: ["private peer information"],
+        });
+        const result = await processSoulseekDownload(
+            "604",
+            "Artist",
+            "Album",
+            "user-1",
+        );
+        const error = "Soulseek search could not finish. Try again later.";
+        expect(result).toEqual({
+            success: false,
+            error,
+            downloadJobId: 604,
+            tracksTotal: 2,
+        });
+        expect(mockUpdate).toHaveBeenLastCalledWith({
+            where: { id: "604" },
+            data: { status: "failed", error, completedAt: expect.any(Date) },
+        });
+    });
+
     it("uses Last.fm when MusicBrainz has no tracks and persists no-match failure", async () => {
         mockGetExpectedTrackCount.mockResolvedValueOnce(0);
         mockGetAlbumTracks.mockResolvedValueOnce([]);
