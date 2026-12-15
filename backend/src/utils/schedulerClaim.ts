@@ -13,7 +13,10 @@ const RELEASE_OWNED_CLAIM_SCRIPT =
 // Optional access keeps partial config mocks in tests from failing at import.
 const SCHEDULER_SKIP_WARN_THRESHOLD =
     config.workers?.schedulerClaimSkipWarnThreshold ?? 3;
-const jestLazyConnectOverride = config.underJest ? { lazyConnect: true } : {};
+// Partial test configs can omit underJest. Only a full runtime config should
+// open a socket when an unrelated module imports scheduler helpers.
+const connectionOptions =
+    config.underJest === false ? {} : { lazyConnect: true };
 
 /** Shared scheduler-claim key for full and incremental audiobook syncs. */
 export const AUDIOBOOK_SYNC_CLAIM_KEY = "scheduler-claim:audiobook-auto-sync";
@@ -45,7 +48,7 @@ const schedulerClaimCounters = {
 };
 let schedulerLockRedis: Redis = createIORedisClient(
     "worker-scheduler-locks",
-    jestLazyConnectOverride,
+    connectionOptions,
 );
 let schedulerClaimRedisClosed = false;
 
@@ -90,7 +93,7 @@ function recreateSchedulerLockRedisClient(): void {
     }
     schedulerLockRedis = createIORedisClient(
         "worker-scheduler-locks",
-        jestLazyConnectOverride,
+        connectionOptions,
     );
 }
 

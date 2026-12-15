@@ -1,7 +1,9 @@
 import { Registry } from "prom-client";
 import { createVibeEmbedMetrics } from "../metrics/vibeEmbedMetrics";
+import { isolateEntrypointListeners } from "./helpers/entrypointListeners";
 
 describe("worker entrypoint behavior", () => {
+    const getProcessHandler = isolateEntrypointListeners();
     const originalEnv = process.env;
     const originalExit = process.exit;
     const HEALTH_INTERVAL_MS = 5 * 60 * 1000;
@@ -566,22 +568,17 @@ describe("worker entrypoint behavior", () => {
     });
 
     it("logs unhandled promise rejections", async () => {
-        const processOnSpy = jest
-            .spyOn(process, "on")
-            .mockImplementation(() => process as any);
         const { logger } = setupWorkerRuntime();
 
         // eslint-disable-next-line @typescript-eslint/no-var-requires
         require("../worker");
         await flushWorkerTicks();
 
-        const unhandledRejectionHandler = processOnSpy.mock.calls.find(
-            ([event]) => event === "unhandledRejection",
-        )?.[1] as
-            ((reason: unknown, promise: Promise<unknown>) => void) | undefined;
+        const unhandledRejectionHandler =
+            getProcessHandler("unhandledRejection");
         expect(unhandledRejectionHandler).toBeDefined();
 
-        unhandledRejectionHandler?.(
+        unhandledRejectionHandler(
             new Error("unhandled-rejection"),
             Promise.resolve(),
         );
@@ -595,21 +592,16 @@ describe("worker entrypoint behavior", () => {
     });
 
     it("logs uncaught exceptions and triggers graceful shutdown", async () => {
-        const processOnSpy = jest
-            .spyOn(process, "on")
-            .mockImplementation(() => process as any);
         const { logger } = setupWorkerRuntime();
 
         // eslint-disable-next-line @typescript-eslint/no-var-requires
         require("../worker");
         await flushWorkerTicks();
 
-        const uncaughtExceptionHandler = processOnSpy.mock.calls.find(
-            ([event]) => event === "uncaughtException",
-        )?.[1] as ((error: Error) => void) | undefined;
+        const uncaughtExceptionHandler = getProcessHandler("uncaughtException");
         expect(uncaughtExceptionHandler).toBeDefined();
 
-        uncaughtExceptionHandler?.(new Error("uncaught-boom"));
+        uncaughtExceptionHandler(new Error("uncaught-boom"));
         await flushWorkerTicks();
 
         expect(logger.error).toHaveBeenCalledWith(
@@ -792,21 +784,16 @@ describe("worker entrypoint behavior", () => {
     });
 
     it("stops the health-check interval on graceful shutdown", async () => {
-        const processOnSpy = jest
-            .spyOn(process, "on")
-            .mockImplementation(() => process as any);
         const { dependencyReadiness, logger } = setupWorkerRuntime();
 
         // eslint-disable-next-line @typescript-eslint/no-var-requires
         require("../worker");
         await waitForWorkerReadyLog(logger);
 
-        const sigtermHandler = processOnSpy.mock.calls.find(
-            ([event]) => event === "SIGTERM",
-        )?.[1] as (() => Promise<void>) | undefined;
+        const sigtermHandler = getProcessHandler("SIGTERM");
 
         expect(sigtermHandler).toBeDefined();
-        await sigtermHandler?.();
+        await sigtermHandler();
         await flushWorkerTicks();
         const probeCallCountAfterShutdown =
             dependencyReadiness.probe.mock.calls.length;
@@ -820,9 +807,6 @@ describe("worker entrypoint behavior", () => {
     });
 
     it("closes health server and exits on SIGTERM graceful shutdown", async () => {
-        const processOnSpy = jest
-            .spyOn(process, "on")
-            .mockImplementation(() => process as any);
         const { server, exitMock, logger, shutdownWorkers } =
             setupWorkerRuntime();
 
@@ -830,13 +814,11 @@ describe("worker entrypoint behavior", () => {
         require("../worker");
         await waitForWorkerReadyLog(logger);
 
-        const sigtermHandler = processOnSpy.mock.calls.find(
-            ([event]) => event === "SIGTERM",
-        )?.[1] as (() => Promise<void>) | undefined;
+        const sigtermHandler = getProcessHandler("SIGTERM");
 
         expect(sigtermHandler).toBeDefined();
-        await sigtermHandler?.();
-        await sigtermHandler?.();
+        await sigtermHandler();
+        await sigtermHandler();
         await flushWorkerTicks();
 
         expect(shutdownWorkers).toHaveBeenCalled();
@@ -848,30 +830,22 @@ describe("worker entrypoint behavior", () => {
     });
 
     it("shuts down cleanly when SIGINT handler is invoked", async () => {
-        const processOnSpy = jest
-            .spyOn(process, "on")
-            .mockImplementation(() => process as any);
         const { exitMock, logger } = setupWorkerRuntime();
 
         // eslint-disable-next-line @typescript-eslint/no-var-requires
         require("../worker");
         await waitForWorkerReadyLog(logger);
 
-        const sigintHandler = processOnSpy.mock.calls.find(
-            ([event]) => event === "SIGINT",
-        )?.[1] as (() => Promise<void>) | undefined;
+        const sigintHandler = getProcessHandler("SIGINT");
 
         expect(sigintHandler).toBeDefined();
-        await sigintHandler?.();
+        await sigintHandler();
         await flushWorkerTicks();
 
         expect(exitMock).toHaveBeenCalledWith(0);
     });
 
     it("logs shutdown errors and exits with code 1 when redis close fails", async () => {
-        const processOnSpy = jest
-            .spyOn(process, "on")
-            .mockImplementation(() => process as any);
         const { logger, exitMock } = setupWorkerRuntime({
             redisCloseImpl: async () => {
                 throw new Error("worker-close-failed");
@@ -883,12 +857,10 @@ describe("worker entrypoint behavior", () => {
         await flushWorkerTicks();
         await flushWorkerTicks();
 
-        const sigtermHandler = processOnSpy.mock.calls.find(
-            ([event]) => event === "SIGTERM",
-        )?.[1] as (() => Promise<void>) | undefined;
+        const sigtermHandler = getProcessHandler("SIGTERM");
 
         expect(sigtermHandler).toBeDefined();
-        await sigtermHandler?.();
+        await sigtermHandler();
         await flushWorkerTicks();
 
         expect(logger.error).toHaveBeenCalledWith(
@@ -899,9 +871,6 @@ describe("worker entrypoint behavior", () => {
     });
 
     it("falls back to uncaughtException catch exit path when graceful shutdown promise rejects", async () => {
-        const processOnSpy = jest
-            .spyOn(process, "on")
-            .mockImplementation(() => process as any);
         let exitCall = 0;
         const { exitMock } = setupWorkerRuntime({
             processExitImpl: () => {
@@ -916,12 +885,10 @@ describe("worker entrypoint behavior", () => {
         require("../worker");
         await flushWorkerTicks();
 
-        const uncaughtExceptionHandler = processOnSpy.mock.calls.find(
-            ([event]) => event === "uncaughtException",
-        )?.[1] as ((error: Error) => void) | undefined;
+        const uncaughtExceptionHandler = getProcessHandler("uncaughtException");
         expect(uncaughtExceptionHandler).toBeDefined();
 
-        uncaughtExceptionHandler?.(new Error("force-fallback"));
+        uncaughtExceptionHandler(new Error("force-fallback"));
         await flushWorkerTicks();
         await flushWorkerTicks();
 
@@ -930,9 +897,6 @@ describe("worker entrypoint behavior", () => {
     });
 
     it("handles signal shutdown after startup failure already stopped health server", async () => {
-        const processOnSpy = jest
-            .spyOn(process, "on")
-            .mockImplementation(() => process as any);
         const { server, exitMock } = setupWorkerRuntime({
             dependencyProbeImpl: async () => {
                 throw new Error("startup-failure");
@@ -944,12 +908,10 @@ describe("worker entrypoint behavior", () => {
         await flushWorkerTicks();
         await flushWorkerTicks();
 
-        const sigtermHandler = processOnSpy.mock.calls.find(
-            ([event]) => event === "SIGTERM",
-        )?.[1] as (() => Promise<void>) | undefined;
+        const sigtermHandler = getProcessHandler("SIGTERM");
         expect(sigtermHandler).toBeDefined();
 
-        await sigtermHandler?.();
+        await sigtermHandler();
         await flushWorkerTicks();
 
         // Health server is closed during startup failure catch, then stopHealthServer

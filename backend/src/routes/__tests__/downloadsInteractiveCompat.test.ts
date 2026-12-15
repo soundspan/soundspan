@@ -1,4 +1,8 @@
 import { Request, Response } from "express";
+import { createMockJsonResponse as createRes } from "./helpers/mockJsonResponse";
+
+// Route compatibility checks must not construct Bull queues on import.
+jest.mock("../../workers/queues", () => ({}));
 
 jest.mock("../../middleware/auth", () => ({
     requireAuthOrToken: (_req: Request, _res: Response, next: () => void) =>
@@ -146,23 +150,6 @@ function getRouteHandler(
     }
 
     return layer.route.stack[stackIndex].handle;
-}
-
-function createRes() {
-    const res: any = {
-        statusCode: 200,
-        body: undefined as unknown,
-        status: jest.fn(function (code: number) {
-            res.statusCode = code;
-            return res;
-        }),
-        json: jest.fn(function (payload: unknown) {
-            res.body = payload;
-            return res;
-        }),
-    };
-
-    return res;
 }
 
 describe("downloads interactive release compatibility", () => {
