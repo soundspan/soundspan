@@ -1,4 +1,5 @@
 import process from "node:process";
+import { stripVTControlCharacters } from "node:util";
 
 const input = await new Promise((resolve) => {
     let buffer = "";
@@ -11,18 +12,19 @@ const input = await new Promise((resolve) => {
 
 process.stdout.write(input);
 
-if (!input.includes("start of coverage report")) {
-    console.error(
-        "targeted coverage check failed: raw coverage report was not produced",
-    );
+function fail(message) {
+    console.error(`targeted coverage check failed: ${message}`);
     process.exit(1);
 }
 
-const failMatch = input.match(/(?:ℹ|#) fail (\d+)/);
-if (!failMatch || failMatch[1] !== "0") {
-    console.error("targeted coverage check failed: one or more tests failed");
-    process.exit(1);
-}
+const lines = stripVTControlCharacters(input)
+    .split(/\r?\n/)
+    .map((line) => line.trim());
+const start = lines.indexOf("ℹ start of coverage report");
+const end = lines.indexOf("ℹ end of coverage report");
+if (start < 0 || end <= start) fail("incomplete coverage report");
+const summary = lines.slice(0, start);
+if (!summary.includes("ℹ fail 0")) fail("one or more tests failed");
 
 const requiredTests = [
     "getActivityPanelBadgeState keeps active badge when admin activity is the only signal",
@@ -33,65 +35,33 @@ const requiredTests = [
     "getImpactedHistoryCount preserves zero-valued weekly ranges",
 ];
 
-for (const testName of requiredTests) {
-    if (!input.includes(testName)) {
-        console.error(
-            `targeted coverage check failed: missing required branch test "${testName}"`,
-        );
-        process.exit(1);
-    }
+for (const name of requiredTests) {
+    if (!summary.some((line) => line.startsWith(`✔ ${name} (`)))
+        fail(`missing passing test "${name}"`);
 }
 
-const coverageExpectations = [
-    { file: "activityPanelTabs.ts", line: 100, branch: 97.62, funcs: 100 },
-    { file: "socialNavigation.ts", line: 100, branch: 93.75, funcs: 100 },
-    { file: "playbackHistoryConfig.ts", line: 100, branch: 94.12, funcs: 100 },
+const files = [
+    "activityPanelTabs.ts",
+    "socialNavigation.ts",
+    "playbackHistoryConfig.ts",
 ];
-
-const coverageRows = input
-    .split("\n")
-    .map((line) => line.trimEnd())
-    .filter((line) => line.includes("|"));
-
-for (const expectation of coverageExpectations) {
-    const row = coverageRows.find((line) => line.includes(expectation.file));
-    if (!row) {
-        console.error(
-            `targeted coverage check failed: coverage row missing for ${expectation.file}`,
-        );
-        process.exit(1);
-    }
-
-    const [, lineText, branchText, funcsText, uncoveredText = ""] = row
+const rows = lines.slice(start + 1, end).map((line) =>
+    line
+        .replace(/^ℹ\s*/u, "")
         .split("|")
-        .map((segment) => segment.trim());
-    const line = Number(lineText);
-    const branch = Number(branchText);
-    const funcs = Number(funcsText);
-    const uncovered = uncoveredText.trim();
-
-    if (line !== expectation.line || funcs !== expectation.funcs) {
-        console.error(
-            `targeted coverage check failed: ${expectation.file} line/functions coverage drifted (${lineText}/${funcsText})`,
-        );
-        process.exit(1);
-    }
-
-    if (branch < expectation.branch) {
-        console.error(
-            `targeted coverage check failed: ${expectation.file} branch coverage dropped below the tolerated helper-artifact floor (${branchText} < ${expectation.branch.toFixed(2)})`,
-        );
-        process.exit(1);
-    }
-
-    if (uncovered.length > 0) {
-        console.error(
-            `targeted coverage check failed: ${expectation.file} reported uncovered source lines (${uncovered})`,
-        );
-        process.exit(1);
-    }
-}
-
-console.log(
-    "targeted coverage check passed: raw coverage only reported the known Node/tsx helper-branch artifact",
+        .map((value) => value.trim()),
 );
+
+for (const file of files) {
+    const matches = rows.filter((row) => row[0] === file);
+    if (matches.length !== 1) fail(`expected one row for ${file}`);
+    const [, line, branch, functions, uncovered] = matches[0];
+    if (![line, branch, functions].every((value) => Number(value) === 100)) {
+        fail(
+            `${file} needs 100% lines, branches and functions (${line}/${branch}/${functions})`,
+        );
+    }
+    if (uncovered !== "")
+        fail(`${file} reported uncovered source lines (${uncovered})`);
+}
+console.log("targeted coverage check passed for all three modules");
