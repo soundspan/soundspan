@@ -4,4 +4,5 @@ package-lock.json
 *.yaml
 prisma/migrations/
 src/generated/
+/coverage/
 **/__snapshots__/

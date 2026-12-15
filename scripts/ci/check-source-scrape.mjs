@@ -15,7 +15,10 @@ const TEST_FILE_REGEX = /\.(?:test|spec)\.(?:cjs|js|jsx|mjs|ts|tsx)$/;
 const SOURCE_READ_REGEX = /\b(?:fs\.)?readFileSync\s*\(/;
 const TO_CONTAIN_REGEX = /\.toContain\s*\(/g;
 const EXCLUDED_DIRECTORIES = new Set([
+    ".claude",
+    ".codex",
     ".git",
+    ".worktrees",
     ".next",
     ".venv",
     "coverage",
