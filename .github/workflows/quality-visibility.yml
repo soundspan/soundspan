@@ -455,11 +455,13 @@ jobs:
             frontend/package-lock.json
             packages/media-metadata-contract/package-lock.json
 
-      - name: Install and build media metadata contract
+      - name: Install media metadata contract
         working-directory: packages/media-metadata-contract
-        run: |
-          npm ci
-          npm run build
+        run: npm ci
+
+      - name: Build and test media metadata contract
+        timeout-minutes: 2
+        run: npm run verify:contract
 
       - name: Install backend dependencies
         working-directory: backend
