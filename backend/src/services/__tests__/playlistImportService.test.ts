@@ -82,6 +82,7 @@ jest.mock("../../utils/systemSettings", () => ({
     getSystemSettings: mockGetSystemSettings,
 }));
 
+import * as matching from "../../utils/trackMatching";
 import { playlistImportService } from "../playlistImportService";
 
 describe("PlaylistImportService", () => {
@@ -1064,6 +1065,58 @@ describe("PlaylistImportService", () => {
     });
 
     describe("previewImport", () => {
+        it("builds a single local index per preview and refreshes it for the next snapshot", async () => {
+            const build = jest.spyOn(matching, "buildTrackMatchIndex");
+            const song = { artist: "Artist", album: "Album", title: "Song" };
+            mockSpotifyService.parseUrl.mockReturnValue({
+                type: "playlist",
+                id: "batch",
+            });
+            mockSpotifyService.getPlaylist.mockResolvedValue({
+                name: "Fixture",
+                tracks: [song, { ...song, title: "Other" }],
+            });
+            try {
+                for (const prefix of ["first", "second"]) {
+                    mockPrisma.track.findMany.mockResolvedValueOnce(
+                        ["Song", "Other"].map((title) => ({
+                            title,
+                            id: prefix + title,
+                            duration: 120,
+                            filePath: title + ".flac",
+                            album: {
+                                title: "Album",
+                                artist: { name: "Artist" },
+                            },
+                        })),
+                    );
+                    const { resolved } =
+                        await playlistImportService.previewImport(
+                            "user",
+                            "https://open.spotify.com/playlist/batch",
+                        );
+                    expect(resolved).toMatchObject([
+                        {
+                            trackId: prefix + "Song",
+                            confidence: 100,
+                            source: "local",
+                        },
+                        {
+                            trackId: prefix + "Other",
+                            confidence: 100,
+                            source: "local",
+                        },
+                    ]);
+                }
+                expect(build).toHaveBeenCalledTimes(2);
+                expect(
+                    mockYtMusicService.findMatchesForAlbum,
+                ).not.toHaveBeenCalled();
+            } finally {
+                build.mockRestore();
+            }
+        });
+
         it("returns resolution summary for Spotify playlist", async () => {
             mockSpotifyService.parseUrl.mockReturnValue({
                 type: "playlist",

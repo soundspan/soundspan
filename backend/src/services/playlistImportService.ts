@@ -19,6 +19,8 @@ import { tidalStreamingService } from "./tidalStreaming";
 import { trackMappingService } from "./trackMappingService";
 import {
     buildM3UMatchIndex,
+    buildTrackMatchIndex,
+    matchTrackAgainstIndex,
     matchM3UEntryAgainstLibrary,
     matchTrackAgainstLibrary,
     type LocalTrackCandidate,
@@ -129,6 +131,46 @@ type TidalMatch = {
     isrc?: string;
 };
 type IndexedImportTrack = { index: number; track: ImportTrackMeta };
+
+function matchLocalTracks(
+    tracks: ImportTrackMeta[],
+    localCandidates: LocalTrackCandidate[],
+) {
+    const resolved: ResolvedTrack[] = tracks.map((track, index) => ({
+        index,
+        artist: track.artist,
+        title: track.title,
+        album: track.album,
+        source: "unresolved",
+        confidence: 0,
+    }));
+    const unresolved: IndexedImportTrack[] = [];
+    const matchIndex = buildTrackMatchIndex(localCandidates);
+    const seenLocalTrackIds = new Set<string>();
+    let duplicateLocalMatches = 0;
+
+    for (let i = 0; i < tracks.length; i++) {
+        const track = tracks[i];
+        const localMatch = matchTrackAgainstIndex(track, matchIndex);
+        if (localMatch && localMatch.matchConfidence >= 70) {
+            if (!seenLocalTrackIds.has(localMatch.trackId)) {
+                seenLocalTrackIds.add(localMatch.trackId);
+                resolved[i] = {
+                    ...resolved[i],
+                    trackId: localMatch.trackId,
+                    source: "local",
+                    confidence: localMatch.matchConfidence,
+                };
+                continue;
+            }
+            duplicateLocalMatches += 1;
+        }
+
+        unresolved.push({ index: i, track });
+    }
+
+    return { resolved, unresolved, duplicateLocalMatches };
+}
 
 class PlaylistImportService {
     /**
@@ -680,37 +722,9 @@ class PlaylistImportService {
         userId: string,
         hasTidalAuth: boolean,
     ): Promise<ResolvedTrack[]> {
-        const resolved: ResolvedTrack[] = tracks.map((track, index) => ({
-            index,
-            artist: track.artist,
-            title: track.title,
-            album: track.album,
-            source: "unresolved",
-            confidence: 0,
-        }));
-        const unresolved: IndexedImportTrack[] = [];
-        const seenLocalTrackIds = new Set<string>();
-        let duplicateLocalMatches = 0;
-
-        for (let i = 0; i < tracks.length; i++) {
-            const track = tracks[i];
-            const localMatch = matchTrackAgainstLibrary(track, localCandidates);
-            if (localMatch && localMatch.matchConfidence >= 70) {
-                if (!seenLocalTrackIds.has(localMatch.trackId)) {
-                    seenLocalTrackIds.add(localMatch.trackId);
-                    resolved[i] = {
-                        ...resolved[i],
-                        trackId: localMatch.trackId,
-                        source: "local",
-                        confidence: localMatch.matchConfidence,
-                    };
-                    continue;
-                }
-                duplicateLocalMatches += 1;
-            }
-
-            unresolved.push({ index: i, track });
-        }
+        if (!tracks.length) return [];
+        const { resolved, unresolved, duplicateLocalMatches } =
+            matchLocalTracks(tracks, localCandidates);
 
         // Resolve tracks that already have native provider IDs (e.g. from YT/Tidal playlist import)
         await this.resolveNativeProviderTracks(unresolved, resolved);

@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Playlist import previews reuse one local matching index for the entire playlist.
+
 ### Fixed
 
 ## [2.7.5] - 2026-12-13
