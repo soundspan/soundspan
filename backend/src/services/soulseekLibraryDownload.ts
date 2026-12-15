@@ -12,6 +12,7 @@ import {
 import { lastFmService } from "./lastfm";
 import { musicBrainzService } from "./musicbrainz";
 import { soulseekService } from "./soulseek";
+import { SOULSEEK_INCOMPLETE_SEARCH } from "./soulseek/albumFolderDownload";
 import { classifyDownloadCompleteness } from "./albumDownloadCompleteness";
 
 const logger = rootLogger.child("SoulseekLibraryDownload");
@@ -329,7 +330,9 @@ async function runSoulseekDownload(
             expectedTracks,
         );
     }
-    const failureMessage = `No tracks found on Soulseek (searched ${tracks.length} tracks)`;
+    const failureMessage = result.incompleteSearch
+        ? SOULSEEK_INCOMPLETE_SEARCH
+        : `No tracks found on Soulseek (searched ${tracks.length} tracks)`;
     return markFailed(jobId, failureMessage, {
         success: false,
         downloadJobId: Number.parseInt(jobId, 10),

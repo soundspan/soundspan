@@ -481,6 +481,23 @@ describe("worker entrypoint behavior", () => {
         expect(statusCode).toBe(200);
     });
 
+    it("fails readiness after startup when a dependency is unhealthy", async () => {
+        const runtime = setupWorkerRuntime({ dependencyHealthy: false });
+        await import("../worker");
+        await waitForWorkerReadyLog(runtime.logger);
+        const handler = runtime.requestHandler();
+        if (!handler) throw new Error("Missing worker health server");
+        const ready = createHealthRes();
+        handler({ url: "/health/ready" }, ready);
+        await waitForResponse(ready);
+        expect(ready.writeHead).toHaveBeenCalledWith(503, expect.any(Object));
+        expect(JSON.parse(ready.end.mock.calls[0][0])).toMatchObject({
+            draining: false,
+            startupComplete: true,
+            dependencies: { overallHealthy: false },
+        });
+    });
+
     it("logs readiness probe failures for ready routes after startup completes", async () => {
         const probe = jest
             .fn()
@@ -781,6 +798,80 @@ describe("worker entrypoint behavior", () => {
                 error: "worker-interval-probe-failed",
             }),
         );
+    });
+
+    it.each(["SIGTERM", "SIGINT"] as const)(
+        "starts draining before worker queues close on %s",
+        async (event) => {
+            let release!: () => void;
+            const pending = new Promise<void>((resolve) => {
+                release = resolve;
+            });
+            const runtime = setupWorkerRuntime({
+                envOverrides: { WORKER_HEALTH_PORT: "3031" },
+                shutdownWorkersImpl: () => pending,
+            });
+            const lifecycle = await import("../utils/runtimeLifecycle");
+            const drain = lifecycle.getRuntimeDrainSignal();
+            await import("../worker");
+            await waitForWorkerReadyLog(runtime.logger);
+            expect(runtime.server.listen).toHaveBeenCalledWith(
+                3031,
+                "0.0.0.0",
+                expect.any(Function),
+            );
+            expect(drain.aborted).toBe(false);
+            const stopping = getProcessHandler(event)();
+            try {
+                await flushWorkerTicks();
+                expect(runtime.shutdownWorkers).toHaveBeenCalledTimes(1);
+                expect(drain.aborted).toBe(true);
+                await expectDrainingHealth(runtime.requestHandler());
+                expect(runtime.redisClient.close).not.toHaveBeenCalled();
+            } finally {
+                release();
+                await stopping;
+            }
+            expect(runtime.exitMock).toHaveBeenCalledWith(0);
+        },
+    );
+
+    async function expectDrainingHealth(
+        handler:
+            | ((
+                  req: { url: string },
+                  res: ReturnType<typeof createHealthRes>,
+              ) => void)
+            | null,
+    ) {
+        if (!handler) throw new Error("Missing worker health server");
+        const ready = createHealthRes();
+        const live = createHealthRes();
+        handler({ url: "/health/ready" }, ready);
+        handler({ url: "/health/live" }, live);
+        await waitForResponse(ready);
+        expect(ready.writeHead).toHaveBeenCalledWith(503, expect.any(Object));
+        expect(live.writeHead).toHaveBeenCalledWith(200, expect.any(Object));
+        expect(JSON.parse(ready.end.mock.calls[0][0])).toMatchObject({
+            draining: true,
+            startupComplete: true,
+            role: "worker",
+        });
+    }
+
+    it("signals drain when a worker cannot finish startup", async () => {
+        const runtime = setupWorkerRuntime({
+            initializeMusicConfigImpl: async () => {
+                throw new Error("startup failed");
+            },
+        });
+        const { getRuntimeDrainSignal } =
+            await import("../utils/runtimeLifecycle");
+        const signal = getRuntimeDrainSignal();
+        await import("../worker");
+        await jest.advanceTimersByTimeAsync(0);
+        expect(runtime.exitMock).toHaveBeenCalledWith(1);
+        expect(signal.aborted).toBe(true);
     });
 
     it("stops the health-check interval on graceful shutdown", async () => {

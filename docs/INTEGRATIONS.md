@@ -89,7 +89,10 @@ soundspan can connect directly to Soulseek for discovery/download flows.
 - Use the Soulseek account only for soundspan. The Soulseek server allows one session per account: when another client (or the **Test Connection** check) logs in with the same account, it ends soundspan's session. soundspan logs in again on its next search or download, which ends the other client's session in turn.
 - Overlapping searches and manual connections share one login attempt. Connection setup has a ten-second deadline. Disconnecting discards an unfinished login and ignores results from the old connection.
 - A UI search collects results for 15 seconds per attempt. Download searches use 45 seconds. After repeated empty results or errors, soundspan can reconnect and retry once when no other search or download uses the connection.
-- A Soulseek download that runs past its time limit is cancelled. It does not keep going in the background.
+- Each backend process runs up to four batch searches and queues up to twenty. Interactive searches have a separate queue. A full queue returns a failure for the affected track. A queued search can wait up to ten minutes. After admission, the two-minute deadline includes both login and retry time.
+- Disconnecting Soulseek or shutting down the process stops batch intake, removes waiting searches and cancels batch transfers. The client collects active search replies until its timer ends. These searches keep their slots until they finish. Soundspan ignores late results.
+- If a batch gets no files and a search reaches its queue limit or deadline, Activity asks you to retry. A Spotify import retry does not start a fallback download in this case.
+- Each batch attempt uses a separate partial file. Soundspan cancels timed-out transfers and removes partial files after cancellation or failure, including writes that finish late. Completed files stay in the library.
 - Discovery results include filename, size, bitrate, and parsed metadata
 - Download progress appears in Activity Panel
 - Quality/availability depends on peer uptime and speed

@@ -1426,6 +1426,35 @@ describe("notifications route runtime", () => {
         );
     });
 
+    it("keeps an incomplete Spotify retry out of the fallback queue", async () => {
+        prepareImportJob("busy", "mbid-busy");
+        getSystemSettings.mockResolvedValueOnce({ musicPath: "/music" });
+        soulseekService.searchAndDownloadBatch.mockResolvedValueOnce({
+            successful: 0,
+            files: [],
+            incompleteSearch: true,
+            errors: ["private peer information"],
+        });
+        await retryDownload(
+            { user: { id: "u1" }, params: { id: "job-busy" } },
+            createRes(),
+        );
+        await flushAsyncWork();
+        expect(enqueueAlbumDownload).not.toHaveBeenCalled();
+        expect(requestCoalescedLibraryScan).not.toHaveBeenCalled();
+        expect(prisma.downloadJob.updateMany).toHaveBeenCalledWith({
+            where: expect.objectContaining({
+                id: "job-new-busy",
+                status: "processing",
+            }),
+            data: {
+                status: "failed",
+                error: "Soulseek search could not finish. Try again later.",
+                completedAt: expect.any(Date),
+            },
+        });
+    });
+
     it("hands off a missed Spotify retry to the queue", async () => {
         prepareImportJob("spotify-lidarr-fail", "mbid-spotify-lidarr-fail");
         getSystemSettings.mockResolvedValueOnce({ musicPath: "/music" });

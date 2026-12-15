@@ -6,6 +6,7 @@ import { sessionLog } from "../../utils/playlistLogger";
 import { withPrismaRetry } from "../../utils/prismaRetry";
 import { requestCoalescedLibraryScan } from "../coalescedLibraryScan";
 import { inlineRetryWhere } from "./providerOwnership";
+import type { SOULSEEK_INCOMPLETE_SEARCH } from "../soulseek/albumFolderDownload";
 
 const log = logger.child("DownloadRetry");
 
@@ -66,6 +67,7 @@ export async function updateSoulseekRetry(
 }
 
 type RetryFailure =
+    | typeof SOULSEEK_INCOMPLETE_SEARCH
     | "Download exception"
     | "Soulseek error"
     | "Download failed"

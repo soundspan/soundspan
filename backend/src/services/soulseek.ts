@@ -5,8 +5,9 @@
 
 import type { SlskClient } from "slsk-client";
 import path from "path";
-import { mkdir, rename, rm, stat } from "fs/promises";
+import { mkdir, rename, stat } from "fs/promises";
 import { getSystemSettings } from "../utils/systemSettings";
+import { getRuntimeDrainSignal } from "../utils/runtimeLifecycle";
 import { sessionLog } from "../utils/playlistLogger";
 import { logger } from "../utils/logger";
 import { safeResolvePath } from "../utils/safeResolvePath";
@@ -30,6 +31,12 @@ import { categorizeDownloadError } from "./soulseek/downloadErrorCategory";
 import { normalizeSoulseekTrackTitle } from "./soulseek/trackTitleNormalization";
 import { normalizeSoulseekSearchTerm } from "./soulseek/searchTermNormalization";
 import { validateTrackBatch } from "./trackBatch";
+import { searchAlbumBatch } from "./soulseek/batchSearch";
+import {
+    batchPartialPath,
+    removePartialFile,
+    runTrackTransfer,
+} from "./soulseek/trackTransfer";
 
 export type { SearchResult } from "./soulseek/slskSession";
 
@@ -69,7 +76,6 @@ const INVALID_DOWNLOAD_DESTINATION = "Invalid download destination";
 const DOWNLOAD_SEARCH_MS = 45_000;
 type SearchAttempt = SearchTrackResult | { reconnect: SlskClient };
 type TrackQuery = { artistName: string; trackTitle: string; timeoutMs: number };
-const DOWNLOAD_TIMED_OUT = Symbol("download-timed-out");
 const AUDIO_EXTENSIONS = [
     ".flac",
     ".mp3",
@@ -406,6 +412,7 @@ class SoulseekService {
         trackTitle: string,
         isRetry = false,
         timeoutMs = DOWNLOAD_SEARCH_MS,
+        { signal: caller }: { signal?: AbortSignal } = {},
     ): Promise<SearchTrackResult> {
         if (
             !Number.isSafeInteger(timeoutMs) ||
@@ -415,7 +422,9 @@ class SoulseekService {
             throw new RangeError("Invalid Soulseek search timeout");
         }
         const query = { artistName, trackTitle, timeoutMs };
-        const { signal } = this.session;
+        const session = this.session.signal;
+        const signal = caller ? AbortSignal.any([session, caller]) : session;
+        signal.throwIfAborted();
         this.activeSearches++;
         try {
             for (let attempt = 0; attempt < 2; attempt++) {
@@ -432,7 +441,7 @@ class SoulseekService {
             }
             return this.emptySearchResult();
         } finally {
-            if (!signal.aborted) this.activeSearches--;
+            if (!session.aborted) this.activeSearches--;
         }
     }
 
@@ -934,14 +943,17 @@ class SoulseekService {
      * @param match - Remote Soulseek match to download.
      * @param destPath - Final destination path.
      * @param attemptNumber - Zero-based retry number used for timeout selection.
-     * @param tempPath - Prevalidated temporary path for the incomplete file.
+     * @param tempPath - Prevalidated staging path for a single-track transfer.
+     * @param options - Batch cancellation and shutdown signal, when applicable.
      */
     async downloadTrack(
         match: TrackMatch,
         destPath: string,
         attemptNumber: number = 0,
         tempPath: string = `${destPath}.part`,
+        options: { signal?: AbortSignal } = {},
     ): Promise<DownloadTrackResult> {
+        options.signal?.throwIfAborted();
         const { signal } = this.session;
         this.activeDownloads++;
         this.maxConcurrentDownloads = Math.max(
@@ -957,7 +969,8 @@ class SoulseekService {
                 match,
                 destPath,
                 attemptNumber,
-                tempPath,
+                options.signal ? batchPartialPath(destPath) : tempPath,
+                options.signal,
             );
         } finally {
             if (!signal.aborted) this.activeDownloads--;
@@ -969,6 +982,7 @@ class SoulseekService {
         destPath: string,
         attemptNumber: number,
         tempPath: string,
+        signal?: AbortSignal,
     ): Promise<DownloadTrackResult> {
         const timeout =
             attemptNumber === 0
@@ -985,13 +999,22 @@ class SoulseekService {
             return { success: false, error: "Not connected" };
         }
 
+        signal?.throwIfAborted();
         const directoryError = await this.createDestinationDirectory(destPath);
+        signal?.throwIfAborted();
         if (directoryError) return directoryError;
         sessionLog(
             "SOULSEEK",
             `Downloading from ${match.username}: ${match.filename}`,
         );
-        return this.executeDownload(client, match, destPath, tempPath, timeout);
+        return this.executeDownload(
+            client,
+            match,
+            destPath,
+            tempPath,
+            timeout,
+            signal,
+        );
     }
 
     private async createDestinationDirectory(
@@ -1025,49 +1048,45 @@ class SoulseekService {
         destPath: string,
         tempPath: string,
         timeout: number,
+        signal?: AbortSignal,
     ): Promise<DownloadTrackResult> {
-        const controller = new AbortController();
-        let timeoutId: NodeJS.Timeout | undefined;
-        const deadline = new Promise<typeof DOWNLOAD_TIMED_OUT>((resolve) => {
-            timeoutId = setTimeout(() => {
-                resolve(DOWNLOAD_TIMED_OUT);
-                controller.abort();
-            }, timeout);
-        });
-
-        let download: ReturnType<SlskClient["download"]>;
+        let cleanup = !!signal;
         try {
-            download = client.download({
-                user: match.username,
-                file: match.fullPath,
-                size: match.size,
-                path: tempPath,
-                signal: controller.signal,
+            const outcome = await runTrackTransfer(client, match, {
+                tempPath,
+                timeout,
+                signal,
             });
-        } catch (error) {
-            if (timeoutId) clearTimeout(timeoutId);
-            return this.handleSynchronousDownloadError(error, match);
-        }
-
-        try {
-            const outcome = await Promise.race([
-                Promise.resolve(download),
-                deadline,
-            ]);
-            if (timeoutId) clearTimeout(timeoutId);
-            if (outcome === DOWNLOAD_TIMED_OUT) {
-                return this.handleDownloadTimeout(match, tempPath, timeout);
+            signal?.throwIfAborted();
+            if (outcome.kind === "start-error") {
+                return this.handleSynchronousDownloadError(
+                    outcome.error,
+                    match,
+                );
             }
-            return this.finalizeDownload(match, destPath, tempPath);
-        } catch (error) {
-            if (timeoutId) clearTimeout(timeoutId);
-            return this.handleDownloadRejection(error, match);
+            if (outcome.kind === "failed") {
+                return this.handleDownloadRejection(outcome.error, match);
+            }
+            if (outcome.kind === "timeout") {
+                cleanup = true;
+                return this.handleDownloadTimeout(match, timeout);
+            }
+            cleanup = true;
+            const result = await this.finalizeDownload(
+                match,
+                destPath,
+                tempPath,
+                signal,
+            );
+            cleanup = !result.success;
+            return result;
+        } finally {
+            if (cleanup) await removePartialFile(tempPath);
         }
     }
 
     private handleDownloadTimeout(
         match: TrackMatch,
-        tempPath: string,
         timeout: number,
     ): DownloadTrackResult {
         sessionLog(
@@ -1076,9 +1095,6 @@ class SoulseekService {
             "WARN",
         );
         this.recordUserFailure(match.username);
-        void rm(tempPath, { force: true }).catch(() => {
-            // Ignore cleanup errors
-        });
         return { success: false, error: "Download timed out" };
     }
 
@@ -1125,9 +1141,11 @@ class SoulseekService {
         match: TrackMatch,
         destPath: string,
         tempPath: string,
+        signal?: AbortSignal,
     ): Promise<DownloadTrackResult> {
         try {
             const stats = await stat(tempPath);
+            signal?.throwIfAborted();
             await rename(tempPath, destPath);
             sessionLog(
                 "SOULSEEK",
@@ -1135,9 +1153,7 @@ class SoulseekService {
             );
             return { success: true };
         } catch (error) {
-            await rm(tempPath, { force: true }).catch(() => {
-                // Ignore cleanup errors
-            });
+            signal?.throwIfAborted();
             log.error("Failed to finalize Soulseek download", {
                 destPath,
                 tempPath,
@@ -1332,47 +1348,42 @@ class SoulseekService {
         };
     }
 
-    private async searchBatchTrack(
-        track: AlbumBatchTrack,
-    ): Promise<AlbumBatchSearch> {
-        try {
-            const result = await this.searchTrack(track.artist, track.title);
-            return { track, result };
-        } catch {
-            return {
-                track,
-                result: this.emptySearchResult(),
-                searchError: "Soulseek search failed",
-            };
-        }
-    }
-
     /** Search an album and retain one download outcome per request in input order. */
     async searchAndDownloadBatch(
         tracks: AlbumBatchTrack[],
         musicPath: string,
         concurrency: number = 4,
         _expectedTrackCount: number = tracks.length,
+        { signal: caller }: { signal?: AbortSignal } = {},
     ): Promise<AlbumBatchDownloadResult> {
         validateTrackBatch(tracks, concurrency);
+        const signal = AbortSignal.any([
+            this.session.signal,
+            getRuntimeDrainSignal(),
+            ...(caller ? [caller] : []),
+        ]);
+        signal.throwIfAborted();
         sessionLog(
             "SOULSEEK",
             `Searching for ${tracks.length} tracks in parallel...`,
         );
-        const searchResults = await Promise.all(
-            tracks.map((track) => this.searchBatchTrack(track)),
-        );
+        const searchResults = await searchAlbumBatch(tracks, {
+            signal,
+            search: (track, signal) =>
+                this.searchTrack(
+                    track.artist,
+                    track.title,
+                    false,
+                    DOWNLOAD_SEARCH_MS,
+                    { signal },
+                ),
+        });
         logSearchCount(searchResults, concurrency);
 
         const results = await downloadAlbumBatch(searchResults, concurrency, {
+            signal,
             downloadWithRetry: (track, matches) =>
-                this.downloadWithRetry(
-                    track.artist,
-                    track.title,
-                    track.album,
-                    matches,
-                    musicPath,
-                ),
+                this.downloadWithRetry(track, matches, musicPath, signal),
             recordDecision: recordFolderDecision,
         });
 
@@ -1384,33 +1395,31 @@ class SoulseekService {
         return results;
     }
 
-    /**
-     * Download with retry logic (extracted for use by batch downloads)
-     */
     private async downloadWithRetry(
-        artistName: string,
-        trackTitle: string,
-        albumName: string,
+        track: AlbumBatchTrack,
         allMatches: TrackMatch[],
         musicPath: string,
+        signal: AbortSignal,
     ): Promise<{ success: boolean; filePath?: string; error?: string }> {
         const errors: string[] = [];
+        const label = `[${track.artist} - ${track.title}]`;
         const matchesToTry = allMatches.slice(0, this.MAX_DOWNLOAD_RETRIES);
 
         for (let attempt = 0; attempt < matchesToTry.length; attempt++) {
+            signal.throwIfAborted();
             const match = matchesToTry[attempt];
 
             sessionLog(
                 "SOULSEEK",
-                `[${artistName} - ${trackTitle}] Attempt ${attempt + 1}/${
+                `${label} Attempt ${attempt + 1}/${
                     matchesToTry.length
                 }: Trying ${match.username}`,
             );
 
             const destination = this.resolveDownloadDestination(
                 musicPath,
-                artistName,
-                albumName,
+                track.artist,
+                track.album,
                 match.filename,
             );
             if (!destination) {
@@ -1422,14 +1431,13 @@ class SoulseekService {
                 destination.finalPath,
                 attempt,
                 destination.tempPath,
+                { signal },
             );
             if (result.success) {
                 if (attempt > 0) {
                     sessionLog(
                         "SOULSEEK",
-                        `[${artistName} - ${trackTitle}] ✓ Success on attempt ${
-                            attempt + 1
-                        }`,
+                        `${label} ✓ Success on attempt ${attempt + 1}`,
                     );
                 }
                 return { success: true, filePath: destination.finalPath };
@@ -1439,7 +1447,7 @@ class SoulseekService {
 
         sessionLog(
             "SOULSEEK",
-            `[${artistName} - ${trackTitle}] All ${matchesToTry.length} attempts failed`,
+            `${label} All ${matchesToTry.length} attempts failed`,
             "ERROR",
         );
         return { success: false, error: errors.join("; ") };
