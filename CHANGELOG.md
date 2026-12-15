@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A restarted worker resumes the saved YouTube Music album transfer. Soundspan checks for an outstanding YouTube Music or TIDAL submission before starting another download. Late provider responses preserve cancelled jobs.
+- Queue recovery checks artist expansions in their own queue and restores lost album entries even if the original transfer was dismissed in Activity.
 - Activity and playlist retries check that the pending track belongs to the playlist. A delayed queue error or failed library scan preserves the download result. Retry errors omit provider details.
 - Lidarr reconciliation leaves YouTube Music, TIDAL and Soulseek album jobs with their own processors. Late queue updates preserve cancelled jobs and replacement transfers.
 - Activity distinguishes cancelling queued downloads from dismissing running transfers. Approved requests keep their jobs. Cancel all limits simultaneous requests and identifies downloads that need attention.

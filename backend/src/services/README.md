@@ -17,7 +17,7 @@ Start-here guide for business logic modules in `backend/src/services`.
 | `backend/src/services/albumMatchPolicy.ts` | Shared fail-closed provider album artist/title matching policy |
 | `backend/src/services/albumDownloadJobs.ts` | Shared locked album download-job creation and active-job deduplication |
 | `backend/src/services/albumDownloadQueueOwnership.ts` | Persisted album-download queue ownership marker and metadata predicate |
-| `backend/src/services/albumDownloadQueueService.ts` | Durable album download queue admission and observed background enqueue failures |
+| `backend/src/services/albumDownloadQueueService.ts` | Durable queue admission and recovery of pending albums, artist expansions and submitted transfers |
 | `backend/src/services/albumDownloadCompleteness.ts` | Pure downloaded-versus-expected album track-count classification |
 | `backend/src/services/artistDownloadExpansionJobs.ts` | Locked creation and active-job deduplication for durable artist discography expansion |
 | `backend/src/services/albumTitleGuards.ts` | Shared remote-album placeholder-title classification |
@@ -60,8 +60,10 @@ Start-here guide for business logic modules in `backend/src/services`.
 | `backend/src/services/downloadDispatcher.ts` | Configured-source album download dispatch (policy resolution and provider routing) |
 | `backend/src/services/downloadArtistMbid.ts` | Artist-MBID reuse and MusicBrainz fallback for manager-backed album downloads |
 | `backend/src/services/downloadJobStatus.ts` | Shared download-job status transitions and guarded metadata patch writes |
+| `backend/src/services/download/albumAttempt.ts` | Conditional worker updates, transfer ownership and recovery after a lost database acknowledgement |
 | `backend/src/services/download/albumIdentity.ts` | Exact artist and album name matching for grabs, timeouts and retries |
 | `backend/src/services/download/albumRetryStrategy.ts` | Same-artist fallback decisions and retry orchestration |
+| `backend/src/services/download/albumSubmission.ts` | Provider selection and in-flight submission checks for redelivered album jobs |
 | `backend/src/services/download/downloadJobEvents.ts` | Closed typed download-job notification event vocabulary |
 | `backend/src/services/download/downloadJobNotificationSubscriber.ts` | Notification-policy subscriber and delivery side effects |
 | `backend/src/services/download/lidarrQueueReconciler.ts` | Snapshot-based Lidarr library and queue reconciliation |
@@ -71,6 +73,7 @@ Start-here guide for business logic modules in `backend/src/services`.
 | `backend/src/services/download/providerOwnership.ts` | Provider ownership predicates for reconciliation reads and writes |
 | `backend/src/services/download/retryJob.ts` | Atomic history replacement, guarded retry outcomes and follow-up scans |
 | `backend/src/services/download/staleDownloadSweeper.ts` | Time-window-based stale download cleanup |
+| `backend/src/services/download/youtubeAlbumTransfer.ts` | YouTube Music album transfer identity, receipt and status validation |
 | `backend/src/services/embeddingSpaceLifecycle.ts` | Blue/green embedding-space cutover and retirement cleanup |
 | `backend/src/services/embeddingSpaces.ts` | Provider-space registry resolution, active cache, and worker target |
 | `backend/src/services/enrichment.ts` | Enrichment settings and compatibility facade over shared metadata field rules |
@@ -237,6 +240,7 @@ Start-here guide for business logic modules in `backend/src/services`.
 | `backend/src/services/staleJobCleanup.ts` | Core |
 | `backend/src/services/textEmbedding.ts` | Provider-backed text embedding and registered search-space routing |
 | `backend/src/services/tidal.ts` | Core |
+| `backend/src/services/tidalLibraryDownload.ts` | TIDAL album matching and submission through the shared library processor |
 | `backend/src/services/tidalStreaming.ts` | Core |
 | `backend/src/services/trackMappingService.ts` | Core |
 | `backend/src/services/trackAlbumResolution.ts` | Bounded external-track to MusicBrainz release-group resolution |
@@ -261,7 +265,8 @@ Start-here guide for business logic modules in `backend/src/services`.
 | `backend/src/services/vibeVocabularyGenerator.ts` | Testable provider-backed vocabulary artifact generation |
 | `backend/src/services/wikidata.ts` | Core |
 | `backend/src/services/workerEventLoopMonitor.ts` | Core |
-| `backend/src/services/youtubeDownload.ts` | Core |
+| `backend/src/services/youtubeDownload.ts` | YouTube sidecar client and bounded job status polling |
+| `backend/src/services/youtubeLibraryDownload.ts` | YouTube Music album matching, submission and recovery by transfer ID |
 | `backend/src/services/youtubeMusic.ts` | Core |
 
 ## Update Rule

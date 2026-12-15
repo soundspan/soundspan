@@ -1,4 +1,4 @@
-import type { DownloadJob, Prisma } from "@prisma/client";
+import { type DownloadJob, Prisma } from "@prisma/client";
 import { prisma } from "../utils/db";
 import { asPlainObject } from "../utils/plainObject";
 import { reconcilableSource } from "./download/providerOwnership";
@@ -34,6 +34,7 @@ type DownloadIdentity = Pick<
 export async function updateActiveDownload(
     job: DownloadIdentity,
     data: Prisma.DownloadJobUpdateManyMutationInput,
+    expectedMetadata?: DownloadJob["metadata"],
 ): Promise<boolean> {
     const result = await prisma.downloadJob.updateMany({
         where: {
@@ -41,6 +42,9 @@ export async function updateActiveDownload(
             type: job.type,
             targetMbid: job.targetMbid,
             userId: job.userId,
+            ...(expectedMetadata === undefined
+                ? {}
+                : { metadata: { equals: expectedMetadata ?? Prisma.AnyNull } }),
             status: { in: ACTIVE_DOWNLOAD_JOB_STATUSES },
         },
         data,
@@ -52,11 +56,17 @@ export async function updateActiveDownload(
  * Mark the start of a worker attempt before any provider side effect. A queue
  * cancellation can win only while startedAt is null. Bull can redeliver an
  * active attempt, but must skip a missing, terminal or mismatched row.
+ * Album workers also check the metadata used to select the processor.
  */
 export async function markDownloadAttemptStarted(
     job: DownloadIdentity,
+    expectedMetadata?: DownloadJob["metadata"],
 ): Promise<boolean> {
-    return updateActiveDownload(job, { startedAt: new Date() });
+    return updateActiveDownload(
+        job,
+        { startedAt: new Date() },
+        expectedMetadata,
+    );
 }
 
 type TrackedJob = Pick<

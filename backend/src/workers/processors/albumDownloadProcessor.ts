@@ -5,6 +5,10 @@ import {
     dispatchResolvedAlbumDownload,
     resolveAlbumDownloadRouting,
 } from "../../services/downloadDispatcher";
+import {
+    ALBUM_DOWNLOAD_CLAIM_TTL_MS,
+    awaitingAlbumReceipt,
+} from "../../services/download/albumSubmission";
 import { albumDownloadQueueJobId } from "../../services/albumDownloadQueueOwnership";
 import {
     ACTIVE_DOWNLOAD_JOB_STATUSES,
@@ -36,7 +40,6 @@ const finalizerPayloadSchema = z
     })
     .passthrough();
 const ALBUM_DOWNLOAD_CLAIM_KEY = "scheduler-claim:album-download";
-const ALBUM_DOWNLOAD_CLAIM_TTL_MS = 15 * 60_000;
 const ALBUM_DOWNLOAD_CLAIM_RENEW_INTERVAL_MS = 5 * 60_000;
 const ALBUM_DOWNLOAD_CLAIM_REQUEUE_DELAY_MS = 30_000;
 const ALBUM_DOWNLOAD_CLAIM_MAX_WAIT_ATTEMPTS = 480;
@@ -90,22 +93,38 @@ async function skipTerminalRedelivery(
     return true;
 }
 
+type DispatchResult = "handled" | "reroute";
+
 async function dispatchPersistedAlbumDownload(
     payload: AlbumDownloadPayload,
     routing: AlbumDownloadRouting | null,
-): Promise<void> {
-    if (!routing) return;
-    const started = await markDownloadAttemptStarted({
+): Promise<DispatchResult> {
+    if (!routing) return "handled";
+    const identity = {
         id: payload.jobId,
         userId: routing.job.userId,
         targetMbid: payload.mbid,
         type: payload.type,
-    });
-    if (!started) return;
+    };
+    const started = await markDownloadAttemptStarted(
+        identity,
+        routing.job.metadata,
+    );
+    if (!started) {
+        const active = await prisma.downloadJob.findUnique({
+            where: {
+                ...identity,
+                status: { in: ACTIVE_DOWNLOAD_JOB_STATUSES },
+            },
+            select: { id: true },
+        });
+        return active?.id === identity.id ? "reroute" : "handled";
+    }
     await dispatchResolvedAlbumDownload(routing, payload);
     if ((await getPersistedStatus(payload.jobId)) === "failed") {
         throw new AlbumDownloadFailedError(payload.jobId);
     }
+    return "handled";
 }
 
 async function renewAlbumDownloadClaim(
@@ -130,7 +149,7 @@ async function dispatchWithClaimRenewal(
     payload: AlbumDownloadPayload,
     routing: AlbumDownloadRouting,
     claimToken: string,
-): Promise<void> {
+): Promise<DispatchResult> {
     let renewalPromise: Promise<void> | null = null;
     const renewalTimer = setInterval(() => {
         if (renewalPromise) return;
@@ -142,9 +161,8 @@ async function dispatchWithClaimRenewal(
     }, ALBUM_DOWNLOAD_CLAIM_RENEW_INTERVAL_MS);
     renewalTimer.unref();
     try {
-        if (!(await skipTerminalRedelivery(payload))) {
-            await dispatchPersistedAlbumDownload(payload, routing);
-        }
+        if (await skipTerminalRedelivery(payload)) return "handled";
+        return await dispatchPersistedAlbumDownload(payload, routing);
     } finally {
         clearInterval(renewalTimer);
         if (renewalPromise) await renewalPromise;
@@ -240,6 +258,8 @@ async function processAlbumDownloadWithPolicy(
     }
 
     const routing = await resolveAlbumDownloadRouting(payload);
+    if (routing && awaitingAlbumReceipt(routing.job.metadata, Date.now()))
+        return contentionWaitOutcome(payload, policy);
     if (requiresAlbumDownloadClaim(routing)) {
         const result = await runWithSchedulerClaim(
             ALBUM_DOWNLOAD_CLAIM_KEY,
@@ -248,11 +268,13 @@ async function processAlbumDownloadWithPolicy(
             (claimToken) =>
                 dispatchWithClaimRenewal(payload, routing, claimToken),
         );
-        if (!result.acquired) {
+        if (!result.acquired || result.value === "reroute") {
             return contentionWaitOutcome(payload, policy);
         }
-    } else {
-        await dispatchPersistedAlbumDownload(payload, routing);
+    } else if (
+        (await dispatchPersistedAlbumDownload(payload, routing)) === "reroute"
+    ) {
+        return contentionWaitOutcome(payload, policy);
     }
     await job.progress(100);
     return COMPLETED_OUTCOME;

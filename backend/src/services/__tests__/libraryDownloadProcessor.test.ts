@@ -13,7 +13,7 @@ jest.mock("../../utils/db", () => ({
     prisma: {
         downloadJob: {
             findUnique: jest.fn(),
-            update: jest.fn(),
+            updateMany: jest.fn(),
         },
     },
 }));
@@ -63,7 +63,7 @@ interface FakeResult {
 }
 
 const mockFindUnique = prisma.downloadJob.findUnique as jest.Mock;
-const mockUpdate = prisma.downloadJob.update as jest.Mock;
+const mockUpdate = prisma.downloadJob.updateMany as jest.Mock;
 const mockSettings = getSystemSettings as jest.Mock;
 const mockScan = requestCoalescedLibraryScan as jest.Mock;
 const findMatch = jest.fn<Promise<FakeMatch | null>, [string, string]>();
@@ -95,7 +95,6 @@ const processorConfig: LibraryDownloadProcessorConfig<FakeMatch, FakeResult> = {
         run: fallbackPeer,
     },
     logFallbackSelection: false,
-    prefixManagerFailureLog: false,
     scanSource: "fake-download",
 };
 
@@ -109,13 +108,28 @@ describe("libraryDownloadProcessor", () => {
                 failedAt: "2026-08-24T10:00:00.000Z",
             },
         });
-        mockUpdate.mockResolvedValue({});
+        mockUpdate.mockResolvedValue({ count: 1 });
         mockSettings.mockResolvedValue({ primaryFailureFallback: "none" });
         findMatch.mockResolvedValue({ id: "match-1" });
         download.mockResolvedValue({ downloaded: 3 });
         fallbackPeer.mockResolvedValue(undefined);
         mockScan.mockResolvedValue(undefined);
         mockGetExpectedTrackCount.mockResolvedValue(3);
+    });
+
+    it("ignores a job that no longer belongs to an active attempt", async () => {
+        mockFindUnique.mockResolvedValueOnce(null);
+        await runLibraryAlbumDownload(
+            processorConfig,
+            "job-1",
+            "Artist",
+            "Album",
+            "user-1",
+        );
+        expect(findMatch).not.toHaveBeenCalled();
+        expect(mockGetExpectedTrackCount).not.toHaveBeenCalled();
+        expect(mockUpdate).not.toHaveBeenCalled();
+        expect(mockScan).not.toHaveBeenCalled();
     });
 
     it("hands a search miss to the configured peer", async () => {
@@ -137,12 +151,19 @@ describe("libraryDownloadProcessor", () => {
             { isFallback: true },
         );
         expect(mockUpdate).toHaveBeenCalledWith({
-            where: { id: "job-1" },
+            where: expect.objectContaining({
+                id: "job-1",
+                userId: "user-1",
+                type: "album",
+                status: { in: ["pending", "processing"] },
+            }),
             data: {
                 metadata: {
                     queuedVia: "album-download-queue",
                     failedAt: "2026-08-24T10:00:00.000Z",
                     currentSource: "youtube",
+                    expectedTracks: 3,
+                    albumWriteId: expect.any(String),
                     statusText: "Fake Music not found → youtube",
                 },
             },
@@ -173,7 +194,12 @@ describe("libraryDownloadProcessor", () => {
             "user-1",
         );
         expect(mockUpdate).toHaveBeenCalledWith({
-            where: { id: "job-1" },
+            where: expect.objectContaining({
+                id: "job-1",
+                userId: "user-1",
+                type: "album",
+                status: { in: ["pending", "processing"] },
+            }),
             data: {
                 metadata: expect.objectContaining({
                     currentSource: "soulseek",
@@ -267,6 +293,9 @@ describe("libraryDownloadProcessor", () => {
             }),
         );
         expect(JSON.stringify(failedUpdate)).not.toContain(
+            "private dependency detail",
+        );
+        expect(JSON.stringify(mockLog.error.mock.calls)).not.toContain(
             "private dependency detail",
         );
         expect(mockScan).not.toHaveBeenCalled();
@@ -372,7 +401,6 @@ describe("libraryDownloadProcessor", () => {
                 source: "fake",
                 albumMbid: "rg-target",
                 reason: "MusicBrainz expected-count lookup failed",
-                error: musicBrainzError,
             },
         );
     });
@@ -417,7 +445,12 @@ describe("libraryDownloadProcessor", () => {
         );
 
         expect(mockFindUnique).toHaveBeenCalledWith({
-            where: { id: "job-1" },
+            where: expect.objectContaining({
+                id: "job-1",
+                userId: "user-1",
+                type: "album",
+                status: { in: ["pending", "processing"] },
+            }),
             select: { targetMbid: true, metadata: true },
         });
         expect(mockGetExpectedTrackCount).toHaveBeenCalledWith("rg-canonical");

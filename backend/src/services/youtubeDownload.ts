@@ -13,6 +13,22 @@ import https from "node:https";
 import { config } from "../config";
 import { logger } from "../utils/logger";
 import { getSystemSettings } from "../utils/systemSettings";
+import { asPlainObject } from "../utils/plainObject";
+import {
+    InvalidYoutubeAlbum,
+    albumTransferPath,
+    readAlbumReceipt,
+    readAlbumSnapshot,
+    requireBrowseId,
+} from "./download/youtubeAlbumTransfer";
+
+const watchLog = logger.child?.("YouTubeWatch") ?? logger;
+// Match the server JSON cap. Album responses contain metadata, never media.
+const albumRequest = {
+    timeout: 30_000,
+    maxRedirects: 0,
+    maxContentLength: 8 * 1024 * 1024,
+};
 
 const SIDECAR_AGENT_OPTIONS = {
     keepAlive: true,
@@ -139,6 +155,27 @@ export interface YtDownloadWatchOptions {
 
 const DEFAULT_WATCH_INTERVAL_MS = 5_000;
 const DEFAULT_WATCH_TIMEOUT_MS = 6 * 60 * 60 * 1000;
+const MAX_WATCH_POLLS = DEFAULT_WATCH_TIMEOUT_MS / DEFAULT_WATCH_INTERVAL_MS;
+
+async function watchStatus(
+    jobId: string,
+    getStatus: (jobId: string) => Promise<YtDownloadStatusSnapshot>,
+) {
+    try {
+        return await getStatus(jobId);
+    } catch (error) {
+        if (error instanceof InvalidYoutubeAlbum) {
+            watchLog.warn("Invalid album snapshot", { jobId });
+            return "failed" as const;
+        }
+        if (asPlainObject(asPlainObject(error).response).status === 404) {
+            watchLog.warn("Download disappeared", { jobId });
+            return "gone" as const;
+        }
+        watchLog.debug("Transient status error", { jobId });
+        return null;
+    }
+}
 
 const defaultSleep = (ms: number) =>
     new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -160,44 +197,30 @@ export async function watchYouTubeDownloadJobUntilTerminal(
     const intervalMs = options.intervalMs ?? DEFAULT_WATCH_INTERVAL_MS;
     const timeoutMs = options.timeoutMs ?? DEFAULT_WATCH_TIMEOUT_MS;
     const sleep = options.sleep ?? defaultSleep;
-    const onStatus = options.onStatus;
-
-    let elapsedMs = 0;
-    while (elapsedMs < timeoutMs) {
-        let status: YtDownloadStatusSnapshot;
-        try {
-            status = await getStatus(jobId);
-        } catch (err: any) {
-            if (err.response?.status === 404) {
-                logger.warn(
-                    `[YouTube Download] Watched job ${jobId} disappeared (sidecar restart?)`,
-                );
-                return "gone";
-            }
-            logger.debug(
-                `[YouTube Download] Transient status error while watching job ${jobId}: ${err.message}`,
-            );
-            await sleep(intervalMs);
-            elapsedMs += intervalMs;
-            continue;
+    if (
+        !Number.isSafeInteger(intervalMs) ||
+        intervalMs <= 0 ||
+        !Number.isSafeInteger(timeoutMs) ||
+        timeoutMs <= 0
+    )
+        throw new RangeError("Invalid watch duration");
+    const start = performance.now();
+    for (let poll = 0; poll < MAX_WATCH_POLLS; poll++) {
+        const elapsed = Math.max(poll * intervalMs, performance.now() - start);
+        if (elapsed >= timeoutMs) break;
+        const status = await watchStatus(jobId, getStatus);
+        if (typeof status === "string") return status;
+        if (status) {
+            await options.onStatus?.(status);
+            if (status.status === "completed") return "completed";
+            if (status.status === "failed" || status.status === "cancelled")
+                return "failed";
         }
-        if (onStatus) await onStatus(status);
-        if (status.status === "completed") {
-            return "completed";
-        }
-        if (status.status === "failed" || status.status === "cancelled") {
-            logger.warn(
-                `[YouTube Download] Watched job ${jobId} failed: ${status.error ?? "unknown error"}`,
-            );
-            return "failed";
-        }
-        await sleep(intervalMs);
-        elapsedMs += intervalMs;
+        const remaining =
+            timeoutMs - Math.max(elapsed, performance.now() - start);
+        if (remaining > 0) await sleep(Math.min(intervalMs, remaining));
     }
-
-    logger.warn(
-        `[YouTube Download] Gave up watching job ${jobId} after ${timeoutMs}ms`,
-    );
+    watchLog.warn("Download watch timed out", { jobId, timeoutMs });
     return "timeout";
 }
 
@@ -347,15 +370,16 @@ class YouTubeDownloadService {
         format: string = "mp3",
         quality: string = "HIGH",
     ): Promise<YtDownloadJobStart> {
-        const response = await this.client.post("/yt/download/album", {
-            browse_id: browseId,
-            format,
-            quality,
-        });
-        return {
-            jobId: response.data.job_id,
-            status: response.data.status,
-        };
+        const response = await this.client.post<unknown>(
+            "/yt/download/album",
+            {
+                browse_id: requireBrowseId(browseId),
+                format,
+                quality,
+            },
+            albumRequest,
+        );
+        return readAlbumReceipt(response.data);
     }
 
     /** Search public YouTube Music albums for a library download candidate. */
@@ -377,11 +401,13 @@ class YouTubeDownloadService {
     /** Fetch an isolated YouTube Music album job status. */
     async getAlbumDownloadJobStatus(
         jobId: string,
+        browseId?: string,
     ): Promise<YtAlbumDownloadJobStatus> {
-        const response = await this.client.get(
-            `/yt/download/album/${encodeURIComponent(jobId)}`,
+        const response = await this.client.get<unknown>(
+            albumTransferPath(jobId),
+            albumRequest,
         );
-        return mapAlbumDownloadJob(response.data);
+        return readAlbumSnapshot(response.data, jobId, browseId);
     }
 
     /**
@@ -431,29 +457,6 @@ function mapDownloadJob(data: any): YtDownloadJobStatus {
         error: data.error ?? null,
         alreadyExisted: Boolean(data.already_existed),
         source: data.source ?? null,
-        createdAt: data.created_at ?? null,
-    };
-}
-
-/** Map a sidecar album-job payload to the backend shape. */
-function mapAlbumDownloadJob(data: any): YtAlbumDownloadJobStatus {
-    const errors = Array.isArray(data.errors) ? data.errors : [];
-    return {
-        jobId: data.job_id,
-        browseId: data.browse_id,
-        status: data.status,
-        progressPct: data.progress_pct ?? 0,
-        albumTitle: data.album_title ?? "",
-        albumArtist: data.album_artist ?? "",
-        totalTracks: data.total_tracks ?? 0,
-        downloaded: data.downloaded ?? 0,
-        failed: data.failed ?? 0,
-        errors: errors.map((entry: any) => ({
-            videoId: entry.video_id ?? "",
-            title: entry.title ?? "",
-            error: entry.error ?? "Track download failed",
-        })),
-        error: data.error ?? null,
         createdAt: data.created_at ?? null,
     };
 }

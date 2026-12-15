@@ -15,7 +15,7 @@ jest.mock("../../utils/db", () => ({
     prisma: {
         downloadJob: {
             findUnique: jest.fn(),
-            update: jest.fn(),
+            updateMany: jest.fn(),
         },
     },
 }));
@@ -65,7 +65,7 @@ import { processTidalDownload } from "../tidalLibraryDownload";
 import { requestCoalescedLibraryScan } from "../coalescedLibraryScan";
 
 const mockFindUnique = prisma.downloadJob.findUnique as jest.Mock;
-const mockUpdate = prisma.downloadJob.update as jest.Mock;
+const mockUpdate = prisma.downloadJob.updateMany as jest.Mock;
 const mockSettings = getSystemSettings as jest.Mock;
 const mockFindAlbum = tidalService.findAlbum as jest.Mock;
 const mockDownloadAlbum = tidalService.downloadAlbum as jest.Mock;
@@ -81,7 +81,7 @@ describe("tidalLibraryDownload", () => {
             targetMbid: "rg-1",
             metadata: { retained: true },
         });
-        mockUpdate.mockResolvedValue({});
+        mockUpdate.mockResolvedValue({ count: 1 });
         mockSettings.mockResolvedValue({ primaryFailureFallback: "none" });
         mockFindAlbum.mockResolvedValue({
             albumId: 123,
@@ -103,6 +103,69 @@ describe("tidalLibraryDownload", () => {
         mockProcessYoutubeDownload.mockResolvedValue(undefined);
         mockScan.mockResolvedValue(undefined);
         mockGetExpectedTrackCount.mockResolvedValue(9);
+    });
+
+    it("stops before reaching TIDAL if the job ends during metadata preparation", async () => {
+        mockFindUnique
+            .mockResolvedValueOnce({
+                targetMbid: "rg-1",
+                metadata: { retained: true },
+            })
+            .mockResolvedValueOnce(null);
+        (prisma.downloadJob.updateMany as jest.Mock).mockResolvedValueOnce({
+            count: 0,
+        });
+        await processTidalDownload("job-1", "Artist", "Album", "user-1");
+        expect(mockFindAlbum).not.toHaveBeenCalled();
+        expect(mockDownloadAlbum).not.toHaveBeenCalled();
+        expect(mockScan).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ["fresh", 0, "processing"],
+        ["expired", 16, "failed"],
+    ] as const)(
+        "does not post a second TIDAL download for a %s submission",
+        async (_age, minutes, status) => {
+            const albumSubmittedAt = new Date(
+                Date.now() - minutes * 60_000,
+            ).toISOString();
+            mockFindUnique.mockResolvedValueOnce({
+                targetMbid: "rg-1",
+                metadata: {
+                    currentSource: "tidal",
+                    tidalAlbumId: 123,
+                    albumSubmittedAt,
+                },
+            });
+            await processTidalDownload("job-1", "Artist", "Album", "user-1");
+            expect(mockFindAlbum).not.toHaveBeenCalled();
+            expect(mockDownloadAlbum).not.toHaveBeenCalled();
+            expect(mockScan).not.toHaveBeenCalled();
+            if (status === "processing")
+                expect(mockUpdate).not.toHaveBeenCalled();
+            else
+                expect(mockUpdate.mock.calls.at(-1)?.[0].data.status).toBe(
+                    "failed",
+                );
+        },
+    );
+
+    it("keeps album names out of worker diagnostics", async () => {
+        mockFindAlbum.mockResolvedValueOnce({
+            albumId: 123,
+            title: "private title",
+            artist: "private artist",
+            numberOfTracks: 9,
+        });
+        await processTidalDownload("job-1", "Artist", "Album", "user-1");
+        expect(mockLogger.debug).toHaveBeenCalledWith("TIDAL album matched", {
+            albumId: 123,
+            tracks: 9,
+        });
+        expect(JSON.stringify(mockLogger.debug.mock.calls)).not.toContain(
+            "private",
+        );
     });
 
     it("uses the provider result count to fail an incomplete album", async () => {
@@ -131,7 +194,12 @@ describe("tidalLibraryDownload", () => {
         expect(mockDownloadAlbum).toHaveBeenCalledWith(123);
         expect(mockUpdate).toHaveBeenCalledWith(
             expect.objectContaining({
-                where: { id: "job-1" },
+                where: expect.objectContaining({
+                    id: "job-1",
+                    userId: "user-1",
+                    type: "album",
+                    status: { in: ["pending", "processing"] },
+                }),
                 data: expect.objectContaining({
                     status: "completed",
                     metadata: expect.objectContaining({
@@ -183,7 +251,7 @@ describe("tidalLibraryDownload", () => {
         ).toBe(false);
         expect(mockLoggerWarn).toHaveBeenCalledWith(
             "TIDAL library scan enqueue failed; download status remains unchanged",
-            { jobId: "job-1", error: scanError },
+            { jobId: "job-1", source: "tidal" },
         );
     });
 
@@ -202,7 +270,12 @@ describe("tidalLibraryDownload", () => {
         );
         expect(mockUpdate).toHaveBeenCalledWith(
             expect.objectContaining({
-                where: { id: "job-1" },
+                where: expect.objectContaining({
+                    id: "job-1",
+                    userId: "user-1",
+                    type: "album",
+                    status: { in: ["pending", "processing"] },
+                }),
                 data: expect.objectContaining({
                     metadata: expect.objectContaining({
                         currentSource: "youtube",
@@ -234,7 +307,12 @@ describe("tidalLibraryDownload", () => {
         expect(mockFallback).not.toHaveBeenCalled();
         expect(mockUpdate).toHaveBeenCalledWith(
             expect.objectContaining({
-                where: { id: "job-1" },
+                where: expect.objectContaining({
+                    id: "job-1",
+                    userId: "user-1",
+                    type: "album",
+                    status: { in: ["pending", "processing"] },
+                }),
                 data: expect.objectContaining({
                     metadata: expect.objectContaining({
                         currentSource: "soulseek",
@@ -257,7 +335,12 @@ describe("tidalLibraryDownload", () => {
         )?.[0];
         expect(failedUpdate).toEqual(
             expect.objectContaining({
-                where: { id: "job-1" },
+                where: expect.objectContaining({
+                    id: "job-1",
+                    userId: "user-1",
+                    type: "album",
+                    status: { in: ["pending", "processing"] },
+                }),
                 data: expect.objectContaining({
                     error: "TIDAL download failed",
                 }),
@@ -273,7 +356,12 @@ describe("tidalLibraryDownload", () => {
 
         expect(mockUpdate).toHaveBeenCalledWith(
             expect.objectContaining({
-                where: { id: "job-1" },
+                where: expect.objectContaining({
+                    id: "job-1",
+                    userId: "user-1",
+                    type: "album",
+                    status: { in: ["pending", "processing"] },
+                }),
                 data: expect.objectContaining({
                     status: "failed",
                     error: "TIDAL download failed",
@@ -301,7 +389,12 @@ describe("tidalLibraryDownload", () => {
 
         expect(mockUpdate).toHaveBeenCalledWith(
             expect.objectContaining({
-                where: { id: "job-1" },
+                where: expect.objectContaining({
+                    id: "job-1",
+                    userId: "user-1",
+                    type: "album",
+                    status: { in: ["pending", "processing"] },
+                }),
                 data: expect.objectContaining({
                     status: "failed",
                     error: "TIDAL download failed",
@@ -327,7 +420,12 @@ describe("tidalLibraryDownload", () => {
         expect(mockProcessYoutubeDownload).not.toHaveBeenCalled();
         expect(mockUpdate).toHaveBeenCalledWith(
             expect.objectContaining({
-                where: { id: "job-1" },
+                where: expect.objectContaining({
+                    id: "job-1",
+                    userId: "user-1",
+                    type: "album",
+                    status: { in: ["pending", "processing"] },
+                }),
                 data: expect.objectContaining({
                     status: "failed",
                     error: "TIDAL download failed",

@@ -1,4 +1,4 @@
-import type { DownloadJob } from "@prisma/client";
+import type { DownloadJob, Prisma } from "@prisma/client";
 import { logger as rootLogger } from "../utils/logger";
 import { prisma } from "../utils/db";
 import { getSystemSettings } from "../utils/systemSettings";
@@ -11,10 +11,12 @@ import {
 } from "./downloadSourcePolicy";
 import { simpleDownloadManager } from "./simpleDownloadManager";
 import { processTidalDownload } from "./tidalLibraryDownload";
+import { submittedAlbumSource } from "./download/albumSubmission";
 import { processYoutubeDownload } from "./youtubeLibraryDownload";
 import { processSoulseekDownload } from "./soulseekLibraryDownload";
 import { parseArtistAlbumSubject } from "../utils/downloadSubject";
-import { patchDownloadJobMetadataFrom } from "./downloadJobStatus";
+import { asPlainObject } from "../utils/plainObject";
+import { updateActiveDownload } from "./downloadJobStatus";
 
 const logger = rootLogger.child("DownloadDispatcher");
 
@@ -58,7 +60,7 @@ export type AlbumDownloadRouting =
           kind: "dispatch";
           source: DownloadSource;
           fallbackSource?: DownloadSource;
-          availability: DownloadSourceAvailability;
+          availability: DownloadSourceAvailability | null;
           job: DownloadJob;
           names: AlbumNames;
           userId: string;
@@ -79,28 +81,28 @@ function parseAlbumNames({
 }
 
 async function failJobWithoutDispatch(
-    jobId: string,
-    jobMetadata: unknown,
-    source: string,
-    message: string,
-    statusText: string,
+    job: DownloadJob,
+    resolution: FailedDownloadSourceResolution,
 ): Promise<void> {
-    logger.error(`${message} — job ${jobId} not dispatched`);
-
-    await patchDownloadJobMetadataFrom(
-        jobMetadata,
-        jobId,
-        {
-            currentSource: source,
-            statusText,
-            failedAt: new Date().toISOString(),
-        },
+    const { source, error, statusText } = resolution;
+    const now = new Date();
+    const changed = await updateActiveDownload(
+        job,
         {
             status: "failed",
-            error: message,
-            completedAt: new Date(),
+            error,
+            completedAt: now,
+            metadata: {
+                ...asPlainObject(job.metadata),
+                currentSource: source,
+                statusText,
+                failedAt: now.toISOString(),
+            } as Prisma.InputJsonObject,
         },
+        job.metadata,
     );
+    if (changed)
+        logger.error("Album source unavailable", { source, jobId: job.id });
 }
 
 async function dispatchProviderSource(
@@ -126,25 +128,16 @@ async function dispatchResolvedSource(
     names: AlbumNames,
     userId: string,
 ): Promise<void> {
-    if (source === "tidal") {
-        await dispatchProviderSource(
-            processTidalDownload,
+    if (source === "tidal" || source === "youtube") {
+        const processor =
+            source === "tidal" ? processTidalDownload : processYoutubeDownload;
+        return dispatchProviderSource(
+            processor,
             fallbackSource,
             params,
             names,
             userId,
         );
-        return;
-    }
-    if (source === "youtube") {
-        await dispatchProviderSource(
-            processYoutubeDownload,
-            fallbackSource,
-            params,
-            names,
-            userId,
-        );
-        return;
     }
     if (source === "soulseek") {
         await processSoulseekDownload(
@@ -156,6 +149,14 @@ async function dispatchResolvedSource(
         return;
     }
 
+    return dispatchManagerAlbum(params, names, userId);
+}
+
+async function dispatchManagerAlbum(
+    params: AlbumDownloadDispatchParams,
+    names: AlbumNames,
+    userId: string,
+) {
     const managerParams = [
         params.jobId,
         names.artist,
@@ -171,7 +172,7 @@ async function dispatchResolvedSource(
           )
         : await simpleDownloadManager.startDownload(...managerParams);
     if (!result.success) {
-        logger.error(`Failed to start download: ${result.error}`);
+        logger.error("Lidarr download start failed", { jobId: params.jobId });
     }
 }
 
@@ -193,7 +194,7 @@ function resolveRuntimeFallback(
     return resolution.source;
 }
 
-/** Resolve one album download against a single settings and availability snapshot. */
+/** Resume submitted work or resolve one new source from a single settings snapshot. */
 export async function resolveAlbumDownloadRouting(
     params: AlbumDownloadDispatchParams,
 ): Promise<AlbumDownloadRouting | null> {
@@ -209,6 +210,25 @@ export async function resolveAlbumDownloadRouting(
     const names = parseAlbumNames(params);
     logger.debug(`Parsed: Artist="${names.artist}", Album="${names.album}"`);
 
+    const submitted =
+        job.status === "processing" ? submittedAlbumSource(job.metadata) : null;
+    if (submitted) {
+        return {
+            kind: "dispatch",
+            source: submitted,
+            availability: null,
+            job,
+            names,
+            userId: job.userId,
+        };
+    }
+    return routeNewAlbum(job, names);
+}
+
+async function routeNewAlbum(
+    job: DownloadJob,
+    names: AlbumNames,
+): Promise<AlbumDownloadRouting> {
     const settings = await getSystemSettings();
     const configuredSource = (settings?.downloadSource ||
         "soulseek") as DownloadSource;
@@ -255,13 +275,7 @@ export async function dispatchResolvedAlbumDownload(
 ): Promise<void> {
     if (!routing) return;
     if (routing.kind === "fail") {
-        await failJobWithoutDispatch(
-            params.jobId,
-            routing.job.metadata,
-            routing.resolution.source,
-            routing.resolution.error,
-            routing.resolution.statusText,
-        );
+        await failJobWithoutDispatch(routing.job, routing.resolution);
         return;
     }
 
