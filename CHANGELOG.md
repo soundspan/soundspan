@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Share links require a future expiry when one is set. The share dialog stops offering expired links for copying. Shared cover responses disable HTTP caching.
+
 ## [2.7.5] - 2026-12-13
 
 ### Added

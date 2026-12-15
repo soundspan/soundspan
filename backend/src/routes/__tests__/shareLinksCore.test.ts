@@ -242,7 +242,7 @@ describe("share links routes integration", () => {
         async ({ resourceType, resourceId, prime }) => {
             prime();
 
-            const expiresAt = "2026-04-01T00:00:00.000Z";
+            const expiresAt = new Date(Date.now() + 86_400_000).toISOString();
             const res = await request(app)
                 .post("/api/share-links")
                 .set(AUTH_HEADER, AUTH_VALUE)
@@ -396,8 +396,8 @@ describe("share links routes integration", () => {
         expect(res.status).toBe(500);
         expect(res.body).toEqual({ error: "Failed to list share links" });
         expect(mockLoggerError).toHaveBeenCalledWith(
-            "List share links error:",
-            error,
+            "List share links failed",
+            { status: 500 },
         );
     });
 
@@ -1001,7 +1001,7 @@ describe("share links routes integration", () => {
             expect(res.headers["content-type"]).toBe(expectedContentType);
             expect(res.headers["content-disposition"]).toBe("inline");
             expect(res.headers["x-content-type-options"]).toBe("nosniff");
-            expect(res.headers["cache-control"]).toBe("public, max-age=3600");
+            expect(res.headers["cache-control"]).toBe("private, no-store");
             expect(res.headers.etag).toBe("cover-etag");
             expect(res.body).toEqual(buffer);
         },

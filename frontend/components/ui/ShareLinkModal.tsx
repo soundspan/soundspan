@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { Copy, Link2, Loader2, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { api, type ShareLinkRecord } from "@/lib/api";
@@ -12,6 +12,31 @@ import {
 import { Button } from "./Button";
 import { Modal } from "./Modal";
 
+function hasExpired(value: string | null, now: number) {
+    return value !== null && value !== "" && !(Date.parse(value) > now);
+}
+
+// Wake at the nearest deadline. Long expiries outlive a single browser timer.
+function useExpiryClock(open: boolean, deadlines: (string | null)[]) {
+    const [now, setNow] = useState(Date.now);
+    const next = deadlines.reduce<number>((soonest, value) => {
+        const time = value ? Date.parse(value) : NaN;
+        return time > now ? Math.min(time, soonest) : soonest;
+    }, Infinity);
+    useEffect(() => {
+        if (!open || !Number.isFinite(next)) return;
+        const update = () => setNow(Date.now());
+        const delay = Math.min(2_147_483_647, Math.max(0, next - Date.now()));
+        const timer = setTimeout(update, delay);
+        document.addEventListener("visibilitychange", update);
+        return () => {
+            clearTimeout(timer);
+            document.removeEventListener("visibilitychange", update);
+        };
+    }, [open, next, now]);
+    return { now, updateClock: () => setNow(Date.now()) };
+}
+
 interface ShareLinkModalProps {
     isOpen: boolean;
     onClose: () => void;
@@ -20,7 +45,77 @@ interface ShareLinkModalProps {
     resourceName: string;
 }
 
-export function ShareLinkModal({
+/** Open the owner dialog with isolated state for each shared resource. */
+export function ShareLinkModal(props: ShareLinkModalProps) {
+    if (!props.isOpen) return null;
+    return (
+        <ShareLinkDialog
+            key={`${props.resourceType}:${props.resourceId}`}
+            {...props}
+        />
+    );
+}
+
+function useOwnedShareLinks(
+    resourceType: ShareResourceType,
+    resourceId: string,
+) {
+    const [createdLink, setCreatedLink] = useState<ShareLinkRecord | null>(
+        null,
+    );
+    const [existingLinks, setExistingLinks] = useState<ShareLinkRecord[]>([]);
+    const [isLoadingLinks, setIsLoadingLinks] = useState(Boolean(resourceId));
+    const [revision, setRevision] = useState(0);
+    const refresh = () => {
+        setIsLoadingLinks(true);
+        setRevision((current) => current + 1);
+    };
+
+    useEffect(() => {
+        if (!resourceId) return;
+        const controller = new AbortController();
+        const { signal } = controller;
+        void api
+            .listShareLinks(signal)
+            .then((links) => {
+                if (signal.aborted) return;
+                const owned = links.filter(
+                    (link) =>
+                        link.resourceType === resourceType &&
+                        link.resourceId === resourceId &&
+                        !link.revoked,
+                );
+                setExistingLinks(owned);
+                setCreatedLink((current) =>
+                    current && owned.some((link) => link.id === current.id)
+                        ? current
+                        : null,
+                );
+            })
+            .catch(() => {
+                if (signal.aborted) return;
+                sharedFrontendLogger
+                    .child("ShareLinks")
+                    .error("Failed to load share links");
+                toast.error("Failed to load existing share links");
+            })
+            .finally(() => {
+                if (!signal.aborted) setIsLoadingLinks(false);
+            });
+        return () => controller.abort();
+    }, [resourceId, resourceType, revision]);
+
+    return {
+        createdLink,
+        setCreatedLink,
+        existingLinks,
+        setExistingLinks,
+        isLoadingLinks,
+        refresh,
+    };
+}
+
+function ShareLinkDialog({
     isOpen,
     onClose,
     resourceType,
@@ -30,57 +125,37 @@ export function ShareLinkModal({
     const [expiresAt, setExpiresAt] = useState("");
     const [maxPlays, setMaxPlays] = useState("");
     const [isSubmitting, setIsSubmitting] = useState(false);
-    const [createdLink, setCreatedLink] = useState<string | null>(null);
-    const [existingLinks, setExistingLinks] = useState<ShareLinkRecord[]>([]);
-    const [isLoadingLinks, setIsLoadingLinks] = useState(false);
+    const {
+        createdLink,
+        setCreatedLink,
+        existingLinks,
+        setExistingLinks,
+        isLoadingLinks,
+        refresh,
+    } = useOwnedShareLinks(resourceType, resourceId);
     const [revokingId, setRevokingId] = useState<string | null>(null);
 
-    const loadExistingLinks = useCallback(async () => {
-        if (!resourceId) return;
-        try {
-            setIsLoadingLinks(true);
-            const links = await api.listShareLinks();
-            setExistingLinks(
-                links.filter(
-                    (link) =>
-                        link.resourceType === resourceType &&
-                        link.resourceId === resourceId &&
-                        !link.revoked,
-                ),
-            );
-        } catch (error) {
-            sharedFrontendLogger.error("Failed to load share links", error);
-            toast.error("Failed to load existing share links");
-        } finally {
-            setIsLoadingLinks(false);
-        }
-    }, [resourceId, resourceType]);
-
-    useEffect(() => {
-        if (isOpen) {
-            void loadExistingLinks();
-        } else {
-            setExpiresAt("");
-            setMaxPlays("");
-            setIsSubmitting(false);
-            setCreatedLink(null);
-            setExistingLinks([]);
-            setIsLoadingLinks(false);
-            setRevokingId(null);
-        }
-    }, [isOpen, loadExistingLinks]);
-
-    const resourceLabel = useMemo(
-        () =>
-            resourceType === "album"
-                ? "album"
-                : resourceType === "playlist"
-                  ? "playlist"
-                  : "track",
-        [resourceType],
+    const { now, updateClock } = useExpiryClock(isOpen, [
+        expiresAt,
+        createdLink?.expiresAt ?? null,
+        ...existingLinks.map((link) => link.expiresAt),
+    ]);
+    const invalidExpiry = hasExpired(expiresAt, now);
+    const activeLinks = existingLinks.filter(
+        (link) => !hasExpired(link.expiresAt, now),
     );
+    const activeCreated =
+        createdLink && !hasExpired(createdLink.expiresAt, now)
+            ? createdLink
+            : null;
+
+    const resourceLabel = resourceType;
 
     const handleCreate = async () => {
+        if (hasExpired(expiresAt, Date.now())) {
+            updateClock();
+            return;
+        }
         try {
             setIsSubmitting(true);
             const response = await api.createShareLink({
@@ -91,33 +166,41 @@ export function ShareLinkModal({
                     : undefined,
                 maxPlays: maxPlays ? Number(maxPlays) : undefined,
             });
-            setCreatedLink(
-                buildAbsoluteShareUrl(
-                    response.accessPath,
-                    window.location.origin,
-                ),
-            );
-            await loadExistingLinks();
+            setCreatedLink(response);
+            setExpiresAt("");
+            updateClock();
+            setExistingLinks((current) => [
+                response,
+                ...current.filter((link) => link.id !== response.id),
+            ]);
             toast.success(`Share link created for ${resourceLabel}`);
-        } catch (error) {
-            sharedFrontendLogger.error("Failed to create share link", error);
+        } catch {
+            sharedFrontendLogger
+                .child("ShareLinks")
+                .error("Failed to create share link");
             toast.error(`Failed to create ${resourceLabel} share link`);
         } finally {
             setIsSubmitting(false);
         }
     };
 
-    const handleCopy = async () => {
-        if (!createdLink) return;
-        await copyLinkToClipboard(createdLink);
-    };
-
-    const copyLinkToClipboard = async (url: string) => {
+    const copyLinkToClipboard = async (link: ShareLinkRecord) => {
+        if (hasExpired(link.expiresAt, Date.now())) {
+            updateClock();
+            toast.error("This link has expired");
+            return;
+        }
+        const url = buildAbsoluteShareUrl(
+            link.accessPath,
+            window.location.origin,
+        );
         try {
             await navigator.clipboard.writeText(url);
             toast.success("Share link copied");
-        } catch (error) {
-            sharedFrontendLogger.error("Failed to copy share link", error);
+        } catch {
+            sharedFrontendLogger
+                .child("ShareLinks")
+                .error("Failed to copy share link");
             toast.error("Failed to copy share link");
         }
     };
@@ -126,12 +209,15 @@ export function ShareLinkModal({
         try {
             setRevokingId(id);
             await api.revokeShareLink(id);
+            setCreatedLink((current) => (current?.id === id ? null : current));
             setExistingLinks((current) =>
                 current.filter((link) => link.id !== id),
             );
             toast.success("Share link revoked");
-        } catch (error) {
-            sharedFrontendLogger.error("Failed to revoke share link", error);
+        } catch {
+            sharedFrontendLogger
+                .child("ShareLinks")
+                .error("Failed to revoke share link");
             toast.error("Failed to revoke share link");
         } finally {
             setRevokingId(null);
@@ -156,6 +242,8 @@ export function ShareLinkModal({
     };
 
     const createDisabled =
+        invalidExpiry ||
+        isLoadingLinks ||
         isSubmitting ||
         !resourceId ||
         (maxPlays.trim().length > 0 && Number(maxPlays) <= 0);
@@ -186,7 +274,7 @@ export function ShareLinkModal({
                     </div>
                 </div>
 
-                {!createdLink ? (
+                {!activeCreated ? (
                     <div className="space-y-4">
                         <div>
                             <label
@@ -198,13 +286,29 @@ export function ShareLinkModal({
                             <input
                                 id="share-link-expires-at"
                                 type="datetime-local"
-                                value={expiresAt}
-                                onChange={(event) =>
-                                    setExpiresAt(event.target.value)
+                                aria-invalid={invalidExpiry}
+                                aria-describedby={
+                                    invalidExpiry
+                                        ? "share-link-expiry-error"
+                                        : undefined
                                 }
+                                value={expiresAt}
+                                onChange={(event) => {
+                                    updateClock();
+                                    setExpiresAt(event.target.value);
+                                }}
                                 className="w-full rounded-lg border border-white/10 bg-white/5 px-4 py-3 text-white focus:outline-none focus:ring-2 focus:ring-brand/50"
                                 style={{ colorScheme: "dark" }}
                             />
+                            {invalidExpiry && (
+                                <p
+                                    id="share-link-expiry-error"
+                                    role="alert"
+                                    className="mt-2 text-sm text-red-400"
+                                >
+                                    Choose an expiry in the future.
+                                </p>
+                            )}
                             <p className="mt-2 text-xs text-gray-400">
                                 Leave empty to keep the link active until you
                                 revoke it.
@@ -266,12 +370,17 @@ export function ShareLinkModal({
                                 <input
                                     id="share-link-output"
                                     readOnly
-                                    value={createdLink}
+                                    value={buildAbsoluteShareUrl(
+                                        activeCreated.accessPath,
+                                        window.location.origin,
+                                    )}
                                     className="min-w-0 flex-1 rounded-lg border border-white/10 bg-white/5 px-4 py-3 text-white focus:outline-none"
                                 />
                                 <Button
                                     variant="secondary"
-                                    onClick={() => void handleCopy()}
+                                    onClick={() =>
+                                        void copyLinkToClipboard(activeCreated)
+                                    }
                                 >
                                     <Copy className="mr-2 h-4 w-4" />
                                     Copy
@@ -298,8 +407,13 @@ export function ShareLinkModal({
                         </div>
                         <Button
                             variant="ghost"
-                            onClick={() => void loadExistingLinks()}
-                            disabled={isLoadingLinks}
+                            onClick={refresh}
+                            disabled={
+                                isLoadingLinks ||
+                                isSubmitting ||
+                                Boolean(revokingId) ||
+                                !resourceId
+                            }
                         >
                             Refresh
                         </Button>
@@ -310,13 +424,13 @@ export function ShareLinkModal({
                             <Loader2 className="h-4 w-4 animate-spin" />
                             Loading share links...
                         </div>
-                    ) : existingLinks.length === 0 ? (
+                    ) : activeLinks.length === 0 ? (
                         <p className="text-sm text-gray-400">
                             No active share links for this {resourceLabel} yet.
                         </p>
                     ) : (
                         <div className="space-y-3">
-                            {existingLinks.map((link) => {
+                            {activeLinks.map((link) => {
                                 const absoluteUrl = buildAbsoluteShareUrl(
                                     link.accessPath,
                                     window.location.origin,
@@ -340,7 +454,7 @@ export function ShareLinkModal({
                                                     variant="secondary"
                                                     onClick={() =>
                                                         void copyLinkToClipboard(
-                                                            absoluteUrl,
+                                                            link,
                                                         )
                                                     }
                                                 >
