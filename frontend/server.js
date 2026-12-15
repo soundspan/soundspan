@@ -51,6 +51,14 @@ function emitServerLog(level, message, ...args) {
 }
 
 const serverLogger = {
+    // The standalone CommonJS entrypoint runs outside the Next bundle.
+    child(scope) {
+        return {
+            error(message, fields) {
+                emitServerLog("ERROR", message, { ...fields, scope });
+            },
+        };
+    },
     info(message, ...args) {
         emitServerLog("INFO", message, ...args);
     },
@@ -113,12 +121,8 @@ const subsonicRestProxy = createBackendProxy({
     errorCode: "SUBSONIC_PROXY_UNAVAILABLE",
 });
 
-// Streams /api traffic straight to the backend (no body buffering or
-// gzip stripping, unlike the Next route-handler fallback in
-// app/api/[...path]/route.ts). Enforces the configurable
-// time-to-first-byte budget (PROXY_REQUEST_TIMEOUT_MS /
-// PROXY_IMPORT_PREVIEW_TIMEOUT_MS) with the 504 UPSTREAM_TIMEOUT
-// contract; streaming is untimed once the backend starts responding.
+// Preserve backend compression while streaming API requests. The same
+// response-header deadline applies in the Next route-handler fallback.
 const apiProxy = createBackendProxy({
     name: "api-proxy",
     target: backendUrl,
@@ -197,12 +201,12 @@ app.prepare().then(() => {
         isStartupComplete = true;
         serverLogger.info(`> Frontend ready on http://${hostname}:${port}`);
         serverLogger.info(
-            `> Listen Together socket proxy enabled: ${LISTEN_TOGETHER_SOCKET_PATH} -> ${backendUrl}`,
+            `> Listen Together socket proxy enabled: ${LISTEN_TOGETHER_SOCKET_PATH}`,
         );
         serverLogger.info(
-            `> Subsonic REST proxy enabled: ${SUBSONIC_REST_PATH} -> ${backendUrl}`,
+            `> Subsonic REST proxy enabled: ${SUBSONIC_REST_PATH}`,
         );
-        serverLogger.info(`> API proxy enabled: ${API_PATH} -> ${backendUrl}`);
+        serverLogger.info(`> API proxy enabled: ${API_PATH}`);
     });
 
     const gracefulShutdown = (signal) => {

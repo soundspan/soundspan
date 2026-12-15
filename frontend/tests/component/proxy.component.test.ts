@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { test } from "node:test";
 import { NextRequest } from "next/server";
 
@@ -70,10 +71,42 @@ test("proxy keeps /api boundary paths and redirects similarly named non-api path
     );
 });
 
-test("proxy exports matcher config for non-static routes", async () => {
+test("Next sends API bodies directly to the route and still guards documents", async (t) => {
+    // The Next matcher harness expects the server bootstrap's async context.
+    const key = "AsyncLocalStorage";
+    if (!(key in globalThis)) {
+        Object.defineProperty(globalThis, key, {
+            configurable: true,
+            value: AsyncLocalStorage,
+        });
+        t.after(() => {
+            Reflect.deleteProperty(globalThis, key);
+        });
+    }
+    const { unstable_doesMiddlewareMatch } =
+        await import("next/experimental/testing/server");
     const { config } = await loadProxyModule();
-
-    assert.deepEqual(config.matcher, [
-        "/((?!_next/static|_next/image|favicon.ico|assets/).*)",
-    ]);
+    const matches = (url: string) =>
+        unstable_doesMiddlewareMatch({ config, url });
+    for (const url of [
+        "/api/restore/uploads/a",
+        "/api/docs/",
+        "/api/import/preview",
+        "/assets/a",
+        "/_next/image",
+        "/_next/static/a",
+        "/favicon.ico",
+    ]) {
+        assert.equal(matches(url), false, url);
+    }
+    for (const url of [
+        "/",
+        "/login",
+        "/share/abc",
+        "/api",
+        "/api/",
+        "/apiish/",
+    ]) {
+        assert.equal(matches(url), true, url);
+    }
 });

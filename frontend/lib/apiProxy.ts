@@ -1,5 +1,10 @@
 import { frontendLogger as sharedFrontendLogger } from "@/lib/logger";
 import { normalizeApiBaseUrlInput } from "./api-base-url";
+import { resolveProxyTimeoutMs, upstreamTimeout } from "../proxyTimeout";
+
+/** Shared first-byte policy for the custom server and Next route handler. */
+export { resolveProxyTimeoutMs };
+
 const getEnv = (): Record<string, string | undefined> => {
     return (
         (
@@ -15,65 +20,6 @@ const getBackendUrl = (): string => {
     return (
         normalizeApiBaseUrlInput(env?.BACKEND_URL) ?? "http://127.0.0.1:3006"
     );
-};
-
-const DEFAULT_PROXY_TIMEOUT_MS = 20_000;
-const DEFAULT_IMPORT_PREVIEW_PROXY_TIMEOUT_MS = 90_000;
-const DEFAULT_RESTORE_UPLOAD_PROXY_TIMEOUT_MS = 120_000;
-const IMPORT_PREVIEW_PROXY_PATH = "api/import/preview";
-const RESTORE_UPLOAD_PROXY_PATH = "api/restore/uploads";
-// Bulk music-request actions run up to 25 approvals per call.
-const DEFAULT_BULK_REQUEST_PROXY_TIMEOUT_MS = 90_000;
-const BULK_REQUEST_PROXY_PATH = "api/requests/bulk";
-
-const parsePositiveTimeoutMs = (value: string | undefined): number | null => {
-    const parsed = Number(value);
-    if (Number.isFinite(parsed) && parsed > 0) {
-        return parsed;
-    }
-    return null;
-};
-
-const normalizeTargetPath = (targetPath: string): string =>
-    targetPath.replace(/^\/+|\/+$/g, "").toLowerCase();
-
-export const resolveProxyTimeoutMs = (
-    targetPath: string,
-    env: Record<string, string | undefined> = getEnv(),
-): number => {
-    const globalTimeout =
-        parsePositiveTimeoutMs(env.PROXY_REQUEST_TIMEOUT_MS) ??
-        DEFAULT_PROXY_TIMEOUT_MS;
-
-    const normalizedPath = normalizeTargetPath(targetPath);
-    if (
-        normalizedPath === RESTORE_UPLOAD_PROXY_PATH ||
-        normalizedPath.startsWith(`${RESTORE_UPLOAD_PROXY_PATH}/`)
-    ) {
-        // Restore uploads (creating one, its chunks, starting the restore)
-        // spend part of the budget sending a body or checking the file.
-        return Math.max(globalTimeout, DEFAULT_RESTORE_UPLOAD_PROXY_TIMEOUT_MS);
-    }
-
-    if (
-        normalizedPath === BULK_REQUEST_PROXY_PATH ||
-        normalizedPath.startsWith(`${BULK_REQUEST_PROXY_PATH}/`)
-    ) {
-        return Math.max(globalTimeout, DEFAULT_BULK_REQUEST_PROXY_TIMEOUT_MS);
-    }
-
-    if (normalizedPath !== IMPORT_PREVIEW_PROXY_PATH) {
-        return globalTimeout;
-    }
-
-    const importPreviewTimeout = parsePositiveTimeoutMs(
-        env.PROXY_IMPORT_PREVIEW_TIMEOUT_MS,
-    );
-    if (importPreviewTimeout !== null) {
-        return importPreviewTimeout;
-    }
-
-    return Math.max(globalTimeout, DEFAULT_IMPORT_PREVIEW_PROXY_TIMEOUT_MS);
 };
 
 const isProxyDebugEnabled = (): boolean => {
@@ -102,79 +48,94 @@ const logProxyError = (
     sharedFrontendLogger.child("apiProxy").error(summary);
 };
 
-const extractNetworkCode = (error: unknown): string => {
-    if (error && typeof error === "object") {
-        const err = error as { code?: unknown; cause?: unknown };
-        if (typeof err.code === "string") {
-            return err.code;
+type TransferEnd = "complete" | "cancel" | "failure" | "abort";
+
+function forwardBody(
+    source: ReadableStream<Uint8Array>,
+    signal: AbortSignal,
+    onEnd?: (outcome: TransferEnd) => void,
+): ReadableStream<Uint8Array> {
+    const reader = source.getReader();
+    let ended = false;
+    let controller: ReadableStreamDefaultController<Uint8Array>;
+
+    function finish(outcome: TransferEnd) {
+        if (ended) return;
+        ended = true;
+        signal.removeEventListener("abort", abort);
+        if (outcome === "cancel" || outcome === "abort") {
+            void reader
+                .cancel()
+                .catch(() =>
+                    logProxyError("stream-close", "Stream cancellation failed"),
+                );
         }
-        if (err.cause && typeof err.cause === "object") {
-            const cause = err.cause as { code?: unknown };
-            if (typeof cause.code === "string") {
-                return cause.code;
-            }
-        }
+        reader.releaseLock();
+        onEnd?.(outcome);
     }
-    return "FETCH_FAILED";
-};
-
-const isExpectedStreamTermination = (error: unknown): boolean => {
-    if (error instanceof DOMException && error.name === "AbortError") {
-        return true;
+    function abort() {
+        if (ended) return;
+        controller.error(new DOMException("Transfer cancelled", "AbortError"));
+        finish("abort");
     }
-
-    const code = extractNetworkCode(error);
-    if (code === "UND_ERR_SOCKET" || code === "ABORT_ERR") {
-        return true;
-    }
-
-    const message = error instanceof Error ? error.message.toLowerCase() : "";
-    return (
-        message.includes("terminated") ||
-        message.includes("socket") ||
-        message.includes("aborted")
+    return new ReadableStream<Uint8Array>(
+        {
+            start(output) {
+                controller = output;
+                if (signal.aborted) abort();
+                else signal.addEventListener("abort", abort, { once: true });
+            },
+            async pull(output) {
+                try {
+                    const part = await reader.read();
+                    if (ended) return;
+                    if (!part.done) {
+                        output.enqueue(part.value);
+                        return;
+                    }
+                    output.close();
+                    finish("complete");
+                } catch {
+                    if (ended) return;
+                    logProxyError("stream-close", "Proxy transfer interrupted");
+                    output.error(new Error("Proxy transfer interrupted"));
+                    finish("failure");
+                }
+            },
+            cancel() {
+                finish("cancel");
+            },
+        },
+        { highWaterMark: 0 },
     );
-};
+}
 
-const wrapUpstreamBody = (
-    body: ReadableStream<Uint8Array> | null,
-): ReadableStream<Uint8Array> | null => {
-    if (!body) return null;
-
-    const reader = body.getReader();
-    let closed = false;
-
-    return new ReadableStream<Uint8Array>({
-        async pull(controller) {
-            if (closed) return;
-            try {
-                const { done, value } = await reader.read();
-                if (done) {
-                    closed = true;
-                    controller.close();
-                    return;
-                }
-                if (value) {
-                    controller.enqueue(value);
-                }
-            } catch (error) {
-                closed = true;
-                if (isExpectedStreamTermination(error)) {
-                    logProxyError("stream-close", "Upstream stream closed");
-                    controller.close();
-                    return;
-                }
-                controller.error(error);
-            }
+function startProxy(caller: AbortSignal, timeoutMs: number) {
+    const backend = new AbortController();
+    const upload = new AbortController();
+    let timedOut = false;
+    const abort = () => backend.abort();
+    const timer = setTimeout(() => {
+        timedOut = true;
+        abort();
+    }, timeoutMs);
+    if (caller.aborted) abort();
+    else caller.addEventListener("abort", abort, { once: true });
+    return {
+        signal: backend.signal,
+        upload: upload.signal,
+        timedOut: () => timedOut,
+        receivedHeaders: () => clearTimeout(timer),
+        finish(outcome: TransferEnd) {
+            clearTimeout(timer);
+            caller.removeEventListener("abort", abort);
+            upload.abort();
+            if (outcome === "failure" || outcome === "cancel") abort();
         },
-        cancel(reason) {
-            closed = true;
-            void reader.cancel(reason).catch(() => {
-                // Ignore cancellation errors; stream is already tearing down.
-            });
-        },
-    });
-};
+    };
+}
+
+type ProxyLifetime = ReturnType<typeof startProxy>;
 
 const buildTargetUrl = (request: Request, targetPath: string): string => {
     const base = getBackendUrl();
@@ -184,9 +145,13 @@ const buildTargetUrl = (request: Request, targetPath: string): string => {
     return url.toString();
 };
 
-const buildProxyHeaders = (request: Request): Headers => {
-    const headers = new Headers(request.headers);
+const buildProxyHeaders = (request: Request, source: Headers): Headers => {
+    const headers = new Headers(source);
     headers.delete("host");
+    // Fetch sets the transfer framing for the new hop.
+    headers.delete("transfer-encoding");
+    // Node has already responded to the client's 100 Continue request.
+    headers.delete("expect");
 
     const host = request.headers.get("host");
     if (host) {
@@ -206,98 +171,98 @@ const buildProxyHeaders = (request: Request): Headers => {
     return headers;
 };
 
+function backendOptions(
+    request: Request,
+    method: string,
+    headers: Headers,
+    lifetime: ProxyLifetime,
+) {
+    const init: RequestInit & { duplex?: "half" } = {
+        method,
+        headers: buildProxyHeaders(request, headers),
+        redirect: "manual",
+        signal: lifetime.signal,
+        cache: "no-store",
+    };
+    if (method !== "GET" && method !== "HEAD" && request.body) {
+        init.body = forwardBody(request.body, lifetime.upload);
+        // Node fetch requires duplex for a streaming request body.
+        init.duplex = "half";
+    }
+    return init;
+}
+
+function proxyResponse(upstream: Response, lifetime: ProxyLifetime) {
+    const headers = new Headers(upstream.headers);
+    // Undici decodes compressed bodies. Forwarding the old framing or encoded
+    // length could cause a second decode or a truncated response.
+    headers.delete("content-encoding");
+    headers.delete("content-length");
+    headers.delete("transfer-encoding");
+    const response = upstream.body
+        ? forwardBody(upstream.body, lifetime.signal, lifetime.finish)
+        : null;
+    if (!response) lifetime.finish("complete");
+    return new Response(response, {
+        status: upstream.status,
+        statusText: upstream.statusText,
+        headers,
+    });
+}
+
+function proxyFailure(
+    timeoutMs: number,
+    timedOut: boolean,
+    disconnected: boolean,
+): Response {
+    if (timedOut) {
+        logProxyError("timeout", `Upstream timeout (${timeoutMs}ms, 504)`);
+        return Response.json(upstreamTimeout, { status: 504 });
+    }
+    if (!disconnected) logProxyError("network", "Upstream unavailable (503)");
+    return Response.json(
+        {
+            error: "Backend service unavailable",
+            code: "UPSTREAM_UNAVAILABLE",
+            description: "The frontend could not reach the backend service.",
+        },
+        { status: 503 },
+    );
+}
+
+/** Stream the Next route-handler fallback with a header deadline and lifetime cancellation. */
 export const proxyRequest = async (
     request: Request,
     targetPath: string,
-    methodOverride?: string,
+    method = request.method,
+    headers = request.headers,
 ): Promise<Response> => {
-    // Used by frontend same-origin API mode (`/app/api/[...path]` route handlers).
-    const targetUrl = buildTargetUrl(request, targetPath);
-    const headers = buildProxyHeaders(request);
-    const method = methodOverride ?? request.method;
-
-    const controller = new AbortController();
-    const upstreamSignal = request.signal;
     const timeoutMs = resolveProxyTimeoutMs(targetPath);
-    let timeoutId: ReturnType<typeof setTimeout> | null = null;
-    let timedOut = false;
-
-    const abortFromUpstream = () => {
-        controller.abort(upstreamSignal.reason);
-    };
-
-    if (upstreamSignal.aborted) {
-        abortFromUpstream();
-    } else {
-        upstreamSignal.addEventListener("abort", abortFromUpstream, {
-            once: true,
-        });
-    }
-
-    timeoutId = setTimeout(() => {
-        timedOut = true;
-        controller.abort();
-    }, timeoutMs);
-
-    const init: RequestInit = {
-        method,
-        headers,
-        redirect: "manual",
-        signal: controller.signal,
-    };
-
-    if (method !== "GET" && method !== "HEAD") {
-        init.body = await request.arrayBuffer();
-    }
-
+    const lifetime = startProxy(request.signal, timeoutMs);
     try {
-        const upstream = await fetch(targetUrl, init);
-        const responseHeaders = new Headers(upstream.headers);
-
-        // Node.js fetch (undici) auto-decompresses gzip/br/deflate responses
-        // but keeps the original content-encoding and content-length headers.
-        // If we forward those to the browser, it tries to decompress the
-        // already-decompressed body and fails with "Failed to fetch".
-        // Strip them so the browser treats the body as raw (uncompressed).
-        responseHeaders.delete("content-encoding");
-        responseHeaders.delete("content-length");
-        responseHeaders.delete("transfer-encoding");
-
-        const responseBody = wrapUpstreamBody(upstream.body);
-
-        return new Response(responseBody, {
-            status: upstream.status,
-            statusText: upstream.statusText,
-            headers: responseHeaders,
-        });
+        lifetime.signal.throwIfAborted();
+        const target = buildTargetUrl(request, targetPath);
+        const init = backendOptions(request, method, headers, lifetime);
+        const upstream = await fetch(target, init);
+        lifetime.receivedHeaders();
+        if (lifetime.signal.aborted) {
+            void upstream.body
+                ?.cancel()
+                .catch(() =>
+                    logProxyError(
+                        "stream-close",
+                        "Late response cancellation failed",
+                    ),
+                );
+            lifetime.signal.throwIfAborted();
+        }
+        return proxyResponse(upstream, lifetime);
     } catch {
-        if (timedOut) {
-            logProxyError("timeout", `Upstream timeout (${timeoutMs}ms, 504)`);
-            return Response.json(
-                {
-                    error: "Upstream request timed out",
-                    code: "UPSTREAM_TIMEOUT",
-                    description:
-                        "The frontend could not get a response from the backend in time.",
-                },
-                { status: 504 },
-            );
-        }
-
-        logProxyError("network", "Upstream unavailable (503)");
-        return Response.json(
-            {
-                error: "Backend service unavailable",
-                code: "UPSTREAM_UNAVAILABLE",
-                description:
-                    "The frontend could not reach the backend service.",
-            },
-            { status: 503 },
+        lifetime.finish("failure");
+        return proxyFailure(
+            timeoutMs,
+            lifetime.timedOut(),
+            request.signal.aborted,
         );
-    } finally {
-        if (timeoutId) {
-            clearTimeout(timeoutId);
-        }
-        upstreamSignal.removeEventListener("abort", abortFromUpstream);
     }
 };

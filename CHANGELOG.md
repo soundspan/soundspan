@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Both frontend proxies give playlist previews the same timeout. The Next fallback streams uploads, stops transfers when the client disconnects and reports interrupted downloads. Proxy startup logs omit the backend address.
 - Browser API timeouts cover the response body, authentication and retries. Cancelling a request stops its own work while other callers can finish a shared sign-in refresh.
 - The combined server uses its documented 12-connection database pool when the process role is unset. Compose forwards explicit pool size and timeout settings to each backend process. Invalid numeric settings cannot supply a partial value or overflow a timer.
 - Local playback rebuilds cached audio when the source size or modification time changes, even before the next scan. Missing or truncated outputs trigger a fresh encode. A missing local recording returns “Track not available.”

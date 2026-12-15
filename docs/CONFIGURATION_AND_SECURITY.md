@@ -53,7 +53,7 @@ For users consuming published images:
 `NEXT_PUBLIC_API_PATH_MODE` controls how the browser reaches backend APIs:
 
 - `auto` (default): use `NEXT_PUBLIC_API_URL` when set; otherwise use same-origin proxy mode (`/api/*`).
-- `proxy`: always use same-origin `/api/*` calls through `frontend/app/api/[...path]/route.ts`.
+- `proxy`: use the [same-origin streaming proxy](ARCHITECTURE.md#browser-to-api). The custom server handles `/api/*` in production. The Next route handler provides the fallback.
 - `direct`: always call backend directly (uses `NEXT_PUBLIC_API_URL` when provided, else derives `protocol://<host>:3006`).
 
 Set this in frontend build/dev environment (same place you set `NEXT_PUBLIC_API_URL`).

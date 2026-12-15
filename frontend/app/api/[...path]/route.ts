@@ -1,4 +1,8 @@
 import { proxyRequest } from "../../../lib/apiProxy";
+import {
+    addContentSecurityPolicy,
+    setContentSecurityPolicyHeaders,
+} from "../../../lib/contentSecurityPolicy";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -23,42 +27,23 @@ function buildTargetPath(request: Request, path: string[]): string {
     return base;
 }
 
-/**
- * Executes GET.
- */
-export async function GET(request: Request, { params }: RouteParams) {
+async function forward(request: Request, { params }: RouteParams) {
     const { path } = await params;
-    return proxyRequest(request, buildTargetPath(request, path));
+    const csp = addContentSecurityPolicy(request);
+    const response = await proxyRequest(
+        request,
+        buildTargetPath(request, path),
+        request.method,
+        csp.requestHeaders,
+    );
+    return setContentSecurityPolicyHeaders(response, csp);
 }
 
-/**
- * Executes POST.
- */
-export async function POST(request: Request, { params }: RouteParams) {
-    const { path } = await params;
-    return proxyRequest(request, buildTargetPath(request, path));
-}
-
-/**
- * Executes PUT.
- */
-export async function PUT(request: Request, { params }: RouteParams) {
-    const { path } = await params;
-    return proxyRequest(request, buildTargetPath(request, path));
-}
-
-/**
- * Executes PATCH.
- */
-export async function PATCH(request: Request, { params }: RouteParams) {
-    const { path } = await params;
-    return proxyRequest(request, buildTargetPath(request, path));
-}
-
-/**
- * Executes DELETE.
- */
-export async function DELETE(request: Request, { params }: RouteParams) {
-    const { path } = await params;
-    return proxyRequest(request, buildTargetPath(request, path));
-}
+/** Forward same-origin API requests without buffering uploads in Next Proxy. */
+export {
+    forward as GET,
+    forward as POST,
+    forward as PUT,
+    forward as PATCH,
+    forward as DELETE,
+};
