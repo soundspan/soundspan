@@ -178,6 +178,9 @@ async function markSearchMissHandOff<TMatch, TResult>(
 ): Promise<void> {
     await patchDownloadJobMetadata(jobId, {
         currentSource: fallback,
+        ...(fallback === "lidarr"
+            ? { startedAt: new Date().toISOString() }
+            : {}),
         statusText: `${config.sourceLabel} not found → ${fallback}`,
     });
 }

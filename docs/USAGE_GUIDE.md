@@ -208,6 +208,7 @@ Album downloads run through a queue. One album downloads at a time across the wh
 
 - `Download all missing albums` on an artist page queues each missing album and shows progress as the list is worked through. Promo releases, bootlegs, remix/live/demo/compilation groups, and albums where the artist is only featured are skipped.
 - A download that delivers only part of an album is reported as `Partial download: N/M tracks` instead of claiming success.
+- YouTube Music, TIDAL and Soulseek report their own album results. A matching Lidarr import or a partial local scan cannot complete those jobs.
 - If the requested album cannot be found on the primary source, the job moves to your configured fallback source or fails with a clear reason. It never substitutes a different release.
 
 #### Stopping or dismissing downloads

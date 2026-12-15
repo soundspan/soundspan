@@ -10,7 +10,7 @@ jest.mock("../../../utils/db", () => ({
     prisma: {
         downloadJob: {
             findMany: jest.fn(),
-            update: jest.fn(),
+            updateManyAndReturn: jest.fn(),
             updateMany: jest.fn(),
         },
     },
@@ -36,8 +36,8 @@ describe("lidarrQueueReconciler", () => {
 
     beforeEach(() => {
         jest.clearAllMocks();
-        mockPrisma.downloadJob.update.mockResolvedValue({});
-        mockPrisma.downloadJob.updateMany.mockResolvedValue({ count: 0 });
+        mockPrisma.downloadJob.updateMany.mockResolvedValue({ count: 1 });
+        mockPrisma.downloadJob.updateManyAndReturn.mockResolvedValue([]);
     });
 
     it("reconciles available jobs by primary MBID and metadata Lidarr MBID", async () => {
@@ -47,6 +47,10 @@ describe("lidarrQueueReconciler", () => {
             makeJob("fallback", "download-2", "missing", {
                 lidarrMbid: "lidarr-mbid",
             }),
+        ]);
+        mockPrisma.downloadJob.updateManyAndReturn.mockResolvedValueOnce([
+            { id: "primary" },
+            { id: "fallback" },
         ]);
         mockLidarr.isAlbumAvailableInSnapshot.mockImplementation(
             (_snapshot: unknown, mbid: string) =>
@@ -58,9 +62,12 @@ describe("lidarrQueueReconciler", () => {
             errors: [],
             snapshot,
         });
-        expect(mockPrisma.downloadJob.updateMany).toHaveBeenCalledWith(
+        expect(mockPrisma.downloadJob.updateManyAndReturn).toHaveBeenCalledWith(
             expect.objectContaining({
-                where: { id: { in: ["primary", "fallback"] } },
+                where: expect.objectContaining({
+                    status: "processing",
+                    id: { in: ["primary", "fallback"] },
+                }),
             }),
         );
     });
@@ -81,9 +88,14 @@ describe("lidarrQueueReconciler", () => {
             cancelled: 1,
             errors: [],
         });
-        expect(mockPrisma.downloadJob.update).toHaveBeenCalledWith(
+        expect(mockPrisma.downloadJob.updateMany).toHaveBeenCalledWith(
             expect.objectContaining({
-                where: { id: "second-check" },
+                where: expect.objectContaining({
+                    id: "second-check",
+                    status: "processing",
+                    lidarrRef: expect.any(String),
+                    updatedAt: expect.any(Date),
+                }),
                 data: {
                     metadata: expect.objectContaining({
                         queueSyncMissingCount: 2,
@@ -91,9 +103,14 @@ describe("lidarrQueueReconciler", () => {
                 },
             }),
         );
-        expect(mockPrisma.downloadJob.update).toHaveBeenCalledWith(
+        expect(mockPrisma.downloadJob.updateMany).toHaveBeenCalledWith(
             expect.objectContaining({
-                where: { id: "third-check" },
+                where: expect.objectContaining({
+                    id: "third-check",
+                    status: "processing",
+                    lidarrRef: expect.any(String),
+                    updatedAt: expect.any(Date),
+                }),
                 data: expect.objectContaining({
                     status: "failed",
                     lidarrRef: null,
@@ -109,6 +126,9 @@ describe("lidarrQueueReconciler", () => {
                 ...makeJob("parsed", "download-1", null as never, {}),
                 subject: "Parsed Artist - Parsed Album",
             },
+        ]);
+        mockPrisma.downloadJob.updateManyAndReturn.mockResolvedValueOnce([
+            { id: "parsed" },
         ]);
         mockLidarr.isAlbumAvailableInSnapshot.mockImplementation(
             (
@@ -136,6 +156,9 @@ describe("lidarrQueueReconciler", () => {
         ]);
         mockLidarr.isAlbumAvailableInSnapshot.mockReturnValue(true);
 
+        mockPrisma.downloadJob.updateManyAndReturn.mockResolvedValueOnce([
+            { id: "discovery", discoveryBatchId: "batch-1" },
+        ]);
         await reconcileWithLidarr(snapshot);
 
         expect(discoverWeeklyService.checkBatchCompletion).toHaveBeenCalledWith(
@@ -155,9 +178,14 @@ describe("lidarrQueueReconciler", () => {
 
         await syncWithLidarrQueue(snapshot);
 
-        expect(mockPrisma.downloadJob.update).toHaveBeenCalledWith(
+        expect(mockPrisma.downloadJob.updateMany).toHaveBeenCalledWith(
             expect.objectContaining({
-                where: { id: "reset" },
+                where: expect.objectContaining({
+                    id: "reset",
+                    status: "processing",
+                    lidarrRef: expect.any(String),
+                    updatedAt: expect.any(Date),
+                }),
                 data: {
                     metadata: expect.objectContaining({
                         queueSyncMissingCount: 0,
@@ -190,9 +218,14 @@ describe("lidarrQueueReconciler", () => {
 
         await syncWithLidarrQueue(snapshot);
 
-        expect(mockPrisma.downloadJob.update).toHaveBeenCalledWith(
+        expect(mockPrisma.downloadJob.updateMany).toHaveBeenCalledWith(
             expect.objectContaining({
-                where: { id: "replacement" },
+                where: expect.objectContaining({
+                    id: "replacement",
+                    status: "processing",
+                    lidarrRef: expect.any(String),
+                    updatedAt: expect.any(Date),
+                }),
                 data: expect.objectContaining({
                     lidarrRef: "replacement-download",
                     metadata: expect.objectContaining({
@@ -219,9 +252,14 @@ describe("lidarrQueueReconciler", () => {
             cancelled: 1,
             errors: [],
         });
-        expect(mockPrisma.downloadJob.update).toHaveBeenCalledWith(
+        expect(mockPrisma.downloadJob.updateMany).toHaveBeenCalledWith(
             expect.objectContaining({
-                where: { id: "available" },
+                where: expect.objectContaining({
+                    id: "available",
+                    status: "processing",
+                    lidarrRef: expect.any(String),
+                    updatedAt: expect.any(Date),
+                }),
                 data: expect.objectContaining({ status: "completed" }),
             }),
         );
@@ -235,7 +273,7 @@ describe("lidarrQueueReconciler", () => {
             }),
         ]);
         mockLidarr.isAlbumAvailableInSnapshot.mockReturnValue(false);
-        mockPrisma.downloadJob.update.mockRejectedValue(
+        mockPrisma.downloadJob.updateMany.mockRejectedValue(
             new Error("write failed"),
         );
 
@@ -263,7 +301,9 @@ describe("lidarrQueueReconciler", () => {
             reconciled: 0,
             errors: [],
         });
-        expect(mockPrisma.downloadJob.updateMany).not.toHaveBeenCalled();
+        expect(
+            mockPrisma.downloadJob.updateManyAndReturn,
+        ).not.toHaveBeenCalled();
     });
 
     it("returns an empty queue sync without requesting a snapshot", async () => {
@@ -284,7 +324,7 @@ describe("lidarrQueueReconciler", () => {
             cancelled: 0,
             errors: [],
         });
-        expect(mockPrisma.downloadJob.update).not.toHaveBeenCalled();
+        expect(mockPrisma.downloadJob.updateMany).not.toHaveBeenCalled();
     });
 
     function makeJob(
@@ -302,6 +342,7 @@ describe("lidarrQueueReconciler", () => {
             subject: "Artist - Album",
             metadata,
             createdAt: new Date(),
+            updatedAt: new Date(),
         };
     }
 });

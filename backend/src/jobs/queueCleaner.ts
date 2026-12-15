@@ -17,7 +17,7 @@ import {
 import {
     ACTIVE_DOWNLOAD_JOB_STATUSES,
     completeActiveDownloads,
-    patchDownloadJobMetadataFrom,
+    updateTrackedJob,
 } from "../services/downloadJobStatus";
 
 const logger = rootLogger.child("QueueCleaner");
@@ -94,7 +94,12 @@ async function recordRetry(title: string): Promise<void> {
                     status: "processing",
                     subject: { contains: album, mode: "insensitive" },
                 },
-                select: { id: true, metadata: true },
+                select: {
+                    id: true,
+                    metadata: true,
+                    updatedAt: true,
+                    lidarrRef: true,
+                },
             }),
     );
     for (const job of matches) {
@@ -106,7 +111,7 @@ async function recordRetry(title: string): Promise<void> {
         await withPrismaRetry(
             "runCleanup.downloadJob.update.retryMetadata",
             () =>
-                patchDownloadJobMetadataFrom(metadata, job.id, {
+                updateTrackedJob(job, {
                     retryCount,
                     lastError:
                         "Import failed - searching for alternative release",

@@ -7,13 +7,15 @@ import { yieldToEventLoop } from "../../utils/async";
 import { isAlbumDownloadQueueOwned } from "../albumDownloadQueueOwnership";
 import {
     ACTIVE_DOWNLOAD_JOB_STATUSES,
-    failDownloadJob,
-    patchDownloadJobMetadataFrom,
+    trackedJobWhere,
+    updateTrackedJob,
 } from "../downloadJobStatus";
 import { lidarrService, type ReconciliationSnapshot } from "../lidarr";
 import { lidarrErrorLogFields } from "../lidarr/lidarrHttpClient";
 import type { AlbumRetryResult } from "./albumRetryStrategy";
 import type { DownloadJobEvents } from "./downloadJobEvents";
+import { namedDownload } from "./albumIdentity";
+import { hasProviderProcessor, reconcilableSource } from "./providerOwnership";
 
 /** Maximum age for a grabbed download before Lidarr activity is checked. */
 export const IMPORT_TIMEOUT_MS = 15 * 60 * 1000;
@@ -58,6 +60,7 @@ export function classifyStaleDownloadJobs(
 
     for (const job of activeJobs) {
         const metadata = asPlainObject(job.metadata);
+        if (hasProviderProcessor(metadata)) continue;
         const startedAt = getStartedAt(job, metadata);
         if (job.status === "pending") {
             if (
@@ -106,6 +109,7 @@ async function failStalePendingJobs(jobs: DownloadJob[]) {
             id: { in: jobs.map(({ id }) => id) },
             status: "pending",
             startedAt: null,
+            ...reconcilableSource(),
         },
         data: {
             status: "failed",
@@ -126,7 +130,7 @@ async function checkDiscoveryBatches(batchIds: Set<string>): Promise<void> {
 
 async function extendActiveJobs(jobs: DownloadJob[]): Promise<void> {
     for (const job of jobs) {
-        await patchDownloadJobMetadataFrom(job.metadata, job.id, {
+        await updateTrackedJob(job, {
             startedAt: new Date().toISOString(),
             extendedTimeout: true,
         });
@@ -137,86 +141,95 @@ async function extendActiveJobs(jobs: DownloadJob[]): Promise<void> {
 async function mergeCompletedDuplicate(
     job: DownloadJob,
     metadata: Record<string, unknown>,
-): Promise<boolean> {
-    const artistName = String(metadata.artistName || "")
-        .toLowerCase()
-        .trim();
-    const albumTitle = String(metadata.albumTitle || "")
-        .toLowerCase()
-        .trim();
-    if (!artistName || !albumTitle) return false;
-    const duplicate = await prisma.downloadJob.findFirst({
-        where: { id: { not: job.id }, status: "completed" },
+): Promise<boolean | undefined> {
+    const duplicate = await namedDownload(prisma, metadata, {
+        id: { not: job.id },
+        status: "completed",
     });
-    const duplicateMetadata = asPlainObject(duplicate?.metadata);
-    if (
-        String(duplicateMetadata.artistName || "")
-            .toLowerCase()
-            .trim() !== artistName ||
-        String(duplicateMetadata.albumTitle || "")
-            .toLowerCase()
-            .trim() !== albumTitle
-    ) {
-        return false;
-    }
-    await patchDownloadJobMetadataFrom(
-        metadata,
-        job.id,
-        { mergedWithJob: duplicate!.id },
+    if (!duplicate) return;
+    return updateTrackedJob(
+        job,
+        { mergedWithJob: duplicate.id },
         { status: "completed", completedAt: new Date(), error: null },
     );
-    return true;
 }
 
 async function policyExtendedTimeout(
     job: DownloadJob,
-    metadata: Record<string, unknown>,
     events: DownloadJobEvents,
-): Promise<boolean> {
+): Promise<boolean | undefined> {
     const results = await events.emit("download.timedOut", {
         jobId: job.id,
         subject: job.subject,
     });
-    if (!results.some(({ timeoutExtended }) => timeoutExtended)) return false;
-    await patchDownloadJobMetadataFrom(metadata, job.id, {
+    if (!results.some(({ timeoutExtended }) => timeoutExtended)) return;
+    return updateTrackedJob(job, {
         startedAt: new Date().toISOString(),
         timeoutExtendedByPolicy: true,
     });
-    return true;
+}
+
+async function retryStaleJob(
+    job: DownloadJob,
+    reason: string,
+    dependencies: StaleDownloadSweeperDependencies,
+): Promise<boolean> {
+    try {
+        const result = await dependencies.tryNextAlbumFromArtist(job, reason);
+        return Boolean(result.jobId);
+    } catch (error) {
+        logger.error(
+            "Same-artist fallback error:",
+            lidarrErrorLogFields(error),
+        );
+        return false;
+    }
 }
 
 async function processStaleJob(
     job: DownloadJob,
     dependencies: StaleDownloadSweeperDependencies,
-): Promise<string | undefined> {
+): Promise<boolean> {
+    const extended = await policyExtendedTimeout(job, dependencies.events);
+    if (extended !== undefined) return extended;
     const metadata = asPlainObject(job.metadata);
-    if (await policyExtendedTimeout(job, metadata, dependencies.events)) return;
-    const errorMessage = job.lidarrRef
+    const merged = await mergeCompletedDuplicate(job, metadata);
+    if (merged !== undefined) return merged;
+    const error = job.lidarrRef
         ? `Import failed - download stuck for ${IMPORT_TIMEOUT_MS / 60000} minutes`
         : "No sources found - no indexer results";
-    sessionLog("CLEANUP", `Marking stale: ${job.subject} - ${errorMessage}`);
-    if (await mergeCompletedDuplicate(job, metadata)) return;
-    if (job.lidarrAlbumId && job.lidarrRef) {
-        await dependencies.blocklistAndRetry(job.lidarrRef);
+    const blocklist = job.lidarrAlbumId && job.lidarrRef;
+    const fallback =
+        !job.discoveryBatchId && (job.artistMbid || metadata.artistMbid);
+    if (blocklist || fallback) {
+        const current = await prisma.downloadJob.count({
+            where: trackedJobWhere(job),
+        });
+        if (current !== 1) return false;
+        if (blocklist) await dependencies.blocklistAndRetry(blocklist);
+        if (fallback && (await retryStaleJob(job, error, dependencies)))
+            return true;
     }
-    const artistMbid = job.artistMbid || metadata.artistMbid;
-    let replacementStarted = false;
-    if (artistMbid && !job.discoveryBatchId) {
-        try {
-            const result = await dependencies.tryNextAlbumFromArtist(
-                job,
-                errorMessage,
-            );
-            replacementStarted = result.retried && Boolean(result.jobId);
-        } catch (error) {
-            logger.error(
-                `   Same-artist fallback error:`,
-                lidarrErrorLogFields(error),
-            );
-        }
+    return updateTrackedJob(
+        job,
+        {},
+        { status: "failed", error, completedAt: new Date() },
+    );
+}
+
+async function finishStaleJobs(
+    jobs: DownloadJob[],
+    dependencies: StaleDownloadSweeperDependencies,
+): Promise<number> {
+    const batchIds = new Set<string>();
+    let changed = 0;
+    for (const job of jobs) {
+        if (!(await processStaleJob(job, dependencies))) continue;
+        changed++;
+        if (job.discoveryBatchId) batchIds.add(job.discoveryBatchId);
     }
-    if (!replacementStarted) await failDownloadJob(job.id, errorMessage);
-    return job.discoveryBatchId || undefined;
+    await checkDiscoveryBatches(batchIds);
+    return changed;
 }
 
 /** Mark stale download jobs through the manager's existing public seam. */
@@ -253,11 +266,9 @@ export async function markStaleJobsAsFailed(
         ),
     );
     await extendActiveJobs(classified.jobsToExtend);
-    const processingBatchIds = new Set<string>();
-    for (const job of classified.staleProcessingJobs) {
-        const batchId = await processStaleJob(job, dependencies);
-        if (batchId) processingBatchIds.add(batchId);
-    }
-    await checkDiscoveryBatches(processingBatchIds);
-    return failed.length + classified.staleProcessingJobs.length;
+    const processed = await finishStaleJobs(
+        classified.staleProcessingJobs,
+        dependencies,
+    );
+    return failed.length + processed;
 }

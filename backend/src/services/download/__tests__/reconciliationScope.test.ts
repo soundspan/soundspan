@@ -18,6 +18,23 @@ function scopeJob(overrides: Partial<ScopeJob> = {}): ScopeJob {
 }
 
 describe("buildReconciliationScope", () => {
+    it("skips queue and catalog requests for other album processors", () => {
+        const jobs = ["youtube", "tidal", "soulseek"].map((currentSource) =>
+            scopeJob({ metadata: { currentSource } }),
+        );
+        expect(buildReconciliationScope(jobs)).toEqual({
+            needsQueue: false,
+            albumTargets: [],
+        });
+        const mixed = buildReconciliationScope([
+            ...jobs,
+            scopeJob({ targetMbid: "lidarr" }),
+        ]);
+        expect(mixed).toEqual({
+            needsQueue: true,
+            albumTargets: [{ mbids: ["lidarr"] }],
+        });
+    });
     it("returns an empty scope when there are no active jobs", () => {
         expect(buildReconciliationScope([])).toEqual({
             needsQueue: false,
