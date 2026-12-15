@@ -1,5 +1,8 @@
 import { Prisma } from "@prisma/client";
-import { ACTIVE_DOWNLOAD_JOB_STATUSES } from "../../services/downloadJobStatus";
+import {
+    ACTIVE_DOWNLOAD_JOB_STATUSES,
+    completeActiveDownloads,
+} from "../../services/downloadJobStatus";
 import { matchAlbum } from "../../utils/fuzzyMatch";
 import { prisma } from "../../utils/db";
 import { escapeLikePattern } from "../../utils/likePattern";
@@ -208,7 +211,9 @@ export function candidateMatchesJob(
     );
 }
 
-async function checkDiscoveryBatches(jobs: ReconcileJob[]): Promise<void> {
+async function checkDiscoveryBatches(
+    jobs: Pick<ReconcileJob, "discoveryBatchId">[],
+): Promise<void> {
     const batchIds = [
         ...new Set(
             jobs.flatMap((job) =>
@@ -254,16 +259,9 @@ export async function reconcileDownloadJobsWithScan(): Promise<number> {
     const matchedJobs = jobs.filter((job) =>
         candidateMatchesJob(job, candidates),
     );
-    if (matchedJobs.length === 0) return 0;
-
-    await prisma.downloadJob.updateMany({
-        where: { id: { in: matchedJobs.map((job) => job.id) } },
-        data: {
-            status: "completed",
-            completedAt: new Date(),
-            error: null,
-        },
-    });
-    await checkDiscoveryBatches(matchedJobs);
-    return matchedJobs.length;
+    const completed = await completeActiveDownloads(
+        matchedJobs.map((job) => job.id),
+    );
+    await checkDiscoveryBatches(completed);
+    return completed.length;
 }

@@ -134,6 +134,13 @@ describe("scanProcessor runtime behavior", () => {
             return true;
         }
 
+        function updateMatching(args: { where: unknown; data: object }) {
+            const matched = downloadJobs.filter((job) =>
+                matchesDownloadJob(job, args.where),
+            );
+            return matched.map((job) => Object.assign(job, args.data));
+        }
+
         const prisma = {
             $queryRaw: jest.fn(async () =>
                 candidateAlbums.map((album) => ({
@@ -148,15 +155,12 @@ describe("scanProcessor runtime behavior", () => {
                         matchesDownloadJob(job, args?.where),
                     ),
                 ),
-                updateMany: jest.fn(async (args: any) => {
-                    const matchedJobs = downloadJobs.filter((job) =>
-                        matchesDownloadJob(job, args?.where),
-                    );
-                    for (const matchedJob of matchedJobs) {
-                        Object.assign(matchedJob, args.data);
-                    }
-                    return { count: matchedJobs.length };
-                }),
+                updateMany: jest.fn(async (args: any) => ({
+                    count: updateMatching(args).length,
+                })),
+                updateManyAndReturn: jest.fn(async (args: any) =>
+                    updateMatching(args),
+                ),
             },
             album: {
                 findFirst: jest.fn(async () => albumByRgMbid),
@@ -356,7 +360,7 @@ describe("scanProcessor runtime behavior", () => {
         ).not.toHaveBeenCalled();
 
         const reconcileUpdateCalls =
-            prisma.downloadJob.updateMany.mock.calls.filter(
+            prisma.downloadJob.updateManyAndReturn.mock.calls.filter(
                 (call: any[]) => call[0]?.where?.id?.in,
             );
         expect(reconcileUpdateCalls).toHaveLength(0);
@@ -388,7 +392,7 @@ describe("scanProcessor runtime behavior", () => {
         expect(prisma.downloadJob.findMany).toHaveBeenCalledTimes(1);
         expect(prisma.$queryRaw).not.toHaveBeenCalled();
         expect(matchAlbum).not.toHaveBeenCalled();
-        expect(prisma.downloadJob.updateMany).not.toHaveBeenCalledWith(
+        expect(prisma.downloadJob.updateManyAndReturn).not.toHaveBeenCalledWith(
             expect.objectContaining({
                 where: expect.objectContaining({
                     id: expect.anything(),
@@ -441,10 +445,47 @@ describe("scanProcessor runtime behavior", () => {
         ).not.toHaveBeenCalled();
 
         const reconcileUpdateCalls =
-            prisma.downloadJob.updateMany.mock.calls.filter(
+            prisma.downloadJob.updateManyAndReturn.mock.calls.filter(
                 (call: any[]) => call[0]?.where?.id?.in,
             );
         expect(reconcileUpdateCalls).toHaveLength(0);
+    });
+
+    it("keeps a cancellation committed while the candidate query runs", async () => {
+        const rig = loadScanProcessor({
+            scanResult: {
+                tracksAdded: 1,
+                tracksUpdated: 0,
+                tracksRemoved: 0,
+                errors: [],
+                duration: 5,
+            },
+            activeJobs: [
+                {
+                    id: "job",
+                    discoveryBatchId: "b",
+                    metadata: { artistName: "Artist", albumTitle: "Album" },
+                },
+            ],
+            candidateAlbums: [
+                {
+                    id: "album",
+                    title: "Album",
+                    artistName: "Artist",
+                    trackCount: 1,
+                },
+            ],
+        });
+        rig.prisma.$queryRaw.mockImplementationOnce(async () => {
+            rig.downloadJobs[0].status = "cancelled";
+            return [{ id: "album", title: "Album", artistName: "Artist" }];
+        });
+        await rig.module.processScan(createJob());
+        expect(rig.prisma.$queryRaw).toHaveBeenCalled();
+        expect(rig.downloadJobs[0].status).toBe("cancelled");
+        expect(
+            rig.discoverWeeklyService.checkBatchCompletion,
+        ).not.toHaveBeenCalled();
     });
 
     it("reconcile path completes exact and fuzzy matches and checks unique discovery batches", async () => {
@@ -520,13 +561,14 @@ describe("scanProcessor runtime behavior", () => {
         await module.processScan(createJob());
 
         const reconcileUpdateCalls =
-            prisma.downloadJob.updateMany.mock.calls.filter(
+            prisma.downloadJob.updateManyAndReturn.mock.calls.filter(
                 (call: any[]) => call[0]?.where?.id?.in,
             );
         expect(reconcileUpdateCalls).toHaveLength(1);
         expect(reconcileUpdateCalls[0][0]).toEqual(
             expect.objectContaining({
                 where: {
+                    status: { in: ["pending", "processing"] },
                     id: { in: ["dl-exact-1", "dl-fuzzy", "dl-exact-2"] },
                 },
                 data: expect.objectContaining({

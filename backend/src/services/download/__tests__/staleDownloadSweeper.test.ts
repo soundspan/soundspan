@@ -16,6 +16,7 @@ jest.mock("../../../utils/db", () => ({
             findMany: jest.fn(),
             update: jest.fn(),
             updateMany: jest.fn(),
+            updateManyAndReturn: jest.fn(),
             findFirst: jest.fn(),
         },
     },
@@ -53,6 +54,10 @@ describe("staleDownloadSweeper time-window decisions", () => {
     it("uses the pending, no-source, and import windows at their boundaries", () => {
         const jobs = [
             makeJob("pending-fresh", "pending", PENDING_TIMEOUT_MS - 1),
+            {
+                ...makeJob("claimed", "pending", PENDING_TIMEOUT_MS + 1),
+                startedAt: now,
+            },
             makeJob("pending-stale", "pending", PENDING_TIMEOUT_MS + 1),
             makeJob("no-source-fresh", "processing", NO_SOURCE_TIMEOUT_MS - 1),
             makeJob("no-source-stale", "processing", NO_SOURCE_TIMEOUT_MS + 1),
@@ -147,6 +152,24 @@ describe("staleDownloadSweeper time-window decisions", () => {
         });
     });
 
+    it("ignores a pending job cancelled while the sweep runs", async () => {
+        (prisma.downloadJob.findMany as jest.Mock).mockResolvedValueOnce([
+            {
+                ...makeJob("cancelled", "pending", PENDING_TIMEOUT_MS + 1),
+                discoveryBatchId: "batch",
+            },
+        ]);
+        (
+            prisma.downloadJob.updateManyAndReturn as jest.Mock
+        ).mockResolvedValueOnce([]);
+        await expect(
+            markStaleJobsAsFailed(undefined, dependencies(), now),
+        ).resolves.toBe(0);
+        expect(
+            discoverWeeklyService.checkBatchCompletion,
+        ).not.toHaveBeenCalled();
+    });
+
     it("fails a stale pending batch and checks discovery completion", async () => {
         (prisma.downloadJob.findMany as jest.Mock).mockResolvedValue([
             {
@@ -154,14 +177,19 @@ describe("staleDownloadSweeper time-window decisions", () => {
                 discoveryBatchId: "batch-1",
             },
         ]);
-        (prisma.downloadJob.updateMany as jest.Mock).mockResolvedValue({
-            count: 1,
-        });
+        (
+            prisma.downloadJob.updateManyAndReturn as jest.Mock
+        ).mockResolvedValueOnce([{ discoveryBatchId: "batch-1" }]);
 
         await markStaleJobsAsFailed(undefined, dependencies());
 
-        expect(prisma.downloadJob.updateMany).toHaveBeenCalledWith({
-            where: { id: { in: ["pending-batch"] } },
+        expect(prisma.downloadJob.updateManyAndReturn).toHaveBeenCalledWith({
+            select: { discoveryBatchId: true },
+            where: {
+                id: { in: ["pending-batch"] },
+                status: "pending",
+                startedAt: null,
+            },
             data: {
                 status: "failed",
                 error: "Download never started - timed out",

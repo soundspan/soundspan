@@ -3,7 +3,10 @@ import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { ALBUM_DOWNLOAD_QUEUE_OWNER } from "../../services/albumDownloadQueueOwnership";
 import { enqueueAlbumDownloadInBackground } from "../../services/albumDownloadQueueService";
-import { patchDownloadJobMetadata } from "../../services/downloadJobStatus";
+import {
+    markDownloadAttemptStarted,
+    updateActiveDownload,
+} from "../../services/downloadJobStatus";
 import { lastFmService } from "../../services/lastfm";
 import { musicBrainzService } from "../../services/musicbrainz";
 import { prisma } from "../../utils/db";
@@ -85,16 +88,42 @@ async function resolveCanonicalArtistName(
     }
 }
 
-async function readBatchId(jobId: string): Promise<string> {
+function artistJobIdentity(payload: ArtistExpansionPayload) {
+    return {
+        id: payload.jobId,
+        type: "artist",
+        userId: payload.userId,
+        targetMbid: payload.artistMbid,
+    };
+}
+
+async function readExpansionMetadata(jobId: string) {
     const job = await prisma.downloadJob.findUnique({
         where: { id: jobId },
         select: { metadata: true },
     });
-    const batchId = asPlainObject(job?.metadata).batchId;
+    return asPlainObject(job?.metadata);
+}
+
+async function beginExpansion(
+    payload: ArtistExpansionPayload,
+): Promise<string | null> {
+    const identity = artistJobIdentity(payload);
+    if (!(await markDownloadAttemptStarted(identity))) return null;
+    const current = await readExpansionMetadata(payload.jobId);
+    const batchId = current.batchId;
     if (typeof batchId !== "string" || !batchId) {
         throw new Error("Artist expansion batch metadata is missing");
     }
-    return batchId;
+    const active = await updateActiveDownload(identity, {
+        status: "processing",
+        error: null,
+        metadata: {
+            ...current,
+            statusText: "Enumerating discography",
+        } as Prisma.InputJsonObject,
+    });
+    return active ? batchId : null;
 }
 
 async function findAlbumSkipReason(
@@ -304,34 +333,42 @@ async function expandReleaseGroups(
     return expansion;
 }
 
-async function completeExpansion(
-    jobId: string,
-    counts: ExpansionCounts,
-    filteredReasons: Record<string, number>,
+async function finishExpansion(
+    payload: ArtistExpansionPayload,
+    result: ExpansionResult | null,
 ): Promise<void> {
-    const statusText =
-        counts.albumCount === 0
-            ? "No missing albums to download"
-            : `Queued ${counts.albumCount} albums`;
-    await patchDownloadJobMetadata(
-        jobId,
-        { ...counts, filteredReasons, statusText },
-        { status: "completed", completedAt: new Date() },
-    );
+    const current = await readExpansionMetadata(payload.jobId);
+    const metadata = result
+        ? {
+              ...current,
+              ...result.counts,
+              filteredReasons: result.filteredReasons,
+              statusText:
+                  result.counts.albumCount === 0
+                      ? "No missing albums to download"
+                      : `Queued ${result.counts.albumCount} albums`,
+          }
+        : { ...current, statusText: EXPANSION_FAILED_TEXT };
+    const changed = await updateActiveDownload(artistJobIdentity(payload), {
+        status: result ? "completed" : "failed",
+        completedAt: new Date(),
+        ...(result ? {} : { error: EXPANSION_FAILED_TEXT }),
+        metadata: metadata as Prisma.InputJsonObject,
+    });
+    if (!changed)
+        log.debug("Artist expansion already settled", { jobId: payload.jobId });
 }
 
-async function failExpansion(jobId: string, error: unknown): Promise<void> {
+async function failExpansion(
+    payload: ArtistExpansionPayload,
+    job: Job<unknown>,
+    error: unknown,
+): Promise<void> {
+    const { jobId } = payload;
     log.error("Artist expansion failed", { jobId, error });
+    if (job.attemptsMade + 1 < (job.opts.attempts ?? 1)) return;
     try {
-        await patchDownloadJobMetadata(
-            jobId,
-            { statusText: EXPANSION_FAILED_TEXT },
-            {
-                status: "failed",
-                error: EXPANSION_FAILED_TEXT,
-                completedAt: new Date(),
-            },
-        );
+        await finishExpansion(payload, null);
     } catch (persistenceError) {
         log.error("Failed to persist artist expansion failure", {
             jobId,
@@ -345,20 +382,13 @@ export async function processArtistDownloadExpansion(
     job: Job<unknown>,
 ): Promise<void> {
     const payload = payloadSchema.parse(job.data);
-    await job.progress(0);
     try {
-        const batchId = await readBatchId(payload.jobId);
-        await patchDownloadJobMetadata(
-            payload.jobId,
-            {
-                statusText: "Enumerating discography",
-            },
-            {
-                status: "processing",
-                startedAt: new Date(),
-                error: null,
-            },
-        );
+        await job.progress(0);
+        const batchId = await beginExpansion(payload);
+        if (!batchId) {
+            await job.progress(100);
+            return;
+        }
         const artistName = await resolveCanonicalArtistName(
             payload.artistMbid,
             payload.artistName,
@@ -369,13 +399,9 @@ export async function processArtistDownloadExpansion(
             batchId,
         );
         await job.progress(100);
-        await completeExpansion(
-            payload.jobId,
-            expansion.counts,
-            expansion.filteredReasons,
-        );
+        await finishExpansion(payload, expansion);
     } catch (error) {
-        await failExpansion(payload.jobId, error);
+        await failExpansion(payload, job, error);
         throw error;
     }
 }

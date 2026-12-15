@@ -6,7 +6,10 @@ import {
     resolveAlbumDownloadRouting,
 } from "../../services/downloadDispatcher";
 import { albumDownloadQueueJobId } from "../../services/albumDownloadQueueOwnership";
-import { ACTIVE_DOWNLOAD_JOB_STATUSES } from "../../services/downloadJobStatus";
+import {
+    ACTIVE_DOWNLOAD_JOB_STATUSES,
+    markDownloadAttemptStarted,
+} from "../../services/downloadJobStatus";
 import { prisma } from "../../utils/db";
 import { logger } from "../../utils/logger";
 import {
@@ -80,7 +83,7 @@ async function skipTerminalRedelivery(
     payload: AlbumDownloadPayload,
 ): Promise<boolean> {
     const status = await getPersistedStatus(payload.jobId);
-    if (status !== "completed" && status !== "failed") return false;
+    if (status === "pending" || status === "processing") return false;
     log.info(`Skipping ${status} album download redelivery`, {
         jobId: payload.jobId,
     });
@@ -91,6 +94,14 @@ async function dispatchPersistedAlbumDownload(
     payload: AlbumDownloadPayload,
     routing: AlbumDownloadRouting | null,
 ): Promise<void> {
+    if (!routing) return;
+    const started = await markDownloadAttemptStarted({
+        id: payload.jobId,
+        userId: routing.job.userId,
+        targetMbid: payload.mbid,
+        type: payload.type,
+    });
+    if (!started) return;
     await dispatchResolvedAlbumDownload(routing, payload);
     if ((await getPersistedStatus(payload.jobId)) === "failed") {
         throw new AlbumDownloadFailedError(payload.jobId);

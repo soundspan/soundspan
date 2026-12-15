@@ -1,5 +1,5 @@
 import { prisma } from "../utils/db";
-import { logger } from "../utils/logger";
+import { logger as rootLogger } from "../utils/logger";
 import { getSystemSettings } from "../utils/systemSettings";
 import { withPrismaRetry } from "../utils/prismaRetry";
 import {
@@ -16,8 +16,146 @@ import {
 } from "../utils/downloadSubject";
 import {
     ACTIVE_DOWNLOAD_JOB_STATUSES,
+    completeActiveDownloads,
     patchDownloadJobMetadataFrom,
 } from "../services/downloadJobStatus";
+
+const logger = rootLogger.child("QueueCleaner");
+const LIDARR_PAGE_SIZE = 100;
+type CompletedDownload = Awaited<
+    ReturnType<typeof completeActiveDownloads>
+>[number];
+type LocalAlbum = { title: string; artist: { name: string } };
+type FuzzyMatch = (typeof import("../utils/fuzzyMatch"))["matchAlbum"];
+
+function matchesEitherWay(left: string, right: string): boolean {
+    return left.includes(right) || right.includes(left);
+}
+
+function localAlbumMatcher(albums: LocalAlbum[], fuzzy: FuzzyMatch) {
+    const normalized = albums.map(({ artist, title }) => ({
+        artist: artist.name.toLowerCase().trim(),
+        title: title.toLowerCase().trim(),
+        originalArtist: artist.name,
+        originalTitle: title,
+    }));
+    const exact = new Set(
+        normalized.map(({ artist, title }) => `${artist}|${title}`),
+    );
+    return (artistName: string, albumTitle: string): boolean => {
+        const artist = artistName.toLowerCase().trim();
+        const title = albumTitle.toLowerCase().trim();
+        if (exact.has(`${artist}|${title}`)) return true;
+        const contains = normalized.some(
+            (album) =>
+                matchesEitherWay(album.artist, artist) &&
+                matchesEitherWay(album.title, title),
+        );
+        return (
+            contains ||
+            normalized.some((album) =>
+                fuzzy(
+                    artistName,
+                    albumTitle,
+                    album.originalArtist,
+                    album.originalTitle,
+                    0.75,
+                ),
+            )
+        );
+    };
+}
+
+async function loadLocalCandidates() {
+    const active = await withPrismaRetry(
+        "reconcileWithLocalLibrary.downloadJob.findMany.processing",
+        () =>
+            prisma.downloadJob.findMany({
+                where: { status: { in: ACTIVE_DOWNLOAD_JOB_STATUSES } },
+                select: { id: true, metadata: true },
+            }),
+    );
+    return active.flatMap(({ id, metadata }) => {
+        const { artistName, albumTitle } = resolveDownloadJobMetadata(metadata);
+        return artistName && albumTitle ? [{ id, artistName, albumTitle }] : [];
+    });
+}
+
+async function recordRetry(title: string): Promise<void> {
+    const parsed = parseArtistAlbumSubject(title);
+    if (parsed.artist === title) return;
+    const album = stripAlbumYearSuffix(parsed.album);
+    if (!album) return;
+    const matches = await withPrismaRetry(
+        "runCleanup.downloadJob.findMany.matchingJobs",
+        () =>
+            prisma.downloadJob.findMany({
+                where: {
+                    status: "processing",
+                    subject: { contains: album, mode: "insensitive" },
+                },
+                select: { id: true, metadata: true },
+            }),
+    );
+    for (const job of matches) {
+        const { metadata } = resolveDownloadJobMetadata(job.metadata);
+        const retryCount =
+            typeof metadata.retryCount === "number"
+                ? metadata.retryCount + 1
+                : 1;
+        await withPrismaRetry(
+            "runCleanup.downloadJob.update.retryMetadata",
+            () =>
+                patchDownloadJobMetadataFrom(metadata, job.id, {
+                    retryCount,
+                    lastError:
+                        "Import failed - searching for alternative release",
+                }),
+        );
+    }
+}
+
+// Retry an uncertain commit with one stable timestamp. Re-read only the
+// originally selected IDs when the retry cannot report every completion.
+async function completeWithRetry(
+    label: string,
+    ids: string[],
+): Promise<CompletedDownload[]> {
+    if (!ids.length) return [];
+    const completedAt = new Date();
+    let attempts = 0;
+    return withPrismaRetry(label, async () => {
+        attempts++;
+        const completed = await completeActiveDownloads(ids, completedAt);
+        if (attempts === 1 || completed.length === ids.length) return completed;
+        return prisma.downloadJob.findMany({
+            where: { id: { in: ids }, status: "completed", completedAt },
+            select: { id: true, discoveryBatchId: true },
+        });
+    });
+}
+
+async function recoverImportedJobs(mbid: string, downloadId: unknown) {
+    const references =
+        typeof downloadId === "string" && downloadId.trim()
+            ? [{ lidarrRef: downloadId }]
+            : [];
+    const jobs = await withPrismaRetry(
+        "runCleanup.downloadJob.findMany.orphaned",
+        () =>
+            prisma.downloadJob.findMany({
+                where: {
+                    status: { in: ACTIVE_DOWNLOAD_JOB_STATUSES },
+                    OR: [{ targetMbid: mbid }, ...references],
+                },
+                select: { id: true },
+            }),
+    );
+    return completeWithRetry(
+        "runCleanup.downloadJob.updateMany.recoverCompleted",
+        jobs.map((job) => job.id),
+    );
+}
 
 class QueueCleanerService {
     private isRunning = false;
@@ -84,291 +222,134 @@ class QueueCleanerService {
         logger.debug(" Queue cleaner stopped (queue empty)");
     }
 
-    /**
-     * Main cleanup logic - runs every 30 seconds when active
-     */
+    private recordActivity(count: number, message: string) {
+        if (count <= 0) return;
+        logger.debug(message);
+        this.emptyQueueChecks = 0;
+    }
+
+    private async reconcileDownloads() {
+        const stale = await simpleDownloadManager.markStaleJobsAsFailed();
+        this.recordActivity(stale, `Cleaned up ${stale} stale download(s)`);
+        const remote = await simpleDownloadManager.reconcileWithLidarr();
+        this.recordActivity(
+            remote.reconciled,
+            `Reconciled ${remote.reconciled} job(s) with Lidarr`,
+        );
+        const sync = await simpleDownloadManager.syncWithLidarrQueue();
+        this.recordActivity(
+            sync.cancelled,
+            `Synced ${sync.cancelled} job(s) with Lidarr queue`,
+        );
+        const local = await this.reconcileWithLocalLibrary();
+        this.recordActivity(
+            local.reconciled,
+            `✓ Reconciled ${local.reconciled} job(s) with local library`,
+        );
+        const discovery = await this.getDiscoverWeeklyService();
+        const stuck = await discovery.checkStuckBatches();
+        this.recordActivity(
+            stuck,
+            `Force-completed ${stuck} stuck discovery batch(es)`,
+        );
+    }
+
+    private async checkCompletedBatches(completed: CompletedDownload[]) {
+        const ids = new Set(
+            completed.flatMap((job) =>
+                job.discoveryBatchId ? [job.discoveryBatchId] : [],
+            ),
+        );
+        if (ids.size === 0) return;
+        const discovery = await this.getDiscoverWeeklyService();
+        for (const batchId of ids) {
+            logger.debug(`Checking Discovery batch completion: ${batchId}`);
+            await discovery.checkBatchCompletion(batchId);
+            await yieldToEventLoop();
+        }
+    }
+
+    private async recoverRecentImports(url: string, apiKey: string) {
+        const history = await getRecentCompletedDownloads(url, apiKey, 5);
+        let recovered = 0;
+        let skipped = 0;
+        for (const record of history.slice(0, LIDARR_PAGE_SIZE)) {
+            const mbid = record?.album?.foreignAlbumId;
+            if (typeof mbid !== "string" || !mbid.trim()) {
+                skipped++;
+                continue;
+            }
+            const completed = await recoverImportedJobs(
+                mbid,
+                record.downloadId,
+            );
+            recovered += completed.length;
+            await this.checkCompletedBatches(completed);
+            if (completed.some((job) => !job.discoveryBatchId)) {
+                await requestCoalescedLibraryScan(
+                    null,
+                    "queue-cleaner-recovery",
+                );
+            }
+        }
+        this.recordActivity(
+            recovered,
+            `Recovered ${recovered} orphaned job(s)`,
+        );
+        if (skipped > 0 && this.emptyQueueChecks === 0) {
+            logger.debug(`   (Skipped ${skipped} incomplete download records)`);
+        }
+        return recovered;
+    }
+
+    private async checkActivity(removed: number, recovered: number) {
+        const active = await withPrismaRetry(
+            "runCleanup.downloadJob.count.active",
+            () =>
+                prisma.downloadJob.count({
+                    where: { status: { in: ACTIVE_DOWNLOAD_JOB_STATUSES } },
+                }),
+        );
+        if (removed > 0 || recovered > 0 || active > 0) {
+            this.emptyQueueChecks = 0;
+            return;
+        }
+        this.emptyQueueChecks++;
+        if (this.emptyQueueChecks >= this.maxEmptyChecks) this.stop();
+    }
+
     private async runCleanup() {
         if (!this.isRunning) return;
-
         try {
-            // Use getSystemSettings() to get decrypted API key
             const settings = await getSystemSettings();
-
             if (!settings?.lidarrUrl || !settings?.lidarrApiKey) {
                 logger.debug(" Lidarr not configured, stopping queue cleaner");
                 this.stop();
                 return;
             }
-
-            // PART 0: Check for stale downloads (timed out)
-            const staleCount =
-                await simpleDownloadManager.markStaleJobsAsFailed();
-            if (staleCount > 0) {
-                logger.debug(`⏰ Cleaned up ${staleCount} stale download(s)`);
-                this.emptyQueueChecks = 0; // Reset counter
-            }
-
-            // PART 0.25: Reconcile processing jobs with Lidarr (fix missed webhooks)
-            const reconcileResult =
-                await simpleDownloadManager.reconcileWithLidarr();
-            if (reconcileResult.reconciled > 0) {
-                logger.debug(
-                    `✓ Reconciled ${reconcileResult.reconciled} job(s) with Lidarr`,
-                );
-                this.emptyQueueChecks = 0; // Reset counter
-            }
-
-            // PART 0.26: Sync with Lidarr queue (detect cancelled downloads)
-            const queueSyncResult =
-                await simpleDownloadManager.syncWithLidarrQueue();
-            if (queueSyncResult.cancelled > 0) {
-                logger.debug(
-                    `✓ Synced ${queueSyncResult.cancelled} job(s) with Lidarr queue (cancelled/completed)`,
-                );
-                this.emptyQueueChecks = 0; // Reset counter
-            }
-
-            // PART 0.3: Reconcile processing jobs with local library (critical fix for #31)
-            // Check if albums already exist in soundspan's database even if Lidarr webhooks were missed
-            const localReconcileResult = await this.reconcileWithLocalLibrary();
-            if (localReconcileResult.reconciled > 0) {
-                logger.debug(
-                    `✓ Reconciled ${localReconcileResult.reconciled} job(s) with local library`,
-                );
-                this.emptyQueueChecks = 0; // Reset counter
-            }
-
-            // PART 0.5: Check for stuck discovery batches (batch-level timeout)
-            const discoverWeeklyService = await this.getDiscoverWeeklyService();
-            const stuckBatchCount =
-                await discoverWeeklyService.checkStuckBatches();
-            if (stuckBatchCount > 0) {
-                logger.debug(
-                    `⏰ Force-completed ${stuckBatchCount} stuck discovery batch(es)`,
-                );
-                this.emptyQueueChecks = 0; // Reset counter
-            }
-
-            // PART 1: Check for stuck downloads needing blocklist + retry
-            const cleanResult = await cleanStuckDownloads(
-                settings.lidarrUrl,
-                settings.lidarrApiKey,
+            await this.reconcileDownloads();
+            const { lidarrUrl, lidarrApiKey } = settings;
+            const { removed, items } = await cleanStuckDownloads(
+                lidarrUrl,
+                lidarrApiKey,
             );
-
-            if (cleanResult.removed > 0) {
-                logger.debug(
-                    `[CLEANUP] Removed ${cleanResult.removed} stuck download(s) - searching for alternatives`,
+            if (removed > 0) {
+                this.recordActivity(
+                    removed,
+                    `Removed ${removed} stuck download(s)`,
                 );
-                this.emptyQueueChecks = 0; // Reset counter - queue had activity
-
-                // Update retry count for jobs that might match these titles
-                // Note: This is a best-effort match since we only have the title
-                for (const title of cleanResult.items) {
-                    // Try to extract artist and album from the title
-                    // Typical format: "Artist - Album" or "Artist - Album (Year)"
-                    const parsed = parseArtistAlbumSubject(title);
-                    if (parsed.artist !== title) {
-                        const artistName = parsed.artist;
-                        const albumTitle = stripAlbumYearSuffix(parsed.album);
-
-                        // Find matching processing jobs
-                        const matchingJobs = await withPrismaRetry(
-                            "runCleanup.downloadJob.findMany.matchingJobs",
-                            () =>
-                                prisma.downloadJob.findMany({
-                                    where: {
-                                        status: "processing",
-                                        subject: {
-                                            contains: albumTitle,
-                                            mode: "insensitive",
-                                        },
-                                    },
-                                }),
-                        );
-
-                        for (const job of matchingJobs) {
-                            const { metadata } = resolveDownloadJobMetadata(
-                                job.metadata,
-                            );
-                            const currentRetryCount = metadata.retryCount || 0;
-
-                            await withPrismaRetry(
-                                "runCleanup.downloadJob.update.retryMetadata",
-                                () =>
-                                    patchDownloadJobMetadataFrom(
-                                        metadata,
-                                        job.id,
-                                        {
-                                            retryCount: currentRetryCount + 1,
-                                            lastError:
-                                                "Import failed - searching for alternative release",
-                                        },
-                                    ),
-                            );
-
-                            logger.debug(
-                                `   Updated job ${job.id}: retry ${
-                                    currentRetryCount + 1
-                                }`,
-                            );
-                        }
-                    }
-                }
+                for (const title of items.slice(0, LIDARR_PAGE_SIZE))
+                    await recordRetry(title);
             }
-
-            // PART 2: Check for completed downloads (missing webhooks)
-            const completedDownloads = await getRecentCompletedDownloads(
-                settings.lidarrUrl,
-                settings.lidarrApiKey,
-                5, // Only check last 5 minutes since we're running frequently
+            const recovered = await this.recoverRecentImports(
+                lidarrUrl,
+                lidarrApiKey,
             );
-
-            let recoveredCount = 0;
-            let skippedCount = 0;
-
-            for (const download of completedDownloads) {
-                // Skip records without album data (can happen with certain event types)
-                if (!download.album?.foreignAlbumId) {
-                    skippedCount++;
-                    continue;
-                }
-
-                const mbid = download.album.foreignAlbumId;
-
-                // Find matching job(s) in database by MBID or downloadId
-                const orphanedJobs = await withPrismaRetry(
-                    "runCleanup.downloadJob.findMany.orphaned",
-                    () =>
-                        prisma.downloadJob.findMany({
-                            where: {
-                                status: { in: ["processing", "pending"] },
-                                OR: [
-                                    { targetMbid: mbid },
-                                    { lidarrRef: download.downloadId },
-                                ],
-                            },
-                        }),
-                );
-
-                if (orphanedJobs.length > 0) {
-                    const artistName =
-                        download.artist?.name || "Unknown Artist";
-                    const albumTitle = download.album?.title || "Unknown Album";
-                    logger.debug(
-                        `Recovered orphaned job: ${artistName} - ${albumTitle}`,
-                    );
-                    logger.debug(`   Download ID: ${download.downloadId}`);
-                    this.emptyQueueChecks = 0; // Reset counter - found work to do
-                    recoveredCount += orphanedJobs.length;
-
-                    // Mark all matching jobs as complete
-                    await withPrismaRetry(
-                        "runCleanup.downloadJob.updateMany.recoverCompleted",
-                        () =>
-                            prisma.downloadJob.updateMany({
-                                where: {
-                                    id: {
-                                        in: orphanedJobs.map(
-                                            (j: { id: string }) => j.id,
-                                        ),
-                                    },
-                                },
-                                data: {
-                                    status: "completed",
-                                    completedAt: new Date(),
-                                },
-                            }),
-                    );
-
-                    // Check batch completion for any Discovery jobs
-                    // Use proper checkBatchCompletion() instead of manual logic
-                    const discoveryBatchIds = new Set<string>();
-                    for (const job of orphanedJobs) {
-                        if (job.discoveryBatchId) {
-                            discoveryBatchIds.add(job.discoveryBatchId);
-                        }
-                    }
-
-                    if (discoveryBatchIds.size > 0) {
-                        const discoverWeeklyService =
-                            await this.getDiscoverWeeklyService();
-                        for (const batchId of discoveryBatchIds) {
-                            logger.debug(
-                                `    Checking Discovery batch completion: ${batchId}`,
-                            );
-                            await discoverWeeklyService.checkBatchCompletion(
-                                batchId,
-                            );
-                        }
-                    }
-
-                    // Trigger library scan for non-discovery jobs
-                    const nonDiscoveryJobs = orphanedJobs.filter(
-                        (j: { discoveryBatchId: string | null }) =>
-                            !j.discoveryBatchId,
-                    );
-                    if (nonDiscoveryJobs.length > 0) {
-                        logger.debug(
-                            `    Triggering library scan for recovered job(s)...`,
-                        );
-                        await requestCoalescedLibraryScan(
-                            null,
-                            "queue-cleaner-recovery",
-                        );
-                    }
-                }
-            }
-
-            if (recoveredCount > 0) {
-                logger.debug(`Recovered ${recoveredCount} orphaned job(s)`);
-            }
-
-            // Only log skipped count occasionally to reduce noise
-            if (skippedCount > 0 && this.emptyQueueChecks === 0) {
-                logger.debug(
-                    `   (Skipped ${skippedCount} incomplete download records)`,
-                );
-            }
-
-            // PART 3: Check if we should stop (no activity)
-            const activeJobs = await withPrismaRetry(
-                "runCleanup.downloadJob.count.active",
-                () =>
-                    prisma.downloadJob.count({
-                        where: {
-                            status: { in: ACTIVE_DOWNLOAD_JOB_STATUSES },
-                        },
-                    }),
-            );
-
-            const hadActivity =
-                cleanResult.removed > 0 || recoveredCount > 0 || activeJobs > 0;
-
-            if (!hadActivity) {
-                this.emptyQueueChecks++;
-                logger.debug(
-                    ` Queue empty (${this.emptyQueueChecks}/${this.maxEmptyChecks})`,
-                );
-
-                if (this.emptyQueueChecks >= this.maxEmptyChecks) {
-                    logger.debug(
-                        ` No activity for ${this.maxEmptyChecks} checks - stopping cleaner`,
-                    );
-                    this.stop();
-                    return;
-                }
-            } else {
-                this.emptyQueueChecks = 0;
-            }
-
-            // Schedule next check
-            this.timeoutId = setTimeout(
-                () => this.runCleanup(),
-                this.checkInterval,
-            );
+            await this.checkActivity(removed, recovered);
         } catch (error) {
             logger.error(" Queue cleanup error:", error);
-            // Still schedule next check even on error
+        }
+        if (this.isRunning) {
             this.timeoutId = setTimeout(
                 () => this.runCleanup(),
                 this.checkInterval,
@@ -376,189 +357,28 @@ class QueueCleanerService {
         }
     }
 
-    /**
-     * Reconcile processing jobs with local library (Phase 1 & 3 fix for #31)
-     * Checks if albums already exist in soundspan's database and marks matching jobs as complete
-     * This handles cases where:
-     * - Lidarr webhooks were missed
-     * - MBID mismatches between MusicBrainz and Lidarr
-     * - Album/artist name differences prevent webhook matching
-     *
-     * Phase 3 enhancement: Uses fuzzy matching to catch more name variations
-     *
-     * PUBLIC: Called by periodic reconciliation in workers/index.ts
-     */
-    /**
-     * Reconcile processing jobs with local library using batch snapshot approach.
-     * Fetches all local albums once, then checks jobs against in-memory data.
-     */
+    /** Match active downloads against local albums with at least one track. */
     async reconcileWithLocalLibrary(): Promise<{ reconciled: number }> {
-        const processingJobs = await withPrismaRetry(
-            "reconcileWithLocalLibrary.downloadJob.findMany.processing",
-            () =>
-                prisma.downloadJob.findMany({
-                    where: {
-                        status: { in: ACTIVE_DOWNLOAD_JOB_STATUSES },
-                    },
-                }),
-        );
-
-        if (processingJobs.length === 0) {
-            return { reconciled: 0 };
-        }
-
-        logger.debug(
-            `[LOCAL-RECONCILE] Checking ${processingJobs.length} job(s) against local library...`,
-        );
-
-        // Extract jobs with valid artist/album metadata
-        const jobsToCheck = processingJobs
-            .map((job) => {
-                const { artistName, albumTitle } = resolveDownloadJobMetadata(
-                    job.metadata,
-                );
-                return {
-                    job,
-                    artistName,
-                    albumTitle,
-                };
-            })
-            .filter((x) => x.artistName && x.albumTitle);
-
-        if (jobsToCheck.length === 0) {
-            return { reconciled: 0 };
-        }
-
-        // Fetch ALL local albums with tracks in ONE query
-        const localAlbums = await withPrismaRetry(
+        const candidates = await loadLocalCandidates();
+        if (candidates.length === 0) return { reconciled: 0 };
+        const albums = await withPrismaRetry(
             "reconcileWithLocalLibrary.album.findMany.localAlbums",
             () =>
                 prisma.album.findMany({
-                    where: {
-                        tracks: { some: {} }, // Only albums with at least one track
-                    },
-                    select: {
-                        id: true,
-                        title: true,
-                        artist: { select: { name: true } },
-                    },
+                    where: { tracks: { some: {} } },
+                    select: { title: true, artist: { select: { name: true } } },
                 }),
         );
-
-        logger.debug(
-            `[LOCAL-RECONCILE] Loaded ${localAlbums.length} local albums for matching`,
+        const matches = localAlbumMatcher(albums, await this.getMatchAlbum());
+        const ids = candidates
+            .filter((job) => matches(job.artistName, job.albumTitle))
+            .map((job) => job.id);
+        const completed = await completeWithRetry(
+            "reconcileWithLocalLibrary.downloadJob.updateMany.complete",
+            ids,
         );
-
-        // Build normalized lookup index for O(1) exact matching
-        const exactIndex = new Map<string, boolean>();
-        for (const album of localAlbums) {
-            const key = `${album.artist.name.toLowerCase().trim()}|${album.title.toLowerCase().trim()}`;
-            exactIndex.set(key, true);
-        }
-
-        // Get fuzzy matcher (lazy loaded)
-        const matchAlbum = await this.getMatchAlbum();
-
-        // Check all jobs against index
-        const toComplete: string[] = [];
-        const discoveryBatchIds = new Set<string>();
-
-        for (const { job, artistName, albumTitle } of jobsToCheck) {
-            const normalizedArtist = artistName!.toLowerCase().trim();
-            const normalizedAlbum = albumTitle!.toLowerCase().trim();
-            const exactKey = `${normalizedArtist}|${normalizedAlbum}`;
-
-            let matched = false;
-
-            // Strategy 1: Exact match (O(1))
-            if (exactIndex.has(exactKey)) {
-                matched = true;
-                logger.debug(
-                    `[LOCAL-RECONCILE] ✓ Exact match for "${artistName} - ${albumTitle}"`,
-                );
-            }
-
-            // Strategy 2: Contains match (check if album title contains or is contained)
-            if (!matched) {
-                for (const album of localAlbums) {
-                    const libArtist = album.artist.name.toLowerCase().trim();
-                    const libAlbum = album.title.toLowerCase().trim();
-
-                    if (
-                        libArtist.includes(normalizedArtist) ||
-                        normalizedArtist.includes(libArtist)
-                    ) {
-                        if (
-                            libAlbum.includes(normalizedAlbum) ||
-                            normalizedAlbum.includes(libAlbum)
-                        ) {
-                            matched = true;
-                            logger.debug(
-                                `[LOCAL-RECONCILE] ✓ Contains match "${artistName} - ${albumTitle}" -> "${album.artist.name} - ${album.title}"`,
-                            );
-                            break;
-                        }
-                    }
-                }
-            }
-
-            // Strategy 3: Fuzzy match (more expensive, last resort)
-            if (!matched) {
-                const fuzzyMatch = localAlbums.find((album) =>
-                    matchAlbum(
-                        artistName!,
-                        albumTitle!,
-                        album.artist.name,
-                        album.title,
-                        0.75,
-                    ),
-                );
-
-                if (fuzzyMatch) {
-                    matched = true;
-                    logger.debug(
-                        `[LOCAL-RECONCILE] ✓ Fuzzy match "${artistName} - ${albumTitle}" -> "${fuzzyMatch.artist.name} - ${fuzzyMatch.title}"`,
-                    );
-                }
-            }
-
-            if (matched) {
-                toComplete.push(job.id);
-                if (job.discoveryBatchId) {
-                    discoveryBatchIds.add(job.discoveryBatchId);
-                }
-            }
-        }
-
-        // Batch update all matched jobs
-        if (toComplete.length > 0) {
-            await withPrismaRetry(
-                "reconcileWithLocalLibrary.downloadJob.updateMany.complete",
-                () =>
-                    prisma.downloadJob.updateMany({
-                        where: { id: { in: toComplete } },
-                        data: {
-                            status: "completed",
-                            completedAt: new Date(),
-                            error: null,
-                        },
-                    }),
-            );
-            logger.debug(
-                `[LOCAL-RECONCILE] Batch updated ${toComplete.length} job(s) to completed`,
-            );
-        }
-
-        // Check discovery batch completions (deduplicated, with yielding)
-        if (discoveryBatchIds.size > 0) {
-            const discoverWeeklyService = await this.getDiscoverWeeklyService();
-            for (const batchId of discoveryBatchIds) {
-                await discoverWeeklyService.checkBatchCompletion(batchId);
-                await yieldToEventLoop();
-            }
-        }
-
-        return { reconciled: toComplete.length };
+        await this.checkCompletedBatches(completed);
+        return { reconciled: completed.length };
     }
 
     /**
@@ -575,5 +395,5 @@ class QueueCleanerService {
     }
 }
 
-// Export singleton instance
+/** Shared owner of queue recovery and local library reconciliation. */
 export const queueCleaner = new QueueCleanerService();

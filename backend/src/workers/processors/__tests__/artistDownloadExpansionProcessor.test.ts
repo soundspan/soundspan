@@ -1,4 +1,5 @@
 const mockDownloadJobFindUnique = jest.fn();
+const mockDownloadJobUpdateMany = jest.fn();
 const mockDownloadJobUpdate = jest.fn();
 const mockAlbumFindFirst = jest.fn();
 const mockTransaction = jest.fn();
@@ -12,6 +13,8 @@ const mockLogInfo = jest.fn();
 jest.mock("../../../utils/db", () => ({
     prisma: {
         downloadJob: {
+            updateMany: (...args: unknown[]) =>
+                mockDownloadJobUpdateMany(...args),
             findUnique: (...args: unknown[]) =>
                 mockDownloadJobFindUnique(...args),
             update: (...args: unknown[]) => mockDownloadJobUpdate(...args),
@@ -66,6 +69,14 @@ const payload = {
     userId: "user-1",
 } as const;
 
+const activeArtist = {
+    id: payload.jobId,
+    type: "artist",
+    targetMbid: payload.artistMbid,
+    userId: payload.userId,
+    status: { in: ["pending", "processing"] },
+};
+
 function eligibleReleaseGroup(id: string, title: string) {
     return {
         id,
@@ -76,9 +87,11 @@ function eligibleReleaseGroup(id: string, title: string) {
     };
 }
 
-function createJob() {
+function createJob(attempts = 1, attemptsMade = 0) {
     return {
         data: payload,
+        opts: { attempts },
+        attemptsMade,
         progress: jest.fn().mockResolvedValue(undefined),
     } as any;
 }
@@ -106,6 +119,7 @@ function transactionResult(
 describe("artist download expansion processor", () => {
     beforeEach(() => {
         jest.clearAllMocks();
+        mockDownloadJobUpdateMany.mockReset().mockResolvedValue({ count: 1 });
         mockDownloadJobFindUnique.mockResolvedValue({
             metadata: { batchId: "batch-1", preserved: true },
         });
@@ -116,6 +130,100 @@ describe("artist download expansion processor", () => {
         mockGetArtistCorrection.mockResolvedValue(null);
         mockAlbumFindFirst.mockResolvedValue(null);
         mockEnqueueAlbumDownloadInBackground.mockReturnValue(undefined);
+    });
+
+    it("leaves a cancelled artist untouched on redelivery", async () => {
+        mockDownloadJobUpdateMany.mockResolvedValueOnce({ count: 0 });
+        const job = createJob();
+        await processArtistDownloadExpansion(job);
+        expect(mockGetArtist).not.toHaveBeenCalled();
+        expect(mockGetReleaseGroupsWithCredits).not.toHaveBeenCalled();
+        expect(mockDownloadJobUpdate).not.toHaveBeenCalled();
+        expect(job.progress).toHaveBeenLastCalledWith(100);
+    });
+
+    it("propagates a failed start without overwriting the current row", async () => {
+        mockDownloadJobUpdateMany.mockRejectedValueOnce(
+            new Error("database unavailable"),
+        );
+        await expect(
+            processArtistDownloadExpansion(createJob(2)),
+        ).rejects.toThrow("database unavailable");
+        expect(mockGetArtist).not.toHaveBeenCalled();
+        expect(mockDownloadJobUpdate).not.toHaveBeenCalled();
+    });
+
+    it("keeps the row active until a successful Bull retry", async () => {
+        const error = new Error("temporary metadata failure");
+        mockGetReleaseGroupsWithCredits.mockRejectedValueOnce(error);
+        await expect(processArtistDownloadExpansion(createJob(2))).rejects.toBe(
+            error,
+        );
+        expect(mockDownloadJobUpdate).not.toHaveBeenCalledWith(
+            expect.objectContaining({
+                data: expect.objectContaining({ status: "failed" }),
+            }),
+        );
+        expect(mockDownloadJobUpdateMany).not.toHaveBeenCalledWith(
+            expect.objectContaining({
+                data: expect.objectContaining({ status: "failed" }),
+            }),
+        );
+        await processArtistDownloadExpansion(createJob(2, 1));
+        expect(mockGetReleaseGroupsWithCredits).toHaveBeenCalledTimes(2);
+        expect(mockDownloadJobUpdateMany).toHaveBeenLastCalledWith({
+            where: activeArtist,
+            data: expect.objectContaining({ status: "completed" }),
+        });
+    });
+
+    it.each(["worker-artist-expansion", "album-download"])(
+        "only writes a terminal failure on the last %s attempt",
+        async (queue) => {
+            const error = new Error("failed");
+            mockGetReleaseGroupsWithCredits
+                .mockRejectedValueOnce(error)
+                .mockRejectedValueOnce(error);
+            for (let attempt = 0; attempt < 2; attempt++) {
+                const job = {
+                    ...createJob(2, attempt),
+                    queue: { name: queue },
+                };
+                await expect(processArtistDownloadExpansion(job)).rejects.toBe(
+                    error,
+                );
+            }
+            const failures = mockDownloadJobUpdateMany.mock.calls.filter(
+                ([input]) => input.data.status === "failed",
+            );
+            expect(failures).toHaveLength(1);
+            expect(failures[0][0].where).toEqual(activeArtist);
+            expect(mockDownloadJobUpdate).not.toHaveBeenCalled();
+        },
+    );
+
+    it("conditionally finalizes a failed attempt start after retries run out", async () => {
+        mockDownloadJobUpdateMany.mockRejectedValueOnce(
+            new Error("database unavailable"),
+        );
+        await expect(
+            processArtistDownloadExpansion(createJob(2, 1)),
+        ).rejects.toThrow("database unavailable");
+        expect(mockDownloadJobUpdateMany).toHaveBeenLastCalledWith({
+            where: activeArtist,
+            data: expect.objectContaining({ status: "failed" }),
+        });
+        expect(mockGetReleaseGroupsWithCredits).not.toHaveBeenCalled();
+    });
+
+    it("does not start external work after a terminal transition during metadata lookup", async () => {
+        mockDownloadJobUpdateMany
+            .mockResolvedValueOnce({ count: 1 })
+            .mockResolvedValueOnce({ count: 0 });
+        await processArtistDownloadExpansion(createJob());
+        expect(mockGetArtist).not.toHaveBeenCalled();
+        expect(mockGetReleaseGroupsWithCredits).not.toHaveBeenCalled();
+        expect(mockDownloadJobUpdate).not.toHaveBeenCalled();
     });
 
     it("skips local albums, keeps remote catalog albums, and records expansion counts", async () => {
@@ -189,8 +297,8 @@ describe("artist download expansion processor", () => {
             artistMbid: "artist-mbid-1",
             albumTitle: "New Album",
         });
-        expect(mockDownloadJobUpdate).toHaveBeenLastCalledWith({
-            where: { id: "artist-job-1" },
+        expect(mockDownloadJobUpdateMany).toHaveBeenLastCalledWith({
+            where: activeArtist,
             data: {
                 status: "completed",
                 completedAt: expect.any(Date),
@@ -274,8 +382,8 @@ describe("artist download expansion processor", () => {
             error,
         );
 
-        expect(mockDownloadJobUpdate).toHaveBeenLastCalledWith({
-            where: { id: "artist-job-1" },
+        expect(mockDownloadJobUpdateMany).toHaveBeenLastCalledWith({
+            where: activeArtist,
             data: {
                 status: "failed",
                 error: "Artist expansion failed — see server logs",
@@ -293,8 +401,8 @@ describe("artist download expansion processor", () => {
         await processArtistDownloadExpansion(createJob());
 
         expect(mockEnqueueAlbumDownloadInBackground).not.toHaveBeenCalled();
-        expect(mockDownloadJobUpdate).toHaveBeenLastCalledWith({
-            where: { id: "artist-job-1" },
+        expect(mockDownloadJobUpdateMany).toHaveBeenLastCalledWith({
+            where: activeArtist,
             data: {
                 status: "completed",
                 completedAt: expect.any(Date),

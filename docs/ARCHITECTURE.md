@@ -296,6 +296,12 @@ releases or extends a lease only when that token still owns it. Album downloads
 use the same primitive instead of busy-polling while another replica holds the
 claim.
 
+Album downloads and artist expansion record `DownloadJob.startedAt` immediately
+before dispatch. The write requires an active row with the same job ID, owner,
+target and type. A redelivery skips missing and terminal rows. Local scans and
+queue recovery only complete active matches. Their follow-up work uses the rows
+returned by the conditional write.
+
 Coarse feature flags (`AUDIO_ANALYSIS_ENABLED`, `DISCOVERY_ENABLED`,
 `AUTO_PLAYLISTS_ENABLED`, and `FEATURE_REQUESTS`, all default `true`;
 `FEDERATION_ENABLED`, default `false`) gate both sides. `FEATURE_REQUESTS`
