@@ -157,7 +157,8 @@ npm --prefix frontend run test:predeploy
 
 Notes:
 
-- `test:unit` and `test:coverage` use the `tsx` loader with Node's test runner.
+- `test:coverage` runs the entire unit suite with `tsx`. It then runs the activity tab, social navigation and playback history tests with `tsx/esm`. This keeps CommonJS helper code out of the measured modules and avoids source map differences across checkout paths.
+- `test:coverage:raw` runs the three measured suites. Each module must reach 100% line, branch and function coverage. The coverage check also requires the named branch cases to pass.
 - `typecheck` disables incremental state so local verification matches a clean CI checkout and includes standalone `tests/**` files.
 - `lint` enforces the ESLint warning budget with `--max-warnings=181`.
 - `lint:hex` blocks increases above the 130-use baseline for arbitrary hardcoded
