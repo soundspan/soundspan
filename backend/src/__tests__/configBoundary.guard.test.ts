@@ -6,17 +6,13 @@ import fs from "fs";
 import path from "path";
 
 const ALLOWLIST = [
-    "index.ts",
     "middleware/auth.ts",
     "utils/apiKeyHash.ts",
     "utils/configValidator.ts",
-    "utils/db.ts",
     "utils/encryption.ts",
     "utils/envWriter.ts",
     "utils/logger.ts",
-    "utils/prismaClientFactory.ts",
     "utils/redis.ts",
-    "worker.ts",
     "workers/index.ts",
     "workers/organizeSingles.ts",
     "workers/processors/discoverProcessor.ts",

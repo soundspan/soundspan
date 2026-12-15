@@ -1,3 +1,8 @@
+// Sidecar client tests must not construct the database pool through settings.
+jest.mock("../../utils/systemSettings", () => ({
+    getSystemSettings: jest.fn(),
+}));
+
 // Regression test for the eager-config crash: importing youtubeDownload (which
 // happens transitively whenever index.ts is required) must not read
 // config.ytmusicStreamer at module load, so a context with a minimal config

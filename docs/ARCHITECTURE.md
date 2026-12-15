@@ -288,6 +288,10 @@ The backend supports three runtime roles via `BACKEND_PROCESS_ROLE`:
 
 For small deployments, `all` is fine. For scale-out, run separate `api` and `worker` containers sharing the same DB and Redis.
 
+The entrypoint and its shared Prisma client use one startup configuration. Without an explicit role, `index.js` and `index.ts` run `all` with up to 12 pooled connections. The dedicated `worker.js` and `worker.ts` entrypoints default to `worker` with four. An API-only process uses eight. An invalid role triggers a warning and the entrypoint default. The API entrypoint rejects `worker`. The worker entrypoint rejects `api`.
+
+Budget the sum of per-process limits across all replicas, including rollout overlap. Two API replicas and two worker replicas can use 24 pooled connections at the defaults. Allow additional connections for the analyzer, materialization, backup, migrations and other clients. Keep the total below PostgreSQL's [available connection slots](https://www.postgresql.org/docs/16/runtime-config-connection.html#GUC-MAX-CONNECTIONS) after subtracting reserved slots. Check the actual server settings and usage before scaling.
+
 ### Durable Worker Lanes
 
 | Queue                  | Ownership      | Runtime contract                                                                                                                                     |

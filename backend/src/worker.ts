@@ -1,5 +1,6 @@
 import { createServer, type Server as HttpServer } from "http";
 import { config } from "./config";
+import { processRuntime } from "./config/processRuntime";
 import { redisClient } from "./utils/redis";
 import { prisma } from "./utils/db";
 import { logger } from "./utils/logger";
@@ -17,31 +18,11 @@ import { warnIfLegacyDiscoveryMode } from "./utils/legacyDiscoveryDeprecation";
 
 const log = logger.child("WorkerStartup");
 
-type WorkerProcessRole = "worker" | "all";
-
-function resolveWorkerProcessRole(): WorkerProcessRole {
-    const raw = (process.env.BACKEND_PROCESS_ROLE || "worker")
-        .trim()
-        .toLowerCase();
-
-    if (raw === "worker" || raw === "all") {
-        return raw;
-    }
-
-    if (raw === "api") {
-        log.error(
-            'BACKEND_PROCESS_ROLE="api" is invalid for worker entrypoint.',
-        );
-        process.exit(1);
-    }
-
-    log.warn(
-        `Invalid BACKEND_PROCESS_ROLE="${process.env.BACKEND_PROCESS_ROLE}", defaulting to "worker"`,
-    );
-    return "worker";
+const { role: workerProcessRole, workerHealthPort } = processRuntime;
+if (workerProcessRole === "api") {
+    log.error('BACKEND_PROCESS_ROLE="api" is invalid for worker entrypoint.');
+    process.exit(1);
 }
-
-const workerProcessRole = resolveWorkerProcessRole();
 initializeFederationMetrics("worker");
 warnIfLegacyDiscoveryMode("Worker");
 let isShuttingDown = false;
@@ -51,20 +32,8 @@ let healthServer: HttpServer | null = null;
 let healthCheckInterval: NodeJS.Timeout | null = null;
 const dependencyReadiness = createDependencyReadinessTracker("worker");
 
-const DEFAULT_WORKER_HEALTH_PORT = 3010;
-const parsedWorkerHealthPort = Number.parseInt(
-    process.env.WORKER_HEALTH_PORT || `${DEFAULT_WORKER_HEALTH_PORT}`,
-    10,
-);
-const workerHealthPort =
-    Number.isFinite(parsedWorkerHealthPort) && parsedWorkerHealthPort > 0
-        ? parsedWorkerHealthPort
-        : DEFAULT_WORKER_HEALTH_PORT;
-
-if (workerHealthPort !== parsedWorkerHealthPort) {
-    log.warn(
-        `Invalid WORKER_HEALTH_PORT="${process.env.WORKER_HEALTH_PORT}", defaulting to ${DEFAULT_WORKER_HEALTH_PORT}`,
-    );
+if (processRuntime.invalidWorkerPort) {
+    log.warn("Invalid WORKER_HEALTH_PORT, defaulting to " + workerHealthPort);
 }
 
 function buildHealthPayload() {

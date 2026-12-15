@@ -1,7 +1,7 @@
 import dotenv from "dotenv";
 import { z } from "zod";
 import * as fs from "fs";
-import { validateMusicConfig, MusicConfig } from "./utils/configValidator";
+import type { MusicConfig } from "./utils/configValidator";
 import { logger } from "./utils/logger";
 import { validateEncryptionKey } from "./utils/encryption";
 import { parseSecureCookieSetting } from "./utils/secureCookies";
@@ -641,6 +641,9 @@ const trustProxyHops = parseEnvInt(process.env.TRUST_PROXY_HOPS, -1);
 // Initialize music configuration asynchronously
 /** Loads and validates music-path/cache settings, with safe fallback to env defaults. */
 export async function initializeMusicConfig() {
+    // The validator loads system settings through Prisma. Finish dotenv and
+    // database URL resolution before loading that client or its pool settings.
+    const { validateMusicConfig } = await import("./utils/configValidator");
     try {
         musicConfig = await validateMusicConfig();
         logger.debug("Music configuration initialized");

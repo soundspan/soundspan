@@ -351,6 +351,7 @@ function composeConfig(
         cwd: repoRoot,
         encoding: "utf8",
         env: environment,
+        timeout: 15_000,
     });
 }
 
@@ -641,6 +642,43 @@ test("8b. compose forwards scan file concurrency defaults and overrides", () => 
             .SCAN_FILE_CONCURRENCY,
         "7",
     );
+});
+
+function assertPoolSettings(file, service) {
+    const overrides = { DATABASE_POOL_SIZE: "9", DATABASE_POOL_TIMEOUT: "17" };
+    const defaults = composeConfig(
+        "test-password",
+        ["*"],
+        {
+            DATABASE_POOL_SIZE: undefined,
+            DATABASE_POOL_TIMEOUT: undefined,
+        },
+        file,
+    );
+    const custom = composeConfig("test-password", ["*"], overrides, file);
+    assert.equal(defaults.status, 0, defaults.stderr);
+    assert.equal(custom.status, 0, custom.stderr);
+    const original = JSON.parse(defaults.stdout).services[service].environment;
+    const changed = JSON.parse(custom.stdout).services[service].environment;
+    assert.equal(original.DATABASE_POOL_SIZE ?? "", "");
+    assert.equal(original.DATABASE_POOL_TIMEOUT ?? "", "");
+    assert.equal(changed.DATABASE_POOL_SIZE, overrides.DATABASE_POOL_SIZE);
+    assert.equal(
+        changed.DATABASE_POOL_TIMEOUT,
+        overrides.DATABASE_POOL_TIMEOUT,
+    );
+}
+
+test("8c. compose forwards per-process pool overrides to the combined runtime", () => {
+    assertPoolSettings("docker-compose.aio.yml", "soundspan");
+});
+
+test("8d. compose forwards per-process pool overrides to the backend", () => {
+    assertPoolSettings("docker-compose.yml", "backend");
+});
+
+test("8e. compose forwards per-process pool overrides to the dedicated worker", () => {
+    assertPoolSettings("docker-compose.yml", "backend-worker");
 });
 
 test("9. compose files never interpolate PostgreSQL components into DATABASE_URL", () => {

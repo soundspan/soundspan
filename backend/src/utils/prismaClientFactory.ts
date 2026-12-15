@@ -1,17 +1,19 @@
 import { PrismaClient, Prisma } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
+import { MAX_POOL_TIMEOUT_SECONDS, readDatabaseUrl } from "../config/database";
 
 // First keepalive probe after 10s idle. Node then applies its own probe
 // cadence (TCP_KEEPINTVL=1s, TCP_KEEPCNT=10) rather than kernel defaults.
 const KEEP_ALIVE_INITIAL_DELAY_MS = 10_000;
 
+/** Pool and connection overrides for runtime clients, scripts and seeds. */
 export interface CreatePrismaClientOptions {
     /** Maximum pooled connections (pg Pool `max`). */
     connectionLimit?: number;
     /** Seconds to wait for a free pooled connection before erroring. */
     poolTimeoutSeconds?: number;
     log?: Prisma.PrismaClientOptions["log"];
-    /** Overrides process.env.DATABASE_URL when provided. */
+    /** Overrides DATABASE_URL when provided. */
     databaseUrl?: string;
 }
 
@@ -26,6 +28,30 @@ function schemaFromDatabaseUrl(
     }
 }
 
+function validatePoolSettings({
+    connectionLimit,
+    poolTimeoutSeconds,
+}: CreatePrismaClientOptions): void {
+    if (
+        connectionLimit !== undefined &&
+        (!Number.isSafeInteger(connectionLimit) || connectionLimit < 1)
+    ) {
+        throw new RangeError(
+            "createPrismaClient: connectionLimit must be >= 1 and a safe integer",
+        );
+    }
+    if (
+        poolTimeoutSeconds !== undefined &&
+        (!Number.isSafeInteger(poolTimeoutSeconds) ||
+            poolTimeoutSeconds <= 0 ||
+            poolTimeoutSeconds > MAX_POOL_TIMEOUT_SECONDS)
+    ) {
+        throw new RangeError(
+            "createPrismaClient: poolTimeoutSeconds must be > 0 and fit a Node timer in whole seconds",
+        );
+    }
+}
+
 /**
  * Prisma 7 removed the embedded Rust engine and the `datasources` constructor
  * option; every direct database connection now goes through a driver adapter.
@@ -35,19 +61,9 @@ function schemaFromDatabaseUrl(
 export function createPrismaClient(
     options: CreatePrismaClientOptions = {},
 ): PrismaClient {
+    validatePoolSettings(options);
     const { connectionLimit, poolTimeoutSeconds } = options;
-    if (connectionLimit !== undefined && connectionLimit < 1) {
-        throw new Error(
-            `createPrismaClient: connectionLimit must be >= 1, got ${connectionLimit}`,
-        );
-    }
-    if (poolTimeoutSeconds !== undefined && poolTimeoutSeconds <= 0) {
-        throw new Error(
-            `createPrismaClient: poolTimeoutSeconds must be > 0, got ${poolTimeoutSeconds}`,
-        );
-    }
-
-    const databaseUrl = options.databaseUrl ?? process.env.DATABASE_URL;
+    const databaseUrl = options.databaseUrl ?? readDatabaseUrl();
     const schema = schemaFromDatabaseUrl(databaseUrl);
     const adapter = new PrismaPg(
         {
