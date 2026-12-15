@@ -101,6 +101,60 @@ These scripts intentionally run outside Jest because they are operator diagnosti
 Run the [Python sidecar commands](#python-sidecars) in separate environments.
 The `verify:ci` and `verify:python` shortcuts use a single Python interpreter.
 
+### Changed functions
+
+Run `npm run check:function-size` at the repository root after `npm run setup:ci`.
+The local comparison starts at the merge base of `origin/main` and `HEAD`.
+It includes committed, staged, unstaged and non-ignored untracked source.
+Untracked entries in the root npm cache are excluded. Tracked files there are checked.
+Stage renames together so Git can pair the two paths.
+To select a specific base, run `npm run check:function-size -- --base <full-commit-SHA>`.
+A shallow checkout must contain that base.
+Pull requests compare the merge result to the base commit.
+Push and manual checks compare the tip to its first parent.
+
+The check uses the backend TypeScript compiler and the Python standard library.
+Install `python3` for Python inputs. CI uses Python 3.14.
+Source includes tests and tooling.
+Every changed implementation gets a qualified name where available, a line number, and separate before and after measurements.
+
+| Result | Review action |
+|---|---|
+| `ok` | Check one responsibility, inputs, error handling, cleanup and targeted tests. |
+| `review` | For 31–60 statements, split distinct decisions or explain why the unit is cohesive. |
+| `inspect` | A short statement count spans more than 60 physical lines. Inspect JSX, compound expressions, deeply nested calls and large data literals. |
+| `block` | Split units above 60 statements. Existing oversized implementations cannot grow. |
+| `exception` | Verify the specific reason and test evidence with the owner. |
+
+The [TypeScript](https://github.com/BonzTM/coding-handbook/blob/main/typescript/foundations/style-and-review.md) and [Python](https://github.com/BonzTM/coding-handbook/blob/main/python/foundations/style-and-review.md) handbooks set the targets.
+The estimate counts statements in the innermost implementation.
+A nested function declaration counts once in the parent.
+Its body has a separate count.
+A concise arrow or lambda has a single expression.
+TypeScript variable declarations count individually.
+Overload signatures, type aliases, interfaces and Python docstrings add no statements.
+A long expression can contain several decisions. Review those decisions even with a low count.
+
+The comparison uses the base implementation as the allowance for each unchanged body.
+After exact matches, a repeated name on either side of a comparison can make callback identity ambiguous.
+The smallest unmatched oversized count limits growth in that group.
+Review the actual callbacks in the diff.
+
+Keep exceptions in `scripts/ci/function-reviews.json`.
+For a justified oversized unit, record `file`, `name`, the reported SHA-256 `digest`, `owner`, `invariant`, `risk`, test `proof` and a `revisit` trigger in `exceptions`.
+The digest includes the signature, decorators and body with LF line endings.
+Update the record when the reviewed implementation changes.
+Remove it when the implementation is deleted or reduced within the limit.
+Generated source needs a `generated` entry with the exact `file`, SHA-256 `digest` of the LF text, `owner`, input `source` and `generator`.
+A filename alone grants no exemption.
+Reviewers verify provenance and justification.
+
+Run `npm run check:function-size:test` for Git fixtures, comparison and TypeScript parsing.
+Run `npm run check:function-size:python` in the [quality environment](#python-sidecars) for Python parsing, formatting, lint and types.
+Missing bases, syntax errors, unreadable inputs and incomplete comparisons fail the check.
+The scan accepts at most 4,096 source paths, 2 MiB per file and 500,000 syntax nodes per input.
+Split larger changes before review.
+
 ### Media metadata contract
 
 Run `npm run verify:contract` from the repository root after `npm run setup:ci`.
@@ -360,7 +414,7 @@ Quality visibility workflow:
 | Backend Typecheck / Frontend Typecheck | **Yes**      | Standalone TypeScript checks.                                                                                                                                                                                                                                                                                         |
 | Helm Chart Visibility                  | Configurable | Helm lint and render assertions.                                                                                                                                                                                                                                                                                      |
 | Python Quality                         | **Yes**      | Root AIO image-hardening tests, `ruff check`, `ruff format --check`, the aggregate `mypy` run, and four per-sidecar `mypy` runs that avoid top-level module collisions.                                                                                                                                               |
-| Enforcement Gates                      | **Yes**      | Route-error canonicalization, the source-file-size ratchet, the environment-variable documentation and deployment parity ratchet, the source-scrape ratchet, the routes README index check, and npm override staleness, each with its self-test; the infrastructure and release helper tests (`npm run check:infra-release:test`); Dockerfile hygiene; and the 130-use hardcoded-hex baseline. The companion Enforcement Gates Build job runs the [media metadata contract](#media-metadata-contract), OpenAPI route synchronization and repository-wide Prettier checks. Local `npm run verify:gates` runs the checks from both jobs. |
+| Enforcement Gates                      | **Yes**      | Route-error canonicalization, the source-file-size ratchet, the environment-variable documentation and deployment parity ratchet, the source-scrape ratchet, the routes README index check, and npm override staleness, each with its self-test; the infrastructure and release helper tests (`npm run check:infra-release:test`); Dockerfile hygiene; and the 130-use hardcoded-hex baseline. The companion Enforcement Gates Build job runs the [media metadata contract](#media-metadata-contract), [changed-function checks](#changed-functions), OpenAPI route synchronization and repository-wide Prettier checks. Local `npm run verify:gates` runs the checks from both jobs. |
 
 Configurable jobs set `continue-on-error` unless the repository variable
 `CI_NON_BLOCKING_TEST_VISIBILITY` is `false`. With the variable unset or set to
