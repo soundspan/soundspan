@@ -79,6 +79,7 @@ jest.mock("../../../services/simpleDownloadManager", () => ({
     },
 }));
 
+import type { Job } from "bull";
 import {
     AlbumDownloadFailedError,
     __albumDownloadProcessorTestables,
@@ -181,6 +182,63 @@ describe("album download queue processor", () => {
         },
     );
 
+    it.each([
+        { currentSource: "youtube", youtubeAlbumBrowseId: "MPRE123" },
+        { currentSource: "tidal", tidalAlbumId: 123 },
+    ])(
+        "defers a second delivery while the $currentSource request is in flight",
+        async (identity) => {
+            const routing = dispatchRouting(
+                identity.currentSource === "tidal" ? "tidal" : "youtube",
+            );
+            mockResolveAlbumDownloadRouting.mockResolvedValueOnce({
+                ...routing,
+                job: {
+                    ...routingJob,
+                    status: "processing",
+                    metadata: {
+                        ...identity,
+                        albumSubmittedAt: new Date().toISOString(),
+                    },
+                },
+            });
+            const outcome = await processAlbumDownload({
+                data: payload,
+                progress: jest.fn(),
+            } as unknown as Job<unknown>);
+            expect(outcome).toMatchObject({
+                kind: "contention-wait",
+                payload: { claimWaitAttempts: 1 },
+            });
+            expect(mockProcessYoutubeDownload).not.toHaveBeenCalled();
+            expect(mockProcessTidalDownload).not.toHaveBeenCalled();
+            expect(mockDownloadJobUpdateMany).not.toHaveBeenCalled();
+        },
+    );
+
+    it("rejects a stale route when another processor submits an album during resolution", async () => {
+        mockResolveAlbumDownloadRouting.mockResolvedValueOnce(
+            dispatchRouting("lidarr"),
+        );
+        mockDownloadJobUpdateMany.mockImplementationOnce(({ where }) => ({
+            count: where.metadata?.equals?.preserved ? 0 : 1,
+        }));
+        mockDownloadJobFindUnique.mockResolvedValue({
+            id: payload.jobId,
+            status: "processing",
+            metadata: {
+                currentSource: "youtube",
+                youtubeAlbumJobId: "729aa82df65d45e9b163bcbae7b81a31",
+            },
+        });
+        const outcome = await processAlbumDownload({
+            data: payload,
+            progress: jest.fn(),
+        } as unknown as Job<unknown>);
+        expect(outcome).toMatchObject({ kind: "contention-wait" });
+        expect(mockStartDownload).not.toHaveBeenCalled();
+    });
+
     it("does not overwrite cancellation when provider resolution fails", async () => {
         mockResolveAlbumDownloadRouting.mockResolvedValueOnce({
             kind: "fail",
@@ -197,6 +255,7 @@ describe("album download queue processor", () => {
             progress: jest.fn(),
         } as any);
         expect(mockDownloadJobUpdate).not.toHaveBeenCalled();
+        expect(mockDownloadJobUpdateMany).toHaveBeenCalledTimes(1);
     });
 
     it("acquires the claim before dispatching a TIDAL-routed album", async () => {
@@ -398,8 +457,12 @@ describe("album download queue processor", () => {
 
         expect(mockRunWithSchedulerClaim).not.toHaveBeenCalled();
         expect(mockExtendSchedulerClaim).not.toHaveBeenCalled();
-        expect(mockDownloadJobUpdate).toHaveBeenCalledWith({
-            where: { id: payload.jobId },
+        expect(mockDownloadJobUpdateMany).toHaveBeenCalledWith({
+            where: expect.objectContaining({
+                id: payload.jobId,
+                metadata: { equals: routingJob.metadata },
+                status: { in: ["pending", "processing"] },
+            }),
             data: {
                 status: "failed",
                 error: "Download source unavailable",

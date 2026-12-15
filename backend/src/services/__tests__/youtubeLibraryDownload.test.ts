@@ -17,7 +17,7 @@ jest.mock("../../utils/db", () => ({
     prisma: {
         downloadJob: {
             findUnique: jest.fn(),
-            update: jest.fn(),
+            updateMany: jest.fn(),
         },
     },
 }));
@@ -70,7 +70,7 @@ import {
 import { requestCoalescedLibraryScan } from "../coalescedLibraryScan";
 
 const mockFindUnique = prisma.downloadJob.findUnique as jest.Mock;
-const mockUpdate = prisma.downloadJob.update as jest.Mock;
+const mockUpdate = prisma.downloadJob.updateMany as jest.Mock;
 const mockSettings = getSystemSettings as jest.Mock;
 const mockSearch = youtubeDownloadService.searchAlbums as jest.Mock;
 const mockStartAlbum = youtubeDownloadService.startAlbumDownload as jest.Mock;
@@ -82,7 +82,7 @@ const mockProcessTidalDownload = processTidalDownload as jest.Mock;
 const mockScan = requestCoalescedLibraryScan as jest.Mock;
 
 const completedStatus = {
-    jobId: "sidecar-1",
+    jobId: "729aa82df65d45e9b163bcbae7b81a31",
     browseId: "MPRE123",
     status: "completed",
     progressPct: 100,
@@ -103,20 +103,125 @@ describe("youtubeLibraryDownload", () => {
             targetMbid: "rg-1",
             metadata: { retained: true },
         });
-        mockUpdate.mockResolvedValue({});
+        mockUpdate.mockResolvedValue({ count: 1 });
         mockSettings.mockResolvedValue({ primaryFailureFallback: "none" });
         mockSearch.mockResolvedValue([
             { browseId: "MPRE123", title: "Album", artists: ["Artist"] },
         ]);
         mockStartAlbum.mockResolvedValue({
-            jobId: "sidecar-1",
+            jobId: "729aa82df65d45e9b163bcbae7b81a31",
             status: "queued",
         });
-        mockWatch.mockResolvedValue("completed");
+        mockWatch.mockImplementation(async (id, get) => {
+            const result = await get(id);
+            return result.status === "completed" ? "completed" : "failed";
+        });
         mockGetAlbumStatus.mockResolvedValue(completedStatus);
         mockFallback.mockResolvedValue({ success: true });
         mockScan.mockResolvedValue(undefined);
         mockGetExpectedTrackCount.mockResolvedValue(9);
+    });
+
+    it("reserves the album before submission and stores the receipt before polling", async () => {
+        await processYoutubeDownload("job-1", "Artist", "Album", "user-1");
+
+        const order = mockUpdate.mock.invocationCallOrder;
+        const metadata = mockUpdate.mock.calls.map(
+            ([call]) => call.data.metadata,
+        );
+        const reserved = metadata.findIndex(
+            (entry) =>
+                entry.youtubeAlbumBrowseId === "MPRE123" &&
+                !entry.youtubeAlbumJobId,
+        );
+        const linked = metadata.findIndex(
+            (entry) =>
+                entry.youtubeAlbumBrowseId === "MPRE123" &&
+                entry.youtubeAlbumJobId === completedStatus.jobId,
+        );
+        expect(order[reserved]).toBeLessThan(
+            mockStartAlbum.mock.invocationCallOrder[0],
+        );
+        expect(order[linked]).toBeGreaterThan(
+            mockStartAlbum.mock.invocationCallOrder[0],
+        );
+        expect(order[linked]).toBeLessThan(
+            mockGetAlbumStatus.mock.invocationCallOrder[0],
+        );
+        expect(mockGetAlbumStatus).toHaveBeenCalledTimes(1);
+        expect(mockGetAlbumStatus).toHaveBeenCalledWith(
+            completedStatus.jobId,
+            "MPRE123",
+        );
+    });
+
+    it.each(["MPRE123", undefined])(
+        "resumes a receipt with browse ID %s without another search or POST",
+        async (browseId) => {
+            mockFindUnique.mockResolvedValue({
+                targetMbid: "rg-1",
+                metadata: {
+                    currentSource: "youtube",
+                    youtubeAlbumJobId: completedStatus.jobId,
+                    youtubeAlbumBrowseId: browseId,
+                    expectedTracks: 9,
+                },
+            });
+
+            await processYoutubeDownload("job-1", "Artist", "Album", "user-1");
+
+            expect(mockSearch).not.toHaveBeenCalled();
+            expect(mockStartAlbum).not.toHaveBeenCalled();
+            expect(mockGetAlbumStatus).toHaveBeenCalledTimes(1);
+            expect(mockGetAlbumStatus).toHaveBeenCalledWith(
+                completedStatus.jobId,
+                browseId,
+            );
+            expect(mockScan).toHaveBeenCalledTimes(1);
+        },
+    );
+
+    it.each([
+        { youtubeAlbumBrowseId: "MPRE123" },
+        { youtubeAlbumJobId: "bad-path" },
+        { youtubeAlbumJobId: completedStatus.jobId, youtubeAlbumBrowseId: " " },
+        { youtubeAlbumJobId: null },
+    ])("fails closed for an unconfirmed attempt %j", async (identity) => {
+        mockFindUnique.mockResolvedValue({
+            targetMbid: "rg-1",
+            metadata: {
+                currentSource: "youtube",
+                ...identity,
+                expectedTracks: 9,
+            },
+        });
+
+        await processYoutubeDownload("job-1", "Artist", "Album", "user-1", {
+            fallbackSource: "lidarr",
+        });
+
+        expect(mockSearch).not.toHaveBeenCalled();
+        expect(mockStartAlbum).not.toHaveBeenCalled();
+        expect(mockGetAlbumStatus).not.toHaveBeenCalled();
+        expect(mockFallback).not.toHaveBeenCalled();
+        expect(mockScan).not.toHaveBeenCalled();
+        expect(mockUpdate.mock.calls.at(-1)?.[0].data.status).toBe("failed");
+    });
+
+    it("keeps confirmed sidecar cancellation out of failure history and scan admission", async () => {
+        mockGetAlbumStatus.mockResolvedValueOnce({
+            ...completedStatus,
+            status: "cancelled",
+        });
+
+        await processYoutubeDownload("job-1", "Artist", "Album", "user-1");
+
+        expect(mockUpdate.mock.calls.at(-1)?.[0].data).toMatchObject({
+            status: "cancelled",
+            cleared: true,
+            error: null,
+        });
+        expect(mockScan).not.toHaveBeenCalled();
     });
 
     it("uses the provider result count to fail an incomplete album", async () => {
@@ -329,7 +434,12 @@ describe("youtubeLibraryDownload", () => {
         expect(mockStartAlbum).toHaveBeenCalledWith("MPRE123");
         expect(mockUpdate).toHaveBeenCalledWith(
             expect.objectContaining({
-                where: { id: "job-1" },
+                where: expect.objectContaining({
+                    id: "job-1",
+                    userId: "user-1",
+                    type: "album",
+                    status: { in: ["pending", "processing"] },
+                }),
                 data: expect.objectContaining({
                     status: "completed",
                     metadata: expect.objectContaining({
@@ -387,19 +497,18 @@ describe("youtubeLibraryDownload", () => {
         ).toBe(false);
         expect(mockLoggerWarn).toHaveBeenCalledWith(
             "YouTube Music library scan enqueue failed; download status remains unchanged",
-            { jobId: "job-1", error: scanError },
+            { jobId: "job-1", source: "youtube" },
         );
     });
 
     it("persists progress only when the reported percentage changes", async () => {
-        mockWatch.mockImplementationOnce(
-            async (_jobId: string, _getStatus: unknown, options: any) => {
-                await options.onStatus({ progressPct: 10 });
-                await options.onStatus({ progressPct: 10 });
-                await options.onStatus({ progressPct: 55 });
-                return "completed";
-            },
-        );
+        mockWatch.mockImplementationOnce(async (id, get, options) => {
+            await options.onStatus({ progressPct: 10 });
+            await options.onStatus({ progressPct: 10 });
+            await options.onStatus({ progressPct: 55 });
+            await get(id);
+            return "completed";
+        });
 
         await processYoutubeDownload("job-1", "Artist", "Album", "user-1");
 
@@ -412,6 +521,24 @@ describe("youtubeLibraryDownload", () => {
         expect(
             statusTexts.filter((text) => text === "YouTube Music 55%"),
         ).toHaveLength(1);
+    });
+
+    it("omits the manager response from a failed fallback log", async () => {
+        mockSearch.mockResolvedValueOnce([]);
+        mockFallback.mockResolvedValueOnce({
+            success: false,
+            error: "private manager response",
+        });
+        await processYoutubeDownload("job-1", "Artist", "Album", "user-1", {
+            fallbackSource: "lidarr",
+        });
+        expect(mockLogger.error).toHaveBeenCalledWith(
+            "Lidarr fallback failed",
+            { jobId: "job-1", source: "youtube" },
+        );
+        expect(JSON.stringify(mockLogger.error.mock.calls)).not.toContain(
+            "private manager response",
+        );
     });
 
     it("hands a search miss to a configured lidarr fallback", async () => {
@@ -456,7 +583,12 @@ describe("youtubeLibraryDownload", () => {
         );
         expect(mockUpdate).toHaveBeenCalledWith(
             expect.objectContaining({
-                where: { id: "job-1" },
+                where: expect.objectContaining({
+                    id: "job-1",
+                    userId: "user-1",
+                    type: "album",
+                    status: { in: ["pending", "processing"] },
+                }),
                 data: expect.objectContaining({
                     metadata: expect.objectContaining({
                         currentSource: "tidal",
@@ -481,7 +613,12 @@ describe("youtubeLibraryDownload", () => {
         expect(mockProcessTidalDownload).not.toHaveBeenCalled();
         expect(mockUpdate).toHaveBeenCalledWith(
             expect.objectContaining({
-                where: { id: "job-1" },
+                where: expect.objectContaining({
+                    id: "job-1",
+                    userId: "user-1",
+                    type: "album",
+                    status: { in: ["pending", "processing"] },
+                }),
                 data: expect.objectContaining({
                     status: "failed",
                     error: "YouTube download failed",

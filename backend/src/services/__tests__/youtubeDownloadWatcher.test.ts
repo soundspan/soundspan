@@ -146,6 +146,37 @@ describe("watchYouTubeDownloadJobUntilTerminal", () => {
         expect(getStatus).toHaveBeenCalledTimes(2);
     });
 
+    it("limits invalid polling intervals without making an unbounded request loop", async () => {
+        const getStatus = jest
+            .fn()
+            .mockResolvedValue(jobStatus({ status: "completed" }));
+        await expect(
+            watchYouTubeDownloadJobUntilTerminal("job-1", getStatus, {
+                intervalMs: 0,
+                sleep: immediateSleep,
+            }),
+        ).rejects.toThrow(RangeError);
+        expect(getStatus).not.toHaveBeenCalled();
+    });
+
+    it("does not log raw sidecar response or error details", async () => {
+        const getStatus = jest
+            .fn()
+            .mockRejectedValueOnce(new Error("private transport"))
+            .mockResolvedValueOnce(
+                jobStatus({ status: "failed", error: "private failure" }),
+            );
+        await expect(
+            watchYouTubeDownloadJobUntilTerminal("job-1", getStatus, {
+                sleep: immediateSleep,
+            }),
+        ).resolves.toBe("failed");
+        const { logger } = jest.requireMock("../../utils/logger");
+        expect(
+            JSON.stringify([logger.debug.mock.calls, logger.warn.mock.calls]),
+        ).not.toContain("private");
+    });
+
     it("resolves 'timeout' when the deadline elapses", async () => {
         const getStatus = jest
             .fn()

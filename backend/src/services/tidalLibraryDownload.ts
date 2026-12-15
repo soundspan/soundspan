@@ -6,8 +6,9 @@ import {
     type LibraryDownloadProcessorConfig,
     runLibraryAlbumDownload,
 } from "./libraryDownloadProcessor";
-import { patchDownloadJobMetadata } from "./downloadJobStatus";
 import { tidalService, type TidalAlbumDownloadResult } from "./tidal";
+
+const log = logger.child("TidalLibraryDownload");
 
 type TidalAlbumMatch = NonNullable<
     Awaited<ReturnType<typeof tidalService.findAlbum>>
@@ -30,19 +31,22 @@ const tidalLibraryDownloadConfig = {
     failedStatusText: "TIDAL failed",
     findMatch: (artistName, albumTitle) =>
         tidalService.findAlbum(artistName, albumTitle),
-    download: async (match, { jobId }) => {
-        logger.debug(
-            `[TIDAL] Found album: "${match.title}" by ${match.artist} (ID: ${match.albumId}, ${match.numberOfTracks} tracks)`,
-        );
-        await patchDownloadJobMetadata(jobId, {
+    download: async (match, { save }) => {
+        log.debug("TIDAL album matched", {
+            albumId: match.albumId,
+            tracks: match.numberOfTracks,
+        });
+        await save({
             currentSource: "tidal",
             statusText: `Downloading ${match.numberOfTracks} tracks...`,
             tidalAlbumId: match.albumId,
+            albumSubmittedAt: new Date().toISOString(),
         });
         const result = await tidalService.downloadAlbum(match.albumId);
-        logger.debug(
-            `[TIDAL] Download complete: ${result.downloaded}/${result.total_tracks} tracks`,
-        );
+        log.debug("TIDAL download complete", {
+            downloaded: result.downloaded,
+            total: result.total_tracks,
+        });
         if (result.downloaded === 0) {
             throw new Error(
                 `All ${result.total_tracks} tracks failed to download`,
@@ -77,12 +81,9 @@ const tidalLibraryDownloadConfig = {
         },
     },
     logFallbackSelection: true,
-    prefixManagerFailureLog: false,
     scanSource: "tidal-download",
     onScanQueued: (result) => {
-        logger.debug(
-            `[TIDAL] Scan queued for: ${result.artist} - ${result.album_title}`,
-        );
+        log.debug("Scan queued", { albumId: result.album_id });
     },
 } satisfies LibraryDownloadProcessorConfig<
     TidalAlbumMatch,

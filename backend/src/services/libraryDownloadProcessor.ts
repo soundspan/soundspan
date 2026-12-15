@@ -1,11 +1,18 @@
 /** Shared orchestration for provider-backed library album downloads. */
 
 import { logger as rootLogger } from "../utils/logger";
-import { prisma } from "../utils/db";
-import { asPlainObject } from "../utils/plainObject";
+import {
+    AlbumAttemptEnded,
+    AlbumPersistenceError,
+    openAlbumAttempt,
+    type SaveAlbumAttempt,
+} from "./download/albumAttempt";
+import {
+    awaitingAlbumReceipt,
+    submittedAlbumSource,
+} from "./download/albumSubmission";
 import { requestCoalescedLibraryScan } from "./coalescedLibraryScan";
 import type { DownloadSource } from "./downloadSourcePolicy";
-import { patchDownloadJobMetadata } from "./downloadJobStatus";
 import { simpleDownloadManager } from "./simpleDownloadManager";
 import { musicBrainzService } from "./musicbrainz";
 import { classifyDownloadCompleteness } from "./albumDownloadCompleteness";
@@ -18,6 +25,7 @@ type PeerFallbackOptions = LibraryAlbumDownloadOptions & {
 };
 
 interface DownloadContext {
+    save: SaveAlbumAttempt;
     jobId: string;
     metadata: DownloadMetadata;
     albumMbid: string | null;
@@ -49,6 +57,7 @@ export interface LibraryDownloadProcessorConfig<TMatch, TResult> {
     searchingStatusText: string;
     failedError: string;
     failedStatusText: string;
+    resumeMatch?: (metadata: DownloadMetadata) => TMatch | null;
     findMatch: (
         artistName: string,
         albumTitle: string,
@@ -67,7 +76,6 @@ export interface LibraryDownloadProcessorConfig<TMatch, TResult> {
         ) => Promise<void>;
     };
     logFallbackSelection: boolean;
-    prefixManagerFailureLog: boolean;
     scanSource: string;
     onScanQueued?: (result: TResult) => Promise<void> | void;
 }
@@ -101,14 +109,12 @@ function warnExpectedTracksUnavailable(
     config: { sourceKey: string },
     context: DownloadContext,
     reason: string,
-    error?: unknown,
 ): void {
     logger.warn("Album completeness verification skipped", {
         jobId: context.jobId,
         source: config.sourceKey,
         albumMbid: context.albumMbid ?? undefined,
         reason,
-        ...(error === undefined ? {} : { error }),
     });
 }
 
@@ -131,12 +137,11 @@ async function resolveExpectedTracks<TMatch, TResult>(
         expectedTracks = await musicBrainzService.getExpectedTrackCount(
             context.albumMbid,
         );
-    } catch (error) {
+    } catch {
         warnExpectedTracksUnavailable(
             config,
             context,
             "MusicBrainz expected-count lookup failed",
-            error,
         );
         return null;
     }
@@ -148,7 +153,7 @@ async function resolveExpectedTracks<TMatch, TResult>(
         );
         return null;
     }
-    await patchDownloadJobMetadata(context.jobId, {
+    await context.save({
         expectedTracks,
     });
     return expectedTracks;
@@ -156,10 +161,9 @@ async function resolveExpectedTracks<TMatch, TResult>(
 
 async function markSearching<TMatch, TResult>(
     config: LibraryDownloadProcessorConfig<TMatch, TResult>,
-    jobId: string,
+    save: SaveAlbumAttempt,
 ): Promise<void> {
-    await patchDownloadJobMetadata(
-        jobId,
+    await save(
         {
             currentSource: config.sourceKey,
             statusText: config.searchingStatusText,
@@ -173,10 +177,10 @@ async function markSearching<TMatch, TResult>(
 
 async function markSearchMissHandOff<TMatch, TResult>(
     config: LibraryDownloadProcessorConfig<TMatch, TResult>,
-    jobId: string,
+    save: SaveAlbumAttempt,
     fallback: string,
 ): Promise<void> {
-    await patchDownloadJobMetadata(jobId, {
+    await save({
         currentSource: fallback,
         ...(fallback === "lidarr"
             ? { startedAt: new Date().toISOString() }
@@ -201,10 +205,10 @@ async function handOffToManager<TMatch, TResult>(
             : undefined,
     );
     if (result.success) return;
-    const prefix = config.prefixManagerFailureLog
-        ? `[${config.sourceLabel}] `
-        : "";
-    logger.error(`${prefix}Fallback lidarr failed: ${result.error}`);
+    logger.error("Lidarr fallback failed", {
+        jobId: context.jobId,
+        source: config.sourceKey,
+    });
 }
 
 async function handOffToPeer<TMatch, TResult>(
@@ -257,21 +261,20 @@ async function handOffSearchMiss<TMatch, TResult>(
             `[${config.sourceLabel}] Album not found, falling back to ${selectedFallback}`,
         );
     }
-    await markSearchMissHandOff(config, context.jobId, selectedFallback);
+    await markSearchMissHandOff(config, context.save, selectedFallback);
     await dispatchHandOff(config, selectedFallback, context);
     return true;
 }
 
 async function completeJob<TMatch, TResult>(
     config: LibraryDownloadProcessorConfig<TMatch, TResult>,
-    jobId: string,
+    context: DownloadContext,
     match: TMatch,
     result: TResult,
     expectedTracks: number | null,
 ): Promise<void> {
     const summary = config.resultSummary(match, result);
-    await patchDownloadJobMetadata(
-        jobId,
+    await context.save(
         (current) => ({
             ...withoutFailureMetadata(current),
             currentSource: config.sourceKey,
@@ -289,7 +292,7 @@ async function completeJob<TMatch, TResult>(
 
 async function failPartialJob<TMatch, TResult>(
     config: LibraryDownloadProcessorConfig<TMatch, TResult>,
-    jobId: string,
+    context: DownloadContext,
     match: TMatch,
     result: TResult,
     downloadedTracks: number,
@@ -298,13 +301,12 @@ async function failPartialJob<TMatch, TResult>(
     const statusText = `Partial download: ${downloadedTracks}/${expectedTracks} tracks`;
     const summary = config.resultSummary(match, result);
     logger.warn("Album download is incomplete", {
-        jobId,
+        jobId: context.jobId,
         source: config.sourceKey,
         downloadedTracks,
         expectedTracks,
     });
-    await patchDownloadJobMetadata(
-        jobId,
+    await context.save(
         (current) => ({
             ...current,
             currentSource: config.sourceKey,
@@ -320,7 +322,7 @@ async function failPartialJob<TMatch, TResult>(
 
 async function settleJob<TMatch, TResult>(
     config: LibraryDownloadProcessorConfig<TMatch, TResult>,
-    jobId: string,
+    context: DownloadContext,
     match: TMatch,
     result: TResult,
     expectedTracks: number | null,
@@ -337,7 +339,7 @@ async function settleJob<TMatch, TResult>(
     ) {
         await failPartialJob(
             config,
-            jobId,
+            context,
             match,
             result,
             downloadedTracks,
@@ -345,15 +347,14 @@ async function settleJob<TMatch, TResult>(
         );
         return;
     }
-    await completeJob(config, jobId, match, result, expectedTracks);
+    await completeJob(config, context, match, result, expectedTracks);
 }
 
 async function failJob<TMatch, TResult>(
     config: LibraryDownloadProcessorConfig<TMatch, TResult>,
-    jobId: string,
+    save: SaveAlbumAttempt,
 ): Promise<void> {
-    await patchDownloadJobMetadata(
-        jobId,
+    await save(
         {
             currentSource: config.sourceKey,
             statusText: config.failedStatusText,
@@ -372,11 +373,11 @@ async function runAttempt<TMatch, TResult>(
     context: ProcessorContext,
     expectedTracks: number | null,
 ): Promise<TResult | null> {
-    await markSearching(config, context.jobId);
-    const match = await config.findMatch(
-        context.artistName,
-        context.albumTitle,
-    );
+    const previous = config.resumeMatch?.(context.metadata) ?? null;
+    if (previous === null) await markSearching(config, context.save);
+    const match =
+        previous ??
+        (await config.findMatch(context.artistName, context.albumTitle));
     if (!match) {
         if (await handOffSearchMiss(config, context)) return null;
         throw new Error(
@@ -384,11 +385,12 @@ async function runAttempt<TMatch, TResult>(
         );
     }
     const result = await config.download(match, {
+        save: context.save,
         jobId: context.jobId,
         metadata: context.metadata,
         albumMbid: context.albumMbid,
     });
-    await settleJob(config, context.jobId, match, result, expectedTracks);
+    await settleJob(config, context, match, result, expectedTracks);
     return result;
 }
 
@@ -401,11 +403,29 @@ async function queueLibraryScanSafely<TMatch, TResult>(
     try {
         await requestCoalescedLibraryScan(userId, config.scanSource);
         await config.onScanQueued?.(result);
-    } catch (error) {
+    } catch {
         logger.warn(
             `${config.sourceLabel} library scan enqueue failed; download status remains unchanged`,
-            { jobId, error },
+            { jobId, source: config.sourceKey },
         );
+    }
+}
+
+async function handleAttemptFailure<TMatch, TResult>(
+    config: LibraryDownloadProcessorConfig<TMatch, TResult>,
+    context: ProcessorContext,
+    error: unknown,
+): Promise<void> {
+    if (error instanceof AlbumAttemptEnded) return;
+    if (error instanceof AlbumPersistenceError) throw error;
+    logger.error("Album download failed", {
+        source: config.sourceKey,
+        jobId: context.jobId,
+    });
+    try {
+        await failJob(config, context.save);
+    } catch (writeError) {
+        if (!(writeError instanceof AlbumAttemptEnded)) throw writeError;
     }
 }
 
@@ -418,32 +438,30 @@ export async function runLibraryAlbumDownload<TMatch, TResult>(
     userId: string,
     options: LibraryAlbumDownloadOptions = {},
 ): Promise<void> {
-    const existingJob = await prisma.downloadJob.findUnique({
-        where: { id: jobId },
-        select: { targetMbid: true, metadata: true },
-    });
-    const metadata = asPlainObject(existingJob?.metadata);
-    const albumMbid = resolveAlbumMbid(existingJob?.targetMbid, metadata);
+    const attempt = await openAlbumAttempt(jobId, userId);
+    if (!attempt || awaitingAlbumReceipt(attempt.metadata, Date.now())) return;
+    const submitted = submittedAlbumSource(attempt.metadata);
+    if (submitted && submitted !== config.sourceKey) return;
+    const context = {
+        jobId,
+        artistName,
+        albumTitle,
+        userId,
+        save: attempt.save,
+        metadata: attempt.metadata,
+        albumMbid: resolveAlbumMbid(attempt.targetMbid, attempt.metadata),
+        isFallback: options.isFallback === true,
+        fallbackSource: options.fallbackSource,
+    };
     let result: TResult | null;
     try {
-        const context = {
-            jobId,
-            artistName,
-            albumTitle,
-            userId,
-            metadata,
-            albumMbid,
-            isFallback: options.isFallback === true,
-            fallbackSource: options.fallbackSource,
-        };
+        // TIDAL returns the result synchronously. It has no receipt to poll.
+        if (submitted === "tidal")
+            throw new Error("Unconfirmed TIDAL album submission");
         const expectedTracks = await resolveExpectedTracks(config, context);
         result = await runAttempt(config, context, expectedTracks);
     } catch (error: unknown) {
-        logger.error(
-            `[${config.sourceLabel}] Download failed for job ${jobId}:`,
-            error instanceof Error ? error.message : error,
-        );
-        await failJob(config, jobId);
+        await handleAttemptFailure(config, context, error);
         return;
     }
     if (result === null) return;

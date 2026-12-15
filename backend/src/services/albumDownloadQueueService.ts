@@ -1,3 +1,8 @@
+import { Prisma } from "@prisma/client";
+import {
+    awaitingAlbumReceipt,
+    submittedAlbumSource,
+} from "./download/albumSubmission";
 import type { AlbumDownloadDispatchParams } from "./downloadDispatcher";
 import { albumDownloadQueue, artistExpansionQueue } from "../workers/queues";
 import { prisma } from "../utils/db";
@@ -7,7 +12,6 @@ import {
     ARTIST_DOWNLOAD_EXPANSION_OWNER,
     albumDownloadQueueJobId,
 } from "./albumDownloadQueueOwnership";
-import { ACTIVE_DOWNLOAD_JOB_STATUSES } from "./downloadJobStatus";
 import { asPlainObject } from "../utils/plainObject";
 import {
     hasProviderProcessor,
@@ -145,6 +149,64 @@ async function findRecoveryCandidates(now: Date) {
     });
 }
 
+function submittedProvider(
+    source: "youtube" | "tidal",
+    key: string,
+): Prisma.DownloadJobWhereInput {
+    return {
+        metadata: { path: ["currentSource"], equals: source },
+        AND: [{ metadata: { path: [key], not: Prisma.AnyNull } }],
+    };
+}
+
+async function findSubmittedCandidates(now: Date) {
+    return prisma.downloadJob.findMany({
+        where: {
+            type: "album",
+            status: "processing",
+            // Dismissing Activity leaves the worker responsible for the transfer.
+            updatedAt: {
+                lt: new Date(now.getTime() - ALBUM_DOWNLOAD_RECOVERY_AGE_MS),
+            },
+            metadata: {
+                path: ["queuedVia"],
+                equals: ALBUM_DOWNLOAD_QUEUE_OWNER,
+            },
+            OR: [
+                submittedProvider("youtube", "youtubeAlbumBrowseId"),
+                submittedProvider("youtube", "youtubeAlbumJobId"),
+                submittedProvider("tidal", "tidalAlbumId"),
+            ],
+        },
+        orderBy: [{ updatedAt: "asc" }, { id: "asc" }],
+        take: ALBUM_DOWNLOAD_RECOVERY_LIMIT,
+        select: {
+            id: true,
+            userId: true,
+            targetMbid: true,
+            subject: true,
+            metadata: true,
+            updatedAt: true,
+        },
+    });
+}
+
+type SubmittedCandidate = Awaited<
+    ReturnType<typeof findSubmittedCandidates>
+>[number];
+
+function submittedSnapshot(job: SubmittedCandidate) {
+    return {
+        id: job.id,
+        userId: job.userId,
+        targetMbid: job.targetMbid,
+        type: "album",
+        status: "processing",
+        updatedAt: job.updatedAt,
+        metadata: { equals: job.metadata ?? Prisma.AnyNull },
+    };
+}
+
 async function findArtistRecoveryCandidates(now: Date) {
     return prisma.downloadJob.findMany({
         where: {
@@ -199,12 +261,17 @@ function buildArtistRecoveryPayload(
     };
 }
 
-async function finalizeRecoveredQueueFailure(jobId: string): Promise<void> {
+async function finalizeRecoveredQueueFailure(
+    jobId: string,
+    submitted?: SubmittedCandidate,
+): Promise<void> {
     await prisma.downloadJob.updateMany({
-        where: {
-            id: jobId,
-            status: { in: ACTIVE_DOWNLOAD_JOB_STATUSES },
-        },
+        where: submitted
+            ? submittedSnapshot(submitted)
+            : {
+                  id: jobId,
+                  status: "pending",
+              },
         data: {
             status: "failed",
             error: "Download failed",
@@ -218,14 +285,14 @@ type RemovableQueueJob = Readonly<{ remove: () => Promise<void> }>;
 async function finalizeRetainedFailedQueueJob(
     jobId: string,
     queueJob: RemovableQueueJob,
+    submitted?: SubmittedCandidate,
 ): Promise<void> {
     try {
-        await finalizeRecoveredQueueFailure(jobId);
+        await finalizeRecoveredQueueFailure(jobId, submitted);
         await queueJob.remove();
-    } catch (error) {
+    } catch {
         log.error("Failed to finalize retained album download queue failure", {
             jobId,
-            error,
         });
     }
 }
@@ -236,10 +303,9 @@ async function removeIncoherentQueueJob(
 ): Promise<void> {
     try {
         await queueJob.remove();
-    } catch (error) {
+    } catch {
         log.error("Failed to remove incoherent album download queue job", {
             jobId,
-            error,
         });
     }
 }
@@ -247,8 +313,10 @@ async function removeIncoherentQueueJob(
 async function retainedBullJobHandlesCandidate(
     jobId: string,
     queueJobId: string,
+    queue: typeof albumDownloadQueue,
+    submitted?: SubmittedCandidate,
 ): Promise<boolean> {
-    const queueJob = await albumDownloadQueue.getJob(queueJobId);
+    const queueJob = await queue.getJob(queueJobId);
     if (!queueJob) return false;
     const state = await queueJob.getState();
     switch (state) {
@@ -258,7 +326,7 @@ async function retainedBullJobHandlesCandidate(
         case "paused":
             return true;
         case "failed":
-            await finalizeRetainedFailedQueueJob(jobId, queueJob);
+            await finalizeRetainedFailedQueueJob(jobId, queueJob, submitted);
             return true;
         case "completed":
         case "stuck":
@@ -268,31 +336,68 @@ async function retainedBullJobHandlesCandidate(
     }
 }
 
-/** Re-enqueue bounded stale queue-owned jobs whose Redis admission was lost. */
+type AlbumCandidate = Awaited<
+    ReturnType<typeof findRecoveryCandidates>
+>[number];
+
+function buildAlbumRecoveryPayload(
+    job: AlbumCandidate,
+): AlbumDownloadDispatchParams {
+    return {
+        jobId: job.id,
+        type: "album",
+        mbid: job.targetMbid,
+        subject: job.subject,
+        artistName: readMetadataString(job.metadata, "artistName"),
+        artistMbid: readMetadataString(job.metadata, "artistMbid"),
+        albumTitle: readMetadataString(job.metadata, "albumTitle"),
+    };
+}
+
+async function needsAlbumRecovery(job: AlbumCandidate | SubmittedCandidate) {
+    const submitted = "updatedAt" in job ? job : undefined;
+    const retained = await retainedBullJobHandlesCandidate(
+        job.id,
+        albumDownloadQueueJobId(job.id),
+        albumDownloadQueue,
+        submitted,
+    );
+    if (retained) return false;
+    if (!submitted) return true;
+    const active = await prisma.downloadJob.findUnique({
+        where: submittedSnapshot(submitted),
+        select: { id: true },
+    });
+    return active?.id === job.id;
+}
+
+async function recoverSubmittedAlbums(now: Date): Promise<number> {
+    const jobs = await findSubmittedCandidates(now);
+    let count = 0;
+    for (const job of jobs) {
+        if (
+            !submittedAlbumSource(job.metadata) ||
+            awaitingAlbumReceipt(job.metadata, now.getTime())
+        )
+            continue;
+        if (!(await needsAlbumRecovery(job))) continue;
+        await enqueueAlbumDownload(buildAlbumRecoveryPayload(job));
+        count++;
+    }
+    return count;
+}
+
+/** Restore lost queue entries for pending work and already submitted albums. */
 export async function recoverUnqueuedAlbumDownloads(
     now = new Date(),
 ): Promise<number> {
     const staleJobs = await findRecoveryCandidates(now);
-
     for (const job of staleJobs) {
-        if (
-            await retainedBullJobHandlesCandidate(
-                job.id,
-                albumDownloadQueueJobId(job.id),
-            )
-        )
-            continue;
-        await enqueueAlbumDownload({
-            jobId: job.id,
-            type: "album",
-            mbid: job.targetMbid,
-            subject: job.subject,
-            artistName: readMetadataString(job.metadata, "artistName"),
-            artistMbid: readMetadataString(job.metadata, "artistMbid"),
-            albumTitle: readMetadataString(job.metadata, "albumTitle"),
-        });
+        if (await needsAlbumRecovery(job))
+            await enqueueAlbumDownload(buildAlbumRecoveryPayload(job));
     }
-    return staleJobs.length;
+    const resumed = await recoverSubmittedAlbums(now);
+    return staleJobs.length + resumed;
 }
 
 /** Re-enqueue bounded stale artist-expansion jobs with lost Redis admission. */
@@ -305,6 +410,7 @@ export async function recoverUnqueuedArtistDownloadExpansions(
             await retainedBullJobHandlesCandidate(
                 job.id,
                 artistDownloadQueueJobId(job.id),
+                artistExpansionQueue,
             )
         )
             continue;

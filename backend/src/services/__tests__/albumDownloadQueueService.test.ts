@@ -1,5 +1,6 @@
 const mockQueueAdd = jest.fn();
 const mockArtistExpansionQueueAdd = jest.fn();
+const mockArtistGetJob = jest.fn();
 const mockQueueGetJob = jest.fn();
 const mockDownloadJobFindMany = jest.fn();
 const mockDownloadJobFindUnique = jest.fn();
@@ -14,6 +15,7 @@ jest.mock("../../workers/queues", () => ({
         getJob: (...args: unknown[]) => mockQueueGetJob(...args),
     },
     artistExpansionQueue: {
+        getJob: (...args: unknown[]) => mockArtistGetJob(...args),
         add: (...args: unknown[]) => mockArtistExpansionQueueAdd(...args),
     },
 }));
@@ -70,6 +72,7 @@ describe("album download queue service", () => {
             id: "artistdl:artist-job-1",
         });
         mockQueueGetJob.mockResolvedValue(null);
+        mockArtistGetJob.mockResolvedValue(null);
         mockDownloadJobFindMany.mockResolvedValue([]);
         mockDownloadJobFindUnique.mockResolvedValue({
             metadata: { preserved: true },
@@ -373,6 +376,28 @@ describe("album download queue service", () => {
         );
     });
 
+    it("checks the artist queue before re-enqueuing an artist expansion", async () => {
+        mockDownloadJobFindMany.mockResolvedValueOnce([
+            {
+                id: "artist-job-1",
+                userId: "user-1",
+                targetMbid: "artist-1",
+                subject: "Artist",
+                metadata: {
+                    queuedVia: ARTIST_DOWNLOAD_EXPANSION_OWNER,
+                    rootFolderPath: "/music",
+                },
+            },
+        ]);
+        mockArtistGetJob.mockResolvedValueOnce({
+            getState: async () => "active",
+        });
+        await recoverUnqueuedArtistDownloadExpansions();
+        expect(mockArtistGetJob).toHaveBeenCalledWith("artistdl:artist-job-1");
+        expect(mockQueueGetJob).not.toHaveBeenCalled();
+        expect(mockArtistExpansionQueueAdd).not.toHaveBeenCalled();
+    });
+
     it("recovers stale pending artist expansion rows", async () => {
         const now = new Date("2026-08-24T18:00:00.000Z");
         mockDownloadJobFindMany.mockResolvedValueOnce([
@@ -481,7 +506,7 @@ describe("album download queue service", () => {
             expect(mockDownloadJobUpdateMany).toHaveBeenCalledWith({
                 where: {
                     id: "existing-job",
-                    status: { in: ["pending", "processing"] },
+                    status: "pending",
                 },
                 data: {
                     status: "failed",
@@ -553,7 +578,7 @@ describe("album download queue service", () => {
 
         expect(mockLoggerError).toHaveBeenCalledWith(
             "Failed to remove incoherent album download queue job",
-            { jobId: "completed-job", error: cleanupError },
+            { jobId: "completed-job" },
         );
         expect(mockQueueAdd).toHaveBeenCalledWith(
             "album-download",
@@ -581,7 +606,7 @@ describe("album download queue service", () => {
 
         expect(mockLoggerError).toHaveBeenCalledWith(
             "Failed to finalize retained album download queue failure",
-            { jobId: "failed-job", error: cleanupError },
+            { jobId: "failed-job" },
         );
     });
 });

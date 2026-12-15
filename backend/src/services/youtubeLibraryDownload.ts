@@ -5,12 +5,21 @@ import {
     type LibraryDownloadProcessorConfig,
     runLibraryAlbumDownload,
 } from "./libraryDownloadProcessor";
-import { patchDownloadJobMetadata } from "./downloadJobStatus";
+import {
+    AlbumAttemptEnded,
+    type SaveAlbumAttempt,
+} from "./download/albumAttempt";
+import {
+    requireBrowseId,
+    resumeYoutubeAlbum,
+    type YoutubeAlbumReceipt,
+} from "./download/youtubeAlbumTransfer";
 import { logger } from "../utils/logger";
 import { pickBestAlbumMatch } from "./albumMatchPolicy";
 import { buildAlbumSearchQueries } from "./albumSearchQueries";
 import {
     type YtAlbumDownloadJobStatus,
+    type YtDownloadStatusSnapshot,
     watchYouTubeDownloadJobUntilTerminal,
     youtubeDownloadService,
 } from "./youtubeDownload";
@@ -121,44 +130,91 @@ export async function findAlbumBrowseId(
     return null;
 }
 
-async function updateProgress(
-    jobId: string,
-    sidecarJobId: string,
-    progressPct: number,
-): Promise<void> {
-    await patchDownloadJobMetadata(jobId, {
-        currentSource: "youtube",
-        statusText: `YouTube Music ${progressPct}%`,
-        youtubeAlbumJobId: sidecarJobId,
-    });
+type AlbumMatch = { browseId: string } | YoutubeAlbumReceipt;
+
+async function findAlbum(
+    artistName: string,
+    albumTitle: string,
+): Promise<AlbumMatch | null> {
+    const browseId = await findAlbumBrowseId(artistName, albumTitle);
+    return browseId ? { browseId: requireBrowseId(browseId) } : null;
 }
 
-async function startAndWatchAlbum(
-    jobId: string,
+async function submitAlbum(
+    save: SaveAlbumAttempt,
     browseId: string,
-): Promise<YtAlbumDownloadJobStatus> {
-    const started = await youtubeDownloadService.startAlbumDownload(browseId);
-    await patchDownloadJobMetadata(jobId, {
-        currentSource: "youtube",
-        statusText: "Downloading from YouTube Music...",
-        youtubeAlbumJobId: started.jobId,
+): Promise<YoutubeAlbumReceipt> {
+    // Reserve the submission before POST. A worker that loses the response
+    // must not submit another transfer for the same attempt.
+    await save({
+        youtubeAlbumBrowseId: browseId,
+        albumSubmittedAt: new Date().toISOString(),
+        statusText: "Starting YouTube Music download...",
     });
-    let lastProgress: number | null = null;
-    const outcome = await watchYouTubeDownloadJobUntilTerminal(
-        started.jobId,
-        (id) => youtubeDownloadService.getAlbumDownloadJobStatus(id),
+    const { jobId } = await youtubeDownloadService.startAlbumDownload(browseId);
+    await save({
+        youtubeAlbumJobId: jobId,
+        statusText: "Downloading from YouTube Music...",
+    });
+    return { jobId, browseId };
+}
+
+async function recordCancellation(save: SaveAlbumAttempt): Promise<never> {
+    await save(
+        { statusText: "Cancelled" },
         {
-            onStatus: async (status) => {
-                if (status.progressPct === lastProgress) return;
-                lastProgress = status.progressPct;
-                await updateProgress(jobId, started.jobId, status.progressPct);
-            },
+            status: "cancelled",
+            cleared: true,
+            completedAt: new Date(),
+            error: null,
         },
     );
-    if (outcome !== "completed") {
-        throw new Error(`YouTube Music sidecar job ended with ${outcome}`);
+    throw new AlbumAttemptEnded();
+}
+
+function reportProgress(save: SaveAlbumAttempt) {
+    let lastProgress: number | null = null;
+    return async ({ status, progressPct }: YtDownloadStatusSnapshot) => {
+        if (
+            status === "failed" ||
+            status === "cancelled" ||
+            status === "completed"
+        )
+            return;
+        if (progressPct === lastProgress) return;
+        await save({ statusText: `YouTube Music ${progressPct}%` });
+        lastProgress = progressPct;
+    };
+}
+
+async function watchAlbum(
+    save: SaveAlbumAttempt,
+    receipt: YoutubeAlbumReceipt,
+): Promise<YtAlbumDownloadJobStatus> {
+    const observed: { latest?: YtAlbumDownloadJobStatus } = {};
+    const getStatus = async (id: string) => {
+        const status = await youtubeDownloadService.getAlbumDownloadJobStatus(
+            id,
+            receipt.browseId,
+        );
+        observed.latest = status;
+        return status;
+    };
+    const outcome = await watchYouTubeDownloadJobUntilTerminal(
+        receipt.jobId,
+        getStatus,
+        { onStatus: reportProgress(save) },
+    );
+    const result = observed.latest;
+    if (result?.status === "cancelled") return recordCancellation(save);
+    if (
+        outcome !== "completed" ||
+        result?.status !== "completed" ||
+        !result.downloaded
+    ) {
+        throw new Error("YouTube Music album download failed");
     }
-    return youtubeDownloadService.getAlbumDownloadJobStatus(started.jobId);
+    return result;
 }
 
 const youtubeLibraryDownloadConfig = {
@@ -167,17 +223,14 @@ const youtubeLibraryDownloadConfig = {
     searchingStatusText: "Searching YouTube Music...",
     failedError: "YouTube download failed",
     failedStatusText: "YouTube Music failed",
-    findMatch: findAlbumBrowseId,
-    download: async (browseId, { jobId }) => {
-        const result = await startAndWatchAlbum(jobId, browseId);
-        if (result.downloaded === 0) {
-            throw new Error(
-                `All ${result.totalTracks} tracks failed to download`,
-            );
-        }
-        return result;
+    findMatch: findAlbum,
+    resumeMatch: resumeYoutubeAlbum,
+    download: async (match, { save }) => {
+        const receipt =
+            "jobId" in match ? match : await submitAlbum(save, match.browseId);
+        return watchAlbum(save, receipt);
     },
-    resultSummary: (_browseId, result) => ({
+    resultSummary: (_match, result) => ({
         statusText: `YouTube Music ✓ ${result.downloaded}/${result.totalTracks} tracks`,
         metadata: {
             youtubeAlbumJobId: result.jobId,
@@ -204,9 +257,11 @@ const youtubeLibraryDownloadConfig = {
         },
     },
     logFallbackSelection: false,
-    prefixManagerFailureLog: true,
     scanSource: "youtube-download",
-} satisfies LibraryDownloadProcessorConfig<string, YtAlbumDownloadJobStatus>;
+} satisfies LibraryDownloadProcessorConfig<
+    AlbumMatch,
+    YtAlbumDownloadJobStatus
+>;
 
 /** Process a library album through public YouTube Music search and download. */
 export async function processYoutubeDownload(

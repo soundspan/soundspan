@@ -17,7 +17,7 @@ jest.mock("../../utils/db", () => ({
     prisma: {
         downloadJob: {
             findUnique: (...args: unknown[]) => mockFindUnique(...args),
-            update: (...args: unknown[]) => mockUpdate(...args),
+            updateMany: (...args: unknown[]) => mockUpdate(...args),
         },
     },
 }));
@@ -103,7 +103,7 @@ describe("dispatchAlbumDownload", () => {
             userId: "user-1",
             metadata: { preserved: true },
         });
-        mockUpdate.mockResolvedValue({});
+        mockUpdate.mockResolvedValue({ count: 1 });
         mockGetSystemSettings.mockResolvedValue({
             downloadSource: "soulseek",
             primaryFailureFallback: "none",
@@ -116,6 +116,52 @@ describe("dispatchAlbumDownload", () => {
         mockProcessYoutubeDownload.mockResolvedValue(undefined);
         mockProcessSoulseekDownload.mockResolvedValue(undefined);
         mockStartDownload.mockResolvedValue({ success: true });
+    });
+
+    it.each([
+        { youtubeAlbumJobId: "729aa82df65d45e9b163bcbae7b81a31" },
+        { youtubeAlbumBrowseId: "MPRE123" },
+        { youtubeAlbumJobId: "malformed" },
+    ])(
+        "routes a started YouTube attempt back to its processor without probing %j",
+        async (identity) => {
+            mockFindUnique.mockResolvedValueOnce({
+                id: "job-1",
+                userId: "user-1",
+                status: "processing",
+                metadata: { currentSource: "youtube", ...identity },
+            });
+
+            await dispatchAlbumDownload(baseParams);
+
+            expect(mockGetSystemSettings).not.toHaveBeenCalled();
+            expect(mockYoutubeAvailable).not.toHaveBeenCalled();
+            expect(mockProcessSoulseekDownload).not.toHaveBeenCalled();
+            expect(mockProcessYoutubeDownload).toHaveBeenCalledWith(
+                "job-1",
+                "Artist",
+                "Album",
+                "user-1",
+            );
+        },
+    );
+
+    it("keeps a submitted TIDAL album on its original provider after reconfiguration", async () => {
+        mockFindUnique.mockResolvedValueOnce({
+            id: "job-1",
+            userId: "user-1",
+            status: "processing",
+            metadata: { currentSource: "tidal", tidalAlbumId: 123 },
+        });
+        await dispatchAlbumDownload(baseParams);
+        expect(mockGetSystemSettings).not.toHaveBeenCalled();
+        expect(mockProcessTidalDownload).toHaveBeenCalledWith(
+            "job-1",
+            "Artist",
+            "Album",
+            "user-1",
+        );
+        expect(mockProcessSoulseekDownload).not.toHaveBeenCalled();
     });
 
     it("dispatches an available configured YouTube source", async () => {
@@ -327,7 +373,8 @@ describe("dispatchAlbumDownload", () => {
         await dispatchAlbumDownload(baseParams);
 
         expect(mockLog.error).toHaveBeenCalledWith(
-            "Failed to start download: unavailable indexer",
+            "Lidarr download start failed",
+            { jobId: "job-1" },
         );
     });
 
@@ -342,7 +389,11 @@ describe("dispatchAlbumDownload", () => {
         expect(mockProcessTidalDownload).not.toHaveBeenCalled();
         expect(mockStartDownload).not.toHaveBeenCalled();
         expect(mockUpdate).toHaveBeenCalledWith({
-            where: { id: "job-1" },
+            where: expect.objectContaining({
+                id: "job-1",
+                metadata: { equals: { preserved: true } },
+                status: { in: ["pending", "processing"] },
+            }),
             data: {
                 status: "failed",
                 error: 'tidal is unavailable and "When primary source fails" is set to Skip',
@@ -390,7 +441,11 @@ describe("dispatchAlbumDownload", () => {
 
         expect(mockStartDownload).not.toHaveBeenCalled();
         expect(mockUpdate).toHaveBeenCalledWith({
-            where: { id: "job-1" },
+            where: expect.objectContaining({
+                id: "job-1",
+                metadata: { equals: "scalar metadata" },
+                status: { in: ["pending", "processing"] },
+            }),
             data: {
                 status: "failed",
                 error: "tidal is unavailable and the configured fallback (lidarr) is also unavailable",
