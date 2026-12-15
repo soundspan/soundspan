@@ -1,6 +1,6 @@
 let drain = new AbortController();
 
-/** Returns whether this API process is in drain mode and should reject new intake. */
+/** Returns whether the current API or worker process should reject new intake. */
 export function getRuntimeDrainState(): boolean {
     return drain.signal.aborted;
 }

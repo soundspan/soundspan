@@ -40,7 +40,6 @@ export const BASELINE = Object.freeze({
     "backend/src/__tests__/moodBucketWorkerReconciliationContract.test.ts": 3,
     "backend/src/__tests__/prismaBinaryTargetContract.test.ts": 10,
     "backend/src/__tests__/prismaConnectionResilienceContract.test.ts": 19,
-    "backend/src/__tests__/workerHealthEndpointContract.test.ts": 10,
     "backend/src/__tests__/workerRuntimeIsolationContract.test.ts": 6,
     "backend/src/__tests__/workerSchedulerClaimContract.test.ts": 9,
     "backend/src/__tests__/workerShutdownResilienceContract.test.ts": 2,

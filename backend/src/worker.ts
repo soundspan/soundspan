@@ -4,6 +4,10 @@ import { redisClient } from "./utils/redis";
 import { prisma } from "./utils/db";
 import { logger } from "./utils/logger";
 import { createDependencyReadinessTracker } from "./utils/dependencyReadiness";
+import {
+    getRuntimeDrainState,
+    setRuntimeDrainState,
+} from "./utils/runtimeLifecycle";
 import { isSecretsDbOnlyEnabled } from "./config/secretsPolicy";
 import { initializeFederationMetrics, metricsRegistry } from "./metrics";
 import { isMetricsRequestAuthorized } from "./metrics/endpoint";
@@ -43,7 +47,6 @@ warnIfLegacyDiscoveryMode("Worker");
 let isShuttingDown = false;
 let workersInitialized = false;
 let isStartupComplete = false;
-let isDraining = false;
 let healthServer: HttpServer | null = null;
 let healthCheckInterval: NodeJS.Timeout | null = null;
 const dependencyReadiness = createDependencyReadinessTracker("worker");
@@ -69,7 +72,7 @@ function buildHealthPayload() {
         status: "ok",
         role: workerProcessRole,
         startupComplete: isStartupComplete,
-        draining: isDraining,
+        draining: getRuntimeDrainState(),
         dependencies: dependencyReadiness.getSnapshot(),
     };
 }
@@ -118,7 +121,7 @@ function startHealthServer() {
                 await dependencyReadiness.probe();
                 if (
                     !isStartupComplete ||
-                    isDraining ||
+                    getRuntimeDrainState() ||
                     !dependencyReadiness.isHealthy()
                 ) {
                     sendHealth(res, 503);
@@ -289,7 +292,7 @@ async function gracefulShutdown(signal: string) {
     }
 
     isShuttingDown = true;
-    isDraining = true;
+    setRuntimeDrainState(true);
     log.debug(`\nReceived ${signal}. Starting graceful worker shutdown...`);
 
     try {
@@ -374,7 +377,7 @@ healthCheckInterval.unref();
 startHealthServer();
 
 startWorkerRuntime().catch(async (error) => {
-    isDraining = true;
+    setRuntimeDrainState(true);
     log.error("Fatal startup error:", error);
     await stopHealthServer();
     process.exit(1);
