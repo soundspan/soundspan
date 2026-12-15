@@ -416,10 +416,19 @@ describe("youtubeLibraryDownload", () => {
 
     it("hands a search miss to a configured lidarr fallback", async () => {
         mockSearch.mockResolvedValueOnce([]);
+        const before = Date.now();
         await processYoutubeDownload("job-1", "Artist", "Album", "user-1", {
             fallbackSource: "lidarr",
         });
 
+        const lastWrite = mockUpdate.mock.calls.at(-1)?.[0];
+        expect(lastWrite.data.metadata.currentSource).toBe("lidarr");
+        expect(
+            Date.parse(lastWrite.data.metadata.startedAt),
+        ).toBeGreaterThanOrEqual(before);
+        expect(mockUpdate.mock.invocationCallOrder.at(-1)).toBeLessThan(
+            mockFallback.mock.invocationCallOrder[0],
+        );
         expect(mockFallback).toHaveBeenCalledWith(
             "job-1",
             "Artist",

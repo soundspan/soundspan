@@ -1,6 +1,7 @@
 import type { DownloadJob, Prisma } from "@prisma/client";
 import { prisma } from "../utils/db";
 import { asPlainObject } from "../utils/plainObject";
+import { reconcilableSource } from "./download/providerOwnership";
 
 /** Persisted states used by download jobs. */
 export type DownloadJobStatus =
@@ -58,16 +59,56 @@ export async function markDownloadAttemptStarted(
     return updateActiveDownload(job, { startedAt: new Date() });
 }
 
+type TrackedJob = Pick<
+    DownloadJob,
+    "id" | "metadata" | "updatedAt" | "lidarrRef"
+>;
+
+/** Recheck a Lidarr snapshot before scheduling work or writing progress. */
+export function trackedJobWhere(job: TrackedJob): Prisma.DownloadJobWhereInput {
+    return {
+        id: job.id,
+        status: "processing",
+        lidarrRef: job.lidarrRef,
+        updatedAt: job.updatedAt,
+        ...reconcilableSource(),
+    };
+}
+
+/** Ignore stale cleanup work when the job, transfer or active processor changed. */
+export async function updateTrackedJob(
+    job: TrackedJob,
+    patch: Prisma.InputJsonObject,
+    data: Omit<Prisma.DownloadJobUpdateManyMutationInput, "metadata"> = {},
+): Promise<boolean> {
+    const result = await prisma.downloadJob.updateMany({
+        where: trackedJobWhere(job),
+        data: {
+            ...data,
+            metadata: {
+                ...asPlainObject(job.metadata),
+                ...patch,
+            } as Prisma.InputJsonObject,
+        },
+    });
+    return result.count === 1;
+}
+
 /** Complete only still-active matches and return the rows that can trigger follow-up work. */
 export async function completeActiveDownloads(
     ids: string[],
     completedAt = new Date(),
+    phase: "active" | "processing" = "active",
 ): Promise<Pick<DownloadJob, "id" | "discoveryBatchId">[]> {
     if (ids.length === 0) return [];
     return prisma.downloadJob.updateManyAndReturn({
         where: {
             id: { in: ids },
-            status: { in: ACTIVE_DOWNLOAD_JOB_STATUSES },
+            status:
+                phase === "processing"
+                    ? "processing"
+                    : { in: ACTIVE_DOWNLOAD_JOB_STATUSES },
+            ...reconcilableSource(),
         },
         data: { status: "completed", completedAt, error: null },
         select: { id: true, discoveryBatchId: true },

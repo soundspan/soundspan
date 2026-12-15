@@ -5,16 +5,19 @@ import { toErrorMessage } from "../../utils/errors";
 import { logger } from "../../utils/logger";
 import { asPlainObject } from "../../utils/plainObject";
 import { getSystemSettings } from "../../utils/systemSettings";
+import { trackedJobWhere } from "../downloadJobStatus";
 import { lidarrService } from "../lidarr";
 import type { LidarrAlbum } from "../lidarr/lidarrTypes";
 
+/** Whether the attempt failed, selected a replacement or lost ownership. */
 export type AlbumRetryResult = {
     retried: boolean;
     failed: boolean;
     jobId?: string;
 };
 
-type RetryJob = Pick<
+/** Download fields used for deciding and executing an album retry. */
+export type RetryJob = Pick<
     DownloadJob,
     | "id"
     | "userId"
@@ -22,8 +25,7 @@ type RetryJob = Pick<
     | "targetMbid"
     | "artistMbid"
     | "discoveryBatchId"
-    | "metadata"
->;
+> & { metadata: unknown };
 
 type AlbumRetryDecision =
     | {
@@ -33,6 +35,7 @@ type AlbumRetryDecision =
     | { kind: "search"; artistMbid: string; artistName?: string };
 
 interface AlbumRetryDependencies {
+    staleSnapshot?: DownloadJob;
     markJobExhausted: (
         job: RetryJob,
         reason: string,
@@ -98,7 +101,11 @@ async function exhaustWithoutSearch(
 ): Promise<AlbumRetryResult> {
     const metadata = asPlainObject(job.metadata);
     const result = await dependencies.markJobExhausted(job, reason);
-    if (decision.reason === "exact-match" && metadata.spotifyImportJobId) {
+    if (
+        result.jobId &&
+        decision.reason === "exact-match" &&
+        metadata.spotifyImportJobId
+    ) {
         const { spotifyImportService } = await import("../spotifyImport");
         await spotifyImportService.checkImportCompletion(
             String(metadata.spotifyImportJobId),
@@ -127,46 +134,83 @@ async function findNextAlbum(
     return selectNextAlbum(albums, triedAlbumMbids);
 }
 
+type AlbumSearch = Extract<AlbumRetryDecision, { kind: "search" }>;
+
+function replacementData(
+    job: RetryJob,
+    nextAlbum: LidarrAlbum,
+    { artistName, artistMbid }: AlbumSearch,
+    defaultMusicPath: string,
+) {
+    const metadata = asPlainObject(job.metadata);
+    return {
+        userId: job.userId,
+        subject: `${artistName || "Unknown"} - ${nextAlbum.title}`,
+        type: "album",
+        targetMbid: nextAlbum.foreignAlbumId,
+        status: "pending",
+        discoveryBatchId: job.discoveryBatchId,
+        artistMbid,
+        metadata: {
+            artistName,
+            artistMbid,
+            albumTitle: nextAlbum.title,
+            albumMbid: nextAlbum.foreignAlbumId,
+            lidarrAlbumId: nextAlbum.id,
+            sameArtistFallback: true,
+            originalJobId: job.id,
+            downloadType:
+                (typeof metadata.downloadType === "string" &&
+                    metadata.downloadType) ||
+                "library",
+            rootFolderPath:
+                (typeof metadata.rootFolderPath === "string" &&
+                    metadata.rootFolderPath) ||
+                defaultMusicPath,
+        },
+    };
+}
+
 async function createFallbackJob(
     job: RetryJob,
     nextAlbum: LidarrAlbum,
-    artistMbid: string,
-    artistName?: string,
-): Promise<string> {
-    const metadata = asPlainObject(job.metadata);
-    await prisma.downloadJob.update({
-        where: { id: job.id },
-        data: {
-            status: "exhausted",
-            error: `All releases exhausted - trying: ${nextAlbum.title}`,
-            completedAt: new Date(),
-        },
-    });
+    search: AlbumSearch,
+    snapshot?: DownloadJob,
+): Promise<string | undefined> {
+    const exhausted = {
+        status: "exhausted",
+        error: `All releases exhausted - trying: ${nextAlbum.title}`,
+        completedAt: new Date(),
+    };
+    // Direct start failures persist exhaustion before the settings lookup.
+    if (!snapshot)
+        await prisma.downloadJob.update({
+            where: { id: job.id },
+            data: exhausted,
+        });
     const settings = await getSystemSettings();
-    const defaultMusicPath = settings?.musicPath || config.music.musicPath;
-    const newJob = await prisma.downloadJob.create({
-        data: {
-            userId: job.userId,
-            subject: `${artistName || "Unknown"} - ${nextAlbum.title}`,
-            type: "album",
-            targetMbid: nextAlbum.foreignAlbumId,
-            status: "pending",
-            discoveryBatchId: job.discoveryBatchId,
-            artistMbid,
-            metadata: {
-                artistName,
-                artistMbid,
-                albumTitle: nextAlbum.title,
-                albumMbid: nextAlbum.foreignAlbumId,
-                lidarrAlbumId: nextAlbum.id,
-                sameArtistFallback: true,
-                originalJobId: job.id,
-                downloadType: metadata.downloadType || "library",
-                rootFolderPath: metadata.rootFolderPath || defaultMusicPath,
-            },
-        },
+    const data = replacementData(
+        job,
+        nextAlbum,
+        search,
+        settings?.musicPath || config.music.musicPath,
+    );
+    if (!snapshot) return (await prisma.downloadJob.create({ data })).id;
+
+    // The sweeper owns only its observed version. Roll back the claim if
+    // another worker already reserved the active target.
+    return prisma.$transaction(async (tx) => {
+        const changed = await tx.downloadJob.updateMany({
+            where: trackedJobWhere(snapshot),
+            data: exhausted,
+        });
+        if (changed.count !== 1) return;
+        const created = await tx.downloadJob.create({
+            data,
+            select: { id: true },
+        });
+        return created.id;
     });
-    return newJob.id;
 }
 
 /** Execute the same-artist album fallback policy for an exhausted job. */
@@ -184,15 +228,13 @@ export async function tryNextAlbumFromArtist(
         if (!nextAlbum) {
             return dependencies.markJobExhausted(job, reason);
         }
-        logger.debug(
-            `[RETRY] Trying next album from same artist: ${nextAlbum.title}`,
-        );
         const newJobId = await createFallbackJob(
             job,
             nextAlbum,
-            decision.artistMbid,
-            decision.artistName,
+            decision,
+            dependencies.staleSnapshot,
         );
+        if (!newJobId) return { retried: false, failed: false };
         const result = await dependencies.startDownload(
             newJobId,
             decision.artistName || "Unknown Artist",

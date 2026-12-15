@@ -60,10 +60,13 @@ Start-here guide for business logic modules in `backend/src/services`.
 | `backend/src/services/downloadDispatcher.ts` | Configured-source album download dispatch (policy resolution and provider routing) |
 | `backend/src/services/downloadArtistMbid.ts` | Artist-MBID reuse and MusicBrainz fallback for manager-backed album downloads |
 | `backend/src/services/downloadJobStatus.ts` | Shared download-job status transitions and guarded metadata patch writes |
+| `backend/src/services/download/albumIdentity.ts` | Exact artist and album name matching for grabs, timeouts and retries |
 | `backend/src/services/download/albumRetryStrategy.ts` | Same-artist fallback decisions and retry orchestration |
 | `backend/src/services/download/downloadJobEvents.ts` | Closed typed download-job notification event vocabulary |
 | `backend/src/services/download/downloadJobNotificationSubscriber.ts` | Notification-policy subscriber and delivery side effects |
 | `backend/src/services/download/lidarrQueueReconciler.ts` | Snapshot-based Lidarr library and queue reconciliation |
+| `backend/src/services/download/lidarrWebhookJobs.ts` | Transactional matching and replay handling for Lidarr callbacks |
+| `backend/src/services/download/providerOwnership.ts` | Provider ownership predicates for reconciliation reads and writes |
 | `backend/src/services/download/staleDownloadSweeper.ts` | Time-window-based stale download cleanup |
 | `backend/src/services/embeddingSpaceLifecycle.ts` | Blue/green embedding-space cutover and retirement cleanup |
 | `backend/src/services/embeddingSpaces.ts` | Provider-space registry resolution, active cache, and worker target |

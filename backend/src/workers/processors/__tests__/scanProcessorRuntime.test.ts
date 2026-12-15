@@ -150,6 +150,10 @@ describe("scanProcessor runtime behavior", () => {
                 })),
             ),
             downloadJob: {
+                findUnique: jest.fn(
+                    async ({ where }: { where: { id: string } }) =>
+                        downloadJobs.find((job) => job.id === where.id) ?? null,
+                ),
                 findMany: jest.fn(async (args: any) =>
                     downloadJobs.filter((job) =>
                         matchesDownloadJob(job, args?.where),
@@ -569,6 +573,7 @@ describe("scanProcessor runtime behavior", () => {
             expect.objectContaining({
                 where: {
                     status: { in: ["pending", "processing"] },
+                    OR: expect.any(Array),
                     id: { in: ["dl-exact-1", "dl-fuzzy", "dl-exact-2"] },
                 },
                 data: expect.objectContaining({
@@ -785,6 +790,7 @@ describe("scanProcessor runtime behavior", () => {
                 targetMbid: "album-mbid-1",
                 type: "album",
                 status: { in: ["pending", "processing"] },
+                OR: expect.any(Array),
             },
             select: { id: true, metadata: true },
         });
@@ -792,6 +798,7 @@ describe("scanProcessor runtime behavior", () => {
             where: {
                 lidarrRef: "lidarr-download-42",
                 status: { in: ["pending", "processing"] },
+                OR: expect.any(Array),
             },
             select: { id: true, metadata: true },
         });
@@ -971,6 +978,7 @@ describe("scanProcessor runtime behavior", () => {
                 targetMbid: "album-mbid-1",
                 type: "album",
                 status: { in: ["pending", "processing"] },
+                OR: expect.any(Array),
             },
             select: { id: true, metadata: true },
         });
@@ -986,6 +994,7 @@ describe("scanProcessor runtime behavior", () => {
                     equals: "Imported Album",
                 },
                 status: { in: ["pending", "processing"] },
+                OR: expect.any(Array),
             },
             select: { id: true, metadata: true },
         });

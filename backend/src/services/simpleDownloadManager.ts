@@ -8,7 +8,7 @@
 
 import { logger } from "../utils/logger";
 import { prisma } from "../utils/db";
-import { Prisma, PrismaClient } from "@prisma/client";
+import { type DownloadJob, Prisma, PrismaClient } from "@prisma/client";
 import {
     lidarrService,
     AcquisitionError,
@@ -20,17 +20,24 @@ import { getSystemSettings } from "../utils/systemSettings";
 import { config } from "../config";
 import * as crypto from "crypto";
 import {
-    ACTIVE_DOWNLOAD_JOB_STATUSES,
     failDownloadJob,
     patchDownloadJobMetadata,
+    updateTrackedJob,
 } from "./downloadJobStatus";
 import { asPlainObject } from "../utils/plainObject";
 import { toErrorMessage } from "../utils/errors";
 import {
     tryNextAlbumFromArtist as executeAlbumRetry,
     type AlbumRetryResult,
+    type RetryJob,
 } from "./download/albumRetryStrategy";
+import { namedDownload } from "./download/albumIdentity";
 import { DownloadJobEvents } from "./download/downloadJobEvents";
+import {
+    recordLidarrGrab,
+    recordLidarrCompletion,
+    recordLidarrFailure,
+} from "./download/lidarrWebhookJobs";
 import { registerDownloadJobNotificationSubscriber } from "./download/downloadJobNotificationSubscriber";
 import { markStaleJobsAsFailed as sweepStaleDownloadJobs } from "./download/staleDownloadSweeper";
 import {
@@ -440,248 +447,17 @@ class SimpleDownloadManager {
         artistName: string,
         lidarrAlbumId: number,
     ): Promise<{ matched: boolean; jobId?: string }> {
-        logger.debug(`[DOWNLOAD] Grabbed: ${artistName} - ${albumTitle}`);
-        logger.debug(`   Download ID: ${downloadId}`);
-
-        return await this.withTransaction(
-            async (tx) => {
-                // ═══════════════════════════════════════════════════════════════
-                // STEP 1: Idempotency Check - Already processed?
-                // ═══════════════════════════════════════════════════════════════
-                const existingByRef = await tx.downloadJob.findFirst({
-                    where: {
-                        metadata: {
-                            path: ["downloadId"],
-                            equals: downloadId,
-                        },
-                    },
-                });
-
-                if (existingByRef) {
-                    logger.debug(
-                        `   Already tracked by job: ${existingByRef.id}`,
-                    );
-                    return { matched: true, jobId: existingByRef.id };
-                }
-
-                // ═══════════════════════════════════════════════════════════════
-                // STEP 2: Query Unassigned Jobs (Transaction ensures consistent view)
-                // Only get jobs not yet assigned to a download (lidarrRef IS NULL)
-                // ═══════════════════════════════════════════════════════════════
-                const activeJobs = await tx.downloadJob.findMany({
-                    where: {
-                        status: { in: ACTIVE_DOWNLOAD_JOB_STATUSES },
-                        lidarrRef: null, // Not yet assigned to a download
-                    },
-                });
-
-                logger.debug(
-                    `   Found ${activeJobs.length} unassigned active job(s)`,
-                );
-
-                // Normalize for matching
-                const normalizedArtist = artistName?.toLowerCase().trim() || "";
-                const normalizedAlbum = albumTitle?.toLowerCase().trim() || "";
-
-                // ═══════════════════════════════════════════════════════════════
-                // STEP 3: Apply Matching Strategies (In Priority Order)
-                // ═══════════════════════════════════════════════════════════════
-                let matchedJob: (typeof activeJobs)[0] | undefined;
-                let matchStrategy = "";
-
-                // Strategy 1: targetMbid
-                matchedJob = activeJobs.find((j) => j.targetMbid === albumMbid);
-                if (matchedJob) matchStrategy = "targetMbid";
-
-                // Strategy 2: lidarrMbid in metadata
-                if (!matchedJob) {
-                    matchedJob = activeJobs.find((j) => {
-                        const meta = j.metadata as any;
-                        return meta?.lidarrMbid === albumMbid;
-                    });
-                    if (matchedJob) matchStrategy = "lidarrMbid";
-                }
-
-                // Strategy 3: lidarrAlbumId
-                if (!matchedJob && lidarrAlbumId > 0) {
-                    matchedJob = activeJobs.find((j) => {
-                        const meta = j.metadata as any;
-                        return (
-                            j.lidarrAlbumId === lidarrAlbumId ||
-                            meta?.lidarrAlbumId === lidarrAlbumId
-                        );
-                    });
-                    if (matchedJob) matchStrategy = "lidarrAlbumId";
-                }
-
-                // Strategy 4: Artist + Album name (canonical match)
-                if (!matchedJob && normalizedArtist && normalizedAlbum) {
-                    matchedJob = activeJobs.find((j) => {
-                        const meta = j.metadata as any;
-                        const candArtist =
-                            meta?.artistName?.toLowerCase().trim() || "";
-                        const candAlbum =
-                            meta?.albumTitle?.toLowerCase().trim() || "";
-                        return (
-                            candArtist === normalizedArtist &&
-                            candAlbum === normalizedAlbum
-                        );
-                    });
-                    if (matchedJob) matchStrategy = "artist+album";
-                }
-
-                // Strategy 5: Subject field
-                if (!matchedJob && normalizedArtist && normalizedAlbum) {
-                    matchedJob = activeJobs.find((j) => {
-                        const subject = j.subject?.toLowerCase().trim() || "";
-                        return (
-                            subject.includes(normalizedArtist) &&
-                            subject.includes(normalizedAlbum)
-                        );
-                    });
-                    if (matchedJob) matchStrategy = "subject";
-                }
-
-                // ═══════════════════════════════════════════════════════════════
-                // STEP 4: Update Matched Job OR Create Tracking Job (Atomic)
-                // ═══════════════════════════════════════════════════════════════
-                if (matchedJob) {
-                    logger.debug(
-                        `   Matched by ${matchStrategy}: ${matchedJob.id}`,
-                    );
-
-                    // Keep this metadata RMW on tx so it commits with the transaction.
-                    await tx.downloadJob.update({
-                        where: { id: matchedJob.id },
-                        data: {
-                            status: "processing",
-                            lidarrRef: downloadId,
-                            lidarrAlbumId,
-                            targetMbid: matchedJob.targetMbid || albumMbid,
-                            metadata: {
-                                ...((matchedJob.metadata as any) || {}),
-                                downloadId,
-                                lidarrMbid: albumMbid,
-                                grabbedAt: new Date().toISOString(),
-                            },
-                        },
-                    });
-
-                    return { matched: true, jobId: matchedJob.id };
-                }
-
-                // No match - check for duplicates before creating tracking job
-                logger.debug(`   No match found, checking for duplicates...`);
-
-                // ═══════════════════════════════════════════════════════════════
-                // DUPLICATE DETECTION: Prevent creating duplicate tracking jobs
-                // This prevents the "Beatles Abbey Road" issue where the same
-                // album is downloaded twice by SABnzbd, causing file deletions.
-                // ═══════════════════════════════════════════════════════════════
-
-                // Normalize for duplicate detection
-                const normalizedArtistForDup =
-                    artistName?.toLowerCase().trim() || "";
-                const normalizedAlbumForDup =
-                    albumTitle?.toLowerCase().trim() || "";
-
-                // Check by MBID first (most reliable)
-                let existingJob = null;
-                if (albumMbid) {
-                    existingJob = await tx.downloadJob.findFirst({
-                        where: {
-                            targetMbid: albumMbid,
-                            status: {
-                                in: ["pending", "processing", "completed"],
-                            },
-                        },
-                    });
-                }
-
-                // If no MBID match, check by artist+album name
-                if (
-                    !existingJob &&
-                    normalizedArtistForDup &&
-                    normalizedAlbumForDup
-                ) {
-                    const candidateJobs = await tx.downloadJob.findMany({
-                        where: {
-                            status: {
-                                in: ["pending", "processing", "completed"],
-                            },
-                        },
-                    });
-
-                    existingJob = candidateJobs.find((j) => {
-                        const meta = j.metadata as any;
-                        const candArtist =
-                            meta?.artistName?.toLowerCase().trim() || "";
-                        const candAlbum =
-                            meta?.albumTitle?.toLowerCase().trim() || "";
-                        return (
-                            candArtist === normalizedArtistForDup &&
-                            candAlbum === normalizedAlbumForDup
-                        );
-                    });
-                }
-
-                // If duplicate found, log warning and exit early
-                if (existingJob) {
-                    logger.warn(
-                        `[DownloadManager] Duplicate download detected`,
-                        {
-                            artist: artistName,
-                            album: albumTitle,
-                            mbid: albumMbid,
-                            existingJobId: existingJob.id,
-                        },
-                    );
-                    return { matched: false };
-                }
-
-                logger.debug(`   No duplicates found, creating tracking job`);
-
-                // Find user from recent artist download
-                const recentJob = await tx.downloadJob.findFirst({
-                    where: {
-                        type: "artist",
-                        status: { in: ["pending", "processing", "completed"] },
-                    },
-                    orderBy: { createdAt: "desc" },
-                });
-
-                if (!recentJob?.userId) {
-                    logger.debug(
-                        `   Cannot determine user, skipping job creation`,
-                    );
-                    return { matched: false };
-                }
-
-                const trackingJob = await tx.downloadJob.create({
-                    data: {
-                        userId: recentJob.userId,
-                        subject: `${artistName} - ${albumTitle}`,
-                        type: "album",
-                        targetMbid: albumMbid,
-                        status: "processing",
-                        lidarrRef: downloadId,
-                        lidarrAlbumId,
-                        attempts: 1,
-                        metadata: {
-                            artistName,
-                            albumTitle,
-                            downloadId,
-                            grabbedAt: new Date().toISOString(),
-                            source: "lidarr-auto-grab",
-                        },
-                    },
-                });
-
-                logger.debug(`   Created tracking job: ${trackingJob.id}`);
-                return { matched: true, jobId: trackingJob.id };
-            },
+        const event = {
+            downloadId,
+            albumMbid,
+            albumTitle,
+            artistName,
+            lidarrAlbumId,
+        };
+        return this.withTransaction(
+            (tx) => recordLidarrGrab(tx, event, new Date()),
             { logPrefix: "[GRAB-TX]" },
-        ).catch((error: any) =>
+        ).catch((error: unknown) =>
             this.recoverFromGrabRaceError(error, downloadId),
         );
     }
@@ -703,181 +479,22 @@ class SimpleDownloadManager {
         downloadBatchId?: string;
         spotifyImportJobId?: string;
     }> {
-        logger.debug(`\n[COMPLETE] Download completed: ${downloadId}`);
-
-        const result = await this.withTransaction(
-            async (tx) => {
-                // ═══════════════════════════════════════════════════════════════
-                // STEP 1: Check if already completed (idempotency)
-                // ═══════════════════════════════════════════════════════════════
-                const completedJob = await tx.downloadJob.findFirst({
-                    where: {
-                        metadata: {
-                            path: ["downloadId"],
-                            equals: downloadId,
-                        },
-                        status: "completed",
-                    },
-                });
-
-                if (completedJob) {
-                    logger.debug(`   Already completed: ${completedJob.id}`);
-                    const meta = completedJob.metadata as any;
-                    return {
-                        jobId: completedJob.id,
-                        batchId: completedJob.discoveryBatchId || undefined,
-                        downloadBatchId: meta?.batchId,
-                        spotifyImportJobId: meta?.spotifyImportJobId,
-                    };
-                }
-
-                // ═══════════════════════════════════════════════════════════════
-                // STEP 2: Find Active Job
-                // ═══════════════════════════════════════════════════════════════
-                const activeJobs = await tx.downloadJob.findMany({
-                    where: {
-                        status: { in: ACTIVE_DOWNLOAD_JOB_STATUSES },
-                    },
-                });
-
-                const normalizedArtist = artistName?.toLowerCase().trim() || "";
-                const normalizedAlbum = albumTitle?.toLowerCase().trim() || "";
-
-                let job: (typeof activeJobs)[0] | undefined;
-
-                // Strategy 1: lidarrRef
-                job = activeJobs.find((j) => j.lidarrRef === downloadId);
-                if (job) logger.debug(`    Matched by lidarrRef`);
-
-                // Strategy 2: lidarrAlbumId
-                if (!job && lidarrAlbumId) {
-                    job = activeJobs.find(
-                        (j) => j.lidarrAlbumId === lidarrAlbumId,
-                    );
-                    if (job) logger.debug(`    Matched by lidarrAlbumId`);
-                }
-
-                // Strategy 3: previousDownloadIds
-                if (!job) {
-                    job = activeJobs.find((j) => {
-                        const meta = j.metadata as any;
-                        return meta?.previousDownloadIds?.includes(downloadId);
-                    });
-                    if (job) logger.debug(`    Matched by previousDownloadIds`);
-                }
-
-                // Strategy 4: MBID
-                if (!job && albumMbid) {
-                    job = activeJobs.find((j) => j.targetMbid === albumMbid);
-                    if (!job) {
-                        job = activeJobs.find(
-                            (j) =>
-                                (j.metadata as any)?.lidarrMbid === albumMbid,
-                        );
-                    }
-                    if (job) logger.debug(`    Matched by MBID`);
-                }
-
-                // Strategy 5: Name match
-                if (!job && normalizedArtist && normalizedAlbum) {
-                    job = activeJobs.find((j) => {
-                        const meta = j.metadata as any;
-                        const candArtist =
-                            meta?.artistName?.toLowerCase().trim() || "";
-                        const candAlbum =
-                            meta?.albumTitle?.toLowerCase().trim() || "";
-                        const subject = j.subject?.toLowerCase().trim() || "";
-
-                        return (
-                            (candArtist === normalizedArtist &&
-                                candAlbum === normalizedAlbum) ||
-                            (subject.includes(normalizedArtist) &&
-                                subject.includes(normalizedAlbum))
-                        );
-                    });
-                    if (job) logger.debug(`    Matched by name`);
-                }
-
-                if (!job) {
-                    logger.debug(`   No matching job found`);
-                    return {};
-                }
-
-                // ═══════════════════════════════════════════════════════════════
-                // STEP 3: Find and Mark Duplicates Complete (Atomic)
-                // ═══════════════════════════════════════════════════════════════
-                const jobMeta = job.metadata as any;
-                const jobArtist =
-                    jobMeta?.artistName?.toLowerCase().trim() || "";
-                const jobAlbum =
-                    jobMeta?.albumTitle?.toLowerCase().trim() || "";
-
-                const duplicateJobs = activeJobs.filter((j) => {
-                    if (j.id === job!.id) return false;
-                    const meta = j.metadata as any;
-                    const candArtist =
-                        meta?.artistName?.toLowerCase().trim() || "";
-                    const candAlbum =
-                        meta?.albumTitle?.toLowerCase().trim() || "";
-                    return candArtist === jobArtist && candAlbum === jobAlbum;
-                });
-
-                if (duplicateJobs.length > 0) {
-                    logger.debug(
-                        `   Marking ${duplicateJobs.length} duplicate(s) complete`,
-                    );
-                    await tx.downloadJob.updateMany({
-                        where: { id: { in: duplicateJobs.map((j) => j.id) } },
-                        data: {
-                            status: "completed",
-                            completedAt: new Date(),
-                            error: null,
-                        },
-                    });
-                }
-
-                // ═══════════════════════════════════════════════════════════════
-                // STEP 4: Mark Primary Job Complete
-                // ═══════════════════════════════════════════════════════════════
-                // Keep this metadata RMW on tx so it commits with the transaction.
-                await tx.downloadJob.update({
-                    where: { id: job.id },
-                    data: {
-                        status: "completed",
-                        completedAt: new Date(),
-                        error: null,
-                        metadata: {
-                            ...jobMeta,
-                            completedAt: new Date().toISOString(),
-                        },
-                    },
-                });
-
-                logger.debug(`   Job ${job.id} marked complete`);
-
-                return {
-                    jobId: job.id,
-                    batchId: job.discoveryBatchId || undefined,
-                    downloadBatchId: jobMeta?.batchId,
-                    spotifyImportJobId: jobMeta?.spotifyImportJobId,
-                    userId: job.userId,
-                    subject: job.subject,
-                    metadata: jobMeta,
-                };
-            },
+        const event = {
+            downloadId,
+            albumMbid,
+            artistName,
+            albumTitle,
+            lidarrAlbumId,
+        };
+        const { notify, ...result } = await this.withTransaction(
+            (tx) => recordLidarrCompletion(tx, event, new Date()),
             { logPrefix: "[COMPLETE-TX]" },
         );
-
-        // Post-transaction operations (notifications, batch completion)
-        if (result.jobId && result.userId) {
+        if (notify && result.jobId && notify.userId) {
             await this.downloadJobEvents.emit("download.completed", {
                 jobId: result.jobId,
-                userId: result.userId,
-                subject: result.subject,
-                artistId: result.metadata?.artistId,
+                ...notify,
             });
-
-            // Check batch completion
             if (result.batchId) {
                 const { discoverWeeklyService } =
                     await import("./discoverWeekly");
@@ -885,7 +502,6 @@ class SimpleDownloadManager {
                     result.batchId,
                 );
             }
-
             if (result.spotifyImportJobId) {
                 const { spotifyImportService } =
                     await import("./spotifyImport");
@@ -894,7 +510,6 @@ class SimpleDownloadManager {
                 );
             }
         }
-
         return {
             jobId: result.jobId,
             batchId: result.batchId,
@@ -917,181 +532,101 @@ class SimpleDownloadManager {
         reason: string,
         albumMbid?: string,
     ): Promise<{ retried: boolean; failed: boolean; jobId?: string }> {
-        logger.debug(`\n[RETRY] Import failed: ${downloadId}`);
-        logger.debug(`   Reason: ${reason}`);
-
         const result = await this.withTransaction(
-            async (tx) => {
-                // ═══════════════════════════════════════════════════════════════
-                // STEP 1: Find job and check for recent failure (DB-based dedup)
-                // ═══════════════════════════════════════════════════════════════
-                const job = await tx.downloadJob.findFirst({
-                    where: {
-                        OR: [
-                            { lidarrRef: downloadId },
-                            { targetMbid: albumMbid || undefined },
-                        ],
-                        status: "processing",
-                    },
-                });
-
-                if (!job) {
-                    logger.debug(`   No matching job found`);
-                    return { retried: false, failed: false };
-                }
-
-                // Check for recent failure (deduplication)
-                const metadata = (job.metadata as any) || {};
-                const lastFailureAt = metadata.lastFailureAt;
-                const FAILURE_DEDUP_WINDOW_MS = 30000; // 30 seconds
-
-                if (lastFailureAt) {
-                    const timeSinceLastFailure =
-                        Date.now() - new Date(lastFailureAt).getTime();
-                    if (timeSinceLastFailure < FAILURE_DEDUP_WINDOW_MS) {
-                        logger.debug(
-                            `   Duplicate failure (${Math.round(
-                                timeSinceLastFailure / 1000,
-                            )}s ago), skipping`,
-                        );
-                        return { retried: false, failed: false, jobId: job.id };
-                    }
-                }
-
-                logger.debug(`   Found job: ${job.id}`);
-
-                // ═══════════════════════════════════════════════════════════════
-                // STEP 2: Update failure tracking
-                // ═══════════════════════════════════════════════════════════════
-                const failureCount = (metadata.failureCount || 0) + 1;
-                const previousDownloadIds = metadata.previousDownloadIds || [];
-                if (downloadId && !previousDownloadIds.includes(downloadId)) {
-                    previousDownloadIds.push(downloadId);
-                }
-
-                // Update status text for retry attempts
-                const lidarrAttempts = (metadata.lidarrAttempts || 1) + 1;
-                const statusText = `Lidarr #${lidarrAttempts}`;
-
-                // Keep this metadata RMW on tx so it commits with the transaction.
-                await tx.downloadJob.update({
-                    where: { id: job.id },
-                    data: {
-                        lidarrRef: null, // Clear for next grab
-                        metadata: {
-                            ...metadata,
-                            failureCount,
-                            lastError: reason,
-                            lastFailureAt: new Date().toISOString(),
-                            previousDownloadIds,
-                            lidarrAttempts,
-                            statusText,
-                        },
-                    },
-                });
-
-                logger.debug(`   Failure #${failureCount} recorded`);
-
-                return { retried: true, failed: false, jobId: job.id };
-            },
+            (tx) =>
+                recordLidarrFailure(
+                    tx,
+                    { downloadId, albumMbid },
+                    reason,
+                    new Date(),
+                ),
             { logPrefix: "[FAIL-TX]" },
         );
-
-        // Blocklist cleanup happens outside transaction
-        if (result.retried) {
-            logger.debug(`   Blocklisting and letting Lidarr find alternative`);
-            await this.removeFromLidarrQueue(downloadId);
-        } else if (!result.jobId) {
-            // No job found - still clean up Lidarr queue
+        if (result.kind === "retry" || result.kind === "untracked") {
             await this.removeFromLidarrQueue(downloadId);
         }
-
-        return result;
+        if (result.kind === "ignored" || result.kind === "untracked") {
+            return { retried: false, failed: false };
+        }
+        return {
+            retried: result.kind === "retry",
+            failed: false,
+            jobId: result.jobId,
+        };
     }
 
     /** Delegate same-artist fallback policy to its focused strategy. */
     private async tryNextAlbumFromArtist(
-        job: any,
+        job: RetryJob,
         reason: string,
+        staleSnapshot?: DownloadJob,
     ): Promise<AlbumRetryResult> {
         return executeAlbumRetry(job, reason, {
+            staleSnapshot,
             markJobExhausted: (retryJob, retryReason) =>
-                this.markJobExhausted(retryJob, retryReason),
+                this.markJobExhausted(retryJob, retryReason, staleSnapshot),
             startDownload: (...args) => this.startDownload(...args),
         });
     }
-    /**
-     * Mark a job as exhausted (all releases and same-artist albums tried)
-     *
-     * IMPORTANT: Before failing, check if another job for the same album already succeeded.
-     * This handles race conditions where duplicates exist and one succeeds.
-     */
-    private async markJobExhausted(
-        job: any,
+
+    private async persistExhaustion(
+        job: RetryJob,
         reason: string,
-    ): Promise<{ retried: boolean; failed: boolean; jobId?: string }> {
-        logger.debug(`[RETRY] Job fully exhausted: ${job.id}`);
-
-        const meta = job.metadata as any;
-        const artistName = meta?.artistName?.toLowerCase().trim() || "";
-        const albumTitle = meta?.albumTitle?.toLowerCase().trim() || "";
-
-        // Before marking as failed, check if another job for the same album already SUCCEEDED
-        // This handles duplicate job scenarios
-        if (artistName && albumTitle) {
-            const completedDuplicate = await prisma.downloadJob.findFirst({
-                where: {
-                    id: { not: job.id },
-                    status: "completed",
+        snapshot?: DownloadJob,
+    ): Promise<boolean> {
+        // The retry policy supplies a code-owned reason, never a provider exception.
+        const failureMessage = `All releases and albums exhausted: ${reason}`;
+        if (snapshot)
+            return updateTrackedJob(
+                snapshot,
+                {},
+                {
+                    status: "failed",
+                    error: failureMessage,
+                    completedAt: new Date(),
                 },
-            });
+            );
+        await failDownloadJob(job.id, failureMessage);
+        return true;
+    }
 
-            if (completedDuplicate) {
-                const dupMeta = completedDuplicate.metadata as any;
-                const dupArtist =
-                    dupMeta?.artistName?.toLowerCase().trim() || "";
-                const dupAlbum =
-                    dupMeta?.albumTitle?.toLowerCase().trim() || "";
-
-                if (dupArtist === artistName && dupAlbum === albumTitle) {
-                    logger.debug(
-                        `   Found completed duplicate job ${completedDuplicate.id} - marking this as completed too`,
-                    );
-                    await patchDownloadJobMetadata(
-                        job.id,
-                        { mergedWithJob: completedDuplicate.id },
-                        {
-                            status: "completed",
-                            completedAt: new Date(),
-                            error: null,
-                        },
-                    );
-                    return { retried: false, failed: false, jobId: job.id };
-                }
-            }
-        }
-
-        await failDownloadJob(
-            job.id,
-            `All releases and albums exhausted: ${reason}`,
-        );
-
-        // Check batch completion for discovery jobs
+    private async markJobExhausted(
+        job: RetryJob,
+        reason: string,
+        staleSnapshot?: DownloadJob,
+    ): Promise<AlbumRetryResult> {
+        // The sweeper already checks for a completed duplicate before searching.
+        if (!staleSnapshot && (await this.mergeDuplicate(job)))
+            return { retried: false, failed: false, jobId: job.id };
+        if (!(await this.persistExhaustion(job, reason, staleSnapshot)))
+            return { retried: false, failed: false };
         if (job.discoveryBatchId) {
             const { discoverWeeklyService } = await import("./discoverWeekly");
             await discoverWeeklyService.checkBatchCompletion(
                 job.discoveryBatchId,
             );
         }
-
         await this.downloadJobEvents.emit("download.exhausted", {
             jobId: job.id,
             userId: job.userId,
             subject: job.subject,
             reason,
         });
-
         return { retried: false, failed: true, jobId: job.id };
+    }
+
+    private async mergeDuplicate(job: RetryJob): Promise<boolean> {
+        const duplicate = await namedDownload(prisma, job.metadata, {
+            id: { not: job.id },
+            status: "completed",
+        });
+        if (!duplicate) return false;
+        await patchDownloadJobMetadata(
+            job.id,
+            { mergedWithJob: duplicate.id },
+            { status: "completed", completedAt: new Date(), error: null },
+        );
+        return true;
     }
 
     /** Preserve the cleanup worker's public seam. */
@@ -1103,7 +638,7 @@ class SimpleDownloadManager {
             blocklistAndRetry: (downloadId) =>
                 this.blocklistAndRetry(downloadId),
             tryNextAlbumFromArtist: (job, reason) =>
-                this.tryNextAlbumFromArtist(job, reason),
+                this.tryNextAlbumFromArtist(job, reason, job),
         });
     }
 

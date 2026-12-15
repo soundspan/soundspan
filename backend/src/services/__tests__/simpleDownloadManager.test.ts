@@ -1131,13 +1131,12 @@ describe("simpleDownloadManager", () => {
             },
         };
 
-        mockPrisma.downloadJob.findFirst.mockResolvedValueOnce({
-            id: "job-dup-complete",
-            metadata: {
-                artistName: "Artist",
-                albumTitle: "Album",
+        mockPrisma.downloadJob.findMany.mockResolvedValueOnce([
+            {
+                id: "job-dup-complete",
+                metadata: { artistName: "Artist", albumTitle: "Album" },
             },
-        });
+        ]);
 
         const result = await (simpleDownloadManager as any).markJobExhausted(
             job,
@@ -1177,7 +1176,6 @@ describe("simpleDownloadManager", () => {
             },
         };
 
-        mockPrisma.downloadJob.findFirst.mockResolvedValueOnce(null);
         mockNotificationPolicyService.evaluateNotification.mockResolvedValueOnce(
             {
                 shouldNotify: true,
@@ -1717,7 +1715,6 @@ describe("simpleDownloadManager", () => {
     });
 
     it("markJobExhausted suppresses notifications when policy blocks them", async () => {
-        mockPrisma.downloadJob.findFirst.mockResolvedValueOnce(null);
         mockNotificationPolicyService.evaluateNotification.mockResolvedValueOnce(
             {
                 shouldNotify: false,
@@ -1749,7 +1746,6 @@ describe("simpleDownloadManager", () => {
     });
 
     it("markJobExhausted continues when policy evaluation throws", async () => {
-        mockPrisma.downloadJob.findFirst.mockResolvedValueOnce(null);
         mockNotificationPolicyService.evaluateNotification.mockRejectedValueOnce(
             new Error("policy unavailable"),
         );

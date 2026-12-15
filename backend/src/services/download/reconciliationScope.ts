@@ -1,6 +1,7 @@
 import type { DownloadJob } from "@prisma/client";
 import { parseArtistAlbumSubject } from "../../utils/downloadSubject";
 import { asPlainObject } from "../../utils/plainObject";
+import { hasProviderProcessor } from "./providerOwnership";
 
 /** Album identifiers and optional artist needed for one processing job. */
 export interface ReconciliationAlbumTarget {
@@ -46,7 +47,10 @@ function findArtistName(job: ReconciliationScopeJob): string | undefined {
 export function buildReconciliationScope(
     activeJobs: ReconciliationScopeJob[],
 ): ReconciliationScope {
-    const albumTargets = activeJobs
+    const eligible = activeJobs.filter(
+        (job) => !hasProviderProcessor(job.metadata),
+    );
+    const albumTargets = eligible
         .filter(({ status }) => status === "processing")
         .map((job) => {
             const artistName = findArtistName(job);
@@ -55,5 +59,5 @@ export function buildReconciliationScope(
                 ...(artistName === undefined ? {} : { artistName }),
             };
         });
-    return { needsQueue: activeJobs.length > 0, albumTargets };
+    return { needsQueue: eligible.length > 0, albumTargets };
 }

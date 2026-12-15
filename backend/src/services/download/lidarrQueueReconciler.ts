@@ -5,7 +5,11 @@ import { logger } from "../../utils/logger";
 import { asPlainObject } from "../../utils/plainObject";
 import { yieldToEventLoop } from "../../utils/async";
 import { parseArtistAlbumSubject } from "../../utils/downloadSubject";
-import { patchDownloadJobMetadataFrom } from "../downloadJobStatus";
+import {
+    completeActiveDownloads,
+    updateTrackedJob,
+} from "../downloadJobStatus";
+import { hasProviderProcessor } from "./providerOwnership";
 import { lidarrService, type ReconciliationSnapshot } from "../lidarr";
 import { lidarrErrorLogFields } from "../lidarr/lidarrHttpClient";
 
@@ -86,26 +90,27 @@ export async function reconcileWithLidarr(
     });
     if (processingJobs.length === 0) return { reconciled: 0, errors: [] };
     if (!existingSnapshot) return { reconciled: 0, errors: [] };
-    const toComplete: string[] = [];
-    const discoveryBatchIds = new Set<string>();
-    for (const job of processingJobs) {
-        if (!isJobAvailable(job, existingSnapshot)) continue;
-        toComplete.push(job.id);
-        if (job.discoveryBatchId) discoveryBatchIds.add(job.discoveryBatchId);
-    }
-    if (toComplete.length > 0) {
-        await prisma.downloadJob.updateMany({
-            where: { id: { in: toComplete } },
-            data: {
-                status: "completed",
-                completedAt: new Date(),
-                error: null,
-            },
-        });
-    }
-    await checkDiscoveryBatches(discoveryBatchIds);
+    const available = processingJobs
+        .filter(
+            (job) =>
+                !hasProviderProcessor(job.metadata) &&
+                isJobAvailable(job, existingSnapshot),
+        )
+        .map((job) => job.id);
+    const completed = await completeActiveDownloads(
+        available,
+        new Date(),
+        "processing",
+    );
+    await checkDiscoveryBatches(
+        new Set(
+            completed.flatMap((job) =>
+                job.discoveryBatchId ? [job.discoveryBatchId] : [],
+            ),
+        ),
+    );
     return {
-        reconciled: toComplete.length,
+        reconciled: completed.length,
         errors: [],
         snapshot: existingSnapshot,
     };
@@ -121,7 +126,6 @@ interface QueueSyncPlan {
     }>;
     complete: DownloadJob[];
     fail: Array<[DownloadJob, number]>;
-    discoveryBatchIds: Set<string>;
 }
 
 function emptyQueueSyncPlan(): QueueSyncPlan {
@@ -131,7 +135,6 @@ function emptyQueueSyncPlan(): QueueSyncPlan {
         replace: [],
         complete: [],
         fail: [],
-        discoveryBatchIds: new Set(),
     };
 }
 
@@ -197,7 +200,6 @@ function planMissingJob(
         return;
     }
     plan.fail.push([job, missingCount]);
-    if (job.discoveryBatchId) plan.discoveryBatchIds.add(job.discoveryBatchId);
 }
 
 function buildQueueSyncPlan(
@@ -206,7 +208,7 @@ function buildQueueSyncPlan(
 ): QueueSyncPlan {
     const plan = emptyQueueSyncPlan();
     for (const job of processingJobs) {
-        if (!job.lidarrRef) continue;
+        if (!job.lidarrRef || hasProviderProcessor(job.metadata)) continue;
         const metadata = asPlainObject(job.metadata);
         if (snapshot.queue.has(job.lidarrRef)) {
             if (
@@ -224,13 +226,13 @@ function buildQueueSyncPlan(
 
 async function applyCounterUpdates(plan: QueueSyncPlan): Promise<void> {
     for (const job of plan.reset) {
-        await patchDownloadJobMetadataFrom(job.metadata, job.id, {
+        await updateTrackedJob(job, {
             queueSyncMissingCount: 0,
             lastQueueSyncFound: new Date().toISOString(),
         });
     }
     for (const [job, missingCount] of plan.increment) {
-        await patchDownloadJobMetadataFrom(job.metadata, job.id, {
+        await updateTrackedJob(job, {
             queueSyncMissingCount: missingCount,
             lastQueueSyncCheck: new Date().toISOString(),
         });
@@ -239,9 +241,8 @@ async function applyCounterUpdates(plan: QueueSyncPlan): Promise<void> {
 
 async function applyReplacementUpdates(plan: QueueSyncPlan): Promise<void> {
     for (const { job, newDownloadId, oldDownloadId } of plan.replace) {
-        await patchDownloadJobMetadataFrom(
-            job.metadata,
-            job.id,
+        await updateTrackedJob(
+            job,
             {
                 previousDownloadId: oldDownloadId,
                 replacementDetected: true,
@@ -253,36 +254,55 @@ async function applyReplacementUpdates(plan: QueueSyncPlan): Promise<void> {
     }
 }
 
-async function applyTerminalUpdates(plan: QueueSyncPlan): Promise<void> {
+async function completeTrackedJob(job: DownloadJob): Promise<boolean> {
+    const completedAt = new Date();
+    return updateTrackedJob(
+        job,
+        {
+            completedAt: completedAt.toISOString(),
+            queueSyncCompleted: true,
+            queueSyncMissingCount: 0,
+        },
+        { status: "completed", completedAt, error: null },
+    );
+}
+
+async function failMissingJob(
+    job: DownloadJob,
+    missingCount: number,
+): Promise<boolean> {
+    const completedAt = new Date();
+    return updateTrackedJob(
+        job,
+        {
+            cancelledAt: completedAt.toISOString(),
+            queueSyncCancelled: true,
+            queueSyncMissingCount: missingCount,
+        },
+        {
+            status: "failed",
+            error: "Lidarr queue sync: Download not found after 90s (3 checks).",
+            completedAt,
+            lidarrRef: null,
+        },
+    );
+}
+
+async function applyTerminalUpdates(plan: QueueSyncPlan): Promise<number> {
+    const batches = new Set<string>();
+    let count = 0;
     for (const job of plan.complete) {
-        await patchDownloadJobMetadataFrom(
-            job.metadata,
-            job.id,
-            {
-                completedAt: new Date().toISOString(),
-                queueSyncCompleted: true,
-                queueSyncMissingCount: 0,
-            },
-            { status: "completed", completedAt: new Date(), error: null },
-        );
+        if (!(await completeTrackedJob(job))) continue;
+        if (job.discoveryBatchId) batches.add(job.discoveryBatchId);
+        count++;
     }
     for (const [job, missingCount] of plan.fail) {
-        await patchDownloadJobMetadataFrom(
-            job.metadata,
-            job.id,
-            {
-                cancelledAt: new Date().toISOString(),
-                queueSyncCancelled: true,
-                queueSyncMissingCount: missingCount,
-            },
-            {
-                status: "failed",
-                error: "Lidarr queue sync: Download not found after 90s (3 checks).",
-                completedAt: new Date(),
-                lidarrRef: null,
-            },
-        );
+        if (!(await failMissingJob(job, missingCount))) continue;
+        if (job.discoveryBatchId) batches.add(job.discoveryBatchId);
+        count++;
     }
+    await checkDiscoveryBatches(batches);
+    return count;
 }
 
 /** Sync tracked download identifiers against a caller-owned Lidarr snapshot. */
@@ -299,12 +319,8 @@ export async function syncWithLidarrQueue(
         const plan = buildQueueSyncPlan(processingJobs, existingSnapshot);
         await applyCounterUpdates(plan);
         await applyReplacementUpdates(plan);
-        await applyTerminalUpdates(plan);
-        await checkDiscoveryBatches(plan.discoveryBatchIds);
-        return {
-            cancelled: plan.complete.length + plan.fail.length,
-            errors: [],
-        };
+        const cancelled = await applyTerminalUpdates(plan);
+        return { cancelled, errors: [] };
     } catch (error) {
         logger.error(
             "[QUEUE-SYNC] Failed to sync with Lidarr queue:",

@@ -14,10 +14,9 @@ jest.mock("../../../utils/db", () => ({
     prisma: {
         downloadJob: {
             findMany: jest.fn(),
-            update: jest.fn(),
-            updateMany: jest.fn(),
+            count: jest.fn(async () => 1),
+            updateMany: jest.fn(async () => ({ count: 1 })),
             updateManyAndReturn: jest.fn(),
-            findFirst: jest.fn(),
         },
     },
 }));
@@ -47,7 +46,10 @@ jest.mock("../../discoverWeekly", () => ({
 describe("staleDownloadSweeper time-window decisions", () => {
     const now = new Date("2026-08-25T12:00:00.000Z");
 
-    beforeEach(() => jest.clearAllMocks());
+    beforeEach(() => {
+        jest.clearAllMocks();
+        (prisma.downloadJob.findMany as jest.Mock).mockResolvedValue([]);
+    });
 
     afterEach(() => jest.useRealTimers());
 
@@ -118,10 +120,9 @@ describe("staleDownloadSweeper time-window decisions", () => {
     it("uses the fixed system clock when extending an active import", async () => {
         jest.useFakeTimers().setSystemTime(now);
         const mockPrisma = prisma as any;
-        mockPrisma.downloadJob.findMany.mockResolvedValue([
+        mockPrisma.downloadJob.findMany.mockResolvedValueOnce([
             makeJob("active", "processing", IMPORT_TIMEOUT_MS + 1, "dl-active"),
         ]);
-        mockPrisma.downloadJob.update.mockResolvedValue({});
         (lidarrService.isDownloadActiveInSnapshot as jest.Mock).mockReturnValue(
             {
                 active: true,
@@ -141,8 +142,12 @@ describe("staleDownloadSweeper time-window decisions", () => {
                 now,
             ),
         ).resolves.toBe(0);
-        expect(mockPrisma.downloadJob.update).toHaveBeenCalledWith({
-            where: { id: "active" },
+        expect(mockPrisma.downloadJob.updateMany).toHaveBeenCalledWith({
+            where: expect.objectContaining({
+                id: "active",
+                status: "processing",
+                OR: expect.any(Array),
+            }),
             data: {
                 metadata: expect.objectContaining({
                     startedAt: now.toISOString(),
@@ -171,7 +176,7 @@ describe("staleDownloadSweeper time-window decisions", () => {
     });
 
     it("fails a stale pending batch and checks discovery completion", async () => {
-        (prisma.downloadJob.findMany as jest.Mock).mockResolvedValue([
+        (prisma.downloadJob.findMany as jest.Mock).mockResolvedValueOnce([
             {
                 ...makeJob("pending-batch", "pending", PENDING_TIMEOUT_MS + 1),
                 discoveryBatchId: "batch-1",
@@ -189,6 +194,7 @@ describe("staleDownloadSweeper time-window decisions", () => {
                 id: { in: ["pending-batch"] },
                 status: "pending",
                 startedAt: null,
+                OR: expect.any(Array),
             },
             data: {
                 status: "failed",
@@ -202,12 +208,10 @@ describe("staleDownloadSweeper time-window decisions", () => {
     });
 
     it("continues the sweep when a timeout-policy subscriber throws", async () => {
-        (prisma.downloadJob.findMany as jest.Mock).mockResolvedValue([
+        (prisma.downloadJob.findMany as jest.Mock).mockResolvedValueOnce([
             makeJob("stale-one", "processing", NO_SOURCE_TIMEOUT_MS + 1),
             makeJob("stale-two", "processing", NO_SOURCE_TIMEOUT_MS + 1),
         ]);
-        (prisma.downloadJob.findFirst as jest.Mock).mockResolvedValue(null);
-        (prisma.downloadJob.update as jest.Mock).mockResolvedValue({});
         const events = new DownloadJobEvents();
         events.on("download.timedOut", async () => {
             throw new Error("policy unavailable");
@@ -216,35 +220,48 @@ describe("staleDownloadSweeper time-window decisions", () => {
         await expect(
             markStaleJobsAsFailed(undefined, dependencies({ events })),
         ).resolves.toBe(2);
-        expect(prisma.downloadJob.update).toHaveBeenCalledWith(
+        expect(prisma.downloadJob.updateMany).toHaveBeenCalledWith(
             expect.objectContaining({
-                where: { id: "stale-one" },
+                where: expect.objectContaining({
+                    id: "stale-one",
+                    status: "processing",
+                    OR: expect.any(Array),
+                }),
                 data: expect.objectContaining({ status: "failed" }),
             }),
         );
-        expect(prisma.downloadJob.update).toHaveBeenCalledWith(
+        expect(prisma.downloadJob.updateMany).toHaveBeenCalledWith(
             expect.objectContaining({
-                where: { id: "stale-two" },
+                where: expect.objectContaining({
+                    id: "stale-two",
+                    status: "processing",
+                    OR: expect.any(Array),
+                }),
                 data: expect.objectContaining({ status: "failed" }),
             }),
         );
     });
 
     it("merges a stale job into an already completed duplicate", async () => {
-        (prisma.downloadJob.findMany as jest.Mock).mockResolvedValue([
+        (prisma.downloadJob.findMany as jest.Mock).mockResolvedValueOnce([
             makeJob("stale-duplicate", "processing", NO_SOURCE_TIMEOUT_MS + 1),
         ]);
-        (prisma.downloadJob.findFirst as jest.Mock).mockResolvedValue({
-            id: "completed-job",
-            metadata: { artistName: "Artist", albumTitle: "Album" },
-        });
-        (prisma.downloadJob.update as jest.Mock).mockResolvedValue({});
+        (prisma.downloadJob.findMany as jest.Mock).mockResolvedValueOnce([
+            {
+                id: "completed-job",
+                metadata: { artistName: "Artist", albumTitle: "Album" },
+            },
+        ]);
 
         await markStaleJobsAsFailed(undefined, dependencies());
 
-        expect(prisma.downloadJob.update).toHaveBeenCalledWith(
+        expect(prisma.downloadJob.updateMany).toHaveBeenCalledWith(
             expect.objectContaining({
-                where: { id: "stale-duplicate" },
+                where: expect.objectContaining({
+                    id: "stale-duplicate",
+                    status: "processing",
+                    OR: expect.any(Array),
+                }),
                 data: expect.objectContaining({
                     status: "completed",
                     metadata: expect.objectContaining({
@@ -256,7 +273,7 @@ describe("staleDownloadSweeper time-window decisions", () => {
     });
 
     it("blocklists a stale tracked Lidarr download before retrying", async () => {
-        (prisma.downloadJob.findMany as jest.Mock).mockResolvedValue([
+        (prisma.downloadJob.findMany as jest.Mock).mockResolvedValueOnce([
             {
                 ...makeJob(
                     "stale-lidarr",
@@ -272,8 +289,6 @@ describe("staleDownloadSweeper time-window decisions", () => {
                 active: false,
             },
         );
-        (prisma.downloadJob.findFirst as jest.Mock).mockResolvedValue(null);
-        (prisma.downloadJob.update as jest.Mock).mockResolvedValue({});
         const blocklistAndRetry = jest.fn().mockResolvedValue(undefined);
 
         await markStaleJobsAsFailed(
@@ -285,7 +300,7 @@ describe("staleDownloadSweeper time-window decisions", () => {
     });
 
     it("suppresses terminal failure when same-artist fallback succeeds", async () => {
-        (prisma.downloadJob.findMany as jest.Mock).mockResolvedValue([
+        (prisma.downloadJob.findMany as jest.Mock).mockResolvedValueOnce([
             {
                 ...makeJob(
                     "stale-fallback",
@@ -295,7 +310,6 @@ describe("staleDownloadSweeper time-window decisions", () => {
                 artistMbid: "artist-1",
             },
         ]);
-        (prisma.downloadJob.findFirst as jest.Mock).mockResolvedValue(null);
         const tryNextAlbumFromArtist = jest.fn().mockResolvedValue({
             retried: true,
             failed: false,
@@ -307,16 +321,20 @@ describe("staleDownloadSweeper time-window decisions", () => {
             dependencies({ tryNextAlbumFromArtist }),
         );
 
-        expect(prisma.downloadJob.update).not.toHaveBeenCalledWith(
+        expect(prisma.downloadJob.updateMany).not.toHaveBeenCalledWith(
             expect.objectContaining({
-                where: { id: "stale-fallback" },
+                where: expect.objectContaining({
+                    id: "stale-fallback",
+                    status: "processing",
+                    OR: expect.any(Array),
+                }),
                 data: expect.objectContaining({ status: "failed" }),
             }),
         );
     });
 
     it("marks the stale job failed when same-artist fallback throws", async () => {
-        (prisma.downloadJob.findMany as jest.Mock).mockResolvedValue([
+        (prisma.downloadJob.findMany as jest.Mock).mockResolvedValueOnce([
             {
                 ...makeJob(
                     "stale-fallback-error",
@@ -326,8 +344,6 @@ describe("staleDownloadSweeper time-window decisions", () => {
                 artistMbid: "artist-1",
             },
         ]);
-        (prisma.downloadJob.findFirst as jest.Mock).mockResolvedValue(null);
-        (prisma.downloadJob.update as jest.Mock).mockResolvedValue({});
         const tryNextAlbumFromArtist = jest
             .fn()
             .mockRejectedValue(new Error("fallback failed"));
@@ -337,9 +353,13 @@ describe("staleDownloadSweeper time-window decisions", () => {
             dependencies({ tryNextAlbumFromArtist }),
         );
 
-        expect(prisma.downloadJob.update).toHaveBeenCalledWith(
+        expect(prisma.downloadJob.updateMany).toHaveBeenCalledWith(
             expect.objectContaining({
-                where: { id: "stale-fallback-error" },
+                where: expect.objectContaining({
+                    id: "stale-fallback-error",
+                    status: "processing",
+                    OR: expect.any(Array),
+                }),
                 data: expect.objectContaining({ status: "failed" }),
             }),
         );

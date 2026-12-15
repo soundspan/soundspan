@@ -32,7 +32,7 @@ describe("queueCleaner", () => {
             downloadJob: {
                 findMany: jest.fn(),
                 findUnique: jest.fn(async () => ({ metadata: {} })),
-                update: jest.fn(async () => ({})),
+                updateMany: jest.fn(async () => ({ count: 1 })),
                 updateManyAndReturn: jest.fn(),
                 count: jest.fn(async () => 0),
             },
@@ -193,6 +193,7 @@ describe("queueCleaner", () => {
             select: { id: true, discoveryBatchId: true },
             where: {
                 status: { in: ["pending", "processing"] },
+                OR: expect.any(Array),
                 id: { in: ["job-1", "job-2"] },
             },
             data: {
@@ -444,6 +445,7 @@ describe("queueCleaner", () => {
             select: { id: true, discoveryBatchId: true },
             where: {
                 status: { in: ["pending", "processing"] },
+                OR: expect.any(Array),
                 id: { in: ["job-1"] },
             },
             data: {
@@ -598,14 +600,19 @@ describe("queueCleaner", () => {
         prisma.downloadJob.findMany
             .mockResolvedValueOnce([]) // reconcileWithLocalLibrary processing jobs
             .mockResolvedValueOnce([
-                { id: "job-1", metadata: { retryCount: 2 } },
+                {
+                    id: "job-1",
+                    lidarrRef: "old",
+                    updatedAt: new Date(1),
+                    metadata: { retryCount: 2 },
+                },
             ]); // matching jobs
         prisma.downloadJob.findUnique
             .mockResolvedValueOnce({ metadata: { retryCount: 2 } })
             .mockResolvedValueOnce({ metadata: { retryCount: 3 } });
-        prisma.downloadJob.update
+        prisma.downloadJob.updateMany
             .mockRejectedValueOnce(new Error("Connection reset after commit"))
-            .mockResolvedValueOnce({});
+            .mockResolvedValueOnce({ count: 0 });
         prisma.downloadJob.count.mockResolvedValueOnce(1);
 
         (queueCleaner as any).isRunning = true;
@@ -614,9 +621,15 @@ describe("queueCleaner", () => {
         await cleanupPromise;
 
         expect(prisma.downloadJob.findUnique).not.toHaveBeenCalled();
-        expect(prisma.downloadJob.update).toHaveBeenCalledTimes(2);
+        expect(prisma.downloadJob.updateMany).toHaveBeenCalledTimes(2);
         const expectedWrite = {
-            where: { id: "job-1" },
+            where: {
+                id: "job-1",
+                status: "processing",
+                lidarrRef: "old",
+                updatedAt: new Date(1),
+                OR: expect.any(Array),
+            },
             data: {
                 metadata: {
                     retryCount: 3,
@@ -625,7 +638,7 @@ describe("queueCleaner", () => {
                 },
             },
         };
-        const updateMock = prisma.downloadJob.update as jest.Mock;
+        const updateMock = prisma.downloadJob.updateMany as jest.Mock;
         expect(updateMock.mock.calls[0]?.[0]).toEqual(expectedWrite);
         expect(updateMock.mock.calls[1]?.[0]).toEqual(expectedWrite);
 
@@ -764,6 +777,7 @@ describe("queueCleaner", () => {
             select: { id: true, discoveryBatchId: true },
             where: {
                 status: { in: ["pending", "processing"] },
+                OR: expect.any(Array),
                 id: { in: ["job-1"] },
             },
             data: {
@@ -957,7 +971,7 @@ describe("queueCleaner", () => {
         (queueCleaner as any).isRunning = true;
         await (queueCleaner as any).runCleanup();
 
-        expect(prisma.downloadJob.update).not.toHaveBeenCalled();
+        expect(prisma.downloadJob.updateMany).not.toHaveBeenCalled();
         queueCleaner.stop();
     });
 
@@ -1006,8 +1020,12 @@ describe("queueCleaner", () => {
         (queueCleaner as any).isRunning = true;
         await (queueCleaner as any).runCleanup();
 
-        expect(prisma.downloadJob.update).toHaveBeenCalledWith({
-            where: { id: "retry-job-1" },
+        expect(prisma.downloadJob.updateMany).toHaveBeenCalledWith({
+            where: expect.objectContaining({
+                id: "retry-job-1",
+                status: "processing",
+                OR: expect.any(Array),
+            }),
             data: {
                 metadata: {
                     retryCount: 1,
@@ -1020,6 +1038,7 @@ describe("queueCleaner", () => {
             select: { id: true, discoveryBatchId: true },
             where: {
                 status: { in: ["pending", "processing"] },
+                OR: expect.any(Array),
                 id: { in: ["orphan-fallback-1"] },
             },
             data: {
