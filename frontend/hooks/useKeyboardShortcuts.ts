@@ -7,152 +7,97 @@ import {
 } from "@/lib/audio-context";
 import { useIsTV } from "@/lib/tv-utils";
 
-/**
- * Global keyboard shortcuts for media playback
- *
- * Shortcuts:
- * - Space: Play/Pause
- * - Arrow Right: Seek forward 10s
- * - Arrow Left: Seek backward 10s
- * - Arrow Up: Volume up 10%
- * - Arrow Down: Volume down 10%
- * - M: Toggle mute
- * - N: Next track
- * - P: Previous track
- * - S: Toggle shuffle
- */
+function isReservedKey(event: KeyboardEvent) {
+    if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey
+    )
+        return true;
+
+    const target = event.target;
+    if (!(target instanceof Element)) return false;
+    if (target instanceof HTMLElement && target.isContentEditable) return true;
+    if (
+        target.closest(
+            'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="combobox"], [role="slider"]',
+        )
+    )
+        return true;
+    return (
+        event.key === " " &&
+        !!target.closest(
+            'button, summary, [role="button"], [role="checkbox"], [role="switch"], [role="radio"], [role="menuitem"], [role="tab"]',
+        )
+    );
+}
+
+type Actions = ReturnType<typeof useAudioControls>;
+
+function runTrackShortcut(event: KeyboardEvent, actions: Actions) {
+    switch (event.key.toLowerCase()) {
+        case "n":
+            return actions.next();
+        case "p":
+            if (!event.shiftKey) actions.previous();
+            return;
+        case "s":
+            return actions.toggleShuffle();
+    }
+}
+
+function runShortcut(
+    event: KeyboardEvent,
+    actions: Actions,
+    isPlaying: boolean,
+    volume: number,
+    isTrack: boolean,
+) {
+    if (isReservedKey(event)) return;
+    switch (event.key.toLowerCase()) {
+        case " ":
+            event.preventDefault();
+            return isPlaying ? actions.pause() : actions.resume();
+        case "arrowright":
+            event.preventDefault();
+            return actions.skipForward(10);
+        case "arrowleft":
+            event.preventDefault();
+            return actions.skipBackward(10);
+        case "arrowup":
+            event.preventDefault();
+            return actions.setVolume(Math.min(volume + 0.1, 1));
+        case "arrowdown":
+            event.preventDefault();
+            return actions.setVolume(Math.max(volume - 0.1, 0));
+        case "m":
+            return actions.toggleMute();
+        default:
+            if (isTrack) runTrackShortcut(event, actions);
+    }
+}
+
+/** Bind global playback keys while media is loaded. Focused controls keep their own keys. */
 export function useKeyboardShortcuts() {
     const isTV = useIsTV();
-    const { playbackType, currentTrack, currentAudiobook, currentPodcast } =
-        useAudioState();
+    const { playbackType } = useAudioState();
     const { volume } = useAudioVolumeMode();
     const { isPlaying } = usePlaybackStatus();
-    const {
-        resume,
-        pause,
-        next,
-        previous,
-        skipForward,
-        skipBackward,
-        setVolume,
-        toggleMute,
-        toggleShuffle,
-    } = useAudioControls();
+    const actions = useAudioControls();
 
     useEffect(() => {
-        // Disable keyboard shortcuts on TV - use remote's media keys instead
-        if (isTV) return;
-
-        // Don't add shortcuts if nothing is loaded
-        if (!playbackType) return;
-
-        const handleKeyPress = (e: KeyboardEvent) => {
-            // Ignore if user is typing in an input/textarea
-            const target = e.target as HTMLElement;
-            if (
-                target.tagName === "INPUT" ||
-                target.tagName === "TEXTAREA" ||
-                target.isContentEditable
-            ) {
-                return;
-            }
-
-            // Prevent default for media keys to avoid conflicts
-            if (
-                [
-                    " ",
-                    "ArrowLeft",
-                    "ArrowRight",
-                    "ArrowUp",
-                    "ArrowDown",
-                ].includes(e.key)
-            ) {
-                e.preventDefault();
-            }
-
-            switch (e.key.toLowerCase()) {
-                case " ": // Space - Play/Pause
-                    if (isPlaying) {
-                        pause();
-                    } else {
-                        resume();
-                    }
-                    break;
-
-                case "arrowright": // Right arrow - Seek forward 10s
-                    if (
-                        playbackType === "track" ||
-                        playbackType === "audiobook" ||
-                        playbackType === "podcast"
-                    ) {
-                        skipForward(10);
-                    }
-                    break;
-
-                case "arrowleft": // Left arrow - Seek backward 10s
-                    if (
-                        playbackType === "track" ||
-                        playbackType === "audiobook" ||
-                        playbackType === "podcast"
-                    ) {
-                        skipBackward(10);
-                    }
-                    break;
-
-                case "arrowup": // Up arrow - Volume up 10%
-                    setVolume(Math.min(volume + 0.1, 1));
-                    break;
-
-                case "arrowdown": // Down arrow - Volume down 10%
-                    setVolume(Math.max(volume - 0.1, 0));
-                    break;
-
-                case "m": // M - Toggle mute
-                    toggleMute();
-                    break;
-
-                case "n": // N - Next track
-                    if (playbackType === "track") {
-                        next();
-                    }
-                    break;
-
-                case "p": // P - Previous track
-                    if (playbackType === "track" && !e.shiftKey) {
-                        // Avoid conflict with Shift+P
-                        previous();
-                    }
-                    break;
-
-                case "s": // S - Toggle shuffle
-                    if (playbackType === "track") {
-                        toggleShuffle();
-                    }
-                    break;
-
-                default:
-                    break;
-            }
-        };
-
-        window.addEventListener("keydown", handleKeyPress);
-        return () => window.removeEventListener("keydown", handleKeyPress);
-    }, [
-        isTV,
-        isPlaying,
-        pause,
-        resume,
-        next,
-        previous,
-        skipForward,
-        skipBackward,
-        setVolume,
-        volume,
-        toggleMute,
-        toggleShuffle,
-        playbackType,
-        currentTrack,
-        currentAudiobook,
-        currentPodcast,
-    ]);
+        if (isTV || !playbackType) return;
+        const onKeyDown = (event: KeyboardEvent) =>
+            runShortcut(
+                event,
+                actions,
+                isPlaying,
+                volume,
+                playbackType === "track",
+            );
+        window.addEventListener("keydown", onKeyDown);
+        return () => window.removeEventListener("keydown", onKeyDown);
+    }, [isTV, playbackType, actions, isPlaying, volume]);
 }
