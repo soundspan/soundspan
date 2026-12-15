@@ -34,7 +34,7 @@ export function ConditionalAudioProvider({
     // Wrapped in error boundary to prevent audio errors from crashing the app
     return (
         <AudioErrorBoundary>
-            <AudioStateProvider key={user?.id}>
+            <AudioStateProvider userId={user?.id}>
                 <AudioPlaybackProvider>
                     <AudioControlsProvider>
                         {/* AudioRuntimeElement bridges engine selection with legacy-safe fallback */}

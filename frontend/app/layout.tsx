@@ -84,8 +84,8 @@ export default async function RootLayout({
             >
                 <Script src="/runtime-config" strategy="beforeInteractive" />
                 <GlobalErrorBoundary>
-                    <ServiceWorkerRegistration />
                     <AuthProvider>
+                        <ServiceWorkerRegistration />
                         <FeaturesProvider>
                             <QueryProvider>
                                 <DownloadProvider>

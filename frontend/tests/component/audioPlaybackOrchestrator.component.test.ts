@@ -730,7 +730,12 @@ mock.module("@/lib/audio-playback-context", {
                 playbackState.duration = value;
                 playbackCalls.setDuration.push(value);
             },
-            setIsPlaying: (value: boolean) => {
+            setIsPlaying: () => {
+                throw new Error(
+                    "Engine notifications cannot impersonate listener actions",
+                );
+            },
+            setIsPlayingFromEngine: (value: boolean) => {
                 playbackState.isPlaying = value;
                 playbackCalls.setIsPlaying.push(value);
             },

@@ -1,22 +1,38 @@
 import {
-    createMigratingStorageKey,
+    readMigratingStorageItem,
     writeMigratingStorageItem,
 } from "./storage-migration";
+import type { PlaybackStorageKeys } from "./playbackStorage";
 
-const CURRENT_TIME_KEY = createMigratingStorageKey("current_time");
-const CURRENT_TIME_TRACK_ID_KEY = createMigratingStorageKey(
-    "current_time_track_id",
-);
+/** Resume only the active listener's matching track. */
+export function readPersistedTrackPosition(
+    keys: PlaybackStorageKeys,
+    trackId: string,
+): number {
+    if (
+        !trackId ||
+        readMigratingStorageItem(keys.CURRENT_TIME_TRACK_ID) !== trackId
+    )
+        return 0;
+    const seconds = Number(readMigratingStorageItem(keys.CURRENT_TIME));
+    return Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
+}
 
-/**
- * Executes resetPersistedTrackStartPosition.
- */
-export function resetPersistedTrackStartPosition(trackId: string): void {
-    if (!trackId || typeof window === "undefined") return;
-    try {
-        writeMigratingStorageItem(CURRENT_TIME_KEY, "0");
-        writeMigratingStorageItem(CURRENT_TIME_TRACK_ID_KEY, trackId);
-    } catch {
-        // Ignore storage failures (private mode/quota/etc.)
-    }
+/** Persist a track position without overwriting any other listener's clock. */
+export function saveTrackPosition(
+    keys: PlaybackStorageKeys,
+    trackId: string,
+    seconds: number,
+): void {
+    if (!trackId || !Number.isFinite(seconds) || seconds < 0) return;
+    writeMigratingStorageItem(keys.CURRENT_TIME, String(seconds));
+    writeMigratingStorageItem(keys.CURRENT_TIME_TRACK_ID, trackId);
+}
+
+/** Start a user-selected track at the beginning. */
+export function resetPersistedTrackStartPosition(
+    keys: PlaybackStorageKeys,
+    trackId: string,
+): void {
+    saveTrackPosition(keys, trackId, 0);
 }

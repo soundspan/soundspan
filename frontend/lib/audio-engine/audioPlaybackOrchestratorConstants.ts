@@ -1,9 +1,3 @@
-import { createMigratingStorageKey } from "@/lib/storage-migration";
-
-export const CURRENT_TIME_KEY = createMigratingStorageKey("current_time");
-export const CURRENT_TIME_TRACK_ID_KEY = createMigratingStorageKey(
-    "current_time_track_id",
-);
 export const AUDIO_LOAD_TIMEOUT_MS = 20_000;
 export const AUDIO_LOAD_TIMEOUT_RETRIES = 1;
 // First audible progress at or past this position counts as a completed

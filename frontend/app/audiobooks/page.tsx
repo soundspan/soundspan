@@ -13,10 +13,8 @@ import { useAudioState, useAudioControls } from "@/lib/audio-context";
 import { useAuth } from "@/lib/auth-context";
 import { useToast } from "@/lib/toast-context";
 import { useAudiobooksQuery } from "@/hooks/useQueries";
-import {
-    createMigratingStorageKey,
-    removeMigratingStorageItem,
-} from "@/lib/storage-migration";
+import { removeMigratingStorageItem } from "@/lib/storage-migration";
+import { usePlaybackStorage } from "@/lib/playbackStorage";
 import { Book, ListTree, Shuffle } from "lucide-react";
 import { shuffleArray } from "@/utils/shuffle";
 import { BRAND_NAME } from "@/lib/brand";
@@ -53,8 +51,6 @@ interface AudiobookshelfConfigStatus {
 
 type FilterType = "all" | "listening" | "finished";
 type SortType = "title" | "author" | "recent" | "series";
-const CURRENT_AUDIOBOOK_KEY = createMigratingStorageKey("current_audiobook");
-const PLAYBACK_TYPE_KEY = createMigratingStorageKey("playback_type");
 
 const isAudiobookshelfConfigStatus = (
     value: unknown,
@@ -68,6 +64,7 @@ const isAudiobookshelfConfigStatus = (
 export default function AudiobooksPage() {
     const router = useRouter();
     useAuth();
+    const { keys } = usePlaybackStorage();
     const { toast } = useToast();
     const { currentAudiobook } = useAudioState();
     const { pause } = useAudioControls();
@@ -99,11 +96,11 @@ export default function AudiobooksPage() {
             pause();
             // Clear from localStorage
             if (typeof window !== "undefined") {
-                removeMigratingStorageItem(CURRENT_AUDIOBOOK_KEY);
-                removeMigratingStorageItem(PLAYBACK_TYPE_KEY);
+                removeMigratingStorageItem(keys.CURRENT_AUDIOBOOK);
+                removeMigratingStorageItem(keys.PLAYBACK_TYPE);
             }
         }
-    }, [isConfigured, currentAudiobook, pause]);
+    }, [isConfigured, currentAudiobook, pause, keys]);
 
     // Combine progress data with currently playing audiobook for real-time updates
     const continueListening = useMemo(() => {

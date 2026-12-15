@@ -11,23 +11,21 @@ import {
     ReactNode,
     useMemo,
 } from "react";
+import { usePlaybackRestoration } from "@/hooks/usePlaybackRestoration";
 import { useAudioState } from "./audio-state-context";
 import { playbackStateMachine, type PlaybackState } from "./audio";
 import { api } from "@/lib/api";
 import {
-    createMigratingStorageKey,
     readMigratingStorageItem,
     writeMigratingStorageItem,
-    type MigratingStorageKey,
 } from "@/lib/storage-migration";
+import { PLAYBACK_PROGRESS_SAVE_INTERVAL_MS } from "@/lib/playback-state-cadence";
+import { resolveMachinePlaybackIntent } from "@/lib/playback-intent";
+import { usePlaybackStorage } from "./playbackStorage";
 import {
-    LAST_PLAYBACK_STATE_SAVE_AT_KEY_SUFFIX,
-    PLAYBACK_PROGRESS_SAVE_INTERVAL_MS,
-} from "@/lib/playback-state-cadence";
-import {
-    resolveHydratedPlaybackIntent,
-    resolveMachinePlaybackIntent,
-} from "@/lib/playback-intent";
+    readPersistedTrackPosition,
+    saveTrackPosition,
+} from "./persisted-playback-position";
 import { clampNonNegativePlaybackTime } from "@/lib/audio-playback-normalization";
 import { frontendLogger as sharedFrontendLogger } from "@/lib/logger";
 import {
@@ -97,6 +95,8 @@ export interface PlaybackStatusContextType {
     playbackState: PlaybackState;
     streamProfile: PlaybackStreamProfile | null;
     setIsPlaying: (playing: boolean) => void;
+    /** Apply an engine notification without invalidating a pending listener restore. */
+    setIsPlayingFromEngine: (playing: boolean) => void;
     setCurrentTime: (time: number) => void;
     setCurrentTimeFromEngine: (
         time: number,
@@ -120,20 +120,6 @@ const PlaybackStatusContext = createContext<
     PlaybackStatusContextType | undefined
 >(undefined);
 
-// LocalStorage keys
-const STORAGE_KEYS = {
-    IS_PLAYING: createMigratingStorageKey("is_playing"),
-    CURRENT_TIME: createMigratingStorageKey("current_time"),
-    CURRENT_TIME_TRACK_ID: createMigratingStorageKey("current_time_track_id"),
-    LAST_PLAYBACK_STATE_SAVE_AT: createMigratingStorageKey(
-        LAST_PLAYBACK_STATE_SAVE_AT_KEY_SUFFIX,
-    ),
-};
-
-function readStorage(key: MigratingStorageKey): string | null {
-    return readMigratingStorageItem(key);
-}
-
 // ActivePlaybackSelection and PlaybackPersistenceSnapshot are imported from
 // @/lib/audio-playback-persistence-guards
 
@@ -141,22 +127,25 @@ function readStorage(key: MigratingStorageKey): string | null {
  * Renders the AudioPlaybackProvider component.
  */
 export function AudioPlaybackProvider({ children }: { children: ReactNode }) {
+    const { keys: STORAGE_KEYS, isCurrent } = usePlaybackStorage();
+    const state = useAudioState();
     const [isPlaying, setIsPlaying] = useState(() => {
-        if (typeof window === "undefined") return false;
-        try {
-            return readStorage(STORAGE_KEYS.IS_PLAYING) === "true";
-        } catch {
-            return false;
-        }
+        return (
+            Boolean(state.playbackType) &&
+            readMigratingStorageItem(STORAGE_KEYS.IS_PLAYING) === "true"
+        );
     });
     const [currentTime, setCurrentTime] = useState(() => {
-        if (typeof window === "undefined") return 0;
-        try {
-            const saved = readStorage(STORAGE_KEYS.CURRENT_TIME);
-            return saved ? parseFloat(saved) : 0;
-        } catch {
-            return 0;
-        }
+        if (!state.playbackType) return 0;
+        if (state.playbackType === "track")
+            return readPersistedTrackPosition(
+                STORAGE_KEYS,
+                state.currentTrack?.id ?? "",
+            );
+        const saved = Number(
+            readMigratingStorageItem(STORAGE_KEYS.CURRENT_TIME),
+        );
+        return Number.isFinite(saved) && saved > 0 ? saved : 0;
     });
     const [duration, setDuration] = useState(0);
     const [isBuffering, setIsBuffering] = useState(false);
@@ -174,7 +163,6 @@ export function AudioPlaybackProvider({ children }: { children: ReactNode }) {
     const [isHydrated] = useState(() => typeof window !== "undefined");
     const lastSaveTimeRef = useRef<number>(0);
     const lastServerProgressSaveRef = useRef<number>(0);
-    const initialIsPlayingRef = useRef(isPlaying);
     // Authoritative FULL-PRECISION clock. Written on every accepted engine tick
     // and by every discontinuity publish; read by server-progress persistence
     // (savePlaybackProgressToServer) and seek-target matching. This must NEVER be
@@ -184,7 +172,6 @@ export function AudioPlaybackProvider({ children }: { children: ReactNode }) {
     // publish gate can compare display-second (Math.floor) boundaries without
     // reading the (intentionally stale, up-to-1s-behind) currentTime state.
     const lastPublishedTimeRef = useRef<number>(currentTime);
-    const state = useAudioState();
     const initialTrackId =
         state.playbackType === "track"
             ? (state.currentTrack?.id ?? null)
@@ -249,12 +236,15 @@ export function AudioPlaybackProvider({ children }: { children: ReactNode }) {
 
     const isPersistenceSnapshotActive = useCallback(
         (snapshot: PlaybackPersistenceSnapshot): boolean => {
-            return isPlaybackSelectionMatch(
-                snapshot,
-                activePlaybackSelectionRef.current,
+            return (
+                isCurrent() &&
+                isPlaybackSelectionMatch(
+                    snapshot,
+                    activePlaybackSelectionRef.current,
+                )
             );
         },
-        [],
+        [isCurrent],
     );
 
     // Clear audio error
@@ -301,28 +291,35 @@ export function AudioPlaybackProvider({ children }: { children: ReactNode }) {
         return unsubscribe;
     }, [audioError]);
 
+    const { requestPlaying, markInteraction, awaitingSelection } =
+        usePlaybackRestoration(state, setIsPlaying);
+
     // Seek lock state - prevents stale timeupdate events from overwriting optimistic UI updates
     const [isSeekLocked, setIsSeekLocked] = useState(false);
     const seekTargetRef = useRef<number | null>(null);
     const seekLockTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
     // Lock the seek state - ignores timeupdate events until audio catches up or timeout
-    const lockSeek = useCallback((targetTime: number) => {
-        setIsSeekLocked(true);
-        seekTargetRef.current = targetTime;
+    const lockSeek = useCallback(
+        (targetTime: number) => {
+            markInteraction();
+            setIsSeekLocked(true);
+            seekTargetRef.current = targetTime;
 
-        // Clear any existing timeout
-        if (seekLockTimeoutRef.current) {
-            clearTimeout(seekLockTimeoutRef.current);
-        }
+            // Clear any existing timeout
+            if (seekLockTimeoutRef.current) {
+                clearTimeout(seekLockTimeoutRef.current);
+            }
 
-        // Auto-unlock after 500ms as a safety measure
-        seekLockTimeoutRef.current = setTimeout(() => {
-            setIsSeekLocked(false);
-            seekTargetRef.current = null;
-            seekLockTimeoutRef.current = null;
-        }, 500);
-    }, []);
+            // Auto-unlock after 500ms as a safety measure
+            seekLockTimeoutRef.current = setTimeout(() => {
+                setIsSeekLocked(false);
+                seekTargetRef.current = null;
+                seekLockTimeoutRef.current = null;
+            }, 500);
+        },
+        [markInteraction],
+    );
 
     // Unlock the seek state
     const unlockSeek = useCallback(() => {
@@ -411,33 +408,7 @@ export function AudioPlaybackProvider({ children }: { children: ReactNode }) {
         } catch {
             // Ignore storage failures (private mode/quota/etc.)
         }
-    }, [isHydrated, isPlaying]);
-
-    // Restore explicit play/pause intent from persisted backend playback state.
-    useEffect(() => {
-        if (!isHydrated) return;
-
-        let cancelled = false;
-        void api
-            .getPlaybackState()
-            .then((serverState) => {
-                if (cancelled) return;
-                const resolvedIntent = resolveHydratedPlaybackIntent(
-                    serverState,
-                    initialIsPlayingRef.current,
-                );
-                if (resolvedIntent !== initialIsPlayingRef.current) {
-                    setIsPlaying(resolvedIntent);
-                }
-            })
-            .catch(() => {
-                // Best-effort startup hydration only.
-            });
-
-        return () => {
-            cancelled = true;
-        };
-    }, [isHydrated]);
+    }, [isHydrated, isPlaying, STORAGE_KEYS]);
 
     // Sync currentTime from audiobook/podcast progress when not playing.
     useEffect(() => {
@@ -482,7 +453,8 @@ export function AudioPlaybackProvider({ children }: { children: ReactNode }) {
         };
     }, []);
 
-    // Strictly invalidate persisted track position as soon as active track changes.
+    // On first hydration, the server may have just supplied this track's position.
+    // Explicit selections reset their track to zero before changing the queue.
     useEffect(() => {
         if (!isHydrated || typeof window === "undefined") return;
         if (state.playbackType !== "track" || !state.currentTrack?.id) return;
@@ -493,21 +465,19 @@ export function AudioPlaybackProvider({ children }: { children: ReactNode }) {
         );
         if (currentTrackEpoch === lastTrackResetEpochRef.current) return;
         lastTrackResetEpochRef.current = currentTrackEpoch;
-        currentTimeRef.current = 0;
-        lastPublishedTimeRef.current = 0;
-        setCurrentTime((prev) => (prev === 0 ? prev : 0));
+        const resume =
+            currentTrackEpoch === 1
+                ? readPersistedTrackPosition(
+                      STORAGE_KEYS,
+                      state.currentTrack.id,
+                  )
+                : 0;
+        publishCurrentTime(resume);
         lastSaveTimeRef.current = 0;
-
-        try {
-            writeMigratingStorageItem(STORAGE_KEYS.CURRENT_TIME, "0");
-            writeMigratingStorageItem(
-                STORAGE_KEYS.CURRENT_TIME_TRACK_ID,
-                state.currentTrack.id,
-            );
-        } catch {
-            // Ignore storage failures (private mode/quota/etc.)
-        }
+        saveTrackPosition(STORAGE_KEYS, state.currentTrack.id, resume);
     }, [
+        STORAGE_KEYS,
+        publishCurrentTime,
         isHydrated,
         state.playbackType,
         state.currentTrack?.id,
@@ -537,36 +507,27 @@ export function AudioPlaybackProvider({ children }: { children: ReactNode }) {
             }
         }
 
-        // Throttle saves to every 5 seconds using timestamp comparison
+        // Pausing or seeking a paused track must survive an immediate reload.
         const now = Date.now();
-        if (now - lastSaveTimeRef.current < 5000) return;
+        const pausedTrack = invocationTrackId && !isPlaying;
+        if (!pausedTrack && now - lastSaveTimeRef.current < 5000) return;
 
         lastSaveTimeRef.current = now;
-        try {
-            // Write the FULL-PRECISION ref, not the quantized `currentTime`
-            // state: AudioPlaybackOrchestrator reads this key on initial track
-            // load to compute the engine's resume startTime, so writing the
-            // published state would regress resume-after-reload precision from
-            // ~250ms to ~1s. `currentTime` stays in the dep array purely as the
-            // ~1Hz re-check trigger; the ref is fresh at write time. Mirrors
-            // savePlaybackProgressToServer, which reads the same ref.
+        // The ref keeps the full engine precision between display updates.
+        if (invocationTrackId)
+            saveTrackPosition(
+                STORAGE_KEYS,
+                invocationTrackId,
+                currentTimeRef.current,
+            );
+        else
             writeMigratingStorageItem(
                 STORAGE_KEYS.CURRENT_TIME,
-                currentTimeRef.current.toString(),
+                String(currentTimeRef.current),
             );
-            if (state.playbackType === "track" && invocationTrackId) {
-                writeMigratingStorageItem(
-                    STORAGE_KEYS.CURRENT_TIME_TRACK_ID,
-                    invocationTrackId,
-                );
-            }
-        } catch (error) {
-            sharedFrontendLogger.error(
-                "[AudioPlayback] Failed to save currentTime:",
-                error,
-            );
-        }
     }, [
+        STORAGE_KEYS,
+        isPlaying,
         currentTime,
         isHydrated,
         state.playbackType,
@@ -584,7 +545,7 @@ export function AudioPlaybackProvider({ children }: { children: ReactNode }) {
     const savePlaybackProgressToServer = useCallback(
         async (force = false) => {
             if (!isHydrated || !state.playbackType) return;
-            if (progressSaveInFlightRef.current) return;
+            if (progressSaveInFlightRef.current || awaitingSelection()) return;
 
             const invocationSnapshot: PlaybackPersistenceSnapshot = {
                 playbackType: state.playbackType,
@@ -682,6 +643,8 @@ export function AudioPlaybackProvider({ children }: { children: ReactNode }) {
             isPlaying,
             trackPersistenceEpoch,
             isPersistenceSnapshotActive,
+            awaitingSelection,
+            STORAGE_KEYS,
         ],
     );
 
@@ -740,7 +703,8 @@ export function AudioPlaybackProvider({ children }: { children: ReactNode }) {
             audioError,
             playbackState,
             streamProfile,
-            setIsPlaying,
+            setIsPlaying: requestPlaying,
+            setIsPlayingFromEngine: setIsPlaying,
             // Exposed under the stable public name; routes every external setter
             // through the ref-syncing full-precision publisher (roadmap F12).
             setCurrentTime: publishCurrentTime,
@@ -766,6 +730,7 @@ export function AudioPlaybackProvider({ children }: { children: ReactNode }) {
             audioError,
             playbackState,
             streamProfile,
+            requestPlaying,
             publishCurrentTime,
             setCurrentTimeFromEngine,
             lockSeek,
