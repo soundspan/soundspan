@@ -230,8 +230,7 @@ describe("tidalService", () => {
 
             expect(creds).toBeNull();
             expect(mockLogger.error).toHaveBeenCalledWith(
-                "[TIDAL] Credential decryption failed closed:",
-                expect.any(Error),
+                "Credential decryption failed closed",
             );
         });
 
@@ -286,7 +285,43 @@ describe("tidalService", () => {
             });
         });
 
-        it("refreshAccessToken returns false and logs sidecar error details", async () => {
+        it("omits credential storage errors when a connection test fails", async () => {
+            mockPrisma.systemSettings.findUnique.mockRejectedValueOnce(
+                new Error("private-storage"),
+            );
+            await expect(tidalService.verifySession()).resolves.toEqual({
+                valid: false,
+            });
+            expect(mockLogger.error.mock.calls).toEqual([
+                ["Failed to read credentials"],
+            ]);
+            expect(mockClient.post).not.toHaveBeenCalled();
+        });
+
+        it("keeps a rejected sidecar refresh out of session verification logs", async () => {
+            const credentials = {
+                tidalAccessToken: "test-access",
+                tidalRefreshToken: "test-refresh",
+            };
+            mockPrisma.systemSettings.findUnique
+                .mockResolvedValueOnce(credentials)
+                .mockResolvedValueOnce(credentials);
+            mockClient.post
+                .mockRejectedValueOnce({ response: { status: 401 } })
+                .mockRejectedValueOnce({
+                    response: { data: { token: "private-response" } },
+                    message: "private-message",
+                });
+            await expect(tidalService.verifySession()).resolves.toEqual({
+                valid: false,
+            });
+            expect(mockClient.post).toHaveBeenCalledTimes(2);
+            expect(mockLogger.error.mock.calls).toEqual([
+                ["Token refresh failed"],
+            ]);
+        });
+
+        it("refreshAccessToken returns false without logging sidecar details", async () => {
             jest.spyOn(tidalService as any, "getCredentials").mockResolvedValue(
                 baseCreds,
             );
@@ -299,8 +334,7 @@ describe("tidalService", () => {
                 false,
             );
             expect(mockLogger.error).toHaveBeenCalledWith(
-                "[TIDAL] Token refresh failed:",
-                { error: "invalid_refresh_token" },
+                "Token refresh failed",
             );
         });
     });

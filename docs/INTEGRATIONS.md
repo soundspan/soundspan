@@ -4,6 +4,12 @@ soundspan works standalone, but these integrations unlock additional discovery a
 
 For environment and secret setup, see [`CONFIGURATION_AND_SECURITY.md`](CONFIGURATION_AND_SECURITY.md).
 
+## Admin connection tests
+
+Run **Test Connection** from the soundspan web app in both all-in-one and split deployments. Enter credentials as text. Use the final service URL for Lidarr and Audiobookshelf. The backend sends the Last.fm metadata key check to `https://ws.audioscrobbler.com/2.0/`. Allow that destination through the backend's outbound network policy.
+
+The Lidarr, Audiobookshelf, Last.fm, Fanart.tv, OpenAI and Spotify tests reject HTTP redirects to keep credentials at the intended destination. When a connection test route logs a failure, it identifies the provider or authentication step and omits submitted credentials, service addresses and raw provider errors. Check the selected provider's settings and logs for details.
+
 ## Lidarr
 
 Connect soundspan to Lidarr to request/download new music and trigger imports.

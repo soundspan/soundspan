@@ -48,7 +48,7 @@ const BASELINE = Object.freeze({
     "backend/src/routes/social.ts": 3,
     "backend/src/routes/soulseek.ts": 6,
     "backend/src/routes/system.ts": 2,
-    "backend/src/routes/systemSettings.ts": 12,
+    "backend/src/routes/systemSettings.ts": 1,
     "backend/src/routes/tidalStreaming.ts": 10,
     "backend/src/routes/trackMappings.ts": 2,
     "backend/src/routes/webhooks.ts": 0,

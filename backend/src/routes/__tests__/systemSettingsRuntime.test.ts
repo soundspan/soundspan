@@ -4,6 +4,13 @@ import { Request, Response } from "express";
 type AuthFailureMode = "ok" | "unauthorized" | "forbidden";
 const authFailureState = { mode: "ok" as AuthFailureMode };
 const mockQueueCleanerLogError = jest.fn();
+const mockConnectionLog = jest.fn();
+const mockConnectionLogger = {
+    debug: mockConnectionLog,
+    info: mockConnectionLog,
+    warn: mockConnectionLog,
+    error: mockConnectionLog,
+};
 
 const mockRequireAuth = jest.fn(
     async (_req: Request, res: Response, next: () => void) => {
@@ -30,16 +37,17 @@ jest.mock("../../middleware/auth", () => ({
 
 jest.mock("../../utils/logger", () => ({
     logger: {
-        debug: jest.fn(),
-        info: jest.fn(),
-        warn: jest.fn(),
-        error: jest.fn(),
-        child: jest.fn(() => ({
-            debug: jest.fn(),
-            info: jest.fn(),
-            warn: jest.fn(),
-            error: mockQueueCleanerLogError,
-        })),
+        ...mockConnectionLogger,
+        child: jest.fn((scope: string) =>
+            scope === "SystemSettings"
+                ? mockConnectionLogger
+                : {
+                      debug: jest.fn(),
+                      info: jest.fn(),
+                      warn: jest.fn(),
+                      error: mockQueueCleanerLogError,
+                  },
+        ),
     },
 }));
 
@@ -1229,6 +1237,258 @@ describe("systemSettings runtime routes", () => {
 
         expect(res.statusCode).toBe(500);
         expect(res.body.details).toBe("Connection test failed");
+    });
+
+    it.each([
+        ["test-lidarr", { url: "http://lidarr:8686", apiKey: ["private-key"] }],
+        [
+            "test-audiobookshelf",
+            { url: "http://audiobookshelf:13378", apiKey: 1 },
+        ],
+        ["test-lastfm", { lastfmApiKey: { key: "private-key" } }],
+        ["test-fanart", { fanartApiKey: true }],
+        ["test-openai", { apiKey: ["private-key"] }],
+        ["test-openai", { apiKey: "private-key", model: { value: "x" } }],
+        ["test-soulseek", null],
+        ["test-spotify", { clientId: "test", clientSecret: ["private-key"] }],
+        ["tidal-auth/token", { device_code: ["private-code"] }],
+    ] as const)(
+        "rejects malformed %s credentials before provider work",
+        async (route, body) => {
+            const res = createRes();
+            await getRouteHandler(`/${route}`, "post")({ body }, res);
+            expect(res.statusCode).toBe(400);
+            expect(JSON.stringify(res.body)).not.toContain("private-");
+            expect(mockConnectionLog).not.toHaveBeenCalled();
+            expect(mockAxiosGet).not.toHaveBeenCalled();
+            expect(mockAxiosPost).not.toHaveBeenCalled();
+            expect(mockTestSoulseekCredentials).not.toHaveBeenCalled();
+            expect(mockTidalService.pollDeviceAuth).not.toHaveBeenCalled();
+        },
+    );
+
+    it.each([
+        ["lidarr", { error: "private-denial" }, mockAxiosGet, 500],
+        ["openai", { error: "private-denial" }, mockAxiosPost, 500],
+        ["audiobookshelf", { error: "private-denial" }, mockAxiosGet, 500],
+        [
+            "fanart",
+            { status: "error", error_message: "private-denial" },
+            mockAxiosGet,
+            500,
+        ],
+        ["fanart", {}, mockAxiosGet, 500],
+        ["lidarr", { version: { key: "private-version" } }, mockAxiosGet, 500],
+        ["openai", { model: { key: "private-model" } }, mockAxiosPost, 500],
+        [
+            "audiobookshelf",
+            { libraries: { length: "private-count" } },
+            mockAxiosGet,
+            500,
+        ],
+        ["spotify", { access_token: {} }, mockAxiosPost, 502],
+        ["lastfm", { artist: "private-artist" }, mockAxiosGet, 500],
+    ] as const)(
+        "rejects malformed successful %s replies",
+        async (provider, data, operation, status) => {
+            const body = {
+                url: "http://service:8080",
+                apiKey: "test",
+                clientId: "id",
+                clientSecret: "test",
+                lastfmApiKey: "test",
+                fanartApiKey: "test",
+            };
+            operation.mockResolvedValueOnce({ data });
+            const res = createRes();
+            await getRouteHandler(`/test-${provider}`, "post")({ body }, res);
+            expect(res.statusCode).toBe(status);
+            expect(JSON.stringify(res.body)).not.toContain("private-");
+            expect(mockConnectionLog.mock.calls).toEqual([
+                ["Connection test failed", { provider }],
+            ]);
+        },
+    );
+
+    it.each([
+        ["lidarr", { version: "2.0.0" }],
+        ["audiobookshelf", { libraries: [] }],
+        ["fanart", { artistthumb: [] }],
+    ] as const)(
+        "keeps the %s test key at the original destination",
+        async (provider, data) => {
+            mockAxiosGet.mockResolvedValueOnce({ data });
+            const res = createRes();
+            const body = {
+                url: "http://service:8080",
+                apiKey: "test",
+                fanartApiKey: "test",
+            };
+            await getRouteHandler(`/test-${provider}`, "post")({ body }, res);
+            expect(res.statusCode).toBe(200);
+            expect(mockAxiosGet).toHaveBeenCalledWith(
+                expect.any(String),
+                expect.objectContaining({ maxRedirects: 0 }),
+            );
+        },
+    );
+
+    it.each([
+        ["spotify", { access_token: "token" }],
+        ["openai", { model: "example" }],
+    ] as const)(
+        "keeps the %s test authorization at the original destination",
+        async (provider, data) => {
+            mockAxiosPost.mockResolvedValueOnce({ data });
+            const res = createRes();
+            const body = {
+                apiKey: "test",
+                clientId: "id",
+                clientSecret: "test",
+            };
+            await getRouteHandler(`/test-${provider}`, "post")({ body }, res);
+            expect(res.statusCode).toBe(200);
+            expect(mockAxiosPost).toHaveBeenCalledWith(
+                expect.any(String),
+                expect.anything(),
+                expect.objectContaining({ maxRedirects: 0 }),
+            );
+        },
+    );
+
+    it("sends the Last.fm test key to the HTTPS API without following redirects", async () => {
+        mockAxiosGet.mockResolvedValueOnce({ data: { artist: {} } });
+        const res = createRes();
+        await testLastfmHandler({ body: { lastfmApiKey: "test-key" } }, res);
+        expect(res.statusCode).toBe(200);
+        expect(mockAxiosGet).toHaveBeenCalledWith(
+            "https://ws.audioscrobbler.com/2.0/",
+            expect.objectContaining({
+                params: expect.objectContaining({ api_key: "test-key" }),
+                maxRedirects: 0,
+                timeout: 5000,
+            }),
+        );
+    });
+
+    it("keeps submitted accounts and provider data out of successful test logs", async () => {
+        const res = createRes();
+        await testSoulseekHandler(
+            { body: { username: "private-user", password: "private-pass" } },
+            res,
+        );
+        expect(res.body.soulseekUsername).toBe("private-user");
+        mockAxiosGet.mockResolvedValueOnce({
+            data: { version: "private-version" },
+        });
+        const lidarr = createRes();
+        await testLidarrHandler(
+            {
+                body: {
+                    url: "http://private-lidarr:8686",
+                    apiKey: "private-key",
+                },
+            },
+            lidarr,
+        );
+        expect(lidarr.statusCode).toBe(200);
+        expect(mockConnectionLog.mock.calls).toEqual([
+            ["Connection test succeeded", { provider: "soulseek" }],
+            ["Connection test succeeded", { provider: "lidarr" }],
+        ]);
+    });
+
+    it.each([
+        [
+            "lidarr",
+            { url: "http://private-lidarr:8686", apiKey: "private-key" },
+            mockAxiosGet,
+        ],
+        [
+            "audiobookshelf",
+            { url: "http://audiobookshelf:13378", apiKey: "private-key" },
+            mockAxiosGet,
+        ],
+        ["openai", { apiKey: "private-key" }, mockAxiosPost],
+        [
+            "spotify",
+            { clientId: "private-id", clientSecret: "private-secret" },
+            mockAxiosPost,
+        ],
+        ["fanart", { fanartApiKey: "private-key" }, mockAxiosGet],
+        ["lastfm", { lastfmApiKey: "private-key" }, mockAxiosGet],
+        [
+            "soulseek",
+            { username: "private-user", password: "private-pass" },
+            mockTestSoulseekCredentials,
+        ],
+        ["tidal", {}, mockTidalService.verifySession],
+    ] as const)(
+        "logs one safe event when %s rejects a test",
+        async (provider, body, operation) => {
+            operation.mockRejectedValueOnce({
+                message: "private-details",
+                code: "private-code",
+                response: { status: 503, data: { message: "private-body" } },
+            });
+            const res = createRes();
+            await getRouteHandler(`/test-${provider}`, "post")({ body }, res);
+            expect(res.statusCode).toBe(
+                ["spotify", "soulseek"].includes(provider) ? 502 : 500,
+            );
+            expect(JSON.stringify(res.body)).not.toContain("private-");
+            expect(mockConnectionLog.mock.calls).toEqual([
+                ["Connection test failed", { provider }],
+            ]);
+        },
+    );
+
+    it.each([
+        ["device", mockTidalService.initiateDeviceAuth],
+        ["token", mockTidalService.pollDeviceAuth],
+    ] as const)(
+        "omits the failing TIDAL %s payload from logs",
+        async (step, operation) => {
+            operation.mockRejectedValueOnce(new Error("private-code"));
+            const res = createRes();
+            await getRouteHandler(`/tidal-auth/${step}`, "post")(
+                { body: { device_code: "private-code" } },
+                res,
+            );
+            expect(res.statusCode).toBe(500);
+            expect(mockConnectionLog.mock.calls).toEqual([
+                ["TIDAL authentication failed", { step }],
+            ]);
+        },
+    );
+
+    it.each(["lidarr", "audiobookshelf", "lastfm", "fanart"])(
+        "maps a null %s rejection to a single safe failure",
+        async (provider) => {
+            mockAxiosGet.mockRejectedValueOnce(null);
+            const res = createRes();
+            const body = {
+                url: "http://lidarr:8686",
+                apiKey: "test",
+                lastfmApiKey: "test",
+                fanartApiKey: "test",
+            };
+            await getRouteHandler(`/test-${provider}`, "post")({ body }, res);
+            expect(res.statusCode).toBe(500);
+            expect(mockConnectionLog.mock.calls).toEqual([
+                ["Connection test failed", { provider }],
+            ]);
+        },
+    );
+
+    it("retains the Last.fm invalid-key code even without a status", async () => {
+        mockAxiosGet.mockRejectedValueOnce({
+            response: { data: { error: 10 } },
+        });
+        const res = createRes();
+        await testLastfmHandler({ body: { lastfmApiKey: "test" } }, res);
+        expect(res.statusCode).toBe(502);
+        expect(res.body).toEqual({ error: "Invalid Last.fm API key" });
     });
 
     it("validates Soulseek credentials and returns success/failure states", async () => {

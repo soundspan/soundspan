@@ -115,7 +115,7 @@ soundspan supports optional integrations for discovery, downloads, and client co
 - AcoustID track identification
 - OpenSubsonic-compatible `/rest` API
 
-Full setup guides are documented in [`docs/INTEGRATIONS.md`](docs/INTEGRATIONS.md).
+See the [integration setup and connection test guide](docs/INTEGRATIONS.md#admin-connection-tests) for credential checks and provider setup.
 
 ### Integration API quick reference
 

@@ -161,7 +161,6 @@ describe("Soulseek session adapter", () => {
         expect(client.destroy).toHaveBeenCalledTimes(1);
         expect(mockSessionWarn).toHaveBeenCalledWith(
             "Failed to destroy Soulseek client",
-            expect.objectContaining({ error: expect.any(Error) }),
         );
     });
 
