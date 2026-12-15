@@ -176,6 +176,8 @@ export const queryKeys = {
 
     // Podcast discovery
     podcastDiscoveryGenres: () => ["podcasts", "discovery", "genres"] as const,
+    podcastGenre: (id: number) =>
+        ["podcasts", "discovery", "genre", id] as const,
     podcastPeers: () => ["podcasts", "peers"] as const,
 
     // Vibe map

@@ -1,202 +1,174 @@
 "use client";
 
-import { useState, useEffect, useRef, useCallback } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useRef, type Ref } from "react";
+import { useParams } from "next/navigation";
+import Link from "next/link";
 import Image from "next/image";
 import { Mic2, ArrowLeft } from "lucide-react";
 import { api } from "@/lib/api";
+import type { PodcastDiscoveryItem } from "@/lib/api/podcasts";
 import { GradientSpinner } from "@/components/ui/GradientSpinner";
 import { PageHeader } from "@/components/layout/PageHeader";
-import { frontendLogger as sharedFrontendLogger } from "@/lib/logger";
+import { usePodcastGenre } from "@/features/podcast/hooks/usePodcastGenre";
 
-interface Podcast {
-    id: string;
-    title: string;
-    author: string;
-    coverUrl: string;
-    feedUrl: string;
-    itunesId?: number;
+const GENRES = new Map([
+    ["1303", "Comedy"],
+    ["1324", "Society & Culture"],
+    ["1489", "News"],
+    ["1488", "True Crime"],
+    ["1321", "Business"],
+    ["1545", "Sports"],
+    ["1502", "Leisure"],
+]);
+
+const focusStyle =
+    "focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-4 focus-visible:outline-white";
+
+function Cover({ url }: Readonly<{ url?: string }>) {
+    return (
+        <div className="relative w-full aspect-square bg-surface-elevated rounded-full mb-3 overflow-hidden">
+            {url ? (
+                <Image
+                    src={api.getCoverArtUrl(url, 300)}
+                    alt=""
+                    fill
+                    sizes="(max-width: 640px) 50vw, (max-width: 768px) 33vw, (max-width: 1024px) 25vw, 20vw"
+                    className="object-cover group-hover:scale-105 transition-transform"
+                    unoptimized
+                />
+            ) : (
+                <div className="w-full h-full flex items-center justify-center">
+                    <Mic2
+                        aria-hidden="true"
+                        className="w-16 h-16 text-gray-400"
+                    />
+                </div>
+            )}
+        </div>
+    );
 }
 
-const GENRE_MAP: { [key: string]: { name: string; searchTerm: string } } = {
-    "1303": { name: "Comedy", searchTerm: "comedy podcast" },
-    "1324": {
-        name: "Society & Culture",
-        searchTerm: "society culture podcast",
-    },
-    "1489": { name: "News", searchTerm: "news podcast" },
-    "1488": { name: "True Crime", searchTerm: "true crime podcast" },
-    "1321": { name: "Business", searchTerm: "business podcast" },
-    "1545": { name: "Sports", searchTerm: "sports podcast" },
-    "1502": { name: "Leisure", searchTerm: "gaming hobbies podcast" },
-};
+function PodcastLink({
+    show,
+    ref,
+}: Readonly<{ show: PodcastDiscoveryItem; ref?: Ref<HTMLAnchorElement> }>) {
+    return (
+        <Link
+            ref={ref}
+            href={`/podcasts/${show.id}`}
+            prefetch={false}
+            className={`${focusStyle} min-w-0 bg-gradient-to-br from-surface-sunken to-surface-sunken hover:from-surface-elevated hover:to-surface-hover transition-all p-4 rounded-lg group border border-surface-active`}
+        >
+            <Cover url={show.coverUrl} />
+            <h2 className="font-bold text-white truncate text-sm">
+                {show.title}
+            </h2>
+            <p className="text-xs text-gray-400 truncate">{show.author}</p>
+        </Link>
+    );
+}
 
-/**
- * Renders the GenrePage component.
- */
-export default function GenrePage() {
-    const params = useParams();
-    const router = useRouter();
-    const genreId = params.genreId as string;
-    const genre = GENRE_MAP[genreId];
-
-    const [podcasts, setPodcasts] = useState<Podcast[]>([]);
-    const [loading, setLoading] = useState(false);
-    const [hasMore, setHasMore] = useState(true);
-    const [offset, setOffset] = useState(0);
-    const observerRef = useRef<IntersectionObserver | null>(null);
-    const loadMoreRef = useRef<HTMLDivElement>(null);
-
-    const LIMIT = 20;
-
-    const loadMorePodcasts = useCallback(async () => {
-        if (loading || !hasMore) return;
-
-        setLoading(true);
-        try {
-            // Call the paginated endpoint
-            const data = await api.getPodcastsByGenrePaginated(
-                parseInt(genreId),
-                LIMIT,
-                offset,
-            );
-
-            if (data.length < LIMIT) {
-                setHasMore(false);
-            }
-
-            setPodcasts((prev) => [...prev, ...data]);
-            setOffset((prev) => prev + data.length);
-        } catch (error) {
-            sharedFrontendLogger.error("Failed to load podcasts:", error);
-            setHasMore(false);
-        } finally {
-            setLoading(false);
-        }
-    }, [genreId, offset, loading, hasMore]);
-
-    // Set up intersection observer for infinite scroll
-    useEffect(() => {
-        if (observerRef.current) observerRef.current.disconnect();
-
-        observerRef.current = new IntersectionObserver(
-            (entries) => {
-                if (entries[0].isIntersecting && hasMore && !loading) {
-                    loadMorePodcasts();
-                }
-            },
-            { threshold: 0.1 },
+function ResultsStatus({
+    query,
+    onRetry,
+}: Readonly<{
+    query: Pick<
+        ReturnType<typeof usePodcastGenre>,
+        "isError" | "isPaused" | "isFetching" | "hasNextPage" | "shows"
+    >;
+    onRetry: () => void;
+}>) {
+    if (query.isPaused)
+        return (
+            <p role="status" className="py-8 text-center">
+                Waiting for a connection…
+            </p>
         );
+    if (query.isError)
+        return (
+            <div className="py-8 text-center">
+                <p role="alert">Could not load podcasts.</p>
+                <button
+                    type="button"
+                    className={`${focusStyle} p-3 underline`}
+                    onClick={onRetry}
+                >
+                    Try again
+                </button>
+            </div>
+        );
+    if (query.isFetching)
+        return (
+            <div
+                role="status"
+                className="flex justify-center items-center py-8"
+            >
+                <span className="sr-only">Loading podcasts</span>
+                <GradientSpinner size="md" />
+            </div>
+        );
+    if (query.hasNextPage) return null;
+    return (
+        <p role="status" className="text-center py-8 text-gray-400">
+            {query.shows.length
+                ? "No more podcasts to load"
+                : "No podcasts found"}
+        </p>
+    );
+}
 
-        if (loadMoreRef.current) {
-            observerRef.current.observe(loadMoreRef.current);
-        }
+function GenreResults({ id, name }: Readonly<{ id: number; name: string }>) {
+    const { end: endRef, ...query } = usePodcastGenre(id);
+    const { shows } = query;
+    const previous = useRef<HTMLAnchorElement>(null);
+    const count = shows.length;
+    function retry() {
+        // The retry button disappears. Resume tab order at the last known link.
+        previous.current?.focus({ preventScroll: true });
+        void query.retry({ cancelRefetch: false });
+    }
 
-        return () => {
-            if (observerRef.current) {
-                observerRef.current.disconnect();
-            }
-        };
-    }, [loadMorePodcasts, hasMore, loading]);
+    return (
+        <div className="min-h-screen bg-gradient-to-b from-black to-surface-sunken text-white p-6 md:p-8">
+            <Link
+                href="/podcasts"
+                prefetch={false}
+                ref={count === 0 ? previous : undefined}
+                className={`${focusStyle} inline-flex items-center gap-2 text-gray-400 hover:text-white transition-colors mb-4`}
+            >
+                <ArrowLeft aria-hidden="true" className="w-5 h-5" />
+                Back to Podcasts
+            </Link>
+            <PageHeader
+                title={name}
+                subtitle={`${count} podcast${count === 1 ? "" : "s"}`}
+                icon={Mic2}
+            />
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-6">
+                {shows.map((show, index) => (
+                    <PodcastLink
+                        key={show.id}
+                        show={show}
+                        ref={index === count - 1 ? previous : undefined}
+                    />
+                ))}
+            </div>
+            <ResultsStatus query={query} onRetry={retry} />
+            <div ref={endRef} className="h-20" />
+        </div>
+    );
+}
 
-    // Load initial podcasts
-    useEffect(() => {
-        loadMorePodcasts();
-        // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-only: initial load should not re-trigger when loadMorePodcasts identity changes
-    }, []);
-
-    const handlePodcastClick = (podcast: Podcast) => {
-        // Navigate to podcast preview page instead of auto-subscribing
-        router.push(`/podcasts/${podcast.id || podcast.itunesId}`);
-    };
-
-    if (!genre) {
+/** Display the selected discovery genre and its podcast preview links. */
+export default function GenrePage() {
+    const { genreId } = useParams<{ genreId: string }>();
+    const name = GENRES.get(genreId);
+    if (!name) {
         return (
             <div className="flex items-center justify-center h-screen">
                 <p className="text-white">Genre not found</p>
             </div>
         );
     }
-
-    return (
-        <div className="min-h-screen bg-gradient-to-b from-black to-surface-sunken text-white p-6 md:p-8">
-            {/* Header */}
-            <div className="mb-8">
-                <button
-                    onClick={() => router.push("/podcasts")}
-                    className="flex items-center gap-2 text-gray-400 hover:text-white transition-colors mb-4"
-                >
-                    <ArrowLeft className="w-5 h-5" />
-                    Back to Podcasts
-                </button>
-                <PageHeader
-                    title={genre.name}
-                    subtitle={`${podcasts.length} podcast${
-                        podcasts.length !== 1 ? "s" : ""
-                    }`}
-                    icon={Mic2}
-                    className="mb-0"
-                />
-            </div>
-
-            {/* Podcast Grid */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-6">
-                {podcasts.map((podcast) => (
-                    <div
-                        key={podcast.id}
-                        onClick={() => handlePodcastClick(podcast)}
-                        className="bg-gradient-to-br from-surface-sunken to-surface-sunken hover:from-surface-elevated hover:to-surface-hover transition-all p-4 rounded-lg cursor-pointer group border border-surface-active"
-                    >
-                        <div className="relative w-full aspect-square bg-surface-elevated rounded-full mb-3 overflow-hidden">
-                            {podcast.coverUrl ? (
-                                <Image
-                                    src={podcast.coverUrl}
-                                    alt={podcast.title}
-                                    fill
-                                    sizes="(max-width: 640px) 50vw, (max-width: 768px) 33vw, (max-width: 1024px) 25vw, 20vw"
-                                    className="object-cover group-hover:scale-105 transition-transform"
-                                    unoptimized
-                                />
-                            ) : (
-                                <div className="w-full h-full flex items-center justify-center">
-                                    <Mic2 className="w-16 h-16 text-gray-400" />
-                                </div>
-                            )}
-                        </div>
-                        <h3 className="font-bold text-white truncate text-sm">
-                            {podcast.title}
-                        </h3>
-                        <p className="text-xs text-gray-400 truncate">
-                            {podcast.author}
-                        </p>
-                    </div>
-                ))}
-            </div>
-
-            {/* Loading indicator */}
-            {loading && (
-                <div className="flex justify-center items-center py-8">
-                    <GradientSpinner size="md" />
-                </div>
-            )}
-
-            {/* Intersection observer target */}
-            <div ref={loadMoreRef} className="h-20" />
-
-            {/* End of results */}
-            {!hasMore && podcasts.length > 0 && (
-                <div className="text-center py-8 text-gray-400">
-                    No more podcasts to load
-                </div>
-            )}
-
-            {/* No results */}
-            {!loading && podcasts.length === 0 && (
-                <div className="text-center py-20">
-                    <Mic2 className="w-16 h-16 text-gray-400 mx-auto mb-4" />
-                    <p className="text-gray-400">No podcasts found</p>
-                </div>
-            )}
-        </div>
-    );
+    return <GenreResults key={genreId} id={Number(genreId)} name={name} />;
 }
