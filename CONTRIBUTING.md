@@ -137,7 +137,7 @@ Enforcement jobs do not set `continue-on-error`. A failure in any of these jobs 
 - Frontend Typecheck
 - Python Quality
 - Enforcement Gates
-- Enforcement Gates Build
+- Enforcement Gates Build runs `npm run verify:contract`, OpenAPI route synchronization and repository-wide formatting checks
 
 Visibility jobs set `continue-on-error` unless the repository variable `CI_NON_BLOCKING_TEST_VISIBILITY` is `false`. With the variable unset or set to any other value, their failures do not fail the workflow run:
 
