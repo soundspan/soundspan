@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Mobile browsers can zoom in. Keyboard users can open podcast genre results and retry a failed page without losing their place. Overlapping pages show each podcast once.
 - Both frontend proxies give playlist previews the same timeout. The Next fallback streams uploads, stops transfers when the client disconnects and reports interrupted downloads. Proxy startup logs omit the backend address.
 - Browser API timeouts cover the response body, authentication and retries. Cancelling a request stops its own work while other callers can finish a shared sign-in refresh.
 - The combined server uses its documented 12-connection database pool when the process role is unset. Compose forwards explicit pool size and timeout settings to each backend process. Invalid numeric settings cannot supply a partial value or overflow a timer.

@@ -112,6 +112,7 @@ const eslintConfig = defineConfig([
     },
     {
         files: [
+            "app/podcasts/genre/**",
             "components/player/SeekSlider.tsx",
             "components/vibe/MapCanvas.tsx",
             "components/ui/Modal.tsx",

@@ -40,6 +40,15 @@ export const requiredJourneys = [
         ["M3U import keeps file order and retries a failed submission"],
     ],
     [
+        "required/podcast.journey.ts",
+        "Podcast access",
+        [
+            "keyboard navigation opens the focused podcast without a subscription",
+            "mobile pages allow zoom and keep genre links within the viewport",
+            "genre pagination preserves focus across a failed page and retry",
+        ],
+    ],
+    [
         "playerLayout.spec.ts",
         "Player layout",
         [

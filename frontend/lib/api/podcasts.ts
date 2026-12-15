@@ -1,6 +1,6 @@
 import { type ApiClientConstructor, type ApiData } from "./core";
 
-/** Podcast summary returned by the grouped genre-discovery endpoint. */
+/** Podcast summary returned by genre discovery. */
 export interface PodcastDiscoveryItem {
     id: string;
     title: string;
@@ -9,6 +9,64 @@ export interface PodcastDiscoveryItem {
     feedUrl?: string;
     trackCount?: number;
     itunesId?: number;
+}
+
+function previewId(value: object) {
+    const id =
+        "id" in value && value.id
+            ? value.id
+            : "itunesId" in value
+              ? value.itunesId
+              : undefined;
+    // The preview route uses the numeric iTunes collection ID.
+    if (
+        (typeof id !== "string" && typeof id !== "number") ||
+        !/^[1-9]\d*$/.test(String(id)) ||
+        !Number.isSafeInteger(Number(id))
+    ) {
+        throw new Error("Invalid podcast genre page");
+    }
+    return String(id);
+}
+
+function optionalText(value: unknown) {
+    return typeof value === "string" ? value : undefined;
+}
+
+function parseGenreResult(value: unknown): PodcastDiscoveryItem {
+    if (
+        !value ||
+        typeof value !== "object" ||
+        !("title" in value) ||
+        typeof value.title !== "string" ||
+        !value.title.trim()
+    ) {
+        throw new Error("Invalid podcast genre page");
+    }
+    const id = previewId(value);
+    return {
+        id,
+        title: value.title,
+        itunesId: Number(id),
+        author: "author" in value ? optionalText(value.author) : undefined,
+        coverUrl:
+            "coverUrl" in value ? optionalText(value.coverUrl) : undefined,
+        feedUrl: "feedUrl" in value ? optionalText(value.feedUrl) : undefined,
+    };
+}
+
+function validateGenrePage(genre: number, limit: number, offset: number) {
+    if (
+        !Number.isSafeInteger(genre) ||
+        genre < 1 ||
+        !Number.isSafeInteger(limit) ||
+        limit < 1 ||
+        limit > 50 ||
+        !Number.isSafeInteger(offset) ||
+        offset < 0
+    ) {
+        throw new RangeError("Invalid podcast genre parameters");
+    }
 }
 
 /** A podcast catalog listing shared by a federation peer. */
@@ -148,14 +206,22 @@ export function WithPodcasts<TBase extends ApiClientConstructor>(Base: TBase) {
             );
         }
 
+        /** Load a bounded list of navigable iTunes previews for one genre. */
         async getPodcastsByGenrePaginated(
             genreId: number,
             limit = 20,
             offset = 0,
-        ) {
-            return this.request<ApiData[]>(
+            signal?: AbortSignal,
+        ): Promise<PodcastDiscoveryItem[]> {
+            validateGenrePage(genreId, limit, offset);
+            const page = await this.request<unknown>(
                 `/podcasts/discover/genre/${genreId}?limit=${limit}&offset=${offset}`,
+                { signal },
             );
+            if (!Array.isArray(page) || page.length > limit) {
+                throw new Error("Invalid podcast genre page");
+            }
+            return page.map(parseGenreResult);
         }
 
         async subscribePodcast(feedUrl: string, itunesId?: string) {
