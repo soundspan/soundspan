@@ -8,9 +8,7 @@ import {
 } from "@/lib/audio-context";
 import { usePlaybackProgress } from "@/lib/audio-playback-context";
 import { useToast } from "@/lib/toast-context";
-import { api } from "@/lib/api";
 import type { Audiobook } from "../types";
-import { frontendLogger as sharedFrontendLogger } from "@/lib/logger";
 
 /**
  * Executes useAudiobookActions.
@@ -24,9 +22,8 @@ export function useAudiobookActions(
     const { isPlaying } = usePlaybackStatus();
     // Consumers display the live position, so this hook is a clock consumer.
     const { currentTime } = usePlaybackProgress();
-    const { pause, resume, playAudiobook, updateCurrentTime, seek } =
+    const { pause, resume, playAudiobook, seek, saveProgress } =
         useAudioControls();
-    const { setCurrentAudiobook, setPlaybackType } = useAudioState();
     const { toast } = useToast();
 
     const isThisBookPlaying =
@@ -55,107 +52,85 @@ export function useAudiobookActions(
         playAudiobook,
     ]);
 
-    const handleMarkAsCompleted = useCallback(async () => {
-        if (!audiobook) return;
-
-        try {
-            const isCurrentlyPlaying =
-                currentAudiobook?.id === audiobookId &&
-                playbackType === "audiobook";
-
-            if (isCurrentlyPlaying && isPlaying) {
-                pause();
+    const changeProgress = useCallback(
+        async (intent: "complete" | "reset") => {
+            const complete = intent === "complete";
+            if (complete && !audiobook) return;
+            if (isThisBookPlaying && isPlaying) pause();
+            const duration =
+                audiobook?.duration ||
+                (isThisBookPlaying ? currentAudiobook?.duration : 0) ||
+                0;
+            const saved = await saveProgress({
+                kind: "audiobook",
+                id: audiobookId,
+                duration,
+                intent,
+                currentTime: complete ? duration : 0,
+                isFinished: complete,
+            });
+            if (!saved) {
+                toast.error(
+                    complete
+                        ? "Failed to mark as completed"
+                        : "Failed to reset progress",
+                );
+                return;
             }
-
-            await api.updateAudiobookProgress(
-                audiobookId,
-                audiobook.duration || 0,
-                audiobook.duration || 0,
-                true,
-            );
-
-            if (currentAudiobook?.id === audiobookId) {
-                const finalDuration =
-                    audiobook.duration || currentAudiobook.duration || 0;
-                setCurrentAudiobook({
-                    ...currentAudiobook,
-                    progress: {
-                        currentTime: finalDuration,
-                        progress: finalDuration > 0 ? 100 : 0,
-                        isFinished: true,
-                        lastPlayedAt: new Date(),
-                    },
-                });
-            }
-
-            toast.success("Marked as completed");
+            toast.success(complete ? "Marked as completed" : "Progress reset");
             refetch();
-        } catch (error) {
-            sharedFrontendLogger.error("Failed to mark as completed:", error);
-            toast.error("Failed to mark as completed");
-        }
-    }, [
-        audiobook,
-        audiobookId,
-        currentAudiobook,
-        playbackType,
-        isPlaying,
-        pause,
-        setCurrentAudiobook,
-        toast,
-        refetch,
-    ]);
+        },
+        [
+            audiobook,
+            audiobookId,
+            isThisBookPlaying,
+            isPlaying,
+            pause,
+            currentAudiobook?.duration,
+            saveProgress,
+            toast,
+            refetch,
+        ],
+    );
 
-    const handleResetProgress = useCallback(async () => {
-        try {
-            const isCurrentlyPlaying =
-                currentAudiobook?.id === audiobookId &&
-                playbackType === "audiobook";
-
-            if (isCurrentlyPlaying && isPlaying) {
-                pause();
-            }
-
-            await api.deleteAudiobookProgress(audiobookId);
-
-            if (currentAudiobook?.id === audiobookId) {
-                setCurrentAudiobook(null);
-                setPlaybackType(null);
-                updateCurrentTime(0);
-            }
-
-            toast.success("Progress reset");
-            refetch();
-        } catch (error) {
-            sharedFrontendLogger.error("Failed to reset progress:", error);
-            toast.error("Failed to reset progress");
-        }
-    }, [
-        audiobookId,
-        currentAudiobook,
-        playbackType,
-        isPlaying,
-        pause,
-        setCurrentAudiobook,
-        setPlaybackType,
-        updateCurrentTime,
-        toast,
-        refetch,
-    ]);
+    const handleMarkAsCompleted = useCallback(
+        () => changeProgress("complete"),
+        [changeProgress],
+    );
+    const handleResetProgress = useCallback(
+        () => changeProgress("reset"),
+        [changeProgress],
+    );
 
     const seekToChapter = useCallback(
         (startTime: number) => {
-            if (!audiobook) return;
-
-            // If this book is not currently loaded, start playback first
-            if (!isThisBookPlaying) {
-                playAudiobook(audiobook);
-            }
-
-            // Perform an actual player seek so audio jumps to the chapter
-            seek(startTime);
+            if (!audiobook || !Number.isFinite(startTime) || startTime < 0)
+                return;
+            if (isThisBookPlaying) return seek(startTime);
+            // The engine still belongs to the outgoing book until React commits.
+            const duration = audiobook.duration;
+            const currentTime =
+                duration > 0 ? Math.min(startTime, duration) : startTime;
+            const started = playAudiobook({
+                ...audiobook,
+                progress: {
+                    currentTime,
+                    progress: duration > 0 ? (currentTime / duration) * 100 : 0,
+                    isFinished: false,
+                    lastPlayedAt: new Date(),
+                },
+            });
+            if (!started) return;
+            void saveProgress({
+                kind: "audiobook",
+                id: audiobook.id,
+                currentTime,
+                duration,
+                isFinished: false,
+                intent: "seek",
+            });
         },
-        [audiobook, isThisBookPlaying, playAudiobook, seek],
+        [audiobook, isThisBookPlaying, playAudiobook, seek, saveProgress],
     );
 
     return {

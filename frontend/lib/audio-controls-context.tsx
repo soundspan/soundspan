@@ -44,7 +44,7 @@ import {
     resolveEpisodeProgressSaveOnSwitch,
     resolveEpisodeStartPosition,
 } from "./audio/episode-resume";
-import { dispatchQueryEvent } from "./query-events";
+import { useProgressWriter } from "@/hooks/useProgressWriter";
 import {
     buildEpisodeQueueItem,
     episodeQueueItemFromPodcast,
@@ -303,6 +303,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
     // currentTimeRef via the bridge below, so the 2,000-line provider body no
     // longer re-renders 4x/second during playback (GH #785).
     const playbackStatus = usePlaybackStatus();
+    const saveProgress = useProgressWriter(state, playbackStatus);
     const statusRef = useRef(playbackStatus);
     const currentTimeRef = useRef(0);
     // Built lazily in the sync effect below: the react-hooks compiler forbids
@@ -633,7 +634,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
             const ltSession = getActiveListenTogetherSession();
             if (ltSession) {
                 toast.error("Audiobooks are not supported in Listen Together");
-                return;
+                return false;
             }
 
             const playbackState = getPlaybackView();
@@ -651,6 +652,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
             } else {
                 playbackState.setCurrentTime(0);
             }
+            return true;
         },
         [state, getActiveListenTogetherSession, getPlaybackView],
     );
@@ -672,25 +674,16 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                 episodeDuration: state.currentPodcast?.duration ?? 0,
             });
             if (!save) return;
-            void api
-                .updatePodcastProgress(
-                    save.podcastId,
-                    save.episodeId,
-                    save.currentTime,
-                    save.duration,
-                    false,
-                )
-                .then(() => {
-                    dispatchQueryEvent("podcast-progress-updated");
-                })
-                .catch((err) => {
-                    sharedFrontendLogger.error(
-                        "[AudioControls] Failed to save episode progress before media switch:",
-                        err,
-                    );
-                });
+            void saveProgress({
+                intent: "switch",
+                kind: "podcast",
+                id: save.podcastId + ":" + save.episodeId,
+                currentTime: save.currentTime,
+                duration: save.duration,
+                isFinished: false,
+            });
         },
-        [state, getPlaybackView],
+        [state, getPlaybackView, saveProgress],
     );
 
     const playPodcast = useCallback(
@@ -791,10 +784,10 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
     // Makes the queue item at `index` the current media and starts playback,
     // dispatching to the track or podcast playback path by item type.
     const startQueueItemAtIndex = useCallback(
-        (index: number, item: QueueItem) => {
+        (index: number, item: QueueItem, ended = false) => {
             const playbackState = getPlaybackView();
             // Skipping away from a playing episode must keep its position.
-            persistEpisodeProgressBeforeSwitch(item.id);
+            if (!ended) persistEpisodeProgressBeforeSwitch(item.id);
             // Record the new active media synchronously so any in-flight
             // progress lookup from a previous episode resolves as stale.
             activeQueueMediaIdRef.current = item.id;
@@ -1034,7 +1027,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
             if (!nextItem) {
                 return;
             }
-            startQueueItemAtIndex(advance.index, nextItem);
+            startQueueItemAtIndex(advance.index, nextItem, origin === null);
         },
         [
             state,
@@ -2182,6 +2175,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
     // Memoize the entire context value
     const value = useMemo(
         () => ({
+            saveProgress,
             playTrack,
             playTracks,
             playAudiobook,
@@ -2217,6 +2211,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
             stopVibeMode,
         }),
         [
+            saveProgress,
             playTrack,
             playTracks,
             playAudiobook,

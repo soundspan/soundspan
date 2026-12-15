@@ -41,7 +41,6 @@ export function usePlaybackOrchestratorRefs({
     // the element's pause/ended pair and the load effect (GH #53).
     const advancePlayIntentAtMsRef = useRef<number | null>(null);
     const progressSaveIntervalRef = useRef<NodeJS.Timeout | null>(null);
-    const lastProgressSaveRef = useRef<number>(0);
     const isUserInitiatedRef = useRef<boolean>(false);
     const isLoadingRef = useRef<boolean>(false);
     const outputStateRef = useRef<{ volume: number; isMuted: boolean }>({
@@ -200,7 +199,6 @@ export function usePlaybackOrchestratorRefs({
         lastPlayingStateRef,
         advancePlayIntentAtMsRef,
         progressSaveIntervalRef,
-        lastProgressSaveRef,
         isUserInitiatedRef,
         isLoadingRef,
         outputStateRef,

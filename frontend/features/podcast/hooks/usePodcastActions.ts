@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useCallback } from "react";
+import { useToast } from "@/lib/toast-context";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -12,7 +13,6 @@ import { buildEpisodeQueueItem } from "@/lib/queue-item";
 import { api } from "@/lib/api";
 import { Podcast, Episode, PodcastPreview } from "../types";
 import { queryKeys } from "@/hooks/useQueries";
-import { dispatchQueryEvent } from "@/lib/query-events";
 import { frontendLogger as sharedFrontendLogger } from "@/lib/logger";
 
 function buildForwardEpisodeQueue(
@@ -45,8 +45,9 @@ function buildForwardEpisodeQueue(
  */
 export function usePodcastActions(podcastId: string) {
     const router = useRouter();
+    const { toast } = useToast();
     const queryClient = useQueryClient();
-    const { playPodcast, pause, resume } = useAudioControls();
+    const { playPodcast, pause, resume, saveProgress } = useAudioControls();
     const { currentPodcast } = useAudioState();
     const { isPlaying } = usePlaybackStatus();
 
@@ -160,31 +161,26 @@ export function usePodcastActions(podcastId: string) {
     const handleMarkEpisodeComplete = useCallback(
         async (episodeId: string, duration: number) => {
             try {
-                // Mark episode as complete (set currentTime to duration and isFinished to true)
-                await api.updatePodcastEpisodeProgress(
-                    podcastId,
-                    episodeId,
+                const saved = await saveProgress({
+                    kind: "podcast",
+                    id: podcastId + ":" + episodeId,
                     duration,
-                    duration,
-                    true,
-                );
-
-                // Invalidate podcast query to refresh UI
-                queryClient.invalidateQueries({
+                    currentTime: duration,
+                    isFinished: true,
+                    intent: "complete",
+                });
+                if (!saved) {
+                    toast.error("Failed to mark episode as complete");
+                    return;
+                }
+                await queryClient.invalidateQueries({
                     queryKey: queryKeys.podcast(podcastId),
                 });
-
-                // Dispatch event for real-time UI updates
-                dispatchQueryEvent("podcast-progress-updated");
-            } catch (error) {
-                sharedFrontendLogger.error(
-                    "Failed to mark episode as complete:",
-                    error,
-                );
-                throw error;
+            } catch {
+                toast.error("Could not update episode progress");
             }
         },
-        [podcastId, queryClient],
+        [podcastId, queryClient, saveProgress, toast],
     );
 
     return {

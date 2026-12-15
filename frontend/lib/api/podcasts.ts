@@ -87,11 +87,13 @@ export function WithPodcasts<TBase extends ApiClientConstructor>(Base: TBase) {
             currentTime: number,
             duration: number,
             isFinished: boolean = false,
+            signal?: AbortSignal,
         ) {
             return this.request<ApiData>(
                 `/podcasts/${podcastId}/episodes/${episodeId}/progress`,
                 {
                     method: "POST",
+                    signal,
                     body: JSON.stringify({ currentTime, duration, isFinished }),
                 },
             );
@@ -104,6 +106,7 @@ export function WithPodcasts<TBase extends ApiClientConstructor>(Base: TBase) {
             currentTime: number,
             duration: number,
             isFinished: boolean = false,
+            signal?: AbortSignal,
         ) {
             return this.updatePodcastEpisodeProgress(
                 podcastId,
@@ -111,6 +114,7 @@ export function WithPodcasts<TBase extends ApiClientConstructor>(Base: TBase) {
                 currentTime,
                 duration,
                 isFinished,
+                signal,
             );
         }
 

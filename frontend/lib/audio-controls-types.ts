@@ -4,19 +4,23 @@ import type {
     Podcast,
     Track,
 } from "./audio-state-context";
+import type { ProgressSave } from "./audio/progressWriter";
 import type { PlaybackAdvanceOrigin } from "./audio-engine/playbackAdvanceOrigin";
 import type { EpisodeQueueItem } from "./queue-item";
 import type { Episode } from "@/features/podcast/types";
 
 /** Public playback and queue actions provided by AudioControlsProvider. */
 export interface AudioControlsContextType {
+    /** Submit a playback snapshot to the account-scoped writer. */
+    saveProgress: (save: ProgressSave) => Promise<boolean>;
     playTrack: (track: Track) => void;
     playTracks: (
         tracks: Track[],
         startIndex?: number,
         isVibeQueue?: boolean,
     ) => void;
-    playAudiobook: (audiobook: Audiobook) => void;
+    /** Return false if the active session prevents loading the book. */
+    playAudiobook: (audiobook: Audiobook) => boolean;
     playPodcast: (
         podcast: Podcast,
         options?: { episodeQueue?: EpisodeQueueItem[] },

@@ -37,16 +37,19 @@ export function WithAudiobooks<TBase extends ApiClientConstructor>(
             currentTime: number,
             duration: number,
             isFinished: boolean = false,
+            signal?: AbortSignal,
         ) {
             return this.request<ApiData>(`/audiobooks/${id}/progress`, {
                 method: "POST",
+                signal,
                 body: JSON.stringify({ currentTime, duration, isFinished }),
             });
         }
 
-        async deleteAudiobookProgress(id: string) {
+        async deleteAudiobookProgress(id: string, signal?: AbortSignal) {
             return this.request<ApiData>(`/audiobooks/${id}/progress`, {
                 method: "DELETE",
+                signal,
             });
         }
 
