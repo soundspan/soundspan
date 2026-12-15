@@ -114,31 +114,19 @@ class StaleJobCleanupService {
     private async cleanupDownloadJobs() {
         const cutoff = new Date(Date.now() - STALE_THRESHOLDS.downloadJob);
 
-        // Find stale jobs (not already handled by batch cleanup)
-        const staleJobs = await prisma.downloadJob.findMany({
+        const cleaned = await prisma.downloadJob.updateManyAndReturn({
             where: {
                 status: { in: ACTIVE_DOWNLOAD_JOB_STATUSES },
                 createdAt: { lt: cutoff },
             },
-            select: { id: true, subject: true, createdAt: true },
-        });
-
-        if (staleJobs.length === 0) {
-            return { cleaned: 0, ids: [] };
-        }
-
-        const ids = staleJobs.map((j) => j.id);
-        logger.debug(`[STALE-CLEANUP] Cleaning ${ids.length} download jobs`);
-
-        await prisma.downloadJob.updateMany({
-            where: { id: { in: ids } },
+            select: { id: true },
             data: {
                 status: "failed",
                 error: "Cleaned up as stale by user request",
                 completedAt: new Date(),
             },
         });
-
+        const ids = cleaned.map((job) => job.id);
         return { cleaned: ids.length, ids };
     }
 

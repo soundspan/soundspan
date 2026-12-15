@@ -1,4 +1,4 @@
-import type { Prisma } from "@prisma/client";
+import type { DownloadJob, Prisma } from "@prisma/client";
 import { prisma } from "../utils/db";
 import { asPlainObject } from "../utils/plainObject";
 
@@ -23,6 +23,56 @@ export const TERMINAL_DOWNLOAD_JOB_STATUSES: DownloadJobStatus[] = [
     "failed",
     "exhausted",
 ];
+
+type DownloadIdentity = Pick<
+    DownloadJob,
+    "id" | "type" | "userId" | "targetMbid"
+>;
+
+/** Apply a worker transition only while the same job is active. */
+export async function updateActiveDownload(
+    job: DownloadIdentity,
+    data: Prisma.DownloadJobUpdateManyMutationInput,
+): Promise<boolean> {
+    const result = await prisma.downloadJob.updateMany({
+        where: {
+            id: job.id,
+            type: job.type,
+            targetMbid: job.targetMbid,
+            userId: job.userId,
+            status: { in: ACTIVE_DOWNLOAD_JOB_STATUSES },
+        },
+        data,
+    });
+    return result.count === 1;
+}
+
+/**
+ * Mark the start of a worker attempt before any provider side effect. A queue
+ * cancellation can win only while startedAt is null. Bull can redeliver an
+ * active attempt, but must skip a missing, terminal or mismatched row.
+ */
+export async function markDownloadAttemptStarted(
+    job: DownloadIdentity,
+): Promise<boolean> {
+    return updateActiveDownload(job, { startedAt: new Date() });
+}
+
+/** Complete only still-active matches and return the rows that can trigger follow-up work. */
+export async function completeActiveDownloads(
+    ids: string[],
+    completedAt = new Date(),
+): Promise<Pick<DownloadJob, "id" | "discoveryBatchId">[]> {
+    if (ids.length === 0) return [];
+    return prisma.downloadJob.updateManyAndReturn({
+        where: {
+            id: { in: ids },
+            status: { in: ACTIVE_DOWNLOAD_JOB_STATUSES },
+        },
+        data: { status: "completed", completedAt, error: null },
+        select: { id: true, discoveryBatchId: true },
+    });
+}
 
 interface CompleteDownloadJobOptions {
     completedAt?: Date;

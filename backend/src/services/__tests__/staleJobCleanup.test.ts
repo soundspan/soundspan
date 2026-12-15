@@ -14,7 +14,7 @@ jest.mock("../../utils/db", () => ({
             updateMany: jest.fn(),
         },
         downloadJob: {
-            findMany: jest.fn(),
+            updateManyAndReturn: jest.fn(),
             updateMany: jest.fn(),
         },
         spotifyImportJob: {
@@ -47,7 +47,8 @@ import { logger } from "../../utils/logger";
 const mockDiscoveryBatchFindMany = prisma.discoveryBatch.findMany as jest.Mock;
 const mockDiscoveryBatchUpdateMany = prisma.discoveryBatch
     .updateMany as jest.Mock;
-const mockDownloadJobFindMany = prisma.downloadJob.findMany as jest.Mock;
+const mockCleanedDownloads = prisma.downloadJob
+    .updateManyAndReturn as jest.Mock;
 const mockDownloadJobUpdateMany = prisma.downloadJob.updateMany as jest.Mock;
 const mockSpotifyImportJobFindMany = prisma.spotifyImportJob
     .findMany as jest.Mock;
@@ -67,7 +68,7 @@ describe("staleJobCleanupService", () => {
 
         mockDiscoveryBatchFindMany.mockResolvedValue([]);
         mockDiscoveryBatchUpdateMany.mockResolvedValue({ count: 0 });
-        mockDownloadJobFindMany.mockResolvedValue([]);
+        mockCleanedDownloads.mockResolvedValue([]);
         mockDownloadJobUpdateMany.mockResolvedValue({ count: 0 });
         mockSpotifyImportJobFindMany.mockResolvedValue([]);
         mockSpotifyImportJobUpdateMany.mockResolvedValue({ count: 0 });
@@ -85,7 +86,7 @@ describe("staleJobCleanupService", () => {
             { id: "batch-1", status: "downloading", createdAt: new Date() },
             { id: "batch-2", status: "scanning", createdAt: new Date() },
         ]);
-        mockDownloadJobFindMany.mockResolvedValue([
+        mockCleanedDownloads.mockResolvedValue([
             { id: "job-1", subject: "A", createdAt: new Date() },
             { id: "job-2", subject: "B", createdAt: new Date() },
         ]);
@@ -144,9 +145,13 @@ describe("staleJobCleanupService", () => {
                 }),
             }),
         );
-        expect(mockDownloadJobUpdateMany).toHaveBeenCalledWith(
+        expect(mockCleanedDownloads).toHaveBeenCalledWith(
             expect.objectContaining({
-                where: { id: { in: ["job-1", "job-2"] } },
+                where: {
+                    status: { in: ["pending", "processing"] },
+                    createdAt: { lt: expect.any(Date) },
+                },
+                select: { id: true },
             }),
         );
         expect(mockSpotifyImportJobUpdateMany).toHaveBeenCalledWith(

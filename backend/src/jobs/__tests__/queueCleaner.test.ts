@@ -33,7 +33,7 @@ describe("queueCleaner", () => {
                 findMany: jest.fn(),
                 findUnique: jest.fn(async () => ({ metadata: {} })),
                 update: jest.fn(async () => ({})),
-                updateMany: jest.fn(async () => ({ count: 0 })),
+                updateManyAndReturn: jest.fn(),
                 count: jest.fn(async () => 0),
             },
             album: {
@@ -45,7 +45,9 @@ describe("queueCleaner", () => {
             debug: jest.fn(),
             warn: jest.fn(),
             error: jest.fn(),
+            child: jest.fn(),
         };
+        logger.child.mockReturnValue(logger);
         const getSystemSettings = jest.fn(async () => null);
         const cleanStuckDownloads = jest.fn(async () => ({
             removed: 0,
@@ -106,6 +108,29 @@ describe("queueCleaner", () => {
         };
     }
 
+    it("uses only the verified album when history has no download ID", async () => {
+        const rig = loadQueueCleaner();
+        const { queueCleaner, prisma } = rig;
+        (rig.getSystemSettings as jest.Mock).mockResolvedValue({
+            lidarrUrl: "http://lidarr",
+            lidarrApiKey: "key",
+        });
+        (rig.getRecentCompletedDownloads as jest.Mock).mockResolvedValue([
+            { album: { foreignAlbumId: "rg" } },
+        ]);
+        prisma.downloadJob.findMany.mockResolvedValue([]);
+        await queueCleaner.start();
+        queueCleaner.stop();
+        expect(prisma.downloadJob.findMany).toHaveBeenLastCalledWith(
+            expect.objectContaining({
+                where: {
+                    status: { in: ["pending", "processing"] },
+                    OR: [{ targetMbid: "rg" }],
+                },
+            }),
+        );
+    });
+
     it("returns zero reconciliation when no processing jobs exist", async () => {
         const { queueCleaner, prisma } = loadQueueCleaner();
         prisma.downloadJob.findMany.mockResolvedValueOnce([]);
@@ -116,7 +141,7 @@ describe("queueCleaner", () => {
             },
         );
         expect(prisma.downloadJob.findMany).toHaveBeenCalled();
-        expect(prisma.downloadJob.updateMany).not.toHaveBeenCalled();
+        expect(prisma.downloadJob.updateManyAndReturn).not.toHaveBeenCalled();
     });
 
     it("reconciles matching jobs and runs discovery batch completion", async () => {
@@ -153,7 +178,10 @@ describe("queueCleaner", () => {
                 artist: { name: "Artist B" },
             },
         ]);
-        prisma.downloadJob.updateMany.mockResolvedValueOnce({ count: 2 });
+        prisma.downloadJob.updateManyAndReturn.mockResolvedValueOnce([
+            { id: "job-1", discoveryBatchId: "batch-1" },
+            { id: "job-2", discoveryBatchId: null },
+        ]);
 
         await expect(queueCleaner.reconcileWithLocalLibrary()).resolves.toEqual(
             {
@@ -161,8 +189,12 @@ describe("queueCleaner", () => {
             },
         );
 
-        expect(prisma.downloadJob.updateMany).toHaveBeenCalledWith({
-            where: { id: { in: ["job-1", "job-2"] } },
+        expect(prisma.downloadJob.updateManyAndReturn).toHaveBeenCalledWith({
+            select: { id: true, discoveryBatchId: true },
+            where: {
+                status: { in: ["pending", "processing"] },
+                id: { in: ["job-1", "job-2"] },
+            },
             data: {
                 status: "completed",
                 completedAt: expect.any(Date),
@@ -173,6 +205,133 @@ describe("queueCleaner", () => {
             "batch-1",
         );
         expect(yieldToEventLoop).toHaveBeenCalledTimes(1);
+    });
+
+    it("skips discovery and scan side effects after a lost completion race", async () => {
+        const rig = loadQueueCleaner();
+        const {
+            queueCleaner,
+            prisma,
+            discoverWeeklyService,
+            requestCoalescedLibraryScan,
+        } = rig;
+        (rig.getSystemSettings as jest.Mock).mockResolvedValue({
+            lidarrUrl: "http://lidarr",
+            lidarrApiKey: "key",
+        });
+        (rig.getRecentCompletedDownloads as jest.Mock).mockResolvedValue([
+            { downloadId: "dl", album: { foreignAlbumId: "album-id" } },
+        ]);
+        prisma.downloadJob.findMany.mockResolvedValue([
+            {
+                id: "cancelled",
+                metadata: { artistName: "A", albumTitle: "B" },
+                discoveryBatchId: null,
+            },
+            {
+                id: "cancelled-2",
+                metadata: { artistName: "A", albumTitle: "B" },
+                discoveryBatchId: "batch",
+            },
+        ]);
+        prisma.album.findMany.mockResolvedValue([
+            { title: "B", artist: { name: "A" } },
+        ]);
+        prisma.downloadJob.updateManyAndReturn.mockResolvedValue([]);
+        await expect(queueCleaner.reconcileWithLocalLibrary()).resolves.toEqual(
+            { reconciled: 0 },
+        );
+        await queueCleaner.start();
+        queueCleaner.stop();
+        expect(requestCoalescedLibraryScan).not.toHaveBeenCalled();
+        expect(
+            discoverWeeklyService.checkBatchCompletion,
+        ).not.toHaveBeenCalled();
+        expect(prisma.downloadJob.updateManyAndReturn).toHaveBeenCalledTimes(3);
+    });
+
+    it("retries transient failures during orphan lookup and completion", async () => {
+        jest.useFakeTimers();
+        const rig = loadQueueCleaner();
+        const { queueCleaner, prisma, Prisma, requestCoalescedLibraryScan } =
+            rig;
+        (rig.getSystemSettings as jest.Mock).mockResolvedValue({
+            lidarrUrl: "http://lidarr",
+            lidarrApiKey: "key",
+        });
+        (rig.getRecentCompletedDownloads as jest.Mock).mockResolvedValue([
+            { downloadId: "dl", album: { foreignAlbumId: "album-id" } },
+        ]);
+        const jobs = [{ id: "orphan", discoveryBatchId: null }];
+        prisma.downloadJob.findMany
+            .mockResolvedValueOnce([])
+            .mockRejectedValueOnce(
+                new Prisma.PrismaClientKnownRequestError("temporary", "P2037"),
+            )
+            .mockResolvedValueOnce(jobs);
+        prisma.downloadJob.updateManyAndReturn
+            .mockRejectedValueOnce(new Error("Connection reset"))
+            .mockResolvedValueOnce(jobs);
+        const pass = queueCleaner.start();
+        await jest.advanceTimersByTimeAsync(1000);
+        await pass;
+        queueCleaner.stop();
+        expect(prisma.$connect).toHaveBeenCalledTimes(2);
+        expect(prisma.downloadJob.updateManyAndReturn).toHaveBeenCalledTimes(2);
+        expect(requestCoalescedLibraryScan).toHaveBeenCalledTimes(1);
+    });
+
+    it("recovers only its own committed completions after a lost response", async () => {
+        jest.useFakeTimers();
+        const rig = loadQueueCleaner();
+        const {
+            queueCleaner,
+            prisma,
+            discoverWeeklyService,
+            requestCoalescedLibraryScan,
+        } = rig;
+        (rig.getSystemSettings as jest.Mock).mockResolvedValue({
+            lidarrUrl: "http://lidarr",
+            lidarrApiKey: "key",
+        });
+        (rig.getRecentCompletedDownloads as jest.Mock).mockResolvedValue([
+            { downloadId: "dl", album: { foreignAlbumId: "rg" } },
+        ]);
+        const matches = [
+            { id: "library", discoveryBatchId: null },
+            { id: "batch", discoveryBatchId: "b" },
+        ];
+        const jobs = [
+            ...matches,
+            { id: "cancelled", discoveryBatchId: "other" },
+        ];
+        prisma.downloadJob.findMany
+            .mockResolvedValueOnce([])
+            .mockResolvedValueOnce(jobs)
+            .mockResolvedValueOnce(matches);
+        prisma.downloadJob.updateManyAndReturn
+            .mockRejectedValueOnce(new Error("Connection reset after commit"))
+            .mockResolvedValueOnce([]);
+        const result = queueCleaner.start();
+        await jest.advanceTimersByTimeAsync(500);
+        await result;
+        queueCleaner.stop();
+        const first = prisma.downloadJob.updateManyAndReturn.mock.calls[0][0];
+        expect(prisma.downloadJob.updateManyAndReturn.mock.calls[1][0]).toEqual(
+            first,
+        );
+        expect(prisma.downloadJob.findMany).toHaveBeenLastCalledWith({
+            where: {
+                id: first.where.id,
+                status: "completed",
+                completedAt: first.data.completedAt,
+            },
+            select: { id: true, discoveryBatchId: true },
+        });
+        expect(discoverWeeklyService.checkBatchCompletion.mock.calls).toEqual([
+            ["b"],
+        ]);
+        expect(requestCoalescedLibraryScan).toHaveBeenCalledTimes(1);
     });
 
     it("starts and then stops when Lidarr settings are missing", async () => {
@@ -273,16 +432,24 @@ describe("queueCleaner", () => {
             .mockResolvedValueOnce([
                 { id: "job-1", userId: "user-1", discoveryBatchId: null },
             ]); // orphaned jobs
+        prisma.downloadJob.updateManyAndReturn.mockResolvedValueOnce([
+            { id: "job-1", discoveryBatchId: null },
+        ]);
         prisma.downloadJob.count.mockResolvedValueOnce(0);
 
         (queueCleaner as any).isRunning = true;
         await (queueCleaner as any).runCleanup();
 
-        expect(prisma.downloadJob.updateMany).toHaveBeenCalledWith({
-            where: { id: { in: ["job-1"] } },
+        expect(prisma.downloadJob.updateManyAndReturn).toHaveBeenCalledWith({
+            select: { id: true, discoveryBatchId: true },
+            where: {
+                status: { in: ["pending", "processing"] },
+                id: { in: ["job-1"] },
+            },
             data: {
                 status: "completed",
                 completedAt: expect.any(Date),
+                error: null,
             },
         });
         expect(requestCoalescedLibraryScan).toHaveBeenCalledWith(
@@ -383,6 +550,9 @@ describe("queueCleaner", () => {
         );
 
         prisma.downloadJob.findMany.mockResolvedValueOnce([
+            { id: "job-2", discoveryBatchId: "batch-2" },
+        ]);
+        prisma.downloadJob.updateManyAndReturn.mockResolvedValueOnce([
             { id: "job-2", discoveryBatchId: "batch-2" },
         ]);
         prisma.downloadJob.count.mockResolvedValueOnce(1);
@@ -581,15 +751,21 @@ describe("queueCleaner", () => {
             },
         ]);
         matchAlbum.mockReturnValueOnce(true);
-        prisma.downloadJob.updateMany.mockResolvedValueOnce({ count: 1 });
+        prisma.downloadJob.updateManyAndReturn.mockResolvedValueOnce([
+            { id: "job-1", discoveryBatchId: null },
+        ]);
 
         await expect(queueCleaner.reconcileWithLocalLibrary()).resolves.toEqual(
             {
                 reconciled: 1,
             },
         );
-        expect(prisma.downloadJob.updateMany).toHaveBeenCalledWith({
-            where: { id: { in: ["job-1"] } },
+        expect(prisma.downloadJob.updateManyAndReturn).toHaveBeenCalledWith({
+            select: { id: true, discoveryBatchId: true },
+            where: {
+                status: { in: ["pending", "processing"] },
+                id: { in: ["job-1"] },
+            },
             data: {
                 status: "completed",
                 completedAt: expect.any(Date),
@@ -619,7 +795,9 @@ describe("queueCleaner", () => {
                 artist: { name: "Artist Featuring Guest" },
             },
         ]);
-        prisma.downloadJob.updateMany.mockResolvedValueOnce({ count: 1 });
+        prisma.downloadJob.updateManyAndReturn.mockResolvedValueOnce([
+            { id: "job-1", discoveryBatchId: null },
+        ]);
 
         await expect(queueCleaner.reconcileWithLocalLibrary()).resolves.toEqual(
             {
@@ -650,7 +828,9 @@ describe("queueCleaner", () => {
                 artist: { name: "Artist Name" },
             },
         ]);
-        prisma.downloadJob.updateMany.mockResolvedValueOnce({ count: 1 });
+        prisma.downloadJob.updateManyAndReturn.mockResolvedValueOnce([
+            { id: "job-1", discoveryBatchId: null },
+        ]);
 
         await expect(queueCleaner.reconcileWithLocalLibrary()).resolves.toEqual(
             {
@@ -708,7 +888,7 @@ describe("queueCleaner", () => {
                 reconciled: 0,
             },
         );
-        expect(prisma.downloadJob.updateMany).not.toHaveBeenCalled();
+        expect(prisma.downloadJob.updateManyAndReturn).not.toHaveBeenCalled();
     });
 
     it("reuses cached fuzzy matcher import across consecutive local reconciliations", async () => {
@@ -737,9 +917,9 @@ describe("queueCleaner", () => {
         prisma.album.findMany
             .mockResolvedValueOnce(baseAlbums)
             .mockResolvedValueOnce(baseAlbums);
-        prisma.downloadJob.updateMany
-            .mockResolvedValueOnce({ count: 1 })
-            .mockResolvedValueOnce({ count: 1 });
+        prisma.downloadJob.updateManyAndReturn
+            .mockResolvedValueOnce([{ id: "job-1", discoveryBatchId: null }])
+            .mockResolvedValueOnce([{ id: "job-1", discoveryBatchId: null }]);
 
         await expect(queueCleaner.reconcileWithLocalLibrary()).resolves.toEqual(
             {
@@ -818,6 +998,9 @@ describe("queueCleaner", () => {
             .mockResolvedValueOnce([
                 { id: "orphan-fallback-1", discoveryBatchId: null },
             ]); // orphaned jobs for second completed download
+        prisma.downloadJob.updateManyAndReturn.mockResolvedValueOnce([
+            { id: "orphan-fallback-1", discoveryBatchId: null },
+        ]);
         prisma.downloadJob.count.mockResolvedValueOnce(1);
 
         (queueCleaner as any).isRunning = true;
@@ -833,11 +1016,16 @@ describe("queueCleaner", () => {
                 },
             },
         });
-        expect(prisma.downloadJob.updateMany).toHaveBeenCalledWith({
-            where: { id: { in: ["orphan-fallback-1"] } },
+        expect(prisma.downloadJob.updateManyAndReturn).toHaveBeenCalledWith({
+            select: { id: true, discoveryBatchId: true },
+            where: {
+                status: { in: ["pending", "processing"] },
+                id: { in: ["orphan-fallback-1"] },
+            },
             data: {
                 status: "completed",
                 completedAt: expect.any(Date),
+                error: null,
             },
         });
 

@@ -128,7 +128,7 @@ describe("album download queue processor", () => {
         );
         mockDownloadJobFindUnique.mockResolvedValue({ status: "processing" });
         mockDownloadJobUpdate.mockResolvedValue({});
-        mockDownloadJobUpdateMany.mockResolvedValue({ count: 1 });
+        mockDownloadJobUpdateMany.mockReset().mockResolvedValue({ count: 1 });
         mockExtendSchedulerClaim.mockResolvedValue(true);
         mockProcessTidalDownload.mockResolvedValue(undefined);
         mockProcessYoutubeDownload.mockResolvedValue(undefined);
@@ -146,6 +146,57 @@ describe("album download queue processor", () => {
 
     afterEach(() => {
         jest.useRealTimers();
+    });
+
+    it.each(["cancelled", "exhausted", null])(
+        "skips a %s row before routing a redelivery",
+        async (status) => {
+            mockDownloadJobFindUnique.mockResolvedValueOnce(
+                status && { status },
+            );
+            const progress = jest.fn().mockResolvedValue(undefined);
+            await processAlbumDownload({ data: payload, progress } as any);
+
+            expect(mockResolveAlbumDownloadRouting).not.toHaveBeenCalled();
+            expect(mockProcessTidalDownload).not.toHaveBeenCalled();
+            expect(progress).toHaveBeenLastCalledWith(100);
+        },
+    );
+
+    it.each(["lidarr", "soulseek", "tidal", "youtube"] as const)(
+        "skips %s dispatch when cancellation wins after routing",
+        async (source) => {
+            mockResolveAlbumDownloadRouting.mockResolvedValueOnce(
+                dispatchRouting(source),
+            );
+            mockDownloadJobUpdateMany.mockResolvedValueOnce({ count: 0 });
+            const progress = jest.fn().mockResolvedValue(undefined);
+            await processAlbumDownload({ data: payload, progress } as any);
+
+            expect(mockStartDownload).not.toHaveBeenCalled();
+            expect(mockProcessTidalDownload).not.toHaveBeenCalled();
+            expect(mockProcessYoutubeDownload).not.toHaveBeenCalled();
+            expect(mockProcessSoulseekDownload).not.toHaveBeenCalled();
+            expect(progress).toHaveBeenLastCalledWith(100);
+        },
+    );
+
+    it("does not overwrite cancellation when provider resolution fails", async () => {
+        mockResolveAlbumDownloadRouting.mockResolvedValueOnce({
+            kind: "fail",
+            job: routingJob,
+            resolution: {
+                source: "lidarr",
+                error: "No source",
+                statusText: "Failed",
+            },
+        });
+        mockDownloadJobUpdateMany.mockResolvedValueOnce({ count: 0 });
+        await processAlbumDownload({
+            data: payload,
+            progress: jest.fn(),
+        } as any);
+        expect(mockDownloadJobUpdate).not.toHaveBeenCalled();
     });
 
     it("acquires the claim before dispatching a TIDAL-routed album", async () => {

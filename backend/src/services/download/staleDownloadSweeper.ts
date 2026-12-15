@@ -61,6 +61,7 @@ export function classifyStaleDownloadJobs(
         const startedAt = getStartedAt(job, metadata);
         if (job.status === "pending") {
             if (
+                !job.startedAt &&
                 !isAlbumDownloadQueueOwned(metadata) &&
                 job.createdAt.getTime() < pendingCutoff
             ) {
@@ -93,25 +94,25 @@ function getStartedAt(
     return new Date(metadata.startedAt).getTime();
 }
 
-async function failStalePendingJobs(jobs: DownloadJob[]): Promise<Set<string>> {
-    const batchIds = new Set<string>();
-    if (jobs.length === 0) return batchIds;
+async function failStalePendingJobs(jobs: DownloadJob[]) {
+    if (jobs.length === 0) return [];
     logger.debug(
         `\n⏰ Found ${jobs.length} stuck PENDING jobs (never started)`,
     );
     sessionLog("CLEANUP", `Found ${jobs.length} stuck PENDING jobs`);
-    for (const job of jobs) {
-        if (job.discoveryBatchId) batchIds.add(job.discoveryBatchId);
-    }
-    await prisma.downloadJob.updateMany({
-        where: { id: { in: jobs.map(({ id }) => id) } },
+    return prisma.downloadJob.updateManyAndReturn({
+        select: { discoveryBatchId: true },
+        where: {
+            id: { in: jobs.map(({ id }) => id) },
+            status: "pending",
+            startedAt: null,
+        },
         data: {
             status: "failed",
             error: "Download never started - timed out",
             completedAt: new Date(),
         },
     });
-    return batchIds;
 }
 
 async function checkDiscoveryBatches(batchIds: Set<string>): Promise<void> {
@@ -243,10 +244,14 @@ export async function markStaleJobsAsFailed(
         (snapshot, downloadId) =>
             lidarrService.isDownloadActiveInSnapshot(snapshot, downloadId),
     );
-    const pendingBatchIds = await failStalePendingJobs(
-        classified.stalePendingJobs,
+    const failed = await failStalePendingJobs(classified.stalePendingJobs);
+    await checkDiscoveryBatches(
+        new Set(
+            failed.flatMap((job) =>
+                job.discoveryBatchId ? [job.discoveryBatchId] : [],
+            ),
+        ),
     );
-    await checkDiscoveryBatches(pendingBatchIds);
     await extendActiveJobs(classified.jobsToExtend);
     const processingBatchIds = new Set<string>();
     for (const job of classified.staleProcessingJobs) {
@@ -254,8 +259,5 @@ export async function markStaleJobsAsFailed(
         if (batchId) processingBatchIds.add(batchId);
     }
     await checkDiscoveryBatches(processingBatchIds);
-    return (
-        classified.stalePendingJobs.length +
-        classified.staleProcessingJobs.length
-    );
+    return failed.length + classified.staleProcessingJobs.length;
 }
