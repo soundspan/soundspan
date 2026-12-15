@@ -254,6 +254,45 @@ test("renders controlled active, history, and social content", async () => {
     }
 });
 
+async function renderImports(isOpen = true) {
+    const { ActivityPanel } =
+        await import("../../components/layout/ActivityPanel");
+    return renderToStaticMarkup(
+        React.createElement(ActivityPanel, {
+            isOpen,
+            onToggle: () => undefined,
+            activeTab: "imports",
+        }),
+    );
+}
+
+test("selecting Imports renders the same job view on desktop, mobile and tablet", async () => {
+    for (const device of ["desktop", "mobile", "tablet"]) {
+        state.isMobile = device === "mobile";
+        state.isTablet = device === "tablet";
+        const html = await renderImports();
+        assert.equal(html.match(/imports-tab/g)?.length, 1, device);
+        assert.doesNotMatch(html, /notifications-tab|history-tab|active-tab/);
+        assert.equal(html.match(/aria-pressed="true"/g)?.length, 1, device);
+    }
+});
+
+test("closed panels do not mount import polling", async () => {
+    assert.doesNotMatch(await renderImports(false), /imports-tab/);
+    state.isMobile = true;
+    assert.equal(await renderImports(false), "");
+});
+
+test("an Imports selection never bypasses admin checks on either layout", async () => {
+    state.userRole = "user";
+    for (const mobile of [false, true]) {
+        state.isMobile = mobile;
+        const html = await renderImports();
+        assert.doesNotMatch(html, /imports-tab|title="Imports"/);
+        assert.match(html, /notifications-tab/);
+    }
+});
+
 test("returns null for closed mobile panel", async () => {
     state.isMobile = true;
 

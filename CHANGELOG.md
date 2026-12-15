@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The Imports tab shows the current admin’s background playlist imports in both desktop and mobile Activity.
 - A restarted worker resumes the saved YouTube Music album transfer. Soundspan checks for an outstanding YouTube Music or TIDAL submission before starting another download. Late provider responses preserve cancelled jobs.
 - Queue recovery checks artist expansions in their own queue and restores lost album entries even if the original transfer was dismissed in Activity.
 - Activity and playlist retries check that the pending track belongs to the playlist. A delayed queue error or failed library scan preserves the download result. Retry errors omit provider details.
