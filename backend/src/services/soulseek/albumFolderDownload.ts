@@ -1,5 +1,5 @@
-import PQueue from "p-queue";
 import type { SearchTrackResult, TrackMatch } from "../soulseek";
+import { mapWithConcurrency, validateTrackBatch } from "../trackBatch";
 import {
     albumFolderKey,
     groupFolderCandidates,
@@ -132,14 +132,17 @@ async function runDownloads(
     selectedKey: string | null,
     dependencies: AlbumFolderDownloadDependencies,
 ): Promise<AlbumBatchDownloadResult> {
-    const queue = new PQueue({ concurrency });
-    const promises = searches.map((search) => {
-        const matches = selectedKey
-            ? matchesInFolderFirst(search.result.allMatches, selectedKey)
-            : search.result.allMatches;
-        return queue.add(() => downloadSearch(search, matches, dependencies));
-    });
-    return summarizeDownloads(await Promise.all(promises));
+    const outcomes = await mapWithConcurrency(
+        searches,
+        concurrency,
+        (search) => {
+            const matches = selectedKey
+                ? matchesInFolderFirst(search.result.allMatches, selectedKey)
+                : search.result.allMatches;
+            return downloadSearch(search, matches, dependencies);
+        },
+    );
+    return summarizeDownloads(outcomes);
 }
 
 function decideFolder(
@@ -168,6 +171,7 @@ export async function downloadAlbumBatch(
     concurrency: number,
     dependencies: AlbumFolderDownloadDependencies,
 ): Promise<AlbumBatchDownloadResult> {
+    validateTrackBatch(searches, concurrency);
     if (!isAlbumShapedBatch(searches.map(({ track }) => track))) {
         return runDownloads(searches, concurrency, null, dependencies);
     }

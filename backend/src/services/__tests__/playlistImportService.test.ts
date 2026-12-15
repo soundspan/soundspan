@@ -773,6 +773,31 @@ describe("PlaylistImportService", () => {
     });
 
     describe("native provider resolution", () => {
+        it("refuses oversized source lists before loading the library or matching", async () => {
+            mockSpotifyService.parseUrl.mockReturnValue({
+                type: "playlist",
+                id: "large",
+            });
+            mockSpotifyService.getPlaylist.mockResolvedValueOnce({
+                name: "Large",
+                tracks: Array(100_001).fill({ artist: "A", title: "T" }),
+            });
+            const library = mockPrisma.track.findMany.mockImplementationOnce(
+                async () => {
+                    throw new Error("library read");
+                },
+            );
+            await expect(
+                playlistImportService.previewImport(
+                    "user_1",
+                    "https://open.spotify.com/playlist/large",
+                ),
+            ).rejects.toThrow(RangeError);
+            expect(library).not.toHaveBeenCalled();
+            expect(
+                mockTrackMappingService.upsertTrackYtMusic,
+            ).not.toHaveBeenCalled();
+        });
         it("YouTube playlist: creates TrackYtMusic directly from videoId without search", async () => {
             mockSpotifyService.parseUrl.mockReturnValue(null);
 
@@ -1529,6 +1554,20 @@ D:\\Exports\\Mixes\\Filename Winner.mp3
             },
         };
 
+        it("rejects oversized previews before opening the playlist transaction", async () => {
+            const input = {
+                ...previewData,
+                resolved: Array(100_001).fill(previewData.resolved[0]),
+            };
+            await expect(
+                playlistImportService.importPlaylist("user_1", input),
+            ).rejects.toThrow(RangeError);
+            expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+            expect(
+                mockTrackMappingService.createMapping,
+            ).not.toHaveBeenCalled();
+        });
+
         it("creates playlist from provided preview data without re-fetching", async () => {
             await playlistImportService.importPlaylist("user_1", previewData);
 
@@ -1555,6 +1594,33 @@ D:\\Exports\\Mixes\\Filename Winner.mp3
             expect(mockTrackMappingService.createMapping).toHaveBeenCalledTimes(
                 2,
             );
+        });
+
+        it("keeps the committed playlist and sibling mappings when a mapping fails", async () => {
+            mockTrackMappingService.createMapping.mockRejectedValueOnce(
+                new Error("private-marker"),
+            );
+            const result = await playlistImportService.importPlaylist(
+                "user_1",
+                previewData,
+                "private-marker",
+            );
+            expect(result).toEqual({
+                playlistId: "playlist_1",
+                summary: previewData.summary,
+            });
+            expect(mockTrackMappingService.createMapping).toHaveBeenCalledTimes(
+                2,
+            );
+            expect(mockLogger.warn).toHaveBeenCalledWith(
+                "Track mapping creation failed after import",
+            );
+            expect(
+                JSON.stringify([
+                    mockLogger.warn.mock.calls,
+                    mockLogger.info.mock.calls,
+                ]),
+            ).not.toContain("private-marker");
         });
 
         it("uses overrideName when provided", async () => {

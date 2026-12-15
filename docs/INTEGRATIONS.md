@@ -154,6 +154,8 @@ without a linked account, subject to sidecar availability and provider behavior.
 
 ## Track Mapping and Playlist Import APIs
 
+Playlist matching and Soulseek downloads use a fixed number of workers and keep results in input order. A batch can contain up to 100,000 entries. Provider limits, upload limits and request size limits still apply.
+
 soundspan also exposes provider mapping and playlist import routes for cross-provider workflows:
 
 | Endpoint                                 | Purpose                                                              |

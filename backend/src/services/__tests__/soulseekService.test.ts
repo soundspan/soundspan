@@ -1424,6 +1424,33 @@ describe("soulseek service", () => {
         },
     );
 
+    it.each([
+        [1, 11],
+        [100_001, 1],
+    ])(
+        "rejects %i tracks at concurrency %i before any search",
+        async (size, concurrency) => {
+            const track = { artist: "Artist", title: "Song", album: "Album" };
+            const tracks = new Array<typeof track>(size);
+            tracks[0] = track;
+            const search = jest
+                .spyOn(soulseekService, "searchTrack")
+                .mockResolvedValue({
+                    found: false,
+                    bestMatch: null,
+                    allMatches: [],
+                });
+            await expect(
+                soulseekService.searchAndDownloadBatch(
+                    tracks,
+                    "/music",
+                    concurrency,
+                ),
+            ).rejects.toBeInstanceOf(RangeError);
+            expect(search).not.toHaveBeenCalled();
+        },
+    );
+
     it("keeps the other searches when one track rejects", async () => {
         const match = makeTrackMatch();
         jest.spyOn(soulseekService, "searchTrack")

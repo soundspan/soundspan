@@ -251,6 +251,7 @@ Start-here guide for business logic modules in `backend/src/services`.
 | `backend/src/services/tidalStreaming.ts` | Core |
 | `backend/src/services/trackMappingService.ts` | Core |
 | `backend/src/services/trackAlbumResolution.ts` | Bounded external-track to MusicBrainz release-group resolution |
+| `backend/src/services/trackBatch.ts` | Fixed worker pool for ordered playlist import and Soulseek track batches |
 | `backend/src/services/trackDeletion.ts` | Transactional track deletion and former-album loudness refresh |
 | `backend/src/services/trackEmbeddings.ts` | Transactional vibe pgvector reads, writes, generation finalization, ANN queries, and embedding counts |
 | `backend/src/services/trackIdentityMatcher.ts` | Durable track move identity matching |
