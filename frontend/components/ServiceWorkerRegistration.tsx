@@ -3,7 +3,7 @@
 import { useEffect, useMemo } from "react";
 import { useAuth } from "@/lib/auth-context";
 import { useLatestRef } from "@/hooks/useLatestRef";
-import { createPlaybackStorageKeys } from "@/lib/playback-storage";
+import { createPlaybackStorageKeys } from "@/lib/playbackStorage";
 import { createFrontendLogger } from "@/lib/logger";
 import { readMigratingStorageItem } from "@/lib/storage-migration";
 

@@ -16,7 +16,7 @@ import type {
     RemoteMediaSource,
     UnifiedTrackSource,
 } from "@soundspan/media-metadata-contract";
-import { clearSavedPlayback } from "./playback-restoration";
+import { clearSavedPlayback } from "./playbackRestoration";
 import { normalizeQueueIndex } from "./playback-state-reconciliation";
 import {
     readMigratingStorageItem as readStorage,
@@ -30,13 +30,13 @@ import {
     createPlaybackStorageKeys,
     PlaybackStorageContext,
     usePlaybackStorage,
-} from "./playback-storage";
+} from "./playbackStorage";
 import { resolveInitialAudioVolume } from "@/lib/audio-volume";
 import { AudioVolumeModeContext } from "@/lib/audio-volume-mode-context";
 import { normalizeQueueItems, type QueueItem } from "@/lib/queue-item";
 import { frontendLogger as sharedFrontendLogger } from "@/lib/logger";
 
-export { isAuthExpiryError } from "./playback-restoration";
+export { isAuthExpiryError } from "./playbackRestoration";
 
 /** Player layout preference for this device. */
 export type PlayerMode = "full" | "mini" | "overlay";

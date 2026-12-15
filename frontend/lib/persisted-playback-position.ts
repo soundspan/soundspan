@@ -2,7 +2,7 @@ import {
     readMigratingStorageItem,
     writeMigratingStorageItem,
 } from "./storage-migration";
-import type { PlaybackStorageKeys } from "./playback-storage";
+import type { PlaybackStorageKeys } from "./playbackStorage";
 
 /** Resume only the active listener's matching track. */
 export function readPersistedTrackPosition(

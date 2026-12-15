@@ -27,7 +27,7 @@ import {
     resolveTrackFormatHint,
     shouldAttemptRecoveryOnUnexpectedPause,
 } from "./audioPlaybackOrchestratorPolicy";
-import { usePlaybackStorage } from "@/lib/playback-storage";
+import { usePlaybackStorage } from "@/lib/playbackStorage";
 import { readPersistedTrackPosition } from "@/lib/persisted-playback-position";
 import { playbackStateMachine } from "@/lib/audio";
 import { useQueryClient } from "@tanstack/react-query";
@@ -87,7 +87,7 @@ export const AudioPlaybackOrchestrator = memo(
             setCurrentTime,
             setCurrentTimeFromEngine,
             setDuration,
-            setIsPlaying,
+            setIsPlayingFromEngine: setIsPlaying,
             isBuffering,
             setIsBuffering,
             setTargetSeekPosition,

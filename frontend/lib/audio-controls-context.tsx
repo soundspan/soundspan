@@ -67,8 +67,8 @@ import { writePlaybackAdvanceOrigin } from "@/lib/audio-engine/playbackAdvanceOr
 import type { PlaybackAdvanceOrigin } from "@/lib/audio-engine/playbackAdvanceOrigin";
 import { toAddToPlaylistRef } from "@/lib/trackRef";
 import { writeMigratingStorageItem } from "./storage-migration";
-import { usePlaybackStorage } from "./playback-storage";
-import { queueDebugLog } from "./queue-debug";
+import { usePlaybackStorage } from "./playbackStorage";
+import { queueDebugLog } from "./queueDebug";
 
 // How long queue dispatch waits for an episode's saved-progress lookup
 // before starting the episode from the beginning. The lookup result is

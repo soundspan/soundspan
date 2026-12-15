@@ -6,8 +6,8 @@ import {
     isAuthExpiryError,
     refreshSpokenProgress,
     restorePlayback,
-} from "@/lib/playback-restoration";
-import { usePlaybackStorage } from "@/lib/playback-storage";
+} from "@/lib/playbackRestoration";
+import { usePlaybackStorage } from "@/lib/playbackStorage";
 import { useLatestRef } from "./useLatestRef";
 import { resolvePollingJitter } from "./pollingCadence";
 

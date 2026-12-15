@@ -14,7 +14,7 @@ import { useAuth } from "@/lib/auth-context";
 import { useToast } from "@/lib/toast-context";
 import { useAudiobooksQuery } from "@/hooks/useQueries";
 import { removeMigratingStorageItem } from "@/lib/storage-migration";
-import { usePlaybackStorage } from "@/lib/playback-storage";
+import { usePlaybackStorage } from "@/lib/playbackStorage";
 import { Book, ListTree, Shuffle } from "lucide-react";
 import { shuffleArray } from "@/utils/shuffle";
 import { BRAND_NAME } from "@/lib/brand";

@@ -61,7 +61,7 @@ test("localStorage resume snapshot stores the full-precision engine clock, not t
     const { AudioPlaybackProvider, usePlaybackStatus } =
         await import("../../lib/audio-playback-context");
     const { createPlaybackStorageKeys } =
-        await import("../../lib/playback-storage");
+        await import("../../lib/playbackStorage");
     const { readMigratingStorageItem } =
         await import("../../lib/storage-migration");
     const currentTimeKey = createPlaybackStorageKeys("listener").CURRENT_TIME;

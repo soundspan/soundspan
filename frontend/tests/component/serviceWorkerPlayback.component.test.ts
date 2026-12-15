@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { after, mock, test } from "node:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { act, createElement } from "react";
-import { createPlaybackStorageKeys } from "../../lib/playback-storage";
+import { createPlaybackStorageKeys } from "../../lib/playbackStorage";
 
 GlobalRegistrator.register();
 (

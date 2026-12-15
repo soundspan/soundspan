@@ -21,7 +21,7 @@ import {
 } from "@/lib/storage-migration";
 import { PLAYBACK_PROGRESS_SAVE_INTERVAL_MS } from "@/lib/playback-state-cadence";
 import { resolveMachinePlaybackIntent } from "@/lib/playback-intent";
-import { usePlaybackStorage } from "./playback-storage";
+import { usePlaybackStorage } from "./playbackStorage";
 import {
     readPersistedTrackPosition,
     saveTrackPosition,
@@ -95,6 +95,8 @@ export interface PlaybackStatusContextType {
     playbackState: PlaybackState;
     streamProfile: PlaybackStreamProfile | null;
     setIsPlaying: (playing: boolean) => void;
+    /** Apply an engine notification without invalidating a pending listener restore. */
+    setIsPlayingFromEngine: (playing: boolean) => void;
     setCurrentTime: (time: number) => void;
     setCurrentTimeFromEngine: (
         time: number,
@@ -702,6 +704,7 @@ export function AudioPlaybackProvider({ children }: { children: ReactNode }) {
             playbackState,
             streamProfile,
             setIsPlaying: requestPlaying,
+            setIsPlayingFromEngine: setIsPlaying,
             // Exposed under the stable public name; routes every external setter
             // through the ref-syncing full-precision publisher (roadmap F12).
             setCurrentTime: publishCurrentTime,

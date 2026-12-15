@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { after, afterEach, beforeEach, mock, test } from "node:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { act, createElement } from "react";
-import { createPlaybackStorageKeys } from "../../lib/playback-storage";
+import { createPlaybackStorageKeys } from "../../lib/playbackStorage";
 
 GlobalRegistrator.register();
 (
@@ -701,4 +701,28 @@ test("a spoken progress refresh can complete before a matching server play inten
     await act(async () => save.resolve(null));
     assert.equal(player.read().status.isPlaying, true);
     assert.equal(player.read().progress.currentTime, 20);
+});
+
+test("automatic engine playback keeps a pending pause from the signed-in server", async () => {
+    const keys = createPlaybackStorageKeys("one");
+    assert.ok(keys.CURRENT_TRACK && keys.PLAYBACK_TYPE && keys.IS_PLAYING);
+    localStorage.setItem(keys.CURRENT_TRACK.current, JSON.stringify(track));
+    localStorage.setItem(keys.PLAYBACK_TYPE.current, "track");
+    localStorage.setItem(keys.IS_PLAYING.current, "true");
+    const response = Promise.withResolvers<
+        typeof server & { isPlaying: boolean }
+    >();
+    api.getPlaybackState.mock.mockImplementation(() => response.promise);
+    await player.open("one");
+    await act(async () => player.read().status.setIsPlayingFromEngine(true));
+    assert.equal(player.read().status.isPlaying, true);
+    await act(async () =>
+        response.resolve({
+            ...server,
+            isPlaying: false,
+            updatedAt: "2099-01-01T00:00:00Z",
+        }),
+    );
+    assert.equal(player.read().state.currentTrack?.id, track.id);
+    assert.equal(player.read().status.isPlaying, false);
 });
