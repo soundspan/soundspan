@@ -110,7 +110,7 @@ soundspan supports optional integrations for discovery, downloads, and client co
 - Audiobookshelf
 - Soulseek
 - YouTube Music
-- TIDAL (streaming + downloads)
+- TIDAL streaming and [downloads](docs/INTEGRATIONS.md#tidal-downloads) with separate listener and admin accounts
 - Last.fm and ListenBrainz scrobbling
 - AcoustID track identification
 - OpenSubsonic-compatible `/rest` API
