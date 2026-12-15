@@ -213,12 +213,9 @@ class TidalService {
                         "Tidal credential decryption returned empty",
                     );
                 }
-            } catch (err) {
+            } catch {
                 if (config.settingsDecryptFailClosed) {
-                    logger.error(
-                        "[TIDAL] Credential decryption failed closed:",
-                        err,
-                    );
+                    tidalLogger.error("Credential decryption failed closed");
                     return null;
                 }
                 accessToken = settings.tidalAccessToken;
@@ -235,8 +232,8 @@ class TidalService {
                     settings.tidalFileTemplate ||
                     "{album.artist}/{album.title}/{item.number:02d}. {item.title}",
             };
-        } catch (err) {
-            logger.error("[TIDAL] Failed to read credentials:", err);
+        } catch {
+            tidalLogger.error("Failed to read credentials");
             return null;
         }
     }
@@ -283,11 +280,8 @@ class TidalService {
             });
 
             return true;
-        } catch (err: any) {
-            logger.error(
-                "[TIDAL] Token refresh failed:",
-                err.response?.data || err.message,
-            );
+        } catch {
+            tidalLogger.error("Token refresh failed");
             return false;
         }
     }

@@ -9,6 +9,7 @@ import { deezerService } from "./deezer";
 import { rateLimiter } from "./rateLimiter";
 import { normalizeToArray } from "../utils/normalize";
 import { stripAlbumEdition } from "../utils/artistNormalization";
+import { LASTFM_API_URL } from "./lastfmApi";
 
 interface SimilarArtist {
     name: string;
@@ -27,7 +28,7 @@ class LastFmService {
         this.envApiKey = config.lastfm.apiKey;
         this.apiKey = this.envApiKey;
         this.client = axios.create({
-            baseURL: "https://ws.audioscrobbler.com/2.0/",
+            baseURL: LASTFM_API_URL,
             timeout: 10000,
         });
     }

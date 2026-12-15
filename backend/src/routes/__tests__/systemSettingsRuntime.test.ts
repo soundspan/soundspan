@@ -1,9 +1,34 @@
 import axios from "axios";
+import type { LookupAddress } from "node:dns";
+import { isIP } from "node:net";
 import { Request, Response } from "express";
 
 type AuthFailureMode = "ok" | "unauthorized" | "forbidden";
 const authFailureState = { mode: "ok" as AuthFailureMode };
 const mockQueueCleanerLogError = jest.fn();
+const mockConnectionLog = jest.fn();
+const mockAdminLookup = jest.fn();
+jest.mock("node:dns/promises", () => ({
+    lookup: (...args: unknown[]) => mockAdminLookup(...args),
+}));
+
+function addressRecord(address: string): LookupAddress {
+    return { address, family: isIP(address) };
+}
+
+function deferLookup() {
+    let finish!: (answers: LookupAddress[]) => void;
+    const delayed = new Promise<LookupAddress[]>((resolve) => {
+        finish = resolve;
+    });
+    return { delayed, finish };
+}
+const mockConnectionLogger = {
+    debug: mockConnectionLog,
+    info: mockConnectionLog,
+    warn: mockConnectionLog,
+    error: mockConnectionLog,
+};
 
 const mockRequireAuth = jest.fn(
     async (_req: Request, res: Response, next: () => void) => {
@@ -30,16 +55,17 @@ jest.mock("../../middleware/auth", () => ({
 
 jest.mock("../../utils/logger", () => ({
     logger: {
-        debug: jest.fn(),
-        info: jest.fn(),
-        warn: jest.fn(),
-        error: jest.fn(),
-        child: jest.fn(() => ({
-            debug: jest.fn(),
-            info: jest.fn(),
-            warn: jest.fn(),
-            error: mockQueueCleanerLogError,
-        })),
+        ...mockConnectionLogger,
+        child: jest.fn((scope: string) =>
+            scope === "SystemSettings"
+                ? mockConnectionLogger
+                : {
+                      debug: jest.fn(),
+                      info: jest.fn(),
+                      warn: jest.fn(),
+                      error: mockQueueCleanerLogError,
+                  },
+        ),
     },
 }));
 
@@ -240,6 +266,9 @@ describe("systemSettings runtime routes", () => {
 
     beforeEach(() => {
         jest.clearAllMocks();
+        mockAdminLookup
+            .mockReset()
+            .mockResolvedValue([addressRecord("172.18.0.4")]);
         authFailureState.mode = "ok";
         mockSystemSettingsFindUnique.mockResolvedValue({
             id: "default",
@@ -1151,17 +1180,12 @@ describe("systemSettings runtime routes", () => {
 
         expect(res.statusCode).toBe(400);
         expect(res.body).toEqual({
-            error: "URL must be a valid public HTTP(S) URL",
+            error: "Use a permitted HTTP(S) service URL",
         });
         expect(mockAxiosGet).not.toHaveBeenCalled();
     });
 
-    it("accepts Docker/LAN service hostnames for the admin connection test", async () => {
-        // Regression: the connection test must NOT DNS-resolve-and-reject
-        // private ranges — in the documented compose deployment Lidarr lives on
-        // the Docker bridge (http://lidarr:8686 resolves to 172.16/12), and an
-        // admin probing their own integration is not an SSRF vector worth
-        // breaking that for. Only the string check applies here.
+    it("pins the Docker address while connecting directly to Lidarr", async () => {
         mockAxiosGet.mockResolvedValueOnce({
             status: 200,
             data: { version: "2.0.0" },
@@ -1174,11 +1198,252 @@ describe("systemSettings runtime routes", () => {
         await testLidarrHandler(req, res);
 
         expect(mockAxiosGet).toHaveBeenCalledTimes(1);
-        expect(res.statusCode).not.toBe(400);
+        expect(res.statusCode).toBe(200);
+        expect(mockAxiosGet).toHaveBeenCalledWith(
+            "api/v1/system/status",
+            expect.objectContaining({
+                headers: { "X-Api-Key": "key" },
+                baseURL: "http://lidarr:8686",
+                proxy: false,
+                maxRedirects: 0,
+                allowAbsoluteUrls: false,
+                timeout: 10000,
+            }),
+        );
+        const { httpAgent } = mockAxiosGet.mock.calls[0][1];
+        const connected = jest.fn();
+        httpAgent.options.lookup("lidarr", { all: true }, connected);
+        expect(connected).toHaveBeenCalledWith(null, [
+            addressRecord("172.18.0.4"),
+        ]);
+        expect(mockAdminLookup).toHaveBeenCalledTimes(1);
+    });
+
+    it("pins both LAN families for a TLS library behind a path prefix", async () => {
+        const approved = ["192.168.1.4", "fd30:35::4"].map(addressRecord);
+        mockAdminLookup.mockResolvedValueOnce(approved);
+        mockAxiosGet.mockResolvedValueOnce({ data: { libraries: [] } });
+        const body = { url: "https://Books.lan:13378/shelf/", apiKey: "key" };
+        const res = createRes();
+        await testAudiobookshelfHandler({ body }, res);
+        expect(res.statusCode).toBe(200);
+        expect(mockAdminLookup).toHaveBeenCalledWith("books.lan", {
+            all: true,
+            verbatim: true,
+        });
+        expect(mockAxiosGet).toHaveBeenCalledWith(
+            "api/libraries",
+            expect.objectContaining({
+                headers: { Authorization: "Bearer key" },
+                baseURL: "https://books.lan:13378/shelf",
+                proxy: false,
+                maxRedirects: 0,
+                allowAbsoluteUrls: false,
+                timeout: 5000,
+                maxContentLength: expect.any(Number),
+            }),
+        );
+        const { httpsAgent } = mockAxiosGet.mock.calls[0][1];
+        const connected = jest.fn();
+        approved[0].address = "127.0.0.1";
+        httpsAgent.options.lookup("books.lan", { family: 4 }, connected);
+        expect(connected).toHaveBeenLastCalledWith(null, "192.168.1.4", 4);
+        httpsAgent.options.lookup("books.lan", { family: 6 }, connected);
+        expect(connected).toHaveBeenLastCalledWith(null, "fd30:35::4", 6);
+        httpsAgent.options.lookup("elsewhere", { all: true }, connected);
+        expect(connected).toHaveBeenLastCalledWith(
+            expect.objectContaining({ code: "EOUTBOUNDBLOCKED" }),
+            "",
+            0,
+        );
+        expect(mockAdminLookup).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(["10.2.3.4", "93.184.216.34", "2606:4700:4700::1111"])(
+        "allows a service hostname resolving to %s",
+        async (address) => {
+            mockAdminLookup.mockResolvedValueOnce([addressRecord(address)]);
+            const res = createRes();
+            await testLidarrHandler(
+                { body: { url: "https://music.lan", apiKey: "key" } },
+                res,
+            );
+            expect(res.statusCode).toBe(200);
+            expect(mockAdminLookup).toHaveBeenCalledTimes(1);
+        },
+    );
+
+    it.each([
+        "127.0.0.1",
+        "169.254.169.254",
+        "0.0.0.0",
+        "100.64.0.1",
+        "192.0.2.1",
+        "224.0.0.1",
+        "::",
+        "::1",
+        "::ffff:7f00:1",
+        "::ffff:169.254.169.254",
+        "fe80::1",
+        "fe80::1%eth0",
+        "ff02::1",
+        "2001:db8::1",
+        "64:ff9b::7f00:1",
+        "fd00:ec2::254",
+        "fd20:ce::254",
+        "168.63.129.16",
+        "not-an-address",
+    ])(
+        "withholds both credentials if any DNS answer is %s",
+        async (address) => {
+            mockAdminLookup.mockResolvedValue([
+                addressRecord("10.1.2.3"),
+                addressRecord(address),
+            ]);
+            const body = { url: "http://service:8080", apiKey: "private-key" };
+            const lidarr = createRes(),
+                shelf = createRes();
+            await testLidarrHandler({ body }, lidarr);
+            await testAudiobookshelfHandler({ body }, shelf);
+            expect([lidarr.statusCode, shelf.statusCode]).toEqual([400, 400]);
+            expect(mockAxiosGet).not.toHaveBeenCalled();
+        },
+    );
+
+    it.each([
+        { answers: [] },
+        { answers: [{ address: "192.168.0.8", family: 6 }] },
+        { answers: Array(33).fill(addressRecord("10.0.0.3")) },
+    ])(
+        "rejects empty, inconsistent or excessive answer sets ($#)",
+        async ({ answers }) => {
+            mockAdminLookup.mockResolvedValueOnce(answers);
+            const res = createRes();
+            await testLidarrHandler(
+                { body: { url: "https://service", apiKey: "key" } },
+                res,
+            );
+            expect(res.statusCode).toBe(400);
+            expect(mockAxiosGet).not.toHaveBeenCalled();
+        },
+    );
+
+    it.each([
+        "http://name:password@lidarr",
+        "http://lidarr/?url=elsewhere",
+        "http://lidarr/#suffix",
+        "http://localhost.",
+        "http://library.internal.",
+        "http://10.0.1.4",
+        "http://[fd00::1]",
+        "http://168.63.129.16",
+        "http://[64:ff9b::7f00:1]",
+        "http://2130706433",
+        "http://lidarr\\@host",
+        "file:///etc/hosts",
+        "http://lidarr:0/",
+    ])(
+        "rejects invalid base URL %s before resolving or connecting",
+        async (url) => {
+            const res = createRes();
+            await testLidarrHandler({ body: { url, apiKey: "key" } }, res);
+            expect(res.statusCode).toBe(400);
+            expect(mockAdminLookup).not.toHaveBeenCalled();
+            expect(mockAxiosGet).not.toHaveBeenCalled();
+        },
+    );
+
+    it("checks public IP literals without asking DNS to replace them", async () => {
+        const res = createRes();
+        await testLidarrHandler(
+            { body: { url: "https://93.184.216.34", apiKey: "key" } },
+            res,
+        );
+        expect(res.statusCode).toBe(200);
+        expect(mockAdminLookup).not.toHaveBeenCalled();
+        expect(mockAxiosGet).toHaveBeenCalledWith(
+            "api/v1/system/status",
+            expect.objectContaining({
+                baseURL: "https://93.184.216.34",
+                proxy: false,
+            }),
+        );
+    });
+
+    it("cannot send credentials after an overdue DNS answer", async () => {
+        jest.useFakeTimers();
+        const { delayed, finish } = deferLookup();
+        mockAdminLookup.mockReturnValueOnce(delayed);
+        try {
+            const res = createRes();
+            const operation = testAudiobookshelfHandler(
+                { body: { url: "https://shelf", apiKey: "key" } },
+                res,
+            );
+            await jest.advanceTimersByTimeAsync(5001);
+            expect(res.statusCode).toBe(500);
+            finish([addressRecord("10.1.1.2")]);
+            await jest.advanceTimersByTimeAsync(0);
+            await operation;
+            expect(mockAxiosGet).not.toHaveBeenCalled();
+            expect(jest.getTimerCount()).toBe(0);
+        } finally {
+            finish([]);
+            jest.useRealTimers();
+        }
+    });
+
+    it("bounds unresolved lookups and releases capacity after they settle", async () => {
+        const { delayed, finish } = deferLookup();
+        mockAdminLookup.mockReturnValue(delayed);
+        const req = { body: { url: "http://lidarr", apiKey: "key" } };
+        const responses = Array.from({ length: 9 }, createRes);
+        const calls = responses.map((res) => testLidarrHandler(req, res));
+        try {
+            await new Promise<void>((resolve) => setImmediate(resolve));
+            expect(mockAdminLookup).toHaveBeenCalledTimes(8);
+            expect(responses[8].statusCode).toBe(500);
+        } finally {
+            finish([addressRecord("172.18.0.7")]);
+            await Promise.all(calls);
+        }
+        expect(mockAxiosGet).toHaveBeenCalledTimes(8);
+        const recovered = createRes();
+        await testLidarrHandler(req, recovered);
+        expect(recovered.statusCode).toBe(200);
+        expect(mockAdminLookup).toHaveBeenCalledTimes(9);
+    });
+
+    it("aborts a stalled HTTP test at the same deadline as DNS", async () => {
+        jest.useFakeTimers();
+        try {
+            mockAxiosGet.mockImplementationOnce(
+                (_url, options) =>
+                    new Promise((_resolve, reject) => {
+                        options.signal?.addEventListener(
+                            "abort",
+                            () => reject(new Error("aborted")),
+                            { once: true },
+                        );
+                    }),
+            );
+            const res = createRes();
+            const operation = testLidarrHandler(
+                { body: { url: "https://lidarr", apiKey: "key" } },
+                res,
+            );
+            await jest.advanceTimersByTimeAsync(10001);
+            expect(res.statusCode).toBe(500);
+            await operation;
+            expect(mockAxiosGet.mock.calls[0][1].signal.aborted).toBe(true);
+            expect(jest.getTimerCount()).toBe(0);
+        } finally {
+            jest.useRealTimers();
+        }
     });
 
     it("returns friendly message when Lidarr host is unresolved", async () => {
-        mockAxiosGet.mockRejectedValueOnce({
+        mockAdminLookup.mockRejectedValueOnce({
             code: "ENOTFOUND",
             message: "ENOTFOUND",
         });
@@ -1229,6 +1494,258 @@ describe("systemSettings runtime routes", () => {
 
         expect(res.statusCode).toBe(500);
         expect(res.body.details).toBe("Connection test failed");
+    });
+
+    it.each([
+        ["test-lidarr", { url: "http://lidarr:8686", apiKey: ["private-key"] }],
+        [
+            "test-audiobookshelf",
+            { url: "http://audiobookshelf:13378", apiKey: 1 },
+        ],
+        ["test-lastfm", { lastfmApiKey: { key: "private-key" } }],
+        ["test-fanart", { fanartApiKey: true }],
+        ["test-openai", { apiKey: ["private-key"] }],
+        ["test-openai", { apiKey: "private-key", model: { value: "x" } }],
+        ["test-soulseek", null],
+        ["test-spotify", { clientId: "test", clientSecret: ["private-key"] }],
+        ["tidal-auth/token", { device_code: ["private-code"] }],
+    ] as const)(
+        "rejects malformed %s credentials before provider work",
+        async (route, body) => {
+            const res = createRes();
+            await getRouteHandler(`/${route}`, "post")({ body }, res);
+            expect(res.statusCode).toBe(400);
+            expect(JSON.stringify(res.body)).not.toContain("private-");
+            expect(mockConnectionLog).not.toHaveBeenCalled();
+            expect(mockAxiosGet).not.toHaveBeenCalled();
+            expect(mockAxiosPost).not.toHaveBeenCalled();
+            expect(mockTestSoulseekCredentials).not.toHaveBeenCalled();
+            expect(mockTidalService.pollDeviceAuth).not.toHaveBeenCalled();
+        },
+    );
+
+    it.each([
+        ["lidarr", { error: "private-denial" }, mockAxiosGet, 500],
+        ["openai", { error: "private-denial" }, mockAxiosPost, 500],
+        ["audiobookshelf", { error: "private-denial" }, mockAxiosGet, 500],
+        [
+            "fanart",
+            { status: "error", error_message: "private-denial" },
+            mockAxiosGet,
+            500,
+        ],
+        ["fanart", {}, mockAxiosGet, 500],
+        ["lidarr", { version: { key: "private-version" } }, mockAxiosGet, 500],
+        ["openai", { model: { key: "private-model" } }, mockAxiosPost, 500],
+        [
+            "audiobookshelf",
+            { libraries: { length: "private-count" } },
+            mockAxiosGet,
+            500,
+        ],
+        ["spotify", { access_token: {} }, mockAxiosPost, 502],
+        ["lastfm", { artist: "private-artist" }, mockAxiosGet, 500],
+    ] as const)(
+        "rejects malformed successful %s replies",
+        async (provider, data, operation, status) => {
+            const body = {
+                url: "http://service:8080",
+                apiKey: "test",
+                clientId: "id",
+                clientSecret: "test",
+                lastfmApiKey: "test",
+                fanartApiKey: "test",
+            };
+            operation.mockResolvedValueOnce({ data });
+            const res = createRes();
+            await getRouteHandler(`/test-${provider}`, "post")({ body }, res);
+            expect(res.statusCode).toBe(status);
+            expect(JSON.stringify(res.body)).not.toContain("private-");
+            expect(mockConnectionLog.mock.calls).toEqual([
+                ["Connection test failed", { provider }],
+            ]);
+        },
+    );
+
+    it.each([
+        ["lidarr", { version: "2.0.0" }],
+        ["audiobookshelf", { libraries: [] }],
+        ["fanart", { artistthumb: [] }],
+    ] as const)(
+        "keeps the %s test key at the original destination",
+        async (provider, data) => {
+            mockAxiosGet.mockResolvedValueOnce({ data });
+            const res = createRes();
+            const body = {
+                url: "http://service:8080",
+                apiKey: "test",
+                fanartApiKey: "test",
+            };
+            await getRouteHandler(`/test-${provider}`, "post")({ body }, res);
+            expect(res.statusCode).toBe(200);
+            expect(mockAxiosGet).toHaveBeenCalledWith(
+                expect.any(String),
+                expect.objectContaining({ maxRedirects: 0 }),
+            );
+        },
+    );
+
+    it.each([
+        ["spotify", { access_token: "token" }],
+        ["openai", { model: "example" }],
+    ] as const)(
+        "keeps the %s test authorization at the original destination",
+        async (provider, data) => {
+            mockAxiosPost.mockResolvedValueOnce({ data });
+            const res = createRes();
+            const body = {
+                apiKey: "test",
+                clientId: "id",
+                clientSecret: "test",
+            };
+            await getRouteHandler(`/test-${provider}`, "post")({ body }, res);
+            expect(res.statusCode).toBe(200);
+            expect(mockAxiosPost).toHaveBeenCalledWith(
+                expect.any(String),
+                expect.anything(),
+                expect.objectContaining({ maxRedirects: 0 }),
+            );
+        },
+    );
+
+    it("sends the Last.fm test key to the HTTPS API without following redirects", async () => {
+        mockAxiosGet.mockResolvedValueOnce({ data: { artist: {} } });
+        const res = createRes();
+        await testLastfmHandler({ body: { lastfmApiKey: "test-key" } }, res);
+        expect(res.statusCode).toBe(200);
+        expect(mockAxiosGet).toHaveBeenCalledWith(
+            "https://ws.audioscrobbler.com/2.0/",
+            expect.objectContaining({
+                params: expect.objectContaining({ api_key: "test-key" }),
+                maxRedirects: 0,
+                timeout: 5000,
+            }),
+        );
+    });
+
+    it("keeps submitted accounts and provider data out of successful test logs", async () => {
+        const res = createRes();
+        await testSoulseekHandler(
+            { body: { username: "private-user", password: "private-pass" } },
+            res,
+        );
+        expect(res.body.soulseekUsername).toBe("private-user");
+        mockAxiosGet.mockResolvedValueOnce({
+            data: { version: "private-version" },
+        });
+        const lidarr = createRes();
+        await testLidarrHandler(
+            {
+                body: {
+                    url: "http://private-lidarr:8686",
+                    apiKey: "private-key",
+                },
+            },
+            lidarr,
+        );
+        expect(lidarr.statusCode).toBe(200);
+        expect(mockConnectionLog.mock.calls).toEqual([
+            ["Connection test succeeded", { provider: "soulseek" }],
+            ["Connection test succeeded", { provider: "lidarr" }],
+        ]);
+    });
+
+    it.each([
+        [
+            "lidarr",
+            { url: "http://private-lidarr:8686", apiKey: "private-key" },
+            mockAxiosGet,
+        ],
+        [
+            "audiobookshelf",
+            { url: "http://audiobookshelf:13378", apiKey: "private-key" },
+            mockAxiosGet,
+        ],
+        ["openai", { apiKey: "private-key" }, mockAxiosPost],
+        [
+            "spotify",
+            { clientId: "private-id", clientSecret: "private-secret" },
+            mockAxiosPost,
+        ],
+        ["fanart", { fanartApiKey: "private-key" }, mockAxiosGet],
+        ["lastfm", { lastfmApiKey: "private-key" }, mockAxiosGet],
+        [
+            "soulseek",
+            { username: "private-user", password: "private-pass" },
+            mockTestSoulseekCredentials,
+        ],
+        ["tidal", {}, mockTidalService.verifySession],
+    ] as const)(
+        "logs one safe event when %s rejects a test",
+        async (provider, body, operation) => {
+            operation.mockRejectedValueOnce({
+                message: "private-details",
+                code: "private-code",
+                response: { status: 503, data: { message: "private-body" } },
+            });
+            const res = createRes();
+            await getRouteHandler(`/test-${provider}`, "post")({ body }, res);
+            expect(res.statusCode).toBe(
+                ["spotify", "soulseek"].includes(provider) ? 502 : 500,
+            );
+            expect(JSON.stringify(res.body)).not.toContain("private-");
+            expect(mockConnectionLog.mock.calls).toEqual([
+                ["Connection test failed", { provider }],
+            ]);
+        },
+    );
+
+    it.each([
+        ["device", mockTidalService.initiateDeviceAuth],
+        ["token", mockTidalService.pollDeviceAuth],
+    ] as const)(
+        "omits the failing TIDAL %s payload from logs",
+        async (step, operation) => {
+            operation.mockRejectedValueOnce(new Error("private-code"));
+            const res = createRes();
+            await getRouteHandler(`/tidal-auth/${step}`, "post")(
+                { body: { device_code: "private-code" } },
+                res,
+            );
+            expect(res.statusCode).toBe(500);
+            expect(mockConnectionLog.mock.calls).toEqual([
+                ["TIDAL authentication failed", { step }],
+            ]);
+        },
+    );
+
+    it.each(["lidarr", "audiobookshelf", "lastfm", "fanart"])(
+        "maps a null %s rejection to a single safe failure",
+        async (provider) => {
+            mockAxiosGet.mockRejectedValueOnce(null);
+            const res = createRes();
+            const body = {
+                url: "http://lidarr:8686",
+                apiKey: "test",
+                lastfmApiKey: "test",
+                fanartApiKey: "test",
+            };
+            await getRouteHandler(`/test-${provider}`, "post")({ body }, res);
+            expect(res.statusCode).toBe(500);
+            expect(mockConnectionLog.mock.calls).toEqual([
+                ["Connection test failed", { provider }],
+            ]);
+        },
+    );
+
+    it("retains the Last.fm invalid-key code even without a status", async () => {
+        mockAxiosGet.mockRejectedValueOnce({
+            response: { data: { error: 10 } },
+        });
+        const res = createRes();
+        await testLastfmHandler({ body: { lastfmApiKey: "test" } }, res);
+        expect(res.statusCode).toBe(502);
+        expect(res.body).toEqual({ error: "Invalid Last.fm API key" });
     });
 
     it("validates Soulseek credentials and returns success/failure states", async () => {
@@ -1510,7 +2027,7 @@ describe("systemSettings runtime routes", () => {
 
         expect(res.statusCode).toBe(400);
         expect(res.body).toEqual({
-            error: "URL must be a valid public HTTP(S) URL",
+            error: "Use a permitted HTTP(S) service URL",
         });
         expect(mockAxiosGet).not.toHaveBeenCalled();
     });

@@ -6,8 +6,8 @@ import { getSystemSettings } from "../utils/systemSettings";
 import type { ScrobbleService } from "./scrobbleTypes";
 import { createLastFmApiSignature } from "./scrobbleSigning";
 import { z } from "zod";
+import { LASTFM_API_URL } from "./lastfmApi";
 
-const LASTFM_API_URL = "https://ws.audioscrobbler.com/2.0/";
 const LASTFM_APPROVAL_URL = "https://www.last.fm/api/auth/";
 const LISTENBRAINZ_VALIDATE_URL =
     "https://api.listenbrainz.org/1/validate-token";

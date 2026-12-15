@@ -13,6 +13,7 @@ Start-here guide for business logic modules in `backend/src/services`.
 | Service File | Area |
 | --- | --- |
 | `backend/src/services/acquisitionService.ts` | Discovery and playlist acquisition with per-request results for individual tracks |
+| `backend/src/services/adminConnectionTest.ts` | Direct, address-checked Lidarr and Audiobookshelf admin tests |
 | `backend/src/services/albumResolutionService.ts` | Core |
 | `backend/src/services/albumMatchPolicy.ts` | Shared fail-closed provider album artist/title matching policy |
 | `backend/src/services/albumDownloadJobs.ts` | Shared locked album download-job creation and active-job deduplication |
@@ -105,6 +106,7 @@ Start-here guide for business logic modules in `backend/src/services`.
 | `backend/src/services/importJobStore.ts` | Core |
 | `backend/src/services/itunes.ts` | Core |
 | `backend/src/services/lastfm.ts` | Core |
+| `backend/src/services/lastfmApi.ts` | HTTPS endpoint for metadata, connection tests and scrobbling |
 | `backend/src/services/libraryDownloadProcessor.ts` | Shared provider-backed library album download orchestration and fallback handoff |
 | `backend/src/services/libraryRadioBuilder.ts` | Core |
 | `backend/src/services/libraryRadioStationSelection.ts` | Shared Quick Start, genre, and decade radio selection |
@@ -181,6 +183,7 @@ Start-here guide for business logic modules in `backend/src/services`.
 | `backend/src/services/notificationService.ts` | Core |
 | `backend/src/services/outboundAddressPolicy.ts` | Shared outbound IP address classification policy |
 | `backend/src/services/outboundUrlSafety.ts` | Core |
+| `backend/src/services/pinnedLookup.ts` | Per-connection DNS lookup restricted to one host and its approved addresses |
 | `backend/src/services/playlistImportService.ts` | Core |
 | `backend/src/services/playlistMutationLock.ts` | Shared Playlist-first lock and ordinary item-mutation transactions |
 | `backend/src/services/playlistTrackResolution.ts` | Core |

@@ -4,8 +4,8 @@ import { decrypt } from "../utils/encryption";
 import { createLastFmApiSignature } from "./scrobbleSigning";
 import { resolveLastFmCredentials } from "./scrobbleConnections";
 import type { ScrobbleJobData } from "./scrobbleTypes";
+import { LASTFM_API_URL } from "./lastfmApi";
 
-const LASTFM_API_URL = "https://ws.audioscrobbler.com/2.0/";
 const LISTENBRAINZ_SUBMIT_URL = "https://api.listenbrainz.org/1/submit-listens";
 const SCROBBLE_HTTP_TIMEOUT_MS = 8_000;
 

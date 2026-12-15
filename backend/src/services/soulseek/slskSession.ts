@@ -65,8 +65,8 @@ export function createSoulseekClient(): SlskClient {
 function destroyQuietly(client: SlskClient): void {
     try {
         client.destroy();
-    } catch (error) {
-        logger.warn("Failed to destroy Soulseek client", { error });
+    } catch {
+        logger.warn("Failed to destroy Soulseek client");
     }
 }
 

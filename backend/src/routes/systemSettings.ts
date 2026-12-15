@@ -1,4 +1,5 @@
 import { Router } from "express";
+import axios from "axios";
 import { logger } from "../utils/logger";
 import { requireAuth, requireAdmin } from "../middleware/auth";
 import { prisma } from "../utils/db";
@@ -8,7 +9,7 @@ import { invalidateSystemSettingsCache } from "../utils/systemSettings";
 import { encrypt, decrypt } from "../utils/encryption";
 import { ENCRYPTED_SETTINGS_COLUMNS } from "../utils/encryptedColumns";
 import { BRAND_NAME, BRAND_SLUG } from "../config/brand";
-import { normalizeSafeOutboundUrl } from "../services/outboundUrlSafety";
+import { getAdminConnectionReply } from "../services/adminConnectionTest";
 import {
     sendInternalRouteError,
     sendRouteError,
@@ -18,6 +19,13 @@ import { federationInstanceNameSchema } from "./systemSettingsFederationSchema";
 import { isPlaybackSourceOrder } from "../services/playbackSourcePriority";
 import { invalidateUserProviderProfileCache } from "../services/listenTogetherResolution";
 import { testSoulseekCredentials } from "../services/soulseek/slskSession";
+import { LASTFM_API_URL } from "../services/lastfmApi";
+import {
+    connectionTests,
+    connectionReplies,
+    lidarrTestFailureDetails,
+    readConnectionFailure,
+} from "./systemSettingsConnectionTests";
 import {
     cancelQueuedQueueCleanerWorkerJob,
     enqueueQueueCleanerWorkerJob,
@@ -27,19 +35,11 @@ import {
     queueCleanerLog,
 } from "../services/systemSettingsQueueCleaner";
 const router = Router();
+const settingsLog = logger.child("SystemSettings");
 const WEBHOOK_NAME_ALIASES = [BRAND_NAME];
 const WEBHOOK_URL_ALIASES = [BRAND_SLUG];
 /** Shared validation message for admin outbound connection-test URLs. */
-const ADMIN_TEST_URL_ERROR = "URL must be a valid public HTTP(S) URL";
-function normalizeAdminTestUrl(url: string): string | null {
-    // Deliberately the STRING check only (no DNS resolution): admin connection
-    // tests legitimately target Docker-network and LAN hostnames
-    // (http://lidarr:8686 resolves to 172.16/12 in the documented compose
-    // deployment), the endpoints are admin-only, and an admin probing their own
-    // integrations is not the SSRF vector the DNS-resolving guard exists for.
-    const normalizedUrl = normalizeSafeOutboundUrl(url);
-    return normalizedUrl ? normalizedUrl.replace(/\/+$/, "") : null;
-}
+const ADMIN_TEST_URL_ERROR = "Use a permitted HTTP(S) service URL";
 
 /**
  * Safely decrypt a field, returning null if decryption fails
@@ -596,7 +596,7 @@ router.post("/", async (req, res) => {
  *       200:
  *         description: Lidarr connection successful
  *       400:
- *         description: URL and API key are required, and URL must be a valid public HTTP(S) URL
+ *         description: The test requires an API key and a permitted HTTP(S) service URL
  *       401:
  *         description: Not authenticated
  *       403:
@@ -607,61 +607,29 @@ router.post("/", async (req, res) => {
 // POST /system-settings/test-lidarr
 router.post("/test-lidarr", async (req, res) => {
     try {
-        const { url, apiKey } = req.body;
+        const input = connectionTests.service.safeParse(req.body);
+        if (!input.success)
+            return sendRouteError(res, 400, "URL and API key are required");
+        const { url, apiKey } = input.data;
 
-        logger.debug("[Lidarr Test] Testing connection to:", url);
-
-        if (!url || !apiKey) {
-            return res
-                .status(400)
-                .json({ error: "URL and API key are required" });
+        const response = await getAdminConnectionReply("lidarr", url, apiKey);
+        if (!response) {
+            return sendRouteError(res, 400, ADMIN_TEST_URL_ERROR);
         }
 
-        const normalizedUrl = normalizeAdminTestUrl(url);
-        if (!normalizedUrl) {
-            return res.status(400).json({ error: ADMIN_TEST_URL_ERROR });
-        }
-
-        const axios = require("axios");
-        const response = await axios.get(
-            `${normalizedUrl}/api/v1/system/status`,
-            {
-                headers: { "X-Api-Key": apiKey },
-                timeout: 10000,
-            },
-        );
-
-        logger.debug(
-            "[Lidarr Test] Connection successful, version:",
-            response.data.version,
-        );
+        const { version } = connectionReplies.lidarr.parse(response.data);
+        settingsLog.debug("Connection test succeeded", { provider: "lidarr" });
 
         res.json({
             success: true,
             message: "Lidarr connection successful",
-            version: response.data.version,
+            version,
         });
-    } catch (error: any) {
-        logger.error("[Lidarr Test] Error:", error.message);
-        logger.error(
-            "[Lidarr Test] Details:",
-            error.response?.data || error.code,
-        );
+    } catch (error) {
+        settingsLog.error("Connection test failed", { provider: "lidarr" });
+        const details = lidarrTestFailureDetails(error);
 
-        let details = "Connection test failed";
-        if (error.code === "ECONNREFUSED") {
-            details =
-                "Connection refused - check if Lidarr is running and accessible";
-        } else if (error.code === "ENOTFOUND") {
-            details = "Host not found - check the URL";
-        } else if (error.response?.status === 401) {
-            details = "Invalid API key";
-        }
-
-        res.status(500).json({
-            error: "Failed to connect to Lidarr",
-            details,
-        });
+        sendInternalRouteError(res, "Failed to connect to Lidarr", { details });
     }
 });
 
@@ -700,14 +668,12 @@ router.post("/test-lidarr", async (req, res) => {
 // POST /system-settings/test-openai
 router.post("/test-openai", async (req, res) => {
     try {
-        const { apiKey, model } = req.body;
-
-        if (!apiKey) {
+        const input = connectionTests.openai.safeParse(req.body);
+        if (!input.success)
             return sendRouteError(res, 400, "API key is required");
-        }
+        const { apiKey, model } = input.data;
 
-        const axios = require("axios");
-        const response = await axios.post(
+        const response = await axios.post<unknown>(
             "https://api.openai.com/v1/chat/completions",
             {
                 model: model || "gpt-3.5-turbo",
@@ -717,19 +683,18 @@ router.post("/test-openai", async (req, res) => {
             {
                 headers: { Authorization: `Bearer ${apiKey}` },
                 timeout: 10000,
+                maxRedirects: 0,
             },
         );
 
         res.json({
             success: true,
             message: "OpenAI connection successful",
-            model: response.data.model,
+            model: connectionReplies.openai.parse(response.data).model,
         });
-    } catch (error: any) {
-        logger.error("OpenAI test error:", error.message);
-        res.status(500).json({
-            error: "Failed to connect to OpenAI",
-        });
+    } catch {
+        settingsLog.error("Connection test failed", { provider: "openai" });
+        sendInternalRouteError(res, "Failed to connect to OpenAI");
     }
 });
 
@@ -768,40 +733,35 @@ router.post("/test-openai", async (req, res) => {
 // Test Fanart.tv connection
 router.post("/test-fanart", async (req, res) => {
     try {
-        const { fanartApiKey } = req.body;
-
-        if (!fanartApiKey) {
+        const input = connectionTests.fanart.safeParse(req.body);
+        if (!input.success)
             return sendRouteError(res, 400, "API key is required");
-        }
-
-        const axios = require("axios");
+        const { fanartApiKey } = input.data;
 
         // Test with a known artist (The Beatles MBID)
         const testMbid = "b10bbbfc-cf9e-42e0-be17-e2c3e1d2600d";
 
-        const response = await axios.get(
+        const response = await axios.get<unknown>(
             `https://webservice.fanart.tv/v3/music/${testMbid}`,
             {
                 params: { api_key: fanartApiKey },
                 timeout: 5000,
+                maxRedirects: 0,
             },
         );
 
-        // If we get here, the API key is valid
+        connectionReplies.fanart.parse(response.data);
         res.json({
             success: true,
             message: "Fanart.tv connection successful",
         });
-    } catch (error: any) {
-        logger.error("Fanart.tv test error:", error.message);
-        if (error.response?.status === 401) {
-            res.status(502).json({
-                error: "Invalid Fanart.tv API key",
-            });
+    } catch (error) {
+        settingsLog.error("Connection test failed", { provider: "fanart" });
+        const failure = readConnectionFailure(error);
+        if (failure.status === 401) {
+            sendRouteError(res, 502, "Invalid Fanart.tv API key");
         } else {
-            res.status(500).json({
-                error: "Failed to connect to Fanart.tv",
-            });
+            sendInternalRouteError(res, "Failed to connect to Fanart.tv");
         }
     }
 });
@@ -841,18 +801,15 @@ router.post("/test-fanart", async (req, res) => {
 // Test Last.fm connection
 router.post("/test-lastfm", async (req, res) => {
     try {
-        const { lastfmApiKey } = req.body;
-
-        if (!lastfmApiKey) {
+        const input = connectionTests.lastfm.safeParse(req.body);
+        if (!input.success)
             return sendRouteError(res, 400, "API key is required");
-        }
-
-        const axios = require("axios");
+        const { lastfmApiKey } = input.data;
 
         // Test with a known artist (The Beatles)
         const testArtist = "The Beatles";
 
-        const response = await axios.get("http://ws.audioscrobbler.com/2.0/", {
+        const response = await axios.get<unknown>(LASTFM_API_URL, {
             params: {
                 method: "artist.getinfo",
                 artist: testArtist,
@@ -860,32 +817,26 @@ router.post("/test-lastfm", async (req, res) => {
                 format: "json",
             },
             timeout: 5000,
+            maxRedirects: 0,
         });
 
         // If we get here and have artist data, the API key is valid
-        if (response.data.artist) {
+        if (connectionReplies.lastfm.safeParse(response.data).success) {
             res.json({
                 success: true,
                 message: "Last.fm connection successful",
             });
         } else {
-            res.status(500).json({
-                error: "Unexpected response from Last.fm",
-            });
+            settingsLog.error("Connection test failed", { provider: "lastfm" });
+            sendInternalRouteError(res, "Unexpected response from Last.fm");
         }
-    } catch (error: any) {
-        logger.error("Last.fm test error:", error.message);
-        if (
-            error.response?.status === 403 ||
-            error.response?.data?.error === 10
-        ) {
-            res.status(502).json({
-                error: "Invalid Last.fm API key",
-            });
+    } catch (error) {
+        settingsLog.error("Connection test failed", { provider: "lastfm" });
+        const failure = readConnectionFailure(error);
+        if (failure.status === 403 || failure.invalidLastFmKey) {
+            sendRouteError(res, 502, "Invalid Last.fm API key");
         } else {
-            res.status(500).json({
-                error: "Failed to connect to Last.fm",
-            });
+            sendInternalRouteError(res, "Failed to connect to Last.fm");
         }
     }
 });
@@ -914,7 +865,7 @@ router.post("/test-lastfm", async (req, res) => {
  *       200:
  *         description: Audiobookshelf connection successful
  *       400:
- *         description: URL and API key are required, and URL must be a valid public HTTP(S) URL
+ *         description: The test requires an API key and a permitted HTTP(S) service URL
  *       401:
  *         description: Not authenticated
  *       403:
@@ -927,43 +878,35 @@ router.post("/test-lastfm", async (req, res) => {
 // Test Audiobookshelf connection
 router.post("/test-audiobookshelf", async (req, res) => {
     try {
-        const { url, apiKey } = req.body;
+        const input = connectionTests.service.safeParse(req.body);
+        if (!input.success)
+            return sendRouteError(res, 400, "URL and API key are required");
+        const { url, apiKey } = input.data;
 
-        if (!url || !apiKey) {
-            return res
-                .status(400)
-                .json({ error: "URL and API key are required" });
+        const response = await getAdminConnectionReply(
+            "audiobookshelf",
+            url,
+            apiKey,
+        );
+        if (!response) {
+            return sendRouteError(res, 400, ADMIN_TEST_URL_ERROR);
         }
-
-        const normalizedUrl = normalizeAdminTestUrl(url);
-        if (!normalizedUrl) {
-            return res.status(400).json({ error: ADMIN_TEST_URL_ERROR });
-        }
-
-        const axios = require("axios");
-
-        const response = await axios.get(`${normalizedUrl}/api/libraries`, {
-            headers: {
-                Authorization: `Bearer ${apiKey}`,
-            },
-            timeout: 5000,
-        });
 
         res.json({
             success: true,
             message: "Audiobookshelf connection successful",
-            libraries: response.data.libraries?.length || 0,
+            libraries: connectionReplies.audiobookshelf.parse(response.data)
+                .libraries.length,
         });
-    } catch (error: any) {
-        logger.error("Audiobookshelf test error:", error.message);
-        if (error.response?.status === 401 || error.response?.status === 403) {
-            res.status(502).json({
-                error: "Invalid Audiobookshelf API key",
-            });
+    } catch (error) {
+        settingsLog.error("Connection test failed", {
+            provider: "audiobookshelf",
+        });
+        const failure = readConnectionFailure(error);
+        if (failure.status === 401 || failure.status === 403) {
+            sendRouteError(res, 502, "Invalid Audiobookshelf API key");
         } else {
-            res.status(500).json({
-                error: "Failed to connect to Audiobookshelf",
-            });
+            sendInternalRouteError(res, "Failed to connect to Audiobookshelf");
         }
     }
 });
@@ -1005,24 +948,20 @@ router.post("/test-audiobookshelf", async (req, res) => {
 // Test Soulseek connection (direct via slsk-client)
 router.post("/test-soulseek", async (req, res) => {
     try {
-        const { username, password } = req.body;
-
-        if (
-            typeof username !== "string" ||
-            typeof password !== "string" ||
-            !username ||
-            !password
-        ) {
-            return res.status(400).json({
-                error: "Soulseek username and password are required",
-            });
-        }
-
-        logger.debug(`[SOULSEEK-TEST] Testing connection as "${username}"...`);
+        const input = connectionTests.soulseek.safeParse(req.body);
+        if (!input.success)
+            return sendRouteError(
+                res,
+                400,
+                "Soulseek username and password are required",
+            );
+        const { username, password } = input.data;
 
         try {
             await testSoulseekCredentials(username, password);
-            logger.debug(`[SOULSEEK-TEST] Connected successfully`);
+            settingsLog.debug("Connection test succeeded", {
+                provider: "soulseek",
+            });
 
             res.json({
                 success: true,
@@ -1030,17 +969,19 @@ router.post("/test-soulseek", async (req, res) => {
                 soulseekUsername: username,
                 isConnected: true,
             });
-        } catch (connectError: any) {
-            logger.error(`[SOULSEEK-TEST] Error: ${connectError.message}`);
-            res.status(502).json({
-                error: "Invalid Soulseek credentials or connection failed",
+        } catch {
+            settingsLog.error("Connection test failed", {
+                provider: "soulseek",
             });
+            sendRouteError(
+                res,
+                502,
+                "Invalid Soulseek credentials or connection failed",
+            );
         }
-    } catch (error: any) {
-        logger.error("[SOULSEEK-TEST] Error:", error.message);
-        res.status(500).json({
-            error: "Failed to test Soulseek connection",
-        });
+    } catch {
+        settingsLog.error("Connection test failed", { provider: "soulseek" });
+        sendInternalRouteError(res, "Failed to test Soulseek connection");
     }
 });
 
@@ -1081,18 +1022,18 @@ router.post("/test-soulseek", async (req, res) => {
 // Test Spotify credentials
 router.post("/test-spotify", async (req, res) => {
     try {
-        const { clientId, clientSecret } = req.body;
-
-        if (!clientId || !clientSecret) {
-            return res.status(400).json({
-                error: "Client ID and Client Secret are required",
-            });
-        }
+        const input = connectionTests.spotify.safeParse(req.body);
+        if (!input.success)
+            return sendRouteError(
+                res,
+                400,
+                "Client ID and Client Secret are required",
+            );
+        const { clientId, clientSecret } = input.data;
 
         // Test credentials by trying to get an access token
-        const axios = require("axios");
         try {
-            const response = await axios.post(
+            const response = await axios.post<unknown>(
                 "https://accounts.spotify.com/api/token",
                 "grant_type=client_credentials",
                 {
@@ -1103,29 +1044,30 @@ router.post("/test-spotify", async (req, res) => {
                         ).toString("base64")}`,
                     },
                     timeout: 10000,
+                    maxRedirects: 0,
                 },
             );
 
-            if (response.data.access_token) {
+            if (connectionReplies.spotify.safeParse(response.data).success) {
                 res.json({
                     success: true,
                     message: "Spotify credentials are valid",
                 });
             } else {
-                res.status(502).json({
-                    error: "Invalid Spotify credentials",
+                settingsLog.error("Connection test failed", {
+                    provider: "spotify",
                 });
+                sendRouteError(res, 502, "Invalid Spotify credentials");
             }
-        } catch (tokenError: any) {
-            res.status(502).json({
-                error: "Invalid Spotify credentials",
+        } catch {
+            settingsLog.error("Connection test failed", {
+                provider: "spotify",
             });
+            sendRouteError(res, 502, "Invalid Spotify credentials");
         }
-    } catch (error: any) {
-        logger.error("Spotify test error:", error.message);
-        res.status(500).json({
-            error: "Failed to test Spotify credentials",
-        });
+    } catch {
+        settingsLog.error("Connection test failed", { provider: "spotify" });
+        sendInternalRouteError(res, "Failed to test Spotify credentials");
     }
 });
 
@@ -1179,11 +1121,9 @@ router.post("/test-tidal", async (req, res) => {
             details:
                 "Use the TIDAL settings panel to authenticate via device authorization.",
         });
-    } catch (error: any) {
-        logger.error("[TIDAL-TEST] Error:", error.message);
-        res.status(500).json({
-            error: "Failed to test TIDAL connection",
-        });
+    } catch {
+        settingsLog.error("Connection test failed", { provider: "tidal" });
+        sendInternalRouteError(res, "Failed to test TIDAL connection");
     }
 });
 
@@ -1212,16 +1152,14 @@ router.post("/tidal-auth/device", async (req, res) => {
 
         const healthy = await tidalService.isSidecarHealthy();
         if (!healthy) {
-            return res.status(503).json({
-                error: "TIDAL service is not running",
-            });
+            return sendRouteError(res, 503, "TIDAL service is not running");
         }
 
         const deviceAuth = await tidalService.initiateDeviceAuth();
         res.json(deviceAuth);
-    } catch (error: any) {
-        logger.error("[TIDAL-AUTH] Device auth error:", error.message);
-        res.status(500).json({ error: "Failed to initiate TIDAL auth" });
+    } catch {
+        settingsLog.error("TIDAL authentication failed", { step: "device" });
+        sendInternalRouteError(res, "Failed to initiate TIDAL auth");
     }
 });
 
@@ -1260,10 +1198,10 @@ router.post("/tidal-auth/device", async (req, res) => {
 // TIDAL device auth — Step 2: poll for token
 router.post("/tidal-auth/token", async (req, res) => {
     try {
-        const { device_code } = req.body;
-        if (!device_code) {
+        const input = connectionTests.tidal.safeParse(req.body);
+        if (!input.success)
             return sendRouteError(res, 400, "device_code is required");
-        }
+        const { device_code } = input.data;
 
         const { tidalService } = await import("../services/tidal");
         const tokens = await tidalService.pollDeviceAuth(device_code);
@@ -1287,9 +1225,9 @@ router.post("/tidal-auth/token", async (req, res) => {
             country_code: tokens.country_code,
             username: tokens.username,
         });
-    } catch (error: any) {
-        logger.error("[TIDAL-AUTH] Token exchange error:", error.message);
-        res.status(500).json({ error: "Failed to complete TIDAL auth" });
+    } catch {
+        settingsLog.error("TIDAL authentication failed", { step: "token" });
+        sendInternalRouteError(res, "Failed to complete TIDAL auth");
     }
 });
 

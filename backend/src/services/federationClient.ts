@@ -1,8 +1,8 @@
 import axios, { type AxiosRequestConfig, type AxiosResponse } from "axios";
 import { lookup } from "dns/promises";
-import type { LookupAddress, LookupOptions } from "node:dns";
+import type { LookupAddress } from "node:dns";
 import { Agent as HttpsAgent } from "node:https";
-import { isIP, type LookupFunction } from "node:net";
+import { isIP } from "node:net";
 import pLimit from "p-limit";
 import { z } from "zod";
 import { recordFederationSyncSkip } from "../metrics";
@@ -27,6 +27,7 @@ import {
     parseFederationEmbeddingSpaceHeader,
 } from "./federationEmbeddingSpaceHeader";
 import { isBlockedAddress } from "./outboundAddressPolicy";
+import { createPinnedLookup } from "./pinnedLookup";
 
 const DEFAULT_TIMEOUT_MS = 15_000;
 const DEFAULT_ATTEMPTS = 3;
@@ -483,45 +484,6 @@ async function resolvePeerAddresses(
         if (error instanceof FederationHttpError) throw error;
         throw federationTransportError(isTransientNetworkError(error), error);
     }
-}
-
-function lookupFamily(options: LookupOptions): number | undefined {
-    if (options.family === 4 || options.family === "IPv4") return 4;
-    if (options.family === 6 || options.family === "IPv6") return 6;
-    return undefined;
-}
-
-function lookupError(code: string): NodeJS.ErrnoException {
-    const error = new Error(
-        "Federation request failed",
-    ) as NodeJS.ErrnoException;
-    error.code = code;
-    return error;
-}
-
-function createPinnedLookup(
-    expectedHostname: string,
-    addresses: readonly LookupAddress[],
-): LookupFunction {
-    return (hostname, options, callback) => {
-        if (hostname.toLowerCase() !== expectedHostname.toLowerCase()) {
-            callback(lookupError("EOUTBOUNDBLOCKED"), "", 0);
-            return;
-        }
-        const family = lookupFamily(options);
-        const eligible = addresses.filter(
-            (address) => family === undefined || address.family === family,
-        );
-        if (eligible.length === 0) {
-            callback(lookupError("EAFNOSUPPORT"), "", 0);
-            return;
-        }
-        if (options.all) {
-            callback(null, eligible.slice());
-            return;
-        }
-        callback(null, eligible[0].address, eligible[0].family);
-    };
 }
 
 async function pinnedTransport(
