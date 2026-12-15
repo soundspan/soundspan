@@ -117,7 +117,7 @@ function createFirstByteTimeoutProxyReqHandler({ name, logger, env }) {
 
         const timer = setTimeout(() => {
             logger.error(
-                `[${name}] ${req?.method} ${req?.url} timed out after ${timeoutMs}ms waiting for the first upstream byte`,
+                `[${name}] timed out after ${timeoutMs}ms waiting for the first upstream byte`,
             );
             if (
                 res &&
@@ -171,12 +171,11 @@ function createFirstByteTimeoutProxyReqHandler({ name, logger, env }) {
  * @returns {(err: unknown, req: { method?: string, url?: string }, res: unknown) => void}
  */
 function createProxyErrorHandler({ name, logger, errorMessage, errorCode }) {
-    return (err, req, res) => {
-        const detail = err instanceof Error ? err.message : String(err);
-        logger.error(`[${name}] ${req?.method} ${req?.url} failed:`, detail);
-
+    return (_err, _req, res) => {
+        // Both paths and upstream error messages can carry share credentials.
         if (res && typeof res.writeHead === "function") {
-            if (!res.headersSent) {
+            if (!res.headersSent && !res.writableEnded) {
+                logger.error(`[${name}] failed (${errorCode}, 503)`);
                 res.writeHead(503, { "Content-Type": "application/json" });
                 res.end(
                     JSON.stringify({

@@ -16,6 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Share links require a future expiry when one is set. The share dialog stops offering expired links for copying. Shared cover responses disable HTTP caching.
 
+### Security
+
+- Browser API and proxy failure logs omit request URLs, share tokens and server error bodies.
+- Signing out clears credentials and cached account data even when the backend is unreachable. A replacement login cannot inherit the previous refresh token.
+
 ## [2.7.5] - 2026-12-13
 
 ### Added

@@ -85,26 +85,21 @@ const LOG_SUPPRESSION_WINDOW_MS = 30_000;
 const lastProxyLogByKey = new Map<string, number>();
 
 const logProxyError = (
-    key: string,
+    key: "timeout" | "network" | "stream-close",
     summary: string,
-    details?: unknown,
 ): void => {
-    if (isProxyDebugEnabled()) {
-        if (details !== undefined) {
-            sharedFrontendLogger.error(summary, details);
-        } else {
-            sharedFrontendLogger.error(summary);
-        }
-        return;
+    // Never retain request paths or raw errors, even in debug mode.
+    if (!isProxyDebugEnabled()) {
+        const now = Date.now();
+        const previous = lastProxyLogByKey.get(key);
+        if (
+            previous !== undefined &&
+            now - previous < LOG_SUPPRESSION_WINDOW_MS
+        )
+            return;
+        lastProxyLogByKey.set(key, now);
     }
-
-    const now = Date.now();
-    const previous = lastProxyLogByKey.get(key) ?? 0;
-    if (now - previous < LOG_SUPPRESSION_WINDOW_MS) {
-        return;
-    }
-    lastProxyLogByKey.set(key, now);
-    sharedFrontendLogger.error(summary);
+    sharedFrontendLogger.child("apiProxy").error(summary);
 };
 
 const extractNetworkCode = (error: unknown): string => {
@@ -143,8 +138,6 @@ const isExpectedStreamTermination = (error: unknown): boolean => {
 
 const wrapUpstreamBody = (
     body: ReadableStream<Uint8Array> | null,
-    method: string,
-    targetPath: string,
 ): ReadableStream<Uint8Array> | null => {
     if (!body) return null;
 
@@ -167,11 +160,7 @@ const wrapUpstreamBody = (
             } catch (error) {
                 closed = true;
                 if (isExpectedStreamTermination(error)) {
-                    const networkCode = extractNetworkCode(error);
-                    logProxyError(
-                        `stream-close:${method}:${targetPath}:${networkCode}`,
-                        `[apiProxy] Upstream stream closed ${method} ${targetPath} (${networkCode})`,
-                    );
+                    logProxyError("stream-close", "Upstream stream closed");
                     controller.close();
                     return;
                 }
@@ -274,23 +263,16 @@ export const proxyRequest = async (
         responseHeaders.delete("content-length");
         responseHeaders.delete("transfer-encoding");
 
-        const responseBody = wrapUpstreamBody(
-            upstream.body,
-            method,
-            targetPath,
-        );
+        const responseBody = wrapUpstreamBody(upstream.body);
 
         return new Response(responseBody, {
             status: upstream.status,
             statusText: upstream.statusText,
             headers: responseHeaders,
         });
-    } catch (error) {
+    } catch {
         if (timedOut) {
-            logProxyError(
-                `timeout:${method}:${targetPath}`,
-                `[apiProxy] Upstream timeout (${timeoutMs}ms) ${method} ${targetPath}`,
-            );
+            logProxyError("timeout", `Upstream timeout (${timeoutMs}ms, 504)`);
             return Response.json(
                 {
                     error: "Upstream request timed out",
@@ -302,13 +284,7 @@ export const proxyRequest = async (
             );
         }
 
-        const networkCode = extractNetworkCode(error);
-        logProxyError(
-            `network:${method}:${targetPath}:${networkCode}`,
-            `[apiProxy] Upstream unavailable ${method} ${targetPath} (${networkCode})`,
-            error,
-        );
-
+        logProxyError("network", "Upstream unavailable (503)");
         return Response.json(
             {
                 error: "Backend service unavailable",
