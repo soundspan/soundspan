@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Enter and Space operate the focused mini-player control. Play, Next and Like leave the full player closed. With the full player closed, playback shortcuts respect form fields, browser commands and keys handled by other controls.
 - Mobile browsers can zoom in. Keyboard users can open podcast genre results and retry a failed page without losing their place. Overlapping pages show each podcast once.
 - Both frontend proxies give playlist previews the same timeout. The Next fallback streams uploads, stops transfers when the client disconnects and reports interrupted downloads. Proxy startup logs omit the backend address.
 - Browser API timeouts cover the response body, authentication and retries. Cancelling a request stops its own work while other callers can finish a shared sign-in refresh.

@@ -169,7 +169,7 @@ Notes:
 - `test:coverage` runs the entire unit suite with `tsx`. It then runs the activity tab, social navigation and playback history tests with `tsx/esm`. This keeps CommonJS helper code out of the measured modules and avoids source map differences across checkout paths.
 - `test:coverage:raw` runs the three measured suites. Each module must reach 100% line, branch and function coverage. The coverage check also requires the named branch cases to pass.
 - `typecheck` disables incremental state so local verification matches a clean CI checkout and includes standalone `tests/**` files.
-- `lint` enforces the ESLint warning budget with `--max-warnings=172`.
+- `lint` enforces the ESLint warning budget with `--max-warnings=169`.
 - `lint:hex` blocks increases above the 130-use baseline for arbitrary hardcoded
   hex utilities; use the centralized Tailwind theme tokens for new colors.
 
@@ -307,14 +307,14 @@ The command builds the production frontend. CI and `npm run verify:frontend` reu
 The suite exercises the real frontend, browser storage, layout and native audio clock. Playwright supplies the API responses, test accounts, an in-memory WAV recording and simulated provider errors. No backend, live provider or personal library participates. The [predeploy suite](#frontend-e2e-on-host-run-1-ports-recommended) remains separate.
 
 - Session checks rejected credentials, reload, local removal of both tokens and protected navigation. The fixture keeps issued bearer tokens valid after logout to match the server.
-- Playback checks the active source and native time before and after pause, seek, resume and Next.
+- Playback checks the active source and native time before and after pause, seek, resume and Next. At 320 pixels, Enter and Space must activate the focused mini-player button without triggering another action.
 - Queue checks the saved order and index, the previous recording and the current position across reload. It rejects a previous listener's queue and any attempt to save it under the next account.
 - Provider failure checks an unavailable YouTube Music stream, visible error feedback, bounded requests and native playback progress on the next recording.
 - M3U import checks order in the preview and both submissions, error feedback and a successful retry.
 - Podcast access checks keyboard focus and preview navigation, pinch zoom on a 320-pixel viewport and focus recovery after a failed page request.
 - Player layout exercises all eleven fixture cases.
 
-The reporter matches all 19 cases by suite-relative path and title. Keep the expected cases in `frontend/tests/e2e/required/assessment.ts` in sync with intentional changes to the suite. A missing or extra case, a skip, a retry or an interrupted run fails the gate. The workflow publishes fixed labels, counts, durations and run status. It retains the summary artifact for one day. It uploads no traces, videos, screenshots, request bodies or raw test output.
+The reporter matches all 20 cases by suite-relative path and title. Keep the expected cases in `frontend/tests/e2e/required/assessment.ts` in sync with intentional changes to the suite. A missing or extra case, a skip, a retry or an interrupted run fails the gate. The workflow publishes fixed labels, counts, durations and run status. It retains the summary artifact for one day. It uploads no traces, videos, screenshots, request bodies or raw test output.
 
 For a local failure, read `frontend/test-results/required/summary.md`. To diagnose one journey against the existing build, use the list reporter locally. Filtering or replacing the reporter bypasses the complete-suite check. Run the full command again before pushing.
 
@@ -355,7 +355,7 @@ Quality visibility workflow:
 | -------------------------------------- | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Backend Tests + Coverage               | **Yes**      | Backend Jest tests plus coverage summary and artifacts. The summary step fails the job below the `COVERAGE_*_MIN` floors unless `CI_ENFORCE_TEST_GATE` is `false`.                                                                                                                                                    |
 | Backend PostgreSQL Integration         | Configurable | The analyzer queue-claim PostgreSQL test, a typecheck of `backend/tests-integration/`, and the backend real-PostgreSQL Jest suites, all against a pgvector service container. See [Backend PostgreSQL integration](#backend-postgresql-integration).                                                                  |
-| Frontend Quality Visibility            | **PRs** | ESLint with the enforced 172-warning ceiling, Next build, targeted unit coverage, component tests and [required Chromium journeys](#required-chromium-journeys). Pushes and manual runs follow the configurable setting. |
+| Frontend Quality Visibility            | **PRs** | ESLint with the enforced 169-warning ceiling, Next build, targeted unit coverage, component tests and [required Chromium journeys](#required-chromium-journeys). Pushes and manual runs follow the configurable setting. |
 | Python Sidecar Tests (matrix)          | Configurable | The four sidecar `pytest` suites. The root AIO image-hardening suite runs in Python Quality and is also included by local `npm run verify:python`.                                                                                                                                                                    |
 | Backend Typecheck / Frontend Typecheck | **Yes**      | Standalone TypeScript checks.                                                                                                                                                                                                                                                                                         |
 | Helm Chart Visibility                  | Configurable | Helm lint and render assertions.                                                                                                                                                                                                                                                                                      |
@@ -370,7 +370,7 @@ failures always fail the workflow.
 
 ### Enforced ratchets
 
-- Frontend ESLint runs with `--max-warnings=172`; any warning count above that
+- Frontend ESLint runs with `--max-warnings=169`; any warning count above that
   budget fails lint.
 - `npm --prefix frontend run lint:hex` blocks increases above the baseline of
   130 arbitrary hardcoded-hex Tailwind utilities.

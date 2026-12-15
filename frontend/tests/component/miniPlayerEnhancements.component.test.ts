@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { beforeEach, mock, test } from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { Window } from "happy-dom";
 
 /**
  * Component tests for MiniPlayer enhancements.
@@ -262,6 +263,69 @@ test("MiniPlayer renders Next Track button", async () => {
 
     // Should have a "Next track" button
     assert.match(html, /Next track/, "Should have Next track button");
+});
+
+test("Open full player is a native button separate from all other actions", async () => {
+    state.qualityBadge = { variant: "tidal", label: "FLAC · 24/96kHz" };
+    const { MiniPlayer } = await import("../../components/player/MiniPlayer");
+    const browser = new Window();
+    try {
+        const { document } = browser;
+        document.body.innerHTML = renderToStaticMarkup(
+            React.createElement(MiniPlayer),
+        );
+        const open = document.querySelector('[aria-label="Open full player"]');
+        assert.equal(open?.tagName, "BUTTON");
+        assert.equal(open.getAttribute("type"), "button");
+        assert.equal(
+            open.querySelector(
+                "button, a, [role=button], [data-testid=track-pref-buttons]",
+            ),
+            null,
+        );
+        const description = open.getAttribute("aria-describedby");
+        assert.ok(description);
+        assert.deepEqual(
+            description
+                .split(" ")
+                .map((id) => document.getElementById(id)?.textContent),
+            ["Test Track", "Test Artist"],
+        );
+    } finally {
+        await browser.happyDOM.close();
+    }
+});
+
+test("tablet offers retry on error and a non-action while buffering", async () => {
+    const { MiniPlayer } = await import("../../components/player/MiniPlayer");
+    state.isMobile = false;
+    state.isTablet = true;
+    state.isBuffering = true;
+    const browser = new Window();
+    try {
+        const { document } = browser;
+        document.body.innerHTML = renderToStaticMarkup(
+            React.createElement(MiniPlayer),
+        );
+        assert.ok(
+            document.querySelector(
+                'button[aria-label="Buffering..."][aria-disabled=true]',
+            ),
+        );
+        state.audioError = "offline";
+        document.body.innerHTML = renderToStaticMarkup(
+            React.createElement(MiniPlayer),
+        );
+        const retry = document.querySelector(
+            'button[aria-label="Retry playback"]',
+        );
+        assert.ok(retry);
+        assert.equal(retry.matches("[disabled], [aria-disabled=true]"), false);
+        state.isTablet = false;
+        assert.equal(renderToStaticMarkup(React.createElement(MiniPlayer)), "");
+    } finally {
+        await browser.happyDOM.close();
+    }
 });
 
 test("MiniPlayer renders thumbs-up (TrackPreferenceButtons) for tracks", async () => {

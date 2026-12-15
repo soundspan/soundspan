@@ -20,7 +20,10 @@ export const requiredJourneys = [
     [
         "required/playback.journey.ts",
         "Playback",
-        ["native audio advances, pauses, seeks, resumes and changes tracks"],
+        [
+            "native audio advances, pauses, seeks, resumes and changes tracks",
+            "mini-player keyboard controls operate independently of full player",
+        ],
     ],
     [
         "required/queue.journey.ts",

@@ -24,3 +24,26 @@ test("native audio advances, pauses, seeks, resumes and changes tracks", async (
     ).toBeVisible();
     await advancing(page, tracks[1].id);
 });
+
+test("mini-player keyboard controls operate independently of full player", async ({
+    page,
+}) => {
+    await openQueue(page);
+    await page.setViewportSize({ width: 320, height: 568 });
+    const open = page.getByRole("button", { name: "Open full player" });
+    const minimize = page.getByRole("button", { name: "Minimize player" });
+    await expect(open).toBeVisible();
+    await expect(open).toHaveAccessibleDescription("First recording Artist");
+    await transport(page, "Play").press("Enter");
+    await advancing(page, tracks[0].id);
+    await expect(minimize).toHaveCount(0);
+    await transport(page, "Pause").press("Space");
+    await expect.poll(async () => (await mediaState(page)).paused).toBe(true);
+    await expect(minimize).toHaveCount(0);
+    await transport(page, "Next track").press("Space");
+    await advancing(page, tracks[1].id);
+    await expect(minimize).toHaveCount(0);
+    await open.press("Space");
+    await expect(minimize).toBeVisible();
+    await advancing(page, tracks[1].id);
+});

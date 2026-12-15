@@ -175,6 +175,10 @@ On the default recommendation mode, Discover Weekly playlists generate for every
 
 ## Keyboard Shortcuts
 
+On mobile and tablet, use Tab to reach the mini-player controls. Enter or Space activates the focused button. Choose **Open full player** to expand the player. Play, Next and Like work independently.
+
+When the full player is closed, the playback shortcuts below apply outside text fields and selectors. Space on a button activates that button. Browser shortcuts with Control, Command or Alt keep their usual behavior.
+
 | Key         | Action                   |
 | ----------- | ------------------------ |
 | Space       | Play / Pause             |
