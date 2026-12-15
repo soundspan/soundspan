@@ -8,17 +8,22 @@ interface BlockedSubnet {
     family: AddressFamily;
 }
 
-const BLOCKED_SUBNETS: readonly BlockedSubnet[] = [
-    { address: "0.0.0.0", prefix: 8, family: "ipv4" },
+const LAN_SUBNETS: readonly BlockedSubnet[] = [
     { address: "10.0.0.0", prefix: 8, family: "ipv4" },
+    { address: "172.16.0.0", prefix: 12, family: "ipv4" },
+    { address: "192.168.0.0", prefix: 16, family: "ipv4" },
+    { address: "fc00::", prefix: 7, family: "ipv6" },
+];
+
+const BLOCKED_SUBNETS: readonly BlockedSubnet[] = [
+    ...LAN_SUBNETS,
+    { address: "0.0.0.0", prefix: 8, family: "ipv4" },
     { address: "100.64.0.0", prefix: 10, family: "ipv4" },
     { address: "127.0.0.0", prefix: 8, family: "ipv4" },
     { address: "169.254.0.0", prefix: 16, family: "ipv4" },
-    { address: "172.16.0.0", prefix: 12, family: "ipv4" },
     { address: "192.0.0.0", prefix: 24, family: "ipv4" },
     { address: "192.0.2.0", prefix: 24, family: "ipv4" },
     { address: "192.88.99.0", prefix: 24, family: "ipv4" },
-    { address: "192.168.0.0", prefix: 16, family: "ipv4" },
     { address: "198.18.0.0", prefix: 15, family: "ipv4" },
     { address: "198.51.100.0", prefix: 24, family: "ipv4" },
     { address: "203.0.113.0", prefix: 24, family: "ipv4" },
@@ -34,7 +39,6 @@ const BLOCKED_SUBNETS: readonly BlockedSubnet[] = [
     { address: "2002::", prefix: 16, family: "ipv6" },
     { address: "3fff::", prefix: 20, family: "ipv6" },
     { address: "5f00::", prefix: 16, family: "ipv6" },
-    { address: "fc00::", prefix: 7, family: "ipv6" },
     { address: "fe80::", prefix: 10, family: "ipv6" },
     { address: "ff00::", prefix: 8, family: "ipv6" },
 ];
@@ -52,17 +56,26 @@ const ALLOWED_SUBNETS: readonly BlockedSubnet[] = [
     { address: "2001:30::", prefix: 28, family: "ipv6" },
 ];
 
-const blockedAddresses = new BlockList();
-for (let index = 0; index < BLOCKED_SUBNETS.length; index += 1) {
-    const subnet = BLOCKED_SUBNETS[index];
-    blockedAddresses.addSubnet(subnet.address, subnet.prefix, subnet.family);
+function addressList(subnets: readonly BlockedSubnet[]): BlockList {
+    const list = new BlockList();
+    for (const { address, prefix, family } of subnets) {
+        list.addSubnet(address, prefix, family);
+    }
+    return list;
 }
 
-const allowedAddresses = new BlockList();
-for (let index = 0; index < ALLOWED_SUBNETS.length; index += 1) {
-    const subnet = ALLOWED_SUBNETS[index];
-    allowedAddresses.addSubnet(subnet.address, subnet.prefix, subnet.family);
-}
+const blockedAddresses = addressList(BLOCKED_SUBNETS);
+const allowedAddresses = addressList(ALLOWED_SUBNETS);
+const lanAddresses = addressList(LAN_SUBNETS);
+const globalIpv6 = addressList([
+    { address: "2000::", prefix: 3, family: "ipv6" },
+]);
+// Azure host services and the AWS and Google IPv6 metadata networks.
+const platformAddresses = addressList([
+    { address: "168.63.129.16", prefix: 32, family: "ipv4" },
+    { address: "fd00:ec2::", prefix: 64, family: "ipv6" },
+    { address: "fd20:ce::", prefix: 64, family: "ipv6" },
+]);
 
 function stripAddressDecorators(address: string): string {
     const withoutBrackets = address.replace(/^\[|\]$/g, "");
@@ -94,4 +107,18 @@ export function isBlockedAddress(address: string): boolean {
         !allowedAddresses.check(normalized, addressFamily) &&
         blockedAddresses.check(normalized, addressFamily)
     );
+}
+
+/** Allow private network answers only for named admin integrations. */
+export function isAdminTestAddress(
+    address: string,
+    allowLan: boolean,
+): boolean {
+    const family = isIP(address);
+    if (!family || address.includes("%")) return false;
+    const type = family === 4 ? "ipv4" : "ipv6";
+    if (platformAddresses.check(address, type)) return false;
+    if (lanAddresses.check(address, type)) return allowLan;
+    if (family === 6 && !globalIpv6.check(address, type)) return false;
+    return !isBlockedAddress(address);
 }

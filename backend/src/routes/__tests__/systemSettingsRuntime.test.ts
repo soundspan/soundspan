@@ -1,10 +1,28 @@
 import axios from "axios";
+import type { LookupAddress } from "node:dns";
+import { isIP } from "node:net";
 import { Request, Response } from "express";
 
 type AuthFailureMode = "ok" | "unauthorized" | "forbidden";
 const authFailureState = { mode: "ok" as AuthFailureMode };
 const mockQueueCleanerLogError = jest.fn();
 const mockConnectionLog = jest.fn();
+const mockAdminLookup = jest.fn();
+jest.mock("node:dns/promises", () => ({
+    lookup: (...args: unknown[]) => mockAdminLookup(...args),
+}));
+
+function addressRecord(address: string): LookupAddress {
+    return { address, family: isIP(address) };
+}
+
+function deferLookup() {
+    let finish!: (answers: LookupAddress[]) => void;
+    const delayed = new Promise<LookupAddress[]>((resolve) => {
+        finish = resolve;
+    });
+    return { delayed, finish };
+}
 const mockConnectionLogger = {
     debug: mockConnectionLog,
     info: mockConnectionLog,
@@ -248,6 +266,9 @@ describe("systemSettings runtime routes", () => {
 
     beforeEach(() => {
         jest.clearAllMocks();
+        mockAdminLookup
+            .mockReset()
+            .mockResolvedValue([addressRecord("172.18.0.4")]);
         authFailureState.mode = "ok";
         mockSystemSettingsFindUnique.mockResolvedValue({
             id: "default",
@@ -1159,17 +1180,12 @@ describe("systemSettings runtime routes", () => {
 
         expect(res.statusCode).toBe(400);
         expect(res.body).toEqual({
-            error: "URL must be a valid public HTTP(S) URL",
+            error: "Use a permitted HTTP(S) service URL",
         });
         expect(mockAxiosGet).not.toHaveBeenCalled();
     });
 
-    it("accepts Docker/LAN service hostnames for the admin connection test", async () => {
-        // Regression: the connection test must NOT DNS-resolve-and-reject
-        // private ranges — in the documented compose deployment Lidarr lives on
-        // the Docker bridge (http://lidarr:8686 resolves to 172.16/12), and an
-        // admin probing their own integration is not an SSRF vector worth
-        // breaking that for. Only the string check applies here.
+    it("pins the Docker address while connecting directly to Lidarr", async () => {
         mockAxiosGet.mockResolvedValueOnce({
             status: 200,
             data: { version: "2.0.0" },
@@ -1182,11 +1198,252 @@ describe("systemSettings runtime routes", () => {
         await testLidarrHandler(req, res);
 
         expect(mockAxiosGet).toHaveBeenCalledTimes(1);
-        expect(res.statusCode).not.toBe(400);
+        expect(res.statusCode).toBe(200);
+        expect(mockAxiosGet).toHaveBeenCalledWith(
+            "api/v1/system/status",
+            expect.objectContaining({
+                headers: { "X-Api-Key": "key" },
+                baseURL: "http://lidarr:8686",
+                proxy: false,
+                maxRedirects: 0,
+                allowAbsoluteUrls: false,
+                timeout: 10000,
+            }),
+        );
+        const { httpAgent } = mockAxiosGet.mock.calls[0][1];
+        const connected = jest.fn();
+        httpAgent.options.lookup("lidarr", { all: true }, connected);
+        expect(connected).toHaveBeenCalledWith(null, [
+            addressRecord("172.18.0.4"),
+        ]);
+        expect(mockAdminLookup).toHaveBeenCalledTimes(1);
+    });
+
+    it("pins both LAN families for a TLS library behind a path prefix", async () => {
+        const approved = ["192.168.1.4", "fd30:35::4"].map(addressRecord);
+        mockAdminLookup.mockResolvedValueOnce(approved);
+        mockAxiosGet.mockResolvedValueOnce({ data: { libraries: [] } });
+        const body = { url: "https://Books.lan:13378/shelf/", apiKey: "key" };
+        const res = createRes();
+        await testAudiobookshelfHandler({ body }, res);
+        expect(res.statusCode).toBe(200);
+        expect(mockAdminLookup).toHaveBeenCalledWith("books.lan", {
+            all: true,
+            verbatim: true,
+        });
+        expect(mockAxiosGet).toHaveBeenCalledWith(
+            "api/libraries",
+            expect.objectContaining({
+                headers: { Authorization: "Bearer key" },
+                baseURL: "https://books.lan:13378/shelf",
+                proxy: false,
+                maxRedirects: 0,
+                allowAbsoluteUrls: false,
+                timeout: 5000,
+                maxContentLength: expect.any(Number),
+            }),
+        );
+        const { httpsAgent } = mockAxiosGet.mock.calls[0][1];
+        const connected = jest.fn();
+        approved[0].address = "127.0.0.1";
+        httpsAgent.options.lookup("books.lan", { family: 4 }, connected);
+        expect(connected).toHaveBeenLastCalledWith(null, "192.168.1.4", 4);
+        httpsAgent.options.lookup("books.lan", { family: 6 }, connected);
+        expect(connected).toHaveBeenLastCalledWith(null, "fd30:35::4", 6);
+        httpsAgent.options.lookup("elsewhere", { all: true }, connected);
+        expect(connected).toHaveBeenLastCalledWith(
+            expect.objectContaining({ code: "EOUTBOUNDBLOCKED" }),
+            "",
+            0,
+        );
+        expect(mockAdminLookup).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(["10.2.3.4", "93.184.216.34", "2606:4700:4700::1111"])(
+        "allows a service hostname resolving to %s",
+        async (address) => {
+            mockAdminLookup.mockResolvedValueOnce([addressRecord(address)]);
+            const res = createRes();
+            await testLidarrHandler(
+                { body: { url: "https://music.lan", apiKey: "key" } },
+                res,
+            );
+            expect(res.statusCode).toBe(200);
+            expect(mockAdminLookup).toHaveBeenCalledTimes(1);
+        },
+    );
+
+    it.each([
+        "127.0.0.1",
+        "169.254.169.254",
+        "0.0.0.0",
+        "100.64.0.1",
+        "192.0.2.1",
+        "224.0.0.1",
+        "::",
+        "::1",
+        "::ffff:7f00:1",
+        "::ffff:169.254.169.254",
+        "fe80::1",
+        "fe80::1%eth0",
+        "ff02::1",
+        "2001:db8::1",
+        "64:ff9b::7f00:1",
+        "fd00:ec2::254",
+        "fd20:ce::254",
+        "168.63.129.16",
+        "not-an-address",
+    ])(
+        "withholds both credentials if any DNS answer is %s",
+        async (address) => {
+            mockAdminLookup.mockResolvedValue([
+                addressRecord("10.1.2.3"),
+                addressRecord(address),
+            ]);
+            const body = { url: "http://service:8080", apiKey: "private-key" };
+            const lidarr = createRes(),
+                shelf = createRes();
+            await testLidarrHandler({ body }, lidarr);
+            await testAudiobookshelfHandler({ body }, shelf);
+            expect([lidarr.statusCode, shelf.statusCode]).toEqual([400, 400]);
+            expect(mockAxiosGet).not.toHaveBeenCalled();
+        },
+    );
+
+    it.each([
+        { answers: [] },
+        { answers: [{ address: "192.168.0.8", family: 6 }] },
+        { answers: Array(33).fill(addressRecord("10.0.0.3")) },
+    ])(
+        "rejects empty, inconsistent or excessive answer sets ($#)",
+        async ({ answers }) => {
+            mockAdminLookup.mockResolvedValueOnce(answers);
+            const res = createRes();
+            await testLidarrHandler(
+                { body: { url: "https://service", apiKey: "key" } },
+                res,
+            );
+            expect(res.statusCode).toBe(400);
+            expect(mockAxiosGet).not.toHaveBeenCalled();
+        },
+    );
+
+    it.each([
+        "http://name:password@lidarr",
+        "http://lidarr/?url=elsewhere",
+        "http://lidarr/#suffix",
+        "http://localhost.",
+        "http://library.internal.",
+        "http://10.0.1.4",
+        "http://[fd00::1]",
+        "http://168.63.129.16",
+        "http://[64:ff9b::7f00:1]",
+        "http://2130706433",
+        "http://lidarr\\@host",
+        "file:///etc/hosts",
+        "http://lidarr:0/",
+    ])(
+        "rejects invalid base URL %s before resolving or connecting",
+        async (url) => {
+            const res = createRes();
+            await testLidarrHandler({ body: { url, apiKey: "key" } }, res);
+            expect(res.statusCode).toBe(400);
+            expect(mockAdminLookup).not.toHaveBeenCalled();
+            expect(mockAxiosGet).not.toHaveBeenCalled();
+        },
+    );
+
+    it("checks public IP literals without asking DNS to replace them", async () => {
+        const res = createRes();
+        await testLidarrHandler(
+            { body: { url: "https://93.184.216.34", apiKey: "key" } },
+            res,
+        );
+        expect(res.statusCode).toBe(200);
+        expect(mockAdminLookup).not.toHaveBeenCalled();
+        expect(mockAxiosGet).toHaveBeenCalledWith(
+            "api/v1/system/status",
+            expect.objectContaining({
+                baseURL: "https://93.184.216.34",
+                proxy: false,
+            }),
+        );
+    });
+
+    it("cannot send credentials after an overdue DNS answer", async () => {
+        jest.useFakeTimers();
+        const { delayed, finish } = deferLookup();
+        mockAdminLookup.mockReturnValueOnce(delayed);
+        try {
+            const res = createRes();
+            const operation = testAudiobookshelfHandler(
+                { body: { url: "https://shelf", apiKey: "key" } },
+                res,
+            );
+            await jest.advanceTimersByTimeAsync(5001);
+            expect(res.statusCode).toBe(500);
+            finish([addressRecord("10.1.1.2")]);
+            await jest.advanceTimersByTimeAsync(0);
+            await operation;
+            expect(mockAxiosGet).not.toHaveBeenCalled();
+            expect(jest.getTimerCount()).toBe(0);
+        } finally {
+            finish([]);
+            jest.useRealTimers();
+        }
+    });
+
+    it("bounds unresolved lookups and releases capacity after they settle", async () => {
+        const { delayed, finish } = deferLookup();
+        mockAdminLookup.mockReturnValue(delayed);
+        const req = { body: { url: "http://lidarr", apiKey: "key" } };
+        const responses = Array.from({ length: 9 }, createRes);
+        const calls = responses.map((res) => testLidarrHandler(req, res));
+        try {
+            await new Promise<void>((resolve) => setImmediate(resolve));
+            expect(mockAdminLookup).toHaveBeenCalledTimes(8);
+            expect(responses[8].statusCode).toBe(500);
+        } finally {
+            finish([addressRecord("172.18.0.7")]);
+            await Promise.all(calls);
+        }
+        expect(mockAxiosGet).toHaveBeenCalledTimes(8);
+        const recovered = createRes();
+        await testLidarrHandler(req, recovered);
+        expect(recovered.statusCode).toBe(200);
+        expect(mockAdminLookup).toHaveBeenCalledTimes(9);
+    });
+
+    it("aborts a stalled HTTP test at the same deadline as DNS", async () => {
+        jest.useFakeTimers();
+        try {
+            mockAxiosGet.mockImplementationOnce(
+                (_url, options) =>
+                    new Promise((_resolve, reject) => {
+                        options.signal?.addEventListener(
+                            "abort",
+                            () => reject(new Error("aborted")),
+                            { once: true },
+                        );
+                    }),
+            );
+            const res = createRes();
+            const operation = testLidarrHandler(
+                { body: { url: "https://lidarr", apiKey: "key" } },
+                res,
+            );
+            await jest.advanceTimersByTimeAsync(10001);
+            expect(res.statusCode).toBe(500);
+            await operation;
+            expect(mockAxiosGet.mock.calls[0][1].signal.aborted).toBe(true);
+            expect(jest.getTimerCount()).toBe(0);
+        } finally {
+            jest.useRealTimers();
+        }
     });
 
     it("returns friendly message when Lidarr host is unresolved", async () => {
-        mockAxiosGet.mockRejectedValueOnce({
+        mockAdminLookup.mockRejectedValueOnce({
             code: "ENOTFOUND",
             message: "ENOTFOUND",
         });
@@ -1770,7 +2027,7 @@ describe("systemSettings runtime routes", () => {
 
         expect(res.statusCode).toBe(400);
         expect(res.body).toEqual({
-            error: "URL must be a valid public HTTP(S) URL",
+            error: "Use a permitted HTTP(S) service URL",
         });
         expect(mockAxiosGet).not.toHaveBeenCalled();
     });

@@ -9,7 +9,7 @@ import { invalidateSystemSettingsCache } from "../utils/systemSettings";
 import { encrypt, decrypt } from "../utils/encryption";
 import { ENCRYPTED_SETTINGS_COLUMNS } from "../utils/encryptedColumns";
 import { BRAND_NAME, BRAND_SLUG } from "../config/brand";
-import { normalizeSafeOutboundUrl } from "../services/outboundUrlSafety";
+import { getAdminConnectionReply } from "../services/adminConnectionTest";
 import {
     sendInternalRouteError,
     sendRouteError,
@@ -39,16 +39,7 @@ const settingsLog = logger.child("SystemSettings");
 const WEBHOOK_NAME_ALIASES = [BRAND_NAME];
 const WEBHOOK_URL_ALIASES = [BRAND_SLUG];
 /** Shared validation message for admin outbound connection-test URLs. */
-const ADMIN_TEST_URL_ERROR = "URL must be a valid public HTTP(S) URL";
-function normalizeAdminTestUrl(url: string): string | null {
-    // Deliberately the STRING check only (no DNS resolution): admin connection
-    // tests legitimately target Docker-network and LAN hostnames
-    // (http://lidarr:8686 resolves to 172.16/12 in the documented compose
-    // deployment), the endpoints are admin-only, and an admin probing their own
-    // integrations is not the SSRF vector the DNS-resolving guard exists for.
-    const normalizedUrl = normalizeSafeOutboundUrl(url);
-    return normalizedUrl ? normalizedUrl.replace(/\/+$/, "") : null;
-}
+const ADMIN_TEST_URL_ERROR = "Use a permitted HTTP(S) service URL";
 
 /**
  * Safely decrypt a field, returning null if decryption fails
@@ -605,7 +596,7 @@ router.post("/", async (req, res) => {
  *       200:
  *         description: Lidarr connection successful
  *       400:
- *         description: URL and API key are required, and URL must be a valid public HTTP(S) URL
+ *         description: The test requires an API key and a permitted HTTP(S) service URL
  *       401:
  *         description: Not authenticated
  *       403:
@@ -621,19 +612,10 @@ router.post("/test-lidarr", async (req, res) => {
             return sendRouteError(res, 400, "URL and API key are required");
         const { url, apiKey } = input.data;
 
-        const normalizedUrl = normalizeAdminTestUrl(url);
-        if (!normalizedUrl) {
+        const response = await getAdminConnectionReply("lidarr", url, apiKey);
+        if (!response) {
             return sendRouteError(res, 400, ADMIN_TEST_URL_ERROR);
         }
-
-        const response = await axios.get<unknown>(
-            `${normalizedUrl}/api/v1/system/status`,
-            {
-                headers: { "X-Api-Key": apiKey },
-                timeout: 10000,
-                maxRedirects: 0,
-            },
-        );
 
         const { version } = connectionReplies.lidarr.parse(response.data);
         settingsLog.debug("Connection test succeeded", { provider: "lidarr" });
@@ -883,7 +865,7 @@ router.post("/test-lastfm", async (req, res) => {
  *       200:
  *         description: Audiobookshelf connection successful
  *       400:
- *         description: URL and API key are required, and URL must be a valid public HTTP(S) URL
+ *         description: The test requires an API key and a permitted HTTP(S) service URL
  *       401:
  *         description: Not authenticated
  *       403:
@@ -901,21 +883,14 @@ router.post("/test-audiobookshelf", async (req, res) => {
             return sendRouteError(res, 400, "URL and API key are required");
         const { url, apiKey } = input.data;
 
-        const normalizedUrl = normalizeAdminTestUrl(url);
-        if (!normalizedUrl) {
+        const response = await getAdminConnectionReply(
+            "audiobookshelf",
+            url,
+            apiKey,
+        );
+        if (!response) {
             return sendRouteError(res, 400, ADMIN_TEST_URL_ERROR);
         }
-
-        const response = await axios.get<unknown>(
-            `${normalizedUrl}/api/libraries`,
-            {
-                headers: {
-                    Authorization: `Bearer ${apiKey}`,
-                },
-                timeout: 5000,
-                maxRedirects: 0,
-            },
-        );
 
         res.json({
             success: true,

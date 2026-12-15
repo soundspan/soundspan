@@ -6,7 +6,11 @@ For environment and secret setup, see [`CONFIGURATION_AND_SECURITY.md`](CONFIGUR
 
 ## Admin connection tests
 
-Run **Test Connection** from the soundspan web app in both all-in-one and split deployments. Enter credentials as text. Use the final service URL for Lidarr and Audiobookshelf. The backend sends the Last.fm metadata key check to `https://ws.audioscrobbler.com/2.0/`. Allow that destination through the backend's outbound network policy.
+Run **Test Connection** from the soundspan web app in both all-in-one and split deployments. Enter credentials as text. The backend sends the Last.fm metadata key check to `https://ws.audioscrobbler.com/2.0/`. Allow that destination through the backend's outbound network policy.
+
+The Lidarr and Audiobookshelf tests connect directly from the backend and bypass environment proxies. Use a trusted HTTP or HTTPS service name with an optional port and path prefix. Prefer HTTPS to protect the key in transit. Leave credentials, queries and fragments out of the URL.
+
+Docker and LAN names can resolve to private IPv4 or unique local IPv6 addresses. Use a service name for private addresses. The tests reject private IP literals, `localhost`, `.localhost`, `.local` and `.internal` names. Each test checks all resolved addresses and uses only those answers for its connection. One blocked answer, including a loopback, link-local or metadata address, stops the test before it sends credentials.
 
 The Lidarr, Audiobookshelf, Last.fm, Fanart.tv, OpenAI and Spotify tests reject HTTP redirects to keep credentials at the intended destination. When a connection test route logs a failure, it identifies the provider or authentication step and omits submitted credentials, service addresses and raw provider errors. Check the selected provider's settings and logs for details.
 
@@ -25,7 +29,7 @@ Connect soundspan to Lidarr to request/download new music and trigger imports.
 
 1. Open **Admin** → **Download Services**
 2. Enable Lidarr
-3. Set Lidarr URL (for example `http://localhost:8686`)
+3. Set Lidarr URL (for example `http://lidarr:8686`)
 4. Set Lidarr API key (Lidarr → Settings → General)
 5. Test and save
 
@@ -63,7 +67,7 @@ byte-addressable audiobook resource.
 
 1. Open **Admin** → **Media Servers**
 2. Turn on **Enable Audiobookshelf**
-3. Set **Server URL** (for example `http://localhost:13378`)
+3. Set **Server URL** (for example `http://audiobookshelf:13378`)
 4. Set **API Key** from the Audiobookshelf user settings
 5. Test and save
 
