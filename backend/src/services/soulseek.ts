@@ -22,6 +22,8 @@ import {
     createSoulseekClient,
     loginSoulseekClient,
     normalizeSearchResults,
+    SOULSEEK_LOGIN_TIMEOUT_MS,
+    waitForSoulseek,
     type SearchResult,
 } from "./soulseek/slskSession";
 import { categorizeDownloadError } from "./soulseek/downloadErrorCategory";
@@ -63,6 +65,9 @@ interface DownloadTrackResult {
 }
 
 const INVALID_DOWNLOAD_DESTINATION = "Invalid download destination";
+const DOWNLOAD_SEARCH_MS = 45_000;
+type SearchAttempt = SearchTrackResult | { reconnect: SlskClient };
+type TrackQuery = { artistName: string; trackTitle: string; timeoutMs: number };
 const DOWNLOAD_TIMED_OUT = Symbol("download-timed-out");
 const AUDIO_EXTENSIONS = [
     ".flac",
@@ -106,7 +111,9 @@ function logSearchCount(
 
 class SoulseekService {
     private client: SlskClient | null = null;
-    private connecting = false;
+    private session = new AbortController();
+    private pendingClient: SlskClient | null = null;
+    private activeSearches = 0;
     private connectPromise: Promise<void> | null = null;
     private lastConnectAttempt = 0;
     private lastFailedAttempt = 0;
@@ -154,37 +161,69 @@ class SoulseekService {
         return normalizeSoulseekTrackTitle(title);
     }
 
-    /**
-     * Connect to Soulseek network
-     */
+    /** Join any login already in progress for the current session. */
     async connect(): Promise<void> {
-        const settings = await getSystemSettings();
+        if (this.client) return;
+        if (this.connectPromise) return this.connectPromise;
+        const signal = AbortSignal.any([
+            this.session.signal,
+            AbortSignal.timeout(SOULSEEK_LOGIN_TIMEOUT_MS),
+        ]);
+        const pending = this.openSession(signal);
+        this.connectPromise = pending;
+        try {
+            await pending;
+            if (this.connectPromise !== pending) return;
+            this.lastConnectAttempt = Date.now();
+            this.lastFailedAttempt = 0;
+        } catch (error) {
+            if (this.connectPromise === pending)
+                this.lastFailedAttempt = Date.now();
+            throw error;
+        } finally {
+            if (this.connectPromise === pending) this.connectPromise = null;
+        }
+    }
 
+    private async openSession(signal: AbortSignal): Promise<void> {
+        const settings = await waitForSoulseek(signal, () =>
+            getSystemSettings(),
+        );
         if (!settings?.soulseekUsername || !settings?.soulseekPassword) {
             throw new Error("Soulseek credentials not configured");
         }
 
-        log.info(`Connecting to Soulseek as ${settings.soulseekUsername}`);
-        sessionLog("SOULSEEK", `Connecting as ${settings.soulseekUsername}...`);
+        signal.throwIfAborted();
+        log.info("Connecting to Soulseek");
+        sessionLog("SOULSEEK", "Connecting...");
 
         const client = createSoulseekClient();
         this.attachClientListeners(client);
+        this.pendingClient = client;
         try {
             await loginSoulseekClient(
                 client,
                 settings.soulseekUsername,
                 settings.soulseekPassword,
+                { signal },
             );
         } catch (error) {
-            log.error("Soulseek connection failed", error);
+            if (signal.aborted) throw signal.reason;
+            log.error("Soulseek connection failed", { phase: "login" });
             sessionLog(
                 "SOULSEEK",
                 "Connection failed (detail in server log)",
                 "ERROR",
             );
-            throw error;
+            throw new Error("Soulseek connection failed", { cause: error });
+        } finally {
+            if (this.pendingClient === client) this.pendingClient = null;
         }
 
+        if (signal.aborted) {
+            this.teardownClient(client);
+            throw signal.reason;
+        }
         this.client = client;
         this.connectedAt = new Date();
         this.consecutiveEmptySearches = 0;
@@ -193,8 +232,10 @@ class SoulseekService {
     }
 
     private attachClientListeners(client: SlskClient): void {
-        client.on("server-error", (error) => {
-            log.error("Soulseek client connection error", error);
+        client.on("server-error", () => {
+            log.error("Soulseek client connection error", {
+                phase: "connection",
+            });
             sessionLog(
                 "SOULSEEK",
                 "Client connection error (detail in server log)",
@@ -225,10 +266,21 @@ class SoulseekService {
     }
 
     private handleClientSessionLoss(client: SlskClient, message: string): void {
-        if (this.client !== client) return;
+        if (this.client !== client && this.pendingClient !== client) return;
         log.warn(message);
         sessionLog("SOULSEEK", message, "WARN");
+        this.endSession();
         this.forceDisconnect();
+    }
+
+    private endSession(): void {
+        this.session.abort(new Error("Soulseek disconnected"));
+        this.session = new AbortController();
+        this.pendingClient = null;
+        this.connectPromise = null;
+        this.activeSearches = 0;
+        this.activeDownloads = 0;
+        this.lastFailedAttempt = 0;
     }
 
     /**
@@ -249,16 +301,17 @@ class SoulseekService {
         this.lastConnectAttempt = 0; // Allow immediate reconnect
     }
 
-    private teardownClient(): void {
+    private teardownClient(client: SlskClient | null = this.client): void {
+        if (!client) return;
         try {
-            if (!this.client) return;
-            this.client.removeAllListeners();
-            this.client.destroy();
-        } catch (teardownError) {
-            log.warn(
-                "Client teardown failed; continuing state reset",
-                teardownError,
-            );
+            client.removeAllListeners();
+        } catch {
+            log.warn("Failed to remove Soulseek client listeners");
+        }
+        try {
+            client.destroy();
+        } catch {
+            log.warn("Client teardown failed; continuing state reset");
             sessionLog(
                 "SOULSEEK",
                 "Client teardown failed; continuing state reset",
@@ -281,7 +334,7 @@ class SoulseekService {
         }
 
         // Prevent multiple simultaneous connection attempts
-        if (this.connecting && this.connectPromise) {
+        if (this.connectPromise) {
             return this.connectPromise;
         }
 
@@ -310,25 +363,7 @@ class SoulseekService {
             );
         }
 
-        this.connecting = true;
-
-        this.connectPromise = this.connect()
-            .then(() => {
-                // Only set lastConnectAttempt on SUCCESS
-                this.lastConnectAttempt = Date.now();
-                this.lastFailedAttempt = 0; // Clear failed tracking
-            })
-            .catch((err) => {
-                // Track failed attempt separately (shorter cooldown)
-                this.lastFailedAttempt = Date.now();
-                throw err;
-            })
-            .finally(() => {
-                this.connecting = false;
-                this.connectPromise = null;
-            });
-
-        return this.connectPromise;
+        return this.connect();
     }
 
     /**
@@ -364,78 +399,108 @@ class SoulseekService {
         };
     }
 
-    /**
-     * Search for a track and return the best match plus alternatives for retry
-     * @param timeoutMs - Search timeout in milliseconds (default 45000 for downloads, use 15000 for UI)
-     */
+    /** Collect candidates for at most two attempts using the same per-attempt window. */
     async searchTrack(
         artistName: string,
         trackTitle: string,
-        isRetry: boolean = false,
-        timeoutMs: number = 45000,
+        isRetry = false,
+        timeoutMs = DOWNLOAD_SEARCH_MS,
     ): Promise<SearchTrackResult> {
-        this.totalSearches++;
-        const searchId = this.totalSearches;
+        if (
+            !Number.isSafeInteger(timeoutMs) ||
+            timeoutMs < 1 ||
+            timeoutMs > DOWNLOAD_SEARCH_MS
+        ) {
+            throw new RangeError("Invalid Soulseek search timeout");
+        }
+        const query = { artistName, trackTitle, timeoutMs };
+        const { signal } = this.session;
+        this.activeSearches++;
+        try {
+            for (let attempt = 0; attempt < 2; attempt++) {
+                const result = await this.searchOnce(query, signal);
+                if (signal.aborted) break;
+                if (!("reconnect" in result)) return result;
+                if (
+                    isRetry ||
+                    attempt > 0 ||
+                    !this.canReconnect(result.reconnect)
+                )
+                    break;
+                this.forceDisconnect();
+            }
+            return this.emptySearchResult();
+        } finally {
+            if (!signal.aborted) this.activeSearches--;
+        }
+    }
+
+    private canReconnect(client: SlskClient): boolean {
+        return (
+            this.client === client &&
+            this.activeSearches === 1 &&
+            this.activeDownloads === 0
+        );
+    }
+
+    private async searchOnce(
+        query: TrackQuery,
+        signal: AbortSignal,
+    ): Promise<SearchAttempt> {
+        const searchId = ++this.totalSearches;
         const client = await this.getSearchClient(searchId);
-        if (!client) return this.emptySearchResult();
-        const query = this.buildSearchQuery(
+        if (!client || signal.aborted || this.client !== client)
+            return this.emptySearchResult();
+        const { artistName, trackTitle, timeoutMs } = query;
+        const req = this.buildSearchQuery(
             artistName,
             trackTitle,
             searchId,
             timeoutMs,
         );
-        const searchStartTime = Date.now();
+        const start = Date.now();
         let rawResults: unknown;
         try {
-            rawResults = await client.search({
-                req: query,
-                timeout: timeoutMs,
-            });
-            this.logRawSearchResults(searchId, rawResults);
+            rawResults = await client.search({ req, timeout: timeoutMs });
         } catch (error) {
+            if (signal.aborted || this.client !== client)
+                return this.emptySearchResult();
             this.logRawSearchResults(searchId, null);
             return this.handleSearchFailure(
                 error,
-                artistName,
-                trackTitle,
+                client,
                 searchId,
-                Date.now() - searchStartTime,
-                isRetry,
+                Date.now() - start,
             );
         }
+        if (signal.aborted || this.client !== client)
+            return this.emptySearchResult();
+        this.logRawSearchResults(searchId, rawResults);
         return this.handleSearchResults(
             rawResults,
-            artistName,
-            trackTitle,
+            query,
+            client,
             searchId,
-            Date.now() - searchStartTime,
-            isRetry,
+            Date.now() - start,
         );
     }
 
-    private async handleSearchResults(
+    private handleSearchResults(
         rawResults: unknown,
-        artistName: string,
-        trackTitle: string,
+        query: TrackQuery,
+        client: SlskClient,
         searchId: number,
         searchDuration: number,
-        isRetry: boolean,
-    ): Promise<SearchTrackResult> {
+    ): SearchAttempt {
         try {
             const results = normalizeSearchResults(rawResults);
             if (results.length === 0) {
-                return await this.handleEmptySearch(
-                    artistName,
-                    trackTitle,
-                    searchId,
-                    searchDuration,
-                    isRetry,
-                );
+                return this.handleEmptySearch(client, searchId, searchDuration);
             }
             return this.selectSearchResults(
                 results,
-                artistName,
-                trackTitle,
+                query.artistName,
+                query.trackTitle,
                 searchId,
                 searchDuration,
             );
@@ -532,14 +597,12 @@ class SoulseekService {
         );
     }
 
-    private async handleSearchFailure(
+    private handleSearchFailure(
         error: unknown,
-        artistName: string,
-        trackTitle: string,
+        client: SlskClient,
         searchId: number,
         searchDuration: number,
-        isRetry: boolean,
-    ): Promise<SearchTrackResult> {
+    ): SearchAttempt {
         log.error("Soulseek search failed", {
             searchId,
             searchDuration,
@@ -551,44 +614,25 @@ class SoulseekService {
             "ERROR",
         );
         this.consecutiveEmptySearches++;
-        if (isRetry || this.consecutiveEmptySearches < 2) {
-            return this.emptySearchResult();
-        }
-        sessionLog(
-            "SOULSEEK",
-            `[Search #${searchId}] Search error detected, forcing reconnect and retry...`,
-            "WARN",
-        );
-        this.forceDisconnect();
-        return this.searchTrack(artistName, trackTitle, true);
+        return this.consecutiveEmptySearches >= 2
+            ? { reconnect: client }
+            : this.emptySearchResult();
     }
 
-    private async handleEmptySearch(
-        artistName: string,
-        trackTitle: string,
+    private handleEmptySearch(
+        client: SlskClient,
         searchId: number,
         searchDuration: number,
-        isRetry: boolean,
-    ): Promise<SearchTrackResult> {
+    ): SearchAttempt {
         this.consecutiveEmptySearches++;
         sessionLog(
             "SOULSEEK",
             `[Search #${searchId}] No results found after ${searchDuration}ms (${this.consecutiveEmptySearches}/${this.MAX_CONSECUTIVE_EMPTY} consecutive empty)`,
             "WARN",
         );
-        if (
-            isRetry ||
-            this.consecutiveEmptySearches < this.MAX_CONSECUTIVE_EMPTY
-        ) {
-            return this.emptySearchResult();
-        }
-        sessionLog(
-            "SOULSEEK",
-            `[Search #${searchId}] Too many consecutive empty searches, forcing reconnect and retry...`,
-            "WARN",
-        );
-        this.forceDisconnect();
-        return this.searchTrack(artistName, trackTitle, true);
+        return this.consecutiveEmptySearches >= this.MAX_CONSECUTIVE_EMPTY
+            ? { reconnect: client }
+            : this.emptySearchResult();
     }
 
     private selectSearchResults(
@@ -897,6 +941,7 @@ class SoulseekService {
         attemptNumber: number = 0,
         tempPath: string = `${destPath}.part`,
     ): Promise<DownloadTrackResult> {
+        const { signal } = this.session;
         this.activeDownloads++;
         this.maxConcurrentDownloads = Math.max(
             this.maxConcurrentDownloads,
@@ -914,7 +959,7 @@ class SoulseekService {
                 tempPath,
             );
         } finally {
-            this.activeDownloads--;
+            if (!signal.aborted) this.activeDownloads--;
         }
     }
 
@@ -1422,8 +1467,11 @@ class SoulseekService {
      * Disconnect from Soulseek
      */
     disconnect(): void {
+        this.endSession();
         this.teardownClient();
         this.client = null;
+        this.connectedAt = null;
+        this.lastConnectAttempt = 0;
         sessionLog("SOULSEEK", "Disconnected");
     }
 }

@@ -77,6 +77,8 @@ soundspan can connect directly to Soulseek for discovery/download flows.
 ### Notes
 
 - Use the Soulseek account only for soundspan. The Soulseek server allows one session per account: when another client (or the **Test Connection** check) logs in with the same account, it ends soundspan's session. soundspan logs in again on its next search or download, which ends the other client's session in turn.
+- Overlapping searches and manual connections share one login attempt. Connection setup has a ten-second deadline. Disconnecting discards an unfinished login and ignores results from the old connection.
+- A UI search collects results for 15 seconds per attempt. Download searches use 45 seconds. After repeated empty results or errors, soundspan can reconnect and retry once when no other search or download uses the connection.
 - A Soulseek download that runs past its time limit is cancelled. It does not keep going in the background.
 - Discovery results include filename, size, bitrate, and parsed metadata
 - Download progress appears in Activity Panel

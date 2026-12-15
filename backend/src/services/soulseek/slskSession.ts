@@ -13,7 +13,7 @@ export const SOULSEEK_SERVER = Object.freeze({
     port: 2242,
 });
 
-/** Maximum time allowed for a Soulseek login response. */
+/** Deadline for establishing the Soulseek session, including socket setup. */
 export const SOULSEEK_LOGIN_TIMEOUT_MS = 10_000;
 
 /** Search result shape consumed by soundspan's ranking logic. */
@@ -70,15 +70,38 @@ function destroyQuietly(client: SlskClient): void {
     }
 }
 
+/** Stop waiting for non-cancellable session work and observe its eventual settlement. */
+export async function waitForSoulseek<T>(
+    signal: AbortSignal,
+    start: () => Promise<T>,
+): Promise<T> {
+    signal.throwIfAborted();
+    let onAbort!: () => void;
+    const aborted = new Promise<never>((_, reject) => {
+        onAbort = () => reject(signal.reason);
+        signal.addEventListener("abort", onAbort, { once: true });
+    });
+    try {
+        const value = await Promise.race([aborted, (async () => start())()]);
+        signal.throwIfAborted();
+        return value;
+    } finally {
+        signal.removeEventListener("abort", onAbort);
+    }
+}
+
 /** Logs in and releases all client resources when login cannot complete. */
 export async function loginSoulseekClient(
     client: SlskClient,
     username: string,
     password: string,
+    {
+        signal = AbortSignal.timeout(SOULSEEK_LOGIN_TIMEOUT_MS),
+    }: { signal?: AbortSignal } = {},
 ): Promise<void> {
     try {
         validateCredentials(username, password);
-        await client.login(username, password);
+        await waitForSoulseek(signal, () => client.login(username, password));
     } catch (error) {
         destroyQuietly(client);
         throw error;

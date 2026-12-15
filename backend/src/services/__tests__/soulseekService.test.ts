@@ -166,7 +166,6 @@ function expectedDownloadDestination(
 function resetServiceState(): void {
     const service = soulseekService as any;
     service.client = null;
-    service.connecting = false;
     service.connectPromise = null;
     service.lastConnectAttempt = 0;
     service.lastFailedAttempt = 0;
@@ -193,6 +192,7 @@ describe("soulseek service", () => {
     beforeEach(() => {
         jest.clearAllMocks();
         jest.restoreAllMocks();
+        mockCreateSoulseekClient.mockReset();
         allowClientCreation = false;
         resetServiceState();
         mockLoginSoulseekClient.mockResolvedValue(undefined);
@@ -242,6 +242,72 @@ describe("soulseek service", () => {
     });
 
     describe("connect and ensureConnected", () => {
+        it("joins concurrent manual and search logins and keeps the connected session", async () => {
+            allowClientCreation = true;
+            const client = makeClient();
+            mockCreateSoulseekClient.mockReturnValue(client);
+            await Promise.all([
+                soulseekService.connect(),
+                soulseekService.searchTrack("Artist", "Song"),
+                soulseekService.connect(),
+            ]);
+            await soulseekService.connect();
+            expect(mockCreateSoulseekClient).toHaveBeenCalledTimes(1);
+            expect(mockLoginSoulseekClient).toHaveBeenCalledTimes(1);
+            expect(client.search).toHaveBeenCalledTimes(1);
+            expect(JSON.stringify(mockSessionLog.mock.calls)).not.toContain(
+                "test-user",
+            );
+            expect(JSON.stringify(mockLogInfo.mock.calls)).not.toContain(
+                "test-user",
+            );
+        });
+
+        it("rejects a login completed after an explicit disconnect", async () => {
+            allowClientCreation = true;
+            const client = makeClient();
+            mockCreateSoulseekClient.mockReturnValue(client);
+            mockLoginSoulseekClient.mockImplementationOnce(async () => {
+                soulseekService.disconnect();
+            });
+            await expect(soulseekService.connect()).rejects.toThrow(
+                "disconnected",
+            );
+            expect(client.destroy).toHaveBeenCalledTimes(1);
+            expect(soulseekService.isConnected()).toBe(false);
+        });
+
+        it.each(["relogged", "server-disconnect"])(
+            "rejects a candidate that reports %s before publication",
+            async (event) => {
+                allowClientCreation = true;
+                const lost = makeClient();
+                const replacement = makeClient();
+                mockCreateSoulseekClient
+                    .mockReturnValueOnce(lost)
+                    .mockReturnValueOnce(replacement);
+                mockLoginSoulseekClient.mockImplementationOnce(async () => {
+                    lost.emit(event);
+                });
+
+                await expect(soulseekService.connect()).rejects.toThrow(
+                    "disconnected",
+                );
+                expect(soulseekService.isConnected()).toBe(false);
+                expect(lost.destroy).toHaveBeenCalledTimes(1);
+                await soulseekService.connect();
+                expect(mockLoginSoulseekClient).toHaveBeenCalledTimes(2);
+                expect(replacement.destroy).not.toHaveBeenCalled();
+            },
+        );
+
+        it("discards settings returned after disconnection without opening a client", async () => {
+            const starting = soulseekService.connect();
+            soulseekService.disconnect();
+            await expect(starting).rejects.toThrow("disconnected");
+            expect(mockCreateSoulseekClient).not.toHaveBeenCalled();
+        });
+
         it("connect throws validation error when soulseek credentials are missing", async () => {
             const service = soulseekService as any;
             mockGetSystemSettings.mockResolvedValueOnce({
@@ -280,6 +346,7 @@ describe("soulseek service", () => {
                 connectClient,
                 "test-user",
                 "test-pass",
+                expect.objectContaining({ signal: expect.any(AbortSignal) }),
             );
 
             connectClient.emit(
@@ -297,7 +364,7 @@ describe("soulseek service", () => {
             );
             expect(mockLogError).toHaveBeenCalledWith(
                 "Soulseek client connection error",
-                expect.any(Error),
+                { phase: "connection" },
             );
         });
 
@@ -312,7 +379,10 @@ describe("soulseek service", () => {
                 throw loginError;
             });
 
-            await expect(soulseekService.connect()).rejects.toBe(loginError);
+            await expect(soulseekService.connect()).rejects.toMatchObject({
+                message: "Soulseek connection failed",
+                cause: loginError,
+            });
             expect(service.client).toBeNull();
             expect(connectClient.destroy).toHaveBeenCalledTimes(1);
             expect(JSON.stringify(mockSessionLog.mock.calls)).not.toContain(
@@ -325,7 +395,7 @@ describe("soulseek service", () => {
             );
             expect(mockLogError).toHaveBeenCalledWith(
                 "Soulseek connection failed",
-                expect.any(Error),
+                { phase: "login" },
             );
         });
 
@@ -375,7 +445,6 @@ describe("soulseek service", () => {
                 .mockResolvedValue(undefined);
             const connectPromise = Promise.resolve();
 
-            service.connecting = true;
             service.connectPromise = connectPromise;
             service.client = null;
 
@@ -614,6 +683,16 @@ describe("soulseek service", () => {
             "WARN",
         );
         expect(mockSessionLog).toHaveBeenCalledWith("SOULSEEK", "Disconnected");
+    });
+
+    it("still destroys the client when removing listeners throws", async () => {
+        const client = await connectedSearch(jest.fn());
+        client.removeAllListeners.mockImplementationOnce(() => {
+            throw new Error("listener cleanup failed");
+        });
+        expect(() => soulseekService.disconnect()).not.toThrow();
+        expect(client.destroy).toHaveBeenCalledTimes(1);
+        expect(soulseekService.isConnected()).toBe(false);
     });
 
     it("disconnect safely clears clients without teardown methods or a client", () => {
@@ -929,6 +1008,215 @@ describe("soulseek service", () => {
             allMatches: [],
         });
     });
+
+    async function connectedSearch(search: jest.Mock) {
+        allowClientCreation = true;
+        const client = makeClient({ search });
+        mockCreateSoulseekClient.mockReturnValue(client);
+        await soulseekService.connect();
+        return client;
+    }
+
+    it.each(["empty", "error"])(
+        "keeps the UI window on one %s retry",
+        async (failure) => {
+            const search = jest.fn().mockResolvedValue([]);
+            const client = await connectedSearch(search);
+            const retry = makeClient({ search });
+            mockCreateSoulseekClient.mockReturnValue(retry);
+            const uiSearch = () =>
+                soulseekService.searchTrack("Artist", "", false, 15000);
+            await uiSearch();
+            if (failure === "empty") await uiSearch();
+            else search.mockRejectedValueOnce(new Error("offline"));
+            search.mockClear();
+
+            await expect(uiSearch()).resolves.toMatchObject({ found: false });
+
+            expect(client.destroy).toHaveBeenCalledTimes(1);
+            expect(search.mock.calls.map(([call]) => call.timeout)).toEqual([
+                15000, 15000,
+            ]);
+            expect(retry.destroy).not.toHaveBeenCalled();
+        },
+    );
+
+    it("discards late matches from a disconnected session", async () => {
+        const search = jest.fn(async () => {
+            soulseekService.disconnect();
+            return [makeRawSearchResult()];
+        });
+        await connectedSearch(search);
+        await expect(
+            soulseekService.searchTrack("Artist", "Track"),
+        ).resolves.toMatchObject({
+            found: false,
+            allMatches: [],
+        });
+        expect(search).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps a replacement session when the previous search reports a late failure", async () => {
+        const search = jest.fn().mockResolvedValue([]);
+        await connectedSearch(search);
+        const replacement = makeClient({
+            search: jest.fn().mockRejectedValue(new Error("new search")),
+        });
+        await soulseekService.searchTrack("Artist", "First");
+        search.mockImplementationOnce(async () => {
+            soulseekService.disconnect();
+            mockCreateSoulseekClient.mockReturnValue(replacement);
+            await soulseekService.connect();
+            throw new Error("late search");
+        });
+        await soulseekService.searchTrack("Artist", "Second");
+        await soulseekService.searchTrack("Artist", "Third");
+        expect(replacement.destroy).not.toHaveBeenCalled();
+        expect(replacement.search).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(["disconnect", "relogged"])(
+        "keeps retries on a new session while an old search settles after %s",
+        async (event) => {
+            let release!: () => void;
+            const pending = new Promise<void>((resolve) => {
+                release = resolve;
+            });
+            let started!: () => void;
+            const searching = new Promise<void>((resolve) => {
+                started = resolve;
+            });
+            const old = await connectedSearch(
+                jest.fn(async () => {
+                    started();
+                    await pending;
+                    return [];
+                }),
+            );
+            const stale = soulseekService.searchTrack("Artist", "Old");
+            try {
+                await searching;
+                if (event === "disconnect") soulseekService.disconnect();
+                else old.emit(event);
+                const search = jest
+                    .fn()
+                    .mockRejectedValue(new Error("offline"));
+                const current = await connectedSearch(search);
+                const retry = makeClient();
+                mockCreateSoulseekClient.mockReturnValue(retry);
+                await soulseekService.searchTrack(
+                    "Artist",
+                    "First",
+                    false,
+                    15000,
+                );
+                await soulseekService.searchTrack(
+                    "Artist",
+                    "Second",
+                    false,
+                    15000,
+                );
+                expect(current.destroy).toHaveBeenCalledTimes(1);
+                expect(retry.search).toHaveBeenCalledTimes(1);
+            } finally {
+                release();
+                await expect(stale).resolves.toMatchObject({ found: false });
+            }
+        },
+    );
+
+    it("does not charge an old transfer to a replacement session", async () => {
+        const client = await connectedSearch(jest.fn());
+        let release!: () => void;
+        const pending = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        let started!: () => void;
+        const downloading = new Promise<void>((resolve) => {
+            started = resolve;
+        });
+        client.download.mockImplementationOnce(() => {
+            started();
+            return pending;
+        });
+        mockStat.mockResolvedValueOnce({ size: 400 });
+        const old = soulseekService.downloadTrack(
+            makeTrackMatch(),
+            "/music/test.mp3",
+        );
+        try {
+            await downloading;
+            soulseekService.disconnect();
+            const current = await connectedSearch(
+                jest.fn().mockRejectedValue(new Error("offline")),
+            );
+            const retry = makeClient();
+            mockCreateSoulseekClient.mockReturnValue(retry);
+            await soulseekService.searchTrack("Artist", "First");
+            await soulseekService.searchTrack("Artist", "Second");
+            expect(current.destroy).toHaveBeenCalledTimes(1);
+            expect(retry.search).toHaveBeenCalledTimes(1);
+        } finally {
+            release();
+            await old;
+        }
+    });
+
+    it("never reconnects under another active search", async () => {
+        const search = jest.fn().mockResolvedValue([]);
+        const client = await connectedSearch(search);
+        await soulseekService.searchTrack("Artist", "First");
+        await soulseekService.searchTrack("Artist", "Second");
+        let release!: (items: unknown[]) => void;
+        const waiting = new Promise<unknown[]>((resolve) => {
+            release = resolve;
+        });
+        search.mockReturnValueOnce(waiting);
+        const outstanding = soulseekService.searchTrack("Artist", "Track");
+        try {
+            await soulseekService.searchTrack("Artist", "Third");
+        } finally {
+            release([makeRawSearchResult()]);
+        }
+        await expect(outstanding).resolves.toMatchObject({ found: true });
+        expect(client.destroy).not.toHaveBeenCalled();
+        expect(search).toHaveBeenCalledTimes(4);
+    });
+
+    it("never reconnects under an active download", async () => {
+        const search = jest.fn().mockResolvedValue([]);
+        const client = await connectedSearch(search);
+        let release!: () => void;
+        const waiting = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        client.download.mockReturnValueOnce(waiting);
+        mockStat.mockResolvedValueOnce({ size: 1000 });
+        const transfer = soulseekService.downloadTrack(
+            makeTrackMatch(),
+            "/music/test.mp3",
+        );
+        try {
+            await soulseekService.searchTrack("Artist", "First");
+            await soulseekService.searchTrack("Artist", "Second");
+            await soulseekService.searchTrack("Artist", "Third");
+        } finally {
+            release();
+        }
+        await expect(transfer).resolves.toEqual({ success: true });
+        expect(client.destroy).not.toHaveBeenCalled();
+        expect(search).toHaveBeenCalledTimes(3);
+    });
+
+    it.each([0, -1, 0.5, 45_001, Infinity, NaN])(
+        "rejects invalid collection window %s before connecting",
+        async (timeout) => {
+            await expect(
+                soulseekService.searchTrack("Artist", "Track", false, timeout),
+            ).rejects.toThrow(RangeError);
+            expect(mockGetSystemSettings).not.toHaveBeenCalled();
+        },
+    );
 
     it("searchTrack retries when empty results exceed the consecutive-empty threshold", async () => {
         const service = soulseekService as any;

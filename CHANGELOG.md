@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Soulseek searches keep their time window on retry and defer reconnects during other transfers. Disconnecting discards a pending login and its late results. Shared session logs omit the configured account name and provider login errors.
 - Soulseek batches keep repeated and similarly named tracks separate. A single search or download error preserves the other results.
 - Activity can stop a running YouTube Music library album when the saved transfer matches and no other job or approved request needs it. Pending stops and manual retries stay visible across reloads.
 - The Imports tab shows the current admin’s background playlist imports in both desktop and mobile Activity.
