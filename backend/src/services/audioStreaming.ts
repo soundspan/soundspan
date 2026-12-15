@@ -16,6 +16,23 @@ import { isOriginAllowed } from "../utils/cors";
 import { config } from "../config";
 import { coalesceInFlightByKey } from "../utils/singleflight";
 import {
+    fillLocalTranscode,
+    getCachedLocalTranscode,
+    identifyLocalTranscode,
+    readLocalSource,
+    type LocalTranscode,
+} from "./localTranscodeCache";
+import {
+    evictTranscodesToTarget,
+    missingCacheFile,
+    publishTranscode,
+    retireTranscode,
+    touchTranscode,
+    transcodeEntry,
+    transcodeCacheBytes,
+    unlinkCacheFile,
+} from "./transcodeCacheStorage";
+import {
     inspectFfmpegVersion,
     resolveFfmpegBinaryPath,
 } from "../utils/configValidator";
@@ -27,7 +44,8 @@ inspectFfmpegVersion(ffmpegBinaryPath);
 ffmpeg.setFfmpegPath(ffmpegBinaryPath);
 
 const transcodeQueue = new PQueue({ concurrency: config.transcodeConcurrency });
-const inflightTranscodes = new Map<string, Promise<string>>();
+const inflightTranscodes = new Map<string, Promise<StreamFileInfo>>();
+const inflightEvictions = new Map<string, Promise<void>>();
 const inflightFederatedStreams = new Map<
     string,
     Promise<StreamFileInfo | FederatedStreamSource>
@@ -110,7 +128,7 @@ export function waitForOffsetSweepForTests(): Promise<void> {
     return offsetSweepPromise ?? Promise.resolve();
 }
 
-// Quality settings
+/** Playback quality presets. Original content bypasses transcoding. */
 export const QUALITY_SETTINGS = {
     original: { bitrate: null, format: null }, // No transcoding
     high: { bitrate: 320, format: "mp3" },
@@ -118,6 +136,7 @@ export const QUALITY_SETTINGS = {
     low: { bitrate: 128, format: "mp3" },
 } as const;
 
+/** Named playback quality requested by the streaming routes. */
 export type Quality = keyof typeof QUALITY_SETTINGS;
 
 interface StreamFileInfo {
@@ -178,7 +197,7 @@ function createByteLimitGuard(maxBytes: number): Transform {
 }
 
 /**
- * Represents the AudioStreamingService class.
+ * Resolve local and federated audio files and serve byte ranges.
  */
 export class AudioStreamingService {
     private musicPath: string;
@@ -219,20 +238,20 @@ export class AudioStreamingService {
     }
 
     /**
-     * Get file path for streaming (either original or transcoded)
+     * Resolve a local recording from its current filesystem metadata.
+     * The catalog timestamp stays in the call signature for existing callers.
      */
     async getStreamFilePath(
         trackId: string,
         quality: Quality,
-        sourceModified: Date,
+        _catalogModified: Date,
         sourceAbsolutePath: string,
         timeOffsetSeconds = 0,
         signal?: AbortSignal,
     ): Promise<StreamFileInfo> {
-        logger.debug(
-            `[AudioStreaming] Request: trackId=${trackId}, quality=${quality}, source=${path.basename(sourceAbsolutePath)}`,
-        );
-
+        if (!Object.hasOwn(QUALITY_SETTINGS, quality))
+            throw this.invalidQualityError(quality);
+        const source = await readLocalSource(sourceAbsolutePath);
         if (quality === "original") {
             return this.originalStreamFile(sourceAbsolutePath);
         }
@@ -246,41 +265,47 @@ export class AudioStreamingService {
             );
         }
 
-        const cachedPath = await this.getCachedTranscode(
-            trackId,
-            quality,
-            sourceModified,
+        const input = identifyLocalTranscode(
+            {
+                root: this.transcodeCachePath,
+                musicRoot: this.musicPath,
+                trackId,
+                quality,
+                sourcePath: sourceAbsolutePath,
+            },
+            source,
         );
+        const key = path.join(input.root, input.prefix);
+        return coalesceInFlightByKey(inflightTranscodes, key, () =>
+            this.resolveLocalTranscode(input),
+        );
+    }
 
-        if (cachedPath) {
-            logger.debug(
-                `[STREAM] Using cached transcode: ${quality} (${cachedPath})`,
-            );
-            return {
-                filePath: cachedPath,
-                mimeType: "audio/mpeg",
-            };
-        }
-
-        if (await this.shouldServeOriginal(sourceAbsolutePath, quality)) {
-            return this.originalStreamFile(sourceAbsolutePath);
-        }
+    private async resolveLocalTranscode(
+        input: LocalTranscode,
+    ): Promise<StreamFileInfo> {
+        const { sourcePath, quality, trackId } = input;
+        const cached = await getCachedLocalTranscode(input);
+        if (cached) return { filePath: cached, mimeType: "audio/mpeg" };
+        if (await this.shouldServeOriginal(sourcePath, quality))
+            return this.originalStreamFile(sourcePath);
 
         await this.ensureTranscodeCacheCapacity();
-        logger.debug(
-            `[STREAM] Transcoding to ${quality} quality: ${sourceAbsolutePath}`,
+        const { bitrate, format } = QUALITY_SETTINGS[quality];
+        if (!bitrate || !format) throw this.invalidQualityError(quality);
+        const filePath = await transcodeQueue.add(() =>
+            fillLocalTranscode(input, (temporaryPath) =>
+                this.runFfmpeg(
+                    sourcePath,
+                    temporaryPath,
+                    bitrate,
+                    format,
+                    trackId,
+                    quality,
+                ),
+            ),
         );
-        const transcodedPath = await this.transcodeToCache(
-            trackId,
-            quality,
-            sourceAbsolutePath,
-            sourceModified,
-        );
-
-        return {
-            filePath: transcodedPath,
-            mimeType: "audio/mpeg",
-        };
+        return { filePath, mimeType: "audio/mpeg" };
     }
 
     private originalStreamFile(sourcePath: string): StreamFileInfo {
@@ -388,18 +413,41 @@ export class AudioStreamingService {
     ): Promise<StreamFileInfo | null> {
         const cached = await prisma.transcodedFile.findFirst({
             where: { trackId, quality },
+            select: {
+                id: true,
+                cachePath: true,
+                cacheSize: true,
+                lastAccessed: true,
+            },
         });
         if (!cached) return null;
-        const fullPath = path.join(this.transcodeCachePath, cached.cachePath);
-        if (!fs.existsSync(fullPath)) {
-            await prisma.transcodedFile.delete({ where: { id: cached.id } });
+        const row = transcodeEntry.parse(cached);
+        const root = this.transcodeCachePath;
+        if (!(await this.hasCompletePeerFile(row.cachePath, row.cacheSize))) {
+            await retireTranscode(root, row);
             return null;
         }
-        await prisma.transcodedFile.update({
-            where: { id: cached.id },
-            data: { lastAccessed: new Date() },
-        });
-        return { filePath: fullPath, mimeType };
+        const filePath = await touchTranscode(root, row);
+        return filePath ? { filePath, mimeType } : null;
+    }
+
+    private async hasCompletePeerFile(
+        name: string,
+        size: number,
+    ): Promise<boolean> {
+        // Read legacy MD5 filenames and private generations. Peer validity
+        // comes from the remote catalog, never from a local source timestamp.
+        if (!/^(?:[a-f0-9]{32}|peer-[a-f0-9-]{36})\.audio$/.test(name))
+            return false;
+        try {
+            const file = await fsPromises.lstat(
+                path.join(this.transcodeCachePath, name),
+            );
+            return file.isFile() && file.size === size;
+        } catch (error) {
+            if (missingCacheFile(error)) return false;
+            throw error;
+        }
     }
 
     /** Caches one complete status-200 peer stream or returns it for passthrough. */
@@ -453,17 +501,17 @@ export class AudioStreamingService {
         loadStream: () => Promise<FederatedStreamSource>,
     ): Promise<StreamFileInfo | FederatedStreamSource> {
         const remainingBytes = await this.ensureFederatedCacheCapacity();
-        const cacheFileName = this.federatedCacheFileName(trackId, quality);
-        const cachePath = path.join(this.transcodeCachePath, cacheFileName);
-        const tempPath = `${cachePath}.tmp-${crypto.randomUUID()}`;
         const source = await loadStream();
         if (source.status !== 200) return source;
         if (
             source.contentLength !== null &&
             source.contentLength > remainingBytes
-        ) {
+        )
             return source;
-        }
+
+        const name = "peer-" + crypto.randomUUID() + ".audio";
+        const cachePath = path.join(this.transcodeCachePath, name);
+        const tempPath = cachePath + ".tmp-" + crypto.randomUUID();
         try {
             await pipeline(
                 source.stream,
@@ -471,17 +519,18 @@ export class AudioStreamingService {
                 fs.createWriteStream(tempPath),
             );
             await fs.promises.rename(tempPath, cachePath);
-            await this.persistTranscode(
+            const winner = await this.persistPeerTranscode(
                 trackId,
                 quality,
-                cacheFileName,
-                cachePath,
                 sourceModified,
+                name,
+                source.mimeType,
             );
-            return { filePath: cachePath, mimeType: source.mimeType };
+            if (winner !== cachePath) await unlinkCacheFile(cachePath);
+            return { filePath: winner, mimeType: source.mimeType };
         } catch (error) {
-            await fs.promises.unlink(tempPath).catch(() => undefined);
-            await fs.promises.unlink(cachePath).catch(() => undefined);
+            await unlinkCacheFile(tempPath);
+            await unlinkCacheFile(cachePath);
             throw error;
         }
     }
@@ -499,135 +548,32 @@ export class AudioStreamingService {
         return Math.max(0, maxBytes - currentBytes);
     }
 
-    private federatedCacheFileName(trackId: string, quality: Quality): string {
-        const hash = crypto
-            .createHash("md5")
-            .update(`federated-${trackId}-${quality}`)
-            .digest("hex");
-        return `${hash}.audio`;
-    }
-
-    /**
-     * Get cached transcode if it exists and is valid
-     */
-    private async getCachedTranscode(
+    private async persistPeerTranscode(
         trackId: string,
         quality: Quality,
         sourceModified: Date,
-    ): Promise<string | null> {
-        const cached = await prisma.transcodedFile.findFirst({
-            where: {
-                trackId,
-                quality,
-            },
-        });
-
-        if (!cached) return null;
-
-        // Invalidate if source file was modified after transcode was created
-        if (cached.sourceModified < sourceModified) {
-            logger.debug(
-                `[STREAM] Cache stale for track ${trackId}, removing...`,
-            );
-            await prisma.transcodedFile.delete({ where: { id: cached.id } });
-
-            // Delete file from disk
-            const cachePath = path.join(
-                this.transcodeCachePath,
-                cached.cachePath,
-            );
-            await fs.promises.unlink(cachePath).catch(() => {});
-
-            return null;
-        }
-
-        // Update last accessed time
-        await prisma.transcodedFile.update({
-            where: { id: cached.id },
-            data: { lastAccessed: new Date() },
-        });
-
-        const fullPath = path.join(this.transcodeCachePath, cached.cachePath);
-
-        // Verify file exists
-        if (!fs.existsSync(fullPath)) {
-            logger.debug(`[STREAM] Cache file missing: ${fullPath}`);
-            await prisma.transcodedFile.delete({ where: { id: cached.id } });
-            return null;
-        }
-
-        return fullPath;
-    }
-
-    /**
-     * Transcode audio file to cache, deduplicating concurrent requests for the same track+quality.
-     */
-    private transcodeToCache(
-        trackId: string,
-        quality: Quality,
-        sourcePath: string,
-        sourceModified: Date,
+        cachePath: string,
+        mime: string,
     ): Promise<string> {
-        const dedupeKey = `${trackId}-${quality}`;
-        return coalesceInFlightByKey(
-            inflightTranscodes,
-            dedupeKey,
-            () =>
-                transcodeQueue.add(() =>
-                    this.doTranscode(
+        const root = this.transcodeCachePath;
+        const { size } = await fsPromises.stat(path.join(root, cachePath));
+        return publishTranscode(
+            { trackId, quality, sourceModified, cachePath, cacheSize: size },
+            {
+                root,
+                existing: async () => {
+                    const winner = await this.getCachedFederatedStreamFilePath(
                         trackId,
                         quality,
-                        sourcePath,
-                        sourceModified,
-                    ),
-                ),
-            {
-                onCoalescedWait: () =>
-                    logger.debug(
-                        `[STREAM] Joining in-flight transcode for ${dedupeKey}`,
-                    ),
+                        mime,
+                    );
+                    return winner?.filePath ?? null;
+                },
             },
         );
     }
 
-    /**
-     * Run the actual ffmpeg transcode and persist the cache record.
-     */
-    private async doTranscode(
-        trackId: string,
-        quality: Quality,
-        sourcePath: string,
-        sourceModified: Date,
-    ): Promise<string> {
-        const settings = QUALITY_SETTINGS[quality];
-        if (!settings.bitrate || !settings.format) {
-            throw this.invalidQualityError(quality);
-        }
-
-        const hash = crypto
-            .createHash("md5")
-            .update(`${trackId}-${quality}`)
-            .digest("hex");
-        const cacheFileName = `${hash}.${settings.format}`;
-        const cachePath = path.join(this.transcodeCachePath, cacheFileName);
-
-        await this.runFfmpeg(
-            sourcePath,
-            cachePath,
-            settings.bitrate,
-            settings.format,
-            trackId,
-            quality,
-        );
-        await this.persistTranscode(
-            trackId,
-            quality,
-            cacheFileName,
-            cachePath,
-            sourceModified,
-        );
-        return cachePath;
-    }
+    /** Execute one encode under the shared transcode queue and deadline. */
 
     private runFfmpeg(
         sourcePath: string,
@@ -867,104 +813,19 @@ export class AudioStreamingService {
         );
     }
 
-    private async persistTranscode(
-        trackId: string,
-        quality: Quality,
-        cacheFileName: string,
-        cachePath: string,
-        sourceModified: Date,
-    ): Promise<void> {
-        try {
-            const stats = await fs.promises.stat(cachePath);
-            await prisma.transcodedFile.upsert({
-                where: { trackId_quality: { trackId, quality } },
-                create: {
-                    trackId,
-                    quality,
-                    cachePath: cacheFileName,
-                    cacheSize: stats.size,
-                    sourceModified,
-                    lastAccessed: new Date(),
-                },
-                update: {
-                    cacheSize: stats.size,
-                    sourceModified,
-                    lastAccessed: new Date(),
-                },
-            });
-            logger.debug(
-                `[STREAM] Transcode complete: ${cacheFileName} (${(
-                    stats.size /
-                    1024 /
-                    1024
-                ).toFixed(2)}MB)`,
-            );
-        } catch (error) {
-            const message =
-                error instanceof Error ? error.message : "Unknown error";
-            throw new AppError(
-                ErrorCode.DB_QUERY_ERROR,
-                ErrorCategory.RECOVERABLE,
-                `Failed to save transcode record: ${message}`,
-                { trackId, quality },
-            );
-        }
-    }
-
-    /**
-     * Get total cache size in GB
-     */
+    /** Return the total encoded cache size in GiB. */
     async getCacheSize(): Promise<number> {
-        const cached = await prisma.transcodedFile.findMany({
-            select: { cacheSize: true },
-        });
-        const totalBytes = cached.reduce((sum, f) => sum + f.cacheSize, 0);
-        return totalBytes / (1024 * 1024 * 1024);
+        return (await transcodeCacheBytes()) / BYTES_PER_GIBIBYTE;
     }
 
-    /**
-     * Evict cache using LRU until size is below target
-     */
+    /** Evict the least recently used cache generations first. */
     async evictCache(targetGb: number): Promise<void> {
-        logger.debug(`[CACHE] Starting eviction, target: ${targetGb}GB`);
-
-        let currentSize = await this.getCacheSize();
-        logger.debug(`[CACHE] Current size: ${currentSize.toFixed(2)}GB`);
-
-        if (currentSize <= targetGb) {
-            logger.debug("[CACHE] Below target, no eviction needed");
-            return;
-        }
-
-        // Get all cached files sorted by last accessed (oldest first)
-        const cached = await prisma.transcodedFile.findMany({
-            orderBy: { lastAccessed: "asc" },
+        const root = this.transcodeCachePath;
+        const key = JSON.stringify([root, targetGb]);
+        await coalesceInFlightByKey(inflightEvictions, key, async () => {
+            if ((await this.getCacheSize()) <= targetGb) return;
+            await evictTranscodesToTarget(root, targetGb * BYTES_PER_GIBIBYTE);
         });
-
-        let evicted = 0;
-        for (const file of cached) {
-            if (currentSize <= targetGb) break;
-
-            // Delete file from disk
-            const fullPath = path.join(this.transcodeCachePath, file.cachePath);
-            try {
-                await fs.promises.unlink(fullPath);
-            } catch (err) {
-                logger.warn(`[CACHE] Failed to delete ${fullPath}:`, err);
-            }
-
-            // Delete from database
-            await prisma.transcodedFile.delete({ where: { id: file.id } });
-
-            currentSize -= file.cacheSize / (1024 * 1024 * 1024);
-            evicted++;
-        }
-
-        logger.debug(
-            `[CACHE] Evicted ${evicted} files, new size: ${currentSize.toFixed(
-                2,
-            )}GB`,
-        );
     }
 
     /**

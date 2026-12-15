@@ -91,6 +91,8 @@ Video podcasts work too. When an episode is published only as a video (MP4, M4V,
 
 Configure stream/transcode quality and cache behavior in Settings.
 
+For local playback, soundspan checks the source path, byte size and modification time before reusing a transcode. A missing file returns **Track not available**. Replacing a recording with one that has exactly the same path, size and modification time can leave a cached copy in use. Change the file’s modification time to force a fresh check. Soundspan does not hash the entire recording at each seek.
+
 Player quality badges show active source details (codec/bitrate or bit depth/sample rate).
 
 ### Volume Leveling

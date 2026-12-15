@@ -30,7 +30,7 @@ Start-here guide for business logic modules in `backend/src/services`.
 | `backend/src/services/audioFormatLabel.ts` | Scanner audio-format label derivation |
 | `backend/src/services/audiobookCache.ts` | Core |
 | `backend/src/services/audiobookshelf.ts` | Core |
-| `backend/src/services/audioStreaming.ts` | Core |
+| `backend/src/services/audioStreaming.ts` | Local and peer playback, bounded FFmpeg execution and byte ranges |
 | `backend/src/services/backup/` | Whole-database backup export and fresh-install restore: archive format, key wrapping, catalog introspection, upload staging, schema reset, migration replay, data load, credential re-encryption, and restart/in-progress barriers |
 | `backend/src/services/browseImageCache.ts` | Core |
 | `backend/src/services/cacheHelpers.ts` | Core |
@@ -164,6 +164,7 @@ Start-here guide for business logic modules in `backend/src/services`.
 | `backend/src/services/listenTogetherUserCleanup.ts` | Abortable fail-closed administrative user cleanup with historical and final cluster revocation sweeps |
 | `backend/src/services/listenTogetherUserEligibility.ts` | Transactional create/join and reconnect fences for pending user deletion |
 | `backend/src/services/listenTogetherUserQuiescence.ts` | Bounded per-group local mutation-tail barrier before administrative user cleanup |
+| `backend/src/services/localTranscodeCache.ts` | Filesystem signatures, local cache hits and staged encoding |
 | `backend/src/services/lyrics.ts` | Core |
 | `backend/src/services/m3uParser.ts` | Core |
 | `backend/src/services/metadata/albumCoverResolver.ts` | Canonical bounded album-cover provider ladder, cache, and in-flight deduplication |
@@ -261,6 +262,7 @@ Start-here guide for business logic modules in `backend/src/services`.
 | `backend/src/services/trackReconciliation.ts` | Core |
 | `backend/src/services/trackRebinding.ts` | Moved-track identity persistence and audio-change decisions |
 | `backend/src/services/trackReplacement.ts` | Replacement analysis, transcode invalidation, and loudness refresh |
+| `backend/src/services/transcodeCacheStorage.ts` | Conditional cache publication, encoded byte accounting and bounded eviction |
 | `backend/src/services/umapProjection.ts` | Core |
 | `backend/src/services/unifiedTrackResponse.ts` | Core |
 | `backend/src/services/userDeletion.ts` | Transactional deletion reservation, last-admin guards, and marker cancellation |

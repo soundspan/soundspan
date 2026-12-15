@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Local playback rebuilds cached audio when the source size or modification time changes, even before the next scan. Missing or truncated outputs trigger a fresh encode. A missing local recording returns “Track not available.”
 - Soulseek album batches share a bounded search queue. Disconnects and shutdown stop waiting searches and cancel active batch transfers. Each transfer attempt uses a separate temporary file.
 - TIDAL download account checks and searches retry at most once after an authorization failure. A delayed token refresh cannot replace a newer sign-in or switch the account on a retry.
 - Admin connection tests validate credentials and provider replies and omit sensitive details from logs. The Last.fm check uses HTTPS. Lidarr and Audiobookshelf tests check resolved addresses, bypass environment proxies and reject redirects. Use a Docker or LAN service name for a private address.
