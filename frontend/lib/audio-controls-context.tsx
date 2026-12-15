@@ -54,6 +54,7 @@ import {
 } from "./queue-item";
 import { resolveQueueAdvance } from "./audio/queue-advance-policy";
 import type { Episode } from "@/features/podcast/types";
+import { useLatestRef } from "@/hooks/useLatestRef";
 import { separateArtists } from "./separate-artists";
 import { frontendLogger as sharedFrontendLogger } from "@/lib/logger";
 import {
@@ -1827,10 +1828,18 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
         void api.clearPlaybackState().catch(() => undefined);
     }, [state, getActiveListenTogetherSession, getPlaybackView]);
 
+    const latestState = useLatestRef(state);
     // Set upcoming tracks without interrupting current playback
     // preserveOrder=true will skip shuffle index generation (used for vibe mode)
     const setUpcoming = useCallback(
         (tracks: Track[], preserveOrder = false) => {
+            // Radio results can arrive after playback has moved on.
+            const latest = latestState.current;
+            if (
+                state.playbackType === "track" &&
+                latest.playbackType !== "track"
+            )
+                return;
             const playbackState = getPlaybackView();
             const ltSession = getActiveListenTogetherSession();
             if (ltSession) {
@@ -1839,42 +1848,47 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                 return;
             }
 
-            if (!state.currentTrack || state.playbackType !== "track") {
+            if (!latest.currentTrack || latest.playbackType !== "track") {
                 // No current track, just start playing the new tracks
                 if (tracks.length > 0) {
                     if (!tracks[0]?.id) {
                         return;
                     }
                     resetPersistedTrackStartPosition(tracks[0].id);
-                    state.setQueue(tracks);
-                    state.setCurrentIndex(0);
-                    state.setCurrentTrack(tracks[0]);
-                    state.setPlaybackType("track");
+                    latest.setQueue(tracks);
+                    latest.setCurrentIndex(0);
+                    latest.setCurrentTrack(tracks[0]);
+                    latest.setPlaybackType("track");
                     playbackState.setIsPlaying(true);
                     playbackState.setCurrentTime(0);
                     // Don't generate shuffle indices if preserving order (vibe mode)
-                    if (!preserveOrder && !state.vibeMode) {
-                        state.setShuffleIndices(
+                    if (!preserveOrder && !latest.vibeMode) {
+                        latest.setShuffleIndices(
                             generateShuffleIndices(tracks, 0),
                         );
                     } else {
-                        state.setShuffleIndices([]);
+                        latest.setShuffleIndices([]);
                     }
                 }
                 return;
             }
 
             // Playback restoration can supply a current track without a queue.
-            const queue = [state.currentTrack, ...tracks];
-            state.setQueue(queue);
-            state.setCurrentIndex(0);
-            state.setShuffleIndices(
-                state.isShuffle && !preserveOrder && !state.vibeMode
+            const queue = [latest.currentTrack, ...tracks];
+            latest.setQueue(queue);
+            latest.setCurrentIndex(0);
+            latest.setShuffleIndices(
+                latest.isShuffle && !preserveOrder && !latest.vibeMode
                     ? generateShuffleIndices(queue, 0)
                     : [],
             );
         },
-        [state, getActiveListenTogetherSession, getPlaybackView],
+        [
+            state.playbackType,
+            latestState,
+            getActiveListenTogetherSession,
+            getPlaybackView,
+        ],
     );
 
     const toggleShuffle = useCallback(() => {
