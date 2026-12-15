@@ -1,50 +1,34 @@
 import { useCallback } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { queryKeys } from "@/lib/queryKeys";
 import { useAuth } from "@/lib/auth-context";
-import { createFrontendLogger } from "@/lib/logger";
 import {
     resolveAdaptivePollingInterval,
     resolveAdminGatedPollingEnabled,
 } from "@/hooks/pollingCadence";
-import type {
-    YouTubeDownloadJob,
-    YouTubeDownloadJobState,
+import {
+    isActiveYouTubeJob,
+    type YouTubeDownloadJob,
 } from "@/lib/youtube-bulk-download";
-
-const logger = createFrontendLogger("Hooks.useActiveYouTubeDownloads");
-
-/** Non-terminal states — these are the jobs the downloads view surfaces. */
-const ACTIVE_STATES: readonly YouTubeDownloadJobState[] = [
-    "queued",
-    "downloading",
-    "processing",
-];
 
 const YT_DOWNLOADS_POLL_ACTIVE_MS = 2_000;
 const YT_DOWNLOADS_POLL_IDLE_MS = 20_000;
 
-export const YT_ACTIVE_DOWNLOADS_QUERY_KEY = ["yt-active-downloads"] as const;
-
-/** Whether a job is still doing work (worth showing in the active view). */
-export function isActiveYouTubeJob(job: YouTubeDownloadJob): boolean {
-    return ACTIVE_STATES.includes(job.status);
-}
-
+/** Active YouTube transfers and their polling state. */
 export interface UseActiveYouTubeDownloadsReturn {
     /** Active (queued/downloading/processing) jobs only, newest first. */
     jobs: YouTubeDownloadJob[];
     activeCount: number;
     isLoading: boolean;
+    isError: boolean;
     refetch: () => Promise<unknown>;
-    cancel: (jobId: string) => void;
-    cancelAll: () => void;
 }
 
 /**
  * Poll the YouTube bulk-download job list for the activity panel. Adaptive
- * cadence: fast while downloads are active, slow when idle. Cancelling routes
- * to the dedicated YouTube cancel endpoint and refreshes the list.
+ * cadence: fast while downloads are active, slow when idle. Activity handles
+ * stop requests for the combined list and refreshes both sources together.
  *
  * Downloads are an admin-only surface (the backend endpoints require the
  * admin role), so polling is disabled entirely for non-admin users.
@@ -57,16 +41,16 @@ export function useActiveYouTubeDownloads(
         options.enabled,
         user?.role,
     );
-    const queryClient = useQueryClient();
 
     const fetchJobs = useCallback(() => api.getYouTubeDownloads(), []);
 
     const {
         data: allJobs = [],
         isLoading,
+        isError,
         refetch,
     } = useQuery<YouTubeDownloadJob[]>({
-        queryKey: YT_ACTIVE_DOWNLOADS_QUERY_KEY,
+        queryKey: queryKeys.activeYouTubeDownloads(user?.id),
         queryFn: fetchJobs,
         enabled,
         staleTime: 1_500,
@@ -86,33 +70,11 @@ export function useActiveYouTubeDownloads(
 
     const jobs = allJobs.filter(isActiveYouTubeJob);
 
-    const cancelMutation = useMutation({
-        mutationFn: (jobId: string) => api.cancelYouTubeDownload(jobId),
-        onError: (error, jobId) =>
-            logger.error("Failed to cancel YouTube download", {
-                jobId,
-                error,
-            }),
-        onSettled: () =>
-            queryClient.invalidateQueries({
-                queryKey: YT_ACTIVE_DOWNLOADS_QUERY_KEY,
-            }),
-    });
-
-    const cancel = useCallback(
-        (jobId: string) => cancelMutation.mutate(jobId),
-        [cancelMutation],
-    );
-    const cancelAll = useCallback(() => {
-        jobs.forEach((job) => cancelMutation.mutate(job.jobId));
-    }, [jobs, cancelMutation]);
-
     return {
         jobs,
         activeCount: jobs.length,
         isLoading,
+        isError,
         refetch,
-        cancel,
-        cancelAll,
     };
 }

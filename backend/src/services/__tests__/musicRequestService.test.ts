@@ -572,12 +572,16 @@ describe("musicRequestService", () => {
     });
 
     it("reuses an active job after a download-job P2002 race", async () => {
-        mockCreateAlbumDownloadJob.mockRejectedValueOnce({ code: "P2002" });
-        prisma.downloadJob.findFirst.mockResolvedValueOnce({
-            id: "job-existing",
-            targetMbid: input.rgMbid,
-            status: "processing",
-        });
+        mockCreateAlbumDownloadJob
+            .mockRejectedValueOnce({ code: "P2002" })
+            .mockResolvedValueOnce({
+                duplicate: true,
+                job: {
+                    id: "job-existing",
+                    targetMbid: input.rgMbid,
+                    status: "processing",
+                },
+            });
         prisma.musicRequest.update.mockResolvedValueOnce({
             ...pendingRequest,
             status: "approved",
@@ -593,13 +597,29 @@ describe("musicRequestService", () => {
             request: { downloadJobId: "job-existing" },
         });
 
-        expect(prisma.downloadJob.findFirst).toHaveBeenCalledWith({
-            where: {
-                targetMbid: input.rgMbid,
-                status: { in: ["pending", "processing"] },
-            },
-            orderBy: { createdAt: "asc" },
+        expect(mockCreateAlbumDownloadJob).toHaveBeenCalledTimes(2);
+        expect(prisma.downloadJob.findFirst).not.toHaveBeenCalled();
+    });
+
+    it("dispatches a fresh job if the competing job was cancelled before the approval retry", async () => {
+        mockCreateAlbumDownloadJob.mockRejectedValueOnce({ code: "P2002" });
+        const result = await approveRequest("admin-1", "request-1");
+        expect(result).toMatchObject({
+            kind: "updated",
+            duplicate: false,
+            dispatch: { jobId: "job-1" },
         });
+        expect(prisma.$transaction).toHaveBeenCalledTimes(2);
+        expect(mockNotifyRequestApproved).toHaveBeenCalledTimes(1);
+    });
+
+    it("bounds conflicting job admissions to one retry", async () => {
+        mockCreateAlbumDownloadJob.mockRejectedValue({ code: "P2002" });
+        await expect(
+            approveRequest("admin-1", "request-1"),
+        ).rejects.toMatchObject({ code: "P2002" });
+        expect(prisma.$transaction).toHaveBeenCalledTimes(2);
+        expect(mockNotifyRequestApproved).not.toHaveBeenCalled();
     });
 
     it("approves two pending requests by sharing one active download job", async () => {

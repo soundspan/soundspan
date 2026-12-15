@@ -103,11 +103,13 @@ function transactionResult(
 ) {
     return async (operation: (transaction: any) => Promise<unknown>) =>
         operation({
-            $queryRaw: jest
-                .fn()
-                .mockResolvedValueOnce(active)
-                .mockResolvedValueOnce(recentFailed),
+            $queryRaw: jest.fn().mockResolvedValueOnce(active),
             downloadJob: {
+                findFirst: jest
+                    .fn()
+                    .mockResolvedValueOnce(
+                        recentFailed.length ? { status: "failed" } : null,
+                    ),
                 create: jest.fn(async ({ data }) => ({
                     id: createdId,
                     ...data,
@@ -309,6 +311,7 @@ describe("artist download expansion processor", () => {
                     skippedInLibrary: 1,
                     skippedQueued: 1,
                     skippedRecentlyFailed: 1,
+                    skippedCancelled: 0,
                     skippedIneligible: 4,
                     filteredReasons: {
                         wrong_primary_type: 1,
@@ -332,6 +335,7 @@ describe("artist download expansion processor", () => {
                 skippedInLibrary: 1,
                 skippedQueued: 1,
                 skippedRecentlyFailed: 1,
+                skippedCancelled: 0,
                 skippedIneligible: 4,
                 filteredReasons: {
                     wrong_primary_type: 1,
@@ -350,11 +354,11 @@ describe("artist download expansion processor", () => {
         const create = jest.fn().mockResolvedValue({ id: "job-new" });
         mockTransaction.mockImplementationOnce(async (operation: any) =>
             operation({
-                $queryRaw: jest
-                    .fn()
-                    .mockResolvedValueOnce([])
-                    .mockResolvedValueOnce([]),
-                downloadJob: { create },
+                $queryRaw: jest.fn().mockResolvedValueOnce([]),
+                downloadJob: {
+                    create,
+                    findFirst: jest.fn().mockResolvedValue(null),
+                },
             }),
         );
 
@@ -413,6 +417,7 @@ describe("artist download expansion processor", () => {
                     skippedInLibrary: 0,
                     skippedQueued: 0,
                     skippedRecentlyFailed: 0,
+                    skippedCancelled: 0,
                     skippedIneligible: 0,
                     filteredReasons: {},
                     statusText: "No missing albums to download",

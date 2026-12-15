@@ -10,11 +10,14 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 type CapturedQueryOptions = {
+    queryKey?: readonly unknown[];
     enabled?: boolean;
     refetchInterval?: (query: { state: { data: unknown } }) => number | false;
 };
 
 const state = {
+    id: "first",
+    failed: false,
     role: "admin" as string | undefined,
     isAuthenticated: true,
     queryOptions: [] as CapturedQueryOptions[],
@@ -25,6 +28,7 @@ const reactQueryExports = {
         state.queryOptions.push(options);
         return {
             data: [],
+            isError: state.failed,
             isLoading: false,
             refetch: async () => undefined,
         };
@@ -68,12 +72,14 @@ mock.module("@/lib/auth-context", {
     namedExports: {
         useAuth: () => ({
             isAuthenticated: state.isAuthenticated,
-            user: state.role ? { role: state.role } : null,
+            user: state.role ? { role: state.role, id: state.id } : null,
         }),
     },
 });
 
 beforeEach(() => {
+    state.id = "first";
+    state.failed = false;
     state.role = "admin";
     state.isAuthenticated = true;
     state.queryOptions = [];
@@ -83,7 +89,8 @@ async function renderHook(options?: { enabled?: boolean }) {
     const { useActiveYouTubeDownloads } =
         await import("../../hooks/useActiveYouTubeDownloads");
     const Probe = () => {
-        useActiveYouTubeDownloads(options);
+        const result = useActiveYouTubeDownloads(options);
+        if (state.failed) assert.equal(result.isError, true);
         return null;
     };
     renderToStaticMarkup(React.createElement(Probe));
@@ -95,6 +102,18 @@ async function renderHook(options?: { enabled?: boolean }) {
 test("polls for admins by default", async () => {
     const options = await renderHook();
     assert.equal(options.enabled, true);
+});
+
+test("keeps YouTube download queries separate for each admin", async () => {
+    const a = await renderHook();
+    state.id = "second";
+    const b = await renderHook();
+    assert.notDeepEqual(a.queryKey, b.queryKey);
+});
+
+test("publishes a YouTube refresh failure to Activity", async () => {
+    state.failed = true;
+    await renderHook();
 });
 
 test("does not poll for non-admin users", async () => {

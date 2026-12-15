@@ -114,6 +114,7 @@ export function ActivityPanel({
     const {
         jobs: ytDownloadJobs,
         activeCount: ytActiveCount,
+        isError: ytRefreshFailed,
         refetch: refetchYtDownloads,
     } = useActiveYouTubeDownloads(pollingOptions);
     // Surface YouTube bulk-download jobs alongside the Soulseek/Lidarr ones so
@@ -150,8 +151,11 @@ export function ActivityPanel({
         return (
             <>
                 {/* Backdrop */}
-                <div
-                    className="fixed inset-0 bg-black/60  z-[100]"
+                <button
+                    type="button"
+                    aria-label="Close activity panel"
+                    tabIndex={-1}
+                    className="fixed inset-0 bg-black/60 z-[100]"
                     onClick={onToggle}
                 />
 
@@ -187,6 +191,8 @@ export function ActivityPanel({
                                 <button
                                     key={tab.id}
                                     onClick={() => setResolvedActiveTab(tab.id)}
+                                    aria-pressed={effectiveActiveTab === tab.id}
+                                    title={tab.label}
                                     className={cn(
                                         "flex-1 flex items-center justify-center gap-2 py-3 text-sm font-medium transition-colors relative",
                                         effectiveActiveTab === tab.id
@@ -195,7 +201,15 @@ export function ActivityPanel({
                                     )}
                                 >
                                     <Icon className="w-4 h-4" />
-                                    <span>{tab.label}</span>
+                                    <span
+                                        className={
+                                            effectiveActiveTab === tab.id
+                                                ? undefined
+                                                : "sr-only sm:not-sr-only"
+                                        }
+                                    >
+                                        {tab.label}
+                                    </span>
                                     {badge && (
                                         <span
                                             className={cn(
@@ -229,6 +243,10 @@ export function ActivityPanel({
                         {effectiveActiveTab === "active" && (
                             <ActiveDownloadsTab
                                 downloads={combinedActiveDownloads}
+                                refreshFailed={
+                                    downloadStatus.refreshFailed ||
+                                    ytRefreshFailed
+                                }
                                 loading={false}
                                 refetch={refetchActiveDownloads}
                                 queryEnabled={false}
@@ -272,7 +290,10 @@ export function ActivityPanel({
                 }}
             >
                 {/* Collapsed state overlay - clickable strip on left */}
-                <div
+                <button
+                    type="button"
+                    disabled={isOpen}
+                    aria-hidden={isOpen}
                     onClick={onToggle}
                     className={cn(
                         "absolute left-0 top-0 bottom-0 w-12 flex items-center justify-center cursor-pointer hover:bg-surface-overlay transition-colors z-10",
@@ -286,10 +307,11 @@ export function ActivityPanel({
                     {hasActivity && (
                         <span className="absolute top-4 right-3 w-2.5 h-2.5 rounded-full bg-brand" />
                     )}
-                </div>
+                </button>
 
                 {/* Expanded content */}
                 <div
+                    inert={!isOpen}
                     className={cn(
                         "flex flex-col h-full transition-opacity duration-150",
                         isOpen
@@ -377,6 +399,10 @@ export function ActivityPanel({
                         {effectiveActiveTab === "active" && (
                             <ActiveDownloadsTab
                                 downloads={combinedActiveDownloads}
+                                refreshFailed={
+                                    downloadStatus.refreshFailed ||
+                                    ytRefreshFailed
+                                }
                                 loading={false}
                                 refetch={refetchActiveDownloads}
                                 queryEnabled={false}

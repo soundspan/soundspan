@@ -99,7 +99,10 @@ jest.mock("../../services/simpleDownloadManager", () => ({
 
 jest.mock("../../utils/db", () => ({
     prisma: {
+        musicRequest: { findFirst: jest.fn(), groupBy: jest.fn() },
         downloadJob: {
+            updateMany: jest.fn(),
+            updateManyAndReturn: jest.fn(),
             findMany: jest.fn(),
             findFirst: jest.fn(),
             update: jest.fn(),
@@ -159,6 +162,23 @@ const mockLogger = logger as jest.Mocked<typeof logger>;
 
 const mockDownloadFindMany = prisma.downloadJob.findMany as jest.Mock;
 const mockDownloadFindFirst = prisma.downloadJob.findFirst as jest.Mock;
+const mockDownloadUpdateMany = prisma.downloadJob.updateMany as jest.Mock;
+const mockPatch = prisma.downloadJob.updateManyAndReturn as jest.Mock;
+const mockApproved = prisma.musicRequest.findFirst as jest.Mock;
+const mockApprovedGroups = prisma.musicRequest.groupBy as jest.Mock;
+const queued = {
+    id: "job-1",
+    userId: "user-1",
+    status: "pending",
+    type: "album",
+    startedAt: null,
+    updatedAt: new Date(),
+    lidarrRef: null,
+    lidarrAlbumId: null,
+    correlationId: null,
+    discoveryBatchId: null,
+    metadata: { queuedVia: "album-download-queue" },
+};
 const mockDownloadUpdate = prisma.downloadJob.update as jest.Mock;
 const mockDownloadDeleteMany = prisma.downloadJob.deleteMany as jest.Mock;
 const mockDownloadCreate = prisma.downloadJob.create as jest.Mock;
@@ -284,9 +304,13 @@ describe("downloads routes runtime", () => {
         mockGetArtistCorrection.mockResolvedValue(null);
 
         mockDownloadFindMany.mockResolvedValue([]);
-        mockDownloadFindFirst.mockResolvedValue(null);
+        mockDownloadFindFirst.mockReset().mockResolvedValue(null);
         mockDownloadUpdate.mockResolvedValue({});
         mockDownloadDeleteMany.mockResolvedValue({ count: 0 });
+        mockDownloadUpdateMany.mockReset().mockResolvedValue({ count: 1 });
+        mockApproved.mockReset().mockResolvedValue(null);
+        mockApprovedGroups.mockReset().mockResolvedValue([]);
+        mockPatch.mockReset().mockResolvedValue([]);
         mockDownloadCreate.mockResolvedValue({
             id: "job-1",
             status: "pending",
@@ -304,8 +328,10 @@ describe("downloads routes runtime", () => {
 
         mockTransaction.mockImplementation(async (callback: any) =>
             callback({
+                ...prisma,
                 $queryRaw: jest.fn().mockResolvedValue([]),
                 downloadJob: {
+                    ...prisma.downloadJob,
                     create: jest.fn().mockResolvedValue({
                         id: "job-1",
                         status: "pending",
@@ -893,7 +919,7 @@ describe("downloads routes runtime", () => {
     });
 
     it("clears jobs for the current user with optional status filter", async () => {
-        mockDownloadDeleteMany.mockResolvedValueOnce({ count: 3 });
+        mockDownloadUpdateMany.mockResolvedValueOnce({ count: 3 });
 
         const req = {
             user: { id: "user-1" },
@@ -903,11 +929,10 @@ describe("downloads routes runtime", () => {
 
         await clearAllHandler(req, res);
 
-        expect(mockDownloadDeleteMany).toHaveBeenCalledWith({
-            where: {
-                userId: "user-1",
-                status: "failed",
-            },
+        expect(mockDownloadDeleteMany).not.toHaveBeenCalled();
+        expect(mockDownloadUpdateMany).toHaveBeenCalledWith({
+            where: { userId: "user-1", status: "failed", cleared: false },
+            data: { cleared: true },
         });
         expect(res.statusCode).toBe(200);
         expect(res.body).toEqual({ success: true, deleted: 3 });
@@ -1198,49 +1223,229 @@ describe("downloads routes runtime", () => {
         });
     });
 
-    it("patches an existing job status and completion time", async () => {
-        mockDownloadFindFirst.mockResolvedValueOnce({
-            id: "job-1",
-            userId: "user-1",
-        });
-        mockDownloadUpdate.mockResolvedValueOnce({
-            id: "job-1",
-            status: "completed",
-        });
+    function cancellationRequest(role = "user") {
+        return { user: { id: "user-1", role }, params: { id: "job-1" } };
+    }
 
-        const req = {
-            params: { id: "job-1" },
-            body: { status: "completed" },
-            user: { id: "user-1" },
-        } as any;
+    it.each([" job-1", "job-1 ", "job-1\n", "j".repeat(257)])(
+        "rejects a malformed ID before either write",
+        async (id) => {
+            const req = {
+                ...cancellationRequest(),
+                params: { id },
+                body: { status: "completed" },
+            };
+            const cancel = createRes();
+            const finish = createRes();
+            await deleteJobHandler(req, cancel);
+            await patchJobHandler(req, finish);
+            expect([cancel.statusCode, finish.statusCode]).toEqual([400, 400]);
+            expect(mockDownloadFindFirst).not.toHaveBeenCalled();
+        },
+    );
+
+    it("only clears terminal history", async () => {
+        const req = { ...cancellationRequest(), query: {} };
         const res = createRes();
-
-        await patchJobHandler(req, res);
-
-        expect(mockDownloadUpdate).toHaveBeenCalledWith({
-            where: { id: "job-1" },
-            data: expect.objectContaining({
-                status: "completed",
-                completedAt: expect.any(Date),
-            }),
+        await clearAllHandler(req, res);
+        expect(mockDownloadUpdateMany).toHaveBeenCalledWith({
+            where: {
+                userId: "user-1",
+                cleared: false,
+                status: { in: ["completed", "failed", "exhausted"] },
+            },
+            data: { cleared: true },
         });
-        expect(res.statusCode).toBe(200);
+        expect(mockDownloadDeleteMany).not.toHaveBeenCalled();
+        expect(mockClearLidarrQueue).not.toHaveBeenCalled();
+    });
+
+    it.each(["pending", "processing", ["failed", "completed"]])(
+        "rejects an invalid history status %p",
+        async (status) => {
+            const res = createRes();
+            await clearAllHandler(
+                { ...cancellationRequest(), query: { status } },
+                res,
+            );
+            expect(res.statusCode).toBe(400);
+            expect(mockDownloadUpdateMany).not.toHaveBeenCalled();
+            expect(mockDownloadDeleteMany).not.toHaveBeenCalled();
+        },
+    );
+
+    it("patches only the owner's unfinished manual row", async () => {
+        mockDownloadFindFirst.mockResolvedValueOnce({
+            ...queued,
+            metadata: null,
+        });
+        mockPatch.mockResolvedValueOnce([{ id: "job-1", status: "completed" }]);
+        const res = createRes();
+        await patchJobHandler(
+            { ...cancellationRequest(), body: { status: "completed" } },
+            res,
+        );
+        expect(mockPatch).toHaveBeenCalledWith({
+            where: expect.objectContaining({
+                id: "job-1",
+                userId: "user-1",
+                status: "pending",
+                startedAt: null,
+            }),
+            data: { status: "completed", completedAt: expect.any(Date) },
+        });
         expect(res.body).toEqual({ id: "job-1", status: "completed" });
     });
 
-    it("deletes jobs idempotently via deleteMany", async () => {
-        mockDownloadDeleteMany.mockResolvedValueOnce({ count: 0 });
+    it.each(["cancelled", "pending", "processing", "forged"])(
+        "prevents a patch to %s",
+        async (status) => {
+            const res = createRes();
+            mockDownloadFindFirst.mockResolvedValueOnce(queued);
+            await patchJobHandler(
+                { ...cancellationRequest(), body: { status } },
+                res,
+            );
+            expect(res.statusCode).toBe(400);
+            expect(mockDownloadUpdate).not.toHaveBeenCalled();
+            expect(mockPatch).not.toHaveBeenCalled();
+        },
+    );
 
-        const req = {
-            params: { id: "job-1" },
-            user: { id: "user-1" },
-        } as any;
+    it.each([
+        queued,
+        { ...queued, status: "cancelled" },
+        { ...queued, status: "processing", lidarrRef: "remote" },
+    ])("blocks manual completion of a managed or terminal row", async (job) => {
+        mockDownloadFindFirst.mockResolvedValueOnce(job);
         const res = createRes();
+        await patchJobHandler(
+            { ...cancellationRequest(), body: { status: "completed" } },
+            res,
+        );
+        expect(res.statusCode).toBe(409);
+        expect(mockPatch).not.toHaveBeenCalled();
+        expect(mockDownloadUpdate).not.toHaveBeenCalled();
+    });
 
-        await deleteJobHandler(req, res);
+    it("cancels once and replays the same result without deleting a job", async () => {
+        mockTransaction.mockImplementation((operation) => operation(prisma));
+        mockDownloadFindFirst
+            .mockResolvedValueOnce(queued)
+            .mockResolvedValueOnce({ ...queued, status: "cancelled" });
+        for (let i = 0; i < 2; i++) {
+            const res = createRes();
+            await deleteJobHandler(cancellationRequest(), res);
+            expect(res.statusCode).toBe(200);
+            expect(res.body).toEqual({
+                success: true,
+                deleted: false,
+                status: "cancelled",
+            });
+        }
+        expect(mockDownloadUpdateMany).toHaveBeenCalledTimes(1);
+        expect(mockDownloadUpdateMany).toHaveBeenCalledWith({
+            where: expect.objectContaining({
+                id: "job-1",
+                status: "pending",
+                startedAt: null,
+                userId: "user-1",
+            }),
+            data: expect.objectContaining({
+                status: "cancelled",
+                completedAt: expect.any(Date),
+            }),
+        });
+        expect(mockDownloadDeleteMany).not.toHaveBeenCalled();
+    });
 
-        expect(res.statusCode).toBe(200);
-        expect(res.body).toEqual({ success: true, deleted: false });
+    it("does not disclose a missing or foreign job", async () => {
+        mockTransaction.mockImplementation((operation) => operation(prisma));
+        const res = createRes();
+        await deleteJobHandler(cancellationRequest(), res);
+        expect(res.statusCode).toBe(404);
+        expect(mockDownloadFindFirst).toHaveBeenCalledWith(
+            expect.objectContaining({
+                where: { id: "job-1", userId: "user-1" },
+            }),
+        );
+        expect(mockDownloadUpdateMany).not.toHaveBeenCalled();
+    });
+
+    it.each(["user", "admin"])(
+        "leaves inferred Lidarr transfers alone for %s",
+        async (role) => {
+            mockTransaction.mockImplementation((operation) =>
+                operation(prisma),
+            );
+            mockDownloadFindFirst.mockResolvedValueOnce({
+                ...queued,
+                status: "processing",
+                lidarrRef: "remote",
+                metadata: { source: "lidarr-auto-grab" },
+            });
+            const res = createRes();
+            await deleteJobHandler(cancellationRequest(role), res);
+            expect(res.statusCode).toBe(409);
+            expect(res.body.error).toContain("Manage in Lidarr");
+            expect(mockDownloadUpdateMany).not.toHaveBeenCalled();
+            expect(mockDownloadDeleteMany).not.toHaveBeenCalled();
+            expect(mockClearLidarrQueue).not.toHaveBeenCalled();
+        },
+    );
+
+    it.each([
+        { currentSource: "lidarr" },
+        { youtubeAlbumJobId: "old" },
+        { currentSource: "soulseek" },
+        { source: "lidarr-auto-grab" },
+        { spotifyImportJobId: "playlist-work" },
+        { downloadType: "spotify_import" },
+    ])(
+        "does not treat a provider-marked row as unstarted: %p",
+        async (metadata) => {
+            mockDownloadFindFirst.mockResolvedValueOnce({
+                ...queued,
+                metadata: { ...queued.metadata, ...metadata },
+            });
+            const res = createRes();
+            await deleteJobHandler(cancellationRequest(), res);
+            expect(res.statusCode).toBe(409);
+            expect(mockDownloadUpdateMany).not.toHaveBeenCalled();
+        },
+    );
+
+    it("reports completion winning the cancellation race", async () => {
+        mockTransaction.mockImplementation((operation) => operation(prisma));
+        mockDownloadFindFirst
+            .mockResolvedValueOnce(queued)
+            .mockResolvedValueOnce({ ...queued, status: "completed" });
+        mockDownloadUpdateMany.mockResolvedValueOnce({ count: 0 });
+        const res = createRes();
+        await deleteJobHandler(cancellationRequest(), res);
+        expect(res.statusCode).toBe(409);
+        expect(mockDownloadDeleteMany).not.toHaveBeenCalled();
+    });
+
+    it("uses one approval lookup per page to identify protected downloads", async () => {
+        mockDownloadFindMany.mockResolvedValueOnce([
+            queued,
+            { ...queued, id: "shared" },
+            {
+                ...queued,
+                id: "external",
+                status: "processing",
+                lidarrRef: "id",
+            },
+            { ...queued, id: "inline", startedAt: new Date() },
+        ]);
+        mockApprovedGroups.mockResolvedValueOnce([{ downloadJobId: "shared" }]);
+        const res = createRes();
+        await listJobsHandler({ ...cancellationRequest(), query: {} }, res);
+        expect(
+            res.body.map((job: { cancelAction: string }) => job.cancelAction),
+        ).toEqual(["cancel", "shared", "lidarr", "unavailable"]);
+        expect(mockApprovedGroups).toHaveBeenCalledTimes(1);
     });
 
     it("lists jobs with default discovery filtering and cleared exclusion", async () => {
@@ -1618,10 +1823,10 @@ describe("downloads routes runtime", () => {
 
     it("returns 500 when patch update throws", async () => {
         mockDownloadFindFirst.mockResolvedValueOnce({
-            id: "job-1",
-            userId: "user-1",
+            ...queued,
+            metadata: null,
         });
-        mockDownloadUpdate.mockRejectedValueOnce(new Error("update failed"));
+        mockPatch.mockRejectedValueOnce(new Error("update failed"));
 
         const req = {
             params: { id: "job-1" },
@@ -1636,10 +1841,8 @@ describe("downloads routes runtime", () => {
         expect(res.body).toEqual({ error: "Failed to update download job" });
     });
 
-    it("returns 500 with error details when delete throws", async () => {
-        mockDownloadDeleteMany.mockRejectedValueOnce(
-            new Error("delete exploded"),
-        );
+    it("returns a safe error when cancellation fails", async () => {
+        mockTransaction.mockRejectedValueOnce(new Error("delete exploded"));
 
         const req = {
             params: { id: "job-1" },
@@ -1651,7 +1854,7 @@ describe("downloads routes runtime", () => {
 
         expect(res.statusCode).toBe(500);
         expect(res.body).toEqual({
-            error: "Failed to delete download job",
+            error: "Failed to cancel download",
         });
     });
 

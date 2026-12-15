@@ -77,12 +77,14 @@ async function createWithDatabase(
     params: CreateAlbumDownloadJobParams,
     verifiedArtistName?: string,
 ): Promise<AlbumDownloadJobResult> {
+    // The active target is unique. A concurrent approval or cancellation
+    // must settle before we decide whether to link this row or create one.
     const existingJobs = await database.$queryRaw<DownloadJob[]>`
         SELECT *
         FROM "DownloadJob"
         WHERE "targetMbid" = ${params.mbid}
         AND status IN ('pending', 'processing')
-        FOR UPDATE SKIP LOCKED
+        FOR UPDATE
     `;
     if (existingJobs.length > 0) {
         return {

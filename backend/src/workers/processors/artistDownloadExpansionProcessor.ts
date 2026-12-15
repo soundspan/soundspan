@@ -34,7 +34,7 @@ const RECENT_FAILURE_AGE_MS = 30_000;
 type ArtistExpansionPayload = z.infer<typeof payloadSchema>;
 type ArtistAlbumCreateResult =
     | { kind: "created"; jobId: string; subject: string }
-    | { kind: "already_queued" | "recently_failed" };
+    | { kind: "already_queued" | "recently_failed" | "cancelled" };
 type ReleaseGroupResult = ArtistAlbumCreateResult | { kind: "in_library" };
 
 interface ExpansionCounts {
@@ -42,6 +42,7 @@ interface ExpansionCounts {
     skippedInLibrary: number;
     skippedQueued: number;
     skippedRecentlyFailed: number;
+    skippedCancelled: number;
     skippedIneligible: number;
 }
 
@@ -128,25 +129,38 @@ async function beginExpansion(
 
 async function findAlbumSkipReason(
     transaction: Prisma.TransactionClient,
-    albumMbid: string,
-): Promise<"already_queued" | "recently_failed" | null> {
+    { albumMbid, batchId, payload }: ArtistAlbumJobInput,
+): Promise<"already_queued" | "recently_failed" | "cancelled" | null> {
+    // A worker retry must see a concurrent cancellation once it commits.
     const active = await transaction.$queryRaw<Array<{ id: string }>>`
         SELECT id
         FROM "DownloadJob"
         WHERE "targetMbid" = ${albumMbid}
         AND status IN ('pending', 'processing')
-        FOR UPDATE SKIP LOCKED
+        FOR UPDATE
     `;
     if (active.length > 0) return "already_queued";
-    const recentFailed = await transaction.$queryRaw<Array<{ id: string }>>`
-        SELECT id
-        FROM "DownloadJob"
-        WHERE "targetMbid" = ${albumMbid}
-        AND status = 'failed'
-        AND "completedAt" >= ${new Date(Date.now() - RECENT_FAILURE_AGE_MS)}
-        FOR UPDATE SKIP LOCKED
-    `;
-    return recentFailed.length > 0 ? "recently_failed" : null;
+    const previous = await transaction.downloadJob.findFirst({
+        where: {
+            targetMbid: albumMbid,
+            OR: [
+                {
+                    status: "failed",
+                    completedAt: {
+                        gte: new Date(Date.now() - RECENT_FAILURE_AGE_MS),
+                    },
+                },
+                {
+                    status: "cancelled",
+                    userId: payload.userId,
+                    metadata: { path: ["batchId"], equals: batchId },
+                },
+            ],
+        },
+        select: { status: true },
+    });
+    if (!previous) return null;
+    return previous.status === "cancelled" ? "cancelled" : "recently_failed";
 }
 
 async function createArtistAlbumRow(
@@ -184,7 +198,7 @@ async function createAlbumJobInTransaction(
     transaction: Prisma.TransactionClient,
     input: ArtistAlbumJobInput,
 ): Promise<ArtistAlbumCreateResult> {
-    const skipReason = await findAlbumSkipReason(transaction, input.albumMbid);
+    const skipReason = await findAlbumSkipReason(transaction, input);
     if (skipReason) return { kind: skipReason };
     return createArtistAlbumRow(transaction, input);
 }
@@ -215,6 +229,7 @@ function recordAlbumResult(
     if (result.kind === "in_library") counts.skippedInLibrary += 1;
     if (result.kind === "already_queued") counts.skippedQueued += 1;
     if (result.kind === "recently_failed") counts.skippedRecentlyFailed += 1;
+    if (result.kind === "cancelled") counts.skippedCancelled += 1;
 }
 
 async function processReleaseGroup(
@@ -271,6 +286,7 @@ function createExpansionResult(): ExpansionResult {
             skippedInLibrary: 0,
             skippedQueued: 0,
             skippedRecentlyFailed: 0,
+            skippedCancelled: 0,
             skippedIneligible: 0,
         },
         filteredReasons: {},

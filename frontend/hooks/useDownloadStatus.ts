@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
+import type { DownloadCancelAction } from "@/lib/api/downloads";
 import { createFrontendLogger } from "@/lib/logger";
 import {
     resolveDownloadErrorBackoffMs,
@@ -8,8 +9,10 @@ import {
 
 const logger = createFrontendLogger("Hooks.useDownloadStatus");
 
+/** Library job summary used by the Activity panel and notifications. */
 export interface DownloadJob {
     id: string;
+    cancelAction?: DownloadCancelAction;
     type: "artist" | "album";
     subject: string;
     targetMbid: string;
@@ -25,7 +28,9 @@ export interface DownloadJob {
     };
 }
 
+/** Last successful account snapshot and current polling health. */
 export interface DownloadStatus {
+    refreshFailed: boolean;
     activeDownloads: DownloadJob[];
     recentDownloads: DownloadJob[];
     hasActiveDownloads: boolean;
@@ -52,6 +57,7 @@ function classifyDownloads(
     );
 
     return {
+        refreshFailed: false,
         activeDownloads,
         recentDownloads,
         hasActiveDownloads: activeDownloads.length > 0,
@@ -61,10 +67,12 @@ function classifyDownloads(
 
 interface DownloadPollingState {
     active: boolean;
+    inFlight: boolean;
+    refreshQueued: boolean;
     errorCount: number;
     pollTimeout: ReturnType<typeof setTimeout> | null;
     pollingInterval: number;
-    publishStatus: (status: DownloadStatus) => void;
+    publishStatus: (status: DownloadStatus | null) => void;
     poll: () => void;
 }
 
@@ -94,7 +102,8 @@ function handleDownloadPollError(
             error,
         });
     }
-    if (state.active) scheduleDownloadPoll(state, backoffDelay);
+    state.publishStatus(null);
+    scheduleDownloadPoll(state, backoffDelay);
 }
 
 function handleDownloadPollSuccess(
@@ -116,20 +125,36 @@ function handleDownloadPollSuccess(
 }
 
 async function pollDownloads(state: DownloadPollingState): Promise<void> {
+    if (!state.active) return;
+    if (state.inFlight) {
+        state.refreshQueued = true;
+        return;
+    }
+    state.inFlight = true;
     try {
         const response = await api.getDownloads(50);
-        if (state.active) handleDownloadPollSuccess(state, response);
+        if (state.active && !state.refreshQueued)
+            handleDownloadPollSuccess(state, response);
     } catch (error: unknown) {
-        handleDownloadPollError(state, error);
+        if (state.active && !state.refreshQueued)
+            handleDownloadPollError(state, error);
+    } finally {
+        state.inFlight = false;
+        if (state.active && state.refreshQueued) {
+            state.refreshQueued = false;
+            scheduleDownloadPoll(state, 0);
+        }
     }
 }
 
 function startDownloadPolling(
     pollingInterval: number,
-    publishStatus: (status: DownloadStatus) => void,
+    publishStatus: DownloadPollingState["publishStatus"],
 ): () => void {
     const state: DownloadPollingState = {
         active: true,
+        inFlight: false,
+        refreshQueued: false,
         errorCount: 0,
         pollTimeout: null,
         pollingInterval,
@@ -138,6 +163,10 @@ function startDownloadPolling(
     };
     state.poll = () => void pollDownloads(state);
     const handleStatusChanged = () => {
+        if (state.inFlight) {
+            state.refreshQueued = true;
+            return;
+        }
         if (state.active) scheduleDownloadPoll(state, 0);
     };
 
@@ -153,27 +182,35 @@ function startDownloadPolling(
     };
 }
 
-/**
- * Hook to monitor download job status
- * Polls for active downloads and keeps track of recent completions/failures
- * @param pollingInterval - How often to poll in milliseconds (default: 15000)
- * @param isAuthenticated - Whether the user is authenticated (required to prevent polling when logged out)
- */
+const emptyStatus: DownloadStatus = {
+    activeDownloads: [],
+    recentDownloads: [],
+    failedDownloads: [],
+    hasActiveDownloads: false,
+    refreshFailed: false,
+};
+
+/** Poll one admin session. Hide prior results synchronously while a new account loads. */
 export function useDownloadStatus(
     pollingInterval: number = 15000,
-    isAuthenticated: boolean = false,
+    userId: string | null = null,
 ): DownloadStatus {
-    const [status, setStatus] = useState<DownloadStatus>({
-        activeDownloads: [],
-        recentDownloads: [],
-        hasActiveDownloads: false,
-        failedDownloads: [],
-    });
-
+    const account = useMemo(() => ({ userId }), [userId]);
+    const [snapshot, setSnapshot] = useState({ account, status: emptyStatus });
     useEffect(() => {
-        if (!isAuthenticated) return;
-        return startDownloadPolling(pollingInterval, setStatus);
-    }, [pollingInterval, isAuthenticated]);
-
-    return status;
+        if (!account.userId) return;
+        return startDownloadPolling(pollingInterval, (status) => {
+            setSnapshot((previous) => {
+                const current =
+                    previous.account === account
+                        ? previous.status
+                        : emptyStatus;
+                return {
+                    account,
+                    status: status ?? { ...current, refreshFailed: true },
+                };
+            });
+        });
+    }, [pollingInterval, account]);
+    return snapshot.account === account ? snapshot.status : emptyStatus;
 }

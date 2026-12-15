@@ -1,6 +1,21 @@
 import type { AlbumRelease } from "../api";
 import { type ApiClientConstructor, type ApiData } from "./core";
 
+/** Server guidance for one active library job. Omission disables stop on older servers. */
+export type DownloadCancelAction =
+    "cancel" | "shared" | "lidarr" | "unavailable";
+
+function downloadActionId(id: string): string {
+    if (
+        typeof id !== "string" ||
+        !/^[a-zA-Z0-9_-]{1,256}$/.test(id) ||
+        id.toLowerCase() === "clear-all"
+    ) {
+        throw new Error("Invalid download ID");
+    }
+    return encodeURIComponent(id);
+}
+
 /** Add downloads-domain operations to an API client base class. */
 export function WithDownloads<TBase extends ApiClientConstructor>(Base: TBase) {
     abstract class DownloadsApi extends Base {
@@ -75,8 +90,13 @@ export function WithDownloads<TBase extends ApiClientConstructor>(Base: TBase) {
             });
         }
 
+        /** Request cancellation. Only an explicit cancelled status confirms the stop. */
         async deleteDownload(id: string) {
-            return this.request<{ success: boolean }>(`/downloads/${id}`, {
+            return this.request<{
+                success: boolean;
+                deleted: false;
+                status: "cancelled";
+            }>(`/downloads/${downloadActionId(id)}`, {
                 method: "DELETE",
             });
         }
@@ -120,6 +140,7 @@ export function WithDownloads<TBase extends ApiClientConstructor>(Base: TBase) {
         async getActiveDownloads(): Promise<
             Array<{
                 id: string;
+                cancelAction?: DownloadCancelAction;
                 subject: string;
                 type: string;
                 status: string;
@@ -147,7 +168,9 @@ export function WithDownloads<TBase extends ApiClientConstructor>(Base: TBase) {
         async clearDownloadFromHistory(
             id: string,
         ): Promise<{ success: boolean }> {
-            return this.post(`/notifications/downloads/${id}/clear`);
+            return this.post(
+                `/notifications/downloads/${downloadActionId(id)}/clear`,
+            );
         }
 
         async clearAllDownloadHistory(): Promise<{ success: boolean }> {

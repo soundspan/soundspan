@@ -5,6 +5,7 @@ import { requireAdmin, requireAuth } from "../middleware/auth";
 import { asyncHandler } from "../middleware/asyncHandler";
 import { prisma } from "../utils/db";
 import { enqueueAlbumDownload } from "../services/albumDownloadQueueService";
+import { withDownloadActions } from "../services/download/cancellation";
 import { ALBUM_DOWNLOAD_QUEUE_OWNER } from "../services/albumDownloadQueueOwnership";
 import { requestCoalescedLibraryScan } from "../services/coalescedLibraryScan";
 import {
@@ -323,7 +324,7 @@ router.get(
  * /api/notifications/downloads/active:
  *   get:
  *     summary: Get active downloads
- *     description: Returns downloads that are currently pending or processing
+ *     description: Returns up to 200 visible pending or processing jobs, newest first, with cancelAction (cancel, shared, lidarr or unavailable)
  *     tags: [Notifications]
  *     security:
  *       - apiKeyAuth: []
@@ -348,10 +349,12 @@ router.get(
                 where: {
                     userId: req.user!.id,
                     status: { in: ACTIVE_DOWNLOAD_JOB_STATUSES },
+                    cleared: false,
                 },
                 orderBy: { createdAt: "desc" },
+                take: 200,
             });
-            res.json(downloads);
+            res.json(await withDownloadActions(downloads));
         } catch (error: any) {
             logger.error("Error fetching active downloads:", error);
             sendInternalRouteError(res, "Failed to fetch active downloads");
@@ -363,8 +366,8 @@ router.get(
  * @openapi
  * /api/notifications/downloads/{id}/clear:
  *   post:
- *     summary: Clear a download from history
- *     description: Marks a specific download job as cleared so it no longer appears in history
+ *     summary: Dismiss a running job or history entry from Activity
+ *     description: Hides a running or finished entry for its owner. Pending jobs remain visible for queue recovery. Provider work continues.
  *     tags: [Notifications]
  *     security:
  *       - apiKeyAuth: []
@@ -387,19 +390,30 @@ router.get(
  *                   type: boolean
  *       401:
  *         description: Not authenticated
+ *       404:
+ *         description: No dismissible job belongs to the caller
  */
 router.post(
     "/downloads/:id/clear",
     requireAuth,
     asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
         try {
-            await prisma.downloadJob.updateMany({
+            const result = await prisma.downloadJob.updateMany({
                 where: {
                     id: req.params.id,
                     userId: req.user!.id,
+                    status: {
+                        in: [...TERMINAL_DOWNLOAD_JOB_STATUSES, "processing"],
+                    },
                 },
                 data: { cleared: true },
             });
+            if (!result.count)
+                return sendRouteError(
+                    res,
+                    404,
+                    "Download not found or not dismissible",
+                );
             res.json({ success: true });
         } catch (error: any) {
             logger.error("Error clearing download:", error);
@@ -450,6 +464,33 @@ router.post(
         }
     }),
 );
+
+// A fresh job keeps the album identity, never the prior provider session.
+function retryMetadata(metadata: Record<string, unknown> | null) {
+    const keys = [
+        "albumTitle",
+        "artistName",
+        "artistMbid",
+        "albumMbid",
+        "downloadType",
+        "rootFolderPath",
+        "spotifyImportJobId",
+    ] as const;
+    const values: Record<string, string | number | boolean> = {};
+    for (const key of keys) {
+        const value = metadata?.[key];
+        if (typeof value === "string") values[key] = value;
+    }
+    const expected = metadata?.expectedTracks;
+    if (
+        typeof expected === "number" &&
+        Number.isSafeInteger(expected) &&
+        expected > 0
+    )
+        values.expectedTracks = expected;
+    if (metadata?.noFallback === true) values.noFallback = true;
+    return values;
+}
 
 /**
  * @openapi
@@ -727,7 +768,7 @@ router.post(
                         attempts: 1,
                         startedAt: new Date(),
                         metadata: {
-                            ...metadata,
+                            ...retryMetadata(metadata),
                             retryAttempt: true,
                         },
                     },
@@ -816,6 +857,9 @@ router.post(
                                     },
                                     {
                                         status: "pending",
+                                        // A dismissed Soulseek attempt must not hide
+                                        // a new pending fallback from queue recovery.
+                                        cleared: false,
                                     },
                                 );
                                 await enqueueAlbumDownload({
@@ -891,14 +935,16 @@ router.post(
                     targetMbid: failedJob.targetMbid,
                     artistMbid: failedJob.artistMbid,
                     subject: failedJob.subject,
-                    status: "pending",
+                    ...(failedJob.type === "album"
+                        ? { status: "pending" }
+                        : { status: "processing", startedAt: new Date() }),
                     metadata: {
-                        ...(metadata || {}),
+                        ...retryMetadata(metadata),
                         ...(failedJob.type === "album"
                             ? { queuedVia: ALBUM_DOWNLOAD_QUEUE_OWNER }
                             : {}),
                         statusText: "Queued",
-                    } as any,
+                    },
                 },
             });
 

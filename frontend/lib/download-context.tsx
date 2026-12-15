@@ -10,7 +10,11 @@ import {
     useCallback,
     useRef,
 } from "react";
-import { useDownloadStatus, DownloadJob } from "@/hooks/useDownloadStatus";
+import {
+    useDownloadStatus,
+    type DownloadStatus,
+} from "@/hooks/useDownloadStatus";
+import { useDownloadBatch } from "@/hooks/useDownloadActions";
 import { useAuth } from "@/lib/auth-context";
 import { api } from "@/lib/api";
 
@@ -24,12 +28,8 @@ interface PendingDownload {
 
 interface DownloadContextType {
     pendingDownloads: PendingDownload[];
-    downloadStatus: {
-        activeDownloads: DownloadJob[];
-        recentDownloads: DownloadJob[];
-        hasActiveDownloads: boolean;
-        failedDownloads: DownloadJob[];
-    };
+    downloadStatus: DownloadStatus;
+    downloadBatch: ReturnType<typeof useDownloadBatch>;
     downloadsEnabled: boolean;
     /** True when TIDAL is a working download source for this admin. */
     tidalDownloadsEnabled: boolean;
@@ -58,8 +58,14 @@ export function DownloadProvider({ children }: { children: ReactNode }) {
     );
     const pendingRef = useRef(pendingDownloads);
     const { isAuthenticated, user } = useAuth();
-    const shouldPollDownloads = isAuthenticated && user?.role === "admin";
-    const downloadStatus = useDownloadStatus(15000, shouldPollDownloads);
+    const userId = isAuthenticated && user?.role === "admin" ? user.id : null;
+    const [pendingOwner, setPendingOwner] = useState(userId);
+    if (pendingOwner !== userId) {
+        setPendingOwner(userId);
+        setPendingDownloads([]);
+    }
+    const downloadStatus = useDownloadStatus(15000, userId);
+    const downloadBatch = useDownloadBatch(userId);
     const [downloadsEnabled, setDownloadsEnabled] = useState(false);
     const [tidalDownloadsEnabled, setTidalDownloadsEnabled] = useState(false);
 
@@ -92,7 +98,7 @@ export function DownloadProvider({ children }: { children: ReactNode }) {
         return () => {
             mounted = false;
         };
-    }, [isAuthenticated, user?.role]);
+    }, [isAuthenticated, user?.role, userId]);
 
     // Sync pending downloads with actual download status.
     useEffect(() => {
@@ -210,6 +216,7 @@ export function DownloadProvider({ children }: { children: ReactNode }) {
         () => ({
             pendingDownloads,
             downloadStatus,
+            downloadBatch,
             downloadsEnabled,
             tidalDownloadsEnabled,
             addPendingDownload,
@@ -222,6 +229,7 @@ export function DownloadProvider({ children }: { children: ReactNode }) {
         [
             pendingDownloads,
             downloadStatus,
+            downloadBatch,
             downloadsEnabled,
             tidalDownloadsEnabled,
             addPendingDownload,

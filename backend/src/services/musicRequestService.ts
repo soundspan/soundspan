@@ -1,4 +1,4 @@
-import type { Album, DownloadJob, MusicRequest, Prisma } from "@prisma/client";
+import type { Album, MusicRequest, Prisma } from "@prisma/client";
 import { config } from "../config";
 import { recordMusicRequestAction } from "../metrics";
 import { prisma } from "../utils/db";
@@ -631,34 +631,6 @@ async function approveWithJob(
     });
 }
 
-async function approveWithExistingJob(
-    adminId: string,
-    request: MusicRequest,
-    job: DownloadJob,
-    observedStatus: ReviewableRequestStatus,
-): Promise<ApprovalResult> {
-    return prisma.$transaction(async (transaction) => {
-        const changed = await transitionToApproved(
-            transaction,
-            adminId,
-            request.id,
-            observedStatus,
-        );
-        if (!changed)
-            return { kind: "conflict", reason: "not_reviewable" } as const;
-        const updated = await transaction.musicRequest.update({
-            where: { id: request.id },
-            data: { downloadJobId: job.id },
-        });
-        return {
-            kind: "updated",
-            request: updated,
-            duplicate: true,
-            dispatch: null,
-        } as const;
-    });
-}
-
 async function bestEffortApprovalNotification(
     request: MusicRequest,
 ): Promise<void> {
@@ -752,48 +724,24 @@ async function approveWithActiveJobFallback(
     rootFolderPath: string,
     verifiedArtistName?: string,
 ): Promise<ApprovalResult> {
-    try {
-        return await approveWithJob(
-            adminId,
-            request,
-            rootFolderPath,
-            observedStatus,
-            verifiedArtistName,
-        );
-    } catch (error) {
-        if (error instanceof ApprovalStatusConflict)
-            return { kind: "conflict", reason: "open_request_exists" };
-        if (!isP2002(error)) throw error;
-        return approveUsingExistingJob(adminId, request, observedStatus, error);
+    // Retry admission inside the same locking path. A competing album can be
+    // cancelled between a unique-index conflict and a separate unguarded read.
+    for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+            return await approveWithJob(
+                adminId,
+                request,
+                rootFolderPath,
+                observedStatus,
+                verifiedArtistName,
+            );
+        } catch (error) {
+            if (error instanceof ApprovalStatusConflict)
+                return { kind: "conflict", reason: "open_request_exists" };
+            if (!isP2002(error) || attempt === 1) throw error;
+        }
     }
-}
-
-async function approveUsingExistingJob(
-    adminId: string,
-    request: MusicRequest,
-    observedStatus: ReviewableRequestStatus,
-    originalError: unknown,
-): Promise<ApprovalResult> {
-    const job = await prisma.downloadJob.findFirst({
-        where: {
-            targetMbid: request.rgMbid,
-            status: { in: ACTIVE_DOWNLOAD_JOB_STATUSES },
-        },
-        orderBy: { createdAt: "asc" },
-    });
-    if (!job) throw originalError;
-    try {
-        return await approveWithExistingJob(
-            adminId,
-            request,
-            job,
-            observedStatus,
-        );
-    } catch (error) {
-        if (error instanceof ApprovalStatusConflict)
-            return { kind: "conflict", reason: "open_request_exists" };
-        throw error;
-    }
+    throw new Error("Request approval attempts exhausted");
 }
 
 /** Approve a pending or failed request and atomically link its shared job. */

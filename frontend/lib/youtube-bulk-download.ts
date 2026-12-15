@@ -59,6 +59,17 @@ export interface YouTubeDownloadJob {
     createdAt: number | null;
 }
 
+/** Recognize jobs that remain in progress after a YouTube cancellation request. */
+export function isActiveYouTubeJob(
+    job: Pick<YouTubeDownloadJob, "status">,
+): boolean {
+    return (
+        job.status === "queued" ||
+        job.status === "downloading" ||
+        job.status === "processing"
+    );
+}
+
 /**
  * A YouTube job rendered as an activity-panel download row. Structurally a
  * superset-compatible subset of DownloadHistoryItem (the shared list shape),

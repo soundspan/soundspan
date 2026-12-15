@@ -26,13 +26,33 @@ import { probeDownloadSourceAvailability } from "../services/downloadSourcePolic
 import {
     ACTIVE_DOWNLOAD_JOB_STATUSES,
     failDownloadJob,
+    TERMINAL_DOWNLOAD_JOB_STATUSES,
 } from "../services/downloadJobStatus";
+import {
+    cancelDownload,
+    finishManualDownload,
+    withDownloadActions,
+} from "../services/download/cancellation";
 import tidalTrackDownloadQueue, {
     TidalTrackDownloadQueueFullError,
 } from "../services/tidalTrackDownloadQueue";
 import { tidalService } from "../services/tidal";
 
 const router = Router();
+const downloadId = z
+    .string()
+    .min(1)
+    .max(256)
+    .regex(/^[a-zA-Z0-9_-]+$/);
+const manualStatus = z.object({
+    status: z.enum(["completed", "failed"]).default("completed"),
+});
+const cancellationConflict = {
+    lidarr: "Manage in Lidarr. Soundspan cannot stop this transfer without risking file deletion.",
+    shared: "An approved request needs this download.",
+    unavailable: "This download cannot be stopped here.",
+    finished: "This download has already finished.",
+};
 
 router.use(requireAuthOrToken);
 
@@ -357,7 +377,7 @@ router.post("/", requireAdmin, async (req, res) => {
  * @openapi
  * /api/downloads/clear-all:
  *   delete:
- *     summary: Clear all download jobs for the current user
+ *     summary: Dismiss completed, failed or exhausted jobs for the current user
  *     tags: [Downloads]
  *     security:
  *       - apiKeyAuth: []
@@ -366,30 +386,36 @@ router.post("/", requireAdmin, async (req, res) => {
  *         name: status
  *         schema:
  *           type: string
- *         description: Optional status filter to clear only jobs with a specific status
+ *           enum: [completed, failed, exhausted]
+ *         description: Optional terminal status filter
  *     responses:
  *       200:
- *         description: Number of deleted download jobs
+ *         description: Number of jobs dismissed from history, returned in deleted
+ *       400:
+ *         description: Only terminal history can be cleared
  *       401:
  *         description: Not authenticated
  */
-// DELETE /downloads/clear-all - Clear all download jobs for the current user
 // IMPORTANT: Must be BEFORE /:id route to avoid catching "clear-all" as an ID
 router.delete("/clear-all", async (req, res) => {
     try {
         const userId = req.user!.id;
         const { status } = req.query;
 
-        const where: any = { userId };
-        if (status) {
-            where.status = status as string;
-        }
-
-        const result = await prisma.downloadJob.deleteMany({ where });
-
-        logger.debug(
-            ` Cleared ${result.count} download jobs for user ${userId}`,
-        );
+        const filter = z
+            .enum(["completed", "failed", "exhausted"])
+            .optional()
+            .safeParse(status);
+        if (!filter.success)
+            return sendRouteError(res, 400, "Invalid history status");
+        const result = await prisma.downloadJob.updateMany({
+            where: {
+                userId,
+                cleared: false,
+                status: filter.data ?? { in: TERMINAL_DOWNLOAD_JOB_STATUSES },
+            },
+            data: { cleared: true },
+        });
         res.json({ success: true, deleted: result.count });
     } catch (error) {
         logger.error("Clear downloads error:", error);
@@ -864,7 +890,8 @@ router.get("/:id", async (req, res) => {
  * @openapi
  * /api/downloads/{id}:
  *   patch:
- *     summary: Update a download job status
+ *     summary: Finish an unstarted manual job owned by the caller
+ *     description: Worker-managed, provider-linked and terminal jobs reject manual updates.
  *     tags: [Downloads]
  *     security:
  *       - apiKeyAuth: []
@@ -874,6 +901,7 @@ router.get("/:id", async (req, res) => {
  *         required: true
  *         schema:
  *           type: string
+ *           maxLength: 256
  *     requestBody:
  *       content:
  *         application/json:
@@ -882,45 +910,42 @@ router.get("/:id", async (req, res) => {
  *             properties:
  *               status:
  *                 type: string
- *                 description: New status for the download job
+ *                 enum: [completed, failed]
+ *                 default: completed
  *     responses:
  *       200:
- *         description: Updated download job
+ *         description: Updated manual job
+ *       400:
+ *         description: Invalid status or job ID
  *       401:
  *         description: Not authenticated
  *       404:
  *         description: Download job not found
+ *       409:
+ *         description: Job is managed or has finished
  */
-// PATCH /downloads/:id - Update download job (e.g., mark as complete)
 router.patch("/:id", async (req, res) => {
+    const id = downloadId.safeParse(req.params.id);
+    const body = manualStatus.safeParse(req.body);
+    if (!id.success || !body.success)
+        return sendRouteError(res, 400, "Invalid download update");
     try {
-        const { id } = req.params;
-        const userId = req.user!.id;
-        const { status } = req.body;
-
-        const job = await prisma.downloadJob.findFirst({
-            where: {
-                id,
-                userId,
-            },
-        });
-
-        if (!job) {
+        const result = await finishManualDownload(
+            id.data,
+            req.user!.id,
+            body.data.status,
+        );
+        if (result === "missing")
             return sendRouteError(res, 404, "Download job not found");
-        }
-
-        const updated = await prisma.downloadJob.update({
-            where: { id },
-            data: {
-                status: status || "completed",
-                completedAt: status === "completed" ? new Date() : undefined,
-            },
-        });
-
-        res.json(updated);
+        if (result === "managed")
+            return sendRouteError(
+                res,
+                409,
+                "This job does not allow manual status updates",
+            );
+        return res.json(result);
     } catch (error) {
-        logger.error("Update download job error:", error);
-        sendInternalRouteError(res, "Failed to update download job");
+        return sendRouteFailure(res, logger, "update download job", error);
     }
 });
 
@@ -928,7 +953,8 @@ router.patch("/:id", async (req, res) => {
  * @openapi
  * /api/downloads/{id}:
  *   delete:
- *     summary: Delete a download job
+ *     summary: Cancel an unshared, queued download as its owner or an administrator
+ *     description: Retains the cancelled job. Repeated cancellation returns the same result. Running or unsupported transfers stay active. Use the notification history routes to dismiss entries.
  *     tags: [Downloads]
  *     security:
  *       - apiKeyAuth: []
@@ -938,35 +964,49 @@ router.patch("/:id", async (req, res) => {
  *         required: true
  *         schema:
  *           type: string
+ *           maxLength: 256
  *     responses:
  *       200:
- *         description: Download job deleted (idempotent)
+ *         description: Cancelled or already cancelled
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               required: [success, deleted, status]
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                 deleted:
+ *                   type: boolean
+ *                   description: Always false. The job is retained.
+ *                 status:
+ *                   type: string
+ *                   enum: [cancelled]
+ *       400:
+ *         description: Invalid job ID
  *       401:
  *         description: Not authenticated
+ *       404:
+ *         description: Job unknown to this user
+ *       409:
+ *         description: Shared, already finished or unsupported transfer
+ *       500:
+ *         description: Cancellation could not be confirmed
  */
-// DELETE /downloads/:id - Delete download job
 router.delete("/:id", async (req, res) => {
+    const id = downloadId.safeParse(req.params.id);
+    if (!id.success) return sendRouteError(res, 400, "Invalid download ID");
     try {
-        const { id } = req.params;
-        const userId = req.user!.id;
-
-        // Use deleteMany to handle race conditions gracefully
-        // This won't throw an error if the record was already deleted
-        const result = await prisma.downloadJob.deleteMany({
-            where: {
-                id,
-                userId,
-            },
-        });
-
-        // Return success even if nothing was deleted (idempotent delete)
-        res.json({ success: true, deleted: result.count > 0 });
-    } catch (error: any) {
-        logger.error("Delete download job error:", error);
-        logger.error("Error details:", error.message, error.stack);
-        res.status(500).json({
-            error: "Failed to delete download job",
-        });
+        const outcome = await cancelDownload(id.data, req.user!);
+        if (outcome === "missing")
+            return sendRouteError(res, 404, "Download job not found");
+        if (outcome !== "cancelled")
+            return sendRouteError(res, 409, cancellationConflict[outcome], {
+                code: outcome,
+            });
+        return res.json({ success: true, deleted: false, status: outcome });
+    } catch (error) {
+        return sendRouteFailure(res, logger, "cancel download", error);
     }
 });
 
@@ -1008,7 +1048,7 @@ router.delete("/:id", async (req, res) => {
  *         description: Include cleared/dismissed jobs
  *     responses:
  *       200:
- *         description: List of download jobs
+ *         description: List of download jobs. Active jobs include cancelAction (cancel, shared, lidarr or unavailable).
  *       401:
  *         description: Not authenticated
  */
@@ -1048,7 +1088,7 @@ router.get("/", async (req, res) => {
                       return metadata?.downloadType !== "discovery";
                   });
 
-        res.json(filteredJobs);
+        res.json(await withDownloadActions(filteredJobs));
     } catch (error) {
         logger.error("List download jobs error:", error);
         sendInternalRouteError(res, "Failed to list download jobs");

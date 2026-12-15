@@ -14,6 +14,7 @@ const emptyDownloadStatus = {
     hasActiveDownloads: false,
     failedDownloads: [],
 };
+let account = "first";
 
 mock.module("@/hooks/useDownloadStatus", {
     namedExports: {
@@ -25,7 +26,7 @@ mock.module("@/lib/auth-context", {
     namedExports: {
         useAuth: () => ({
             isAuthenticated: true,
-            user: { role: "admin" },
+            user: { id: account, role: "admin" },
         }),
     },
 });
@@ -77,6 +78,18 @@ async function mountDownloadProvider(strictMode = false) {
     await React.act(async () => root.render(tree));
 
     return {
+        switchAccount: async (id: string) => {
+            account = id;
+            await React.act(async () =>
+                root.render(
+                    React.createElement(
+                        DownloadProvider,
+                        null,
+                        React.createElement(Probe),
+                    ),
+                ),
+            );
+        },
         latest: () => {
             assert.ok(latestRef.current, "context did not render");
             return latestRef.current;
@@ -111,6 +124,17 @@ test("adding a pending download returns its id and synchronously rejects duplica
     assert.equal(duplicateId, null);
     assert.equal(harness.latest().pendingDownloads.length, 1);
     await harness.unmount();
+});
+
+test("local pending albums do not cross admin sessions", async (t) => {
+    const harness = await mountDownloadProvider();
+    t.after(harness.unmount);
+    await harness.act(() => {
+        harness.latest().addPendingDownload("album", "Private", "mbid-1");
+    });
+    await harness.switchAccount("second");
+    assert.equal(harness.latest().pendingDownloads.length, 0);
+    assert.equal(harness.latest().isPendingByMbid("mbid-1"), false);
 });
 
 test("pending additions remain singular and usable under StrictMode", async () => {
