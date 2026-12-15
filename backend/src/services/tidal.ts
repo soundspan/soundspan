@@ -13,17 +13,71 @@ import { logger } from "../utils/logger";
 import { getSystemSettings } from "../utils/systemSettings";
 import { prisma } from "../utils/db";
 import { encrypt, decrypt } from "../utils/encryption";
-import { toErrorMessage } from "../utils/errors";
+import { isV2Envelope } from "../utils/encryptedColumns";
+import { tidalAuthResponses } from "./tidalAuthResponses";
 import { pickBestAlbumMatch } from "./albumMatchPolicy";
 import { buildAlbumSearchQueries } from "./albumSearchQueries";
 
 const tidalLogger = logger.child("TidalService");
 
-function isUnauthorizedError(error: unknown): boolean {
-    if (typeof error !== "object" || error === null) return false;
-    const response = (error as { response?: unknown }).response;
-    if (typeof response !== "object" || response === null) return false;
-    return (response as { status?: unknown }).status === 401;
+function hasStatus(error: unknown, status: number): boolean {
+    if (typeof error !== "object" || !error || !("response" in error))
+        return false;
+    const { response } = error;
+    return (
+        typeof response === "object" &&
+        response !== null &&
+        "status" in response &&
+        response.status === status
+    );
+}
+
+interface TidalCredentials {
+    accessToken: string;
+    refreshToken: string;
+    userId: string;
+    countryCode: string;
+    quality: string;
+    fileTemplate: string;
+    source: {
+        tidalAccessToken: string;
+        tidalRefreshToken: string;
+        tidalUserId: string | null;
+        tidalCountryCode: string | null;
+    };
+}
+
+function sameSnapshot(
+    a: TidalCredentials["source"],
+    b: TidalCredentials["source"],
+): boolean {
+    return (
+        a.tidalAccessToken === b.tidalAccessToken &&
+        a.tidalRefreshToken === b.tidalRefreshToken &&
+        a.tidalUserId === b.tidalUserId &&
+        a.tidalCountryCode === b.tidalCountryCode
+    );
+}
+
+function canReplay(
+    previous: TidalCredentials,
+    next: TidalCredentials,
+    committedEnvelope: string | null,
+): boolean {
+    if (previous.userId && previous.userId !== next.userId) return false;
+    if (previous.refreshToken !== next.refreshToken) return false;
+    // A new interactive sign-in rotates even an unchanged refresh token's envelope.
+    const expected = committedEnvelope ?? previous.source.tidalRefreshToken;
+    if (expected !== next.source.tidalRefreshToken) return false;
+    return (
+        committedEnvelope !== null || previous.accessToken !== next.accessToken
+    );
+}
+
+function requireSameAccount(expected: string, actual: string): void {
+    if (expected && expected !== actual) {
+        throw new Error("TIDAL account changed");
+    }
 }
 
 // ── Types ──────────────────────────────────────────────────────────
@@ -113,6 +167,7 @@ class TidalService {
 
         this.client = axios.create({
             baseURL: this.sidecarUrl,
+            maxRedirects: 0,
             timeout: 300000, // 5 min — album downloads can be slow
             headers: {
                 "Content-Type": "application/json",
@@ -188,14 +243,7 @@ class TidalService {
      * decryption failure leaves Tidal unconfigured instead of using stored
      * ciphertext as bearer tokens.
      */
-    private async getCredentials(): Promise<{
-        accessToken: string;
-        refreshToken: string;
-        userId: string;
-        countryCode: string;
-        quality: string;
-        fileTemplate: string;
-    } | null> {
+    private async getCredentials(): Promise<TidalCredentials | null> {
         try {
             const settings = await prisma.systemSettings.findUnique({
                 where: { id: "default" },
@@ -225,6 +273,12 @@ class TidalService {
             return {
                 accessToken,
                 refreshToken,
+                source: {
+                    tidalAccessToken: settings.tidalAccessToken,
+                    tidalRefreshToken: settings.tidalRefreshToken,
+                    tidalCountryCode: settings.tidalCountryCode ?? null,
+                    tidalUserId: settings.tidalUserId ?? null,
+                },
                 userId: settings.tidalUserId || "",
                 countryCode: settings.tidalCountryCode || "US",
                 quality: settings.tidalQuality || "HIGH",
@@ -256,33 +310,45 @@ class TidalService {
                 tidalCountryCode: tokens.countryCode,
             },
         });
-        logger.debug("[TIDAL] Tokens saved");
+        tidalLogger.debug("Tokens saved");
     }
 
-    /**
-     * Attempt to refresh the access token via the sidecar.
-     * On success, saves the new token to the database.
-     */
+    /** Refresh the configured download account only if its credentials still match. */
     async refreshAccessToken(): Promise<boolean> {
+        return (await this.refreshCredentials()) !== null;
+    }
+
+    /** Return the exact refresh token envelope committed by this attempt. */
+    private async refreshCredentials(
+        expected?: TidalCredentials["source"],
+    ): Promise<string | null> {
         const creds = await this.getCredentials();
-        if (!creds) return false;
+        if (!creds) return null;
+        if (expected && !sameSnapshot(expected, creds.source)) return null;
 
         try {
-            const res = await this.client.post("/auth/refresh", {
+            const res = await this.client.post<unknown>("/auth/refresh", {
                 refresh_token: creds.refreshToken,
             });
-
-            await this.saveTokens({
-                accessToken: res.data.access_token,
-                refreshToken: creds.refreshToken, // refresh_token doesn't change
-                userId: res.data.user_id,
-                countryCode: res.data.country_code,
+            const token = tidalAuthResponses.refresh.parse(res.data);
+            requireSameAccount(creds.userId, token.user_id);
+            const stored = creds.source.tidalRefreshToken;
+            const envelope = isV2Envelope(stored)
+                ? stored
+                : encrypt(creds.refreshToken);
+            const updated = await prisma.systemSettings.updateMany({
+                where: { id: "default", ...creds.source },
+                data: {
+                    tidalAccessToken: encrypt(token.access_token),
+                    ...(envelope !== stored && { tidalRefreshToken: envelope }),
+                    tidalUserId: token.user_id,
+                    tidalCountryCode: token.country_code,
+                },
             });
-
-            return true;
+            return updated.count === 1 ? envelope : null;
         } catch {
             tidalLogger.error("Token refresh failed");
-            return false;
+            return null;
         }
     }
 
@@ -293,8 +359,10 @@ class TidalService {
      * user must visit to authorize soundspan.
      */
     async initiateDeviceAuth(): Promise<TidalDeviceAuth> {
-        const res = await this.client.post("/auth/device");
-        return res.data;
+        const res = await this.client.post<unknown>("/auth/device");
+        const parsed = tidalAuthResponses.device.safeParse(res.data);
+        if (!parsed.success) throw new Error("Invalid TIDAL device response");
+        return parsed.data;
     }
 
     /**
@@ -303,12 +371,15 @@ class TidalService {
      */
     async pollDeviceAuth(deviceCode: string): Promise<TidalAuthTokens | null> {
         try {
-            const res = await this.client.post("/auth/token", {
+            const res = await this.client.post<unknown>("/auth/token", {
                 device_code: deviceCode,
             });
-            return res.data;
-        } catch (err: any) {
-            if (err.response?.status === 428) return null; // still waiting
+            const parsed = tidalAuthResponses.token.safeParse(res.data);
+            if (!parsed.success)
+                throw new Error("Invalid TIDAL token response");
+            return parsed.data;
+        } catch (err) {
+            if (hasStatus(err, 428)) return null;
             throw err;
         }
     }
@@ -321,53 +392,44 @@ class TidalService {
         userId?: string;
         countryCode?: string;
     }> {
-        const creds = await this.getCredentials();
-        if (!creds) return { valid: false };
-
         try {
-            const res = await this.client.post("/auth/session", {
-                access_token: creds.accessToken,
-                user_id: creds.userId,
-                country_code: creds.countryCode,
-            });
+            const session = await this.requestWithSingleRefresh(
+                async (creds) => {
+                    const res = await this.client.post<unknown>(
+                        "/auth/session",
+                        {
+                            access_token: creds.accessToken,
+                            user_id: creds.userId,
+                            country_code: creds.countryCode,
+                        },
+                    );
+                    const account = tidalAuthResponses.session.parse(res.data);
+                    requireSameAccount(creds.userId, account.user_id);
+                    return account;
+                },
+            );
             return {
                 valid: true,
-                userId: res.data.user_id,
-                countryCode: res.data.country_code,
+                userId: session.user_id,
+                countryCode: session.country_code,
             };
-        } catch (err: any) {
-            // If 401, try refreshing
-            if (err.response?.status === 401) {
-                const refreshed = await this.refreshAccessToken();
-                if (refreshed) {
-                    return this.verifySession(); // retry once
-                }
-            }
+        } catch {
             return { valid: false };
         }
     }
 
     // ── Search ─────────────────────────────────────────────────────
 
+    /** Search the catalog with at most one retry on the same account. */
     async search(query: string): Promise<TidalSearchResults> {
-        const creds = await this.getCredentials();
-        if (!creds) throw new Error("TIDAL not authenticated");
-
-        try {
+        return this.requestWithSingleRefresh(async (creds) => {
             const res = await this.client.post(
                 "/search",
                 { query },
                 { headers: this.buildCredentialHeaders(creds) },
             );
             return res.data;
-        } catch (err: any) {
-            // Auto-refresh on 401
-            if (err.response?.status === 401) {
-                const refreshed = await this.refreshAccessToken();
-                if (refreshed) return this.search(query);
-            }
-            throw err;
-        }
+        });
     }
 
     // ── Download ───────────────────────────────────────────────────
@@ -411,8 +473,8 @@ class TidalService {
                 queryCount: queries.length,
             });
             return null;
-        } catch (error: unknown) {
-            logger.error("[TIDAL] Album search failed:", toErrorMessage(error));
+        } catch {
+            tidalLogger.error("Album search failed");
             return null;
         }
     }
@@ -440,17 +502,15 @@ class TidalService {
      * using the user's configured file template.
      */
     async downloadTrack(trackId: number): Promise<TidalDownloadResult> {
-        return this.requestWithSingleRefresh(() =>
-            this.downloadTrackOnce(trackId),
+        return this.requestWithSingleRefresh((creds) =>
+            this.downloadTrackOnce(trackId, creds),
         );
     }
 
     private async downloadTrackOnce(
         trackId: number,
+        creds: TidalCredentials,
     ): Promise<TidalDownloadResult> {
-        const creds = await this.getCredentials();
-        if (!creds) throw new Error("TIDAL not authenticated");
-
         const res = await this.client.post(
             "/download/track",
             {
@@ -467,17 +527,15 @@ class TidalService {
      * Download an entire album directly to /music.
      */
     async downloadAlbum(albumId: number): Promise<TidalAlbumDownloadResult> {
-        return this.requestWithSingleRefresh(() =>
-            this.downloadAlbumOnce(albumId),
+        return this.requestWithSingleRefresh((creds) =>
+            this.downloadAlbumOnce(albumId, creds),
         );
     }
 
     private async downloadAlbumOnce(
         albumId: number,
+        creds: TidalCredentials,
     ): Promise<TidalAlbumDownloadResult> {
-        const creds = await this.getCredentials();
-        if (!creds) throw new Error("TIDAL not authenticated");
-
         const res = await this.client.post(
             "/download/album",
             {
@@ -491,15 +549,21 @@ class TidalService {
     }
 
     private async requestWithSingleRefresh<T>(
-        request: () => Promise<T>,
+        request: (creds: TidalCredentials) => Promise<T>,
     ): Promise<T> {
+        const creds = await this.getCredentials();
+        if (!creds) throw new Error("TIDAL not authenticated");
         try {
-            return await request();
+            return await request(creds);
         } catch (error) {
-            if (!isUnauthorizedError(error)) throw error;
-            const refreshed = await this.refreshAccessToken();
-            if (!refreshed) throw error;
-            return request();
+            if (!hasStatus(error, 401)) throw error;
+            const committedEnvelope = await this.refreshCredentials(
+                creds.source,
+            );
+            const retry = await this.getCredentials();
+            if (!retry || !canReplay(creds, retry, committedEnvelope))
+                throw error;
+            return request(retry);
         }
     }
 }

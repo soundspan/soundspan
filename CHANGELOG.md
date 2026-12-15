@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- TIDAL download account checks and searches retry at most once after an authorization failure. A delayed token refresh cannot replace a newer sign-in or switch the account on a retry.
 - Admin connection tests validate credentials and provider replies and omit sensitive details from logs. The Last.fm check uses HTTPS. Lidarr and Audiobookshelf tests check resolved addresses, bypass environment proxies and reject redirects. Use a Docker or LAN service name for a private address.
 - Soulseek searches keep their time window on retry and defer reconnects during other transfers. Disconnecting discards a pending login and its late results. Shared session logs omit the configured account name and provider login errors.
 - Soulseek batches keep repeated and similarly named tracks separate. A single search or download error preserves the other results.

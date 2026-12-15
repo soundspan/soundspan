@@ -20,6 +20,7 @@ const mockPrisma = {
     systemSettings: {
         findUnique: jest.fn(),
         update: jest.fn(),
+        updateMany: jest.fn(),
     },
 };
 
@@ -63,7 +64,20 @@ jest.mock("../../utils/logger", () => ({
 import { tidalService } from "../tidal";
 
 describe("tidalService", () => {
+    const refreshReply = {
+        data: {
+            access_token: "new-access-token",
+            user_id: "user-1",
+            country_code: "US",
+        },
+    };
     const baseCreds = {
+        source: {
+            tidalAccessToken: "stored-access",
+            tidalRefreshToken: "v2:stored-refresh",
+            tidalUserId: "user-1",
+            tidalCountryCode: "US",
+        },
         accessToken: "access-token",
         refreshToken: "refresh-token",
         userId: "user-1",
@@ -75,6 +89,9 @@ describe("tidalService", () => {
     beforeEach(() => {
         jest.restoreAllMocks();
         jest.clearAllMocks();
+        mockPrisma.systemSettings.updateMany
+            .mockReset()
+            .mockResolvedValue({ count: 1 });
         mockConfig.internalApiSecret = undefined;
         mockConfig.tidal = { sidecarUrl: "http://127.0.0.1:8585" };
         mockConfig.settingsDecryptFailClosed = false;
@@ -204,7 +221,7 @@ describe("tidalService", () => {
             });
             expect(mockDecrypt).toHaveBeenNthCalledWith(1, "raw-access");
             expect(mockDecrypt).toHaveBeenNthCalledWith(2, "raw-refresh");
-            expect(creds).toEqual({
+            expect(creds).toMatchObject({
                 accessToken: "raw-access",
                 refreshToken: "raw-refresh",
                 userId: "",
@@ -253,18 +270,18 @@ describe("tidalService", () => {
                     tidalCountryCode: "CA",
                 },
             });
-            expect(mockLogger.debug).toHaveBeenCalledWith(
-                "[TIDAL] Tokens saved",
-            );
+            expect(mockLogger.debug).toHaveBeenCalledWith("Tokens saved");
         });
 
         it("refreshAccessToken calls sidecar and persists refreshed access token", async () => {
-            jest.spyOn(tidalService as any, "getCredentials").mockResolvedValue(
-                baseCreds,
-            );
-            const saveTokensSpy = jest
-                .spyOn(tidalService, "saveTokens")
-                .mockResolvedValue(undefined);
+            const source = {
+                tidalAccessToken: "stored-access",
+                tidalRefreshToken: "stored-refresh",
+            };
+            mockPrisma.systemSettings.findUnique.mockResolvedValueOnce(source);
+            mockPrisma.systemSettings.updateMany.mockResolvedValueOnce({
+                count: 1,
+            });
             mockClient.post.mockResolvedValueOnce({
                 data: {
                     access_token: "new-access",
@@ -275,13 +292,21 @@ describe("tidalService", () => {
 
             await expect(tidalService.refreshAccessToken()).resolves.toBe(true);
             expect(mockClient.post).toHaveBeenCalledWith("/auth/refresh", {
-                refresh_token: "refresh-token",
+                refresh_token: "dec:stored-refresh",
             });
-            expect(saveTokensSpy).toHaveBeenCalledWith({
-                accessToken: "new-access",
-                refreshToken: "refresh-token",
-                userId: "tidal-22",
-                countryCode: "NL",
+            expect(mockPrisma.systemSettings.updateMany).toHaveBeenCalledWith({
+                where: {
+                    id: "default",
+                    ...source,
+                    tidalCountryCode: null,
+                    tidalUserId: null,
+                },
+                data: {
+                    tidalAccessToken: "enc:new-access",
+                    tidalRefreshToken: "enc:dec:stored-refresh",
+                    tidalUserId: "tidal-22",
+                    tidalCountryCode: "NL",
+                },
             });
         });
 
@@ -375,12 +400,12 @@ describe("tidalService", () => {
                 baseCreds,
             );
             mockClient.post.mockResolvedValueOnce({
-                data: { user_id: "tidal-user", country_code: "SE" },
+                data: { user_id: "user-1", country_code: "SE" },
             });
 
             await expect(tidalService.verifySession()).resolves.toEqual({
                 valid: true,
-                userId: "tidal-user",
+                userId: "user-1",
                 countryCode: "SE",
             });
             expect(mockClient.post).toHaveBeenCalledWith("/auth/session", {
@@ -394,23 +419,25 @@ describe("tidalService", () => {
             const getCredentialsSpy = jest
                 .spyOn(tidalService as any, "getCredentials")
                 .mockResolvedValue(baseCreds);
-            const refreshSpy = jest
-                .spyOn(tidalService, "refreshAccessToken")
-                .mockResolvedValue(true);
             mockClient.post
                 .mockRejectedValueOnce({ response: { status: 401 } })
+                .mockResolvedValueOnce(refreshReply)
                 .mockResolvedValueOnce({
-                    data: { user_id: "refreshed-user", country_code: "DK" },
+                    data: { user_id: "user-1", country_code: "DK" },
                 });
 
             await expect(tidalService.verifySession()).resolves.toEqual({
                 valid: true,
-                userId: "refreshed-user",
+                userId: "user-1",
                 countryCode: "DK",
             });
-            expect(refreshSpy).toHaveBeenCalledTimes(1);
-            expect(getCredentialsSpy).toHaveBeenCalledTimes(2);
-            expect(mockClient.post).toHaveBeenCalledTimes(2);
+            expect(mockClient.post).toHaveBeenNthCalledWith(
+                2,
+                "/auth/refresh",
+                { refresh_token: baseCreds.refreshToken },
+            );
+            expect(getCredentialsSpy).toHaveBeenCalledTimes(3);
+            expect(mockClient.post).toHaveBeenCalledTimes(3);
         });
     });
 
@@ -450,11 +477,9 @@ describe("tidalService", () => {
             jest.spyOn(tidalService as any, "getCredentials").mockResolvedValue(
                 baseCreds,
             );
-            const refreshSpy = jest
-                .spyOn(tidalService, "refreshAccessToken")
-                .mockResolvedValue(true);
             mockClient.post
                 .mockRejectedValueOnce({ response: { status: 401 } })
+                .mockResolvedValueOnce(refreshReply)
                 .mockResolvedValueOnce({
                     data: { tracks: [], albums: [{ id: 7 }], artists: [] },
                 });
@@ -464,8 +489,12 @@ describe("tidalService", () => {
                 albums: [{ id: 7 }],
                 artists: [],
             });
-            expect(refreshSpy).toHaveBeenCalledTimes(1);
-            expect(mockClient.post).toHaveBeenCalledTimes(2);
+            expect(mockClient.post).toHaveBeenNthCalledWith(
+                2,
+                "/auth/refresh",
+                { refresh_token: baseCreds.refreshToken },
+            );
+            expect(mockClient.post).toHaveBeenCalledTimes(3);
         });
 
         it("search throws unauthenticated error when credentials are missing", async () => {
@@ -652,8 +681,7 @@ describe("tidalService", () => {
             await expect(tidalService.findAlbum("A", "B")).resolves.toBeNull();
             expect(tidalService.search).toHaveBeenCalledTimes(1);
             expect(mockLogger.error).toHaveBeenCalledWith(
-                "[TIDAL] Album search failed:",
-                "search down",
+                "Album search failed",
             );
         });
     });
@@ -702,9 +730,6 @@ describe("tidalService", () => {
             jest.spyOn(tidalService as any, "getCredentials").mockResolvedValue(
                 baseCreds,
             );
-            const refreshSpy = jest
-                .spyOn(tidalService, "refreshAccessToken")
-                .mockResolvedValue(true);
             const retriedPayload = {
                 track_id: 22,
                 title: "Retried Track",
@@ -717,37 +742,44 @@ describe("tidalService", () => {
             };
             mockClient.post
                 .mockRejectedValueOnce({ response: { status: 401 } })
+                .mockResolvedValueOnce(refreshReply)
                 .mockResolvedValueOnce({ data: retriedPayload });
 
             await expect(tidalService.downloadTrack(22)).resolves.toEqual(
                 retriedPayload,
             );
-            expect(refreshSpy).toHaveBeenCalledTimes(1);
-            expect(mockClient.post).toHaveBeenCalledTimes(2);
+            expect(mockClient.post).toHaveBeenNthCalledWith(
+                2,
+                "/auth/refresh",
+                { refresh_token: baseCreds.refreshToken },
+            );
+            expect(mockClient.post).toHaveBeenCalledTimes(3);
         });
 
         it("rethrows the original downloadTrack 401 when refresh fails", async () => {
             jest.spyOn(tidalService as any, "getCredentials").mockResolvedValue(
                 baseCreds,
             );
-            const refreshSpy = jest
-                .spyOn(tidalService, "refreshAccessToken")
-                .mockResolvedValue(false);
             const unauthorized = { response: { status: 401 } };
-            mockClient.post.mockRejectedValueOnce(unauthorized);
+            mockClient.post
+                .mockRejectedValueOnce(unauthorized)
+                .mockRejectedValueOnce(new Error("refresh failed"));
 
             await expect(tidalService.downloadTrack(24)).rejects.toBe(
                 unauthorized,
             );
-            expect(mockClient.post).toHaveBeenCalledTimes(1);
-            expect(refreshSpy).toHaveBeenCalledTimes(1);
+            expect(mockClient.post).toHaveBeenCalledTimes(2);
+            expect(mockClient.post).toHaveBeenNthCalledWith(
+                2,
+                "/auth/refresh",
+                { refresh_token: baseCreds.refreshToken },
+            );
         });
 
         it("rethrows a downloadTrack 500 without refreshing", async () => {
             jest.spyOn(tidalService as any, "getCredentials").mockResolvedValue(
                 baseCreds,
             );
-            const refreshSpy = jest.spyOn(tidalService, "refreshAccessToken");
             const serverError = { response: { status: 500 } };
             mockClient.post.mockRejectedValueOnce(serverError);
 
@@ -755,7 +787,7 @@ describe("tidalService", () => {
                 serverError,
             );
             expect(mockClient.post).toHaveBeenCalledTimes(1);
-            expect(refreshSpy).not.toHaveBeenCalled();
+            expect(mockPrisma.systemSettings.updateMany).not.toHaveBeenCalled();
         });
 
         it("reloads credentials before retrying downloadTrack after refresh", async () => {
@@ -766,10 +798,8 @@ describe("tidalService", () => {
             const getCredentialsSpy = jest
                 .spyOn(tidalService as any, "getCredentials")
                 .mockResolvedValueOnce(baseCreds)
+                .mockResolvedValueOnce(baseCreds)
                 .mockResolvedValueOnce(refreshedCreds);
-            const refreshSpy = jest
-                .spyOn(tidalService, "refreshAccessToken")
-                .mockResolvedValue(true);
             const retriedPayload = {
                 track_id: 26,
                 title: "Retried Track",
@@ -782,16 +812,21 @@ describe("tidalService", () => {
             };
             mockClient.post
                 .mockRejectedValueOnce({ response: { status: 401 } })
+                .mockResolvedValueOnce(refreshReply)
                 .mockResolvedValueOnce({ data: retriedPayload });
 
             await expect(tidalService.downloadTrack(26)).resolves.toEqual(
                 retriedPayload,
             );
-            expect(getCredentialsSpy).toHaveBeenCalledTimes(2);
-            expect(refreshSpy).toHaveBeenCalledTimes(1);
-            expect(mockClient.post).toHaveBeenCalledTimes(2);
+            expect(getCredentialsSpy).toHaveBeenCalledTimes(3);
             expect(mockClient.post).toHaveBeenNthCalledWith(
                 2,
+                "/auth/refresh",
+                { refresh_token: baseCreds.refreshToken },
+            );
+            expect(mockClient.post).toHaveBeenCalledTimes(3);
+            expect(mockClient.post).toHaveBeenNthCalledWith(
+                3,
                 "/download/track",
                 expect.any(Object),
                 expect.objectContaining({
@@ -806,19 +841,21 @@ describe("tidalService", () => {
             jest.spyOn(tidalService as any, "getCredentials").mockResolvedValue(
                 baseCreds,
             );
-            const refreshSpy = jest
-                .spyOn(tidalService, "refreshAccessToken")
-                .mockResolvedValue(true);
             const secondUnauthorized = { response: { status: 401 } };
             mockClient.post
                 .mockRejectedValueOnce({ response: { status: 401 } })
+                .mockResolvedValueOnce(refreshReply)
                 .mockRejectedValueOnce(secondUnauthorized);
 
             await expect(tidalService.downloadTrack(23)).rejects.toBe(
                 secondUnauthorized,
             );
-            expect(mockClient.post).toHaveBeenCalledTimes(2);
-            expect(refreshSpy).toHaveBeenCalledTimes(1);
+            expect(mockClient.post).toHaveBeenCalledTimes(3);
+            expect(mockClient.post).toHaveBeenNthCalledWith(
+                2,
+                "/auth/refresh",
+                { refresh_token: baseCreds.refreshToken },
+            );
         });
 
         it("throws unauthenticated error when downloadTrack has no credentials", async () => {
@@ -877,9 +914,6 @@ describe("tidalService", () => {
             jest.spyOn(tidalService as any, "getCredentials").mockResolvedValue(
                 baseCreds,
             );
-            const refreshSpy = jest
-                .spyOn(tidalService, "refreshAccessToken")
-                .mockResolvedValue(true);
             const retriedAlbumPayload = {
                 album_id: 88,
                 album_title: "Retried Album",
@@ -892,37 +926,44 @@ describe("tidalService", () => {
             };
             mockClient.post
                 .mockRejectedValueOnce({ response: { status: 401 } })
+                .mockResolvedValueOnce(refreshReply)
                 .mockResolvedValueOnce({ data: retriedAlbumPayload });
 
             await expect(tidalService.downloadAlbum(88)).resolves.toEqual(
                 retriedAlbumPayload,
             );
-            expect(refreshSpy).toHaveBeenCalledTimes(1);
-            expect(mockClient.post).toHaveBeenCalledTimes(2);
+            expect(mockClient.post).toHaveBeenNthCalledWith(
+                2,
+                "/auth/refresh",
+                { refresh_token: baseCreds.refreshToken },
+            );
+            expect(mockClient.post).toHaveBeenCalledTimes(3);
         });
 
         it("rethrows the original downloadAlbum 401 when refresh fails", async () => {
             jest.spyOn(tidalService as any, "getCredentials").mockResolvedValue(
                 baseCreds,
             );
-            const refreshSpy = jest
-                .spyOn(tidalService, "refreshAccessToken")
-                .mockResolvedValue(false);
             const unauthorized = { response: { status: 401 } };
-            mockClient.post.mockRejectedValueOnce(unauthorized);
+            mockClient.post
+                .mockRejectedValueOnce(unauthorized)
+                .mockRejectedValueOnce(new Error("refresh failed"));
 
             await expect(tidalService.downloadAlbum(90)).rejects.toBe(
                 unauthorized,
             );
-            expect(mockClient.post).toHaveBeenCalledTimes(1);
-            expect(refreshSpy).toHaveBeenCalledTimes(1);
+            expect(mockClient.post).toHaveBeenCalledTimes(2);
+            expect(mockClient.post).toHaveBeenNthCalledWith(
+                2,
+                "/auth/refresh",
+                { refresh_token: baseCreds.refreshToken },
+            );
         });
 
         it("rethrows a downloadAlbum 500 without refreshing", async () => {
             jest.spyOn(tidalService as any, "getCredentials").mockResolvedValue(
                 baseCreds,
             );
-            const refreshSpy = jest.spyOn(tidalService, "refreshAccessToken");
             const serverError = { response: { status: 500 } };
             mockClient.post.mockRejectedValueOnce(serverError);
 
@@ -930,7 +971,7 @@ describe("tidalService", () => {
                 serverError,
             );
             expect(mockClient.post).toHaveBeenCalledTimes(1);
-            expect(refreshSpy).not.toHaveBeenCalled();
+            expect(mockPrisma.systemSettings.updateMany).not.toHaveBeenCalled();
         });
 
         it("reloads credentials before retrying downloadAlbum after refresh", async () => {
@@ -941,10 +982,8 @@ describe("tidalService", () => {
             const getCredentialsSpy = jest
                 .spyOn(tidalService as any, "getCredentials")
                 .mockResolvedValueOnce(baseCreds)
+                .mockResolvedValueOnce(baseCreds)
                 .mockResolvedValueOnce(refreshedCreds);
-            const refreshSpy = jest
-                .spyOn(tidalService, "refreshAccessToken")
-                .mockResolvedValue(true);
             const retriedAlbumPayload = {
                 album_id: 92,
                 album_title: "Retried Album",
@@ -957,16 +996,21 @@ describe("tidalService", () => {
             };
             mockClient.post
                 .mockRejectedValueOnce({ response: { status: 401 } })
+                .mockResolvedValueOnce(refreshReply)
                 .mockResolvedValueOnce({ data: retriedAlbumPayload });
 
             await expect(tidalService.downloadAlbum(92)).resolves.toEqual(
                 retriedAlbumPayload,
             );
-            expect(getCredentialsSpy).toHaveBeenCalledTimes(2);
-            expect(refreshSpy).toHaveBeenCalledTimes(1);
-            expect(mockClient.post).toHaveBeenCalledTimes(2);
+            expect(getCredentialsSpy).toHaveBeenCalledTimes(3);
             expect(mockClient.post).toHaveBeenNthCalledWith(
                 2,
+                "/auth/refresh",
+                { refresh_token: baseCreds.refreshToken },
+            );
+            expect(mockClient.post).toHaveBeenCalledTimes(3);
+            expect(mockClient.post).toHaveBeenNthCalledWith(
+                3,
                 "/download/album",
                 expect.any(Object),
                 expect.objectContaining({
@@ -981,19 +1025,21 @@ describe("tidalService", () => {
             jest.spyOn(tidalService as any, "getCredentials").mockResolvedValue(
                 baseCreds,
             );
-            const refreshSpy = jest
-                .spyOn(tidalService, "refreshAccessToken")
-                .mockResolvedValue(true);
             const secondUnauthorized = { response: { status: 401 } };
             mockClient.post
                 .mockRejectedValueOnce({ response: { status: 401 } })
+                .mockResolvedValueOnce(refreshReply)
                 .mockRejectedValueOnce(secondUnauthorized);
 
             await expect(tidalService.downloadAlbum(89)).rejects.toBe(
                 secondUnauthorized,
             );
-            expect(mockClient.post).toHaveBeenCalledTimes(2);
-            expect(refreshSpy).toHaveBeenCalledTimes(1);
+            expect(mockClient.post).toHaveBeenCalledTimes(3);
+            expect(mockClient.post).toHaveBeenNthCalledWith(
+                2,
+                "/auth/refresh",
+                { refresh_token: baseCreds.refreshToken },
+            );
         });
 
         it("throws unauthenticated error when downloadAlbum has no credentials", async () => {

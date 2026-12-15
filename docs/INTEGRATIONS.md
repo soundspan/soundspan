@@ -215,6 +215,8 @@ Use TIDAL as a download source for tracks/albums.
 4. Choose download quality and naming template
 5. Save
 
+The download account is separate from personal streaming accounts. Use the direct sidecar URL. The backend rejects redirects and accepts device links on TIDAL domains over HTTPS. A session check, catalog search or download can retry once when the sidecar returns HTTP 401 and the same account gets a refreshed token. HTTP 400 does not trigger a retry. A pending refresh cannot replace a newer sign-in or undo a country change.
+
 ### Single songs
 
 When a liked TIDAL song's album has no MusicBrainz match, a download job cannot fetch the album. Admins can still download that one song with `Add song to library` in the song's menu in the Library or in Search. The same option replaces `Add album to library` when the library already has the song's matched album but not the song, for example a streaming-only bonus track. The song uses the same quality and naming template as album downloads.

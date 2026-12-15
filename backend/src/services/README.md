@@ -245,7 +245,8 @@ Start-here guide for business logic modules in `backend/src/services`.
 | `backend/src/services/spotifyImport/types.ts` | Shared Spotify import contracts |
 | `backend/src/services/staleJobCleanup.ts` | Core |
 | `backend/src/services/textEmbedding.ts` | Provider-backed text embedding and registered search-space routing |
-| `backend/src/services/tidal.ts` | Core |
+| `backend/src/services/tidal.ts` | Admin account checks, conditional token refresh, search and downloads |
+| `backend/src/services/tidalAuthResponses.ts` | TIDAL admin device, token, refresh and session response validation |
 | `backend/src/services/tidalLibraryDownload.ts` | TIDAL album matching and submission through the shared library processor |
 | `backend/src/services/tidalStreaming.ts` | Core |
 | `backend/src/services/trackMappingService.ts` | Core |
