@@ -458,6 +458,9 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # A PR merge commit includes the base as its first parent.
+          fetch-depth: 2
 
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -480,6 +483,19 @@ jobs:
       - name: Install backend dependencies
         working-directory: backend
         run: npm ci
+
+      - name: Setup Python for the function review
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+
+      - name: Review changed functions
+        timeout-minutes: 3
+        env:
+          COMPARISON_BASE: ${{ github.event.pull_request.base.sha || 'HEAD^' }}
+        run: |
+          npm run check:function-size:test
+          npm run check:function-size -- --base "$COMPARISON_BASE"
 
       # Prisma 7 no longer auto-generates the client on install
       - name: Generate Prisma client
