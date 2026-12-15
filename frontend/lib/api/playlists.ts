@@ -49,8 +49,8 @@ export function WithPlaylists<TBase extends ApiClientConstructor>(Base: TBase) {
             });
         }
 
-        async listShareLinks() {
-            return this.request<ShareLinkRecord[]>("/share-links");
+        async listShareLinks(signal?: AbortSignal) {
+            return this.request<ShareLinkRecord[]>("/share-links", { signal });
         }
 
         async revokeShareLink(id: string) {

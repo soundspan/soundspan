@@ -24,7 +24,7 @@ soundspan is built for people who want streaming convenience without giving up o
 - Programmatic playlist generation, artist-diversity balancing, and library radio stations
 - Synced lyrics, source/quality badges, and browser/PWA/overlay player flows
 - Per-user Last.fm and ListenBrainz scrobbling with now-playing updates, including plays from Subsonic clients
-- Unified song search that ranks owned and discoverable songs together, with shareable per-song links
+- Unified song search that ranks owned and discoverable songs together, with shareable per-song links. Set an optional future expiry when creating a link.
 - Multiple users with isolated playlists, likes, history, and settings, plus admin roles, optional 2FA, and Listen Together group sessions
 - Federated library sharing between trusted soundspan instances, opt-in and disabled by default
 - Whole-server backup from the Admin page and restore on a fresh install's first-run screen, with no rescan or re-analysis

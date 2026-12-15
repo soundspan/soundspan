@@ -1,3 +1,4 @@
+import { logger } from "../../utils/logger";
 import crypto from "node:crypto";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
@@ -347,6 +348,97 @@ describe("shareLinks routes runtime", () => {
         });
         mockShareLinkUpdate.mockResolvedValue({ id: "share-1" });
         mockShareLinkUpdateMany.mockResolvedValue({ count: 1 });
+    });
+
+    it("keeps share credentials out of failure logs", async () => {
+        mockShareLinkFindMany.mockRejectedValueOnce(
+            new Error("private-marker", { cause: new Error("nested-marker") }),
+        );
+        const res = createRes();
+        await getShareLinks(
+            createReq({ user: { id: "u1", role: "user" } }),
+            res,
+        );
+        expect(res.statusCode).toBe(500);
+        expect(logger.error).toHaveBeenCalledWith("List share links failed", {
+            status: 500,
+        });
+    });
+
+    it.each([-1, 0, 1])(
+        "checks creation at %i ms from the server clock",
+        async (offset) => {
+            const now = Date.UTC(2030, 0, 1);
+            jest.spyOn(Date, "now").mockReturnValue(now);
+            const expiresAt = new Date(now + offset).toISOString();
+            const req = createReq({
+                user: { id: "u1", role: "user" },
+                body: {
+                    resourceType: "playlist",
+                    resourceId: "playlist-1",
+                    expiresAt,
+                },
+            });
+            const res = createRes();
+            await postShareLinks(req, res);
+            if (offset > 0) {
+                expect(res.statusCode).toBe(200);
+                expect(mockShareLinkCreate).toHaveBeenCalledWith({
+                    data: expect.objectContaining({
+                        expiresAt: new Date(expiresAt),
+                    }),
+                });
+            } else {
+                expect(res.statusCode).toBe(400);
+                expect(res.body).toEqual({
+                    error: "Expiry must be in the future",
+                });
+                expect(mockShareLinkCreate).not.toHaveBeenCalled();
+            }
+        },
+    );
+
+    it("denies all public surfaces at expiry even during a counted session", async () => {
+        const now = Date.now();
+        jest.spyOn(Date, "now").mockReturnValue(now);
+        for (const handler of [
+            getSharedResource,
+            getSharedStream,
+            getSharedZip,
+            getSharedCover,
+        ]) {
+            mockShareLinkFindUnique.mockResolvedValueOnce({
+                id: "share",
+                resourceType: "track",
+                resourceId: "track-1",
+                expiresAt: new Date(now),
+                lastStreamedAt: new Date(now - 1000),
+                playCount: 1,
+                maxPlays: 1,
+                revoked: false,
+            });
+            const res = createRes();
+            await handler(
+                createReq({ params: { token: "fixture", trackId: "track-1" } }),
+                res,
+            );
+            expect(res.statusCode).toBe(404);
+            expect(res.body).toEqual({ error: "Share link not found" });
+        }
+        expect(mockShareLinkUpdateMany).not.toHaveBeenCalled();
+    });
+
+    it("rejects another account's private playlist without minting a token", async () => {
+        const res = createRes();
+        await postShareLinks(
+            createReq({
+                user: { id: "u2", role: "user" },
+                body: { resourceType: "playlist", resourceId: "playlist-1" },
+            }),
+            res,
+        );
+        expect(res.statusCode).toBe(403);
+        expect(mockShareLinkCreate).not.toHaveBeenCalled();
     });
 
     it("POST creates a share link with generated token", async () => {
@@ -1448,7 +1540,7 @@ describe("shareLinks routes runtime", () => {
             );
             expect(res.setHeader).toHaveBeenCalledWith(
                 "Cache-Control",
-                "public, max-age=3600",
+                "private, no-store",
             );
             expect(res.send).toHaveBeenCalled();
         });

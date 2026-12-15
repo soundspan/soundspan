@@ -23,6 +23,7 @@ import {
 } from "../utils/librarySorting";
 
 const router = Router();
+const shareLog = logger.child("ShareLinks");
 const zipLogger = logger.child("ShareLinks.ZipArchive");
 const SHARE_SESSION_WINDOW_MS = 60 * 60 * 1000;
 
@@ -257,7 +258,7 @@ class ZipArchiveLifecycle {
         };
         this.sources.add(source);
         const onError = (error: Error) => {
-            zipLogger.error("Archive source stream failed", { error });
+            zipLogger.error("Archive source stream failed");
             this.abort(error);
         };
         source.file.once("error", onError);
@@ -280,18 +281,16 @@ class ZipArchiveLifecycle {
     private readonly onFinish = () => this.resolveResponse();
 
     private readonly onArchiveError = (error: ArchiverError) => {
-        zipLogger.error("Archive stream failed", { error });
+        zipLogger.error("Archive stream failed");
         this.abort(error);
     };
 
     private readonly onArchiveWarning = (error: ArchiverError) => {
         if (error.code === "ENOENT") {
-            zipLogger.warn("Archive source file was not found; skipping", {
-                error,
-            });
+            zipLogger.warn("Archive source file was not found; skipping");
             return;
         }
-        zipLogger.error("Archive stream warning", { error });
+        zipLogger.error("Archive stream warning");
         this.abort(error);
     };
 }
@@ -545,6 +544,7 @@ async function resolveSharedResource(resourceType: string, resourceId: string) {
  *               expiresAt:
  *                 type: string
  *                 format: date-time
+ *                 description: Must be in the future when the link is created. Omit for no expiry.
  *               maxPlays:
  *                 type: integer
  *                 minimum: 1
@@ -555,6 +555,8 @@ async function resolveSharedResource(resourceType: string, resourceId: string) {
  *         description: Invalid request
  *       401:
  *         description: Not authenticated
+ *       403:
+ *         description: Access denied to this playlist
  *       404:
  *         description: Resource not found
  */
@@ -601,6 +603,9 @@ router.post("/", requireAuth, async (req, res) => {
             }
         }
 
+        if (isExpired(expiresAt)) {
+            return sendRouteError(res, 400, "Expiry must be in the future");
+        }
         const token = crypto.randomBytes(32).toString("hex");
         const shareLink = await prisma.shareLink.create({
             data: {
@@ -623,7 +628,7 @@ router.post("/", requireAuth, async (req, res) => {
                 .status(400)
                 .json({ error: "Invalid request", details: error.issues });
         }
-        logger.error("Create share link error:", error);
+        shareLog.error("Create share link failed", { status: 500 });
         res.status(500).json({ error: "Failed to create share link" });
     }
 });
@@ -662,8 +667,8 @@ router.get("/", requireAuth, async (req, res) => {
                 accessPath: `/api/share-links/access/${link.token}`,
             })),
         );
-    } catch (error) {
-        logger.error("List share links error:", error);
+    } catch {
+        shareLog.error("List share links failed", { status: 500 });
         res.status(500).json({ error: "Failed to list share links" });
     }
 });
@@ -723,7 +728,7 @@ router.delete("/:id", requireAuth, async (req, res) => {
                 .status(400)
                 .json({ error: "Invalid request", details: error.issues });
         }
-        logger.error("Revoke share link error:", error);
+        shareLog.error("Revoke share link failed", { status: 500 });
         res.status(500).json({ error: "Failed to revoke share link" });
     }
 });
@@ -778,7 +783,7 @@ router.get("/access/:token", async (req, res) => {
                 .status(400)
                 .json({ error: "Invalid request", details: error.issues });
         }
-        logger.error("Access share link error:", error);
+        shareLog.error("Access share link failed", { status: 500 });
         res.status(500).json({ error: "Failed to access share link" });
     }
 });
@@ -883,7 +888,7 @@ router.get("/access/:token/stream/:trackId", async (req, res) => {
                 .status(400)
                 .json({ error: "Invalid request", details: error.issues });
         }
-        logger.error("Share stream error:", error);
+        shareLog.error("Share stream failed", { status: 500 });
         res.status(500).json({ error: "Failed to stream shared track" });
     }
 });
@@ -1052,7 +1057,7 @@ router.get("/access/:token/zip", async (req, res) => {
                 .status(400)
                 .json({ error: "Invalid request", details: error.issues });
         }
-        logger.error("Share zip error:", error);
+        shareLog.error("Share zip failed", { headersSent: res.headersSent });
         if (!res.headersSent) {
             sendInternalRouteError(res, "Failed to create zip archive");
         }
@@ -1103,7 +1108,7 @@ router.get("/access/:token/cover", async (req, res) => {
                 return res.status(404).json({ error: "Cover image not found" });
             }
             res.setHeader("Content-Type", "image/jpeg");
-            res.setHeader("Cache-Control", "public, max-age=3600");
+            res.setHeader("Cache-Control", "private, no-store");
             return sendFileFromRoot(res, filePath, resolveNativeCoversDir());
         }
 
@@ -1120,7 +1125,7 @@ router.get("/access/:token/cover", async (req, res) => {
         res.setHeader("Content-Type", contentType);
         res.setHeader("Content-Disposition", "inline");
         res.setHeader("X-Content-Type-Options", "nosniff");
-        res.setHeader("Cache-Control", "public, max-age=3600");
+        res.setHeader("Cache-Control", "private, no-store");
         if (result.etag) {
             res.setHeader("ETag", result.etag);
         }
@@ -1131,7 +1136,7 @@ router.get("/access/:token/cover", async (req, res) => {
                 .status(400)
                 .json({ error: "Invalid request", details: error.issues });
         }
-        logger.error("Share cover proxy error:", error);
+        shareLog.error("Share cover proxy failed", { status: 500 });
         res.status(500).json({ error: "Failed to proxy cover image" });
     }
 });
