@@ -768,6 +768,25 @@ describe("PlaylistImportService", () => {
             expect(result.confidence).toBe(85);
         });
 
+        it("keeps a failed match out of the log and returns an unresolved track", async () => {
+            mockYtMusicService.findMatchesForAlbum.mockRejectedValueOnce(
+                Object.assign(new Error("private-fixture"), {
+                    response: { status: 503, data: "private-fixture" },
+                }),
+            );
+            const result = await playlistImportService.resolveTrack(
+                { artist: "Artist", title: "Track" },
+                [],
+                "user_1",
+                false,
+            );
+            expect(result.source).toBe("unresolved");
+            expect(mockLogger.warn).toHaveBeenCalledWith(
+                "YT Music match failed during import",
+                { status: 503 },
+            );
+        });
+
         it("both YT and Tidal fail returns unresolved", async () => {
             mockYtMusicService.findMatchesForAlbum.mockResolvedValueOnce([
                 null,

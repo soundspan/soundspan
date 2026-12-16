@@ -5,63 +5,63 @@ import { playlistImportService } from "../services/playlistImportService";
 import { importJobStore } from "../services/importJobStore";
 import { genericImportJobRunner } from "../services/genericImportJobRunner";
 import { logger } from "../utils/logger";
+import {
+    sendInternalRouteError,
+    sendRouteError,
+} from "../utils/routeErrorResponse";
+import { importErrorSummary } from "../services/playlistImportErrors";
+import { M3UInputError } from "../services/m3uParser";
+import { playlistPreviewSchema } from "../services/playlistImportPreview";
 
 const router = Router();
 
-const urlSchema = z.object({
-    url: z.string().url(),
-});
-
-const resolvedTrackSchema = z
-    .object({
-        index: z.number(),
-        artist: z.string(),
-        title: z.string(),
-        album: z.string().optional(),
-        trackId: z.string().optional(),
-        trackYtMusicId: z.string().optional(),
-        trackTidalId: z.string().optional(),
-        source: z.enum(["local", "youtube", "tidal", "unresolved"]),
-        confidence: z.number(),
-    })
-    .refine(
-        (t) => {
-            if (t.source === "local") return !!t.trackId;
-            if (t.source === "youtube") return !!t.trackYtMusicId;
-            if (t.source === "tidal") return !!t.trackTidalId;
-            return true; // unresolved has no ID requirement
-        },
-        {
-            message:
-                "Resolved track source/ID mismatch: local requires trackId, youtube requires trackYtMusicId, tidal requires trackTidalId",
-        },
-    );
-
-const summarySchema = z.object({
-    total: z.number(),
-    local: z.number(),
-    youtube: z.number(),
-    tidal: z.number(),
-    unresolved: z.number(),
-});
-
+const log = logger.child("PlaylistImport");
+const urlSchema = z.object({ url: z.url() });
+const optionalName = z.string().min(1).max(200).optional();
+const submitJobSchema = urlSchema.extend({ name: optionalName });
 const executeSchema = z.object({
-    name: z.string().min(1).max(200).optional(),
-    previewData: z.object({
-        playlistName: z.string(),
-        resolved: z.array(resolvedTrackSchema),
-        summary: summarySchema,
-    }),
+    name: optionalName,
+    previewData: playlistPreviewSchema,
 });
 
-const submitJobSchema = z.object({
-    url: z.string().url(),
-    name: z.string().min(1).max(200).optional(),
-});
+function importFailure(res: Response, operation: string, error: unknown) {
+    const message = `Failed to ${operation}`;
+    log.error(message, importErrorSummary(error));
+    return sendInternalRouteError(res, message);
+}
 
-const reconnectJobSchema = z.object({
-    url: z.string().url(),
-});
+const PREVIEW_MESSAGES = [
+    "Spotify playlist not found",
+    "Deezer playlist not found",
+    "Tidal playlist not found",
+    "Tidal import requires authentication",
+];
+
+function previewFailure(res: Response, error: unknown) {
+    if (!(error instanceof Error))
+        return importFailure(res, "preview import", error);
+
+    // Preserve known provider guidance without forwarding transport diagnostics.
+    const known = PREVIEW_MESSAGES.find((message) => error.message === message);
+    if (known) return sendRouteError(res, 400, known);
+    if (error.message.includes("Unsupported"))
+        return sendRouteError(res, 400, "Unsupported playlist URL");
+    if (error.message.includes("not found"))
+        return sendRouteError(res, 400, "Playlist not found");
+    if (error.message.includes("requires authentication"))
+        return sendRouteError(
+            res,
+            400,
+            "Playlist import requires authentication",
+        );
+    if (
+        /ECONNREFUSED|ETIMEDOUT|fetch failed|status code 5/.test(error.message)
+    ) {
+        log.warn("External service unavailable", importErrorSummary(error));
+        return sendRouteError(res, 502, "External service unavailable");
+    }
+    return importFailure(res, "preview import", error);
+}
 
 const TERMINAL_JOB_STATUSES = new Set(["completed", "failed", "cancelled"]);
 
@@ -94,9 +94,11 @@ function toDefaultPlaylistName(sourceType: string): string {
  *       200:
  *         description: Track resolution preview
  *       400:
- *         description: Invalid or unsupported URL
+ *         description: Invalid or unsupported URL, missing playlist or missing provider authorization
  *       401:
  *         description: Not authenticated
+ *       502:
+ *         description: External service unavailable
  */
 /**
  * @openapi
@@ -167,9 +169,8 @@ router.post("/jobs", requireAuth, async (req: Request, res: Response) => {
             deduped: false,
             job,
         });
-    } catch (err) {
-        logger.error("[Import] Job submit failed:", err);
-        res.status(500).json({ error: "Failed to submit import job" });
+    } catch (error) {
+        importFailure(res, "submit import job", error);
     }
 });
 
@@ -187,9 +188,8 @@ router.get("/jobs", requireAuth, async (req: Request, res: Response) => {
     try {
         const jobs = await importJobStore.listJobsForUser(req.user!.id);
         res.json({ jobs });
-    } catch (err) {
-        logger.error("[Import] Job list failed:", err);
-        res.status(500).json({ error: "Failed to list import jobs" });
+    } catch (error) {
+        importFailure(res, "list import jobs", error);
     }
 });
 
@@ -223,9 +223,8 @@ router.get(
             }
 
             res.json({ job });
-        } catch (err) {
-            logger.error("[Import] Job status failed:", err);
-            res.status(500).json({ error: "Failed to load import job" });
+        } catch (error) {
+            importFailure(res, "load import job", error);
         }
     },
 );
@@ -247,7 +246,7 @@ router.post(
     requireAuth,
     async (req: Request, res: Response) => {
         try {
-            const parsed = reconnectJobSchema.safeParse(req.body);
+            const parsed = urlSchema.safeParse(req.body);
             if (!parsed.success) {
                 return res
                     .status(400)
@@ -279,9 +278,8 @@ router.post(
             }
 
             res.json({ job });
-        } catch (err) {
-            logger.error("[Import] Job reconnect failed:", err);
-            res.status(500).json({ error: "Failed to reconnect import job" });
+        } catch (error) {
+            importFailure(res, "reconnect import job", error);
         }
     },
 );
@@ -327,15 +325,14 @@ router.post(
                 error: "Cancelled by user",
             });
             res.json({ job: cancelledJob });
-        } catch (err) {
-            logger.error("[Import] Job cancel failed:", err);
-            res.status(500).json({ error: "Failed to cancel import job" });
+        } catch (error) {
+            importFailure(res, "cancel import job", error);
         }
     },
 );
 
 const m3uPreviewSchema = z.object({
-    name: z.string().min(1).max(200).optional(),
+    name: optionalName,
     content: z.string().min(1),
 });
 
@@ -366,7 +363,7 @@ const M3U_CONTENT_MAX_BYTES = 2_000_000;
  *       200:
  *         description: Track resolution preview with local-library matching
  *       400:
- *         description: Invalid or missing content
+ *         description: Missing or oversized content, null bytes or more than 10,000 entries
  *       401:
  *         description: Not authenticated
  */
@@ -394,9 +391,10 @@ router.post(
                 parsed.data.content,
             );
             res.json(result);
-        } catch (err: any) {
-            logger.error("[Import] M3U preview failed:", err);
-            res.status(500).json({ error: "Failed to preview M3U import" });
+        } catch (error) {
+            if (error instanceof M3UInputError)
+                return sendRouteError(res, 400, "Invalid M3U playlist content");
+            importFailure(res, "preview M3U import", error);
         }
     },
 );
@@ -416,28 +414,8 @@ router.post("/preview", requireAuth, async (req: Request, res: Response) => {
             parsed.data.url,
         );
         res.json(result);
-    } catch (err: any) {
-        const msg = err.message || "";
-        if (
-            msg.includes("Unsupported") ||
-            msg.includes("not found") ||
-            msg.includes("requires authentication")
-        ) {
-            return res.status(400).json({ error: msg });
-        }
-        if (
-            msg.includes("ECONNREFUSED") ||
-            msg.includes("ETIMEDOUT") ||
-            msg.includes("fetch failed") ||
-            msg.includes("status code 5")
-        ) {
-            logger.warn("[Import] External service unavailable:", err);
-            return res
-                .status(502)
-                .json({ error: "External service unavailable" });
-        }
-        logger.error("[Import] Preview failed:", err);
-        res.status(500).json({ error: "Failed to preview import" });
+    } catch (error) {
+        previewFailure(res, error);
     }
 });
 
@@ -458,7 +436,7 @@ router.post("/preview", requireAuth, async (req: Request, res: Response) => {
  *             properties:
  *               previewData:
  *                 type: object
- *                 description: Preview data from /api/import/preview
+ *                 description: Provider or M3U preview. Positions and counts are nonnegative integers. Confidence is between 0 and 100.
  *                 properties:
  *                   playlistName:
  *                     type: string
@@ -495,12 +473,14 @@ router.post("/execute", requireAuth, async (req: Request, res: Response) => {
             parsed.data.name,
         );
         res.json(result);
-    } catch (err: any) {
-        if (err.message?.includes("Invalid track reference")) {
-            return res.status(400).json({ error: err.message });
+    } catch (error) {
+        if (
+            error instanceof Error &&
+            error.message.includes("Invalid track reference")
+        ) {
+            return sendRouteError(res, 400, "Invalid track reference");
         }
-        logger.error("[Import] Execute failed:", err);
-        res.status(500).json({ error: "Failed to execute import" });
+        importFailure(res, "execute import", error);
     }
 });
 

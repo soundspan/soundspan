@@ -1,5 +1,6 @@
 import { prisma } from "../utils/db";
 import { Prisma } from "@prisma/client";
+import type { PlaylistPreview } from "./playlistImportPreview";
 
 /**
  * Lifecycle statuses used by generic import jobs.
@@ -16,13 +17,7 @@ export type ImportJobLifecycleStatus =
 /**
  * Summary counts persisted with each generic import job.
  */
-export interface ImportJobSummary {
-    total: number;
-    local: number;
-    youtube: number;
-    tidal: number;
-    unresolved: number;
-}
+export type ImportJobSummary = PlaylistPreview["summary"];
 
 /**
  * Stored representation for a generic import job.

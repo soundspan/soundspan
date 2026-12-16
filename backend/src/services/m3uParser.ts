@@ -1,3 +1,4 @@
+/** A normalized playlist path and any metadata supplied by EXTINF. */
 export interface M3UEntry {
     filePath: string;
     artist: string | null;
@@ -5,6 +6,7 @@ export interface M3UEntry {
     durationSeconds: number | null;
 }
 
+/** Parsing limits for one M3U document. */
 export interface ParseM3UOptions {
     maxEntries?: number;
 }
@@ -14,6 +16,9 @@ type PendingMetadata = {
     title: string | null;
     durationSeconds: number | null;
 };
+
+/** Invalid file content, distinct from a parser configuration failure. */
+export class M3UInputError extends Error {}
 
 const DEFAULT_MAX_ENTRIES = 10000;
 
@@ -54,7 +59,7 @@ export function parseM3U(
     options: ParseM3UOptions = {},
 ): M3UEntry[] {
     if (content.includes("\0")) {
-        throw new Error("M3U content contains null bytes");
+        throw new M3UInputError("M3U content contains null bytes");
     }
 
     const maxEntries = options.maxEntries ?? DEFAULT_MAX_ENTRIES;
@@ -89,7 +94,7 @@ export function parseM3U(
 
         entries.push(entry);
         if (entries.length > maxEntries) {
-            throw new Error(
+            throw new M3UInputError(
                 `M3U file exceeds maximum of ${maxEntries} entries`,
             );
         }

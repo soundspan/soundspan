@@ -20,6 +20,7 @@ jest.mock("../../middleware/auth", () => ({
 
 jest.mock("../../utils/logger", () => ({
     logger: {
+        child: jest.fn().mockReturnThis(),
         debug: jest.fn(),
         info: jest.fn(),
         warn: jest.fn(),
@@ -55,6 +56,7 @@ jest.mock("../../services/genericImportJobRunner", () => ({
 import { genericImportJobRunner } from "../../services/genericImportJobRunner";
 import { importJobStore } from "../../services/importJobStore";
 import { playlistImportService } from "../../services/playlistImportService";
+import { parseM3U } from "../../services/m3uParser";
 import { logger } from "../../utils/logger";
 import router from "../playlistImport";
 import { createRouteTestApp } from "./helpers/createRouteTestApp";
@@ -261,8 +263,8 @@ describe("playlistImport route core coverage", () => {
             expect(res.status).toBe(500);
             expect(res.body).toEqual({ error: "Failed to submit import job" });
             expect(mockLoggerError).toHaveBeenCalledWith(
-                "[Import] Job submit failed:",
-                boom,
+                "Failed to submit import job",
+                { name: "unknown" },
             );
         });
     });
@@ -284,7 +286,10 @@ describe("playlistImport route core coverage", () => {
         });
 
         it("returns 500 when job listing fails", async () => {
-            const boom = new Error("list failed");
+            const boom = Object.assign(new Error("private-fixture"), {
+                name: "PrismaClientInitializationError",
+                errorCode: "P1001",
+            });
             mockListJobsForUser.mockRejectedValueOnce(boom);
 
             const res = await request(app)
@@ -294,8 +299,8 @@ describe("playlistImport route core coverage", () => {
             expect(res.status).toBe(500);
             expect(res.body).toEqual({ error: "Failed to list import jobs" });
             expect(mockLoggerError).toHaveBeenCalledWith(
-                "[Import] Job list failed:",
-                boom,
+                "Failed to list import jobs",
+                { name: "PrismaClientInitializationError", code: "P1001" },
             );
         });
     });
@@ -345,8 +350,8 @@ describe("playlistImport route core coverage", () => {
                 error: "Failed to load import job",
             });
             expect(mockLoggerError).toHaveBeenCalledWith(
-                "[Import] Job status failed:",
-                boom,
+                "Failed to load import job",
+                { name: "unknown" },
             );
         });
     });
@@ -429,8 +434,8 @@ describe("playlistImport route core coverage", () => {
                 error: "Failed to reconnect import job",
             });
             expect(mockLoggerError).toHaveBeenCalledWith(
-                "[Import] Job reconnect failed:",
-                boom,
+                "Failed to reconnect import job",
+                { name: "unknown" },
             );
         });
     });
@@ -508,13 +513,30 @@ describe("playlistImport route core coverage", () => {
                 error: "Failed to cancel import job",
             });
             expect(mockLoggerError).toHaveBeenCalledWith(
-                "[Import] Job cancel failed:",
-                boom,
+                "Failed to cancel import job",
+                { name: "unknown" },
             );
         });
     });
 
     describe("POST /api/import/m3u/preview", () => {
+        it.each([
+            ["a null byte", "bad\0entry"],
+            ["too many entries", "a.mp3\n".repeat(10_001)],
+        ])("reports %s as invalid M3U input", async (_reason, content) => {
+            mockPreviewM3UImport.mockImplementationOnce((_name, input) =>
+                parseM3U(input),
+            );
+            const response = await request(app)
+                .post("/api/import/m3u/preview")
+                .set(AUTH_HEADER, AUTH_VALUE)
+                .send({ content });
+            expect(response.status).toBe(400);
+            expect(response.body).toEqual({
+                error: "Invalid M3U playlist content",
+            });
+        });
+
         it("parses M3U content and returns a preview", async () => {
             const m3uPreview = {
                 playlistName: "Road Trip",
@@ -604,13 +626,32 @@ describe("playlistImport route core coverage", () => {
                 error: "Failed to preview M3U import",
             });
             expect(mockLoggerError).toHaveBeenCalledWith(
-                "[Import] M3U preview failed:",
-                boom,
+                "Failed to preview M3U import",
+                { name: "unknown" },
             );
         });
     });
 
     describe("POST /api/import/preview", () => {
+        it.each([
+            ["playlist not found at private-fixture", "Playlist not found"],
+            ["Spotify playlist not found", "Spotify playlist not found"],
+            ["Deezer playlist not found", "Deezer playlist not found"],
+            ["Tidal playlist not found", "Tidal playlist not found"],
+            [
+                "Tidal import requires authentication",
+                "Tidal import requires authentication",
+            ],
+        ])("returns only public guidance for %s", async (cause, message) => {
+            mockPreviewImport.mockRejectedValueOnce(new Error(cause));
+            const response = await request(app)
+                .post("/api/import/preview")
+                .set(AUTH_HEADER, AUTH_VALUE)
+                .send({ url: spotifyUrl });
+            expect(response.status).toBe(400);
+            expect(response.body).toEqual({ error: message });
+        });
+
         it("resolves tracks from a provider URL", async () => {
             const previewResult = {
                 source: "spotify",
@@ -675,21 +716,35 @@ describe("playlistImport route core coverage", () => {
                 error: "External service unavailable",
             });
             expect(mockLoggerWarn).toHaveBeenCalledWith(
-                "[Import] External service unavailable:",
-                expect.any(Error),
+                "External service unavailable",
+                { name: "unknown" },
             );
             expect(errorRes.status).toBe(500);
             expect(errorRes.body).toEqual({
                 error: "Failed to preview import",
             });
             expect(mockLoggerError).toHaveBeenCalledWith(
-                "[Import] Preview failed:",
-                boom,
+                "Failed to preview import",
+                { name: "unknown" },
             );
         });
     });
 
     describe("POST /api/import/execute", () => {
+        it("rejects negative preview counts before importing", async () => {
+            const response = await request(app)
+                .post("/api/import/execute")
+                .set(AUTH_HEADER, AUTH_VALUE)
+                .send({
+                    previewData: {
+                        ...previewData,
+                        summary: { ...previewData.summary, unresolved: -1 },
+                    },
+                });
+            expect(response.status).toBe(400);
+            expect(mockImportPlaylist).not.toHaveBeenCalled();
+        });
+
         it("creates a playlist from preview data", async () => {
             const executeResult = {
                 playlistId: "playlist-123",
@@ -739,15 +794,15 @@ describe("playlistImport route core coverage", () => {
             });
             expect(invalidTrackRes.status).toBe(400);
             expect(invalidTrackRes.body).toEqual({
-                error: "Invalid track reference for track 2",
+                error: "Invalid track reference",
             });
             expect(errorRes.status).toBe(500);
             expect(errorRes.body).toEqual({
                 error: "Failed to execute import",
             });
             expect(mockLoggerError).toHaveBeenCalledWith(
-                "[Import] Execute failed:",
-                boom,
+                "Failed to execute import",
+                { name: "unknown" },
             );
         });
     });
