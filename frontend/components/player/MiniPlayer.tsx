@@ -8,7 +8,6 @@ import {
 } from "@/lib/audio-context";
 import { usePlaybackProgress } from "@/lib/audio-playback-context";
 import { useMediaInfo, type MediaInfo } from "@/hooks/useMediaInfo";
-import { useStreamBitrate } from "@/hooks/useStreamBitrate";
 import { useIsMobile, useIsTablet } from "@/hooks/useMediaQuery";
 import Image from "next/image";
 import { motion } from "framer-motion";
@@ -92,15 +91,9 @@ function Artwork({ coverUrl }: Pick<MediaInfo, "coverUrl">) {
 }
 
 function MediaBadges() {
-    const { qualityBadge } = useStreamBitrate();
     return (
-        <div className="relative z-20 inline-flex shrink-0 items-center gap-1.5 empty:hidden">
-            {qualityBadge && (
-                <PlaybackQualityBadgeWithStats
-                    badge={qualityBadge}
-                    size="mini"
-                />
-            )}
+        <div className="relative z-20 inline-flex min-w-0 max-w-full shrink-0 items-center gap-1.5 empty:hidden">
+            <PlaybackQualityBadgeWithStats size="mini" />
             <SyncBadge compact />
         </div>
     );
@@ -250,7 +243,7 @@ export function MiniPlayer() {
             className="fixed inset-x-0 z-50"
             style={{ bottom: "calc(56px + env(safe-area-inset-bottom, 0px))" }}
         >
-            <div className="overflow-hidden border-t border-white/10 bg-black/95 backdrop-blur-sm">
+            <div className="transform-gpu border-t border-white/10 bg-black/95 backdrop-blur-sm">
                 <MiniProgress />
                 <div className="flex items-center gap-3 px-3 py-2.5">
                     <OpenPlayer media={media} />

@@ -42,6 +42,7 @@ const state = {
     isMobile: true,
     isTablet: false,
     playerMode: "mini" as string,
+    qualityReads: 0,
     qualityBadge: null as {
         variant: "tidal" | "youtube" | "local";
         label: string;
@@ -140,13 +141,16 @@ mock.module("@/hooks/useMediaInfo", {
 // Mock useStreamBitrate
 mock.module("@/hooks/useStreamBitrate", {
     namedExports: {
-        useStreamBitrate: () => ({
-            bitrate: null,
-            codec: null,
-            tidalQuality: null,
-            localQuality: null,
-            qualityBadge: state.qualityBadge,
-        }),
+        useStreamBitrate: () => {
+            state.qualityReads++;
+            return {
+                bitrate: null,
+                codec: null,
+                tidalQuality: null,
+                localQuality: null,
+                qualityBadge: state.qualityBadge,
+            };
+        },
         formatLocalQualityBadge: () => null,
         formatYtQualityBadge: () => null,
     },
@@ -254,6 +258,7 @@ beforeEach(() => {
     state.isTablet = false;
     state.playerMode = "mini";
     state.qualityBadge = null;
+    state.qualityReads = 0;
 });
 
 test("MiniPlayer renders Next Track button", async () => {
@@ -389,6 +394,7 @@ test("MiniPlayer renders playback quality badge label with shared badge componen
 
     const html = renderToStaticMarkup(React.createElement(MiniPlayer));
 
+    assert.equal(state.qualityReads, 1);
     assert.match(
         html,
         /FLAC · 24\/96kHz/,

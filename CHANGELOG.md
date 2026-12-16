@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Stream Info stays visible above the mini-player on narrow screens. Its quality badge supports keyboard, touch and hover. Escape closes the details before the expanded player without changing playback.
 - YouTube Music search keeps public and signed-in results separate, skips malformed entries and stops at the requested page. Search diagnostics omit queries and listener identifiers.
 - Unsubscribing removes the subscription, progress and download records together. Late playback saves cannot restore progress after unsubscribe. Progress updates reject invalid values and check the episode’s podcast and listener.
 - Podcast downloads discard compressed and partial replies before caching. Download logs report failure categories and omit episode addresses, references and file paths.

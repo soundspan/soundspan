@@ -8,7 +8,6 @@ import {
 import { useAudioVolumeMode } from "@/lib/audio-volume-mode-context";
 import { useAudioControls } from "@/lib/audio-controls-context";
 import { useMediaInfo } from "@/hooks/useMediaInfo";
-import { useStreamBitrate } from "@/hooks/useStreamBitrate";
 import Image from "next/image";
 import Link from "next/link";
 import {
@@ -209,7 +208,6 @@ export function FullPlayer() {
 
     const { title, subtitle, coverUrl, artistLink, mediaLink, hasMedia } =
         useMediaInfo(100);
-    const { qualityBadge } = useStreamBitrate();
 
     const {
         vibeEmbeddings,
@@ -309,7 +307,7 @@ export function FullPlayer() {
             // Only trigger on the bar container divs themselves, not any child interactive elements
             if (
                 target.closest(
-                    "button, a, input, span, p, h4, img, svg, [role='slider'], [data-seek-zone]",
+                    "button, a, input, span, p, h4, img, svg, [role='slider'], [data-seek-zone], [data-stream-info]",
                 )
             )
                 return;
@@ -634,12 +632,7 @@ export function FullPlayer() {
                     <div className="ml-4 grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 min-[1360px]:flex min-[1360px]:gap-4">
                         {/* Quality badge — centered in space between controls and time */}
                         <div className="flex min-w-0 flex-1 justify-end min-[1360px]:justify-center">
-                            {qualityBadge && (
-                                <PlaybackQualityBadgeWithStats
-                                    badge={qualityBadge}
-                                    size="full"
-                                />
-                            )}
+                            <PlaybackQualityBadgeWithStats size="full" />
                         </div>
 
                         {/* Timer */}

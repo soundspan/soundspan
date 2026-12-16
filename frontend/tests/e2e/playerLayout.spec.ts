@@ -69,6 +69,124 @@ async function loadPlayer(
     await page.goto("/queue");
 }
 
+function streamControls(page: Page) {
+    const trigger = page.getByRole("button", { name: /Stream info.*FLAC/i });
+    const panel = page.getByRole("region", { name: "Stream Info" });
+    const close = page.getByRole("button", { name: "Close stream info" });
+    return { trigger, panel, close };
+}
+
+async function expectStreamDetails(page: Page) {
+    const { trigger, panel, close } = streamControls(page);
+    await expect(panel).toBeInViewport({ ratio: 1 });
+    await expect(close).toBeInViewport();
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    expect(await trigger.getAttribute("aria-controls")).toBe(
+        await panel.getAttribute("id"),
+    );
+    await expect(panel).toContainText("Local Library");
+    await expect(panel).toContainText("example.mp3");
+    await expect(panel).toContainText("24-bit");
+    await expect(panel).toContainText("Lossless");
+    await expect(
+        page.getByRole("button", { name: "Play", exact: true }),
+    ).toBeVisible();
+}
+
+test("stream info opens above the mini-player on a narrow screen", async ({
+    page,
+}) => {
+    await loadPlayer(page, 320, 568);
+    const { trigger, panel, close } = streamControls(page);
+    await page.getByText("FLAC · 24/192kHz", { exact: true }).click();
+    await expect(
+        page.getByText("Stream Info", { exact: true }),
+    ).toBeInViewport();
+    await expectStreamDetails(page);
+    await close.click();
+    await expect(trigger).toBeFocused();
+    await expect(panel).toBeHidden();
+    await page.setViewportSize({ width: 568, height: 320 });
+    await trigger.press("Enter");
+    await expectStreamDetails(page);
+    await expect(panel.getByText("Delivery")).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press("Tab");
+    await expect(close).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(trigger).toBeFocused();
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+    await page.keyboard.press("Tab");
+    await expect(close).toBeHidden();
+    await expect(
+        page.getByRole("button", { name: "Open full player" }),
+    ).toBeVisible();
+});
+
+test("desktop stream info accepts keyboard and hover without changing playback", async ({
+    page,
+}) => {
+    await loadPlayer(page, 1025);
+    const { trigger, panel } = streamControls(page);
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+    await trigger.press("Space");
+    await expectStreamDetails(page);
+    await trigger.press("Enter");
+    await expect(panel).toBeHidden();
+    await trigger.hover();
+    await expectStreamDetails(page);
+    await panel.hover();
+    await expect(panel).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(panel).toBeHidden();
+    await trigger.click();
+    await expectStreamDetails(page);
+    await page.mouse.click(1, 1);
+    await expect(panel).toBeHidden();
+    await expect(
+        page.getByRole("button", { name: "Open overlay player" }),
+    ).toBeVisible();
+});
+
+test("stream info closes before the desktop overlay", async ({ page }) => {
+    await loadPlayer(page, 1440);
+    const { trigger, panel, close } = streamControls(page);
+    const open = page.getByRole("button", { name: "Open overlay player" });
+    const minimize = page.getByRole("button", { name: "Minimize player" });
+    await open.click();
+    await expect(minimize).toBeVisible();
+    await trigger.press("Enter");
+    await page.keyboard.press("Tab");
+    await expect(close).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(panel).toBeHidden();
+    await expect(trigger).toBeFocused();
+    await expect(minimize).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(open).toBeVisible();
+});
+
+test("keyboard focus keeps hovered stream info open after the pointer leaves", async ({
+    page,
+}) => {
+    await page.clock.install();
+    await loadPlayer(page, 1440);
+    const { trigger, panel, close } = streamControls(page);
+    await trigger.focus();
+    await trigger.hover();
+    await expect(panel).toBeVisible();
+    await page.keyboard.press("Tab");
+    await expect(close).toBeFocused();
+    await page.mouse.move(1, 1);
+    await page.clock.fastForward(300);
+    await expect(close).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(trigger).toBeFocused();
+    await trigger.hover();
+    await expect(panel).toBeVisible();
+    await trigger.press("Space");
+    await expect(panel).toBeHidden();
+});
+
 test("desktop transport stays centered with quality and Vibe controls", async ({
     page,
 }) => {
