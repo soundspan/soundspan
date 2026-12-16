@@ -1,4 +1,5 @@
 import type { Response } from "express";
+import { BrowseCacheBusy } from "../services/browseResultCache";
 import { logger } from "../utils/logger";
 import {
     sendInternalRouteError,
@@ -31,7 +32,10 @@ export function sendYtMusicMixesErrorResponse(
     res: Response,
     error: unknown,
 ): Response {
-    const status = resolveYtMusicHttpStatus(error);
+    const status =
+        error instanceof BrowseCacheBusy
+            ? 503
+            : resolveYtMusicHttpStatus(error);
     if (status === 401) {
         return res.json({ mixes: [], source: "ytmusic" as const });
     }
@@ -50,18 +54,10 @@ export function sendYtMusicMixesErrorResponse(
         );
     }
     if (status && status < 500) {
-        const response = getProperty(error, "response");
-        const data = getProperty(response, "data");
-        browseLogger.warn("YT Music mixes request rejected:", {
-            status,
-            detail: getProperty(data, "detail"),
-        });
-        return res.status(status).json({ error: "Invalid request for mixes" });
+        browseLogger.warn("YouTube Music mixes request rejected", { status });
+        return sendRouteError(res, status, "Invalid request for mixes");
     }
 
-    browseLogger.error(
-        "YT Music mixes error:",
-        getProperty(error, "message") || "unknown",
-    );
+    browseLogger.error("YouTube Music mixes request failed", { status });
     return sendInternalRouteError(res, "Failed to fetch YT Music mixes");
 }

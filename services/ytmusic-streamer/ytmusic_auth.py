@@ -47,6 +47,15 @@ def _retire_idle_client(user_id: str) -> bool:
     return _try_invalidate_ytmusic(user_id)
 
 
+def _client_settings(client_id: str, client_secret: str) -> str:
+    """Validate the client file size before the backend commits a replacement."""
+    settings = json.dumps(
+        {"client_id": client_id, "client_secret": client_secret}, ensure_ascii=False
+    )
+    credential_bytes(settings)
+    return settings
+
+
 def _write_credential_files(
     user_id: str,
     oauth_json: str,
@@ -61,10 +70,7 @@ def _write_credential_files(
         if not client_id or not client_secret:
             _write_private_file(token_path, oauth_json)
             return
-        settings = json.dumps(
-            {"client_id": client_id, "client_secret": client_secret}, ensure_ascii=False
-        )
-        credential_bytes(settings)
+        settings = _client_settings(client_id, client_secret)
         rollback = token_rollback(token_path)
         _write_private_file(token_path, oauth_json)
         try:
@@ -367,10 +373,9 @@ def _poll_exception(error: Exception) -> JsonObject:
 
 
 async def _save_device_credentials(
-    user_id: str, req: DeviceCodePollRequest, token: dict[str, Any]
+    user_id: str, req: DeviceCodePollRequest, token_json: str
 ) -> JsonObject:
     """Install device credentials without retaining the provider reply in diagnostics."""
-    token_json = json.dumps(token, indent=True, allow_nan=False, ensure_ascii=False)
     async with _credential_mutation(user_id) as generation:
         await _await_credential_filesystem_mutation(
             _write_credential_files,
@@ -384,11 +389,9 @@ async def _save_device_credentials(
     return {"status": "success", "oauth_json": token_json}
 
 
-@app.post("/auth/device-code/poll")
-async def auth_device_code_poll(
-    req: DeviceCodePollRequest, user_id: str = Query(...)
-) -> JsonObject:
-    """Return a pending status, a safe rejection, or the newly installed OAuth token."""
+@app.post("/auth/device-code/exchange")
+async def auth_device_code_exchange(req: DeviceCodePollRequest) -> JsonObject:
+    """Exchange an internal grant without publishing it to any listener session."""
     try:
         oauth_creds = OAuthCredentials(
             client_id=req.client_id,
@@ -409,7 +412,24 @@ async def auth_device_code_poll(
     if not isinstance(access, str) or not access.strip():
         return _poll_error(None)
     try:
-        return await _save_device_credentials(user_id, req, token)
+        token_json = json.dumps(token, indent=True, allow_nan=False, ensure_ascii=False)
+        credential_bytes(token_json)
+        _client_settings(req.client_id, req.client_secret)
+    except (HTTPException, ValueError, TypeError, OverflowError):
+        return _poll_error(None)
+    return {"status": "success", "oauth_json": token_json}
+
+
+@app.post("/auth/device-code/poll")
+async def auth_device_code_poll(
+    req: DeviceCodePollRequest, user_id: str = Query(...)
+) -> JsonObject:
+    """Support API processes that install a grant as part of the poll."""
+    result = await auth_device_code_exchange(req)
+    if result["status"] != "success":
+        return result
+    try:
+        return await _save_device_credentials(user_id, req, result["oauth_json"])
     except HTTPException as error:
         if error.status_code != 409:
             raise

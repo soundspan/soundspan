@@ -77,12 +77,7 @@ describe("youtubeMusic service", () => {
         const start = () => ytMusicService.initiateDeviceAuth("id", "fixture");
         function poll(data: unknown) {
             mockClient.post.mockResolvedValueOnce({ data });
-            return ytMusicService.pollDeviceAuth(
-                "listener",
-                "id",
-                "fixture",
-                "code",
-            );
+            return ytMusicService.pollDeviceAuth("id", "fixture", "code");
         }
 
         it("keeps only device fields and preserves their exact values", async () => {
@@ -191,6 +186,24 @@ describe("youtubeMusic service", () => {
         ).resolves.toStrictEqual(missing);
     });
 
+    it("rejects an unconfirmed clear without forwarding the reply", async () => {
+        mockClient.post.mockResolvedValueOnce({
+            data: { message: "private-marker" },
+        });
+        await expect(ytMusicService.clearAuth("listener")).rejects.toThrow(
+            "YouTube Music credential update failed",
+        );
+    });
+
+    it("requires a confirmed installation before reporting a connection", async () => {
+        mockClient.post.mockResolvedValueOnce({
+            data: { status: "error", private: "private-marker" },
+        });
+        await expect(
+            ytMusicService.restoreOAuthWithCredentials("listener", "{}"),
+        ).rejects.toThrow("YouTube Music credential update failed");
+    });
+
     it("checks sidecar availability and handles auth/oath method payloads", async () => {
         mockClient.get.mockResolvedValueOnce({ status: 200 });
         await expect(ytMusicService.isAvailable()).resolves.toBe(true);
@@ -214,6 +227,7 @@ describe("youtubeMusic service", () => {
             params: { user_id: "u1" },
         });
 
+        mockClient.post.mockResolvedValueOnce({ data: { status: "ok" } });
         await ytMusicService.restoreOAuth("u1", '{"access":"a"}');
         expect(mockClient.post).toHaveBeenLastCalledWith(
             "/auth/restore",
@@ -221,6 +235,7 @@ describe("youtubeMusic service", () => {
             { params: { user_id: "u1" } },
         );
 
+        mockClient.post.mockResolvedValueOnce({ data: { status: "ok" } });
         await ytMusicService.clearAuth("u1");
         expect(mockClient.post).toHaveBeenLastCalledWith("/auth/clear", null, {
             params: { user_id: "u1" },
@@ -248,23 +263,18 @@ describe("youtubeMusic service", () => {
             data: { status: "pending", error: undefined },
         });
         await expect(
-            ytMusicService.pollDeviceAuth(
-                "u1",
-                "client-id",
-                "client-secret",
-                "dc",
-            ),
+            ytMusicService.pollDeviceAuth("client-id", "client-secret", "dc"),
         ).resolves.toEqual({ status: "pending", error: undefined });
         expect(mockClient.post).toHaveBeenLastCalledWith(
-            "/auth/device-code/poll",
+            "/auth/device-code/exchange",
             {
                 client_id: "client-id",
                 client_secret: "client-secret",
                 device_code: "dc",
             },
-            { params: { user_id: "u1" } },
         );
 
+        mockClient.post.mockResolvedValueOnce({ data: { status: "ok" } });
         await ytMusicService.restoreOAuthWithCredentials(
             "u1",
             '{"token":"x"}',
@@ -281,6 +291,7 @@ describe("youtubeMusic service", () => {
             { params: { user_id: "u1" } },
         );
 
+        mockClient.post.mockResolvedValueOnce({ data: { status: "ok" } });
         await ytMusicService.restoreOAuthWithCredentials("u2", '{"token":"y"}');
         expect(mockClient.post).toHaveBeenLastCalledWith(
             "/auth/restore",

@@ -59,6 +59,10 @@ jest.mock("../../utils/systemSettings", () => ({
 }));
 
 jest.mock("../../config", () => ({ config: { ytmusicRegion: "US" } }));
+jest.mock("../../services/youtubeMusicCredentials", () => ({
+    readYtLibrary: (_id: string, read: (key: string) => Promise<unknown>) =>
+        read("linked"),
+}));
 
 import router from "../browse";
 import { createMockJsonResponse } from "./helpers/mockJsonResponse";

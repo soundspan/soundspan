@@ -11,8 +11,7 @@ import { chunkArray } from "../utils/async";
 import { prisma } from "../utils/db";
 import { TRACK_VISIBLE_WHERE } from "../utils/librarySorting";
 import { logger } from "../utils/logger";
-import { decrypt } from "../utils/encryption";
-import { getSystemSettings } from "../utils/systemSettings";
+import { readYtLibrary } from "./youtubeMusicCredentials";
 import { spotifyService } from "./spotify";
 import { deezerService } from "./deezer";
 import { ytMusicService } from "./youtubeMusic";
@@ -310,16 +309,7 @@ class PlaylistImportService {
         }
 
         if (source === "youtube") {
-            const ytBrowseUserId =
-                userId && (await this.checkYtMusicAuth(userId))
-                    ? userId
-                    : "__public__";
-            return remoteProviderAdapters.youtube.fetchPlaylist({
-                sourceId,
-                userId: ytBrowseUserId,
-                authenticated: ytBrowseUserId !== "__public__",
-                quality: TIDAL_IMPORT_QUALITY,
-            });
+            return fetchYouTubePlaylist(sourceId, userId);
         }
 
         if (source === "tidal") {
@@ -940,40 +930,6 @@ class PlaylistImportService {
         );
     }
 
-    private async checkYtMusicAuth(userId: string): Promise<boolean> {
-        try {
-            const settings = await prisma.userSettings.findUnique({
-                where: { userId },
-                select: { ytMusicOAuthJson: true },
-            });
-            if (!settings?.ytMusicOAuthJson) {
-                return false;
-            }
-
-            let oauthJson = settings.ytMusicOAuthJson;
-            try {
-                oauthJson = decrypt(settings.ytMusicOAuthJson);
-            } catch {
-                // keep plaintext legacy payloads compatible
-            }
-
-            const systemSettings = await getSystemSettings();
-            await ytMusicService.restoreOAuthWithCredentials(
-                userId,
-                oauthJson,
-                systemSettings?.ytMusicClientId || undefined,
-                systemSettings?.ytMusicClientSecret || undefined,
-            );
-            return true;
-        } catch (error) {
-            log.warn(
-                `[PlaylistImport] YT Music credentials restore failed for ${userId}; falling back to public browse`,
-                error,
-            );
-            return false;
-        }
-    }
-
     private async checkTidalAuth(userId: string): Promise<boolean> {
         try {
             const settings = await prisma.userSettings.findUnique({
@@ -998,6 +954,20 @@ class PlaylistImportService {
             return false;
         }
     }
+}
+
+async function fetchYouTubePlaylist(sourceId: string, userId?: string) {
+    const fetchFor = (id: string) =>
+        remoteProviderAdapters.youtube.fetchPlaylist({
+            sourceId,
+            userId: id,
+            authenticated: id !== "__public__",
+            quality: TIDAL_IMPORT_QUALITY,
+        });
+    const linked = userId
+        ? await readYtLibrary(userId, () => fetchFor(userId))
+        : null;
+    return linked ?? fetchFor("__public__");
 }
 
 function getFallbackTitleFromPath(filePath: string): string {

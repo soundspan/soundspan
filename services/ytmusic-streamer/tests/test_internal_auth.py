@@ -41,6 +41,14 @@ async def test_missing_secret_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.anyio
+async def test_exchange_requires_internal_auth(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("INTERNAL_API_SECRET", SECRET)
+    async with _client() as client:
+        resp = await client.post("/auth/device-code/exchange", json={})
+    assert resp.status_code == 403
+
+
+@pytest.mark.anyio
 async def test_wrong_secret_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("INTERNAL_API_SECRET", SECRET)
     async with _client({"x-internal-secret": "not-the-secret"}) as client:

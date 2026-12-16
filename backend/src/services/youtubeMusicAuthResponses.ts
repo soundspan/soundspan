@@ -26,6 +26,16 @@ const token = z.object({
     access_token: z.string().trim().min(1),
     error: z.never().optional(),
 });
+const updated = z.object({
+    status: z.literal("ok"),
+    error: z.never().optional(),
+});
+
+/** Both restore and clear require an explicit sidecar acknowledgement. */
+export function confirmYouTubeCredentialUpdate(value: unknown): void {
+    if (!updated.safeParse(value).success)
+        throw new Error("YouTube Music credential update failed");
+}
 
 /** Keep provider details out of status responses and reject ambiguous connection flags. */
 export function readYouTubeAuthStatus(value: unknown) {

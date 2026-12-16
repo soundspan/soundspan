@@ -1,6 +1,7 @@
 """Keep provider and listener data out of device and credential diagnostics."""
 
 import asyncio
+import json
 import logging
 from pathlib import Path
 from types import SimpleNamespace
@@ -22,6 +23,87 @@ def _check_logs(caplog: pytest.LogCaptureFixture, operation: str) -> None:
         assert record.exc_info is None
         assert _MARKER not in record.getMessage() + repr(record.args)
     assert _MARKER not in caplog.text
+
+
+@pytest.mark.parametrize("existing", [True, False])
+async def test_exchange_leaves_credentials_unchanged_until_backend_save(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    existing: bool,
+) -> None:
+    import app
+
+    monkeypatch.setattr(app, "DATA_PATH", tmp_path)
+    caplog.set_level(logging.INFO, logger="ytmusic-streamer")
+    previous = (
+        {"oauth_listener.json": "previous", "client_creds_listener.json": "unchanged"}
+        if existing
+        else {}
+    )
+    for name, data in previous.items():
+        await asyncio.to_thread((tmp_path / name).write_text, data)
+    token = {"access_token": _MARKER, "refresh_token": "synthetic"}
+    oauth = SimpleNamespace(token_from_code=lambda _code: token)
+    monkeypatch.setattr(app, "OAuthCredentials", lambda **_kwargs: oauth)
+
+    response = await client.post("/auth/device-code/exchange", json=_POLL)
+    assert response.status_code == 200
+    assert response.json()["status"] == "success"
+    assert json.loads(response.json()["oauth_json"]) == token
+    assert (
+        await asyncio.to_thread(
+            lambda: {path.name: path.read_text() for path in tmp_path.iterdir()}
+        )
+        == previous
+    )
+    assert _MARKER not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("outcome", "status"),
+    [
+        ("slow_down", "pending"),
+        ("authorization_pending", "pending"),
+        ("access_denied", "error"),
+        ("blank", "error"),
+        ("too_large", "error"),
+        ("large_client", "error"),
+        ("not_json", "error"),
+    ],
+)
+async def test_exchange_preserves_delays_and_rejects_unusable_grants(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    outcome: str,
+    status: str,
+) -> None:
+    import app
+
+    monkeypatch.setattr(app, "DATA_PATH", tmp_path)
+    request = {**_POLL}
+    token: dict[str, object] = {"error": outcome}
+    if outcome == "blank":
+        token = {"access_token": " "}
+    elif outcome == "too_large":
+        token = {"access_token": "x" * 1_048_576}
+    elif outcome == "large_client":
+        token = {"access_token": _MARKER}
+        request["client_secret"] = "x" * 1_048_576
+    elif outcome == "not_json":
+        token = {"access_token": _MARKER, "extra": float("nan")}
+    oauth = SimpleNamespace(token_from_code=lambda _code: token)
+    monkeypatch.setattr(app, "OAuthCredentials", lambda **_kwargs: oauth)
+
+    response = await client.post("/auth/device-code/exchange", json=request)
+    assert response.status_code == 200
+    assert response.json()["status"] == status
+    if status == "pending":
+        assert response.json()["error"] == outcome
+    assert "oauth_json" not in response.json()
+    assert not await asyncio.to_thread(lambda: list(tmp_path.iterdir()))
 
 
 async def test_only_the_caller_receives_codes(

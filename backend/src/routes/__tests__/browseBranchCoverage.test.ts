@@ -96,6 +96,10 @@ jest.mock("../../utils/systemSettings", () => ({
 }));
 
 jest.mock("../../config", () => ({ config: { ytmusicRegion: "US" } }));
+jest.mock("../../services/youtubeMusicCredentials", () => ({
+    readYtLibrary: (_id: string, read: (key: string) => Promise<unknown>) =>
+        read("linked"),
+}));
 
 import router, { _resetTidalBrowseCache, _resetYtBrowseCache } from "../browse";
 import { createRouteTestApp } from "./helpers/createRouteTestApp";
@@ -658,7 +662,13 @@ describe("browse branch coverage", () => {
             expect(disabled.status).toBe(403);
 
             ytMusicService.getLibraryPlaylists.mockResolvedValue([
-                { playlistId: "mix-1" },
+                {
+                    playlistId: "mix-1",
+                    title: "Mix",
+                    description: "",
+                    thumbnails: [],
+                    count: null,
+                },
             ]);
             const first = await request(app)
                 .get("/api/browse/ytmusic/mixes")

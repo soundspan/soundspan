@@ -50,6 +50,7 @@ jest.mock("../../services/youtubeMusic", () => ({
         getBrowsePlaylist: jest.fn(),
         getBrowseAlbum: jest.fn(),
         getLibraryPlaylists: jest.fn(),
+        getAuthStatus: jest.fn(async () => ({ authenticated: true })),
     },
 }));
 
@@ -72,7 +73,20 @@ jest.mock("../../utils/systemSettings", () => ({
     getSystemSettings: (...args: unknown[]) => mockGetSystemSettings(...args),
 }));
 
-jest.mock("../../config", () => ({ config: { ytmusicRegion: "US" } }));
+jest.mock("../../config", () => ({
+    config: { ytmusicRegion: "US", nodeEnv: "test" },
+}));
+const mockFindLink = jest.fn();
+jest.mock("../../utils/db", () => ({
+    prisma: {
+        userSettings: {
+            findUnique: (...args: unknown[]) => mockFindLink(...args),
+        },
+    },
+}));
+jest.mock("../../utils/encryption", () => ({
+    decrypt: () => JSON.stringify({ access_token: "fixture" }),
+}));
 
 import { ytMusicService } from "../../services/youtubeMusic";
 import { logger } from "../../utils/logger";
@@ -95,6 +109,7 @@ describe("browse ytmusic routes integration", () => {
         jest.clearAllMocks();
         _resetYtBrowseCache();
         mockGetSystemSettings.mockResolvedValue({ ytMusicEnabled: true });
+        mockFindLink.mockResolvedValue({ ytMusicOAuthJson: "first" });
     });
 
     it("requires auth for GET /api/browse/ytmusic/charts", async () => {
@@ -391,6 +406,61 @@ describe("browse ytmusic routes integration", () => {
         expect(mockGetHome).toHaveBeenCalledWith(6, "user-1");
     });
 
+    const readMixes = () =>
+        request(app)
+            .get("/api/browse/ytmusic/mixes")
+            .set(AUTH_HEADER, AUTH_VALUE);
+    const mix = (title: string) => ({
+        playlistId: "mix-" + title,
+        title,
+        description: "",
+        thumbnails: [],
+        count: null,
+    });
+    it("keeps cached mixes on the granting account, including after disconnect", async () => {
+        mockGetLibraryPlaylists
+            .mockResolvedValueOnce([mix("A")])
+            .mockResolvedValueOnce([mix("B")]);
+        expect((await readMixes()).body.mixes).toEqual([mix("A")]);
+        expect((await readMixes()).body.mixes).toEqual([mix("A")]);
+        mockFindLink.mockResolvedValue({ ytMusicOAuthJson: "second" });
+        expect((await readMixes()).body.mixes).toEqual([mix("B")]);
+        mockFindLink.mockResolvedValue({ ytMusicOAuthJson: null });
+        expect((await readMixes()).body.mixes).toEqual([]);
+        expect(mockGetLibraryPlaylists).toHaveBeenCalledTimes(2);
+    });
+
+    it("drops a reply after a different grant replaces the saved link", async () => {
+        mockGetLibraryPlaylists
+            .mockImplementationOnce(async () => {
+                mockFindLink.mockResolvedValue({ ytMusicOAuthJson: "other" });
+                return [mix("retired")];
+            })
+            .mockResolvedValueOnce([mix("current")]);
+        expect((await readMixes()).body.mixes).toEqual([]);
+        expect((await readMixes()).body.mixes).toEqual([mix("current")]);
+    });
+
+    it("rejects malformed personal data before caching it", async () => {
+        mockGetLibraryPlaylists
+            .mockResolvedValueOnce([{ playlistId: 22 }])
+            .mockResolvedValueOnce([
+                { ...mix("current"), extra: SIDECAR_DETAIL },
+            ]);
+        expect((await readMixes()).status).toBe(500);
+        expect((await readMixes()).body.mixes).toEqual([mix("current")]);
+    });
+
+    it("does not log a provider failure message", async () => {
+        mockGetLibraryPlaylists.mockRejectedValueOnce(
+            new Error(SIDECAR_DETAIL),
+        );
+        expect((await readMixes()).status).toBe(500);
+        expect(
+            JSON.stringify(jest.mocked(logger.error).mock.calls),
+        ).not.toContain(SIDECAR_DETAIL);
+    });
+
     it("returns personalized mixes from ytmusic with source metadata", async () => {
         const mixes = [
             {
@@ -435,7 +505,7 @@ describe("browse ytmusic routes integration", () => {
         });
     });
 
-    it("sanitizes sidecar 4xx mixes responses and logs their detail", async () => {
+    it("omits sidecar detail from rejected mixes responses and logs", async () => {
         mockGetLibraryPlaylists.mockRejectedValueOnce({
             response: {
                 status: 422,
@@ -450,8 +520,8 @@ describe("browse ytmusic routes integration", () => {
         expect(res.status).toBe(422);
         expect(res.body).toEqual({ error: "Invalid request for mixes" });
         expect(JSON.stringify(res.body)).not.toContain(SIDECAR_DETAIL);
-        expect(JSON.stringify((logger.warn as jest.Mock).mock.calls)).toContain(
-            SIDECAR_DETAIL,
-        );
+        expect(
+            JSON.stringify(jest.mocked(logger.warn).mock.calls),
+        ).not.toContain(SIDECAR_DETAIL);
     });
 });

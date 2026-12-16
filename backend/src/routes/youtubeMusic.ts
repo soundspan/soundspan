@@ -17,28 +17,33 @@ import {
     ytMusicService,
     normalizeYtMusicStreamQuality,
 } from "../services/youtubeMusic";
-import type { YtMusicDeviceCodePollResult } from "../services/youtubeMusic";
-import { devicePollWait } from "../services/deviceAuth";
+import {
+    clearYtUserOAuth,
+    ensureUserOAuth,
+    getYtOAuthStatus,
+    invalidateYtOAuth,
+    pollYtOAuth,
+    readYtLibrary,
+    saveYtOAuth,
+} from "../services/youtubeMusicCredentials";
 import { getSystemSettings } from "../utils/systemSettings";
 import { logger } from "../utils/logger";
 import { prisma } from "../utils/db";
 import { trackMappingService } from "../services/trackMappingService";
-import { encrypt, decrypt } from "../utils/encryption";
 import {
     ytMusicSearchLimiter,
     ytMusicStreamLimiter,
 } from "../middleware/rateLimiter";
-import { coalesceInFlightByKey } from "../utils/singleflight";
-import { config } from "../config";
-import { sendInternalRouteError } from "../utils/routeErrorResponse";
+import {
+    sendInternalRouteError,
+    sendRouteError,
+} from "../utils/routeErrorResponse";
 import { asyncHandler } from "../middleware/asyncHandler";
 import { parsePagination } from "../middleware/parsePagination";
 import { validate } from "../middleware/validate";
 
 const router = Router();
 const authLog = logger.child("YouTubeMusicAuth");
-const OAUTH_CACHE_TTL_MS = config.nodeEnv === "test" ? 0 : 60_000;
-const OAUTH_NEGATIVE_CACHE_TTL_MS = config.nodeEnv === "test" ? 0 : 15_000;
 const DEFAULT_YTMUSIC_STREAM_QUALITY = "high";
 const MATCH_SCHEMA = z.object({
     artist: z.string().min(1),
@@ -65,98 +70,6 @@ function getHttpErrorStatus(error: unknown): number | undefined {
     }
     return typeof response.status === "number" ? response.status : undefined;
 }
-const ytOauthSessionCache = new Map<
-    string,
-    { authenticated: boolean; expiresAt: number }
->();
-const ytOauthRestoreInFlight = new Map<string, Promise<boolean>>();
-const ytOauthClearInFlight = new Map<string, Promise<void>>();
-const ytOauthCredentialInFlight = new Map<string, Set<Promise<unknown>>>();
-const ytOauthGeneration = new Map<string, number>();
-
-const setYtOAuthCache = (
-    userId: string,
-    authenticated: boolean,
-    ttlMs = OAUTH_CACHE_TTL_MS,
-) => {
-    if (ttlMs <= 0) {
-        ytOauthSessionCache.delete(userId);
-        return;
-    }
-    if (!authenticated) {
-        // Cache negative results with a shorter TTL so non-linked users
-        // don't hit sidecar/DB on every browse/stream request, while still
-        // picking up new OAuth links within a reasonable window.
-        ytOauthSessionCache.set(userId, {
-            authenticated: false,
-            expiresAt: Date.now() + OAUTH_NEGATIVE_CACHE_TTL_MS,
-        });
-        return;
-    }
-    ytOauthSessionCache.set(userId, {
-        authenticated,
-        expiresAt: Date.now() + ttlMs,
-    });
-};
-
-const getCachedYtOAuth = (userId: string): boolean | null => {
-    const entry = ytOauthSessionCache.get(userId);
-    if (!entry) return null;
-    if (entry.expiresAt <= Date.now()) {
-        ytOauthSessionCache.delete(userId);
-        return null;
-    }
-    return entry.authenticated;
-};
-
-const invalidateYtOAuthGeneration = (userId: string): number => {
-    const generation = (ytOauthGeneration.get(userId) ?? 0) + 1;
-    ytOauthGeneration.set(userId, generation);
-    ytOauthSessionCache.delete(userId);
-    return generation;
-};
-
-const getYtOAuthGeneration = (userId: string): number =>
-    ytOauthGeneration.get(userId) ?? 0;
-
-const isCurrentYtOAuthGeneration = (
-    userId: string,
-    generation: number,
-): boolean => getYtOAuthGeneration(userId) === generation;
-
-function trackYtOAuthCredentialOperation<T>(
-    userId: string,
-    factory: () => Promise<T>,
-): Promise<T> {
-    const operations =
-        ytOauthCredentialInFlight.get(userId) ?? new Set<Promise<unknown>>();
-    ytOauthCredentialInFlight.set(userId, operations);
-
-    let trackedOperation: Promise<T>;
-    trackedOperation = Promise.resolve()
-        .then(factory)
-        .finally(() => {
-            operations.delete(trackedOperation);
-            if (operations.size === 0) {
-                ytOauthCredentialInFlight.delete(userId);
-            }
-        });
-    operations.add(trackedOperation);
-    return trackedOperation;
-}
-
-async function runYtOAuthCredentialOperation<T>(
-    userId: string,
-    factory: (generation: number) => Promise<T>,
-): Promise<T> {
-    const clearInFlight = ytOauthClearInFlight.get(userId);
-    if (clearInFlight) {
-        await clearInFlight;
-    }
-
-    const generation = getYtOAuthGeneration(userId);
-    return trackYtOAuthCredentialOperation(userId, () => factory(generation));
-}
 
 // ── Guard middleware ───────────────────────────────────────────────
 
@@ -179,260 +92,12 @@ async function requireYtMusicEnabled(
     }
 }
 
-/**
- * Ensure the user's OAuth credentials from the DB are synced to the
- * sidecar. Called lazily on each request so we don't need a startup
- * restore block. The sidecar caches instances, so this is a no-op
- * if already restored.
- */
-async function ensureUserOAuth(userId: string): Promise<boolean> {
-    const cached = getCachedYtOAuth(userId);
-    if (cached !== null) {
-        return cached;
-    }
-
-    return runYtOAuthCredentialOperation(userId, (generation) =>
-        coalesceInFlightByKey(ytOauthRestoreInFlight, userId, () =>
-            restoreYtUserOAuth(userId, generation),
-        ),
+function sendMissingConnection(res: Response) {
+    sendRouteError(
+        res,
+        401,
+        "YouTube Music authentication expired or missing. Please reconnect your account.",
     );
-}
-
-async function finishYtOAuthRestore(
-    userId: string,
-    generation: number,
-    authenticated: boolean,
-): Promise<boolean> {
-    if (isCurrentYtOAuthGeneration(userId, generation)) {
-        setYtOAuthCache(userId, authenticated);
-        return authenticated;
-    }
-
-    await ytMusicService.clearAuth(userId);
-    return false;
-}
-
-async function restoreYtUserOAuth(
-    userId: string,
-    generation: number,
-): Promise<boolean> {
-    try {
-        const status = await ytMusicService.getAuthStatus(userId);
-        if (!isCurrentYtOAuthGeneration(userId, generation)) {
-            return finishYtOAuthRestore(userId, generation, false);
-        }
-        if (status.authenticated) {
-            return finishYtOAuthRestore(userId, generation, true);
-        }
-        const userSettings = await prisma.userSettings.findUnique({
-            where: { userId },
-            select: { ytMusicOAuthJson: true },
-        });
-        if (!isCurrentYtOAuthGeneration(userId, generation)) {
-            return finishYtOAuthRestore(userId, generation, false);
-        }
-        if (!userSettings?.ytMusicOAuthJson) {
-            return finishYtOAuthRestore(userId, generation, false);
-        }
-        const oauthJson = decrypt(userSettings.ytMusicOAuthJson);
-        if (!oauthJson) {
-            return finishYtOAuthRestore(userId, generation, false);
-        }
-        const systemSettings = await getSystemSettings();
-        if (!isCurrentYtOAuthGeneration(userId, generation)) {
-            return finishYtOAuthRestore(userId, generation, false);
-        }
-        await ytMusicService.restoreOAuthWithCredentials(
-            userId,
-            oauthJson,
-            systemSettings?.ytMusicClientId || undefined,
-            systemSettings?.ytMusicClientSecret || undefined,
-        );
-        authLog.info("OAuth credentials restored");
-        return finishYtOAuthRestore(userId, generation, true);
-    } catch {
-        authLog.debug("OAuth restore failed");
-        if (isCurrentYtOAuthGeneration(userId, generation)) {
-            setYtOAuthCache(userId, false);
-        }
-        return false;
-    }
-}
-
-async function clearYtUserOAuth(userId: string): Promise<void> {
-    const existingClear = ytOauthClearInFlight.get(userId);
-    if (existingClear) {
-        return existingClear;
-    }
-
-    const generation = invalidateYtOAuthGeneration(userId);
-    const pendingCredentials = [
-        ...(ytOauthCredentialInFlight.get(userId) ?? []),
-    ];
-    const clearOperation = performYtOAuthClear(
-        userId,
-        generation,
-        pendingCredentials,
-    ).finally(() => {
-        if (ytOauthClearInFlight.get(userId) === clearOperation) {
-            ytOauthClearInFlight.delete(userId);
-        }
-    });
-    ytOauthClearInFlight.set(userId, clearOperation);
-    return clearOperation;
-}
-
-async function performYtOAuthClear(
-    userId: string,
-    generation: number,
-    pendingCredentials: ReadonlyArray<Promise<unknown>>,
-): Promise<void> {
-    await Promise.allSettled(pendingCredentials);
-    await ytMusicService.clearAuth(userId);
-    await prisma.userSettings.upsert({
-        where: { userId },
-        create: { userId, ytMusicOAuthJson: null },
-        update: { ytMusicOAuthJson: null },
-    });
-    if (isCurrentYtOAuthGeneration(userId, generation)) {
-        setYtOAuthCache(userId, false);
-    }
-}
-
-async function rollbackYtOAuthCredential(userId: string): Promise<void> {
-    await ytMusicService.clearAuth(userId);
-    await prisma.userSettings.upsert({
-        where: { userId },
-        create: { userId, ytMusicOAuthJson: null },
-        update: { ytMusicOAuthJson: null },
-    });
-}
-
-async function persistYtPolledOAuthCredential(
-    userId: string,
-    generation: number,
-    oauthJson: string,
-): Promise<boolean> {
-    if (!isCurrentYtOAuthGeneration(userId, generation)) {
-        await ytMusicService.clearAuth(userId);
-        return false;
-    }
-
-    const encryptedOAuth = encrypt(oauthJson);
-    if (!isCurrentYtOAuthGeneration(userId, generation)) return false;
-    await prisma.userSettings.upsert({
-        where: { userId },
-        create: { userId, ytMusicOAuthJson: encryptedOAuth },
-        update: { ytMusicOAuthJson: encryptedOAuth },
-    });
-    if (!isCurrentYtOAuthGeneration(userId, generation)) {
-        await rollbackYtOAuthCredential(userId);
-        return false;
-    }
-
-    setYtOAuthCache(userId, true);
-    return true;
-}
-
-async function persistYtManualOAuthCredential(
-    userId: string,
-    generation: number,
-    oauthJson: string,
-): Promise<boolean> {
-    if (!isCurrentYtOAuthGeneration(userId, generation)) return false;
-    const settings = await getSystemSettings();
-    const encryptedOAuth = encrypt(oauthJson);
-    if (!isCurrentYtOAuthGeneration(userId, generation)) return false;
-
-    await prisma.userSettings.upsert({
-        where: { userId },
-        create: { userId, ytMusicOAuthJson: encryptedOAuth },
-        update: { ytMusicOAuthJson: encryptedOAuth },
-    });
-    if (!isCurrentYtOAuthGeneration(userId, generation)) {
-        await rollbackYtOAuthCredential(userId);
-        return false;
-    }
-
-    await ytMusicService.restoreOAuthWithCredentials(
-        userId,
-        oauthJson,
-        settings?.ytMusicClientId || undefined,
-        settings?.ytMusicClientSecret || undefined,
-    );
-    if (!isCurrentYtOAuthGeneration(userId, generation)) {
-        await rollbackYtOAuthCredential(userId);
-        return false;
-    }
-
-    setYtOAuthCache(userId, true);
-    return true;
-}
-
-function devicePollResponse(result: YtMusicDeviceCodePollResult) {
-    if (result.status === "pending")
-        return devicePollWait(result.error ?? null);
-    if (result.status === "error")
-        return {
-            status: "error",
-            error: "Device authorization failed",
-        } as const;
-    return { status: "success", error: null } as const;
-}
-
-async function pollYtOAuthCredential(
-    userId: string,
-    generation: number,
-    deviceCode: string,
-) {
-    const settings = await getSystemSettings();
-    if (!settings?.ytMusicClientId || !settings?.ytMusicClientSecret)
-        return null;
-    if (!isCurrentYtOAuthGeneration(userId, generation))
-        return devicePollWait(null);
-
-    const result = await ytMusicService.pollDeviceAuth(
-        userId,
-        settings.ytMusicClientId,
-        settings.ytMusicClientSecret,
-        deviceCode,
-    );
-    if (!isCurrentYtOAuthGeneration(userId, generation)) {
-        if (result.status === "success") await ytMusicService.clearAuth(userId);
-        return devicePollWait(null);
-    }
-
-    if (result.status !== "success") return devicePollResponse(result);
-    try {
-        const persisted = await persistYtPolledOAuthCredential(
-            userId,
-            generation,
-            result.oauth_json,
-        );
-        if (!persisted) return devicePollWait(null);
-    } catch {
-        // The provider consumed this code. A transport error would replay it.
-        authLog.error("Failed to store device credentials");
-        return devicePollResponse({ status: "error" });
-    }
-
-    authLog.info("Device sign-in completed");
-    return devicePollResponse(result);
-}
-
-async function requireUserOAuth(
-    userId: string,
-    res: Response,
-): Promise<boolean> {
-    const ok = await ensureUserOAuth(userId);
-    if (!ok) {
-        setYtOAuthCache(userId, false);
-        res.status(401).json({
-            error: "YouTube Music authentication expired or missing. Please reconnect your account.",
-        });
-        return false;
-    }
-    return true;
 }
 
 /**
@@ -449,15 +114,10 @@ export async function getUserIdOrPublic(userId: string): Promise<string> {
 function handleYtMusicAuthError(
     res: Response,
     err: unknown,
-    userId?: string,
+    userId: string,
 ): boolean {
     if (getHttpErrorStatus(err) !== 401) return false;
-    if (userId) {
-        setYtOAuthCache(userId, false);
-    } else {
-        ytOauthSessionCache.clear();
-        ytOauthRestoreInFlight.clear();
-    }
+    invalidateYtOAuth(userId);
     res.status(401).json({
         error: "YouTube Music authentication expired or invalid. Please reconnect your account.",
     });
@@ -563,8 +223,7 @@ router.get(
             }
 
             // Try to restore OAuth if needed, then check status
-            await ensureUserOAuth(userId);
-            const authStatus = await ytMusicService.getAuthStatus(userId);
+            const authStatus = await getYtOAuthStatus(userId);
 
             return res.json({
                 enabled: settings.ytMusicEnabled,
@@ -665,11 +324,7 @@ router.post(
                     .json({ error: "deviceCode is required" });
             }
 
-            const result = await runYtOAuthCredentialOperation(
-                userId,
-                (generation) =>
-                    pollYtOAuthCredential(userId, generation, deviceCode),
-            );
+            const result = await pollYtOAuth(userId, deviceCode);
             if (result === null) {
                 return res.status(400).json({
                     error: "YouTube Music Client ID and Secret not configured",
@@ -732,15 +387,7 @@ router.post(
                     .json({ error: "Invalid JSON in oauthJson" });
             }
 
-            const success = await runYtOAuthCredentialOperation(
-                userId,
-                (generation) =>
-                    persistYtManualOAuthCredential(
-                        userId,
-                        generation,
-                        oauthJson,
-                    ),
-            );
+            const success = await saveYtOAuth(userId, oauthJson);
             if (success) authLog.info("OAuth credentials saved");
             res.json({ success });
         } catch {
@@ -784,7 +431,7 @@ router.post(
 );
 
 // ── Search ─────────────────────────────────────────────────────────
-// Search and gap-fill matching intentionally skip requireUserOAuth:
+// Search and gap-fill matching intentionally skip personal library access checks:
 // the sidecar executes these operations with public clients so user OAuth
 // search history is not affected.
 
@@ -836,7 +483,7 @@ router.post(
             );
             res.json(result);
         } catch (err: unknown) {
-            if (handleYtMusicAuthError(res, err)) return;
+            if (handleYtMusicAuthError(res, err, req.user!.id)) return;
             logger.error("[YTMusic Route] Search failed:", err);
             sendInternalRouteError(res, "Internal server error");
         }
@@ -878,7 +525,7 @@ router.get(
             );
             res.json(album);
         } catch (err: unknown) {
-            if (handleYtMusicAuthError(res, err)) return;
+            if (handleYtMusicAuthError(res, err, req.user!.id)) return;
             logger.error("[YTMusic Route] Get album failed:", err);
             sendInternalRouteError(res, "Internal server error");
         }
@@ -918,7 +565,7 @@ router.get(
             );
             res.json(artist);
         } catch (err: unknown) {
-            if (handleYtMusicAuthError(res, err)) return;
+            if (handleYtMusicAuthError(res, err, req.user!.id)) return;
             logger.error("[YTMusic Route] Get artist failed:", err);
             sendInternalRouteError(res, "Internal server error");
         }
@@ -958,7 +605,7 @@ router.get(
             );
             res.json(song);
         } catch (err: unknown) {
-            if (handleYtMusicAuthError(res, err)) return;
+            if (handleYtMusicAuthError(res, err, req.user!.id)) return;
             logger.error("[YTMusic Route] Get song failed:", err);
             sendInternalRouteError(res, "Internal server error");
         }
@@ -1041,7 +688,7 @@ router.get(
                         "This content requires age verification and cannot be streamed via YouTube Music.",
                 });
             }
-            if (handleYtMusicAuthError(res, err)) return;
+            if (handleYtMusicAuthError(res, err, req.user!.id)) return;
             logger.error("[YTMusic Route] Stream info failed:", err);
             sendInternalRouteError(res, "Failed to get stream info");
         }
@@ -1155,7 +802,7 @@ router.get(
             proxyRes.data.pipe(res);
         } catch (err: unknown) {
             if (handleYtMusicStreamProxyError(res, err)) return;
-            if (handleYtMusicAuthError(res, err)) return;
+            if (handleYtMusicAuthError(res, err, req.user!.id)) return;
             logger.error("[YTMusic Route] Stream proxy failed:", err);
             sendInternalRouteError(res, "Failed to stream audio");
         }
@@ -1195,14 +842,16 @@ router.get(
     asyncHandler(async (req: Request, res: Response) => {
         try {
             const userId = req.user!.id;
-            if (!(await requireUserOAuth(userId, res))) return;
             const limit =
                 req.pagination?.limit ?? parseBoundedLimit(req.query.limit);
-            const songs = await ytMusicService.getLibrarySongs(userId, limit);
+            const songs = await readYtLibrary(userId, () =>
+                ytMusicService.getLibrarySongs(userId, limit),
+            );
+            if (!songs) return sendMissingConnection(res);
             res.json({ songs });
         } catch (err: unknown) {
-            if (handleYtMusicAuthError(res, err)) return;
-            logger.error("[YTMusic Route] Library songs failed:", err);
+            if (handleYtMusicAuthError(res, err, req.user!.id)) return;
+            authLog.error("Library songs failed");
             sendInternalRouteError(res, "Internal server error");
         }
     }),
@@ -1239,14 +888,16 @@ router.get(
     asyncHandler(async (req: Request, res: Response) => {
         try {
             const userId = req.user!.id;
-            if (!(await requireUserOAuth(userId, res))) return;
             const limit =
                 req.pagination?.limit ?? parseBoundedLimit(req.query.limit);
-            const albums = await ytMusicService.getLibraryAlbums(userId, limit);
+            const albums = await readYtLibrary(userId, () =>
+                ytMusicService.getLibraryAlbums(userId, limit),
+            );
+            if (!albums) return sendMissingConnection(res);
             res.json({ albums });
         } catch (err: unknown) {
-            if (handleYtMusicAuthError(res, err)) return;
-            logger.error("[YTMusic Route] Library albums failed:", err);
+            if (handleYtMusicAuthError(res, err, req.user!.id)) return;
+            authLog.error("Library albums failed");
             sendInternalRouteError(res, "Internal server error");
         }
     }),
@@ -1314,7 +965,7 @@ router.post(
             );
             res.json({ match });
         } catch (err: unknown) {
-            if (handleYtMusicAuthError(res, err)) return;
+            if (handleYtMusicAuthError(res, err, req.user!.id)) return;
             logger.error("[YTMusic Route] Match failed:", err);
             sendInternalRouteError(res, "Failed to find matching track");
         }
@@ -1416,7 +1067,7 @@ router.post(
             // Return matches keyed by index for easy lookup
             res.json({ matches });
         } catch (err: unknown) {
-            if (handleYtMusicAuthError(res, err)) return;
+            if (handleYtMusicAuthError(res, err, req.user!.id)) return;
             logger.error("[YTMusic Route] Batch match failed:", err);
             sendInternalRouteError(res, "Failed to batch-match tracks");
         }

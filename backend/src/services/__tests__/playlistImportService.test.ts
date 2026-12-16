@@ -8,6 +8,7 @@ const mockPrisma = {
     },
     userSettings: {
         findUnique: jest.fn(),
+        upsert: jest.fn(),
     },
     playlist: {
         create: jest.fn(),
@@ -47,6 +48,8 @@ const mockDeezerService = {
 };
 
 const mockYtMusicService = {
+    getAuthStatus: jest.fn(),
+    clearAuth: jest.fn(),
     findMatchesForAlbum: jest.fn(),
     getBrowsePlaylist: jest.fn(),
     restoreOAuthWithCredentials: jest.fn(),
@@ -67,6 +70,7 @@ const mockTrackMappingService = {
     createMapping: jest.fn(),
 };
 
+jest.mock("../../config", () => ({ config: { nodeEnv: "test" } }));
 jest.mock("../../utils/db", () => ({ prisma: mockPrisma }));
 jest.mock("../../utils/logger", () => ({ logger: mockLogger }));
 jest.mock("../spotify", () => ({ spotifyService: mockSpotifyService }));
@@ -84,6 +88,7 @@ jest.mock("../../utils/systemSettings", () => ({
 
 import * as matching from "../../utils/trackMatching";
 import { playlistImportService } from "../playlistImportService";
+import { clearYtUserOAuth } from "../youtubeMusicCredentials";
 
 describe("PlaylistImportService", () => {
     beforeEach(() => {
@@ -105,6 +110,9 @@ describe("PlaylistImportService", () => {
             return []; // local library candidates: empty by default
         });
         mockPrisma.userSettings.findUnique.mockResolvedValue(null);
+        mockYtMusicService.getAuthStatus.mockResolvedValue({
+            authenticated: false,
+        });
         mockGetSystemSettings.mockResolvedValue({
             ytMusicClientId: null,
             ytMusicClientSecret: null,
@@ -301,6 +309,97 @@ describe("PlaylistImportService", () => {
     });
 
     describe("fetchSourceTracks", () => {
+        it("keeps an active YouTube connection without replaying the stored grant", async () => {
+            mockPrisma.userSettings.findUnique.mockResolvedValue({
+                ytMusicOAuthJson: "stored",
+            });
+            mockYtMusicService.getAuthStatus.mockResolvedValue({
+                authenticated: true,
+            });
+            mockYtMusicService.getBrowsePlaylist.mockResolvedValue({
+                title: "Private",
+                tracks: [],
+            });
+            const result = await playlistImportService.fetchSourceTracks(
+                "youtube",
+                "list",
+                "listener",
+            );
+            expect(result.name).toBe("Private");
+            expect(
+                mockYtMusicService.restoreOAuthWithCredentials,
+            ).not.toHaveBeenCalled();
+            expect(mockYtMusicService.getBrowsePlaylist).toHaveBeenCalledWith(
+                "list",
+                100,
+                "listener",
+            );
+        });
+
+        it("prevents an import from restoring the previous account after disconnect", async () => {
+            let start!: () => void;
+            let finish!: (row: { ytMusicOAuthJson: string }) => void;
+            const ready = new Promise<void>((resolve) => {
+                start = resolve;
+            });
+            const stored = new Promise<{ ytMusicOAuthJson: string }>(
+                (resolve) => {
+                    finish = resolve;
+                },
+            );
+            mockPrisma.userSettings.findUnique.mockImplementationOnce(() => {
+                start();
+                return stored;
+            });
+            mockYtMusicService.getBrowsePlaylist.mockResolvedValue({
+                title: "Fallback",
+                tracks: [],
+            });
+            const result = playlistImportService.fetchSourceTracks(
+                "youtube",
+                "list",
+                "retired",
+            );
+            await ready;
+            const pending = clearYtUserOAuth("retired");
+            finish({ ytMusicOAuthJson: "prior" });
+            await Promise.all([result, pending]);
+            expect(
+                mockYtMusicService.restoreOAuthWithCredentials,
+            ).not.toHaveBeenCalled();
+            expect(mockYtMusicService.getBrowsePlaylist).toHaveBeenCalledWith(
+                "list",
+                100,
+                "__public__",
+            );
+        });
+
+        it("uses public YouTube without forwarding corrupted ciphertext or logging request data", async () => {
+            mockPrisma.userSettings.findUnique.mockResolvedValueOnce({
+                ytMusicOAuthJson: "v2:invalid",
+            });
+            mockYtMusicService.getBrowsePlaylist.mockResolvedValueOnce({
+                title: "Public",
+                tracks: [],
+            });
+            await playlistImportService.fetchSourceTracks(
+                "youtube",
+                "list",
+                "private-listener",
+            );
+            expect(
+                mockYtMusicService.restoreOAuthWithCredentials,
+            ).not.toHaveBeenCalled();
+            expect(mockYtMusicService.getBrowsePlaylist).toHaveBeenCalledWith(
+                "list",
+                100,
+                "__public__",
+            );
+            expect(JSON.stringify(mockLogger.warn.mock.calls)).not.toContain(
+                "private-listener",
+            );
+        });
+
         it("fetches YouTube playlist tracks with videoId preserved", async () => {
             mockYtMusicService.getBrowsePlaylist.mockResolvedValueOnce({
                 id: "PLtest123",
@@ -342,7 +441,7 @@ describe("PlaylistImportService", () => {
         });
 
         it("uses authenticated user context for YouTube playlist fetch when userId is provided", async () => {
-            mockPrisma.userSettings.findUnique.mockResolvedValueOnce({
+            mockPrisma.userSettings.findUnique.mockResolvedValue({
                 ytMusicOAuthJson: "yt-oauth-json",
             });
             mockYtMusicService.getBrowsePlaylist.mockResolvedValueOnce({

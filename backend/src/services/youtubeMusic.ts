@@ -5,9 +5,8 @@
  * Provides search, browse, library, authentication, and stream-proxying
  * capabilities. Audio is streamed through the sidecar (never saved to disk).
  *
- * All methods accept a `userId` parameter — the sidecar uses per-user
- * OAuth credentials so each soundspan user connects their own YouTube Music
- * account independently.
+ * OAuth credentials belong to a listener. Device exchanges stay separate
+ * until the backend saves the grant for that listener.
  */
 
 import axios, { AxiosInstance } from "axios";
@@ -18,6 +17,7 @@ import { logger } from "../utils/logger";
 import type { CanonicalMediaSearchResult } from "@soundspan/media-metadata-contract";
 import { cachedSingleflight } from "../utils/singleflight";
 import {
+    confirmYouTubeCredentialUpdate,
     readYouTubeAuthStatus,
     readYouTubeDevice,
     readYouTubePoll,
@@ -370,20 +370,17 @@ class YouTubeMusicService {
      * credentials from the DB on first request).
      */
     async restoreOAuth(userId: string, oauthJson: string): Promise<void> {
-        await this.client.post(
-            "/auth/restore",
-            { oauth_json: oauthJson },
-            { params: { user_id: userId } },
-        );
+        await this.restoreOAuthWithCredentials(userId, oauthJson);
     }
 
     /**
      * Clear stored OAuth credentials in the sidecar for a specific user.
      */
     async clearAuth(userId: string): Promise<void> {
-        await this.client.post("/auth/clear", null, {
+        const res = await this.client.post<unknown>("/auth/clear", null, {
             params: { user_id: userId },
         });
+        confirmYouTubeCredentialUpdate(res.data);
     }
 
     // ── Device Code OAuth Flow ─────────────────────────────────────
@@ -404,23 +401,20 @@ class YouTubeMusicService {
     }
 
     /**
-     * Poll for device code authorization completion.
-     * Returns the token when ready, or a pending status.
+     * Exchange a device code without changing any listener's credentials.
      */
     async pollDeviceAuth(
-        userId: string,
         clientId: string,
         clientSecret: string,
         deviceCode: string,
     ): Promise<YtMusicDeviceCodePollResult> {
         const res = await this.client.post<unknown>(
-            "/auth/device-code/poll",
+            "/auth/device-code/exchange",
             {
                 client_id: clientId,
                 client_secret: clientSecret,
                 device_code: deviceCode,
             },
-            { params: { user_id: userId } },
         );
         return readYouTubePoll(res.data);
     }
@@ -440,9 +434,10 @@ class YouTubeMusicService {
             body.client_id = clientId;
             body.client_secret = clientSecret;
         }
-        await this.client.post("/auth/restore", body, {
+        const res = await this.client.post<unknown>("/auth/restore", body, {
             params: { user_id: userId },
         });
+        confirmYouTubeCredentialUpdate(res.data);
     }
 
     // ── Search ─────────────────────────────────────────────────────
