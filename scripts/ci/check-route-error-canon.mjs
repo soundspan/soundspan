@@ -39,7 +39,7 @@ const BASELINE = Object.freeze({
     "backend/src/routes/playlistImport.ts": 8,
     "backend/src/routes/playlists.ts": 14,
     "backend/src/routes/plays.ts": 4,
-    "backend/src/routes/podcasts.ts": 11,
+    "backend/src/routes/podcasts.ts": 8,
     "backend/src/routes/recommendations.ts": 4,
     "backend/src/routes/releases.ts": 4,
     "backend/src/routes/search.ts": 4,

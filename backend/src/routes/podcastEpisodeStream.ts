@@ -18,6 +18,7 @@ import {
     probeEpisodeLength,
     type EpisodeRange,
 } from "../services/podcastMedia";
+import { subscribedEpisode } from "../services/podcastListenerState";
 import { sendEpisode } from "./podcastEpisodeResponse";
 
 const log = logger.child("PodcastEpisode");
@@ -36,23 +37,11 @@ interface Playback {
     res: Response;
 }
 
-function subscribedEpisode(req: EpisodeRequest) {
-    const { podcastId, episodeId } = req.params;
-    const userId = req.user?.id;
-    if (!userId || !podcastId || !episodeId) return null;
-    const where = {
-        id: episodeId,
-        podcastId,
-        podcast: { subscriptions: { some: { userId } } },
-    };
-    return { where, userId };
-}
-
 /** Check local cache status only for an episode in the current listener's subscription. */
 export async function episodeCacheStatus(req: EpisodeRequest, res: Response) {
     res.set({ "Cache-Control": "private, no-store" });
     try {
-        const access = subscribedEpisode(req);
+        const access = subscribedEpisode(req.user?.id, req.params);
         if (!access) return sendRouteError(res, 404, "Episode not found");
         const { where } = access;
         const row = await prisma.podcastEpisode.findUnique({
@@ -174,7 +163,7 @@ async function startPlayback(
     res: Response,
     signal: AbortSignal,
 ) {
-    const access = subscribedEpisode(req);
+    const access = subscribedEpisode(req.user?.id, req.params);
     if (!access) return sendRouteError(res, 404, "Episode not found");
     const { where, userId } = access;
     const row = await prisma.podcastEpisode.findUnique({

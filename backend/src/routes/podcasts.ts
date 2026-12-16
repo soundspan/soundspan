@@ -5,6 +5,12 @@ import { requireAuth, requireAuthOrToken } from "../middleware/auth";
 import { prisma } from "../utils/db";
 import { rssParserService } from "../services/rssParser";
 import { subscribeToPodcast } from "../services/podcastSubscription";
+import {
+    episodeProgressInput,
+    saveEpisodeProgress,
+    subscribedEpisode,
+    unsubscribeFromPodcast,
+} from "../services/podcastListenerState";
 import { getRuntimeDrainSignal } from "../utils/runtimeLifecycle";
 import {
     refreshPodcastFeed,
@@ -967,6 +973,8 @@ router.post("/subscribe", async (req, res) => {
  *         description: Not subscribed to this podcast
  *       401:
  *         description: Not authenticated
+ *       500:
+ *         description: Could not commit the subscription and listener cleanup together
  */
 /**
  * DELETE /podcasts/:id/unsubscribe
@@ -974,57 +982,16 @@ router.post("/subscribe", async (req, res) => {
  */
 router.delete("/:id/unsubscribe", async (req, res) => {
     try {
-        const { id } = req.params;
-
-        logger.debug(`\n[PODCAST] Unsubscribe request`);
-        logger.debug(`   User: ${req.user!.username}`);
-        logger.debug(`   Podcast ID: ${id}`);
-
-        // Delete subscription
-        const deleted = await prisma.podcastSubscription.deleteMany({
-            where: {
-                userId: req.user!.id,
-                podcastId: id,
-            },
-        });
-
-        if (deleted.count === 0) {
-            return res
-                .status(404)
-                .json({ error: "Not subscribed to this podcast" });
-        }
-
-        // Also delete user's progress for this podcast
-        await prisma.podcastProgress.deleteMany({
-            where: {
-                userId: req.user!.id,
-                episode: {
-                    podcastId: id,
-                },
-            },
-        });
-
-        // Also delete any downloaded episodes
-        await prisma.podcastDownload.deleteMany({
-            where: {
-                userId: req.user!.id,
-                episode: {
-                    podcastId: id,
-                },
-            },
-        });
-
-        logger.debug(`   Unsubscribed successfully`);
-
-        res.json({
-            success: true,
-            message: "Unsubscribed successfully",
-        });
-    } catch (error: any) {
-        logger.error("Error unsubscribing from podcast:", error);
-        res.status(500).json({
-            error: "Failed to unsubscribe",
-        });
+        const removed = await unsubscribeFromPodcast(
+            req.user!.id,
+            req.params.id,
+        );
+        if (!removed)
+            return sendRouteError(res, 404, "Not subscribed to this podcast");
+        res.json({ success: true, message: "Unsubscribed successfully" });
+    } catch {
+        subscriptionLog.error("Failed to unsubscribe");
+        sendInternalRouteError(res, "Failed to unsubscribe");
     }
 });
 
@@ -1196,75 +1163,45 @@ router.get("/:podcastId/episodes/:episodeId/stream", streamEpisode);
  *             properties:
  *               currentTime:
  *                 type: number
+ *                 minimum: 0
  *                 description: Current playback position in seconds
  *               duration:
  *                 type: number
+ *                 minimum: 0
  *                 description: Total duration in seconds
  *               isFinished:
  *                 type: boolean
+ *                 default: false
  *                 description: Whether the episode is finished
  *     responses:
  *       200:
  *         description: Progress updated successfully
+ *       400:
+ *         description: Invalid episode progress
  *       401:
  *         description: Not authenticated
+ *       404:
+ *         description: Episode outside this podcast or listener subscription
+ *       500:
+ *         description: Failed to update progress
  */
 /**
  * POST /podcasts/:podcastId/episodes/:episodeId/progress
  * Update playback progress for a podcast episode
  */
 router.post("/:podcastId/episodes/:episodeId/progress", async (req, res) => {
+    const parsed = episodeProgressInput.safeParse(req.body);
+    if (!parsed.success)
+        return sendRouteError(res, 400, "Invalid episode progress");
+    const access = subscribedEpisode(req.user?.id, req.params);
+    if (!access) return sendRouteError(res, 404, "Episode not found");
     try {
-        const { podcastId, episodeId } = req.params;
-        const { currentTime, duration, isFinished } = req.body;
-
-        logger.debug(`\n [PODCAST PROGRESS] Update:`);
-        logger.debug(`   User: ${req.user!.username}`);
-        logger.debug(`   Episode ID: ${episodeId}`);
-        logger.debug(`   Current Time: ${currentTime}s`);
-        logger.debug(`   Duration: ${duration}s`);
-        logger.debug(`   Finished: ${isFinished}`);
-
-        const progress = await prisma.podcastProgress.upsert({
-            where: {
-                userId_episodeId: {
-                    userId: req.user!.id,
-                    episodeId: episodeId,
-                },
-            },
-            create: {
-                userId: req.user!.id,
-                episodeId: episodeId,
-                currentTime,
-                duration,
-                isFinished: isFinished || false,
-            },
-            update: {
-                currentTime,
-                duration,
-                isFinished: isFinished || false,
-                lastPlayedAt: new Date(),
-            },
-        });
-
-        logger.debug(`   Progress saved`);
-
-        res.json({
-            success: true,
-            progress: {
-                currentTime: progress.currentTime,
-                progress:
-                    progress.duration > 0
-                        ? (progress.currentTime / progress.duration) * 100
-                        : 0,
-                isFinished: progress.isFinished,
-            },
-        });
-    } catch (error: any) {
-        logger.error("Error updating progress:", error);
-        res.status(500).json({
-            error: "Failed to update progress",
-        });
+        const progress = await saveEpisodeProgress(access, parsed.data);
+        if (!progress) return sendRouteError(res, 404, "Episode not found");
+        res.json({ success: true, progress });
+    } catch {
+        subscriptionLog.error("Failed to update progress");
+        sendInternalRouteError(res, "Failed to update progress");
     }
 });
 
@@ -1291,9 +1228,11 @@ router.post("/:podcastId/episodes/:episodeId/progress", async (req, res) => {
  *         description: Episode ID
  *     responses:
  *       200:
- *         description: Progress removed successfully
+ *         description: No matching progress remains for this listener and podcast
  *       401:
  *         description: Not authenticated
+ *       500:
+ *         description: Failed to remove progress
  */
 /**
  * DELETE /podcasts/:podcastId/episodes/:episodeId/progress
@@ -1301,30 +1240,14 @@ router.post("/:podcastId/episodes/:episodeId/progress", async (req, res) => {
  */
 router.delete("/:podcastId/episodes/:episodeId/progress", async (req, res) => {
     try {
-        const { episodeId } = req.params;
-
-        logger.debug(`\n[PODCAST PROGRESS] Delete:`);
-        logger.debug(`   User: ${req.user!.username}`);
-        logger.debug(`   Episode ID: ${episodeId}`);
-
+        const { podcastId, episodeId } = req.params;
         await prisma.podcastProgress.deleteMany({
-            where: {
-                userId: req.user!.id,
-                episodeId: episodeId,
-            },
+            where: { userId: req.user!.id, episodeId, episode: { podcastId } },
         });
-
-        logger.debug(`   Progress removed`);
-
-        res.json({
-            success: true,
-            message: "Progress removed",
-        });
-    } catch (error: any) {
-        logger.error("Error removing progress:", error);
-        res.status(500).json({
-            error: "Failed to remove progress",
-        });
+        res.json({ success: true, message: "Progress removed" });
+    } catch {
+        subscriptionLog.error("Failed to remove progress");
+        sendInternalRouteError(res, "Failed to remove progress");
     }
 });
 
