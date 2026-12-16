@@ -10,10 +10,13 @@ describe("discoverProcessor", () => {
     function loadDiscoverProcessor(options?: {
         claimResult?: "OK" | null;
         retryClaim?: boolean;
+        claimTtlMs?: string;
         mode?: "legacy" | "strict";
         generateError?: string;
     }) {
         process.env = { ...originalEnv };
+        if (options?.claimTtlMs)
+            process.env.DISCOVER_PROCESSOR_LOCK_TTL_MS = options.claimTtlMs;
 
         const logger = {
             debug: jest.fn(),
@@ -137,7 +140,7 @@ describe("discoverProcessor", () => {
 
     it("processes strict-mode generation and releases lock", async () => {
         const { module, lockClient, discoveryRecommendationsService } =
-            loadDiscoverProcessor({ mode: "strict" });
+            loadDiscoverProcessor({ mode: "strict", claimTtlMs: "120001" });
         const job = buildJob();
 
         const result = await module.processDiscoverWeekly(job);
@@ -150,7 +153,20 @@ describe("discoverProcessor", () => {
         expect(
             discoveryRecommendationsService.generatePlaylist,
         ).toHaveBeenCalledWith("u1");
-        expect(lockClient.eval).toHaveBeenCalled();
+        expect(lockClient.set).toHaveBeenCalledWith(
+            "discover:processor:lock:u1",
+            expect.any(String),
+            "EX",
+            121,
+            "NX",
+        );
+        const [[, token]] = lockClient.set.mock.calls as unknown[][];
+        expect(lockClient.eval).toHaveBeenCalledWith(
+            expect.any(String),
+            1,
+            "discover:processor:lock:u1",
+            token,
+        );
     });
 
     it("retries claim on redis closure and uses legacy mode when configured", async () => {

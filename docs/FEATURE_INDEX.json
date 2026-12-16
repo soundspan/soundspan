@@ -193,7 +193,8 @@
                 ],
                 "backend_contract": [
                     "artistEnrichmentMbidConflict.test.ts",
-                    "enrichmentCycleClaimContract.test.ts",
+                    "unifiedEnrichmentRuntime.test.ts",
+                    "moodBucketWorker.test.ts",
                     "enrichmentState.test.ts",
                     "ioredis.test.ts",
                     "ioredisErrors.test.ts"
@@ -305,7 +306,7 @@
                     "discoverWeeklyPrefilterParity.test.ts",
                     "discoverWeeklyPrismaRetryRuntime.test.ts",
                     "discoverWeeklyRuntime.test.ts",
-                    "discoverProcessorIdempotencyContract.test.ts",
+                    "discoverProcessor.test.ts",
                     "discoverQueueHandlerContract.test.ts",
                     "programmaticPlaylistsBehavior.test.ts",
                     "programmaticPlaylistsCuratedMixes.test.ts",

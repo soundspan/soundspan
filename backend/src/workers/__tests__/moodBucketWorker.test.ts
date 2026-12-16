@@ -95,10 +95,22 @@ describe("moodBucketWorker", () => {
         await module.startMoodBucketWorker();
         module.stopMoodBucketWorker();
 
-        expect(claimClient.set).toHaveBeenCalled();
+        expect(claimClient.set).toHaveBeenCalledWith(
+            "mood-bucket:cycle:claim",
+            expect.any(String),
+            "EX",
+            120,
+            "NX",
+        );
         expect(prisma.$queryRaw).toHaveBeenCalled();
         expect(moodBucketService.assignTrackToMoods).toHaveBeenCalledWith("t1");
-        expect(claimClient.eval).toHaveBeenCalled();
+        const [[, token]] = claimClient.set.mock.calls as unknown[][];
+        expect(claimClient.eval).toHaveBeenCalledWith(
+            expect.any(String),
+            1,
+            "mood-bucket:cycle:claim",
+            token,
+        );
     });
 
     it("runs claimed processing again on interval ticks", async () => {
