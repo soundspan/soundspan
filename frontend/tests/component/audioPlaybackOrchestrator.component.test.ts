@@ -425,6 +425,7 @@ const apiCalls = {
     getPodcastEpisodeCacheStatus: [] as Array<{
         podcastId: string;
         episodeId: string;
+        signal?: AbortSignal;
     }>,
     updatePodcastProgress: [] as Array<{
         podcastId: string;
@@ -457,6 +458,7 @@ let podcastCacheStatus = {
     downloading: false,
     downloadProgress: null as number | null,
 };
+let cacheReply: Promise<typeof podcastCacheStatus> | undefined;
 let seekToleranceOverride: boolean | null = null;
 let mirrorMachineIntentToPlaybackState = false;
 const loggerCalls = {
@@ -505,29 +507,7 @@ const makeTrack = (id: string, overrides: Partial<Track> = {}): Track => ({
     ...overrides,
 });
 
-const resetHarnessState = (): void => {
-    engine.reset();
-    hookRuntime.unmount();
-    heartbeatInstances.length = 0;
-
-    audioState.currentTrack = makeTrack("track-1");
-    audioState.currentAudiobook = null;
-    audioState.currentPodcast = null;
-    audioState.playbackType = "track";
-    audioState.volume = 0.8;
-    audioState.isMuted = false;
-    audioState.repeatMode = "off";
-    audioState.queue = [audioState.currentTrack, makeTrack("track-2")];
-    audioState.currentIndex = 0;
-    audioState.isShuffle = false;
-    audioState.shuffleIndices = [0, 1];
-
-    playbackState.isPlaying = false;
-    playbackState.currentTime = 0;
-    playbackState.duration = 0;
-    playbackState.isBuffering = false;
-    playbackState.canSeek = true;
-
+const resetRecordedCalls = (): void => {
     for (const values of Object.values(playbackCalls)) {
         values.length = 0;
     }
@@ -548,7 +528,35 @@ const resetHarnessState = (): void => {
     listenTogetherHostTrackOperations.length = 0;
     listenTogetherResyncCalls.length = 0;
     migratingStorageItems.clear();
+};
 
+const resetHarnessState = (): void => {
+    engine.reset();
+    hookRuntime.unmount();
+    heartbeatInstances.length = 0;
+    resetRecordedCalls();
+    resetPlaybackEnvironment();
+
+    audioState.currentTrack = makeTrack("track-1");
+    audioState.currentAudiobook = null;
+    audioState.currentPodcast = null;
+    audioState.playbackType = "track";
+    audioState.volume = 0.8;
+    audioState.isMuted = false;
+    audioState.repeatMode = "off";
+    audioState.queue = [audioState.currentTrack, makeTrack("track-2")];
+    audioState.currentIndex = 0;
+    audioState.isShuffle = false;
+    audioState.shuffleIndices = [0, 1];
+
+    playbackState.isPlaying = false;
+    playbackState.currentTime = 0;
+    playbackState.duration = 0;
+    playbackState.isBuffering = false;
+    playbackState.canSeek = true;
+};
+
+const resetPlaybackEnvironment = (): void => {
     runtimeEngineMode = "howler";
     listenTogetherSnapshot = null;
     playbackAdvanceOriginRef.current = null;
@@ -558,6 +566,7 @@ const resetHarnessState = (): void => {
         downloading: false,
         downloadProgress: null,
     };
+    cacheReply = undefined;
     seekToleranceOverride = null;
     mirrorMachineIntentToPlaybackState = false;
     loggerCalls.info.length = 0;
@@ -840,11 +849,14 @@ mock.module("@/lib/api", {
             getPodcastEpisodeCacheStatus: async (
                 podcastId: string,
                 episodeId: string,
+                signal?: AbortSignal,
             ) => {
                 apiCalls.getPodcastEpisodeCacheStatus.push({
                     podcastId,
                     episodeId,
+                    signal,
                 });
+                if (cacheReply) return cacheReply;
                 return {
                     cached: podcastCacheStatus.cached,
                     downloading: podcastCacheStatus.downloading,
@@ -2202,6 +2214,206 @@ test("preempts in-flight load when track switches before initial load settles", 
                 check.previousMediaId === "track-a" &&
                 check.isLoading === true,
         ),
+    );
+});
+
+async function loadedPodcast() {
+    mock.timers.enable();
+    audioState.playbackType = "podcast";
+    audioState.currentTrack = null;
+    audioState.currentPodcast = { id: "show:ep1", duration: 1800 };
+    audioState.queue = [];
+    playbackState.isPlaying = true;
+    seekToleranceOverride = false;
+    renderOrchestrator();
+    await flushAsync();
+    engine.emit("load", { durationSec: 1800 });
+    engine.playing = true;
+    await flushAsync();
+}
+
+function leavePodcast(action: "clear" | "replace" | "unmount") {
+    if (action === "unmount") return hookRuntime.unmount();
+    audioState.playbackType = action === "replace" ? "track" : null;
+    audioState.currentPodcast = null;
+    audioState.currentTrack =
+        action === "replace" ? makeTrack("replacement") : null;
+    playbackState.isPlaying = false;
+    rerenderOrchestrator();
+}
+
+for (const action of ["clear", "replace", "unmount"] as const) {
+    for (const phase of ["debounce", "verify", "reload"] as const) {
+        test(`podcast ${phase} stops on ${action} after initial playback`, async () => {
+            await loadedPodcast();
+            emitSeek(phase === "debounce" ? 4 : 120);
+            await flushAsync();
+            if (phase === "reload") mock.timers.tick(150);
+            assert.equal(engine.reloadCalls, phase === "reload" ? 1 : 0);
+            const before = engine.seekCalls.length;
+            leavePodcast(action);
+            const playCalls = engine.playCalls;
+            mock.timers.tick(150);
+            await flushAsync();
+            engine.emit("load", { durationSec: 210 });
+            assert.equal(engine.reloadCalls, phase === "reload" ? 1 : 0);
+            assert.equal(engine.seekCalls.length, before);
+            assert.equal(engine.playCalls, playCalls);
+        });
+    }
+}
+
+test("a replacement aborts the seek request and ignores its late reply", async () => {
+    await loadedPodcast();
+    const pending = Promise.withResolvers<typeof podcastCacheStatus>();
+    cacheReply = pending.promise;
+    emitSeek(150);
+    const seek = apiCalls.getPodcastEpisodeCacheStatus.at(-1);
+    leavePodcast("replace");
+    pending.resolve(podcastCacheStatus);
+    await flushAsync();
+    assert.equal(engine.seekCalls.includes(150), false);
+    assert.equal(seek?.signal?.aborted, true);
+});
+
+test("an older seek cannot act after a newer request", async () => {
+    await loadedPodcast();
+    const pending = Promise.withResolvers<typeof podcastCacheStatus>();
+    cacheReply = pending.promise;
+    emitSeek(120);
+    const first = apiCalls.getPodcastEpisodeCacheStatus.at(-1);
+    cacheReply = undefined;
+    emitSeek(260);
+    pending.resolve(podcastCacheStatus);
+    await flushAsync();
+    assert.equal(first?.signal?.aborted, true);
+    assert.deepEqual(engine.seekCalls, [260]);
+});
+
+test("one cache monitor stops after the current download completes", async () => {
+    podcastCacheStatus = {
+        cached: false,
+        downloading: true,
+        downloadProgress: 45,
+    };
+    await loadedPodcast();
+    assert.equal(playbackCalls.setCanSeek.at(-1), false);
+    assert.equal(playbackCalls.setDownloadProgress.at(-1), 45);
+    podcastCacheStatus = {
+        cached: true,
+        downloading: false,
+        downloadProgress: null,
+    };
+    mock.timers.tick(5000);
+    await flushAsync();
+    mock.timers.tick(10_000);
+    assert.equal(apiCalls.getPodcastEpisodeCacheStatus.length, 2);
+    assert.equal(playbackCalls.setCanSeek.at(-1), true);
+    assert.equal(playbackCalls.setDownloadProgress.at(-1), null);
+});
+
+test("an unavailable cache clears progress without sending raw errors to logs", async () => {
+    podcastCacheStatus = {
+        cached: false,
+        downloading: true,
+        downloadProgress: 45,
+    };
+    await loadedPodcast();
+    cacheReply = Promise.reject(new Error("private-fixture-marker"));
+    mock.timers.tick(5000);
+    await flushAsync();
+    assert.equal(playbackCalls.setCanSeek.at(-1), true);
+    assert.equal(playbackCalls.setDownloadProgress.at(-1), null);
+    assert.equal(
+        loggerCalls.error
+            .flat()
+            .some((entry) => String(entry).includes("private-fixture-marker")),
+        false,
+    );
+});
+
+test("pending cache status cannot disable seeking for replacement media", async () => {
+    const pending = Promise.withResolvers<typeof podcastCacheStatus>();
+    cacheReply = pending.promise;
+    await loadedPodcast();
+    const first = apiCalls.getPodcastEpisodeCacheStatus[0];
+    mock.timers.tick(10_000);
+    const polls = apiCalls.getPodcastEpisodeCacheStatus.length;
+    leavePodcast("replace");
+    pending.resolve({ cached: false, downloading: true, downloadProgress: 37 });
+    await flushAsync();
+    assert.equal(playbackCalls.setCanSeek.at(-1), true);
+    assert.equal(playbackCalls.setDownloadProgress.at(-1), null);
+    assert.equal(first?.signal?.aborted, true);
+    assert.equal(polls, 1);
+});
+
+for (const paused of [true, false]) {
+    test(`a second seek during reload uses the latest position and preserves paused=${paused}`, async () => {
+        await loadedPodcast();
+        emitSeek(120);
+        await flushAsync();
+        mock.timers.tick(150);
+        assert.equal(engine.reloadCalls, 1);
+        engine.playing = false;
+        if (paused) {
+            playbackState.isPlaying = false;
+            rerenderOrchestrator();
+        }
+        const calls = apiCalls.getPodcastEpisodeCacheStatus.length;
+        const plays = engine.playCalls;
+        emitSeek(300);
+        emitSeek(303);
+        await flushAsync();
+        mock.timers.tick(300);
+        await flushAsync();
+        engine.emit("load", { durationSec: 1800 });
+        await flushAsync();
+        assert.equal(engine.playCalls - plays, paused ? 0 : 1);
+        assert.deepEqual(engine.seekCalls, [120, 303]);
+        assert.equal(engine.reloadCalls, 1);
+        assert.equal(apiCalls.getPodcastEpisodeCacheStatus.length, calls);
+    });
+}
+
+test("pausing while a podcast reloads cancels automatic playback", async () => {
+    await loadedPodcast();
+    emitSeek(120);
+    await flushAsync();
+    mock.timers.tick(150);
+    assert.equal(engine.reloadCalls, 1);
+    playbackState.isPlaying = false;
+    rerenderOrchestrator();
+    const playCalls = engine.playCalls;
+    engine.emit("load", { durationSec: 1800 });
+    await flushAsync();
+    assert.equal(engine.playCalls, playCalls);
+    assert.equal(engine.seekCalls.at(-1), 120);
+});
+
+test("a missing podcast reload expires without seeking on a later load", async () => {
+    await loadedPodcast();
+    emitSeek(120);
+    await flushAsync();
+    mock.timers.tick(150);
+    assert.equal(engine.reloadCalls, 1);
+    mock.timers.tick(20_000);
+    engine.emit("load", { durationSec: 1800 });
+    await flushAsync();
+    assert.deepEqual(engine.seekCalls, [120]);
+});
+
+test("checking a failed cache reply retains direct seeking without logging provider data", async () => {
+    await loadedPodcast();
+    cacheReply = Promise.reject(new Error("private-fixture-marker"));
+    emitSeek(30);
+    await flushAsync();
+    assert.deepEqual(engine.seekCalls, [30]);
+    assert.equal(
+        loggerCalls.warn
+            .flat()
+            .some((entry) => String(entry).includes("private-fixture-marker")),
+        false,
     );
 });
 

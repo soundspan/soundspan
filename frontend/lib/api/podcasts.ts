@@ -1,4 +1,37 @@
 import { type ApiClientConstructor, type ApiData } from "./core";
+import { isApiRecord } from "./responseFields";
+
+function cachePathId(value: string): string {
+    if (
+        typeof value !== "string" ||
+        !value.trim() ||
+        value === "." ||
+        value === ".." ||
+        /[/\\]/.test(value)
+    ) {
+        throw new RangeError("Invalid podcast identifier");
+    }
+    return encodeURIComponent(value);
+}
+
+function readCacheStatus(value: unknown, episodeId: string) {
+    if (!isApiRecord(value) || value.episodeId !== episodeId) {
+        throw new Error("Invalid podcast cache status");
+    }
+    const { cached, downloading, downloadProgress } = value;
+    if (
+        typeof cached !== "boolean" ||
+        typeof downloading !== "boolean" ||
+        (downloadProgress !== null &&
+            (typeof downloadProgress !== "number" ||
+                !Number.isFinite(downloadProgress) ||
+                downloadProgress < 0 ||
+                downloadProgress > 100))
+    ) {
+        throw new Error("Invalid podcast cache status");
+    }
+    return { cached, downloading, downloadProgress };
+}
 
 /** Podcast summary returned by genre discovery. */
 export interface PodcastDiscoveryItem {
@@ -120,23 +153,17 @@ export function WithPodcasts<TBase extends ApiClientConstructor>(Base: TBase) {
             return baseUrl;
         }
 
-        /**
-         * Check if a podcast episode is cached locally
-         * Returns { cached: boolean, downloading: boolean, downloadProgress: number | null }
-         */
+        /** Read the cache status for this episode until the player cancels the request. */
         async getPodcastEpisodeCacheStatus(
             podcastId: string,
             episodeId: string,
-        ): Promise<{
-            cached: boolean;
-            downloading: boolean;
-            downloadProgress: number | null;
-        }> {
-            return this.request<{
-                cached: boolean;
-                downloading: boolean;
-                downloadProgress: number | null;
-            }>(`/podcasts/${podcastId}/episodes/${episodeId}/cache-status`);
+            signal?: AbortSignal,
+        ) {
+            const status = await this.request<unknown>(
+                `/podcasts/${cachePathId(podcastId)}/episodes/${cachePathId(episodeId)}/cache-status`,
+                { signal },
+            );
+            return readCacheStatus(status, episodeId);
         }
 
         async updatePodcastEpisodeProgress(

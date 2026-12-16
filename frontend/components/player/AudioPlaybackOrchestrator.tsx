@@ -90,7 +90,6 @@ export const AudioPlaybackOrchestrator = memo(
             setIsPlayingFromEngine: setIsPlaying,
             isBuffering,
             setIsBuffering,
-            setTargetSeekPosition,
             canSeek,
             setCanSeek,
             setDownloadProgress,
@@ -1542,10 +1541,11 @@ export const AudioPlaybackOrchestrator = memo(
         H.usePodcastSeeking({
             refs: orchestratorRefs,
             playbackType,
-            currentPodcast,
-            setCurrentTime,
-            setIsBuffering,
-            setTargetSeekPosition,
+            mediaId:
+                currentTrack?.id ||
+                currentAudiobook?.id ||
+                currentPodcast?.id ||
+                null,
             setIsPlaying,
         });
         H.useProgressPersistence({
