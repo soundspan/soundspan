@@ -274,7 +274,7 @@ interface TestIdentityTrack {
     filePath: string;
     origin: "LOCAL" | "FEDERATED";
     fileModified: Date;
-    fileSize: number;
+    fileSize: bigint;
     duration: number;
     title: string;
     discNo: number;
@@ -299,7 +299,7 @@ function identityTrack(
         filePath,
         origin: "LOCAL",
         fileModified: new Date("2026-01-01T00:00:00.000Z"),
-        fileSize: 1_024,
+        fileSize: 1_024n,
         duration: 218,
         title: "Test Track",
         discNo: 1,

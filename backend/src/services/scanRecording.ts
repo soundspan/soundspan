@@ -2,6 +2,7 @@ import { promises as fs, type Stats } from "fs";
 import * as path from "path";
 import { parseFile, type ICommonMetadata } from "music-metadata";
 import { logger } from "../utils/logger";
+import { isByteCount } from "../utils/recordingBytes";
 import {
     canonicalizeVariousArtists,
     extractPrimaryArtist,
@@ -62,7 +63,7 @@ export async function confirmScanSource(
     observed?: Stats,
 ): Promise<Stats> {
     const stats = await fs.stat(absolutePath);
-    if (!Number.isSafeInteger(stats.size) || stats.size < 0)
+    if (!isByteCount(stats.size))
         throw new RangeError("Invalid recording byte count");
     if (
         observed &&
@@ -101,7 +102,7 @@ export async function readScanRecording(
             duration: Math.floor(format.duration || 0),
             mime: deriveAudioFormatLabel(format, relativePath),
             fileModified: stats.mtime,
-            fileSize: stats.size,
+            fileSize: BigInt(stats.size),
             ...extractTrackIdentityTags(metadata),
         },
     };

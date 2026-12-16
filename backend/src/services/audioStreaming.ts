@@ -1,4 +1,5 @@
 import * as fs from "fs";
+import { constants } from "node:os";
 import { promises as fsPromises } from "fs";
 import { pipeline } from "node:stream/promises";
 import { Transform, type Readable } from "node:stream";
@@ -9,6 +10,7 @@ import * as crypto from "crypto";
 import ffmpeg from "fluent-ffmpeg";
 import PQueue from "p-queue";
 import { AppError, ErrorCode, ErrorCategory } from "../utils/errors";
+import { exactBytes, numericBytes } from "../utils/recordingBytes";
 import { parseRangeHeader } from "../utils/rangeParser";
 import { parseFile } from "music-metadata";
 import { isOriginAllowed } from "../utils/cors";
@@ -38,6 +40,7 @@ import {
     resolveFfmpegBinaryPath,
 } from "../utils/configValidator";
 
+const streamLog = logger.child("AudioStreaming");
 const ffmpegBinaryPath = resolveFfmpegBinaryPath(
     config.streaming.ffmpegPathOverride,
 );
@@ -60,6 +63,48 @@ const activeOffsetFiles = new Set<string>();
 let lastOffsetSweepAt = 0;
 let offsetSweepInFlight = false;
 let offsetSweepPromise: Promise<void> | null = null;
+
+function capacityBytes(gibibytes: number): bigint {
+    return exactBytes(Math.floor(gibibytes * BYTES_PER_GIBIBYTE));
+}
+
+function nearCapacity(used: bigint, limit: bigint): boolean {
+    return used * 10n > limit * 9n;
+}
+
+function responseRange(range: string | undefined, size: number) {
+    if (range) return parseRangeHeader(range, size);
+    return { ok: true as const, start: 0, end: size - 1 };
+}
+
+function setRecordingHeaders(
+    req: Request,
+    res: Response,
+    mimeType: string,
+    size: number,
+    range: { start: number; end: number },
+): void {
+    const { start, end } = range;
+    const headers: Record<string, string> = {
+        "Content-Type": mimeType,
+        "Accept-Ranges": "bytes",
+        "Cache-Control": "public, max-age=31536000",
+        "Content-Length": String(end - start + 1),
+    };
+    // Credentialed playback may echo only an origin accepted by the shared CORS policy.
+    const { origin } = req.headers;
+    if (
+        origin &&
+        isOriginAllowed(origin, config.allowedOrigins, config.nodeEnv)
+    ) {
+        headers["Access-Control-Allow-Origin"] = origin;
+        headers["Access-Control-Allow-Credentials"] = "true";
+    }
+    if (req.headers.range)
+        headers["Content-Range"] = `bytes ${start}-${end}/${size}`;
+    res.status(req.headers.range ? 206 : 200);
+    res.set(headers);
+}
 
 async function removeOffsetFile(filePath: string): Promise<void> {
     try {
@@ -341,10 +386,11 @@ export class AudioStreamingService {
     }
 
     private async ensureTranscodeCacheCapacity(): Promise<void> {
-        const currentSize = await this.getCacheSize();
-        if (currentSize <= this.transcodeCacheMaxGb * 0.9) return;
-        logger.debug(
-            `[STREAM] Cache near full (${currentSize.toFixed(2)}GB), evicting to 80%...`,
+        const used = await transcodeCacheBytes();
+        if (!nearCapacity(used, capacityBytes(this.transcodeCacheMaxGb)))
+            return;
+        streamLog.debug(
+            "Transcode cache above 90% of capacity, evicting to 80%",
         );
         await this.evictCache(this.transcodeCacheMaxGb * 0.8);
     }
@@ -489,16 +535,13 @@ export class AudioStreamingService {
     }
 
     private async ensureFederatedCacheCapacity(): Promise<number> {
-        let currentSizeGb = await this.getCacheSize();
-        if (currentSizeGb > this.transcodeCacheMaxGb * 0.9) {
+        const limit = capacityBytes(this.transcodeCacheMaxGb);
+        let used = await transcodeCacheBytes();
+        if (nearCapacity(used, limit)) {
             await this.evictCache(this.transcodeCacheMaxGb * 0.8);
-            currentSizeGb = await this.getCacheSize();
+            used = await transcodeCacheBytes();
         }
-        const maxBytes = Math.floor(
-            this.transcodeCacheMaxGb * BYTES_PER_GIBIBYTE,
-        );
-        const currentBytes = Math.ceil(currentSizeGb * BYTES_PER_GIBIBYTE);
-        return Math.max(0, maxBytes - currentBytes);
+        return used >= limit ? 0 : numericBytes(limit - used);
     }
 
     /** Execute one encode under the shared transcode queue and deadline. */
@@ -743,16 +786,17 @@ export class AudioStreamingService {
 
     /** Return the total encoded cache size in GiB. */
     async getCacheSize(): Promise<number> {
-        return (await transcodeCacheBytes()) / BYTES_PER_GIBIBYTE;
+        return numericBytes(await transcodeCacheBytes()) / BYTES_PER_GIBIBYTE;
     }
 
     /** Evict the least recently used cache generations first. */
     async evictCache(targetGb: number): Promise<void> {
         const root = this.transcodeCachePath;
-        const key = JSON.stringify([root, targetGb]);
+        const targetBytes = capacityBytes(targetGb);
+        const key = JSON.stringify([root, String(targetBytes)]);
         await coalesceInFlightByKey(inflightEvictions, key, async () => {
-            if ((await this.getCacheSize()) <= targetGb) return;
-            await evictTranscodesToTarget(root, targetGb * BYTES_PER_GIBIBYTE);
+            if ((await transcodeCacheBytes()) <= targetBytes) return;
+            await evictTranscodesToTarget(root, targetBytes);
         });
     }
 
@@ -789,93 +833,36 @@ export class AudioStreamingService {
         pacing?: Transform,
     ): Promise<void> {
         try {
-            // Get file stats for size
             const stats = await fsPromises.stat(filePath);
-            const fileSize = stats.size;
-
-            // Parse Range header
-            const range = req.headers.range;
-            let start = 0;
-            let end = fileSize - 1;
-
-            if (range) {
-                const parsed = parseRangeHeader(range, fileSize);
-                if (!parsed.ok) {
-                    res.status(416).set({
-                        "Content-Range": `bytes */${fileSize}`,
-                    });
-                    res.end();
-                    return;
-                }
-                start = parsed.start;
-                end = parsed.end;
+            const fileSize = numericBytes(stats.size);
+            const range = responseRange(req.headers.range, fileSize);
+            if (!range.ok) {
+                res.status(416).set({ "Content-Range": `bytes */${fileSize}` });
+                res.end();
+                return;
             }
-
-            const contentLength = end - start + 1;
-
-            // Set response headers
-            const headers: Record<string, string> = {
-                "Content-Type": mimeType,
-                "Accept-Ranges": "bytes",
-                "Cache-Control": "public, max-age=31536000",
-                "Content-Length": contentLength.toString(),
-            };
-
-            // Reflect the request Origin with credentials only when it passes
-            // the same ALLOWED_ORIGINS allowlist the Express app enforces
-            // (utils/cors.ts). Production denies cross-origin requests when
-            // the allowlist is empty unless CORS_ALLOW_ALL is enabled;
-            // development allows all origins. Same-origin requests carry no
-            // Origin header and need no CORS headers.
-            const origin = req.headers.origin;
-            if (
-                origin &&
-                isOriginAllowed(origin, config.allowedOrigins, config.nodeEnv)
-            ) {
-                headers["Access-Control-Allow-Origin"] = origin;
-                headers["Access-Control-Allow-Credentials"] = "true";
+            setRecordingHeaders(req, res, mimeType, fileSize, range);
+            if (!fileSize) {
+                res.end();
+                return;
             }
-
-            // Set status and range-specific headers
-            if (range) {
-                res.status(206);
-                headers["Content-Range"] = `bytes ${start}-${end}/${fileSize}`;
-            } else {
-                res.status(200);
-            }
-
-            res.set(headers);
-
-            // Create read stream with range
-            const stream = fs.createReadStream(filePath, { start, end });
-
-            // pipeline() propagates errors from either side and destroys both
-            // streams on completion or failure — replacing the manual
-            // stream.on("error") handler and res.on("close") teardown that raw
-            // pipe() required (and which leaked backpressure/abort handling).
-            try {
-                if (pacing) await pipeline(stream, pacing, res);
-                else await pipeline(stream, res);
-            } catch (err) {
-                // A client closing the connection mid-stream (seek, skip,
-                // navigate away) surfaces as ERR_STREAM_PREMATURE_CLOSE; that's
-                // expected for media streaming, not a server error.
-                const code = (err as NodeJS.ErrnoException | undefined)?.code;
-                if (code !== "ERR_STREAM_PREMATURE_CLOSE") {
-                    logger.error(
-                        `[AudioStreaming] Stream error for ${filePath}:`,
-                        err,
-                    );
-                    if (!res.headersSent) {
-                        res.status(500).end();
-                    }
-                }
-            }
-        } catch (err) {
-            logger.error(`[AudioStreaming] Failed to stream ${filePath}:`, err);
-            if (!res.headersSent) {
-                res.status(500).end();
-            }
+            const stream = fs.createReadStream(filePath, {
+                start: range.start,
+                end: range.end,
+            });
+            if (pacing) await pipeline(stream, pacing, res);
+            else await pipeline(stream, res);
+        } catch (error) {
+            const code = (error as NodeJS.ErrnoException | undefined)?.code;
+            if (code === "ERR_STREAM_PREMATURE_CLOSE") return;
+            streamLog.error("Recording stream failed", {
+                code:
+                    typeof code === "string" &&
+                    Object.hasOwn(constants.errno, code)
+                        ? code
+                        : "unknown",
+            });
+            if (!res.headersSent) res.status(500).end();
         }
     }
 

@@ -1,10 +1,11 @@
 import { normalizeForExactKey } from "../utils/artistNormalization";
+import { isByteCount } from "../utils/recordingBytes";
 
 /** Identity fields used to match a disappeared track to a newly scanned row. */
 export interface TrackIdentity {
     id: string;
     filePath: string;
-    fileSize: number;
+    fileSize: bigint;
     duration: number;
     title: string;
     discNo: number;
@@ -118,8 +119,8 @@ function albumPositionTitleKey(track: TrackIdentity): string | null {
 
 function fileSizeTitleKey(track: TrackIdentity): string | null {
     const title = normalizedTitleKey(track.title);
-    if (!title || !validInteger(track.fileSize)) return null;
-    return JSON.stringify([track.fileSize, title]);
+    if (!title || !isByteCount(track.fileSize)) return null;
+    return JSON.stringify([String(track.fileSize), title]);
 }
 
 type DurationIndex<Row> = Map<string, Map<number, Row[]>>;

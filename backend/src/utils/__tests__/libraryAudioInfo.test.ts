@@ -6,6 +6,16 @@ import { buildFederatedAudioInfo } from "../libraryAudioInfo";
 import { deriveAudioFormatLabel } from "../../services/audioFormatLabel";
 
 describe("buildFederatedAudioInfo", () => {
+    it("computes peer bitrate from a large stored byte count", () => {
+        expect(
+            buildFederatedAudioInfo({
+                mime: "audio/flac",
+                fileSize: 4_294_967_297n,
+                duration: 3600,
+            }).bitrate,
+        ).toBe(9544);
+    });
+
     it.each([
         ["MP3", "MP3", false],
         ["FLAC", "FLAC", true],

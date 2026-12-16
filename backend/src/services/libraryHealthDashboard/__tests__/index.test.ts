@@ -74,6 +74,20 @@ describe("library health dashboard summary", () => {
         artistCount.mockResolvedValue(41);
     });
 
+    it("rejects totals larger than the numeric wire range", async () => {
+        loadStorage.mockResolvedValue({
+            formats: [
+                { trackCount: 1, totalFileSize: Number.MAX_SAFE_INTEGER },
+                { trackCount: 1, totalFileSize: 1 },
+            ],
+            topArtists: [],
+            isTruncated: false,
+        });
+        await expect(getLibraryHealthDashboardSummary()).rejects.toThrow(
+            RangeError,
+        );
+    });
+
     it("reports the distinct visible local artist count, not the top-artists sample", async () => {
         const result = await getLibraryHealthDashboardSummary();
 

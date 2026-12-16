@@ -327,7 +327,7 @@ describe("subsonic entity compatibility handlers", () => {
                     trackNo: 1,
                     discNo: 1,
                     duration: 180,
-                    fileSize: 1024,
+                    fileSize: 4_294_967_297n,
                     mime: "audio/mpeg",
                     filePath: null,
                 },
@@ -350,6 +350,8 @@ describe("subsonic entity compatibility handlers", () => {
                     song: expect.arrayContaining([
                         expect.objectContaining({
                             id: "tr-federated-track-1",
+                            size: 4_294_967_297,
+                            bitRate: 190_887,
                         }),
                     ]),
                 }),

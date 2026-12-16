@@ -23,6 +23,7 @@ import {
     loadLossyAlbumQualityStats,
 } from "./qualityOutliers";
 import { loadStorageAnalytics } from "./storageAnalytics";
+import { exactBytes, numericBytes } from "../../utils/recordingBytes";
 
 export { invalidateLibraryHealthDashboardCache } from "./cache";
 export { METADATA_GAP_KINDS, type MetadataGapKind } from "./metadataGaps";
@@ -101,9 +102,11 @@ async function loadSummary() {
                 (sum, row) => sum + row.trackCount,
                 0,
             ),
-            totalFileSize: storage.formats.reduce(
-                (sum, row) => sum + row.totalFileSize,
-                0,
+            totalFileSize: numericBytes(
+                storage.formats.reduce(
+                    (sum, row) => sum + exactBytes(row.totalFileSize),
+                    0n,
+                ),
             ),
             mimeTypes: storage.formats.length,
             artists,

@@ -1,6 +1,7 @@
 import { config } from "../config";
 import type { Quality as StreamingQuality } from "../services/audioStreaming";
 import { safeResolvePath } from "./safeResolvePath";
+import { deriveBitrateKbps } from "./recordingBytes";
 
 /** Lifetime of a successful in-process audio-info cache entry. */
 export const AUDIO_INFO_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
@@ -17,7 +18,7 @@ interface AudioInfoResponsePayload {
 
 interface FederatedAudioInfoTrack {
     mime: string | null;
-    fileSize: number | null;
+    fileSize: number | bigint | null;
     duration: number | null;
 }
 
@@ -215,21 +216,11 @@ export const buildFederatedAudioInfo = (
     track: FederatedAudioInfoTrack,
 ): AudioInfoResponsePayload => {
     const audioCodec = normalizeAudioCodec(track.mime);
-    const fileSize = track.fileSize;
-    const duration = track.duration;
-    const bitrate =
-        typeof fileSize === "number" &&
-        Number.isFinite(fileSize) &&
-        fileSize > 0 &&
-        typeof duration === "number" &&
-        Number.isFinite(duration) &&
-        duration > 0
-            ? Math.round((fileSize * 8) / duration / 1000)
-            : null;
+    const kbps = deriveBitrateKbps(track.fileSize, track.duration);
 
     return {
         codec: audioCodec.codec,
-        bitrate,
+        bitrate: kbps ? Math.round(kbps) : null,
         sampleRate: null,
         bitDepth: null,
         lossless: audioCodec.lossless,

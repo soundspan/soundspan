@@ -427,6 +427,33 @@ describe("library health cache", () => {
         );
     });
 
+    it.each([9_007_199_254_740_992, 1.5])(
+        "recomputes an invalid cached byte count of %s",
+        async (size) => {
+            const cluster = duplicates.clusters[0];
+            const invalid = [
+                { ...cluster, totalFileSize: size },
+                {
+                    ...cluster,
+                    members: cluster.members.map((member) => ({
+                        ...member,
+                        fileSize: size,
+                    })),
+                },
+            ];
+            const loader = jest.fn(async () => duplicates);
+            for (const entry of invalid) {
+                get.mockResolvedValueOnce(
+                    cacheEnvelope({ ...duplicates, clusters: [entry] }),
+                );
+                await expect(
+                    getCachedLibraryHealthPanel("duplicates", loader),
+                ).resolves.toEqual(duplicates);
+            }
+            expect(loader).toHaveBeenCalledTimes(2);
+        },
+    );
+
     it.each([
         [
             "a zero member count",

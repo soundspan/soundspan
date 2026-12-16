@@ -3,6 +3,36 @@ import { parseRangeHeader } from "../../utils/rangeParser";
 const FILE_SIZE = 10000;
 
 describe("parseRangeHeader", () => {
+    it("keeps large offsets exact and clamps large suffix and end positions", () => {
+        const size = 4_294_967_297;
+        expect(parseRangeHeader("bytes=2147483648-2147483651", size)).toEqual({
+            ok: true,
+            start: 2_147_483_648,
+            end: 2_147_483_651,
+        });
+        const digits = "9".repeat(400);
+        expect(parseRangeHeader("bytes=4294967296-" + digits, size)).toEqual({
+            ok: true,
+            start: size - 1,
+            end: size - 1,
+        });
+        expect(parseRangeHeader("bytes=-" + digits, size)).toEqual({
+            ok: true,
+            start: 0,
+            end: size - 1,
+        });
+        expect(parseRangeHeader("bytes=" + digits + "-", size)).toEqual({
+            ok: false,
+            status: 416,
+        });
+    });
+
+    it("rejects an unsafe file size", () => {
+        expect(
+            parseRangeHeader("bytes=0-", Number.MAX_SAFE_INTEGER + 1),
+        ).toEqual({ ok: false, status: 416 });
+    });
+
     describe("standard ranges", () => {
         it("parses bytes=0-499", () => {
             const result = parseRangeHeader("bytes=0-499", FILE_SIZE);

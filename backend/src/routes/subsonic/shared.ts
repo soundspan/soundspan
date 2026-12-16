@@ -1,4 +1,5 @@
 import path from "path";
+import { deriveBitrateKbps, numericBytes } from "../../utils/recordingBytes";
 import { type Request, type Response } from "express";
 import { Prisma, type AlbumLocation } from "@prisma/client";
 import { prisma } from "../../utils/db";
@@ -697,7 +698,7 @@ type SongForSubsonicInput = {
     trackNo: number;
     discNo: number;
     duration: number;
-    fileSize: number;
+    fileSize: bigint | number;
     mime: string | null;
     filePath: string | null;
     genre?: string | null;
@@ -729,6 +730,7 @@ function formatSongForSubsonic(
     }
     const suffix =
         song.filePath === null ? undefined : getFileSuffix(song.filePath);
+    const size = numericBytes(song.fileSize);
 
     const formatted: Record<string, unknown> = {
         id: toSubsonicId("track", song.id),
@@ -742,7 +744,7 @@ function formatSongForSubsonic(
         track: song.trackNo,
         discNumber: song.discNo,
         duration: song.duration,
-        size: song.fileSize,
+        size,
         contentType: getContentType(song.mime, suffix),
     };
 
@@ -754,8 +756,8 @@ function formatSongForSubsonic(
         formatted.suffix = suffix;
     }
 
-    const bitRate = deriveBitRateKbps(song.fileSize, song.duration);
-    if (bitRate !== undefined) {
+    const bitRate = Math.round(deriveBitrateKbps(size, song.duration) ?? 0);
+    if (Number.isSafeInteger(bitRate) && bitRate > 0) {
         formatted.bitRate = bitRate;
     }
 
@@ -797,15 +799,6 @@ function applyUserEnrichment(
     if (enrichment.playCount) {
         formatted.playCount = enrichment.playCount;
     }
-}
-
-function deriveBitRateKbps(
-    fileSizeBytes: number,
-    durationSeconds: number,
-): number | undefined {
-    if (fileSizeBytes <= 0 || durationSeconds <= 0) return undefined;
-    const bitRate = Math.round((fileSizeBytes * 8) / durationSeconds / 1000);
-    return Number.isSafeInteger(bitRate) && bitRate > 0 ? bitRate : undefined;
 }
 
 type ReplayGainSongInput = {

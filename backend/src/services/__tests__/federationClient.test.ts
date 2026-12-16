@@ -718,6 +718,34 @@ describe("federation HTTP client", () => {
         ).resolves.toMatchObject({ items, skippedInvalid: 0 });
     });
 
+    it("accepts safe whole file sizes and skips invalid peer sizes", async () => {
+        const sizes = [
+            2 ** 31 - 1,
+            2 ** 31,
+            4_294_967_297,
+            Number.MAX_SAFE_INTEGER,
+            -1,
+            0.5,
+            Number.MAX_SAFE_INTEGER + 1,
+            "4294967297",
+        ];
+        const items = sizes.map((fileSize, i) => ({
+            ...trackEnvelope,
+            id: "size-" + i,
+            attributes: { ...trackEnvelope.attributes, fileSize },
+        }));
+        axiosRequest.mockResolvedValueOnce({
+            status: 200,
+            data: { items, nextCursor: null },
+        });
+        await expect(
+            createFederationClient(peer).getCatalogItems("track"),
+        ).resolves.toMatchObject({
+            items: items.slice(0, 4),
+            skippedInvalid: 4,
+        });
+    });
+
     it("accepts bounded audio features and tolerates their absence", async () => {
         axiosRequest.mockResolvedValueOnce({
             status: 200,

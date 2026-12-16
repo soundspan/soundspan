@@ -35,7 +35,8 @@ function prismaReceiver(target, names) {
             return target.argumentExpression?.text === "Prisma";
         if (
             !ts.isParenthesizedExpression(target) &&
-            !ts.isAsExpression(target) &&
+            !ts.isAssertionExpression(target) &&
+            !ts.isSatisfiesExpression(target) &&
             !ts.isNonNullExpression(target)
         )
             return false;
@@ -83,7 +84,12 @@ function checkFile(file, text, expected) {
     const pending = [{ node: source, owner: source }];
     for (let count = 0; pending.length && count < maxNodes; count++) {
         let { node, owner } = pending.pop();
-        if (ts.isTypeNode(node) || ts.isInterfaceDeclaration(node)) continue;
+        // TypeScript also classifies a runtime instantiation like fn<T> as a type node.
+        if (
+            ts.isInterfaceDeclaration(node) ||
+            (ts.isTypeNode(node) && !ts.isExpressionWithTypeArguments(node))
+        )
+            continue;
         if (ts.isFunctionLike(node)) owner = node;
         if (sqlReference(node, names)) {
             const name = directWriter(node, owner);

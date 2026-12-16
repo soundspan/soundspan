@@ -1,6 +1,7 @@
 import * as fs from "fs";
 import type { Prisma } from "@prisma/client";
 import { logger } from "../utils/logger";
+import { exactBytes } from "../utils/recordingBytes";
 import * as path from "path";
 import { confirmScanSource, readScanRecording } from "./scanRecording";
 import { safeResolvePath } from "../utils/safeResolvePath";
@@ -285,7 +286,7 @@ function recordingChanged(
         isTrackRemoved(track) ||
         !track.fileModified ||
         track.fileModified < stats.mtime ||
-        track.fileSize !== stats.size
+        track.fileSize !== exactBytes(stats.size)
     );
 }
 

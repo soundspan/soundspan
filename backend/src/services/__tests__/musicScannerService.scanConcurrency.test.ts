@@ -1416,7 +1416,7 @@ describe("MusicScannerService.scanLibrary", () => {
             {
                 id: "track-1",
                 filePath: "Artist/Track.mp3",
-                fileSize: 777,
+                fileSize: 777n,
                 fileModified: new Date("2026-02-10T00:00:00.000Z"),
             },
         ]);
@@ -1455,7 +1455,7 @@ describe("MusicScannerService.scanLibrary", () => {
         });
         mockPrisma.track.findMany.mockResolvedValue([
             identityTrack("track-1", "Artist/Track.mp3", {
-                fileSize: 777,
+                fileSize: 777n,
                 fileModified: new Date("2026-02-10T00:00:00.000Z"),
             }),
         ]);
