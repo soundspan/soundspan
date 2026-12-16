@@ -13,26 +13,6 @@ describe("import job store", () => {
                     updatedAt: new Date("2026-03-14T18:30:00.000Z"),
                     ...data,
                 })),
-                update: jest.fn(async ({ where, data }) => ({
-                    id: where.id,
-                    userId: "user-1",
-                    sourceType: "spotify",
-                    sourceId: "37i9dQZF1DX4JAvHpjipBk",
-                    sourceUrl:
-                        "https://open.spotify.com/playlist/37i9dQZF1DX4JAvHpjipBk",
-                    normalizedSource: "spotify:37i9dQZF1DX4JAvHpjipBk",
-                    playlistName: "Weekend Mix",
-                    requestedPlaylistName: null,
-                    status: "resolving",
-                    progress: 45,
-                    summary: null,
-                    resolvedTracks: null,
-                    createdPlaylistId: null,
-                    error: null,
-                    createdAt: new Date("2026-03-14T18:30:00.000Z"),
-                    updatedAt: new Date("2026-03-14T18:31:00.000Z"),
-                    ...data,
-                })),
                 findUnique: jest.fn(async () => null),
                 findFirst: jest.fn(async () => null),
                 findMany: jest.fn(async () => []),
@@ -94,43 +74,6 @@ describe("import job store", () => {
         expect(job.normalizedSource).toBe("spotify:37i9dQZF1DX4JAvHpjipBk");
     });
 
-    it("updates lifecycle state, progress, summary, and result linkage", async () => {
-        const { prisma } = setupImportJobStoreMocks();
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const { importJobStore } = require("../importJobStore");
-
-        const job = await importJobStore.updateJob("import-job-1", {
-            status: "completed",
-            progress: 100,
-            summary: {
-                total: 12,
-                local: 6,
-                youtube: 3,
-                tidal: 2,
-                unresolved: 1,
-            },
-            createdPlaylistId: "playlist-123",
-        });
-
-        expect(prisma.importJob.update).toHaveBeenCalledWith({
-            where: { id: "import-job-1" },
-            data: {
-                status: "completed",
-                progress: 100,
-                summary: {
-                    total: 12,
-                    local: 6,
-                    youtube: 3,
-                    tidal: 2,
-                    unresolved: 1,
-                },
-                createdPlaylistId: "playlist-123",
-            },
-        });
-        expect(job.status).toBe("completed");
-        expect(job.createdPlaylistId).toBe("playlist-123");
-    });
-
     it("finds an existing active job for a normalized source and excludes terminal states", async () => {
         const { prisma } = setupImportJobStoreMocks();
         (prisma.importJob.findFirst as jest.Mock)
@@ -160,17 +103,20 @@ describe("import job store", () => {
 
         const active = await importJobStore.findActiveJobForSource(
             "user-1",
-            "spotify:37i9dQZF1DX4JAvHpjipBk",
+            " Spotify ",
+            " 37i9dQZF1DX4JAvHpjipBk ",
         );
         const terminal = await importJobStore.findActiveJobForSource(
             "user-1",
-            "spotify:completed-playlist",
+            "spotify",
+            "completed-playlist",
         );
 
         expect(prisma.importJob.findFirst).toHaveBeenNthCalledWith(1, {
             where: {
                 userId: "user-1",
                 normalizedSource: "spotify:37i9dQZF1DX4JAvHpjipBk",
+                createdPlaylistId: null,
                 status: {
                     in: [
                         "pending",

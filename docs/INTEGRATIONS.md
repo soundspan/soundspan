@@ -185,6 +185,10 @@ soundspan also exposes provider mapping and playlist import routes for cross-pro
 | `POST /api/import/jobs/:jobId/cancel`    | Cancel a queued or running import job                                |
 | `POST /api/import/m3u/preview`           | Parse and preview an uploaded M3U playlist before import             |
 
+Queued imports save the playlist, its items and the job result in one transaction. Retrying the same job cannot create a second playlist. Separate submissions and the direct execute endpoint are independent.
+
+Cancellation during resolution stops playlist creation. If creation has started, it can finish. A completed job includes the playlist ID and records the late cancellation. While cancellation is pending, `updatedAt` retains the worker's revision so that a superseded attempt cannot finish the job.
+
 ## TIDAL Streaming
 
 Stream unowned tracks via per-user TIDAL OAuth.

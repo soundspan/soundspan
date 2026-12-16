@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An interrupted playlist import can retry without creating a second playlist for the same job. A superseded worker cannot overwrite the current result or cancel another attempt.
 - Redis connection logs retain failure categories without command text or server addresses. Stalled queue events keep the job ID and omit the payload.
 - Playlist import retries and recovery keep provider messages out of queue failure history and worker logs.
 - Playlist imports validate track positions, confidence and counts before saving. Invalid M3U files return a client error. The import API omits raw provider errors and invalid track IDs from failure messages.

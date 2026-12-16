@@ -29,9 +29,11 @@ jest.mock("../../workers/queues", () => ({
 }));
 
 jest.mock("../importJobStore", () => ({
+    ...jest.requireActual("../importJobStore"),
     importJobStore: {
-        getJob: jest.fn(),
-        updateJob: jest.fn(),
+        startResolution: jest.fn(),
+        stagePlaylist: jest.fn(),
+        failJob: jest.fn(),
     },
 }));
 
@@ -50,8 +52,8 @@ import { playlistImportService } from "../playlistImportService";
 import { genericImportJobRunner } from "../genericImportJobRunner";
 
 describe("generic import job runner", () => {
-    const mockGetJob = importJobStore.getJob as jest.Mock;
-    const mockUpdateJob = importJobStore.updateJob as jest.Mock;
+    const startResolution = jest.mocked(importJobStore.startResolution);
+    const failJob = jest.mocked(importJobStore.failJob);
     const mockPreviewImport = playlistImportService.previewImport as jest.Mock;
     const mockImportPlaylist =
         playlistImportService.importPlaylist as jest.Mock;
@@ -66,6 +68,14 @@ describe("generic import job runner", () => {
         mockQueueGetJob.mockResolvedValue(null);
         mockQueueReady.mockResolvedValue(undefined);
         mockFindMany.mockResolvedValue([]);
+        startResolution.mockResolvedValue({
+            id: "fixture",
+            updatedAt: new Date(1),
+            userId: "listener",
+            sourceUrl: "https://example.invalid/",
+            requestedPlaylistName: null,
+        });
+        failJob.mockResolvedValue(true);
     });
 
     it("durably enqueues a persisted job with a stable queue identity", async () => {
@@ -88,7 +98,7 @@ describe("generic import job runner", () => {
         await new Promise<void>((resolve) => setImmediate(resolve));
 
         expect(mockQueueAdd).not.toHaveBeenCalled();
-        expect(mockUpdateJob).not.toHaveBeenCalled();
+        expect(failJob).not.toHaveBeenCalled();
     });
 
     it("logs queue persistence failures without leaking an unhandled rejection", async () => {
@@ -121,6 +131,7 @@ describe("generic import job runner", () => {
 
         expect(mockFindMany).toHaveBeenCalledWith({
             where: {
+                createdPlaylistId: null,
                 status: {
                     in: [
                         "pending",
@@ -148,21 +159,16 @@ describe("generic import job runner", () => {
         mockQueueGetJob.mockResolvedValueOnce({
             getState: jest.fn().mockResolvedValue("failed"),
         });
-        mockGetJob.mockResolvedValueOnce({
-            id: "exhausted-job",
-            status: "resolving",
-        });
 
         await expect(genericImportJobRunner.recoverActiveJobs()).resolves.toBe(
             1,
         );
 
         expect(mockQueueAdd).not.toHaveBeenCalled();
-        expect(mockUpdateJob).toHaveBeenCalledWith("exhausted-job", {
-            status: "failed",
-            progress: 100,
-            error: "Generic import job failed",
-        });
+        expect(failJob).toHaveBeenCalledWith(
+            "exhausted-job",
+            "Generic import job failed",
+        );
     });
 
     it("never requeues more than the recovery batch capacity in one sweep", async () => {
@@ -211,14 +217,46 @@ describe("generic import job runner", () => {
         );
     });
 
+    it("passes the selected preview, custom name and worker revision to playlist creation", async () => {
+        const job = {
+            id: "import",
+            updatedAt: new Date(1),
+            userId: "listener",
+            sourceUrl: "https://example.invalid/",
+            requestedPlaylistName: "Roadtrip",
+        };
+        const revision = { id: job.id, updatedAt: new Date(2) };
+        const preview = {
+            playlistName: "Provider title",
+            resolved: [],
+            summary: {
+                total: 0,
+                local: 0,
+                youtube: 0,
+                tidal: 0,
+                unresolved: 0,
+            },
+        };
+        startResolution.mockResolvedValueOnce(job);
+        mockPreviewImport.mockResolvedValueOnce(preview);
+        jest.mocked(importJobStore.stagePlaylist).mockResolvedValueOnce(
+            revision,
+        );
+        await genericImportJobRunner.runJob(job.id);
+        expect(mockPreviewImport).toHaveBeenCalledWith(
+            job.userId,
+            job.sourceUrl,
+        );
+        expect(importJobStore.stagePlaylist).toHaveBeenCalledWith(job, preview);
+        expect(mockImportPlaylist).toHaveBeenCalledWith(
+            job.userId,
+            preview,
+            "Roadtrip",
+            revision,
+        );
+    });
+
     it("rethrows retryable failures without prematurely making the job terminal", async () => {
-        mockGetJob.mockResolvedValue({
-            id: "job-retry",
-            userId: "user-1",
-            sourceUrl: "https://open.spotify.com/playlist/abc",
-            requestedPlaylistName: null,
-            status: "pending",
-        });
         const retryableError = Object.assign(new Error("private-fixture"), {
             response: { status: 503, data: "private-fixture" },
         });
@@ -231,10 +269,7 @@ describe("generic import job runner", () => {
             }),
         ).rejects.toBe(retryableError);
 
-        expect(mockUpdateJob).not.toHaveBeenCalledWith(
-            "job-retry",
-            expect.objectContaining({ status: "failed" }),
-        );
+        expect(failJob).not.toHaveBeenCalled();
         expect(logger.warn).toHaveBeenCalledWith(
             "Import job attempt failed; queue retry remains",
             expect.objectContaining({
@@ -244,333 +279,63 @@ describe("generic import job runner", () => {
         );
     });
 
-    it("stores only a safe failure after queue retries are exhausted", async () => {
-        mockGetJob.mockResolvedValue({
-            id: "job-final-attempt",
-            userId: "user-1",
-            sourceUrl: "https://open.spotify.com/playlist/abc",
-            requestedPlaylistName: null,
-            status: "pending",
-        });
-        const internalError = new Error(
-            "postgresql://admin:secret@db/import failed",
-        );
-        mockPreviewImport.mockRejectedValueOnce(internalError);
-
-        await expect(
-            genericImportJobRunner.runJob("job-final-attempt", {
-                retryFailures: true,
+    it.each([
+        ["last queue attempt", true],
+        ["direct caller", false],
+    ] as const)(
+        "saves a safe failure for the %s",
+        async (_label, retryFailures) => {
+            const error = new Error("private-fixture");
+            mockPreviewImport.mockRejectedValueOnce(error);
+            const run = genericImportJobRunner.runJob("failed", {
+                retryFailures,
                 finalAttempt: true,
-            }),
-        ).rejects.toBe(internalError);
-
-        expect(mockUpdateJob).toHaveBeenLastCalledWith("job-final-attempt", {
-            status: "failed",
-            progress: 100,
-            error: "Generic import job failed",
-        });
-        expect(logger.error).toHaveBeenCalledWith(
-            "Import job failed",
-            expect.objectContaining({
-                jobId: "job-final-attempt",
+            });
+            if (retryFailures) await expect(run).rejects.toBe(error);
+            else await run;
+            expect(mockImportPlaylist).not.toHaveBeenCalled();
+            expect(failJob).toHaveBeenCalledWith(
+                "failed",
+                "Generic import job failed",
+                new Date(1),
+            );
+            expect(logger.error).toHaveBeenCalledWith("Import job failed", {
+                jobId: "failed",
                 error: { name: "unknown" },
-            }),
-        );
-    });
-
-    it("runs a pending import job through preview and playlist creation", async () => {
-        mockGetJob.mockResolvedValue({
-            id: "job-1",
-            userId: "user-1",
-            sourceUrl: "https://open.spotify.com/playlist/abc",
-            requestedPlaylistName: "Roadtrip",
-            status: "pending",
-        });
-        mockPreviewImport.mockResolvedValue({
-            playlistName: "Weekend Mix",
-            resolved: [
-                {
-                    index: 0,
-                    artist: "Artist",
-                    title: "Song",
-                    source: "local",
-                    confidence: 100,
-                    trackId: "track-1",
-                },
-            ],
-            summary: {
-                total: 1,
-                local: 1,
-                youtube: 0,
-                tidal: 0,
-                unresolved: 0,
-            },
-        });
-        mockImportPlaylist.mockResolvedValue({
-            playlistId: "playlist-1",
-            summary: {
-                total: 1,
-                local: 1,
-                youtube: 0,
-                tidal: 0,
-                unresolved: 0,
-            },
-        });
-
-        await genericImportJobRunner.runJob("job-1");
-
-        expect(mockUpdateJob).toHaveBeenNthCalledWith(1, "job-1", {
-            status: "resolving",
-            progress: 20,
-        });
-        expect(mockPreviewImport).toHaveBeenCalledWith(
-            "user-1",
-            "https://open.spotify.com/playlist/abc",
-        );
-        expect(mockUpdateJob).toHaveBeenNthCalledWith(2, "job-1", {
-            status: "creating_playlist",
-            progress: 70,
-            summary: {
-                total: 1,
-                local: 1,
-                youtube: 0,
-                tidal: 0,
-                unresolved: 0,
-            },
-            resolvedTracks: [
-                {
-                    index: 0,
-                    artist: "Artist",
-                    title: "Song",
-                    source: "local",
-                    confidence: 100,
-                    trackId: "track-1",
-                },
-            ],
-        });
-        expect(mockImportPlaylist).toHaveBeenCalledWith(
-            "user-1",
-            {
-                playlistName: "Weekend Mix",
-                resolved: [
-                    {
-                        index: 0,
-                        artist: "Artist",
-                        title: "Song",
-                        source: "local",
-                        confidence: 100,
-                        trackId: "track-1",
-                    },
-                ],
-                summary: {
-                    total: 1,
-                    local: 1,
-                    youtube: 0,
-                    tidal: 0,
-                    unresolved: 0,
-                },
-            },
-            "Roadtrip",
-        );
-        expect(mockUpdateJob).toHaveBeenNthCalledWith(3, "job-1", {
-            status: "completed",
-            progress: 100,
-            summary: {
-                total: 1,
-                local: 1,
-                youtube: 0,
-                tidal: 0,
-                unresolved: 0,
-            },
-            createdPlaylistId: "playlist-1",
-            error: null,
-        });
-    });
-
-    it("marks the job failed when preview resolution throws", async () => {
-        mockGetJob.mockResolvedValue({
-            id: "job-1",
-            userId: "user-1",
-            sourceUrl: "https://open.spotify.com/playlist/abc",
-            requestedPlaylistName: null,
-            status: "pending",
-        });
-        mockPreviewImport.mockRejectedValue(new Error("preview failed"));
-
-        await genericImportJobRunner.runJob("job-1");
-
-        expect(mockImportPlaylist).not.toHaveBeenCalled();
-        expect(mockUpdateJob).toHaveBeenLastCalledWith("job-1", {
-            status: "failed",
-            progress: 100,
-            error: "Generic import job failed",
-        });
-    });
-
-    it("stops before playlist creation when the job is cancelled mid-flight", async () => {
-        mockGetJob
-            .mockResolvedValueOnce({
-                id: "job-1",
-                userId: "user-1",
-                sourceUrl: "https://open.spotify.com/playlist/abc",
-                requestedPlaylistName: null,
-                status: "pending",
-            })
-            .mockResolvedValueOnce({
-                id: "job-1",
-                userId: "user-1",
-                sourceUrl: "https://open.spotify.com/playlist/abc",
-                requestedPlaylistName: null,
-                status: "pending",
-            })
-            .mockResolvedValueOnce({
-                id: "job-1",
-                userId: "user-1",
-                sourceUrl: "https://open.spotify.com/playlist/abc",
-                requestedPlaylistName: null,
-                status: "cancelled",
             });
-        mockPreviewImport.mockResolvedValue({
-            playlistName: "Weekend Mix",
-            resolved: [],
-            summary: {
-                total: 0,
-                local: 0,
-                youtube: 0,
-                tidal: 0,
-                unresolved: 0,
-            },
-        });
+        },
+    );
 
-        await genericImportJobRunner.runJob("job-1");
-
-        expect(mockImportPlaylist).not.toHaveBeenCalled();
-        expect(mockUpdateJob).toHaveBeenCalledTimes(1);
-        expect(mockUpdateJob).toHaveBeenCalledWith("job-1", {
-            status: "resolving",
-            progress: 20,
+    it("keeps claim failures retryable and logs only a safe summary", async () => {
+        const error = new Error("private-fixture");
+        startResolution.mockRejectedValueOnce(error);
+        await expect(
+            genericImportJobRunner.runJob("claim", { retryFailures: true }),
+        ).rejects.toBe(error);
+        expect(logger.error).toHaveBeenCalledWith("Failed to start import", {
+            jobId: "claim",
+            error: { name: "unknown" },
         });
+        expect(failJob).not.toHaveBeenCalled();
     });
 
-    it("marks the job cancelled when cancellation is requested before playlist creation starts", async () => {
-        mockGetJob
-            .mockResolvedValueOnce({
-                id: "job-2",
-                userId: "user-1",
-                sourceUrl: "https://open.spotify.com/playlist/abc",
-                requestedPlaylistName: null,
-                status: "pending",
-            })
-            .mockResolvedValueOnce({
-                id: "job-2",
-                userId: "user-1",
-                sourceUrl: "https://open.spotify.com/playlist/abc",
-                requestedPlaylistName: null,
-                status: "pending",
-            })
-            .mockResolvedValueOnce({
-                id: "job-2",
-                userId: "user-1",
-                sourceUrl: "https://open.spotify.com/playlist/abc",
-                requestedPlaylistName: null,
-                status: "cancelling",
-            })
-            .mockResolvedValueOnce({
-                id: "job-2",
-                userId: "user-1",
-                sourceUrl: "https://open.spotify.com/playlist/abc",
-                requestedPlaylistName: null,
-                status: "cancelling",
-                createdPlaylistId: null,
-            });
-        mockPreviewImport.mockResolvedValue({
-            playlistName: "Weekend Mix",
-            resolved: [],
-            summary: {
-                total: 0,
-                local: 0,
-                youtube: 0,
-                tidal: 0,
-                unresolved: 0,
-            },
-        });
-
-        await genericImportJobRunner.runJob("job-2");
-
-        expect(mockImportPlaylist).not.toHaveBeenCalled();
-        expect(mockUpdateJob).toHaveBeenNthCalledWith(2, "job-2", {
-            status: "cancelled",
-            progress: 100,
-            error: "Cancelled by user",
-        });
+    it("stops before resolution when the job is terminal or cancelling", async () => {
+        startResolution.mockResolvedValueOnce(null);
+        await genericImportJobRunner.runJob("cancelled");
+        expect(mockPreviewImport).not.toHaveBeenCalled();
+        expect(failJob).not.toHaveBeenCalled();
     });
 
-    it("records completion when cancellation arrives after playlist creation starts", async () => {
-        mockGetJob
-            .mockResolvedValueOnce({
-                id: "job-3",
-                userId: "user-1",
-                sourceUrl: "https://open.spotify.com/playlist/abc",
-                requestedPlaylistName: null,
-                status: "pending",
-            })
-            .mockResolvedValueOnce({
-                id: "job-3",
-                userId: "user-1",
-                sourceUrl: "https://open.spotify.com/playlist/abc",
-                requestedPlaylistName: null,
-                status: "pending",
-            })
-            .mockResolvedValueOnce({
-                id: "job-3",
-                userId: "user-1",
-                sourceUrl: "https://open.spotify.com/playlist/abc",
-                requestedPlaylistName: null,
-                status: "pending",
-            })
-            .mockResolvedValueOnce({
-                id: "job-3",
-                userId: "user-1",
-                sourceUrl: "https://open.spotify.com/playlist/abc",
-                requestedPlaylistName: null,
-                status: "cancelling",
-            });
-        mockPreviewImport.mockResolvedValue({
-            playlistName: "Weekend Mix",
-            resolved: [],
-            summary: {
-                total: 0,
-                local: 0,
-                youtube: 0,
-                tidal: 0,
-                unresolved: 0,
-            },
+    it("reports a late failure safely without failing a newer attempt", async () => {
+        mockPreviewImport.mockRejectedValueOnce(new Error("private-fixture"));
+        failJob.mockResolvedValueOnce(false);
+        await genericImportJobRunner.runJob("stale", {
+            retryFailures: true,
+            finalAttempt: true,
         });
-        mockImportPlaylist.mockResolvedValue({
-            playlistId: "playlist-late",
-            summary: {
-                total: 0,
-                local: 0,
-                youtube: 0,
-                tidal: 0,
-                unresolved: 0,
-            },
-        });
-
-        await genericImportJobRunner.runJob("job-3");
-
-        expect(mockUpdateJob).toHaveBeenLastCalledWith("job-3", {
-            status: "completed",
-            progress: 100,
-            summary: {
-                total: 0,
-                local: 0,
-                youtube: 0,
-                tidal: 0,
-                unresolved: 0,
-            },
-            createdPlaylistId: "playlist-late",
-            error: "Cancellation requested after playlist creation completed",
-        });
+        expect(logger.warn).toHaveBeenCalledWith(
+            "Import attempt failed after the job changed",
+            { jobId: "stale", error: { name: "unknown" } },
+        );
     });
 });
