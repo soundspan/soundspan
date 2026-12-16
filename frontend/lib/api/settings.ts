@@ -38,8 +38,8 @@ export interface SystemFeatures {
 export function WithSettings<TBase extends ApiClientConstructor>(Base: TBase) {
     abstract class SettingsApi extends Base {
         // Settings
-        async getSettings() {
-            return this.request<ApiData>("/settings");
+        async getSettings(signal?: AbortSignal) {
+            return this.request<ApiData>("/settings", { signal });
         }
 
         async updateSettings(settings: ApiData) {

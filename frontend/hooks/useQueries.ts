@@ -1323,132 +1323,16 @@ export function useYtMusicCategoriesQuery(options?: { enabled?: boolean }) {
     });
 }
 
-export interface YtMusicMixPreview {
-    playlistId: string;
-    title: string;
-    description: string;
-    thumbnails: Array<{ url: string; width: number }>;
-    count: string | null;
-}
-
-/**
- * Hook to fetch personalized YT Music mixes (requires user OAuth).
- * Returns empty array gracefully when user has no YT Music OAuth.
- */
-export function useYtMusicMixesQuery(options?: { enabled?: boolean }) {
-    return useQuery<YtMusicMixPreview[]>({
-        queryKey: queryKeys.browseYtMusicMixes(),
-        queryFn: async () => {
-            const response = await api.getYtMusicMixes();
-            return response?.mixes ?? [];
-        },
-        staleTime: 5 * 60 * 1000,
-        enabled: options?.enabled ?? true,
-    });
-}
-
-// ── TIDAL Browse / Explore hooks ────────────────────────────────────────
-
-export interface TidalBrowseShelfItem {
-    type: string;
-    playlistId?: string;
-    mixId?: string;
-    albumId?: string;
-    title: string;
-    thumbnailUrl: string | null;
-    subtitle?: string;
-}
-
-export interface TidalBrowseShelf {
-    title: string;
-    contents: TidalBrowseShelfItem[];
-}
-
-export interface TidalGenre {
-    name: string;
-    path: string;
-    hasPlaylists: boolean;
-    imageUrl: string | null;
-}
-
-export interface TidalMixPreview {
-    mixId: string;
-    title: string;
-    subTitle: string;
-    thumbnailUrl: string | null;
-}
-
-/**
- * Fetch TIDAL personalized home shelves for the Explore page.
- */
-export function useTidalHomeShelvesQuery(options?: { enabled?: boolean }) {
-    return useQuery<TidalBrowseShelf[]>({
-        queryKey: queryKeys.browseTidalHome(),
-        queryFn: async ({ signal }) => {
-            const response = await api.getTidalHomeShelves(signal);
-            return response?.shelves ?? [];
-        },
-        staleTime: 5 * 60 * 1000,
-        enabled: options?.enabled ?? true,
-    });
-}
-
-/**
- * Fetch TIDAL editorial explore shelves for the Explore page.
- */
-export function useTidalExploreShelvesQuery(options?: { enabled?: boolean }) {
-    return useQuery<TidalBrowseShelf[]>({
-        queryKey: queryKeys.browseTidalExplore(),
-        queryFn: async ({ signal }) => {
-            const response = await api.getTidalExploreShelves(signal);
-            return response?.shelves ?? [];
-        },
-        staleTime: 5 * 60 * 1000,
-        enabled: options?.enabled ?? true,
-    });
-}
-
-/**
- * Fetch TIDAL genre categories for Explore mood/genre drilldown.
- */
-export function useTidalGenresQuery(options?: { enabled?: boolean }) {
-    return useQuery<TidalGenre[]>({
-        queryKey: queryKeys.browseTidalGenres(),
-        queryFn: async ({ signal }) => {
-            const response = await api.getTidalGenres(signal);
-            return response?.genres ?? [];
-        },
-        staleTime: 5 * 60 * 1000,
-        enabled: options?.enabled ?? true,
-    });
-}
-
-/**
- * Fetch TIDAL mood categories for Explore mood/genre drilldown.
- */
-export function useTidalMoodsQuery(options?: { enabled?: boolean }) {
-    return useQuery<TidalGenre[]>({
-        queryKey: queryKeys.browseTidalMoods(),
-        queryFn: async ({ signal }) => {
-            const response = await api.getTidalMoods(signal);
-            return response?.moods ?? [];
-        },
-        staleTime: 5 * 60 * 1000,
-        enabled: options?.enabled ?? true,
-    });
-}
-
-/**
- * Fetch TIDAL personal mix previews (for-you style mixes).
- */
-export function useTidalMixesQuery(options?: { enabled?: boolean }) {
-    return useQuery<TidalMixPreview[]>({
-        queryKey: queryKeys.browseTidalMixes(),
-        queryFn: async ({ signal }) => {
-            const response = await api.getTidalMixes(signal);
-            return response?.mixes ?? [];
-        },
-        staleTime: 5 * 60 * 1000,
-        enabled: options?.enabled ?? true,
-    });
-}
+export {
+    useYtMusicMixesQuery,
+    useTidalHomeShelvesQuery,
+    useTidalExploreShelvesQuery,
+    useTidalGenresQuery,
+    useTidalMoodsQuery,
+    useTidalMixesQuery,
+    type YtMusicMixPreview,
+    type TidalBrowseShelfItem,
+    type TidalBrowseShelf,
+    type TidalGenre,
+    type TidalMixPreview,
+} from "./usePersonalBrowse";

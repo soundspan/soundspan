@@ -1,19 +1,17 @@
+import { readYtMusicMixes } from "./providerBrowse";
 import type { CanonicalMediaSearchResult } from "@soundspan/media-metadata-contract";
 import { type ApiClientConstructor } from "./core";
 
 /** Add YouTube Music-domain operations to an API client base class. */
 export function WithYtMusic<TBase extends ApiClientConstructor>(Base: TBase) {
     abstract class YtMusicApi extends Base {
-        async getYtMusicMixes(): Promise<{
-            mixes: Array<{
-                playlistId: string;
-                title: string;
-                description: string;
-                thumbnails: Array<{ url: string; width: number }>;
-                count: string | null;
-            }>;
-        }> {
-            return this.get("/browse/ytmusic/mixes");
+        /** Fetch personal mix previews until the listener leaves. */
+        async getYtMusicMixes(signal?: AbortSignal) {
+            const response = await this.request<unknown>(
+                "/browse/ytmusic/mixes",
+                { signal },
+            );
+            return readYtMusicMixes(response);
         }
 
         // ── YouTube Music ──────────────────────────────────────────────

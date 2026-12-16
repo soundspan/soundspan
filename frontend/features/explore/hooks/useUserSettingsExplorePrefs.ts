@@ -1,41 +1,38 @@
-/**
- * Lightweight hook that reads user settings relevant to the Explore page.
- *
- * Returns fail-closed defaults until usable settings data is available.
- */
-
-import { useQuery } from "@tanstack/react-query";
+import { skipToken, useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { isApiRecord } from "@/lib/api/responseFields";
+import { useAuth } from "@/lib/auth-context";
 import { queryKeys } from "@/lib/queryKeys";
 
-interface ExplorePrefs {
-    showYtMusicExplore: boolean;
-    showTidalExplore: boolean;
+const hidden = { showYtMusicExplore: false, showTidalExplore: false };
+
+function preferences(input: unknown, userId: string) {
+    if (!isApiRecord(input)) return hidden;
+    if (input.userId !== undefined && input.userId !== userId) return hidden;
+    const { showYtMusicExplore, showTidalExplore } = input;
+    // Missing settings use the database defaults. Malformed fields cannot enable a provider.
+    return {
+        showYtMusicExplore:
+            showYtMusicExplore === undefined || showYtMusicExplore === true,
+        showTidalExplore:
+            showTidalExplore === undefined || showTidalExplore === true,
+    };
 }
 
-/**
- * Fetches explore-relevant user settings with a 5-minute stale time.
- *
- * Defaults to `false` while the query is still loading so that
- * YT Music queries are not fired before the user's preference is known.
- * Once settings data is available, missing values fall back to the DB default.
- */
-export function useUserSettingsExplorePrefs(): ExplorePrefs {
-    const { data } = useQuery<{
-        showYtMusicExplore?: boolean;
-        showTidalExplore?: boolean;
-    }>({
-        queryKey: queryKeys.userSettings(),
-        queryFn: () => api.getSettings(),
+/** Cache only the current listener's Explore flags. Hide providers until those flags load. */
+export function useUserSettingsExplorePrefs() {
+    const { user, isAuthenticated, isLoading } = useAuth();
+    const userId = !isLoading && isAuthenticated && user?.id;
+    const { data } = useQuery({
+        queryKey: queryKeys.userSettings(userId || undefined),
+        queryFn: userId
+            ? async ({ signal }) => {
+                  const settings: unknown = await api.getSettings(signal);
+                  signal.throwIfAborted();
+                  return preferences(settings, userId);
+              }
+            : skipToken,
         staleTime: 5 * 60 * 1000,
     });
-
-    if (data === undefined) {
-        return { showYtMusicExplore: false, showTidalExplore: false };
-    }
-
-    return {
-        showYtMusicExplore: data.showYtMusicExplore ?? true,
-        showTidalExplore: data.showTidalExplore ?? true,
-    };
+    return userId && data ? data : hidden;
 }

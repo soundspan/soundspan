@@ -1,3 +1,5 @@
+import { isApiRecord } from "./responseFields";
+
 /** Safe metadata for an active OpenSubsonic app password. */
 export interface AppPasswordMetadata {
     id: string;
@@ -14,10 +16,6 @@ export interface CreatedAppPassword extends AppPasswordMetadata {
 // Matches the active limit in backend/src/utils/appPasswords.ts.
 const MAX_ACTIVE_APP_PASSWORDS = 20;
 
-function record(value: unknown): value is Record<string, unknown> {
-    return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
 function timestamp(value: unknown): value is string {
     if (typeof value !== "string" || value.length !== 24) return false;
     const time = Date.parse(value);
@@ -25,7 +23,7 @@ function timestamp(value: unknown): value is string {
 }
 
 function readMetadata(value: unknown): AppPasswordMetadata | null {
-    if (!record(value)) return null;
+    if (!isApiRecord(value)) return null;
     const { id, displayName, createdAt, lastUsedAt } = value;
     if (
         typeof id !== "string" ||
@@ -43,7 +41,7 @@ function readMetadata(value: unknown): AppPasswordMetadata | null {
 
 /** Keep the active list limited to unique, revocable entries with public metadata. */
 export function readAppPasswordList(value: unknown) {
-    const rows = record(value) ? value.appPasswords : null;
+    const rows = isApiRecord(value) ? value.appPasswords : null;
     if (!Array.isArray(rows) || rows.length > MAX_ACTIVE_APP_PASSWORDS)
         throw new Error("Invalid app password list");
     const passwords = new Map<string, AppPasswordMetadata>();
@@ -58,9 +56,9 @@ export function readAppPasswordList(value: unknown) {
 
 /** Accept the one-time value only from a complete creation response. */
 export function readCreatedPassword(value: unknown) {
-    const item = record(value) ? value.appPassword : null;
+    const item = isApiRecord(value) ? value.appPassword : null;
     const metadata = readMetadata(item);
-    const secret = record(item) ? item.secret : null;
+    const secret = isApiRecord(item) ? item.secret : null;
     // The backend encodes 24 random bytes as 32 base64url characters.
     if (
         !metadata ||
@@ -73,7 +71,7 @@ export function readCreatedPassword(value: unknown) {
 
 /** Retain the local credential until the server confirms its revocation. */
 export function readAppPasswordRevocation(value: unknown) {
-    if (!record(value) || value.message !== "App password revoked")
+    if (!isApiRecord(value) || value.message !== "App password revoked")
         throw new Error("Invalid app password response");
     return { message: value.message };
 }

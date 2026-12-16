@@ -13,6 +13,15 @@ type Settings = {
     showTidalExplore?: boolean;
 };
 
+mock.module("@/lib/auth-context", {
+    exports: {
+        useAuth: () => ({
+            user: { id: "listener" },
+            isAuthenticated: true,
+            isLoading: false,
+        }),
+    },
+});
 let getSettings = async (): Promise<Settings> => ({});
 
 mock.module("@/lib/api", {
@@ -56,14 +65,14 @@ test("settings errors fail closed and a later success restores provider preferen
 
     await assert.rejects(
         queryClient.fetchQuery({
-            queryKey: ["user-settings"],
+            queryKey: ["user-settings", "listener"],
             queryFn: fetchSettings,
             retry: false,
         }),
         /Settings unavailable/,
     );
     const failedQuery = new QueryObserver(queryClient, {
-        queryKey: ["user-settings"],
+        queryKey: ["user-settings", "listener"],
         queryFn: fetchSettings,
         retry: false,
     }).getCurrentResult();
@@ -81,7 +90,7 @@ test("settings errors fail closed and a later success restores provider preferen
         showTidalExplore: true,
     });
     await queryClient.refetchQueries({
-        queryKey: ["user-settings"],
+        queryKey: ["user-settings", "listener"],
         exact: true,
         type: "all",
     });
@@ -102,7 +111,7 @@ test("background refetch errors retain cached provider preferences", async () =>
         showTidalExplore: false,
     });
     await queryClient.fetchQuery({
-        queryKey: ["user-settings"],
+        queryKey: ["user-settings", "listener"],
         queryFn: fetchSettings,
     });
 
@@ -110,13 +119,13 @@ test("background refetch errors retain cached provider preferences", async () =>
         throw new Error("Background settings refresh failed");
     };
     await queryClient.refetchQueries({
-        queryKey: ["user-settings"],
+        queryKey: ["user-settings", "listener"],
         exact: true,
         type: "all",
     });
 
     const refetchError = new QueryObserver(queryClient, {
-        queryKey: ["user-settings"],
+        queryKey: ["user-settings", "listener"],
         queryFn: fetchSettings,
         retry: false,
     }).getCurrentResult();

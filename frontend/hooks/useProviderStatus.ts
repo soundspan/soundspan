@@ -55,13 +55,19 @@ async function readStatus(
 }
 
 /** Share a listener's provider status. Public YouTube Music matching needs no personal link. */
-export function useProviderStatus(provider: StreamingProvider) {
+export function useProviderStatus(
+    provider: StreamingProvider,
+    {
+        enabled = true,
+        requireLink = false,
+    }: { enabled?: boolean; requireLink?: boolean } = {},
+) {
     const { user, isAuthenticated, isLoading } = useAuth();
     const userId = (isAuthenticated && user?.id) || "";
-    const personal = provider === "tidal";
+    const personal = provider === "tidal" || requireLink;
     const result = useQuery({
         queryKey: statusKey[provider](userId),
-        enabled: !!userId,
+        enabled: enabled && !!userId,
         queryFn: ({ signal }) => readStatus(provider, signal),
         retry: false,
         staleTime: (query) => providerStatusTtl(provider, query.state.data),
