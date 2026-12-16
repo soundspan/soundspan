@@ -3,6 +3,7 @@ import {
     normalizeArtistName,
 } from "../../utils/artistNormalization";
 import { logger } from "../../utils/logger";
+import { BudgetExpiredError, withinBudget } from "../../utils/withTimeout";
 import { rgMbidKind } from "../../utils/musicIds";
 import { redisClient } from "../../utils/redis";
 import { coverArtService } from "../coverArt";
@@ -49,8 +50,6 @@ type AlbumCoverRung = Readonly<{
     ) => Promise<string | null>;
 }>;
 
-class BudgetExpiredError extends Error {}
-
 function cacheKeyFor(artistName: string, albumTitle: string): string {
     const artist = encodeURIComponent(normalizeArtistName(artistName));
     const album = encodeURIComponent(normalizeAlbumTitle(albumTitle));
@@ -69,42 +68,16 @@ function isResolution(value: unknown): value is AlbumCoverResolution {
     );
 }
 
-async function withTimeout<T>(
-    operation: () => Promise<T>,
-    timeoutMs: number,
-): Promise<T> {
-    if (timeoutMs <= 0) throw new BudgetExpiredError("Budget expired");
-    let timer: NodeJS.Timeout | undefined;
-    try {
-        return await Promise.race([
-            operation(),
-            new Promise<never>((_resolve, reject) => {
-                timer = setTimeout(
-                    () => reject(new BudgetExpiredError("Budget expired")),
-                    timeoutMs,
-                );
-                timer.unref?.();
-            }),
-        ]);
-    } finally {
-        if (timer) clearTimeout(timer);
-    }
-}
-
-function remainingBudget(deadlineMs: number): number {
-    return Math.max(0, deadlineMs - Date.now());
-}
-
 async function readCache(
     key: string,
     deadlineMs: number,
 ): Promise<CacheLookup> {
     try {
-        const timeout = Math.min(
+        const raw = await withinBudget(
+            () => redisClient.get(key),
+            deadlineMs,
             CACHE_OPERATION_BUDGET_MS,
-            remainingBudget(deadlineMs),
         );
-        const raw = await withTimeout(() => redisClient.get(key), timeout);
         if (!raw) return { found: false };
         const parsed: unknown = JSON.parse(raw);
         if ((parsed as { status?: unknown })?.status === "miss") {
@@ -112,8 +85,8 @@ async function readCache(
         }
         const value = (parsed as { value?: unknown })?.value;
         return isResolution(value) ? { found: true, value } : { found: false };
-    } catch (error) {
-        log.debug("Album cover cache read failed", error);
+    } catch {
+        log.debug("Album cover cache read failed");
         return { found: false };
     }
 }
@@ -128,13 +101,13 @@ async function writeCache(
         ? JSON.stringify({ status: "hit", value })
         : JSON.stringify({ status: "miss" });
     try {
-        const timeout = Math.min(
+        await withinBudget(
+            () => redisClient.setEx(key, ttl, payload),
+            deadlineMs,
             CACHE_OPERATION_BUDGET_MS,
-            remainingBudget(deadlineMs),
         );
-        await withTimeout(() => redisClient.setEx(key, ttl, payload), timeout);
-    } catch (error) {
-        log.debug("Album cover cache write failed", error);
+    } catch {
+        log.debug("Album cover cache write failed");
     }
 }
 
@@ -170,16 +143,16 @@ async function tryRung(
     deadlineMs: number,
 ): Promise<RungResult> {
     try {
-        const url = await withTimeout(
+        const url = await withinBudget(
             () => rung.fetch(input, realMbid),
-            remainingBudget(deadlineMs),
+            deadlineMs,
         );
         return url
             ? { status: "resolved", value: { url, source: rung.source } }
             : { status: "miss", transient: false };
     } catch (error) {
         if (error instanceof BudgetExpiredError) throw error;
-        log.debug(`Album cover lookup failed at ${rung.source}`, error);
+        log.debug(`Album cover lookup failed at ${rung.source}`);
         return { status: "miss", transient: true };
     }
 }
