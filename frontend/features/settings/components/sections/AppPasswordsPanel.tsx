@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Copy } from "lucide-react";
 import { Modal } from "@/components/ui/Modal";
 import { api } from "@/lib/api";
@@ -12,17 +12,23 @@ const logger = createFrontendLogger("Settings.AppPasswordsPanel");
 
 interface SecretDisplayProps {
     credential: CreatedAppPassword;
-    copied: boolean;
-    onCopy: () => void;
     onDismiss: () => void;
 }
 
-function SecretDisplay({
-    credential,
-    copied,
-    onCopy,
-    onDismiss,
-}: SecretDisplayProps) {
+function SecretDisplay({ credential, onDismiss }: SecretDisplayProps) {
+    const [feedback, setFeedback] = useState<
+        "idle" | "copying" | "copied" | "failed"
+    >("idle");
+    async function copy() {
+        setFeedback("copying");
+        try {
+            await navigator.clipboard.writeText(credential.secret);
+            setFeedback("copied");
+        } catch {
+            logger.error("Failed to copy app password");
+            setFeedback("failed");
+        }
+    }
     return (
         <div className="space-y-3 rounded-lg border border-yellow-700/50 bg-yellow-900/20 p-4">
             <h4 className="text-sm font-medium text-yellow-200">
@@ -37,13 +43,19 @@ function SecretDisplay({
                 />
                 <button
                     type="button"
-                    onClick={onCopy}
+                    disabled={feedback === "copying"}
+                    onClick={() => void copy()}
                     className="inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-1.5 text-sm font-medium text-black"
                 >
                     <Copy className="h-4 w-4" />
-                    {copied ? "Copied!" : "Copy"}
+                    {feedback === "copied" ? "Copied!" : "Copy"}
                 </button>
             </div>
+            {feedback === "failed" && (
+                <p role="alert" className="text-sm text-red-400">
+                    Failed to copy app password
+                </p>
+            )}
             <p className="text-xs text-yellow-200">
                 Save it now. You won&apos;t see this again.
             </p>
@@ -62,10 +74,11 @@ function SecretDisplay({
 
 interface AppPasswordRowProps {
     credential: AppPasswordMetadata;
-    onRevoke: (credential: AppPasswordMetadata) => void;
+    onRevoked: (id: string) => void;
 }
 
-function AppPasswordRow({ credential, onRevoke }: AppPasswordRowProps) {
+function AppPasswordRow({ credential, onRevoked }: AppPasswordRowProps) {
+    const dialog = useAppPasswordRevocation(credential.id, onRevoked);
     return (
         <div className="flex items-center justify-between gap-4 rounded-lg border border-white/5 bg-white/[0.03] p-4">
             <div>
@@ -78,14 +91,29 @@ function AppPasswordRow({ credential, onRevoke }: AppPasswordRowProps) {
                         ? formatDate(credential.lastUsedAt)
                         : "Never"}
                 </p>
+                {!dialog.open && dialog.error && (
+                    <p role="alert" className="text-sm text-red-400">
+                        {dialog.error}
+                    </p>
+                )}
             </div>
             <button
                 type="button"
-                onClick={() => onRevoke(credential)}
+                onClick={dialog.show}
+                disabled={dialog.revoking}
                 className="text-sm text-red-400 hover:text-red-300"
             >
-                Revoke
+                {dialog.revoking ? "Revoking..." : "Revoke"}
             </button>
+            {dialog.open && (
+                <RevokeModal
+                    credential={credential}
+                    revoking={dialog.revoking}
+                    error={dialog.error}
+                    onClose={dialog.close}
+                    onConfirm={() => void dialog.revoke()}
+                />
+            )}
         </div>
     );
 }
@@ -93,6 +121,7 @@ function AppPasswordRow({ credential, onRevoke }: AppPasswordRowProps) {
 interface AppPasswordFormProps {
     displayName: string;
     creating: boolean;
+    ready: boolean;
     onDisplayNameChange: (value: string) => void;
     onSubmit: (event: FormEvent<HTMLFormElement>) => void;
 }
@@ -100,6 +129,7 @@ interface AppPasswordFormProps {
 function AppPasswordForm({
     displayName,
     creating,
+    ready,
     onDisplayNameChange,
     onSubmit,
 }: AppPasswordFormProps) {
@@ -125,7 +155,7 @@ function AppPasswordForm({
             </div>
             <button
                 type="submit"
-                disabled={!displayName.trim() || creating}
+                disabled={!ready || !displayName.trim() || creating}
                 className="rounded-full bg-white px-4 py-2 text-sm font-medium text-black hover:scale-105 disabled:opacity-50"
             >
                 {creating ? "Creating..." : "Create app password"}
@@ -137,19 +167,39 @@ function AppPasswordForm({
 interface AppPasswordListProps {
     credentials: AppPasswordMetadata[];
     loading: boolean;
-    onRevoke: (credential: AppPasswordMetadata) => void;
+    failed: boolean;
+    retry: () => void;
+    onRevoked: (id: string) => void;
 }
 
 function AppPasswordList({
     credentials,
     loading,
-    onRevoke,
+    failed,
+    retry,
+    onRevoked,
 }: AppPasswordListProps) {
     if (loading) {
         return (
             <p className="text-sm text-gray-400">Loading app passwords...</p>
         );
     }
+    if (failed)
+        return (
+            <div
+                role="alert"
+                className="flex items-center gap-3 text-sm text-red-400"
+            >
+                Failed to load app passwords
+                <button
+                    type="button"
+                    onClick={retry}
+                    className="text-white underline"
+                >
+                    Retry
+                </button>
+            </div>
+        );
     if (credentials.length === 0) {
         return (
             <p className="text-sm text-gray-400">No app passwords created.</p>
@@ -159,13 +209,13 @@ function AppPasswordList({
         <AppPasswordRow
             key={credential.id}
             credential={credential}
-            onRevoke={onRevoke}
+            onRevoked={onRevoked}
         />
     ));
 }
 
 interface RevokeModalProps {
-    credential: AppPasswordMetadata | null;
+    credential: AppPasswordMetadata;
     revoking: boolean;
     error: string;
     onClose: () => void;
@@ -180,14 +230,10 @@ function RevokeModal({
     onConfirm,
 }: RevokeModalProps) {
     return (
-        <Modal
-            isOpen={credential !== null}
-            onClose={onClose}
-            title="Revoke app password"
-        >
+        <Modal isOpen onClose={onClose} title="Revoke app password">
             <div className="space-y-4">
                 <p className="text-sm text-gray-300">
-                    Revoke {credential?.displayName}? Apps using it will stop
+                    Revoke {credential.displayName}? Apps using it will stop
                     connecting.
                 </p>
                 {error && (
@@ -201,7 +247,7 @@ function RevokeModal({
                         onClick={onClose}
                         className="px-4 py-2 text-sm text-gray-400 hover:text-white"
                     >
-                        Cancel
+                        {revoking ? "Close" : "Cancel"}
                     </button>
                     <button
                         type="button"
@@ -220,26 +266,32 @@ function RevokeModal({
 function useAppPasswordData() {
     const [credentials, setCredentials] = useState<AppPasswordMetadata[]>([]);
     const [loading, setLoading] = useState(true);
-    const [loadError, setLoadError] = useState("");
+    const [failed, setFailed] = useState(false);
+    const [attempt, setAttempt] = useState(0);
     useEffect(() => {
-        let active = true;
+        const controller = new AbortController();
+        const { signal } = controller;
         void api
-            .listAppPasswords()
-            .then((result) => {
-                if (active) setCredentials(result.appPasswords);
+            .listAppPasswords(signal)
+            .then(({ appPasswords }) => {
+                if (!signal.aborted) setCredentials(appPasswords);
             })
-            .catch((error: unknown) => {
-                logger.error("Failed to load app passwords", { error });
-                if (active) setLoadError("Failed to load app passwords");
+            .catch(() => {
+                if (signal.aborted) return;
+                logger.error("Failed to load app passwords");
+                setFailed(true);
             })
             .finally(() => {
-                if (active) setLoading(false);
+                if (!signal.aborted) setLoading(false);
             });
-        return () => {
-            active = false;
-        };
-    }, []);
-    return { credentials, setCredentials, loading, loadError };
+        return () => controller.abort();
+    }, [attempt]);
+    function retry() {
+        setLoading(true);
+        setFailed(false);
+        setAttempt((value) => value + 1);
+    }
+    return { credentials, setCredentials, loading, failed, retry };
 }
 
 function appPasswordMetadata(
@@ -253,22 +305,29 @@ function appPasswordMetadata(
     };
 }
 
-function errorMessage(error: unknown, fallback: string): string {
-    return error instanceof Error ? error.message : fallback;
+function creationError(error: unknown) {
+    if (
+        error instanceof Error &&
+        error.message === "A maximum of 20 active app passwords is allowed"
+    )
+        return error.message;
+    return "Failed to create app password. Reload to check the list before trying again.";
 }
 
 function useAppPasswordCreation(
+    ready: boolean,
     addCredential: (credential: AppPasswordMetadata) => void,
 ) {
     const [displayName, setDisplayName] = useState("");
     const [created, setCreated] = useState<CreatedAppPassword | null>(null);
     const [creating, setCreating] = useState(false);
-    const [copied, setCopied] = useState(false);
     const [error, setError] = useState("");
+    const pending = useRef(false);
     const create = async (event: FormEvent<HTMLFormElement>) => {
         event.preventDefault();
         const name = displayName.trim();
-        if (!name) return;
+        if (!ready || !name || pending.current) return;
+        pending.current = true;
         setCreating(true);
         setError("");
         try {
@@ -276,85 +335,74 @@ function useAppPasswordCreation(
             setCreated(result.appPassword);
             addCredential(appPasswordMetadata(result.appPassword));
             setDisplayName("");
-            setCopied(false);
-        } catch (createError) {
-            setError(
-                errorMessage(createError, "Failed to create app password"),
-            );
+        } catch (failure) {
+            setError(creationError(failure));
         } finally {
+            pending.current = false;
             setCreating(false);
         }
     };
-    const copy = async () => {
-        if (!created) return;
-        try {
-            await navigator.clipboard.writeText(created.secret);
-            setCopied(true);
-        } catch (copyError) {
-            logger.error("Failed to copy app password", { error: copyError });
-            setError("Failed to copy app password");
-        }
-    };
-    const dismiss = () => {
-        setCreated(null);
-        setCopied(false);
-    };
+    const dismiss = (id: string) =>
+        setCreated((value) => (value?.id === id ? null : value));
     return {
         displayName,
         setDisplayName,
         created,
         creating,
-        copied,
         error,
         create,
-        copy,
         dismiss,
     };
 }
 
-function useAppPasswordRevocation(removeCredential: (id: string) => void) {
-    const [credential, setCredential] = useState<AppPasswordMetadata | null>(
-        null,
-    );
+function useAppPasswordRevocation(
+    id: string,
+    removeCredential: (id: string) => void,
+) {
+    const [open, setOpen] = useState(false);
     const [revoking, setRevoking] = useState(false);
     const [error, setError] = useState("");
+    const pending = useRef(false);
     const revoke = async () => {
-        if (!credential) return;
+        if (!open || pending.current) return;
+        pending.current = true;
         setRevoking(true);
         setError("");
         try {
-            await api.revokeAppPassword(credential.id);
-            removeCredential(credential.id);
-            setCredential(null);
-        } catch (revokeError) {
-            setError(
-                revokeError instanceof Error
-                    ? revokeError.message
-                    : "Failed to revoke app password",
-            );
+            await api.revokeAppPassword(id);
+            removeCredential(id);
+        } catch {
+            setError("Failed to revoke app password");
         } finally {
+            pending.current = false;
             setRevoking(false);
         }
     };
-    const close = () => {
-        setCredential(null);
+    const show = () => {
+        setOpen(true);
         setError("");
     };
-    return { credential, setCredential, revoking, error, revoke, close };
+    const close = () => {
+        setOpen(false);
+        setError("");
+    };
+    return { open, show, revoking, error, revoke, close };
 }
 
 /** Renders app-password creation and revocation controls for OpenSubsonic clients. */
 export function AppPasswordsPanel() {
     const data = useAppPasswordData();
-    const creation = useAppPasswordCreation((credential) =>
+    const ready = !data.loading && !data.failed;
+    const creation = useAppPasswordCreation(ready, (credential) =>
         data.setCredentials((current) => [credential, ...current]),
     );
-    const revocation = useAppPasswordRevocation((id) =>
+    const { created } = creation;
+    function removeCredential(id: string) {
+        creation.dismiss(id);
         data.setCredentials((current) =>
             current.filter((credential) => credential.id !== id),
-        ),
-    );
-    const visibleError = creation.error || data.loadError;
+        );
+    }
 
     return (
         <div className="space-y-3 border-t border-white/5 pt-5">
@@ -367,36 +415,31 @@ export function AppPasswordsPanel() {
                     account password.
                 </p>
             </div>
-            {creation.created && (
+            {created && (
                 <SecretDisplay
-                    credential={creation.created}
-                    copied={creation.copied}
-                    onCopy={() => void creation.copy()}
-                    onDismiss={creation.dismiss}
+                    key={created.id}
+                    credential={created}
+                    onDismiss={() => creation.dismiss(created.id)}
                 />
             )}
             <AppPasswordForm
+                ready={ready}
                 displayName={creation.displayName}
                 creating={creation.creating}
                 onDisplayNameChange={creation.setDisplayName}
                 onSubmit={(event) => void creation.create(event)}
             />
-            {visibleError && !revocation.credential && (
+            {creation.error && (
                 <p role="alert" className="text-sm text-red-400">
-                    {visibleError}
+                    {creation.error}
                 </p>
             )}
             <AppPasswordList
                 credentials={data.credentials}
                 loading={data.loading}
-                onRevoke={revocation.setCredential}
-            />
-            <RevokeModal
-                credential={revocation.credential}
-                revoking={revocation.revoking}
-                error={revocation.error}
-                onClose={revocation.close}
-                onConfirm={() => void revocation.revoke()}
+                failed={data.failed}
+                retry={data.retry}
+                onRevoked={removeCredential}
             />
         </div>
     );

@@ -30,6 +30,13 @@ interface AppPasswordRecord {
     lastUsedAt: string | null;
 }
 
+let account = "one";
+const diagnostics: unknown[][] = [];
+mock.module("@/lib/auth-context", {
+    exports: {
+        useAuth: () => ({ user: { id: account }, isAuthenticated: true }),
+    },
+});
 let oidcEnabled = true;
 let identities: IdentityRecord[] = [];
 let appPasswords: AppPasswordRecord[] = [];
@@ -52,7 +59,9 @@ const unlinkExternalIdentity = mock.fn(async (id: string) => {
 const listAppPasswords = mock.fn(async () => ({ appPasswords }));
 const createAppPassword = mock.fn(async (displayName: string) => {
     const appPassword = {
-        id: "app-new",
+        id: appPasswords.some((item) => item.id === "app-new")
+            ? "app-second"
+            : "app-new",
         displayName,
         createdAt: "2026-08-15T12:00:00.000Z",
         lastUsedAt: null,
@@ -67,7 +76,7 @@ const revokeAppPassword = mock.fn(async (id: string) => {
 });
 
 mock.module("@/lib/api", {
-    namedExports: {
+    exports: {
         api: {
             getAuthConfig,
             getExternalIdentities,
@@ -81,9 +90,9 @@ mock.module("@/lib/api", {
 });
 
 mock.module("@/lib/logger", {
-    namedExports: {
+    exports: {
         createFrontendLogger: () => ({
-            error: () => undefined,
+            error: (...args: unknown[]) => diagnostics.push(args),
             warn: () => undefined,
             info: () => undefined,
             debug: () => undefined,
@@ -100,6 +109,8 @@ after(() => {
 });
 
 beforeEach(() => {
+    account = "one";
+    diagnostics.length = 0;
     oidcEnabled = true;
     identities = [];
     appPasswords = [];
@@ -129,12 +140,15 @@ async function mountSecuritySection() {
     document.body.appendChild(container);
     const root = createRoot(container);
 
-    await React.act(async () => {
-        root.render(React.createElement(SignInSecuritySection));
-        await flushAsyncWork();
-    });
+    const render = async () =>
+        React.act(async () => {
+            root.render(React.createElement(SignInSecuritySection));
+            await flushAsyncWork();
+        });
 
+    await render();
     return {
+        render,
         container,
         unmount: async () => {
             await React.act(async () => root.unmount());
@@ -313,18 +327,217 @@ test("creates, reveals once, copies, and revokes app passwords", async (t) => {
     await click(findButton("Copy"));
     assert.deepEqual(clipboardWrites, ["ssap_once-only-secret"]);
     await click(findButton("Dismiss"));
-    assert.equal(
-        document.querySelector('input[aria-label="New app password"]'),
-        null,
-    );
+    assert.equal(showingPassword(), false);
 
     const revokeButtons = Array.from(
         document.querySelectorAll("button"),
     ).filter((button) => button.textContent?.trim() === "Revoke");
     assert.ok(revokeButtons[0] instanceof HTMLButtonElement);
     await click(revokeButtons[0]);
-    await click(findLastButton("Revoke"));
+    await click(confirmRevoke());
 
     assert.deepEqual(revokeAppPassword.mock.calls[0]?.arguments, ["app-new"]);
     assert.doesNotMatch(harness.container.textContent ?? "", /Bedroom speaker/);
+});
+
+async function createPassword(name = "Kitchen player") {
+    const field = document.querySelector("#app-password-display-name");
+    assert.ok(field instanceof HTMLInputElement);
+    await typeInto(field, name);
+    await click(findButton("Create app password"));
+}
+
+function showingPassword() {
+    return !!document.querySelector('input[aria-label="New app password"]');
+}
+
+test("a failed list offers a retry without claiming the list is empty", async (t) => {
+    listAppPasswords.mock.mockImplementationOnce(async () => {
+        throw { source: "private-marker" };
+    });
+    const harness = await mountSecuritySection();
+    t.after(harness.unmount);
+    const text = harness.container.textContent ?? "";
+    assert.match(text, /Failed to load app passwords/);
+    assert.doesNotMatch(text, /No app passwords created/);
+    assert.equal(JSON.stringify(diagnostics).includes("private-marker"), false);
+    await click(findButton("Retry"));
+    assert.equal(listAppPasswords.mock.callCount(), 2);
+    assert.match(
+        harness.container.textContent ?? "",
+        /No app passwords created/,
+    );
+});
+
+test("a pending list cannot overwrite a newly created password", async (t) => {
+    const pending = Promise.withResolvers<{
+        appPasswords: AppPasswordRecord[];
+    }>();
+    listAppPasswords.mock.mockImplementationOnce(() => pending.promise);
+    const harness = await mountSecuritySection();
+    t.after(harness.unmount);
+    const field = document.querySelector("#app-password-display-name");
+    assert.ok(field instanceof HTMLInputElement);
+    await typeInto(field, "New device");
+    assert.equal(findButton("Create app password").disabled, true);
+    await React.act(async () => pending.resolve({ appPasswords: [] }));
+    assert.equal(findButton("Create app password").disabled, false);
+});
+
+test("revocation removes the revealed value and its copy button", async (t) => {
+    const harness = await mountSecuritySection();
+    t.after(harness.unmount);
+    await createPassword();
+    assert.equal(showingPassword(), true);
+    await click(findButton("Revoke"));
+    await click(confirmRevoke());
+    assert.equal(showingPassword(), false);
+    assert.doesNotMatch(
+        harness.container.textContent ?? "",
+        /Kitchen player|Copy/,
+    );
+});
+
+test("changing listeners retires the old password and confirmation", async (t) => {
+    const harness = await mountSecuritySection();
+    t.after(harness.unmount);
+    await createPassword();
+    await click(findButton("Revoke"));
+    appPasswords = [];
+    account = "two";
+    await harness.render();
+    assert.equal(showingPassword(), false);
+    assert.equal(!!document.querySelector('[role="dialog"]'), false);
+    assert.doesNotMatch(document.body.textContent ?? "", /Kitchen player/);
+    assert.equal(listAppPasswords.mock.callCount(), 2);
+});
+
+test("copy failures do not record private data and disappear on dismissal", async (t) => {
+    Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: {
+            writeText: async () => {
+                throw { reason: "private-marker" };
+            },
+        },
+    });
+    const harness = await mountSecuritySection();
+    t.after(harness.unmount);
+    await createPassword();
+    await click(findButton("Copy"));
+    assert.match(
+        harness.container.textContent ?? "",
+        /Failed to copy app password/,
+    );
+    assert.equal(JSON.stringify(diagnostics).includes("private-marker"), false);
+    await click(findButton("Dismiss"));
+    assert.doesNotMatch(
+        harness.container.textContent ?? "",
+        /Failed to copy app password/,
+    );
+});
+
+test("a delayed clipboard reply cannot claim a different password was copied", async (t) => {
+    const copy = Promise.withResolvers<void>();
+    Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: { writeText: () => copy.promise },
+    });
+    const harness = await mountSecuritySection();
+    t.after(harness.unmount);
+    await createPassword();
+    await click(findButton("Copy"));
+    await click(findButton("Dismiss"));
+    await createPassword("Another player");
+    await React.act(async () => copy.resolve());
+    assert.equal(showingPassword(), true);
+    assert.doesNotMatch(harness.container.textContent ?? "", /Copied!/);
+});
+
+test("failed changes do not echo server diagnostics", async (t) => {
+    const rejected = async () => {
+        throw new Error("private-marker");
+    };
+    createAppPassword.mock.mockImplementationOnce(rejected);
+    const harness = await mountSecuritySection();
+    t.after(harness.unmount);
+    await createPassword();
+    assert.equal(showingPassword(), false);
+    assert.doesNotMatch(document.body.textContent ?? "", /private-marker/);
+    await createPassword();
+    revokeAppPassword.mock.mockImplementationOnce(rejected);
+    await click(findButton("Revoke"));
+    await click(confirmRevoke());
+    assert.doesNotMatch(document.body.textContent ?? "", /private-marker/);
+    assert.equal(showingPassword(), true);
+});
+const row = (name: string) => ({
+    id: name.toLowerCase(),
+    displayName: name,
+    createdAt: "2026-08-15T12:00:00.000Z",
+    lastUsedAt: null,
+});
+
+function confirmRevoke() {
+    const button = Array.from(
+        document.querySelectorAll('[role="dialog"] button'),
+    ).find((candidate) => candidate.textContent === "Revoke");
+    assert.ok(button instanceof HTMLButtonElement);
+    return button;
+}
+
+for (const outcome of ["success", "failure"]) {
+    test(
+        "delayed " + outcome + " cannot change another revocation dialog",
+        async (t) => {
+            appPasswords = [row("First"), row("Second")];
+            const pending = Promise.withResolvers<{ message: string }>();
+            revokeAppPassword.mock.mockImplementationOnce(
+                () => pending.promise,
+            );
+            const harness = await mountSecuritySection();
+            t.after(harness.unmount);
+            await click(findButton("Revoke"));
+            await click(confirmRevoke());
+            await React.act(async () => {
+                document.dispatchEvent(
+                    new KeyboardEvent("keydown", { key: "Escape" }),
+                );
+            });
+            await click(findLastButton("Revoke"));
+            const dialog = () =>
+                document.querySelector('[role="dialog"]')?.textContent ?? "";
+            assert.match(dialog(), /Revoke Second/);
+            await React.act(async () => {
+                if (outcome === "success")
+                    pending.resolve({ message: "App password revoked" });
+                else pending.reject(new Error("failed"));
+            });
+            assert.match(dialog(), /Revoke Second/);
+            assert.doesNotMatch(dialog(), /Failed to revoke/);
+            assert.equal(
+                harness.container.textContent?.includes("First"),
+                outcome === "failure",
+            );
+        },
+    );
+}
+
+test("repeated confirmation submits one revocation", async (t) => {
+    appPasswords = [row("First")];
+    const pending = Promise.withResolvers<{ message: string }>();
+    revokeAppPassword.mock.mockImplementationOnce(() => pending.promise);
+    const harness = await mountSecuritySection();
+    t.after(harness.unmount);
+    await click(findButton("Revoke"));
+    const confirm = confirmRevoke();
+    await React.act(async () => {
+        confirm.click();
+        confirm.click();
+    });
+    await React.act(async () =>
+        pending.resolve({ message: "App password revoked" }),
+    );
+    assert.equal(revokeAppPassword.mock.callCount(), 1);
+    assert.equal(!!document.querySelector('[role="dialog"]'), false);
 });

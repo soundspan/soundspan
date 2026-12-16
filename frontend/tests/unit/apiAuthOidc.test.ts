@@ -89,11 +89,11 @@ test("identity and app-password methods use the authenticated auth routes", asyn
         { appPasswords: [] },
         {
             appPassword: {
-                id: "app-1",
+                id: "app1",
                 displayName: "Phone",
                 createdAt: "2026-08-15T12:00:00.000Z",
                 lastUsedAt: null,
-                secret: "ssap_secret",
+                secret: "ssap_" + "x".repeat(32),
             },
         },
         { message: "App password revoked" },
@@ -109,7 +109,7 @@ test("identity and app-password methods use the authenticated auth routes", asyn
     const created = await client.createAppPassword("Phone");
     await client.revokeAppPassword("app/1");
 
-    assert.equal(created.appPassword.secret, "ssap_secret");
+    assert.equal(created.appPassword.secret, "ssap_" + "x".repeat(32));
     assert.deepEqual(
         fetchMock.mock.calls.map((call) => String(call.arguments[0])),
         [
