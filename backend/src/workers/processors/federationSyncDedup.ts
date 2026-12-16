@@ -1,6 +1,10 @@
 import { prisma } from "../../utils/db";
 import { chunkArray } from "../../utils/async";
-import { type RemoteAlbumRow, type TrackEnvelope } from "./federationSyncPage";
+import {
+    uniquePageValues,
+    type RemoteAlbumRow,
+    type TrackEnvelope,
+} from "./federationSyncPage";
 
 const POSITION_DEDUP_CHUNK_SIZE = 100;
 const LOCAL_DEDUP_WHERE = { origin: "LOCAL" as const, removedAt: null };
@@ -26,12 +30,6 @@ interface PositionTuple {
     trackNo: number;
 }
 
-function uniqueValues(values: Array<string | null>): string[] {
-    return [
-        ...new Set(values.filter((value): value is string => Boolean(value))),
-    ];
-}
-
 function setFirst(map: Map<string, string>, key: string, id: string): void {
     if (!map.has(key)) map.set(key, id);
 }
@@ -44,7 +42,7 @@ async function loadAudioDedupMatches(
     tracks: readonly TrackEnvelope[],
     target: Map<string, string>,
 ): Promise<void> {
-    const values = uniqueValues(
+    const values = uniquePageValues(
         tracks.map((item) => item.attributes.audioHash),
     );
     if (values.length === 0) return;
@@ -62,7 +60,7 @@ async function loadRecordingDedupMatches(
     tracks: readonly TrackEnvelope[],
     target: Map<string, string>,
 ): Promise<void> {
-    const values = uniqueValues(
+    const values = uniquePageValues(
         tracks.map((item) => item.attributes.recordingMbid),
     );
     if (values.length === 0) return;
@@ -82,7 +80,7 @@ async function loadIsrcDedupMatches(
     tracks: readonly TrackEnvelope[],
     target: Map<string, string>,
 ): Promise<void> {
-    const values = uniqueValues(tracks.map((item) => item.attributes.isrc));
+    const values = uniquePageValues(tracks.map((item) => item.attributes.isrc));
     if (values.length === 0) return;
     const rows = await prisma.track.findMany({
         where: { ...LOCAL_DEDUP_WHERE, isrc: { in: values } },
@@ -98,7 +96,7 @@ function requestedAlbumRgMbids(
     tracks: readonly TrackEnvelope[],
     albums: ReadonlyMap<string, RemoteAlbumRow>,
 ): string[] {
-    return uniqueValues(
+    return uniquePageValues(
         tracks.map((item) => albums.get(item.parentRef)?.rgMbid ?? null),
     );
 }

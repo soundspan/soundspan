@@ -62,6 +62,30 @@ jest.mock("../src/services/embeddingSpaces", () => {
     };
 });
 
+let mockAfterRebindRead: (() => Promise<void>) | undefined;
+
+// Let a second connection commit immediately after a genuine candidate read.
+jest.mock("../src/utils/db", () => {
+    const original =
+        jest.requireActual<typeof import("../src/utils/db")>("../src/utils/db");
+    const prisma = original.prisma.$extends({
+        query: {
+            track: {
+                async findMany({ args, query }) {
+                    const rows = await query(args);
+                    if (args.where?.origin === "FEDERATED") {
+                        const after = mockAfterRebindRead;
+                        mockAfterRebindRead = undefined;
+                        await after?.();
+                    }
+                    return rows;
+                },
+            },
+        },
+    });
+    return { ...original, prisma };
+});
+
 const integrationDatabaseUrl = process.env.INTEGRATION_DATABASE_URL;
 const databaseName = process.env.VIBE_INTEGRATION_DATABASE;
 const describeWithPostgres =
@@ -279,25 +303,28 @@ async function seedRemoteDedupFixture(peerIdValue: string): Promise<void> {
     }
 }
 
-async function seedPoisonParentHierarchy(peerIdValue: string): Promise<void> {
+async function seedPeerParentHierarchy(
+    peerIdValue: string,
+    prefix = "poison",
+): Promise<void> {
     await prisma.artist.create({
         data: {
-            id: "poison-parent-artist-row",
+            id: `${prefix}-parent-artist-row`,
             peerId: peerIdValue,
-            remoteId: "poison-parent-artist",
-            mbid: "poison-parent-artist-mbid",
-            name: "Poison Parent Artist",
-            normalizedName: "poison parent artist",
+            remoteId: `${prefix}-parent-artist`,
+            mbid: `${prefix}-parent-artist-mbid`,
+            name: `${prefix} parent artist`,
+            normalizedName: `${prefix} parent artist`,
         },
     });
     await prisma.album.create({
         data: {
-            id: "poison-parent-album-row",
+            id: `${prefix}-parent-album-row`,
             peerId: peerIdValue,
-            remoteId: "poison-parent-album",
-            artistId: "poison-parent-artist-row",
-            rgMbid: "poison-parent-album-mbid",
-            title: "Poison Parent Album",
+            remoteId: `${prefix}-parent-album`,
+            artistId: `${prefix}-parent-artist-row`,
+            rgMbid: `${prefix}-parent-album-mbid`,
+            title: `${prefix} parent album`,
             primaryType: "Album",
             location: "FEDERATED",
         },
@@ -387,12 +414,70 @@ async function expectRecoveredHierarchy(
     ).resolves.not.toBeNull();
 }
 
+async function seedCandidatePage(id: string) {
+    await seedProcessorPeer(id);
+    await seedPeerParentHierarchy(id, "rebind");
+    const data = Array.from({ length: 501 }, (_, index) => ({
+        id: "candidate-" + String(index).padStart(3, "0"),
+        albumId: "rebind-parent-album-row",
+        peerId: id,
+        remoteId: "old-" + index,
+        origin: "FEDERATED" as const,
+        title: "Old " + index,
+        discNo: 1,
+        trackNo: index === 500 ? 2 : 10,
+        duration: 180,
+        fileSize: 1024,
+        fileModified: new Date(initialCursor),
+        audioHash: index === 500 ? null : "same-first",
+        displayTitle: "Personal " + index,
+    }));
+    await prisma.track.createMany({
+        data: [
+            ...data,
+            ...["a-first", "candidate-499z"].map((key) => ({
+                ...data[0],
+                id: key,
+                remoteId: key,
+                discNo: 2,
+                audioHash: null,
+            })),
+            {
+                ...data[0],
+                id: "absent",
+                remoteId: "gone",
+                removedAt: new Date(initialCursor),
+            },
+            {
+                ...data[0],
+                id: "another-disc",
+                remoteId: "untouched",
+                audioHash: null,
+                discNo: 2,
+                trackNo: 2,
+            },
+        ],
+    });
+}
+
+async function checkReboundTrack(id: string, remoteId: string, index: number) {
+    const row = await prisma.track.findUniqueOrThrow({
+        where: { peerId_remoteId: { peerId: id, remoteId } },
+        select: { id: true, displayTitle: true },
+    });
+    expect(row).toEqual({
+        id: "candidate-" + String(index).padStart(3, "0"),
+        displayTitle: "Personal " + index,
+    });
+}
+
 describeWithPostgres(
     "federation catalog batch apply PostgreSQL behavior",
     () => {
         let admin: Client;
 
         beforeEach(() => {
+            mockAfterRebindRead = undefined;
             mockProcessorClients.clear();
             mockCreateFederationClient.mockClear();
         });
@@ -424,6 +509,104 @@ describeWithPostgres(
             await prisma.$disconnect();
             if (admin && databaseName)
                 await dropScaleDatabase(admin, databaseName);
+        });
+
+        it("keeps the earliest eligible row and finds later disc positions behind repeated keys", async () => {
+            const id = "federation-rebind-page";
+            await seedCandidatePage(id);
+            mockAfterRebindRead = async () => {
+                const changed = await prisma.track.updateMany({
+                    where: {
+                        peerId: id,
+                        id: { in: ["a-first", "candidate-499z"] },
+                    },
+                    data: { audioHash: "unseen-hash" },
+                });
+                expect(changed.count).toBe(2);
+            };
+            const first = trackEnvelope(
+                "new-1",
+                "rebind-parent-album",
+                "same-first",
+            );
+            const second = trackEnvelope(
+                "new-2",
+                "rebind-parent-album",
+                "unseen-hash",
+            );
+            mockProcessorClients.set(
+                id,
+                processorClient(
+                    jest.fn(async () => deltaPage([first, second])),
+                ),
+            );
+            await expect(
+                processFederationSync(processorJob(id)),
+            ).resolves.toMatchObject({ tracks: 2 });
+            expect(mockAfterRebindRead).toBeUndefined();
+            await checkReboundTrack(id, first.id, 0);
+            await checkReboundTrack(id, second.id, 500);
+            expect(await prisma.track.count({ where: { peerId: id } })).toBe(
+                505,
+            );
+            await expectPeerCursor(id, nextSince);
+        });
+
+        it("keeps the cursor after a concurrent change to a selected row and recovers on retry", async () => {
+            const id = "federation-rebind-conflict";
+            await seedProcessorPeer(id);
+            await seedPeerParentHierarchy(id, "conflict");
+            const target = await prisma.track.create({
+                data: {
+                    albumId: "conflict-parent-album-row",
+                    peerId: id,
+                    remoteId: "conflict-original",
+                    title: "Before",
+                    trackNo: 1,
+                    discNo: 1,
+                    duration: 180,
+                    fileModified: new Date(initialCursor),
+                    fileSize: 1024,
+                    origin: "FEDERATED",
+                    audioHash: "conflict-hash",
+                },
+            });
+            const item = trackEnvelope(
+                "conflict-1",
+                "conflict-parent-album",
+                "conflict-hash",
+            );
+            mockProcessorClients.set(
+                id,
+                processorClient(jest.fn(async () => deltaPage([item]))),
+            );
+            mockAfterRebindRead = async () => {
+                await prisma.track.update({
+                    where: { id: target.id },
+                    data: { displayTitle: "Other writer" },
+                });
+            };
+            await expect(
+                processFederationSync(processorJob(id)),
+            ).rejects.toThrow();
+            await expectPeerCursor(id, initialCursor);
+            const current = () =>
+                prisma.track.findUniqueOrThrow({
+                    where: { id: target.id },
+                    select: { remoteId: true, displayTitle: true },
+                });
+            await expect(current()).resolves.toEqual({
+                remoteId: "conflict-original",
+                displayTitle: "Other writer",
+            });
+            await expect(
+                processFederationSync(processorJob(id)),
+            ).resolves.toMatchObject({ tracks: 1 });
+            await expect(current()).resolves.toEqual({
+                remoteId: item.id,
+                displayTitle: "Other writer",
+            });
+            await expectPeerCursor(id, nextSince);
         });
 
         it("applies and replays one dependency-ordered page with sequential-equivalent state", async () => {
@@ -519,7 +702,7 @@ describeWithPostgres(
         it("rolls back a poison-row page, retains the cursor, and succeeds after correction", async () => {
             const testPeerId = "federation-poison-peer";
             await seedProcessorPeer(testPeerId);
-            await seedPoisonParentHierarchy(testPeerId);
+            await seedPeerParentHierarchy(testPeerId);
             const { pageArtist, validTrack, poisonTrack } = poisonPageFixture();
             const client = processorClient(
                 jest.fn(async () =>
