@@ -500,17 +500,16 @@ const handlePauseRequested = (
         playStartRetriesUsed: 0,
         pauseClassification: "user",
     };
+    // Before metadata the timer retries the source, not playback. Keep
+    // loading so the listener can resume without waiting for a timeout.
+    if (state.status === "loading" && !state.metadataReady) {
+        return { state: nextState, effects: [] };
+    }
     const cleanupEffects: NativeEnginePolicyEffect[] = [
         { kind: "cancelRetry" },
         { kind: "disarmGestureRetry" },
         { kind: "disarmVisibilityRetry" },
     ];
-    if (state.status === "loading" && !state.metadataReady) {
-        return {
-            state: nextState,
-            effects: cleanupEffects,
-        };
-    }
     // A resumed element can be active before its queued playing event.
     if (state.status === "paused" && elementPaused !== false) {
         return { state: nextState, effects: cleanupEffects };

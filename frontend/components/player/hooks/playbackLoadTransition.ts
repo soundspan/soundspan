@@ -47,6 +47,7 @@ export function clearLoadAttempt(refs: PlaybackOrchestratorRefs): void {
 export function retirePlaybackLoad(options: PlaybackLoadCleanup): void {
     const { refs } = options;
     refs.isLoadingRef.current = false;
+    refs.recoverablePlayErrorPendingRef.current = false;
     refs.desiredLoadPlayRef.current = null;
     refs.cancelledLoadPlayIdRef.current = null;
     refs.activeEngineTrackIdRef.current = null;
@@ -89,6 +90,8 @@ function resumeCurrentMedia({
 function startSelection(options: LoadTransition, mediaId: string) {
     const { refs } = options;
     refs.isLoadingRef.current = true;
+    refs.loadingPlayChoiceRef.current = options.isPlaying;
+    refs.recoverablePlayErrorPendingRef.current = false;
     refs.activeEngineTrackIdRef.current = null;
     refs.activeEngineLoadIdRef.current = -1;
     refs.lastTrackIdRef.current = mediaId;

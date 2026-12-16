@@ -63,6 +63,19 @@ Key behaviors:
 - **BFCache**: `pageshow` with `persisted=true` revalidates engine state against the element so a restored page cannot desync from React state.
 - **No silent-audio keepalive loops and no Web Locks** — a persistent silent element steals audio focus from Bluetooth/CarPlay, and `navigator.locks` is insufficient on iOS.
 
+## Controls during startup
+
+Each selection starts with its own playback choice. A queue advance can
+start the next recording while the previous track still shows as paused.
+Pause during a load cancels autoplay on the engine and on the load listener.
+Play during that load waits for the saved position before starting playback.
+Listen Together followers wait for the group playback command.
+
+While the native player waits for metadata, a scheduled network retry
+continues with the latest playback choice. Stop cancels the retry. A browser
+autoplay block keeps its gesture handler until playback starts, the listener
+pauses or the player retires the source.
+
 ## Howler playback
 
 The fallback player uses the same event handlers for a fresh load and a

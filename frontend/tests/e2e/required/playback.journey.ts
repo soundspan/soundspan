@@ -26,6 +26,40 @@ test("native audio advances, pauses, seeks, resumes and changes tracks", async (
     await advancing(page, tracks[1].id);
 });
 
+test("pausing during a delayed track load prevents autoplay until Play", async ({
+    page,
+}) => {
+    const held = Promise.withResolvers<void>();
+    let requested = false;
+    await page.route(
+        "**/api/library/tracks/fixture-1/stream*",
+        async (route) => {
+            requested = true;
+            await held.promise;
+            await route.fallback();
+        },
+    );
+    try {
+        await openQueue(page);
+        await transport(page, "Next track").click();
+        await expect.poll(() => requested).toBe(true);
+        await expect(transport(page, "Buffering...")).toBeVisible();
+        // Space outside a button is the global playback shortcut.
+        await page.evaluate(() => {
+            if (document.activeElement instanceof HTMLElement)
+                document.activeElement.blur();
+        });
+        await page.keyboard.press("Space");
+    } finally {
+        held.resolve();
+    }
+    await expect(transport(page, "Play")).toBeEnabled();
+    // The fixture only captures a source when the browser receives play().
+    expect((await mediaState(page)).path).toBe("");
+    await transport(page, "Play").click();
+    await advancing(page, tracks[1].id);
+});
+
 async function useQueueControls(page: Page) {
     const upNext = page.getByRole("button", { name: "Up Next", exact: true });
     await upNext.press("Space");

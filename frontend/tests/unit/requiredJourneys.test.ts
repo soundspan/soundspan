@@ -20,10 +20,10 @@ const cases = requiredJourneys.flatMap(([file, , titles]) =>
 );
 
 test("accepts the required browser journeys and the layout suite on their first attempt", () => {
-    assert.equal(cases.length, 20);
+    assert.equal(cases.length, 21);
     const report = assessJourneys(cases);
     assert.equal(report.passed, true);
-    assert.match(report.markdown, /Playback.*2\/2/);
+    assert.match(report.markdown, /Playback.*3\/3/);
     assert.match(report.markdown, /Podcast access.*3\/3/);
     assert.match(report.markdown, /Player layout.*11\/11/);
     for (const item of cases)

@@ -1340,6 +1340,10 @@ test("recoverable autoplay rejection preserves the track without scheduling a sk
     assert.equal(playbackState.isBuffering, true);
     assert.notEqual(playbackMachine.state, "ERROR");
 
+    const pauses = engine.pauseCalls;
+    rerenderOrchestrator();
+    await flushAsync();
+    assert.equal(engine.pauseCalls, pauses);
     mock.timers.tick(1_201);
     await flushAsync();
     assert.equal(controlCalls.next, 0);
@@ -2046,15 +2050,130 @@ test("user pause during autoplay loading clears the load play intent", async () 
     await flushAsync();
     assert.equal(engine.loadCalls[0]?.args[1], true);
 
+    const pauses = engine.pauseCalls;
     playbackState.isPlaying = false;
     rerenderOrchestrator();
     await flushAsync();
+    assert.equal(engine.pauseCalls, pauses + 1);
     engine.emit("load", { durationSec: 210 });
     await flushAsync();
 
     assert.equal(playbackMachine.state, "READY");
     assert.equal(playbackState.isPlaying, false);
     assert.equal(engine.playCalls, 0);
+});
+
+async function setPlayingDuringLoad(value: boolean) {
+    playbackState.isPlaying = value;
+    rerenderOrchestrator();
+    await flushAsync();
+}
+
+test("play while paused and loading waits for the selected recording", async () => {
+    mirrorMachineIntentToPlaybackState = true;
+    playbackState.isPlaying = false;
+    audioState.currentTrack = makeTrack("manual-play-loading");
+    audioState.queue = [audioState.currentTrack];
+    renderOrchestrator();
+    await flushAsync();
+    await setPlayingDuringLoad(true);
+    assert.equal(engine.playCalls, 0);
+    engine.emit("load", { durationSec: 210 });
+    await flushAsync();
+    assert.equal(engine.loadCalls.length, 1);
+    assert.equal(engine.playCalls, 1);
+    assert.equal(playbackState.isPlaying, true);
+});
+
+test("pause and resume while loading seek before starting the same book", async (t) => {
+    playbackState.isPlaying = true;
+    audioState.playbackType = "audiobook";
+    audioState.currentTrack = null;
+    audioState.currentAudiobook = {
+        id: "resume-loading-book",
+        duration: 900,
+        progress: { currentTime: 37 },
+    };
+    renderOrchestrator();
+    await flushAsync();
+    await setPlayingDuringLoad(false);
+    await setPlayingDuringLoad(true);
+    assert.equal(engine.playCalls, 0);
+    assert.equal(engine.loadCalls.length, 1);
+    const positions: number[] = [];
+    t.mock.method(engine, "play", () => {
+        positions.push(engine.currentTime);
+    });
+    engine.emit("load", { durationSec: 900 });
+    await flushAsync();
+    assert.deepEqual(positions, [37]);
+});
+
+test("a pause during the next episode cancels that load with unchanged transport props", async () => {
+    playbackState.isPlaying = true;
+    audioState.playbackType = "podcast";
+    audioState.currentTrack = null;
+    audioState.currentPodcast = { id: "show:first", duration: 900 };
+    renderOrchestrator();
+    await flushAsync();
+    engine.emit("load", { durationSec: 900 });
+    engine.emit("play");
+    await flushAsync();
+
+    audioState.currentPodcast = { id: "show:second", duration: 900 };
+    rerenderOrchestrator();
+    await flushAsync();
+    assert.equal(engine.loadCalls[1]?.args[1], true);
+    const pauses = engine.pauseCalls;
+    const starts = engine.playCalls;
+    await setPlayingDuringLoad(false);
+    assert.equal(engine.pauseCalls, pauses + 1);
+    engine.emit("load", { durationSec: 900 });
+    await flushAsync();
+    assert.equal(engine.playCalls, starts);
+});
+
+test("a paused load stays paused through a timeout retry", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    playbackState.isPlaying = true;
+    audioState.currentTrack = makeTrack("retry-loading");
+    audioState.queue = [audioState.currentTrack];
+    renderOrchestrator();
+    await flushAsync();
+    await setPlayingDuringLoad(false);
+    t.mock.timers.tick(20_000);
+    await flushAsync();
+    t.mock.timers.tick(350);
+    await flushAsync();
+    assert.deepEqual(
+        engine.loadCalls.map((call) => call.args[1]),
+        [true, false],
+    );
+    engine.emit("load", { durationSec: 210 });
+    await flushAsync();
+    assert.equal(engine.playCalls, 0);
+});
+
+test("a fresh queue advance survives a paused UI until the next track loads", async () => {
+    playbackState.isPlaying = true;
+    const first = makeTrack("first-ended");
+    const next = makeTrack("next-loading");
+    audioState.currentTrack = first;
+    audioState.queue = [first, next];
+    renderOrchestrator();
+    await flushAsync();
+    engine.emit("load", { durationSec: 210 });
+    engine.emit("play");
+    await flushAsync();
+    engine.emit("end");
+    audioState.currentTrack = next;
+    audioState.currentIndex = 1;
+    await setPlayingDuringLoad(false);
+    const starts = engine.playCalls;
+    assert.equal(engine.loadCalls[1]?.args[1], true);
+    engine.emit("load", { durationSec: 210 });
+    await flushAsync();
+    assert.equal(engine.playCalls, starts + 1);
 });
 
 test("listen-together follower load never autoplays from local intent", async () => {
@@ -2070,6 +2189,8 @@ test("listen-together follower load never autoplays from local intent", async ()
     renderOrchestrator();
     await flushAsync();
     assert.equal(engine.loadCalls[0]?.args[1], false);
+    await setPlayingDuringLoad(false);
+    await setPlayingDuringLoad(true);
 
     engine.emit("load", { durationSec: 210 });
     await flushAsync();
