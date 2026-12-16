@@ -311,6 +311,7 @@ describe("PlaylistImportService", () => {
     describe("fetchSourceTracks", () => {
         it("keeps an active YouTube connection without replaying the stored grant", async () => {
             mockPrisma.userSettings.findUnique.mockResolvedValue({
+                userId: "listener",
                 ytMusicOAuthJson: "stored",
             });
             mockYtMusicService.getAuthStatus.mockResolvedValue({
@@ -338,15 +339,19 @@ describe("PlaylistImportService", () => {
 
         it("prevents an import from restoring the previous account after disconnect", async () => {
             let start!: () => void;
-            let finish!: (row: { ytMusicOAuthJson: string }) => void;
+            let finish!: (row: {
+                userId: string;
+                ytMusicOAuthJson: string;
+            }) => void;
             const ready = new Promise<void>((resolve) => {
                 start = resolve;
             });
-            const stored = new Promise<{ ytMusicOAuthJson: string }>(
-                (resolve) => {
-                    finish = resolve;
-                },
-            );
+            const stored = new Promise<{
+                userId: string;
+                ytMusicOAuthJson: string;
+            }>((resolve) => {
+                finish = resolve;
+            });
             mockPrisma.userSettings.findUnique.mockImplementationOnce(() => {
                 start();
                 return stored;
@@ -362,7 +367,7 @@ describe("PlaylistImportService", () => {
             );
             await ready;
             const pending = clearYtUserOAuth("retired");
-            finish({ ytMusicOAuthJson: "prior" });
+            finish({ userId: "retired", ytMusicOAuthJson: "prior" });
             await Promise.all([result, pending]);
             expect(
                 mockYtMusicService.restoreOAuthWithCredentials,
@@ -376,6 +381,7 @@ describe("PlaylistImportService", () => {
 
         it("uses public YouTube without forwarding corrupted ciphertext or logging request data", async () => {
             mockPrisma.userSettings.findUnique.mockResolvedValueOnce({
+                userId: "private-listener",
                 ytMusicOAuthJson: "v2:invalid",
             });
             mockYtMusicService.getBrowsePlaylist.mockResolvedValueOnce({
@@ -442,6 +448,7 @@ describe("PlaylistImportService", () => {
 
         it("uses authenticated user context for YouTube playlist fetch when userId is provided", async () => {
             mockPrisma.userSettings.findUnique.mockResolvedValue({
+                userId: "user_1",
                 ytMusicOAuthJson: "yt-oauth-json",
             });
             mockYtMusicService.getBrowsePlaylist.mockResolvedValueOnce({
