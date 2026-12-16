@@ -375,7 +375,7 @@ async def test_search_refresh_keeps_query_and_provider_details_private(
         empty = SimpleNamespace(items=[])
         return SimpleNamespace(tracks=empty, albums=empty, artists=empty)
 
-    api = SimpleNamespace(get_session=lambda: True, get_search=search)
+    api = SimpleNamespace(get_session=lambda: SimpleNamespace(userId=42), get_search=search)
     app._store_user_session("listener", api, "a", "b", "42", "US")
     data = {"query": "query-marker"}
     path = "/user/search/batch" if batch else "/user/search"

@@ -294,6 +294,9 @@ class TidalStreamingService {
                     access_token: creds.access_token,
                     refresh_token: creds.refresh_token,
                     user_id: creds.tidal_user_id || creds.user_id || "",
+                    ...(creds.tidal_user_id
+                        ? { expected_user_id: creds.tidal_user_id }
+                        : {}),
                     country_code: creds.country_code || "US",
                 },
             );
