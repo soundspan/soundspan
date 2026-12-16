@@ -4,7 +4,7 @@ import { useId } from "react";
 import { X } from "lucide-react";
 import { useAudioState } from "@/lib/audio-state-context";
 import { usePlaybackStatus } from "@/lib/audio-playback-context";
-import { useStreamInfo } from "./hooks/useStreamInfo";
+import { usePlayerPopover } from "./hooks/usePlayerPopover";
 import {
     useStreamBitrate,
     friendlyCodecName,
@@ -200,11 +200,11 @@ function StreamDisclosure({
 }: InfoProps & { size: BadgeSize }) {
     const id = useId();
     const { root, trigger, open, enter, leave, toggle, close } =
-        useStreamInfo();
+        usePlayerPopover();
     return (
         <div
             ref={root}
-            data-stream-info
+            data-player-popover
             className="relative inline-flex min-w-0 max-w-full"
             onPointerEnter={enter}
             onPointerLeave={leave}

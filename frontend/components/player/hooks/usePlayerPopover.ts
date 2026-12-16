@@ -8,7 +8,7 @@ import {
 
 type Visibility = "closed" | "hover" | "leaving" | "pinned";
 
-function useDismissStreamInfo(
+function usePopoverDismissal(
     open: boolean,
     setMode: (value: Visibility) => void,
 ) {
@@ -55,16 +55,16 @@ function useDismissStreamInfo(
     return { root, trigger, close };
 }
 
-/** Keep mouse previews open across the gap. Explicit activation stays open until dismissal. */
-export function useStreamInfo() {
+/** Keep player previews open across the gap. Activation or focus inside pins them until dismissal. */
+export function usePlayerPopover(closeDelayMs = 150) {
     const [mode, setMode] = useState<Visibility>("closed");
     const open = mode !== "closed";
-    const controls = useDismissStreamInfo(open, setMode);
+    const controls = usePopoverDismissal(open, setMode);
     useEffect(() => {
         if (mode !== "leaving") return;
-        const timer = setTimeout(() => setMode("closed"), 150);
+        const timer = setTimeout(() => setMode("closed"), closeDelayMs);
         return () => clearTimeout(timer);
-    }, [mode]);
+    }, [mode, closeDelayMs]);
     const enter = (event: PointerEvent) => {
         if (event.pointerType === "mouse" && mode !== "pinned")
             setMode("hover");
@@ -76,5 +76,6 @@ export function useStreamInfo() {
         const expanded = mode === "pinned" || (open && event.detail === 0);
         setMode(expanded ? "closed" : "pinned");
     };
-    return { ...controls, open, enter, leave, toggle };
+    const pin = () => setMode("pinned");
+    return { ...controls, open, enter, leave, toggle, pin };
 }

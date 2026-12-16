@@ -49,18 +49,52 @@ function playerResponse(path: string) {
     }
 }
 
+function groupFixture() {
+    return {
+        id: "group",
+        name: "Listening room",
+        hostUserId: "user",
+        playback: {
+            queue: [],
+            currentIndex: 0,
+            isPlaying: false,
+            positionMs: 0,
+            serverTime: Date.now(),
+            stateVersion: 1,
+            trackId: null,
+        },
+        members: [
+            {
+                userId: "guest",
+                username: "Guest",
+                isHost: false,
+                isConnected: false,
+            },
+            {
+                userId: "user",
+                username: "Listener",
+                isHost: true,
+                isConnected: true,
+            },
+        ],
+    };
+}
+
 // Exercise real CSS and animations without a user account or a live library.
 async function loadPlayer(
     page: Page,
     width: number,
     height = 850,
-    featuresReady?: Promise<void>,
+    options: { featuresReady?: Promise<void>; inGroup?: boolean } = {},
 ) {
     await isolateBrowser(page);
     await page.setViewportSize({ width, height });
     await page.route("**/api/**", async (route) => {
         const path = new URL(route.request().url()).pathname;
-        if (path === "/api/system/features") await featuresReady;
+        if (path === "/api/system/features") await options.featuresReady;
+        if (path === "/api/listen-together/mine" && options.inGroup) {
+            return route.fulfill({ json: groupFixture() });
+        }
         if (path.endsWith("/stream")) {
             return route.fulfill({ contentType: "audio/wav", body: silence });
         }
@@ -187,6 +221,78 @@ test("keyboard focus keeps hovered stream info open after the pointer leaves", a
     await expect(panel).toBeHidden();
 });
 
+test("desktop volume opens on keyboard focus and returns to mute on Escape", async ({
+    page,
+}) => {
+    await loadPlayer(page, 1440);
+    const mute = page.getByRole("button", { name: "Mute", exact: true });
+    const slider = page.getByRole("slider", { name: "Volume" });
+    const visible = () =>
+        slider.evaluate((element) =>
+            element.checkVisibility({ checkOpacity: true }),
+        );
+    await mute.press("Tab");
+    await expect(slider).toBeFocused();
+    await expect.poll(visible).toBe(true);
+    await slider.press("ArrowDown");
+    await expect(slider).toHaveValue("49");
+    await slider.press("Escape");
+    await expect(mute).toBeFocused();
+    await expect.poll(visible).toBe(false);
+    await mute.press("Space");
+    const unmute = page.getByRole("button", { name: "Unmute" });
+    await expect(unmute).toBeFocused();
+    await unmute.hover();
+    await expect.poll(visible).toBe(true);
+    await page.mouse.click(1, 1);
+    await expect.poll(visible).toBe(false);
+});
+
+test.describe("Touch volume", () => {
+    test.use({ hasTouch: true });
+    test("wide touchscreens can adjust the whole volume range", async ({
+        page,
+    }) => {
+        await loadPlayer(page, 1440);
+        await page.getByRole("button", { name: "Mute", exact: true }).tap();
+        const slider = page.getByRole("slider", { name: "Volume" });
+        await slider.tap({ trial: true });
+        const box = await slider.boundingBox();
+        if (!box) throw new Error("Volume slider missing");
+        await slider.tap({ position: { x: box.width / 2, y: 3 } });
+        await expect(slider).toHaveValue("100");
+        await slider.tap({ position: { x: box.width / 2, y: box.height - 3 } });
+        await expect(slider).toHaveValue("0");
+    });
+});
+
+test("group members open by keyboard and leave the tab order on dismissal", async ({
+    page,
+}) => {
+    await loadPlayer(page, 1440, 850, { inGroup: true });
+    const members = page.getByRole("button", {
+        name: /Listen Together.*2 listeners/,
+    });
+    const link = page.getByRole("link", { name: "Go to Listen Together" });
+    await expect(members).toHaveText("2");
+    await expect(link).toHaveCount(0);
+    await members.press("Enter");
+    await expect(link).toBeInViewport();
+    await expect(members).toHaveAttribute("aria-expanded", "true");
+    await page.keyboard.press("Tab");
+    await expect(
+        page.getByRole("button", { name: "Close group info" }),
+    ).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(members).toBeFocused();
+    await expect(link).toHaveCount(0);
+    await members.hover();
+    await expect(link).toBeVisible();
+    await link.hover();
+    await page.mouse.click(1, 1);
+    await expect(link).toHaveCount(0);
+});
+
 test("desktop transport stays centered with quality and Vibe controls", async ({
     page,
 }) => {
@@ -282,7 +388,7 @@ for (const width of [390, 1080, 1440]) {
         page,
     }) => {
         const features = Promise.withResolvers<void>();
-        await loadPlayer(page, width, 850, features.promise);
+        await loadPlayer(page, width, 850, { featuresReady: features.promise });
         const radio = page.getByRole("button", { name: "Start Radio" });
         const vibe = page.getByRole("button", { name: "Match Vibe" });
         try {

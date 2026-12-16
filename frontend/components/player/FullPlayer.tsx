@@ -30,7 +30,7 @@ import {
     RefreshCw,
     Radio,
 } from "lucide-react";
-import { useMemo, useState, useRef, useCallback, useEffect } from "react";
+import { useMemo, useState, useCallback } from "react";
 import { cn } from "@/utils/cn";
 import { formatTime, clampTime } from "@/utils/formatTime";
 import { SeekSlider } from "./SeekSlider";
@@ -41,10 +41,81 @@ import { PlaybackQualityBadgeWithStats } from "./PlaybackQualityBadgeWithStats";
 import { TrackOverflowMenu } from "@/components/ui/TrackOverflowMenu";
 import { useFeatures } from "@/lib/features-context";
 import { api } from "@/lib/api";
+import { usePlayerPopover } from "./hooks/usePlayerPopover";
 import { useVibeToggle } from "./hooks/useVibeToggle";
 import { toast } from "sonner";
 import { APP_VERSION } from "@/lib/version";
 import { PeerBadge } from "@/components/ui/PeerBadge";
+
+function VolumeControl() {
+    const { volume, isMuted } = useAudioVolumeMode();
+    const { setVolume, toggleMute } = useAudioControls();
+    const { root, trigger, open, enter, leave, pin } = usePlayerPopover(300);
+    const percent = Math.round(volume * 100);
+    return (
+        <div
+            ref={root}
+            data-player-popover
+            className="relative z-[10000] flex items-center justify-center"
+            onPointerEnter={enter}
+            onPointerLeave={leave}
+        >
+            <button
+                type="button"
+                ref={trigger}
+                onPointerUp={(event) => {
+                    if (event.pointerType !== "mouse") pin();
+                }}
+                onClick={toggleMute}
+                className="flex items-center justify-center w-8 h-8 text-gray-400 hover:text-white transition-all duration-200 hover:scale-110"
+                aria-label={isMuted ? "Unmute" : "Mute"}
+            >
+                {isMuted || volume === 0 ? (
+                    <VolumeX className="w-[18px] h-[18px]" />
+                ) : (
+                    <Volume2 className="w-[18px] h-[18px]" />
+                )}
+            </button>
+
+            {/* Vertical volume slider popup */}
+            <div
+                className={cn(
+                    "absolute bottom-full left-1/2 -translate-x-1/2 mb-10 min-[1360px]:mb-2 px-1.5 py-3 bg-surface-hover border border-white/10 rounded-lg shadow-xl transition-opacity duration-200 overflow-hidden",
+                    open
+                        ? "opacity-100 pointer-events-auto"
+                        : "opacity-0 pointer-events-none",
+                )}
+            >
+                <div className="flex flex-col items-center gap-3">
+                    <div className="relative flex h-24 w-6 items-center justify-center">
+                        <input
+                            type="range"
+                            min="0"
+                            max="100"
+                            value={percent}
+                            onFocus={pin}
+                            onChange={(event) =>
+                                setVolume(
+                                    event.currentTarget.valueAsNumber / 100,
+                                )
+                            }
+                            aria-label="Volume"
+                            aria-orientation="vertical"
+                            aria-valuetext={`${percent} percent`}
+                            style={{
+                                background: `linear-gradient(to right, #fff ${percent}%, rgba(255,255,255,0.15) ${percent}%) center / 100% 4px no-repeat`,
+                            }}
+                            className="absolute w-24 h-6 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white rounded appearance-none cursor-pointer -rotate-90 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-3 [&::-webkit-slider-thumb]:h-3 [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:cursor-pointer [&::-webkit-slider-thumb]:shadow-lg [&::-webkit-slider-thumb]:shadow-white/30"
+                        />
+                    </div>
+                    <span className="text-[10px] text-gray-400 tabular-nums mt-0.5">
+                        {percent}
+                    </span>
+                </div>
+            </div>
+        </div>
+    );
+}
 
 /**
  * FullPlayer - UI-only component for desktop bottom player
@@ -64,7 +135,7 @@ export function FullPlayer() {
         queue,
         currentIndex,
     } = useAudioState();
-    const { volume, isMuted, playerMode } = useAudioVolumeMode();
+    const { playerMode } = useAudioVolumeMode();
 
     const {
         isPlaying,
@@ -86,8 +157,6 @@ export function FullPlayer() {
         setPlayerMode,
         returnToPreviousMode,
         seek,
-        setVolume,
-        toggleMute,
         toggleShuffle,
         toggleRepeat,
         startVibeMode,
@@ -249,41 +318,13 @@ export function FullPlayer() {
         }
     };
 
-    // Determine if seeking is allowed
-    const handleVolumeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-        const newVolume = parseInt(e.target.value) / 100;
-        setVolume(newVolume);
-    };
-
-    // Volume popup state
-    const [showVolumePopup, setShowVolumePopup] = useState(false);
-    const volumePopupRef = useRef<HTMLDivElement>(null);
-    const volumeHoverTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(
-        null,
-    );
-
-    const handleVolumeMouseEnter = useCallback(() => {
-        if (volumeHoverTimeoutRef.current) {
-            clearTimeout(volumeHoverTimeoutRef.current);
-            volumeHoverTimeoutRef.current = null;
-        }
-        setShowVolumePopup(true);
-    }, []);
-
-    const handleVolumeMouseLeave = useCallback(() => {
-        volumeHoverTimeoutRef.current = setTimeout(() => {
-            setShowVolumePopup(false);
-        }, 300);
-    }, []);
-
-    // Click on open space toggles overlay player on/off
     const handleBarClick = useCallback(
         (e: React.MouseEvent<HTMLDivElement>) => {
             const target = e.target as HTMLElement;
             // Only trigger on the bar container divs themselves, not any child interactive elements
             if (
                 target.closest(
-                    "button, a, input, span, p, h4, img, svg, [role='slider'], [data-seek-zone], [data-stream-info]",
+                    "button, a, input, span, p, h4, img, svg, [role='slider'], [data-seek-zone], [data-player-popover]",
                 )
             )
                 return;
@@ -296,22 +337,6 @@ export function FullPlayer() {
         },
         [hasMedia, playerMode, setPlayerMode, returnToPreviousMode],
     );
-
-    // Close volume popup on outside click
-    useEffect(() => {
-        if (!showVolumePopup) return;
-        const handleClickOutside = (e: MouseEvent) => {
-            if (
-                volumePopupRef.current &&
-                !volumePopupRef.current.contains(e.target as Node)
-            ) {
-                setShowVolumePopup(false);
-            }
-        };
-        document.addEventListener("mousedown", handleClickOutside);
-        return () =>
-            document.removeEventListener("mousedown", handleClickOutside);
-    }, [showVolumePopup]);
 
     return (
         <div className="relative flex-shrink-0">
@@ -693,63 +718,7 @@ export function FullPlayer() {
                                 />
                             )}
 
-                            {/* Volume icon + vertical popup */}
-                            <div
-                                ref={volumePopupRef}
-                                className="relative z-[10000] flex items-center justify-center"
-                                onMouseEnter={handleVolumeMouseEnter}
-                                onMouseLeave={handleVolumeMouseLeave}
-                            >
-                                <button
-                                    onClick={toggleMute}
-                                    className="flex items-center justify-center w-8 h-8 text-gray-400 hover:text-white transition-all duration-200 hover:scale-110"
-                                    aria-label={
-                                        volume === 0 ? "Unmute" : "Mute"
-                                    }
-                                >
-                                    {isMuted || volume === 0 ? (
-                                        <VolumeX className="w-[18px] h-[18px]" />
-                                    ) : (
-                                        <Volume2 className="w-[18px] h-[18px]" />
-                                    )}
-                                </button>
-
-                                {/* Vertical volume slider popup */}
-                                <div
-                                    className={cn(
-                                        "absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-1.5 py-3 bg-surface-hover border border-white/10 rounded-lg shadow-xl transition-all duration-200 overflow-hidden",
-                                        showVolumePopup
-                                            ? "opacity-100 scale-100 pointer-events-auto"
-                                            : "opacity-0 scale-95 pointer-events-none",
-                                    )}
-                                >
-                                    <div className="flex flex-col items-center gap-3 h-28">
-                                        <div className="relative h-full w-3 flex items-center justify-center overflow-hidden">
-                                            <input
-                                                type="range"
-                                                min="0"
-                                                max="100"
-                                                value={volume * 100}
-                                                onChange={handleVolumeChange}
-                                                aria-label="Volume"
-                                                aria-valuemin={0}
-                                                aria-valuemax={100}
-                                                aria-valuenow={Math.round(
-                                                    volume * 100,
-                                                )}
-                                                aria-valuetext={`${Math.round(volume * 100)} percent`}
-                                                style={{
-                                                    background: `linear-gradient(to right, #fff ${volume * 100}%, rgba(255,255,255,0.15) ${volume * 100}%)`,
-                                                }}
-                                                className="absolute w-24 h-1 rounded-full appearance-none cursor-pointer -rotate-90 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-3 [&::-webkit-slider-thumb]:h-3 [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:cursor-pointer [&::-webkit-slider-thumb]:shadow-lg [&::-webkit-slider-thumb]:shadow-white/30"
-                                            />
-                                        </div>
-                                        <span className="text-[10px] text-gray-400 tabular-nums mt-0.5">
-                                            {Math.round(volume * 100)}
-                                        </span>
-                                    </div>
-                                </div>
-                            </div>
+                            <VolumeControl />
 
                             <button
                                 onClick={() => {
