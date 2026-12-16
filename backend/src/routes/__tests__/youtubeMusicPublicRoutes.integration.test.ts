@@ -39,6 +39,9 @@ jest.mock("../../middleware/rateLimiter", () => ({
 
 jest.mock("../../utils/logger", () => ({
     logger: {
+        child() {
+            return this;
+        },
         debug: jest.fn(),
         info: jest.fn(),
         warn: jest.fn(),

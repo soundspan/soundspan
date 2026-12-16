@@ -29,6 +29,7 @@ export function WithYtMusic<TBase extends ApiClientConstructor>(Base: TBase) {
             return this.request("/ytmusic/status", { signal });
         }
 
+        /** Request a Google device link and its exact display code. */
         async initiateYtMusicAuth(): Promise<{
             device_code: string;
             user_code: string;
@@ -39,9 +40,11 @@ export function WithYtMusic<TBase extends ApiClientConstructor>(Base: TBase) {
             return this.post(`/ytmusic/auth/device-code`);
         }
 
+        /** A pending slowdown increases every subsequent polling interval for this code. */
         async pollYtMusicAuth(deviceCode: string): Promise<{
             status: "pending" | "success" | "error";
-            error?: string;
+            slowDown?: boolean;
+            error?: string | null;
         }> {
             return this.post(`/ytmusic/auth/device-code/poll`, { deviceCode });
         }
