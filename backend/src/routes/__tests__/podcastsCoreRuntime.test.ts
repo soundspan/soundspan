@@ -7,6 +7,7 @@ jest.mock("../../middleware/auth", () => ({
 }));
 
 const mockRefreshError = jest.fn();
+const mockSubscriptionError = jest.fn();
 
 jest.mock("../../utils/logger", () => ({
     logger: {
@@ -16,7 +17,12 @@ jest.mock("../../utils/logger", () => ({
         child: jest.fn((scope: string) => ({
             debug: jest.fn(),
             warn: jest.fn(),
-            error: scope === "PodcastRefresh" ? mockRefreshError : jest.fn(),
+            error:
+                scope === "PodcastSubscription"
+                    ? mockSubscriptionError
+                    : scope === "PodcastRefresh"
+                      ? mockRefreshError
+                      : jest.fn(),
         })),
     },
 }));
@@ -30,6 +36,7 @@ const prisma = {
         findMany: jest.fn(async () => []),
         findUnique: jest.fn(async () => null),
         create: jest.fn(async () => ({})),
+        createMany: jest.fn(async () => ({ count: 1 })),
         deleteMany: jest.fn(async () => ({ count: 0 })),
     },
     podcast: {
@@ -121,6 +128,8 @@ jest.mock("../../config", () => ({
     config: mockConfig,
 }));
 
+import { setRuntimeDrainState } from "../../utils/runtimeLifecycle";
+import { logger } from "../../utils/logger";
 import router, {
     refreshPodcastFeed,
     refreshAllPodcastFeeds,
@@ -157,7 +166,8 @@ beforeEach(() => {
     mockConfig.features.federation = false;
     mockAxiosIsAxiosError.mockReturnValue(false);
     (prisma.$connect as jest.Mock).mockResolvedValue(undefined);
-    rssParserService.parseFeed.mockResolvedValue({
+    prisma.podcast.findUnique.mockReset().mockResolvedValue(null);
+    rssParserService.parseFeed.mockReset().mockResolvedValue({
         podcast: {
             title: "Parsed Podcast",
             author: "Parsed Author",
@@ -616,6 +626,102 @@ describe("podcasts core runtime behavior", () => {
     });
 });
 
+describe("podcast subscription failures", () => {
+    const handler = getHandler("/subscribe", "post");
+    const feedUrl = "https://media.invalid/rss?key=private-feed-marker";
+    const user = { id: "u1", username: "private-listener-marker" };
+    const existing = { id: "p1", title: "private-title-marker" };
+    async function subscribe(body: unknown = { feedUrl }) {
+        const res = createRes();
+        await handler({ body, user }, res);
+        return res;
+    }
+
+    afterEach(() => setRuntimeDrainState(false));
+
+    it.each([
+        { resultCount: "1", results: [{ feedUrl }] },
+        { resultCount: -1, results: [{ feedUrl }] },
+        { resultCount: 1, results: [{ feedUrl: [feedUrl] }] },
+    ])(
+        "rejects a malformed iTunes reply before accessing the database %j",
+        async (data) => {
+            mockAxiosGet.mockResolvedValueOnce({ data });
+            const res = await subscribe({ itunesId: "2345" });
+            expect(res.statusCode).toBe(500);
+            expect(prisma.podcast.findUnique).not.toHaveBeenCalled();
+            expect(rssParserService.parseFeed).not.toHaveBeenCalled();
+        },
+    );
+
+    it("fails before joining a malformed podcast record", async () => {
+        (prisma.podcast.findUnique as jest.Mock).mockResolvedValueOnce({
+            id: "",
+            title: 42,
+        });
+        expect((await subscribe()).statusCode).toBe(500);
+        expect(prisma.podcastSubscription.createMany).not.toHaveBeenCalled();
+    });
+
+    it.each([2, -1])("rejects an invalid insertion count %i", async (count) => {
+        (prisma.podcast.findUnique as jest.Mock).mockResolvedValueOnce(
+            existing,
+        );
+        prisma.podcastSubscription.createMany.mockResolvedValueOnce({ count });
+        expect((await subscribe()).statusCode).toBe(500);
+    });
+
+    it("neither replays an uncertain creation nor records feed or listener data in route logs", async () => {
+        const failure = Object.assign(new Error("private-provider-marker"), {
+            code: "P1017",
+        });
+        prisma.podcast.create.mockRejectedValueOnce(failure);
+        const res = await subscribe();
+        expect(res.statusCode).toBe(500);
+        expect(res.body).toEqual({ error: "Failed to subscribe to podcast" });
+        expect(prisma.podcast.create).toHaveBeenCalledTimes(1);
+        expect(prisma.podcast.findUnique).toHaveBeenCalledTimes(1);
+        expect(mockSubscriptionError).toHaveBeenCalledWith(
+            "Podcast subscription failed",
+        );
+        const calls = [
+            logger.debug,
+            logger.warn,
+            logger.error,
+            mockSubscriptionError,
+        ].flatMap((fn) => (jest.isMockFunction(fn) ? fn.mock.calls : []));
+        expect(calls.flat().map(String).join(",")).not.toContain("private-");
+    });
+
+    it("stops before the lookup on shutdown", async () => {
+        setRuntimeDrainState(true);
+        expect((await subscribe({ itunesId: "321" })).statusCode).toBe(500);
+        expect(mockAxiosGet).not.toHaveBeenCalled();
+    });
+
+    it("stops before joining a podcast after shutdown", async () => {
+        (prisma.podcast.findUnique as jest.Mock).mockImplementationOnce(
+            async () => {
+                setRuntimeDrainState(true);
+                return existing;
+            },
+        );
+        expect((await subscribe()).statusCode).toBe(500);
+        expect(prisma.podcastSubscription.createMany).not.toHaveBeenCalled();
+    });
+
+    it("stops before creating a podcast after shutdown", async () => {
+        const parse = rssParserService.parseFeed.getMockImplementation()!;
+        rssParserService.parseFeed.mockImplementationOnce(async () => {
+            setRuntimeDrainState(true);
+            return parse();
+        });
+        expect((await subscribe()).statusCode).toBe(500);
+        expect(rssParserService.parseFeed).toHaveBeenCalledWith(feedUrl);
+        expect(prisma.podcast.create).not.toHaveBeenCalled();
+    });
+});
+
 describe("podcast subscriptions", () => {
     const subscribeHandler = getHandler("/subscribe", "post");
     const unsubscribeHandler = getHandler("/:id/unsubscribe", "delete");
@@ -673,11 +779,8 @@ describe("podcast subscriptions", () => {
             title: "Known Podcast",
             feedUrl: "https://feed/known.xml",
         });
-        (
-            prisma.podcastSubscription.findUnique as jest.Mock
-        ).mockResolvedValueOnce({
-            userId: "user-1",
-            podcastId: "pod-1",
+        prisma.podcastSubscription.createMany.mockResolvedValueOnce({
+            count: 0,
         });
 
         const req = {
@@ -688,7 +791,8 @@ describe("podcast subscriptions", () => {
 
         await subscribeHandler(req, res);
 
-        expect(prisma.podcastSubscription.create).not.toHaveBeenCalled();
+        expect(prisma.podcastSubscription.findUnique).not.toHaveBeenCalled();
+        expect(prisma.podcastSubscription.createMany).toHaveBeenCalledTimes(1);
         expect(res.statusCode).toBe(200);
         expect(res.body).toEqual({
             success: true,
@@ -706,9 +810,6 @@ describe("podcast subscriptions", () => {
             title: "Existing Podcast",
             feedUrl: "https://feed/existing.xml",
         });
-        (
-            prisma.podcastSubscription.findUnique as jest.Mock
-        ).mockResolvedValueOnce(null);
 
         const req = {
             body: { feedUrl: "https://feed/existing.xml" },
@@ -718,11 +819,14 @@ describe("podcast subscriptions", () => {
 
         await subscribeHandler(req, res);
 
-        expect(prisma.podcastSubscription.create).toHaveBeenCalledWith({
-            data: {
-                userId: "user-1",
-                podcastId: "pod-2",
-            },
+        expect(prisma.podcastSubscription.createMany).toHaveBeenCalledWith({
+            data: [
+                {
+                    userId: "user-1",
+                    podcastId: "pod-2",
+                },
+            ],
+            skipDuplicates: true,
         });
         expect(res.statusCode).toBe(200);
         expect(res.body).toEqual({
@@ -829,6 +933,7 @@ describe("podcast subscriptions", () => {
             expect.objectContaining({
                 params: { id: "4455", entity: "podcast" },
                 timeout: 10000,
+                signal: expect.any(AbortSignal),
             }),
         );
         expect(prisma.podcast.create).toHaveBeenCalledWith(
@@ -837,21 +942,19 @@ describe("podcast subscriptions", () => {
                     feedUrl: "https://feed/from-itunes.xml",
                     title: "Parsed Podcast",
                     episodeCount: 1,
+                    episodes: {
+                        createMany: {
+                            data: [expect.objectContaining({ guid: "ep-1" })],
+                            skipDuplicates: true,
+                        },
+                    },
+                    subscriptions: { create: { userId: "user-1" } },
+                    itunesId: "4455",
                 }),
             }),
         );
-        expect(prisma.podcastEpisode.createMany).toHaveBeenCalledWith(
-            expect.objectContaining({
-                data: [expect.objectContaining({ guid: "ep-1" })],
-                skipDuplicates: true,
-            }),
-        );
-        expect(prisma.podcastSubscription.create).toHaveBeenCalledWith({
-            data: {
-                userId: "user-1",
-                podcastId: "pod-new-1",
-            },
-        });
+        expect(prisma.podcastEpisode.createMany).not.toHaveBeenCalled();
+        expect(prisma.podcastSubscription.create).not.toHaveBeenCalled();
         expect(res.statusCode).toBe(200);
         expect(res.body).toEqual({
             success: true,

@@ -15,7 +15,9 @@ Standalone `findFirst`, `findUnique`, `findMany`, `count` and `aggregate` calls 
 
 Writes, transaction callbacks and other client operations run once. A connection failure can hide a successful commit. Check durable state before resubmitting a failed write. Only the workflow that can establish idempotency may decide to replay it.
 
-## Podcast refresh
+## Podcast subscriptions and refresh
+
+The subscription service looks up the normalized feed URL before parsing. It saves a new feed, its episodes and the first subscription in a single nested write. If another listener creates the same feed, the service joins by that exact URL. The listener and podcast key prevents duplicate subscriptions. A matching iTunes ID alone cannot substitute for the feed URL.
 
 The feed parser runs outside a database transaction. The refresh service retries only the initial read. It checks the stored URL, validators and refresh timestamp when updating a podcast. Feed metadata and episode inserts commit together. A concurrent change rejects the response. Fetch the current state before retrying an interrupted refresh.
 
@@ -209,7 +211,9 @@ Individual assignments and backfills use the same score writer. Each transaction
 | `backend/src/services/playbackTrace.ts` | Playback telemetry |
 | `backend/src/services/podcastCache.ts` | Core |
 | `backend/src/services/podcastDownload.ts` | Core |
+| `backend/src/services/podcastFeedFields.ts` | Shared feed and episode field projection |
 | `backend/src/services/podcastFeedRefresh.ts` | Conditional RSS refresh and episode insertion |
+| `backend/src/services/podcastSubscription.ts` | Atomic subscription and concurrent feed creation |
 | `backend/src/services/programmaticPlaylistArtistCap.ts` | Core |
 | `backend/src/services/programmaticPlaylists.ts` | Programmatic playlist compatibility façade |
 | `backend/src/services/programmaticPlaylists/activityMixes.ts` | Party, chill, workout, and focus mixes |

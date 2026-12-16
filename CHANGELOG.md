@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Subscribing to a podcast saves the feed, episodes and first subscription together. Simultaneous requests for the same URL share one feed.
 - Scheduler retries share one replacement connection, check ownership after a lost reply and stop accepting work during shutdown. A lost response cannot count the same reconciliation failure three times.
 - Mood backfills and individual assignments use the same transaction per track. Reanalysis drops obsolete moods, and removing an earlier track does not skip the next page.
 - Podcast refreshes save feed metadata and episodes together so failed inserts and delayed replies cannot hide new episodes or overwrite a newer refresh.

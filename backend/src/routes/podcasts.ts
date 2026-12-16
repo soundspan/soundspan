@@ -4,9 +4,10 @@ import { logger } from "../utils/logger";
 import { requireAuth, requireAuthOrToken } from "../middleware/auth";
 import { prisma } from "../utils/db";
 import { rssParserService } from "../services/rssParser";
+import { subscribeToPodcast } from "../services/podcastSubscription";
+import { getRuntimeDrainSignal } from "../utils/runtimeLifecycle";
 import {
     refreshPodcastFeed,
-    resolveParsedFeedMetadata,
     MissingPodcastError,
 } from "../services/podcastFeedRefresh";
 import { podcastCacheService } from "../services/podcastCache";
@@ -31,6 +32,7 @@ import { sendFeatureDisabled } from "../utils/featureGate";
 const router = Router();
 const ITUNES_DISCOVER_TIMEOUT_MS = 10000;
 const podcastRefreshLog = logger.child("PodcastRefresh");
+const subscriptionLog = logger.child("PodcastSubscription");
 const MAX_AUDIO_REDIRECTS = 5;
 const MAX_PODCAST_DISCOVERY_GENRES = 7;
 const MAX_PODCAST_GENRES_QUERY_LENGTH = 64;
@@ -205,6 +207,29 @@ router.get(
         );
     }),
 );
+
+const lookupReply = z.object({
+    resultCount: z.int().nonnegative(),
+    results: z.array(z.object({ feedUrl: z.string().nullish() })),
+});
+
+async function subscriptionFeedUrl(
+    { feedUrl, itunesId }: z.infer<typeof subscribeSchema>,
+    signal: AbortSignal,
+) {
+    signal.throwIfAborted();
+    if (feedUrl || !itunesId) return feedUrl;
+    const response = await axios.get<unknown>(
+        "https://itunes.apple.com/lookup",
+        {
+            params: { id: itunesId, entity: "podcast" },
+            timeout: ITUNES_DISCOVER_TIMEOUT_MS,
+            signal,
+        },
+    );
+    const { resultCount, results } = lookupReply.parse(response.data);
+    return resultCount === 0 ? null : results[0]?.feedUrl;
+}
 
 function areSubscribeIdentifiersAbsent(body: unknown): boolean {
     if (!body || typeof body !== "object") return true;
@@ -932,200 +957,44 @@ router.get("/:id", async (req, res) => {
  *                 description: iTunes podcast ID
  *     responses:
  *       200:
- *         description: Subscribed successfully
+ *         description: Subscription created or already present for the listener
  *       400:
  *         description: A valid feedUrl or itunesId is required
  *       404:
  *         description: Podcast not found in iTunes
  *       401:
  *         description: Not authenticated
+ *       500:
+ *         description: Podcast lookup, parsing or subscription failed
  */
 /**
  * POST /podcasts/subscribe
  * Subscribe to a podcast by RSS feed URL or iTunes ID
  */
 router.post("/subscribe", async (req, res) => {
+    const parsed = subscribeSchema.safeParse(req.body);
+    if (!parsed.success) {
+        const error = areSubscribeIdentifiersAbsent(req.body)
+            ? "feedUrl or itunesId is required"
+            : "Valid feedUrl or itunesId is required";
+        return sendRouteError(res, 400, error);
+    }
     try {
-        const parsed = subscribeSchema.safeParse(req.body);
-        if (!parsed.success) {
-            const error = areSubscribeIdentifiersAbsent(req.body)
-                ? "feedUrl or itunesId is required"
-                : "Valid feedUrl or itunesId is required";
-            return res.status(400).json({ error });
-        }
-        const { feedUrl, itunesId } = parsed.data;
-
-        logger.debug(
-            `\n [PODCAST] Subscribe request from ${req.user!.username}`,
+        const signal = getRuntimeDrainSignal();
+        const url = await subscriptionFeedUrl(parsed.data, signal);
+        if (!url)
+            return sendRouteError(res, 404, "Podcast not found in iTunes");
+        const feedUrl = normalizeSafeOutboundUrl(url);
+        if (!feedUrl)
+            return sendRouteError(res, 400, "Invalid or private feed URL");
+        const result = await subscribeToPodcast(
+            { userId: req.user!.id, feedUrl, itunesId: parsed.data.itunesId },
+            signal,
         );
-        logger.debug(`   Feed URL: ${feedUrl || "N/A"}`);
-        logger.debug(`   iTunes ID: ${itunesId || "N/A"}`);
-
-        let finalFeedUrl = feedUrl;
-
-        // If only iTunes ID provided, fetch feed URL from iTunes API
-        if (!finalFeedUrl && itunesId) {
-            logger.debug(`    Looking up feed URL from iTunes...`);
-            const itunesResponse = await axios.get(
-                "https://itunes.apple.com/lookup",
-                {
-                    params: { id: itunesId, entity: "podcast" },
-                    timeout: ITUNES_DISCOVER_TIMEOUT_MS,
-                },
-            );
-
-            if (
-                itunesResponse.data.resultCount === 0 ||
-                !itunesResponse.data.results[0].feedUrl
-            ) {
-                return res
-                    .status(404)
-                    .json({ error: "Podcast not found in iTunes" });
-            }
-
-            finalFeedUrl = itunesResponse.data.results[0].feedUrl;
-            logger.debug(`   Found feed URL: ${finalFeedUrl}`);
-        }
-
-        if (!finalFeedUrl) {
-            return res
-                .status(400)
-                .json({ error: "Valid feedUrl or itunesId is required" });
-        }
-
-        const safeFeedUrl = normalizeSafeOutboundUrl(finalFeedUrl);
-        if (!safeFeedUrl) {
-            return res
-                .status(400)
-                .json({ error: "Invalid or private feed URL" });
-        }
-        finalFeedUrl = safeFeedUrl;
-
-        // Check if podcast already exists in database
-        let podcast = await prisma.podcast.findUnique({
-            where: { feedUrl: finalFeedUrl },
-        });
-
-        if (podcast) {
-            logger.debug(`   Podcast exists in database: ${podcast.title}`);
-
-            // Check if user is already subscribed
-            const existingSubscription =
-                await prisma.podcastSubscription.findUnique({
-                    where: {
-                        userId_podcastId: {
-                            userId: req.user!.id,
-                            podcastId: podcast.id,
-                        },
-                    },
-                });
-
-            if (existingSubscription) {
-                logger.debug(`     User already subscribed`);
-                return res.json({
-                    success: true,
-                    podcast: {
-                        id: podcast.id,
-                        title: podcast.title,
-                    },
-                    message: "Already subscribed",
-                });
-            }
-
-            // Subscribe user to existing podcast
-            await prisma.podcastSubscription.create({
-                data: {
-                    userId: req.user!.id,
-                    podcastId: podcast.id,
-                },
-            });
-
-            logger.debug(`   User subscribed to existing podcast`);
-            return res.json({
-                success: true,
-                podcast: {
-                    id: podcast.id,
-                    title: podcast.title,
-                },
-                message: "Subscribed successfully",
-            });
-        }
-
-        // Parse RSS feed to get podcast and episodes
-        logger.debug(`   Parsing RSS feed...`);
-        const feedData = await rssParserService.parseFeed(finalFeedUrl);
-        const { podcast: podcastData, episodes } = feedData;
-        const feedMetadata = resolveParsedFeedMetadata(feedData);
-
-        // Create podcast in database
-        logger.debug(`    Saving podcast to database...`);
-        const finalItunesId = itunesId || podcastData.itunesId;
-        logger.debug(`   iTunes ID to save: ${finalItunesId || "NONE"}`);
-
-        podcast = await prisma.podcast.create({
-            data: {
-                feedUrl: finalFeedUrl,
-                title: podcastData.title,
-                author: podcastData.author,
-                description: podcastData.description,
-                imageUrl: podcastData.imageUrl,
-                itunesId: finalItunesId,
-                language: podcastData.language,
-                explicit: podcastData.explicit || false,
-                episodeCount: episodes.length,
-                feedEtag: feedMetadata.etag ?? null,
-                feedLastModified: feedMetadata.lastModified ?? null,
-            },
-        });
-
-        logger.debug(`   Podcast created: ${podcast.id}`);
-        logger.debug(`   iTunes ID saved: ${podcast.itunesId || "NONE"}`);
-
-        // Save episodes
-        logger.debug(`    Saving ${episodes.length} episodes...`);
-        await prisma.podcastEpisode.createMany({
-            data: episodes.map((ep) => ({
-                podcastId: podcast!.id,
-                guid: ep.guid,
-                title: ep.title,
-                description: ep.description,
-                audioUrl: ep.audioUrl,
-                duration: ep.duration,
-                publishedAt: ep.publishedAt,
-                episodeNumber: ep.episodeNumber,
-                season: ep.season,
-                imageUrl: ep.imageUrl,
-                fileSize: ep.fileSize,
-                mimeType: ep.mimeType,
-            })),
-            skipDuplicates: true,
-        });
-
-        logger.debug(`   Episodes saved`);
-
-        // Subscribe user
-        await prisma.podcastSubscription.create({
-            data: {
-                userId: req.user!.id,
-                podcastId: podcast.id,
-            },
-        });
-
-        logger.debug(`   User subscribed successfully`);
-
-        res.json({
-            success: true,
-            podcast: {
-                id: podcast.id,
-                title: podcast.title,
-            },
-            message: "Subscribed successfully",
-        });
-    } catch (error: any) {
-        logger.error("Error subscribing to podcast:", error);
-        res.status(500).json({
-            error: "Failed to subscribe to podcast",
-        });
+        return res.json({ success: true, ...result });
+    } catch {
+        subscriptionLog.error("Podcast subscription failed");
+        return sendInternalRouteError(res, "Failed to subscribe to podcast");
     }
 });
 
