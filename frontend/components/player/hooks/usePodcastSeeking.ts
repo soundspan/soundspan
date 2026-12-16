@@ -69,6 +69,7 @@ function reloadForSeek(seek: Seek) {
         audioEngine.off("loaderror", failed);
         refs.seekReloadListenerRef.current = null;
         refs.seekReloadInProgressRef.current = false;
+        refs.isSeekingRef.current = false;
     };
     const loaded = () => {
         done();
@@ -81,6 +82,9 @@ function reloadForSeek(seek: Seek) {
     const timeout = setTimeout(failed, AUDIO_LOAD_TIMEOUT_MS);
     signal.addEventListener("abort", done, { once: true });
     refs.seekReloadListenerRef.current = loaded;
+    // A progress refresh reruns the load effect. The seek owns playback
+    // until this reload has settled, including across repeated scrubs.
+    refs.isSeekingRef.current = true;
     refs.seekReloadInProgressRef.current = true;
     audioEngine.on("load", loaded);
     audioEngine.on("loaderror", failed);

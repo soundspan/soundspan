@@ -723,6 +723,15 @@ mock.module("@/lib/audio-state-context", {
     },
 });
 
+// Match the stable useState setters returned by the playback provider.
+const setCanSeek = (value: boolean) => {
+    playbackState.canSeek = value;
+    playbackCalls.setCanSeek.push(value);
+};
+const setDownloadProgress = (value: number | null) => {
+    playbackCalls.setDownloadProgress.push(value);
+};
+
 mock.module("@/lib/audio-playback-context", {
     exports: {
         usePlaybackStatus: () => ({
@@ -757,13 +766,8 @@ mock.module("@/lib/audio-playback-context", {
                 playbackCalls.setTargetSeekPosition.push(value);
             },
             canSeek: playbackState.canSeek,
-            setCanSeek: (value: boolean) => {
-                playbackState.canSeek = value;
-                playbackCalls.setCanSeek.push(value);
-            },
-            setDownloadProgress: (value: number | null) => {
-                playbackCalls.setDownloadProgress.push(value);
-            },
+            setCanSeek,
+            setDownloadProgress,
             setStreamProfile: (value: unknown) => {
                 playbackCalls.setStreamProfile.push(value);
             },
@@ -2364,9 +2368,16 @@ for (const paused of [true, false]) {
         const plays = engine.playCalls;
         emitSeek(300);
         emitSeek(303);
+        audioState.currentPodcast = {
+            id: "show:ep1",
+            duration: 1800,
+            progress: { currentTime: 303 },
+        };
+        rerenderOrchestrator();
         await flushAsync();
         mock.timers.tick(300);
         await flushAsync();
+        assert.equal(engine.playCalls, plays);
         engine.emit("load", { durationSec: 1800 });
         await flushAsync();
         assert.equal(engine.playCalls - plays, paused ? 0 : 1);
