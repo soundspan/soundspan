@@ -99,7 +99,9 @@ Configure stream/transcode quality and cache behavior in Settings.
 
 For local playback, soundspan checks the source path, byte size and modification time before reusing a transcode. A missing file returns **Track not available**. Replacing a recording with one that has exactly the same path, size and modification time can leave a cached copy in use. Change the file’s modification time to force a fresh check. Soundspan does not hash the entire recording at each seek.
 
-Player quality badges show active source details (codec/bitrate or bit depth/sample rate).
+Player quality badges show the codec and bitrate or the bit depth and sample rate. The mini player and full player share lookups for the same listener and track. For local playback, the badge prefers the playback version when available. Stream Info also shows the source file details.
+
+TIDAL and YouTube Music badges show **Unknown** while quality information is missing. A YouTube Music lookup follows the public or linked connection selected for the current video. Quality settings can change these estimates while a track plays. The badge does not measure the audio bytes in transit.
 
 ### Volume Leveling
 

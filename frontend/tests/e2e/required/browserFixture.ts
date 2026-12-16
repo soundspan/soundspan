@@ -186,6 +186,8 @@ function libraryResponse(route: Route, path: string) {
             return route.fulfill({
                 json: {
                     codec: "PCM",
+                    bitrate: 64,
+                    channels: 1,
                     lossless: true,
                     sampleRate: 8000,
                     bitDepth: 8,

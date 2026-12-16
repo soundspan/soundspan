@@ -1,3 +1,4 @@
+import { isTidalId, isVideoId } from "./providerIds";
 import type { StreamingProvider } from "@/lib/providerStatus";
 import { api } from "@/lib/api";
 import {
@@ -65,10 +66,6 @@ type Match =
 type Matches = Record<number, Match>;
 type Persisted = Record<StreamingProvider, Map<string, Match>>;
 
-function isTidalId(id: unknown): id is number {
-    return typeof id === "number" && Number.isSafeInteger(id) && id > 0;
-}
-
 function tidalMatch(id: number, duration: number): Match | null {
     if (!isTidalId(id)) return null;
     return {
@@ -76,11 +73,6 @@ function tidalMatch(id: number, duration: number): Match | null {
         tidalTrackId: id,
         duration: positiveDuration(duration) ?? 0,
     };
-}
-
-// Keep matching consistent with the sidecar's stream and proxy validation.
-function isVideoId(value: unknown): value is string {
-    return typeof value === "string" && /^[A-Za-z0-9_-]{11}$/.test(value);
 }
 
 /** Only a playable TIDAL identifier takes priority over the fallback. */

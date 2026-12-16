@@ -1,3 +1,4 @@
+import { readLocalQuality } from "./playbackQuality";
 import { isRemoteTrack } from "../trackRef";
 import type {
     AlbumPreferenceResponse,
@@ -426,15 +427,16 @@ export function WithLibrary<TBase extends ApiClientConstructor>(Base: TBase) {
             options?: {
                 playback?: boolean;
                 quality?: "original" | "high" | "medium" | "low";
+                signal?: AbortSignal;
             },
-        ): Promise<{
-            codec: string | null;
-            bitrate: number | null;
-            sampleRate: number | null;
-            bitDepth: number | null;
-            lossless: boolean | null;
-            channels: number | null;
-        }> {
+        ) {
+            if (
+                !trackId.trim() ||
+                trackId === "." ||
+                trackId === ".." ||
+                /[/\\]/.test(trackId)
+            )
+                throw new Error("Invalid local track identifier");
             const params = new URLSearchParams();
             if (options?.playback) {
                 params.set("playback", "true");
@@ -443,9 +445,11 @@ export function WithLibrary<TBase extends ApiClientConstructor>(Base: TBase) {
                 params.set("quality", options.quality);
             }
             const suffix = params.toString();
-            return this.get(
-                `/library/tracks/${trackId}/audio-info${suffix ? `?${suffix}` : ""}`,
+            const data = await this.request<unknown>(
+                `/library/tracks/${encodeURIComponent(trackId)}/audio-info${suffix ? `?${suffix}` : ""}`,
+                { signal: options?.signal },
             );
+            return readLocalQuality(data);
         }
 
         // -----------------------------------------------------------------------

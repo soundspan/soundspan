@@ -36,6 +36,7 @@ let listener: string | null;
 let session = 0;
 let load: () => Promise<Reply>;
 let write: (changes: Partial<UserSettings>) => Promise<Reply>;
+let quality: (signal: AbortSignal) => Promise<string>;
 const reads: AbortSignal[] = [];
 const writes: Partial<UserSettings>[] = [];
 const logged: unknown[][] = [];
@@ -45,6 +46,7 @@ beforeEach(() => {
     writes.length = 0;
     logged.length = 0;
     load = async () => stored(listener ?? "signed-out");
+    quality = async () => "old";
     write = async (changes) => ({
         ...stored(listener ?? "signed-out"),
         ...changes,
@@ -66,9 +68,33 @@ mock.module("@/lib/logger", {
         }),
     },
 });
+mock.module("@/lib/audio-context", {
+    exports: {
+        useAudioState: () => ({
+            currentTrack: { id: "local" },
+            playbackType: "track",
+        }),
+        usePlaybackStatus: () => ({
+            streamProfile: { sourceType: "local", mode: "direct" },
+        }),
+    },
+});
 mock.module("@/lib/api", {
     exports: {
         api: {
+            getLocalTrackAudioInfo: async (
+                _id: string,
+                {
+                    playback,
+                    signal,
+                }: { playback: boolean; signal: AbortSignal },
+            ) => ({
+                codec: playback ? await quality(signal) : "source",
+                bitrate: null,
+                bitDepth: null,
+                sampleRate: null,
+                lossless: false,
+            }),
             captureSession: () => {
                 const owner = listener;
                 const generation = session;
@@ -129,6 +155,17 @@ function stubAccount({ settings, onUpdate }: Props) {
             "button",
             { onClick: () => onUpdate({ showTidalExplore: false }) },
             "Hide provider",
+        ),
+        React.createElement(
+            "button",
+            {
+                onClick: () =>
+                    onUpdate({
+                        playbackQuality: "high",
+                        tidalStreamingQuality: "LOSSLESS",
+                    }),
+            },
+            "Change quality",
         ),
     );
 }
@@ -249,6 +286,85 @@ test("the editor cancels the old listener's read and rejects a response for a di
     assert.equal(view.shows("second"), false);
     assert.equal(view.has("Retry"), true);
     assert.equal(view.has("Save"), false);
+});
+
+async function mountPlayers(t: TestContext, client: QueryClient) {
+    const { createRoot } = await import("react-dom/client");
+    const { useStreamBitrate } = await import("../../hooks/useStreamBitrate");
+    const players = createRoot(document.createElement("div"));
+    const badges: (string | undefined)[] = [];
+    function Player({ id }: { id: number }) {
+        badges[id] = useStreamBitrate().qualityBadge?.label;
+        return null;
+    }
+    await React.act(async () =>
+        players.render(
+            React.createElement(
+                QueryClientProvider,
+                { client },
+                React.createElement(Player, { id: 0 }),
+                React.createElement(Player, { id: 1 }),
+            ),
+        ),
+    );
+    t.after(async () => {
+        await React.act(async () => players.unmount());
+    });
+    return badges;
+}
+
+test("a saved quality updates both mounted players without a track change", async (t) => {
+    const { client, click } = await mount(t);
+    const badges = await mountPlayers(t, client);
+    await until(() => badges[0] === "OLD" && badges[1] === "OLD");
+    const next = mock.fn(async () => "better");
+    quality = next;
+    await click("Change quality");
+    await click("Save");
+    await until(() => badges[0] === "BETTER" && badges[1] === "BETTER");
+    assert.equal(next.mock.callCount(), 1);
+});
+
+test("a quality save cancels the pending reading and discards a late reply", async (t) => {
+    const { client, click } = await mount(t);
+    const pending = Promise.withResolvers<string>();
+    let signal: AbortSignal | undefined;
+    quality = (active) => {
+        signal = active;
+        return pending.promise;
+    };
+    const badges = await mountPlayers(t, client);
+    await until(() => !!signal);
+    quality = async () => "next";
+    await click("Change quality");
+    await click("Save");
+    assert.equal(signal?.aborted, true);
+    await React.act(async () => pending.resolve("previous"));
+    await until(() => badges[0] === "NEXT" && badges[1] === "NEXT");
+});
+
+test("saving quality clears only this listener's affected playback readings", async (t) => {
+    const { client, click } = await mount(t);
+    const set = (
+        id: string,
+        kind: "local" | "playback" | "tidal" | "youtube",
+    ) => {
+        const key = queryKeys.playbackQuality(id, kind, { id: "current" });
+        client.setQueryData(key, "previous");
+        return () => client.getQueryData(key);
+    };
+    const audio = set("first", "playback");
+    const source = set("first", "local");
+    const tidal = set("first", "tidal");
+    const yt = set("first", "youtube");
+    const other = set("other", "playback");
+    await click("Change quality");
+    await click("Save");
+    assert.equal(audio(), undefined);
+    assert.equal(tidal(), undefined);
+    assert.equal(source(), "previous");
+    assert.equal(yt(), "previous");
+    assert.equal(other(), "previous");
 });
 
 test("saved opt-outs supersede older preference reads even when the next settings request fails", async (t) => {

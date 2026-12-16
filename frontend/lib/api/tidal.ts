@@ -1,3 +1,5 @@
+import { isTidalId } from "../providerIds";
+import { readTidalQuality } from "./playbackQuality";
 import {
     readTidalShelves,
     readTidalGenres,
@@ -126,25 +128,22 @@ export function WithTidal<TBase extends ApiClientConstructor>(Base: TBase) {
             return url;
         }
 
-        /**
-         * Fetch stream metadata (quality, codec) for a TIDAL track.
-         */
+        /** Read the listener's TIDAL quality until the player leaves the track. */
         async getTidalStreamInfo(
             trackId: number,
             quality?: string,
-        ): Promise<{
-            trackId: number;
-            quality: string;
-            acodec: string;
-            content_type: string;
-            bit_depth?: number;
-            sample_rate?: number;
-        }> {
-            const params = new URLSearchParams();
-            if (quality) params.set("quality", quality);
-            const qs = params.toString();
-            const suffix = qs ? `?${qs}` : "";
-            return this.get(`/tidal-streaming/stream-info/${trackId}${suffix}`);
+            signal?: AbortSignal,
+        ) {
+            if (!isTidalId(trackId))
+                throw new Error("Invalid TIDAL track identifier");
+            const suffix = quality
+                ? "?" + new URLSearchParams({ quality })
+                : "";
+            const data = await this.request<unknown>(
+                `/tidal-streaming/stream-info/${trackId}${suffix}`,
+                { signal },
+            );
+            return readTidalQuality(data, trackId);
         }
 
         // ── TIDAL Browse ──────────────────────────────────────────────

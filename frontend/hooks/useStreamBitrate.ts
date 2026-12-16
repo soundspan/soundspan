@@ -1,9 +1,18 @@
-import { useState, useEffect } from "react";
-import { useAudioState, usePlaybackStatus } from "@/lib/audio-context";
+import { skipToken, useQuery } from "@tanstack/react-query";
+import {
+    useAudioState,
+    usePlaybackStatus,
+    type Track,
+} from "@/lib/audio-context";
+import type { PlaybackStreamProfile } from "@/lib/audio-playback-context";
+import { queryKeys } from "@/lib/queryKeys";
+import { PROVIDER_STATUS_POSITIVE_TTL_MS } from "@/lib/providerStatus";
+import { useProviderStatus } from "./useProviderStatus";
 import { api } from "@/lib/api";
 
 // ── TIDAL stream quality info ──────────────────────────────────────
 
+/** TIDAL tier, codec and available lossless measurements. */
 export interface TidalStreamQuality {
     /** Quality tier: HIGH, LOSSLESS, HI_RES_LOSSLESS, etc. */
     quality: string;
@@ -17,6 +26,7 @@ export interface TidalStreamQuality {
 
 // ── Local track quality info ───────────────────────────────────────
 
+/** Source or playback quality from a local file or peer track row. */
 export interface LocalTrackQuality {
     /** Codec name: FLAC, MPEG 1 Layer 3, AAC, Vorbis, etc. */
     codec: string;
@@ -45,119 +55,116 @@ const CODEC_FRIENDLY_NAMES: Record<string, string> = {
     DSD: "DSD",
 };
 
-// Shared across all hook instances so Mini/Full players do not duplicate requests.
-const ytInfoCache = new Map<string, { abr: number; acodec: string }>();
-const ytInfoInFlight = new Map<
-    string,
-    Promise<{ abr: number; acodec: string }>
->();
-const tidalInfoCache = new Map<number, TidalStreamQuality>();
-const tidalInfoInFlight = new Map<number, Promise<TidalStreamQuality>>();
-const localInfoCache = new Map<string, LocalTrackQuality>();
-const localInfoInFlight = new Map<string, Promise<LocalTrackQuality>>();
-const localPlaybackInfoCache = new Map<string, LocalTrackQuality>();
-const localPlaybackInfoInFlight = new Map<string, Promise<LocalTrackQuality>>();
+type Target =
+    | { source: "local" | "playback"; id: string }
+    | { source: "youtube"; id: string; usePublic: boolean; checkedAt: number }
+    | { source: "tidal"; id: number; checkedAt: number };
 
-function fetchYtStreamInfo(
-    videoId: string,
-): Promise<{ abr: number; acodec: string }> {
-    const cached = ytInfoCache.get(videoId);
-    if (cached) return Promise.resolve(cached);
-
-    const inFlight = ytInfoInFlight.get(videoId);
-    if (inFlight) return inFlight;
-
-    const request = api
-        .getYtMusicStreamInfo(videoId)
-        .then((info) => {
-            const normalized = {
-                abr: info.abr,
-                acodec: info.acodec,
-            };
-            ytInfoCache.set(videoId, normalized);
-            return normalized;
-        })
-        .finally(() => {
-            ytInfoInFlight.delete(videoId);
-        });
-
-    ytInfoInFlight.set(videoId, request);
-    return request;
+interface Reading {
+    bitrate?: number;
+    codec?: string;
+    tidalQuality?: TidalStreamQuality;
+    localQuality?: LocalTrackQuality;
 }
 
-function fetchTidalStreamInfo(trackId: number): Promise<TidalStreamQuality> {
-    const cached = tidalInfoCache.get(trackId);
-    if (cached) return Promise.resolve(cached);
-
-    const inFlight = tidalInfoInFlight.get(trackId);
-    if (inFlight) return inFlight;
-
-    const request = api
-        .getTidalStreamInfo(trackId)
-        .then((info) => {
-            const normalized: TidalStreamQuality = {
+async function readQuality(
+    target: Target,
+    signal: AbortSignal,
+): Promise<Reading> {
+    if (target.source === "youtube") {
+        const { abr, acodec } = await api.getYtMusicStreamInfo(
+            target.id,
+            undefined,
+            { signal, usePublic: target.usePublic },
+        );
+        return { bitrate: abr, codec: acodec };
+    }
+    if (target.source === "tidal") {
+        const info = await api.getTidalStreamInfo(target.id, undefined, signal);
+        return {
+            tidalQuality: {
                 quality: info.quality,
                 codec: info.acodec,
-                bitDepth: info.bit_depth,
-                sampleRate: info.sample_rate,
-            };
-            tidalInfoCache.set(trackId, normalized);
-            return normalized;
-        })
-        .finally(() => {
-            tidalInfoInFlight.delete(trackId);
-        });
-
-    tidalInfoInFlight.set(trackId, request);
-    return request;
+                bitDepth: info.bit_depth ?? undefined,
+                sampleRate: info.sample_rate ?? undefined,
+            },
+        };
+    }
+    const info = await api.getLocalTrackAudioInfo(target.id, {
+        playback: target.source === "playback",
+        signal,
+    });
+    return {
+        localQuality: {
+            codec: info.codec || "Unknown",
+            bitrate: info.bitrate,
+            sampleRate: info.sampleRate,
+            bitDepth: info.bitDepth,
+            lossless: info.lossless ?? false,
+        },
+    };
 }
 
-function fetchLocalTrackQuality(
-    trackId: string,
-    options: { playback: boolean },
-): Promise<LocalTrackQuality> {
-    const cache = options.playback ? localPlaybackInfoCache : localInfoCache;
-    const inFlightMap = options.playback
-        ? localPlaybackInfoInFlight
-        : localInfoInFlight;
-    const cached = cache.get(trackId);
-    if (cached) return Promise.resolve(cached);
+function useQuality(userId: string, target: Target | null) {
+    const result = useQuery({
+        queryKey: queryKeys.playbackQuality(
+            userId,
+            target?.source ?? "local",
+            target,
+        ),
+        queryFn:
+            userId && target
+                ? async ({ signal }) => {
+                      const data = await readQuality(target, signal);
+                      signal.throwIfAborted();
+                      return data;
+                  }
+                : skipToken,
+        retry: false,
+        staleTime: PROVIDER_STATUS_POSITIVE_TTL_MS,
+        gcTime: PROVIDER_STATUS_POSITIVE_TTL_MS,
+    });
+    return userId && target && result.isSuccess ? result.data : null;
+}
 
-    const inFlight = inFlightMap.get(trackId);
-    if (inFlight) return inFlight;
-
-    const request = api
-        .getLocalTrackAudioInfo(trackId, {
-            playback: options.playback,
-        })
-        .then((info) => {
-            const normalized: LocalTrackQuality = {
-                codec: info.codec || "Unknown",
-                bitrate: info.bitrate,
-                sampleRate: info.sampleRate,
-                bitDepth: info.bitDepth,
-                lossless: info.lossless ?? false,
-            };
-            cache.set(trackId, normalized);
-            return normalized;
-        })
-        .finally(() => {
-            inFlightMap.delete(trackId);
-        });
-
-    inFlightMap.set(trackId, request);
-    return request;
+function sourceTarget(
+    track: Track | null,
+    access: ReturnType<typeof useProviderStatus>,
+    loaded: PlaybackStreamProfile["youtube"],
+): Target | null {
+    if (!track || !access.userId) return null;
+    const { available, isStatusResolved, checkedAt, status } = access;
+    const { streamSource, tidalTrackId, youtubeVideoId, id } = track;
+    if (streamSource === "youtube") {
+        if (!isStatusResolved || !available || !youtubeVideoId) return null;
+        const pinned = loaded?.videoId === youtubeVideoId ? loaded : undefined;
+        if (pinned?.usePublic === false && !status?.authenticated) return null;
+        return {
+            source: "youtube",
+            id: youtubeVideoId,
+            usePublic: pinned?.usePublic ?? !status?.authenticated,
+            checkedAt,
+        };
+    }
+    if (streamSource === "tidal") {
+        if (!isStatusResolved || !available || !tidalTrackId) return null;
+        return { source: "tidal", id: tidalTrackId, checkedAt };
+    }
+    if (streamSource && streamSource !== "peer") return null;
+    return id && !id.startsWith("lastfm-") ? { source: "local", id } : null;
 }
 
 /**
- * Executes friendlyCodecName.
+ * Use a short label for known codecs. Preserve unrecognized names as text.
  */
 export function friendlyCodecName(raw: string): string {
-    return CODEC_FRIENDLY_NAMES[raw] || raw;
+    return Object.hasOwn(CODEC_FRIENDLY_NAMES, raw)
+        ? CODEC_FRIENDLY_NAMES[raw]
+        : raw;
 }
 
 /**
- * Executes formatSampleRateKHz.
+ * Format a positive sample rate in kilohertz with at most one decimal place.
  */
 export function formatSampleRateKHz(hz?: number | null): string | null {
     if (!hz || !Number.isFinite(hz) || hz <= 0) return null;
@@ -176,17 +183,12 @@ function normalizeCodecLabel(raw?: string | null): string | null {
 }
 
 /**
- * Executes resolveEffectiveLocalPlaybackQuality.
+ * Prefer the playback representation for a direct local stream.
  */
 export function resolveEffectiveLocalPlaybackQuality(input: {
     sourceQuality: LocalTrackQuality | null;
     playbackQuality: LocalTrackQuality | null;
-    streamProfile: {
-        mode: "direct";
-        sourceType: "local" | "peer" | "tidal" | "ytmusic" | "unknown";
-        codec: string | null;
-        bitrateKbps: number | null;
-    } | null;
+    streamProfile: PlaybackStreamProfile | null;
 }): LocalTrackQuality | null {
     if (!input.streamProfile || input.streamProfile.sourceType !== "local") {
         return input.sourceQuality;
@@ -196,7 +198,7 @@ export function resolveEffectiveLocalPlaybackQuality(input: {
 }
 
 /**
- * Executes isLikelyLosslessTidal.
+ * Recognize lossless TIDAL streams by measured depth and rate, tier or codec.
  */
 export function isLikelyLosslessTidal(quality: TidalStreamQuality): boolean {
     if (quality.bitDepth && quality.sampleRate) return true;
@@ -211,7 +213,7 @@ export function isLikelyLosslessTidal(quality: TidalStreamQuality): boolean {
 }
 
 /**
- * Executes estimateTidalLossyBitrateKbps.
+ * Estimate lossy bitrate from the TIDAL quality tier.
  */
 export function estimateTidalLossyBitrateKbps(
     qualityTier?: string,
@@ -224,7 +226,7 @@ export function estimateTidalLossyBitrateKbps(
 }
 
 /**
- * Executes formatTidalQualityBadge.
+ * Format available quality measurements or the TIDAL bitrate estimate.
  */
 export function formatTidalQualityBadge(
     quality?: TidalStreamQuality | null,
@@ -254,7 +256,7 @@ export function formatTidalQualityBadge(
 }
 
 /**
- * Executes formatLocalQualityBadge.
+ * Label local audio by sample rate for lossless formats and bitrate for lossy formats.
  */
 export function formatLocalQualityBadge(
     quality?: LocalTrackQuality | null,
@@ -278,7 +280,7 @@ export function formatLocalQualityBadge(
 }
 
 /**
- * Executes formatYtQualityBadge.
+ * Format the available YouTube Music codec and bitrate.
  */
 export function formatYtQualityBadge(
     codec?: string | null,
@@ -294,16 +296,18 @@ export function formatYtQualityBadge(
     return null;
 }
 
+/** Player badge appearance and formatted quality. */
 export interface PlaybackQualityBadge {
     variant: "tidal" | "youtube" | "local";
     label: string;
 }
 
+/** Supported sources for choosing a player badge. */
 export type PlaybackStreamSource =
     "local" | "peer" | "tidal" | "youtube" | "youtube-direct";
 
 /**
- * Executes resolvePlaybackQualityBadge.
+ * Select the badge for a track using the available quality fields.
  */
 export function resolvePlaybackQualityBadge(input: {
     streamSource?: PlaybackStreamSource;
@@ -339,7 +343,7 @@ export function resolvePlaybackQualityBadge(input: {
 }
 
 /**
- * Executes resolvePlaybackQualityBadgeFromStreamSource.
+ * Label a queued remote track before player measurements are available.
  */
 export function resolvePlaybackQualityBadgeFromStreamSource(
     streamSource: PlaybackStreamSource | undefined,
@@ -353,198 +357,46 @@ export function resolvePlaybackQualityBadgeFromStreamSource(
     });
 }
 
-/**
- * Returns audio quality metadata for the currently playing track:
- *   - YouTube Music: bitrate (kbps) + codec
- *   - TIDAL: quality tier + codec + bit depth / sample rate
- *   - Local: codec + bitrate / bit depth / sample rate
- *
- * Fetches info from the backend the first time a track starts
- * playing and caches results so repeat plays don't trigger extra
- * requests.
- */
-export function useStreamBitrate(): {
-    bitrate: number | null;
-    codec: string | null;
-    tidalQuality: TidalStreamQuality | null;
-    localQuality: LocalTrackQuality | null;
-    qualityBadge: PlaybackQualityBadge | null;
-} {
+/** Share a listener's quality probes. File statistics describe the source and the badge prefers the playback representation. */
+export function useStreamBitrate() {
     const { currentTrack, playbackType } = useAudioState();
     const { streamProfile } = usePlaybackStatus();
-    const [bitrate, setBitrate] = useState<number | null>(null);
-    const [codec, setCodec] = useState<string | null>(null);
-    const [tidalQuality, setTidalQuality] = useState<TidalStreamQuality | null>(
-        null,
+    const track = playbackType === "track" ? currentTrack : null;
+    const source = track?.streamSource;
+    const access = useProviderStatus(source === "tidal" ? "tidal" : "youtube", {
+        enabled: source === "youtube" || source === "tidal",
+        trackId: track?.id,
+    });
+    const target = sourceTarget(track, access, streamProfile?.youtube);
+    const direct =
+        !source &&
+        streamProfile?.sourceType === "local" &&
+        streamProfile.mode === "direct";
+    const reading = useQuality(access.userId, target);
+    const playback = useQuality(
+        access.userId,
+        direct && target?.source === "local"
+            ? { source: "playback", id: target.id }
+            : null,
     );
-    const [localQuality, setLocalQuality] = useState<LocalTrackQuality | null>(
-        null,
-    );
-    const [localPlaybackQuality, setLocalPlaybackQuality] =
-        useState<LocalTrackQuality | null>(null);
-
-    // ── YouTube Music stream info ──────────────────────────────────
-    useEffect(() => {
-        if (
-            playbackType !== "track" ||
-            !currentTrack ||
-            currentTrack.streamSource !== "youtube" ||
-            !currentTrack.youtubeVideoId
-        ) {
-            setBitrate(null);
-            setCodec(null);
-            return;
-        }
-
-        const videoId = currentTrack.youtubeVideoId;
-        let cancelled = false;
-
-        fetchYtStreamInfo(videoId)
-            .then((info) => {
-                if (cancelled) return;
-                setBitrate(info.abr);
-                setCodec(info.acodec);
-            })
-            .catch(() => {
-                if (!cancelled) {
-                    setBitrate(null);
-                    setCodec(null);
-                }
-            });
-
-        return () => {
-            cancelled = true;
-        };
-    }, [currentTrack, playbackType]);
-
-    // ── TIDAL stream info ──────────────────────────────────────────
-    useEffect(() => {
-        if (
-            playbackType !== "track" ||
-            !currentTrack ||
-            currentTrack.streamSource !== "tidal" ||
-            !currentTrack.tidalTrackId
-        ) {
-            setTidalQuality(null);
-            return;
-        }
-
-        const trackId = currentTrack.tidalTrackId;
-        let cancelled = false;
-
-        fetchTidalStreamInfo(trackId)
-            .then((quality) => {
-                if (cancelled) return;
-                setTidalQuality(quality);
-            })
-            .catch(() => {
-                if (!cancelled) setTidalQuality(null);
-            });
-
-        return () => {
-            cancelled = true;
-        };
-    }, [currentTrack, playbackType]);
-
-    // ── Local track quality info ───────────────────────────────────
-    useEffect(() => {
-        // Local tracks have no streamSource (or streamSource === "local")
-        // and always have an id that isn't a synthetic lastfm-* id.
-        // Peer tracks are library rows synced from a federation peer:
-        // their quality metadata lives on the local Track row, so they
-        // use the same metadata lookup as local tracks.
-        const isLocal =
-            playbackType === "track" &&
-            currentTrack &&
-            (!currentTrack.streamSource ||
-                currentTrack.streamSource === "peer") &&
-            currentTrack.id &&
-            !currentTrack.id.startsWith("lastfm-");
-
-        if (!isLocal) {
-            setLocalQuality(null);
-            return;
-        }
-
-        const trackId = currentTrack!.id;
-        let cancelled = false;
-
-        fetchLocalTrackQuality(trackId, { playback: false })
-            .then((quality) => {
-                if (cancelled) return;
-                setLocalQuality(quality);
-            })
-            .catch(() => {
-                if (!cancelled) setLocalQuality(null);
-            });
-
-        return () => {
-            cancelled = true;
-        };
-    }, [currentTrack, playbackType]);
-
-    // ── Local playback-target quality info (direct mode) ───────────
-    useEffect(() => {
-        const isLocalDirectPlayback =
-            playbackType === "track" &&
-            !!currentTrack &&
-            !currentTrack.streamSource &&
-            !!currentTrack.id &&
-            !currentTrack.id.startsWith("lastfm-") &&
-            streamProfile?.sourceType === "local" &&
-            streamProfile.mode === "direct";
-
-        if (!isLocalDirectPlayback) {
-            setLocalPlaybackQuality(null);
-            return;
-        }
-
-        const trackId = currentTrack!.id;
-        let cancelled = false;
-
-        fetchLocalTrackQuality(trackId, { playback: true })
-            .then((quality) => {
-                if (cancelled) return;
-                setLocalPlaybackQuality(quality);
-            })
-            .catch(() => {
-                if (!cancelled) setLocalPlaybackQuality(null);
-            });
-
-        return () => {
-            cancelled = true;
-        };
-    }, [currentTrack, playbackType, streamProfile]);
-
-    const effectiveLocalQuality =
-        playbackType === "track" && currentTrack
-            ? resolveEffectiveLocalPlaybackQuality({
-                  sourceQuality: localQuality,
-                  playbackQuality: localPlaybackQuality,
-                  streamProfile:
-                      !currentTrack.streamSource &&
-                      streamProfile?.sourceType === "local"
-                          ? streamProfile
-                          : null,
-              })
-            : null;
-
+    const bitrate = reading?.bitrate ?? null;
+    const codec = reading?.codec ?? null;
+    const tidalQuality = reading?.tidalQuality ?? null;
+    const localQuality = reading?.localQuality ?? null;
+    const effective = resolveEffectiveLocalPlaybackQuality({
+        sourceQuality: localQuality,
+        playbackQuality: playback?.localQuality ?? null,
+        streamProfile: direct ? streamProfile : null,
+    });
     const qualityBadge =
-        playbackType === "track" && currentTrack
+        track && access.userId
             ? resolvePlaybackQualityBadge({
-                  streamSource: currentTrack.streamSource,
+                  streamSource: source,
                   tidalQuality,
-                  localQuality: effectiveLocalQuality,
+                  localQuality: effective,
                   codec,
                   bitrate,
               })
             : null;
-
-    return {
-        bitrate,
-        codec,
-        tidalQuality,
-        localQuality,
-        qualityBadge,
-    };
+    return { bitrate, codec, tidalQuality, localQuality, qualityBadge };
 }

@@ -6,6 +6,7 @@ test("native audio advances, pauses, seeks, resumes and changes tracks", async (
     page,
 }) => {
     await openQueue(page);
+    await expect(page.getByText("WAV · 8/8kHz", { exact: true })).toBeVisible();
     await transport(page, "Play").click();
     await advancing(page, tracks[0].id);
     await transport(page, "Pause").click();
