@@ -1,11 +1,6 @@
 import { createHash } from "node:crypto";
-import { createRequire } from "node:module";
+import { parseScript, ts } from "./typescript-source.mjs";
 
-// Use the compiler installed from the backend lockfile. The root has no install.
-const requireBackend = createRequire(
-    new URL("../../backend/package.json", import.meta.url),
-);
-const ts = requireBackend("typescript");
 const maxNodes = 500_000;
 
 function identifier(name) {
@@ -89,17 +84,5 @@ function collect(source) {
 
 /** Measure implementations without evaluating source. Reject partial syntax trees. */
 export function measureScript(file, text) {
-    const source = ts.createSourceFile(
-        file,
-        text.replaceAll("\r\n", "\n"),
-        ts.ScriptTarget.Latest,
-        true,
-    );
-    if (source.parseDiagnostics.length) {
-        const first = source.parseDiagnostics[0];
-        const line =
-            source.getLineAndCharacterOfPosition(first.start ?? 0).line + 1;
-        throw new Error(`Cannot parse ${file}:${line} (TS${first.code})`);
-    }
-    return collect(source);
+    return collect(parseScript(file, text));
 }
