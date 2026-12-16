@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import { openQueue, tracks } from "./browserFixture";
 import { advancing, transport, mediaState } from "./playback";
 
@@ -26,6 +26,36 @@ test("native audio advances, pauses, seeks, resumes and changes tracks", async (
     await advancing(page, tracks[1].id);
 });
 
+async function useQueueControls(page: Page) {
+    const upNext = page.getByRole("button", { name: "Up Next", exact: true });
+    await upNext.press("Space");
+    const back = page.getByRole("button", { name: "Back to player" });
+    await expect(back).toBeFocused();
+    await page.keyboard.press("Tab");
+    const focused = page.locator(":focus");
+    await expect(focused).toHaveAccessibleName("Pause");
+    await page.keyboard.press("Space");
+    await expect.poll(async () => (await mediaState(page)).paused).toBe(true);
+    await expect(back).toBeVisible();
+    await expect(focused).toHaveAccessibleName("Play");
+    await page.keyboard.press("Enter");
+    await advancing(page, tracks[1].id);
+    await back.press("Space");
+    const retired = await page.evaluate(() => {
+        const control = document.querySelector('[aria-label="Back to player"]');
+        return !control || !!control.closest("[inert]");
+    });
+    expect(retired).toBe(true);
+    await expect(focused).toHaveAccessibleName("Up Next");
+    await page.keyboard.press("Tab");
+    await expect(focused).toHaveAccessibleName("Lyrics");
+    await expect(back).toHaveCount(0);
+    await page.keyboard.press("q");
+    await expect(back).toBeFocused();
+    await back.press("Enter");
+    await expect(focused).toHaveAccessibleName("Up Next");
+}
+
 test("mini-player keyboard controls operate independently of full player", async ({
     page,
 }) => {
@@ -46,5 +76,15 @@ test("mini-player keyboard controls operate independently of full player", async
     await expect(minimize).toHaveCount(0);
     await open.press("Space");
     await expect(minimize).toBeVisible();
+    await advancing(page, tracks[1].id);
+    await useQueueControls(page);
+    const before = await mediaState(page);
+    await minimize.press("Space");
+    await page.keyboard.press("ArrowRight");
+    await expect
+        .poll(async () => (await mediaState(page)).time)
+        .toBeGreaterThan(before.time + 8);
+    await expect(open).toBeVisible();
+    await expect(minimize).toHaveCount(0);
     await advancing(page, tracks[1].id);
 });

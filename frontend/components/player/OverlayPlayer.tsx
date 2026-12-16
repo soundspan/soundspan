@@ -4,7 +4,12 @@ import { useOverlayGestures } from "./hooks/useOverlayGestures";
 import { useOverlayPlayerAudio } from "./hooks/useOverlayPlayerAudio";
 import { useMediaInfo } from "@/hooks/useMediaInfo";
 import { resolvePlaybackQualityBadgeFromStreamSource } from "@/hooks/useStreamBitrate";
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import {
+    AnimatePresence,
+    motion,
+    useIsPresent,
+    useReducedMotion,
+} from "framer-motion";
 import Image from "next/image";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -37,11 +42,8 @@ import { TidalBadge } from "@/components/ui/TidalBadge";
 import { YouTubeBadge } from "@/components/ui/YouTubeBadge";
 import { SyncBadge } from "@/components/player/SyncBadge";
 import { useListenTogether } from "@/lib/listen-together-context";
-import {
-    OVERLAY_ACTIVE_TAB_STORAGE_KEY,
-    readMigratingStorageItem,
-    writeMigratingStorageItem,
-} from "@/lib/storage-migration";
+import { useOverlayDrawer } from "./hooks/useOverlayDrawer";
+import { OverlayTabButtons } from "./overlay-tabs/OverlayTabButtons";
 import { TrackPreferenceButtons } from "./TrackPreferenceButtons";
 import { buildPreferenceMetadata } from "@/hooks/useTrackPreference";
 import { PlaylistSelector } from "@/components/ui/PlaylistSelector";
@@ -51,8 +53,6 @@ import { OverlayRelatedTab } from "./overlay-tabs/OverlayRelatedTab";
 import { frontendLogger as sharedFrontendLogger } from "@/lib/logger";
 import { toAddToPlaylistRef } from "@/lib/trackRef";
 import type { Track } from "@/lib/audio-state-context";
-
-const OVERLAY_ACTIVE_TAB_KEY = OVERLAY_ACTIVE_TAB_STORAGE_KEY;
 
 function isPlayableTrack(value: unknown): value is Track {
     if (!value || typeof value !== "object") return false;
@@ -116,6 +116,7 @@ export function OverlayPlayer() {
     const isTablet = useIsTablet();
     const isMobileOrTablet = isMobile || isTablet;
     const shouldReduceMotion = useReducedMotion();
+    const present = useIsPresent();
     const { isInGroup, isHost, syncSetTrack } = useListenTogether();
 
     // Swipe state for track skipping
@@ -123,10 +124,7 @@ export function OverlayPlayer() {
     const [isVibeLoading, setIsVibeLoading] = useState(false);
     const [isRadioLoading, setIsRadioLoading] = useState(false);
     const [isPlaylistSelectorOpen, setIsPlaylistSelectorOpen] = useState(false);
-    const [isDrawerOpen, setIsDrawerOpen] = useState(false);
-    const [activeTab, setActiveTab] = useState<"queue" | "lyrics" | "related">(
-        "queue",
-    );
+
     const { vibeEmbeddings, loading: featuresLoading } = useFeatures();
     const { title, subtitle, coverUrl, artistLink, mediaLink } =
         useMediaInfo(768);
@@ -139,6 +137,34 @@ export function OverlayPlayer() {
     );
     // Skip is queue-based: the unified queue can mix tracks and episodes.
     const canSkip = queue.length > 0;
+    const handlePlayPause = useCallback(() => {
+        if (audioError) {
+            clearAudioError();
+            resume();
+            return;
+        }
+        if (isBuffering) return;
+        if (isPlaying) {
+            pause();
+        } else {
+            resume();
+        }
+    }, [audioError, clearAudioError, isBuffering, isPlaying, pause, resume]);
+    const {
+        activeTab,
+        isDrawerOpen,
+        backRef,
+        selectedRef,
+        closeDrawer,
+        selectTab,
+    } = useOverlayDrawer(isMobileOrTablet, {
+        present,
+        canSkip,
+        previous,
+        next,
+        playPause: handlePlayPause,
+        minimize: returnToPreviousMode,
+    });
     const {
         swipeOffset,
         overlayDragOffset,
@@ -154,11 +180,10 @@ export function OverlayPlayer() {
         onPrevious: previous,
         onNext: next,
         onCloseOverlay: returnToPreviousMode,
-        onCloseDrawer: () => setIsDrawerOpen(false),
+        onCloseDrawer: closeDrawer,
     });
     const isTrackMode = playbackType === "track";
     const preferenceTrackId = isTrackMode ? currentTrack?.id : undefined;
-    const isDesktopOverlayLayout = canSkip && !isMobileOrTablet;
     // The lyrics tab mounts only while shown, so it owns its own fetch.
     const lyricsLookupTrack = useMemo(
         () =>
@@ -222,121 +247,15 @@ export function OverlayPlayer() {
         currentPodcast?.id ||
         "default";
     const artworkLayoutId = `mobile-player-artwork-${currentMediaId}`;
-    const queueTracks = queue;
-
-    const tabPanelHeightClass = "min-h-0 flex-1";
-
-    const handlePlayPause = useCallback(() => {
-        if (audioError) {
-            clearAudioError();
-            resume();
-            return;
-        }
-        if (isBuffering) return;
-        if (isPlaying) {
-            pause();
-        } else {
-            resume();
-        }
-    }, [audioError, clearAudioError, isBuffering, isPlaying, pause, resume]);
-
-    useEffect(() => {
-        const savedTab = readMigratingStorageItem(OVERLAY_ACTIVE_TAB_KEY);
-        if (
-            savedTab === "queue" ||
-            savedTab === "lyrics" ||
-            savedTab === "related"
-        ) {
-            setActiveTab(savedTab);
-        }
-    }, []);
-
-    useEffect(() => {
-        writeMigratingStorageItem(OVERLAY_ACTIVE_TAB_KEY, activeTab);
-    }, [activeTab]);
 
     useEffect(() => {
         overlayRef.current?.focus();
     }, []);
 
     useEffect(() => {
-        const onKeyDown = (event: KeyboardEvent) => {
-            const target = event.target as HTMLElement | null;
-            const tag = target?.tagName?.toLowerCase();
-            const isEditable =
-                !!target &&
-                (target.isContentEditable ||
-                    tag === "input" ||
-                    tag === "textarea" ||
-                    tag === "select");
-
-            if (isEditable) return;
-
-            if (event.key === "Escape") {
-                event.preventDefault();
-                returnToPreviousMode();
-                return;
-            }
-
-            if (event.code === "Space") {
-                event.preventDefault();
-                handlePlayPause();
-                return;
-            }
-
-            if (canSkip && event.key === "ArrowLeft") {
-                event.preventDefault();
-                previous();
-                return;
-            }
-
-            if (canSkip && event.key === "ArrowRight") {
-                event.preventDefault();
-                next();
-                return;
-            }
-
-            if (!canSkip) return;
-
-            const key = event.key.toLowerCase();
-            if (key === "q") setActiveTab("queue");
-            if (key === "l") setActiveTab("lyrics");
-            if (key === "r") setActiveTab("related");
-        };
-
-        window.addEventListener("keydown", onKeyDown);
-        return () => {
-            window.removeEventListener("keydown", onKeyDown);
-        };
-    }, [canSkip, handlePlayPause, next, previous, returnToPreviousMode]);
-
-    useEffect(() => {
-        if (!canSkip) {
-            setIsDrawerOpen(false);
-            return;
-        }
-        if (!isMobileOrTablet) {
-            setIsDrawerOpen(true);
-        }
-    }, [
-        canSkip,
-        isMobileOrTablet,
-        currentTrack?.id,
-        currentAudiobook?.id,
-        currentPodcast?.id,
-    ]);
-
-    useEffect(() => {
         if (isDrawerOpen) return;
         resetDrawerDrag();
     }, [isDrawerOpen, resetDrawerDrag]);
-
-    const handleSeek = useCallback(
-        (time: number) => {
-            seek(time);
-        },
-        [seek],
-    );
 
     const handlePlayFromQueue = useCallback(
         (index: number) => {
@@ -455,24 +374,12 @@ export function OverlayPlayer() {
         [currentTrack],
     );
 
-    const handleDrawerTabToggle = (tab: "queue" | "lyrics" | "related") => {
-        if (!isMobileOrTablet) {
-            setActiveTab(tab);
-            return;
-        }
-        if (activeTab === tab) {
-            setIsDrawerOpen((prev) => !prev);
-            return;
-        }
-        setActiveTab(tab);
-        setIsDrawerOpen(true);
-    };
-
     if (!hasMedia) return null;
 
     return (
         <motion.div
             ref={overlayRef}
+            inert={!present}
             tabIndex={-1}
             initial={
                 shouldReduceMotion
@@ -510,6 +417,7 @@ export function OverlayPlayer() {
                 cannot turn it into pull-to-refresh (React touch listeners
                 are passive, so preventDefault alone cannot stop it). */}
             <div
+                inert={isMobileOrTablet && isDrawerOpen}
                 className="flex-shrink-0 px-4 pt-3 pb-2 touch-none"
                 style={{ paddingTop: "calc(12px + env(safe-area-inset-top))" }}
                 onTouchStart={
@@ -557,6 +465,7 @@ export function OverlayPlayer() {
 
             {/* Main Content - Portrait vs Landscape */}
             <div
+                inert={isMobileOrTablet && isDrawerOpen}
                 className={cn(
                     "flex-1 min-h-0 px-4 pt-2",
                     isMobileOrTablet
@@ -714,7 +623,7 @@ export function OverlayPlayer() {
                                             progress={progress}
                                             duration={duration}
                                             currentTime={displayTime}
-                                            onSeek={handleSeek}
+                                            onSeek={seek}
                                             canSeek={canSeek}
                                             hasMedia={hasMedia}
                                             downloadProgress={downloadProgress}
@@ -1011,345 +920,242 @@ export function OverlayPlayer() {
                     }}
                 >
                     <div className="mx-auto flex w-full max-w-sm items-center justify-center gap-8 text-sm">
-                        <button
-                            onClick={() => handleDrawerTabToggle("queue")}
-                            className={cn(
-                                "border-b pb-0.5 font-medium transition-colors",
-                                activeTab === "queue"
-                                    ? "border-brand-hover text-brand-hover"
-                                    : "border-transparent text-gray-400 hover:text-white",
-                            )}
-                        >
-                            Up Next
-                        </button>
-                        <button
-                            onClick={() => handleDrawerTabToggle("lyrics")}
-                            className={cn(
-                                "border-b pb-0.5 font-medium transition-colors",
-                                activeTab === "lyrics"
-                                    ? "border-brand-hover text-brand-hover"
-                                    : "border-transparent text-gray-400 hover:text-white",
-                            )}
-                        >
-                            Lyrics
-                        </button>
-                        <button
-                            onClick={() => handleDrawerTabToggle("related")}
-                            className={cn(
-                                "border-b pb-0.5 font-medium transition-colors",
-                                activeTab === "related"
-                                    ? "border-brand-hover text-brand-hover"
-                                    : "border-transparent text-gray-400 hover:text-white",
-                            )}
-                        >
-                            Related
-                        </button>
+                        <OverlayTabButtons
+                            active={activeTab}
+                            select={selectTab}
+                            opener={selectedRef}
+                        />
                     </div>
                 </div>
             )}
 
-            {canSkip && (isMobileOrTablet || isDesktopOverlayLayout) && (
-                <AnimatePresence>
-                    {isDrawerOpen && (
-                        <motion.div
-                            key="overlay-drawer"
-                            initial={
-                                shouldReduceMotion
-                                    ? { opacity: 1, y: 0 }
-                                    : { opacity: 0, y: 28 }
-                            }
-                            animate={
-                                isMobileOrTablet
-                                    ? {
-                                          opacity: Math.max(
-                                              0.62,
-                                              1 - drawerDragOffset / 360,
-                                          ),
-                                          y: drawerDragOffset,
-                                      }
-                                    : { opacity: 1, y: 0 }
-                            }
-                            exit={
-                                shouldReduceMotion
-                                    ? { opacity: 1, y: 0 }
-                                    : {
-                                          opacity: 0,
-                                          y: isMobileOrTablet ? 92 : 28,
-                                      }
-                            }
-                            transition={
-                                isMobileOrTablet && isDrawerDragActive
-                                    ? { duration: 0 }
-                                    : { duration: shouldReduceMotion ? 0 : 0.2 }
-                            }
-                            className={cn(
-                                "absolute z-20",
-                                isMobileOrTablet
-                                    ? "inset-0 border-t border-white/[0.12] bg-[#0b0d12]/95 backdrop-blur-xl"
-                                    : "inset-y-0 right-0 w-[50%] min-w-[340px] py-24 pr-6",
-                            )}
-                        >
-                            <div
-                                className={cn(
-                                    "flex h-full w-full flex-col",
+            {canSkip && (
+                <div className="contents" inert={!isDrawerOpen}>
+                    <AnimatePresence>
+                        {isDrawerOpen && (
+                            <motion.div
+                                key="overlay-drawer"
+                                initial={
+                                    shouldReduceMotion
+                                        ? { opacity: 1, y: 0 }
+                                        : { opacity: 0, y: 28 }
+                                }
+                                animate={
                                     isMobileOrTablet
-                                        ? "mx-auto max-w-none"
-                                        : "",
+                                        ? {
+                                              opacity: Math.max(
+                                                  0.62,
+                                                  1 - drawerDragOffset / 360,
+                                              ),
+                                              y: drawerDragOffset,
+                                          }
+                                        : { opacity: 1, y: 0 }
+                                }
+                                exit={
+                                    shouldReduceMotion
+                                        ? { opacity: 1, y: 0 }
+                                        : {
+                                              opacity: 0,
+                                              y: isMobileOrTablet ? 92 : 28,
+                                          }
+                                }
+                                transition={
+                                    isMobileOrTablet && isDrawerDragActive
+                                        ? { duration: 0 }
+                                        : {
+                                              duration: shouldReduceMotion
+                                                  ? 0
+                                                  : 0.2,
+                                          }
+                                }
+                                className={cn(
+                                    "absolute z-20",
+                                    isMobileOrTablet
+                                        ? "inset-0 border-t border-white/[0.12] bg-[#0b0d12]/95 backdrop-blur-xl"
+                                        : "inset-y-0 right-0 w-[50%] min-w-[340px] py-24 pr-6",
                                 )}
                             >
-                                {isMobileOrTablet ? (
-                                    <div
-                                        className="border-b border-white/[0.08] px-3 pb-2"
-                                        style={{
-                                            paddingTop:
-                                                "calc(10px + env(safe-area-inset-top))",
-                                        }}
-                                    >
-                                        <div
-                                            className="mb-1 flex items-center gap-3 px-1 py-1.5"
-                                            role="button"
-                                            tabIndex={0}
-                                            onClick={() =>
-                                                setIsDrawerOpen(false)
-                                            }
-                                            onKeyDown={(e) => {
-                                                if (
-                                                    e.key === "Enter" ||
-                                                    e.key === " "
-                                                ) {
-                                                    e.preventDefault();
-                                                    setIsDrawerOpen(false);
-                                                }
-                                            }}
-                                        >
-                                            <div className="relative h-10 w-10 flex-shrink-0 overflow-hidden rounded-md bg-surface-hover">
-                                                {coverUrl ? (
-                                                    <Image
-                                                        src={coverUrl}
-                                                        alt={title}
-                                                        fill
-                                                        sizes="40px"
-                                                        className="object-cover"
-                                                        unoptimized
-                                                    />
-                                                ) : (
-                                                    <div className="flex h-full w-full items-center justify-center">
-                                                        <MusicIcon className="h-4 w-4 text-gray-400" />
-                                                    </div>
-                                                )}
-                                            </div>
-                                            <div className="min-w-0 flex-1">
-                                                <p className="truncate text-sm font-medium text-white">
-                                                    {title}
-                                                </p>
-                                                <div className="mt-0.5 flex min-w-0 items-center gap-1.5">
-                                                    <p className="min-w-0 truncate text-xs text-gray-400">
-                                                        {subtitle}
-                                                    </p>
-                                                    {currentTrackQualityBadge?.variant ===
-                                                        "tidal" && (
-                                                        <TidalBadge />
-                                                    )}
-                                                    {currentTrackQualityBadge?.variant ===
-                                                        "youtube" && (
-                                                        <YouTubeBadge />
-                                                    )}
-                                                </div>
-                                            </div>
-                                            <button
-                                                type="button"
-                                                onClick={(e) => {
-                                                    e.stopPropagation();
-                                                    handlePlayPause();
-                                                }}
-                                                className={cn(
-                                                    "flex h-9 w-9 items-center justify-center rounded-full transition-colors",
-                                                    audioError
-                                                        ? "bg-red-500 text-white hover:bg-red-400"
-                                                        : "bg-white text-black hover:bg-white/90",
-                                                )}
-                                                aria-label={
-                                                    audioError
-                                                        ? "Retry playback"
-                                                        : isPlaying
-                                                          ? "Pause"
-                                                          : "Play"
-                                                }
-                                                title={
-                                                    audioError
-                                                        ? "Retry playback"
-                                                        : isPlaying
-                                                          ? "Pause"
-                                                          : "Play"
-                                                }
-                                            >
-                                                {audioError ? (
-                                                    <RefreshCw className="h-4 w-4" />
-                                                ) : isBuffering ? (
-                                                    <Loader2 className="h-4 w-4 animate-spin" />
-                                                ) : isPlaying ? (
-                                                    <Pause className="h-4 w-4" />
-                                                ) : (
-                                                    <Play className="ml-0.5 h-4 w-4" />
-                                                )}
-                                            </button>
-                                        </div>
-                                        <div
-                                            className="mb-2 flex h-12 w-full items-center justify-center"
-                                            onTouchStart={
-                                                drawerHandleHandlers.onTouchStart
-                                            }
-                                            onTouchMove={
-                                                drawerHandleHandlers.onTouchMove
-                                            }
-                                            onTouchEnd={
-                                                drawerHandleHandlers.onTouchEnd
-                                            }
-                                            style={{ touchAction: "none" }}
-                                            aria-label="Swipe down to close panel"
-                                        >
-                                            <div className="h-2 w-24 rounded-full bg-white/70 shadow-[0_0_16px_rgba(255,255,255,0.22)]" />
-                                        </div>
-                                        <div className="mx-auto flex w-full max-w-xs items-center justify-center gap-6 text-sm">
-                                            <button
-                                                onClick={() =>
-                                                    setActiveTab("queue")
-                                                }
-                                                className={cn(
-                                                    "border-b pb-0.5 font-medium transition-colors",
-                                                    activeTab === "queue"
-                                                        ? "border-brand-hover text-brand-hover"
-                                                        : "border-transparent text-gray-400 hover:text-white",
-                                                )}
-                                            >
-                                                Up Next
-                                            </button>
-                                            <button
-                                                onClick={() =>
-                                                    setActiveTab("lyrics")
-                                                }
-                                                className={cn(
-                                                    "border-b pb-0.5 font-medium transition-colors",
-                                                    activeTab === "lyrics"
-                                                        ? "border-brand-hover text-brand-hover"
-                                                        : "border-transparent text-gray-400 hover:text-white",
-                                                )}
-                                            >
-                                                Lyrics
-                                            </button>
-                                            <button
-                                                onClick={() =>
-                                                    setActiveTab("related")
-                                                }
-                                                className={cn(
-                                                    "border-b pb-0.5 font-medium transition-colors",
-                                                    activeTab === "related"
-                                                        ? "border-brand-hover text-brand-hover"
-                                                        : "border-transparent text-gray-400 hover:text-white",
-                                                )}
-                                            >
-                                                Related
-                                            </button>
-                                        </div>
-                                    </div>
-                                ) : (
-                                    <div className="flex items-center gap-6 px-1 pb-3 text-sm">
-                                        <button
-                                            onClick={() =>
-                                                setActiveTab("queue")
-                                            }
-                                            className={cn(
-                                                "border-b pb-0.5 transition-colors",
-                                                activeTab === "queue"
-                                                    ? "border-brand-hover text-brand-hover"
-                                                    : "border-transparent text-gray-400 hover:text-white",
-                                            )}
-                                        >
-                                            Up Next
-                                        </button>
-                                        <button
-                                            onClick={() =>
-                                                setActiveTab("lyrics")
-                                            }
-                                            className={cn(
-                                                "border-b pb-0.5 transition-colors",
-                                                activeTab === "lyrics"
-                                                    ? "border-brand-hover text-brand-hover"
-                                                    : "border-transparent text-gray-400 hover:text-white",
-                                            )}
-                                        >
-                                            Lyrics
-                                        </button>
-                                        <button
-                                            onClick={() =>
-                                                setActiveTab("related")
-                                            }
-                                            className={cn(
-                                                "border-b pb-0.5 transition-colors",
-                                                activeTab === "related"
-                                                    ? "border-brand-hover text-brand-hover"
-                                                    : "border-transparent text-gray-400 hover:text-white",
-                                            )}
-                                        >
-                                            Related
-                                        </button>
-                                    </div>
-                                )}
-
                                 <div
                                     className={cn(
-                                        "min-h-0 flex-1 overflow-hidden",
-                                        tabPanelHeightClass,
+                                        "flex h-full w-full flex-col",
+                                        isMobileOrTablet
+                                            ? "mx-auto max-w-none"
+                                            : "",
                                     )}
                                 >
-                                    <AnimatePresence
-                                        initial={false}
-                                        mode="wait"
-                                    >
-                                        {activeTab === "queue" && (
-                                            <OverlayQueueTab
-                                                key="queue"
-                                                queueTracks={queueTracks}
-                                                currentIndex={currentIndex}
-                                                onPlayFromQueue={
-                                                    handlePlayFromQueue
+                                    {isMobileOrTablet ? (
+                                        <div
+                                            className="border-b border-white/[0.08] px-3 pb-2"
+                                            style={{
+                                                paddingTop:
+                                                    "calc(10px + env(safe-area-inset-top))",
+                                            }}
+                                        >
+                                            <div className="mb-1 flex items-center gap-3 px-1 py-1.5">
+                                                <button
+                                                    type="button"
+                                                    ref={backRef}
+                                                    onClick={closeDrawer}
+                                                    className="flex flex-1 min-w-0 items-center gap-3 rounded-md text-left focus-visible:outline-2 focus-visible:outline-white"
+                                                    aria-label="Back to player"
+                                                >
+                                                    <span className="relative h-10 w-10 flex-shrink-0 overflow-hidden rounded-md bg-surface-hover">
+                                                        {coverUrl ? (
+                                                            <Image
+                                                                src={coverUrl}
+                                                                alt=""
+                                                                fill
+                                                                sizes="40px"
+                                                                className="object-cover"
+                                                                unoptimized
+                                                            />
+                                                        ) : (
+                                                            <span className="flex h-full w-full items-center justify-center">
+                                                                <MusicIcon className="h-4 w-4 text-gray-400" />
+                                                            </span>
+                                                        )}
+                                                    </span>
+                                                    <span className="min-w-0 flex-1">
+                                                        <span className="block truncate text-sm font-medium text-white">
+                                                            {title}
+                                                        </span>
+                                                        <span className="mt-0.5 flex min-w-0 items-center gap-1.5">
+                                                            <span className="min-w-0 truncate text-xs text-gray-400">
+                                                                {subtitle}
+                                                            </span>
+                                                            {currentTrackQualityBadge?.variant ===
+                                                                "tidal" && (
+                                                                <TidalBadge />
+                                                            )}
+                                                            {currentTrackQualityBadge?.variant ===
+                                                                "youtube" && (
+                                                                <YouTubeBadge />
+                                                            )}
+                                                        </span>
+                                                    </span>
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={handlePlayPause}
+                                                    className={cn(
+                                                        "flex h-9 w-9 items-center justify-center rounded-full transition-colors",
+                                                        audioError
+                                                            ? "bg-red-500 text-white hover:bg-red-400"
+                                                            : "bg-white text-black hover:bg-white/90",
+                                                    )}
+                                                    aria-label={
+                                                        audioError
+                                                            ? "Retry playback"
+                                                            : isPlaying
+                                                              ? "Pause"
+                                                              : "Play"
+                                                    }
+                                                    title={
+                                                        audioError
+                                                            ? "Retry playback"
+                                                            : isPlaying
+                                                              ? "Pause"
+                                                              : "Play"
+                                                    }
+                                                >
+                                                    {audioError ? (
+                                                        <RefreshCw className="h-4 w-4" />
+                                                    ) : isBuffering ? (
+                                                        <Loader2 className="h-4 w-4 animate-spin" />
+                                                    ) : isPlaying ? (
+                                                        <Pause className="h-4 w-4" />
+                                                    ) : (
+                                                        <Play className="ml-0.5 h-4 w-4" />
+                                                    )}
+                                                </button>
+                                            </div>
+                                            <div
+                                                className="mb-2 flex h-12 w-full items-center justify-center"
+                                                onTouchStart={
+                                                    drawerHandleHandlers.onTouchStart
                                                 }
-                                                onRemoveFromQueue={
-                                                    handleRemoveFromQueue
+                                                onTouchMove={
+                                                    drawerHandleHandlers.onTouchMove
                                                 }
-                                                onClearQueue={handleClearQueue}
+                                                onTouchEnd={
+                                                    drawerHandleHandlers.onTouchEnd
+                                                }
+                                                style={{ touchAction: "none" }}
+                                                aria-label="Swipe down to close panel"
+                                            >
+                                                <div className="h-2 w-24 rounded-full bg-white/70 shadow-[0_0_16px_rgba(255,255,255,0.22)]" />
+                                            </div>
+                                            <div className="mx-auto flex w-full max-w-xs items-center justify-center gap-6 text-sm">
+                                                <OverlayTabButtons
+                                                    active={activeTab}
+                                                    select={selectTab}
+                                                />
+                                            </div>
+                                        </div>
+                                    ) : (
+                                        <div className="flex items-center gap-6 px-1 pb-3 text-sm">
+                                            <OverlayTabButtons
+                                                active={activeTab}
+                                                select={selectTab}
+                                                desktop
                                             />
-                                        )}
+                                        </div>
+                                    )}
 
-                                        {activeTab === "lyrics" && (
-                                            <OverlayLyricsTab
-                                                key="lyrics"
-                                                lookupTrack={lyricsLookupTrack}
-                                                currentTime={displayTime}
-                                                isPlaying={isPlaying}
-                                                onSeek={handleSeek}
-                                            />
-                                        )}
+                                    <div className="min-h-0 flex-1 overflow-hidden">
+                                        <AnimatePresence
+                                            initial={false}
+                                            mode="wait"
+                                        >
+                                            {activeTab === "queue" && (
+                                                <OverlayQueueTab
+                                                    key="queue"
+                                                    queueTracks={queue}
+                                                    currentIndex={currentIndex}
+                                                    onPlayFromQueue={
+                                                        handlePlayFromQueue
+                                                    }
+                                                    onRemoveFromQueue={
+                                                        handleRemoveFromQueue
+                                                    }
+                                                    onClearQueue={
+                                                        handleClearQueue
+                                                    }
+                                                />
+                                            )}
 
-                                        {activeTab === "related" && (
-                                            <OverlayRelatedTab
-                                                key="related"
-                                                currentTrack={currentTrack}
-                                                isTrackPlayback={
-                                                    playbackType === "track"
-                                                }
-                                                playTrack={playTrack}
-                                                onNavigate={
-                                                    returnToPreviousMode
-                                                }
-                                            />
-                                        )}
-                                    </AnimatePresence>
+                                            {activeTab === "lyrics" && (
+                                                <OverlayLyricsTab
+                                                    key="lyrics"
+                                                    lookupTrack={
+                                                        lyricsLookupTrack
+                                                    }
+                                                    currentTime={displayTime}
+                                                    isPlaying={isPlaying}
+                                                    onSeek={seek}
+                                                />
+                                            )}
+
+                                            {activeTab === "related" && (
+                                                <OverlayRelatedTab
+                                                    key="related"
+                                                    currentTrack={currentTrack}
+                                                    isTrackPlayback={
+                                                        playbackType === "track"
+                                                    }
+                                                    playTrack={playTrack}
+                                                    onNavigate={
+                                                        returnToPreviousMode
+                                                    }
+                                                />
+                                            )}
+                                        </AnimatePresence>
+                                    </div>
                                 </div>
-                            </div>
-                        </motion.div>
-                    )}
-                </AnimatePresence>
+                            </motion.div>
+                        )}
+                    </AnimatePresence>
+                </div>
             )}
 
             {/* Safe area padding at bottom */}

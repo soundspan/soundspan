@@ -179,6 +179,10 @@ On the default recommendation mode, Discover Weekly playlists generate for every
 
 On mobile and tablet, use Tab to reach the mini-player controls. Enter or Space activates the focused button. Choose **Open full player** to expand the player. Play, Next and Like work independently.
 
+In the full player, press Escape to minimize. Space toggles playback outside focused controls. With a queue, the Left and Right arrows select the previous and next track. Press Q for **Up Next**, L for **Lyrics** or R for **Related**. Sliders keep their arrow keys.
+
+On mobile and tablet, opening a panel moves focus to **Back to player**. Activate it to close the panel and return focus to the corresponding panel button.
+
 When the full player is closed, the playback shortcuts below apply outside text fields and selectors. Space on a button activates that button. Browser shortcuts with Control, Command or Alt keep their usual behavior.
 
 | Key         | Action                   |

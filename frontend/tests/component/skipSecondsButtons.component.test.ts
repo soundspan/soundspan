@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { after, beforeEach, mock, test } from "node:test";
 import React from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
@@ -335,6 +336,8 @@ const overlayState = {
 };
 
 const overlayCalls = {
+    resume: 0,
+    pause: 0,
     skipBackward: [] as number[],
     skipForward: [] as number[],
     previous: 0,
@@ -342,8 +345,10 @@ const overlayCalls = {
     returnToPreviousMode: 0,
 };
 
+mock.module("@/lib/tv-utils", { exports: { useIsTV: () => false } });
 mock.module("@/lib/audio-context", {
     namedExports: {
+        useAudioVolumeMode: () => ({ volume: 0.8, playerMode: "overlay" }),
         useAudioState: () => ({
             currentTrack: overlayState.currentTrack,
             currentAudiobook: overlayState.currentAudiobook,
@@ -365,8 +370,12 @@ mock.module("@/lib/audio-context", {
             duration: overlayState.duration,
         }),
         useAudioControls: () => ({
-            pause: () => undefined,
-            resume: () => undefined,
+            pause: () => {
+                overlayCalls.pause++;
+            },
+            resume: () => {
+                overlayCalls.resume++;
+            },
             next: () => {
                 overlayCalls.next += 1;
             },
@@ -410,31 +419,6 @@ mock.module("@/hooks/useLyrics", {
 // `enabled: isTabPanelVisible && activeTab === "related" && ...`, which stays
 // false for the whole fixture below (activeTab defaults to "queue", the drawer
 // never opens), so no query ever fetches.
-
-mock.module("framer-motion", {
-    namedExports: {
-        AnimatePresence: ({ children }: { children?: React.ReactNode }) =>
-            (children ?? null) as React.ReactElement | null,
-        motion: new Proxy(
-            {},
-            {
-                get: (_target, tagName: string) => {
-                    const MotionTag = React.forwardRef(
-                        (props: { children?: React.ReactNode }, ref) =>
-                            React.createElement(
-                                String(tagName),
-                                { ref },
-                                props.children,
-                            ),
-                    );
-                    MotionTag.displayName = `motion.${String(tagName)}`;
-                    return MotionTag;
-                },
-            },
-        ),
-        useReducedMotion: () => false,
-    },
-});
 
 mock.module("@/hooks/useMediaQuery", {
     namedExports: {
@@ -536,6 +520,8 @@ beforeEach(() => {
     overlayCalls.skipForward.length = 0;
     overlayCalls.previous = 0;
     overlayCalls.next = 0;
+    overlayCalls.pause = 0;
+    overlayCalls.resume = 0;
     overlayCalls.returnToPreviousMode = 0;
     overlayState.playbackType = "podcast";
     overlayState.currentPodcast = {
@@ -770,6 +756,141 @@ test("FullPlayer: skip buttons are disabled and inert while canSeek is false; Pr
 // ---------------------------------------------------------------------------
 // OverlayPlayer
 // ---------------------------------------------------------------------------
+
+async function mountOverlayKeys() {
+    const { OverlayPlayer } =
+        await import("../../components/player/OverlayPlayer");
+    const { useKeyboardShortcuts } =
+        await import("../../hooks/useKeyboardShortcuts");
+    function WithGlobalKeys() {
+        useKeyboardShortcuts();
+        return React.createElement(OverlayPlayer);
+    }
+    return mount(withQueryClient(React.createElement(WithGlobalKeys)));
+}
+
+function key(target: Element, key: string, init: KeyboardEventInit = {}) {
+    const event = new KeyboardEvent("keydown", {
+        key,
+        code: key === " " ? "Space" : key,
+        bubbles: true,
+        cancelable: true,
+        ...init,
+    });
+    React.act(() => {
+        target.dispatchEvent(event);
+    });
+    return event.defaultPrevented;
+}
+
+test("overlay Space keeps focused buttons, modifiers and consumed events independent of playback", async (t) => {
+    const mounted = await mountOverlayKeys();
+    t.after(() => unmount(mounted));
+    const minimize = mounted.container.querySelector(
+        '[aria-label="Minimize player"]',
+    );
+    assert.ok(minimize);
+    assert.equal(key(minimize, " "), false);
+    assert.equal(key(document.body, " ", { ctrlKey: true }), false);
+    assert.equal(key(document.body, " ", { isComposing: true }), false);
+    minimize.addEventListener("keydown", (event) => event.preventDefault(), {
+        once: true,
+    });
+    key(minimize, "Escape");
+    assert.equal(overlayCalls.returnToPreviousMode, 0);
+    assert.equal(overlayCalls.resume, 0);
+    assert.equal(key(document.body, " "), true);
+    assert.equal(overlayCalls.resume, 1);
+});
+
+test("overlay queue navigation wins once and leaves the seek slider alone", async (t) => {
+    const mounted = await mountOverlayKeys();
+    t.after(() => unmount(mounted));
+    const slider = mounted.container.querySelector('[role="slider"]');
+    assert.ok(slider);
+    key(slider, "ArrowLeft");
+    key(slider, "ArrowRight");
+    key(document.body, "ArrowLeft", { altKey: true });
+    key(document.body, "ArrowRight", { metaKey: true });
+    assert.equal(overlayCalls.next + overlayCalls.previous, 0);
+    assert.equal(key(document.body, "ArrowRight"), true);
+    assert.equal(key(document.body, "ArrowLeft"), true);
+    assert.equal(overlayCalls.next, 1);
+    assert.equal(overlayCalls.previous, 1);
+    assert.deepEqual(overlayCalls.skipForward, []);
+    assert.deepEqual(overlayCalls.skipBackward, []);
+    assert.equal(key(document.body, "Escape"), true);
+    assert.equal(overlayCalls.returnToPreviousMode, 1);
+});
+
+test("Escape from the seek slider minimizes unless a control consumed it", async (t) => {
+    const mounted = await mountOverlayKeys();
+    t.after(() => unmount(mounted));
+    const slider = mounted.container.querySelector('[role="slider"]');
+    assert.ok(slider);
+    assert.equal(key(slider, "Escape", { altKey: true }), false);
+    assert.equal(key(slider, "Escape"), true);
+    assert.equal(overlayCalls.returnToPreviousMode, 1);
+});
+
+test("an exiting overlay gives horizontal keys back to global seeking", async (t) => {
+    const { OverlayPlayer } =
+        await import("../../components/player/OverlayPlayer");
+    const { useKeyboardShortcuts } =
+        await import("../../hooks/useKeyboardShortcuts");
+    function FadingPlayer() {
+        useKeyboardShortcuts();
+        const [visible, setVisible] = React.useState(true);
+        return React.createElement(
+            React.Fragment,
+            null,
+            React.createElement("button", {
+                id: "hide",
+                onClick: () => setVisible(false),
+            }),
+            React.createElement(
+                AnimatePresence,
+                { initial: false },
+                visible
+                    ? React.createElement(
+                          motion.div,
+                          { key: "overlay", exit: { opacity: 0 } },
+                          React.createElement(OverlayPlayer),
+                      )
+                    : null,
+            ),
+        );
+    }
+    const mounted = await mount(
+        withQueryClient(React.createElement(FadingPlayer)),
+    );
+    t.after(() => unmount(mounted));
+    const hide = mounted.container.querySelector<HTMLButtonElement>("#hide");
+    assert.ok(hide);
+    React.act(() => hide.click());
+    assert.equal(key(document.body, "ArrowRight"), true);
+    assert.deepEqual(overlayCalls.skipForward, [10]);
+    assert.equal(overlayCalls.next, 0);
+    assert.equal(key(document.body, "Escape"), false);
+});
+
+test("unmounting the player removes both shortcut handlers", async () => {
+    const mounted = await mountOverlayKeys();
+    await unmount(mounted);
+    assert.equal(key(document.body, "Escape"), false);
+    assert.equal(key(document.body, "ArrowRight"), false);
+    assert.equal(overlayCalls.returnToPreviousMode + overlayCalls.next, 0);
+    assert.deepEqual(overlayCalls.skipForward, []);
+});
+
+test("without an overlay queue horizontal shortcuts only seek", async (t) => {
+    overlayState.queue = [];
+    const mounted = await mountOverlayKeys();
+    t.after(() => unmount(mounted));
+    assert.equal(key(document.body, "ArrowRight"), true);
+    assert.deepEqual(overlayCalls.skipForward, [10]);
+    assert.equal(overlayCalls.next, 0);
+});
 
 test("OverlayPlayer renders Skip back/forward 15 seconds buttons for podcast playback", async () => {
     const { OverlayPlayer } =
