@@ -159,7 +159,6 @@ function seedRequest(status = "pending") {
 }
 
 function testStopAuthorization() {
-    beforeEach(mockStop);
     it("denies other users before contacting the sidecar", async () => {
         const job = await seed(receipt);
         expect(
@@ -204,7 +203,6 @@ function testStopAuthorization() {
 }
 
 function testInvalidStops() {
-    beforeEach(mockStop);
     it.each([
         { youtubeAlbumJobId: sidecarId },
         { ...receipt, youtubeAlbumJobId: "invalid" },
@@ -227,7 +225,39 @@ function testInvalidStops() {
 }
 
 function testSharedTransfers() {
-    beforeEach(mockStop);
+    it.each([false, true])(
+        "rechecks sharing between status and stop (previous timeout %s)",
+        async (retry) => {
+            await seed(receipt);
+            if (retry) {
+                jest.mocked(provider.cancelAlbumDownload).mockRejectedValueOnce(
+                    new Error("timeout"),
+                );
+                expect(await cancelDownload(jobId, owner)).toBe("retry");
+            }
+            jest.mocked(
+                provider.getAlbumDownloadJobStatus,
+            ).mockImplementationOnce(async () => {
+                await seed(receipt, "other");
+                return active;
+            });
+            expect(await cancelDownload(jobId, owner)).toBe("shared");
+            expect(await action()).toBe("shared");
+            expect(await cancelDownload(jobId, owner)).toBe("shared");
+            expect(provider.cancelAlbumDownload).toHaveBeenCalledTimes(
+                retry ? 1 : 0,
+            );
+            const job = await stored();
+            expect(job.status).toBe("processing");
+            if (retry)
+                expect(job.metadata).toHaveProperty(
+                    "youtubeAlbumStop.phase",
+                    "retry",
+                );
+            else expect(job.metadata).not.toHaveProperty("youtubeAlbumStop");
+        },
+    );
+
     it.each(["approval", "another job"])(
         "keeps a transfer required by %s for both owner and admin",
         async (kind) => {
@@ -245,7 +275,6 @@ function testSharedTransfers() {
 }
 
 function testApprovalOverlap() {
-    beforeEach(mockStop);
     it("prevents approval from attaching after the stop claim commits", async () => {
         await seed(receipt);
         const request = await seedRequest();
@@ -278,27 +307,9 @@ function testApprovalOverlap() {
             }),
         ).toMatchObject({ kind: "updated", duplicate: false });
     });
-    it("rechecks exclusivity between status and stop", async () => {
-        await seed(receipt);
-        jest.mocked(provider.getAlbumDownloadJobStatus).mockImplementationOnce(
-            async () => {
-                await seed(receipt, "other");
-                return active;
-            },
-        );
-        expect(await cancelDownload(jobId, owner)).toBe("shared");
-        expect(await action()).toBe("shared");
-        expect(await cancelDownload(jobId, owner)).toBe("shared");
-        expect((await stored()).metadata).not.toHaveProperty(
-            "youtubeAlbumStop",
-        );
-        expect(provider.cancelAlbumDownload).not.toHaveBeenCalled();
-        expect((await stored()).status).toBe("processing");
-    });
 }
 
 function testInterruptedStops() {
-    beforeEach(mockStop);
     it("offers a bounded manual retry after a crash during a stop", async () => {
         const youtubeAlbumStop = {
             jobId: sidecarId,
@@ -311,28 +322,6 @@ function testInterruptedStops() {
         expect(await action()).toBe("retry");
         expect(await cancelDownload(jobId, owner)).toBe("cancelled");
         expect(provider.cancelAlbumDownload).toHaveBeenCalledTimes(1);
-    });
-
-    it("retains a prior unconfirmed stop if a retry encounters sharing", async () => {
-        await seed(receipt);
-        jest.mocked(provider.cancelAlbumDownload).mockRejectedValueOnce(
-            new Error("timeout"),
-        );
-        expect(await cancelDownload(jobId, owner)).toBe("retry");
-        jest.mocked(provider.getAlbumDownloadJobStatus).mockImplementationOnce(
-            async () => {
-                await seed(receipt, "other");
-                return active;
-            },
-        );
-        expect(await cancelDownload(jobId, owner)).toBe("shared");
-        expect(await action()).toBe("shared");
-        expect(await cancelDownload(jobId, owner)).toBe("shared");
-        expect(provider.cancelAlbumDownload).toHaveBeenCalledTimes(1);
-        expect((await stored()).metadata).toHaveProperty(
-            "youtubeAlbumStop.phase",
-            "retry",
-        );
     });
 
     it.each(["completed", "failed"] as const)(
@@ -354,7 +343,6 @@ function testInterruptedStops() {
 }
 
 function testReservationRaces() {
-    beforeEach(mockStop);
     it.each(["progress", "receipt", "attempt", "contention"])(
         "rechecks the original transfer during a reservation race with %s",
         async (kind) => {
@@ -411,7 +399,6 @@ function testReservationRaces() {
 }
 
 function testStopRaces() {
-    beforeEach(mockStop);
     it("keeps an accepted stop pending across a reload and concurrent requests", async () => {
         await seed(receipt);
         jest.mocked(provider.cancelAlbumDownload).mockResolvedValue(active);
@@ -472,7 +459,6 @@ function testStopRaces() {
 }
 
 function testStopFailures() {
-    beforeEach(mockStop);
     it.each(["status", "delete"])(
         "shows an explicit retry after a failed %s without persisting peer errors",
         async (step) => {
@@ -502,7 +488,6 @@ function testStopFailures() {
 }
 
 function testLateStops() {
-    beforeEach(mockStop);
     it("blocks a stale DELETE if the original job finished during the status check", async () => {
         await seed(receipt);
         jest.mocked(provider.getAlbumDownloadJobStatus).mockImplementationOnce(
@@ -633,40 +618,65 @@ function testSubmissionOverlap() {
 }
 
 function testAcknowledgements() {
+    const completion = { status: "completed" };
+    const partial = { status: "failed", metadata: { partial: true } };
     it.each([
-        ["search", 1, 2],
-        ["reservation", 2, 2],
-        ["receipt", 3, 2],
-        ["completion", 4, 2],
-        ["partial result", 4, 3],
-        ["last completion attempt", 4, 2],
-        ["last partial attempt", 4, 3],
-    ] as const)(
-        "confirms the %s write when the connection drops after commit",
-        async (_phase, dropped, expectedTracks) => {
+        { phase: "search", write: 1, saved: { status: "processing" } },
+        {
+            phase: "reservation",
+            write: 2,
+            saved: { metadata: { youtubeAlbumBrowseId: browseId } },
+        },
+        { phase: "receipt", write: 3, saved: { metadata: receipt } },
+        { phase: "completion", write: 4, saved: completion },
+        {
+            phase: "partial result",
+            write: 4,
+            saved: partial,
+            expectedTracks: 3,
+        },
+        {
+            phase: "last completion attempt",
+            write: 4,
+            saved: completion,
+            retry: true,
+        },
+        {
+            phase: "last partial attempt",
+            write: 4,
+            saved: partial,
+            expectedTracks: 3,
+            retry: true,
+        },
+    ])(
+        "confirms the $phase write when the connection drops after commit",
+        async ({ write, saved, expectedTracks = 2, retry = false }) => {
             await seed({ currentSource: null, expectedTracks });
             const original = prisma.downloadJob.updateMany.bind(
                 prisma.downloadJob,
             );
-            let writes = 0;
             const delegate: {
                 updateMany: (
                     args: Prisma.DownloadJobUpdateManyArgs,
                 ) => Promise<Prisma.BatchPayload>;
             } = prisma.downloadJob;
-            const write = jest.spyOn(delegate, "updateMany");
+            let attempts = 0;
+            let interrupted:
+                Prisma.DownloadJobUpdateManyArgs["data"] | undefined;
             const commit = async (args: Prisma.DownloadJobUpdateManyArgs) => {
-                if (_phase.startsWith("last") && writes === dropped - 1) {
-                    writes++;
+                attempts++;
+                if (retry && attempts === write)
+                    throw new Error("Connection reset");
+                const result = await original(args);
+                if (result.count === 1 && attempts === write + Number(retry)) {
+                    interrupted = args.data;
                     throw new Error("Connection reset");
                 }
-                const result = await original(args);
-                if (++writes === dropped + (_phase.startsWith("last") ? 1 : 0))
-                    throw new Error("Connection reset");
                 return result;
             };
-            write.mockImplementation(commit);
+            jest.spyOn(delegate, "updateMany").mockImplementation(commit);
             await runWorker();
+            expect(interrupted).toMatchObject(saved);
             expect(provider.startAlbumDownload).toHaveBeenCalledTimes(1);
             const status = expectedTracks === 2 ? "completed" : "failed";
             expect(await stored()).toMatchObject({ status, metadata: receipt });
@@ -920,7 +930,6 @@ describeWithPostgres("YouTube album lifecycle", () => {
         });
     });
     beforeEach(() => {
-        jest.clearAllMocks();
         (albumDownloadQueue.getJob as jest.Mock)
             .mockReset()
             .mockResolvedValue(null);
@@ -935,15 +944,18 @@ describeWithPostgres("YouTube album lifecycle", () => {
         await prisma.$disconnect();
         if (admin && databaseName) await dropScaleDatabase(admin, databaseName);
     });
-    describe("stop authorization", testStopAuthorization);
-    describe("interrupted stops", testInterruptedStops);
-    describe("reservation races", testReservationRaces);
-    describe("shared transfers", testSharedTransfers);
-    describe("stop races", testStopRaces);
-    describe("stop failures", testStopFailures);
-    describe("invalid transfers", testInvalidStops);
-    describe("stop approvals", testApprovalOverlap);
-    describe("late stops", testLateStops);
+    describe("active transfers", () => {
+        beforeEach(mockStop);
+        describe("stop authorization", testStopAuthorization);
+        describe("interrupted stops", testInterruptedStops);
+        describe("reservation races", testReservationRaces);
+        describe("shared transfers", testSharedTransfers);
+        describe("stop races", testStopRaces);
+        describe("stop failures", testStopFailures);
+        describe("invalid transfers", testInvalidStops);
+        describe("stop approvals", testApprovalOverlap);
+        describe("late stops", testLateStops);
+    });
     describe("recovery", testRecovery);
     describe("outcomes", testOutcomes);
     describe("routing", testStaleRouting);
