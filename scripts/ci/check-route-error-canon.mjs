@@ -142,8 +142,8 @@ const LEAK_BASELINE = Object.freeze({
     // imageProcessor.ts remaining 1: an existing internal queue-result error field returned to its Bull processor.
     "backend/src/workers/processors/imageProcessor.ts": 1,
     "backend/src/workers/umapWorker.ts": 0,
-    // unifiedEnrichment.ts remaining 7: retry classifiers, scoped worker diagnostics, and internal failure/batch-state records.
-    "backend/src/workers/unifiedEnrichment.ts": 5,
+    // Artist and track timeout classification, track logging and batch failures.
+    "backend/src/workers/unifiedEnrichment.ts": 4,
 });
 
 export function countPattern(source) {

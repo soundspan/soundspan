@@ -143,6 +143,7 @@ Programmatic playlist service behavior is covered by
 
 ### Enrichment progress and control
 
+- `npm --prefix backend test -- --runInBand unifiedEnrichmentRuntime.test.ts enrichmentQueue.test.ts` covers queue limits, lost admission replies, read recovery, incomplete progress and shutdown during a batch.
 - `npm --prefix backend test -- --runInBand enrichmentState.test.ts enrichmentSnapshot.test.ts enrichmentCommit.test.ts` covers transition decisions, parallel updates and lost acknowledgements.
 - Use a [disposable Redis database](TESTING.md#scale-smoke-tier) with a nonzero database number in `INTEGRATION_REDIS_URL`. Run `npm --prefix backend run test:scale -- --runTestsByPath tests-integration/enrichmentCommit.scale.integration.test.ts` for the stored state and the order of notifications on both channels.
 

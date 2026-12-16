@@ -383,59 +383,76 @@ describe("enrichment startup and progress", () => {
         expect(progress.isFullyComplete).toBe(true);
     });
 
-    it("excludes audio and CLAP work from full completion when audio analysis is disabled", async () => {
-        const { prisma } = setupUnifiedEnrichmentMocks({
-            configFeatures: { audioAnalysis: false },
-        });
-        // Core complete (no pending artists/track tags) but plenty of audio
-        // and CLAP work outstanding — which can never drain while the
-        // analyzers are disabled.
-        (prisma.$transaction as jest.Mock).mockResolvedValue([
-            [{ enrichmentStatus: "completed", _count: 2 }],
-            10,
-            [{ count: BigInt(10) }],
-            10,
-            0,
-            10,
-            0,
-            0,
-            [{ count: BigInt(0) }],
-            0,
-            0,
-        ]);
+    it.each([true, false])(
+        "checks background work only when audio analysis is enabled (%s)",
+        async (audioAnalysis) => {
+            const { prisma, queueRedisPrimary } = setupUnifiedEnrichmentMocks({
+                configFeatures: { audioAnalysis },
+            });
+            (prisma.$transaction as jest.Mock).mockResolvedValue([
+                [{ enrichmentStatus: "completed", _count: 2 }],
+                10,
+                [{ count: 10n }],
+                10,
+                0,
+                10,
+                0,
+                0,
+                [{ count: 0n }],
+                0,
+                0,
+            ]);
+            const worker = await import("../unifiedEnrichment");
+            const progress = await worker.getEnrichmentProgress();
+            expect(progress.coreComplete).toBe(true);
+            expect(progress.audioAnalysis.pending).toBe(10);
+            expect(progress.isFullyComplete).toBe(!audioAnalysis);
+            expect(queueRedisPrimary.llen).toHaveBeenCalledTimes(
+                audioAnalysis ? 1 : 0,
+            );
+        },
+    );
 
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const enrichment = require("../unifiedEnrichment");
-        const progress = await enrichment.getEnrichmentProgress();
-
-        expect(progress.coreComplete).toBe(true);
-        expect(progress.audioAnalysis.pending).toBe(10);
-        expect(progress.isFullyComplete).toBe(true);
-    });
-
-    it("still requires audio analysis work for full completion when the flag is on", async () => {
-        const { prisma } = setupUnifiedEnrichmentMocks();
-        (prisma.$transaction as jest.Mock).mockResolvedValue([
-            [{ enrichmentStatus: "completed", _count: 2 }],
-            10,
-            [{ count: BigInt(10) }],
-            10,
-            0,
-            10,
-            0,
-            0,
-            [{ count: BigInt(0) }],
-            0,
-            0,
-        ]);
-
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const enrichment = require("../unifiedEnrichment");
-        const progress = await enrichment.getEnrichmentProgress();
-
-        expect(progress.coreComplete).toBe(true);
-        expect(progress.isFullyComplete).toBe(false);
-    });
+    it.each([true, false])(
+        "requires a confirmed empty queue for enabled embeddings (%s)",
+        async (vibeEmbeddings) => {
+            const {
+                prisma,
+                queueRedisPrimary,
+                queueRedisRecovery,
+                getFeatures,
+            } = setupUnifiedEnrichmentMocks();
+            (prisma.$transaction as jest.Mock).mockResolvedValue([
+                [{ enrichmentStatus: "completed", _count: 1 }],
+                1,
+                [{ count: 1n }],
+                1,
+                1,
+                0,
+                0,
+                0,
+                [{ count: 1n }],
+                0,
+                0,
+            ]);
+            getFeatures.mockResolvedValue({ vibeEmbeddings });
+            queueRedisPrimary.llen.mockRejectedValueOnce(
+                new Error("Command timed out"),
+            );
+            queueRedisRecovery.llen.mockRejectedValueOnce(
+                new Error("Command timed out"),
+            );
+            const worker = await import("../unifiedEnrichment");
+            const progress = await worker.getEnrichmentProgress();
+            expect(progress.isFullyComplete).toBe(!vibeEmbeddings);
+            expect(progress.clapEmbeddings.progress).toBe(
+                vibeEmbeddings ? 99 : 100,
+            );
+            expect(queueRedisPrimary.llen).toHaveBeenCalledTimes(
+                vibeEmbeddings ? 1 : 0,
+            );
+        },
+    );
 
     it("settles the active cycle and idle update before retiring Redis", async () => {
         jest.useFakeTimers();
@@ -493,35 +510,130 @@ describe("enrichment startup and progress", () => {
         }
     });
 
-    it("disconnects enrichment redis clients during stop", async () => {
-        const { queueRedisPrimary } = setupUnifiedEnrichmentMocks();
+    it.each([new Error("Connection is closed"), "Connection is closed"])(
+        "recovers a progress read once after %s",
+        async (failure) => {
+            const {
+                queueRedisPrimary,
+                queueRedisRecovery,
+                createIORedisClient,
+            } = setupUnifiedEnrichmentMocks();
+            queueRedisPrimary.llen.mockRejectedValueOnce(failure);
+            const worker = await import("../unifiedEnrichment");
+            const progress = await worker.getEnrichmentProgress();
+            expect(createIORedisClient).toHaveBeenCalledWith(
+                "enrichment-queue",
+                expect.objectContaining({
+                    autoResendUnfulfilledCommands: false,
+                    maxRetriesPerRequest: 0,
+                    commandTimeout: 10_000,
+                }),
+            );
+            expect(queueRedisPrimary.disconnect).toHaveBeenCalledTimes(1);
+            expect(queueRedisRecovery.llen).toHaveBeenCalledTimes(1);
+            expect(queueRedisRecovery.llen).toHaveBeenCalledWith(
+                "audio:clap:queue",
+            );
+            expect(progress.audioAnalysis.completed).toBe(4);
+        },
+    );
 
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const enrichment = require("../unifiedEnrichment");
-
-        await enrichment.getEnrichmentProgress();
-        await enrichment.stopUnifiedEnrichmentWorker();
-
+    it("does not reopen a queue retired during a progress read", async () => {
+        const { queueRedisPrimary, queueRedisRecovery, logger } =
+            setupUnifiedEnrichmentMocks();
+        const worker = await import("../unifiedEnrichment");
+        queueRedisPrimary.llen.mockImplementationOnce(async () => {
+            await worker.stopUnifiedEnrichmentWorker();
+            throw new Error("Connection is closed");
+        });
+        await worker.getEnrichmentProgress();
         expect(queueRedisPrimary.disconnect).toHaveBeenCalledTimes(1);
+        expect(queueRedisRecovery.llen).not.toHaveBeenCalled();
+        expect(logger.warn).not.toHaveBeenCalled();
     });
 
-    it("recreates queue redis client for progress reads when the queue connection closes", async () => {
-        const { queueRedisPrimary, queueRedisRecovery } =
+    it("stops before reading retry state if shutdown ends during selection", async () => {
+        const { prisma, queueRedisPrimary } = setupUnifiedEnrichmentMocks();
+        const worker = await import("../unifiedEnrichment");
+        (prisma.track.findMany as jest.Mock).mockImplementationOnce(
+            async () => {
+                await worker.stopUnifiedEnrichmentWorker();
+                return [{ id: "a", filePath: "a.flac" }];
+            },
+        );
+        expect(await worker.reRunVibeEmbeddingsOnly()).toBe(0);
+        expect(queueRedisPrimary.mget).not.toHaveBeenCalled();
+    });
+
+    it.each(["reply", "disconnect"])(
+        "stops during a vibe retry read before %s",
+        async (result) => {
+            const { prisma, queueRedisPrimary, queueRedisRecovery, logger } =
+                setupUnifiedEnrichmentMocks();
+            (prisma.track.findMany as jest.Mock).mockResolvedValueOnce([
+                { id: "a", filePath: "a.flac" },
+            ]);
+            const worker = await import("../unifiedEnrichment");
+            queueRedisPrimary.mget.mockImplementationOnce(async () => {
+                await worker.stopUnifiedEnrichmentWorker();
+                if (result === "disconnect")
+                    throw new Error("Connection is closed");
+                return [null];
+            });
+            expect(await worker.reRunVibeEmbeddingsOnly()).toBe(0);
+            expect(queueRedisPrimary.disconnect).toHaveBeenCalledTimes(1);
+            expect(queueRedisPrimary.eval).not.toHaveBeenCalled();
+            expect(queueRedisRecovery.eval).not.toHaveBeenCalled();
+            expect(logger.warn).not.toHaveBeenCalled();
+        },
+    );
+
+    it("allows queue reads after an explicit worker restart", async () => {
+        const { queueRedisPrimary } = setupUnifiedEnrichmentMocks();
+        const worker = await import("../unifiedEnrichment");
+        await worker.stopUnifiedEnrichmentWorker();
+        try {
+            await worker.startUnifiedEnrichmentWorker();
+            await worker.getEnrichmentProgress();
+            expect(queueRedisPrimary.llen).toHaveBeenCalledWith(
+                "audio:clap:queue",
+            );
+        } finally {
+            await worker.stopUnifiedEnrichmentWorker();
+        }
+    });
+
+    it("stops a batch after its last confirmed admission during shutdown", async () => {
+        const { prisma, queueRedisPrimary } = setupUnifiedEnrichmentMocks();
+        (prisma.track.findMany as jest.Mock).mockResolvedValueOnce([
+            { id: "a", filePath: "a.flac", duration: 120 },
+            { id: "b", filePath: "b.flac", duration: 140 },
+        ]);
+        const worker = await import("../unifiedEnrichment");
+        queueRedisPrimary.eval.mockImplementationOnce(async () => {
+            await worker.stopUnifiedEnrichmentWorker();
+            return 1;
+        });
+        expect(await worker.reRunAudioAnalysisOnly()).toBe(1);
+        expect(queueRedisPrimary.eval).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps a Redis reply error out of reconnects and progress logs", async () => {
+        const { queueRedisPrimary, queueRedisRecovery, logger } =
             setupUnifiedEnrichmentMocks();
-        (queueRedisPrimary.llen as jest.Mock).mockRejectedValueOnce(
-            new Error("Connection is closed"),
+        queueRedisPrimary.llen.mockRejectedValueOnce(
+            Object.assign(new Error("EPIPE private-metadata"), {
+                name: "ReplyError",
+            }),
         );
-        (queueRedisRecovery.llen as jest.Mock).mockResolvedValueOnce(0);
-
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const enrichment = require("../unifiedEnrichment");
-
-        const progress = await enrichment.getEnrichmentProgress();
-        expect(queueRedisPrimary.disconnect).toHaveBeenCalledTimes(1);
-        expect(queueRedisRecovery.llen).toHaveBeenCalledWith(
-            "audio:clap:queue",
+        const worker = await import("../unifiedEnrichment");
+        await worker.getEnrichmentProgress();
+        expect(queueRedisPrimary.disconnect).not.toHaveBeenCalled();
+        expect(queueRedisRecovery.llen).not.toHaveBeenCalled();
+        expect(logger.warn).toHaveBeenCalledWith(
+            expect.stringContaining("CLAP queue length"),
+            { reason: "unknown" },
         );
-        expect(progress.audioAnalysis.completed).toBe(4);
     });
 
     it("supports force full-enrichment flags while safely no-oping when claim is held", async () => {
@@ -766,61 +878,41 @@ describe("enrichment startup and progress", () => {
 });
 
 describe("enrichment phases and reruns", () => {
-    it("re-runs audio analysis by cleaning stale jobs and queueing pending tracks", async () => {
-        const { prisma, queueRedisPrimary } = setupUnifiedEnrichmentMocks();
-        (prisma.track.findMany as jest.Mock)
-            .mockResolvedValueOnce([{ id: "track-a" }, { id: "track-b" }]) // pre-check
-            .mockResolvedValueOnce([
-                {
-                    id: "track-a",
-                    filePath: "/music/a.flac",
-                    title: "A",
-                    duration: 120,
-                },
-                {
-                    id: "track-b",
-                    filePath: "/music/b.flac",
-                    title: "B",
-                    duration: 140,
-                },
-            ]); // queueAudioAnalysis
-
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const enrichment = require("../unifiedEnrichment");
-        const queued = await enrichment.reRunAudioAnalysisOnly();
-
-        expect(queueRedisPrimary.eval).toHaveBeenCalledTimes(2);
-        expect(prisma.track.update).not.toHaveBeenCalled();
-        expect(queued).toBe(2);
-    });
-
-    it("stops audio admission when the bounded queue is full", async () => {
-        const { prisma, queueRedisPrimary } = setupUnifiedEnrichmentMocks();
-        (prisma.track.findMany as jest.Mock)
-            .mockResolvedValueOnce([{ id: "track-a" }])
-            .mockResolvedValueOnce([
-                {
-                    id: "track-a",
-                    filePath: "/music/a.flac",
-                    title: "A",
-                    duration: 120,
-                },
-                {
-                    id: "track-b",
-                    filePath: "/music/b.flac",
-                    title: "B",
-                    duration: 140,
-                },
+    it.each([
+        { outcome: "queued", first: 1, calls: 2, total: 2 },
+        { outcome: "duplicate", first: 0, calls: 2, total: 1 },
+        { outcome: "full", first: -1, calls: 1, total: 0 },
+    ])(
+        "reads one bounded audio page when the first admission is $outcome",
+        async ({ first, calls, total }) => {
+            const { prisma, queueRedisPrimary, logger } =
+                setupUnifiedEnrichmentMocks();
+            (prisma.track.findMany as jest.Mock).mockResolvedValue([
+                { id: "a", filePath: "a.flac", duration: 120 },
+                { id: "b", filePath: "b.flac", duration: 140 },
             ]);
-        (queueRedisPrimary.eval as jest.Mock).mockResolvedValueOnce(-1);
-
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const enrichment = require("../unifiedEnrichment");
-        const queued = await enrichment.reRunAudioAnalysisOnly();
-
-        expect(queueRedisPrimary.eval).toHaveBeenCalledTimes(1);
-        expect(queued).toBe(0);
-    });
+            queueRedisPrimary.eval.mockResolvedValueOnce(first);
+            const worker = await import("../unifiedEnrichment");
+            expect(await worker.reRunAudioAnalysisOnly()).toBe(total);
+            expect(prisma.track.findMany).toHaveBeenCalledTimes(1);
+            expect(prisma.track.findMany).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    take: 100,
+                    where: {
+                        analysisStatus: "pending",
+                        origin: "LOCAL",
+                        removedAt: null,
+                    },
+                }),
+            );
+            expect(queueRedisPrimary.eval).toHaveBeenCalledTimes(calls);
+            expect(prisma.track.update).not.toHaveBeenCalled();
+            const summaries = logger.debug.mock.calls.filter(([message]) =>
+                String(message).includes("tracks for audio analysis"),
+            );
+            expect(summaries).toHaveLength(total > 0 ? 1 : 0);
+        },
+    );
 
     it("re-runs vibe embeddings when available and queues missing embeddings", async () => {
         const { prisma, queueRedisPrimary, getFeatures } =
@@ -945,46 +1037,62 @@ describe("enrichment phases and reruns", () => {
         expect(result).toEqual({ artists: 0, tracks: 0, audioQueued: 0 });
     });
 
-    it("requeues audio tracks through redis retry path during claimed full enrichment", async () => {
-        const {
-            claimRedisPrimary,
-            queueRedisPrimary,
-            queueRedisRecovery,
-            prisma,
-        } = setupUnifiedEnrichmentMocks();
-        (claimRedisPrimary.set as jest.Mock).mockResolvedValueOnce("OK");
-        (queueRedisPrimary.rpush as jest.Mock).mockRejectedValueOnce(
-            new Error("Connection is closed"),
-        );
-        (prisma.track.findMany as jest.Mock).mockImplementation(
-            async (query?: any) => {
-                if (
-                    query?.where?.analysisStatus === "pending" &&
-                    query?.select?.filePath
-                ) {
-                    return [
-                        {
-                            id: "track-enrich-1",
-                            filePath: "/music/t1.flac",
-                            title: "Track One",
-                            duration: 180,
-                        },
-                    ];
-                }
-                return [];
-            },
-        );
-
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const enrichment = require("../unifiedEnrichment");
-        const result = await enrichment.runFullEnrichment();
-
-        expect(queueRedisPrimary.disconnect).toHaveBeenCalledTimes(1);
-        expect(queueRedisPrimary.rpush).toHaveBeenCalledTimes(1);
-        expect(queueRedisRecovery.rpush).toHaveBeenCalledTimes(1);
-        expect(prisma.track.update).not.toHaveBeenCalled();
-        expect(result.audioQueued).toBeGreaterThanOrEqual(1);
-    });
+    it.each([
+        {
+            method: "reRunAudioAnalysisOnly",
+            queueKey: "audio:analysis:queue",
+            reason: "ECONNRESET",
+            calls: 1,
+            disconnects: 1,
+            total: 0,
+        },
+        {
+            method: "reRunVibeEmbeddingsOnly",
+            queueKey: "audio:clap:queue",
+            reason: "ECONNRESET",
+            calls: 1,
+            disconnects: 1,
+            total: 0,
+        },
+        {
+            method: "reRunVibeEmbeddingsOnly",
+            queueKey: "audio:clap:queue",
+            reason: "unknown",
+            calls: 2,
+            disconnects: 0,
+            total: 1,
+        },
+    ] as const)(
+        "$method stops on a lost reply and skips an individual rejected entry ($reason)",
+        async ({ method, queueKey, reason, calls, disconnects, total }) => {
+            const { prisma, queueRedisPrimary, queueRedisRecovery, logger } =
+                setupUnifiedEnrichmentMocks();
+            (prisma.track.findMany as jest.Mock).mockResolvedValue([
+                {
+                    id: "a",
+                    filePath: "private-path",
+                    duration: 120,
+                    title: "private-title",
+                },
+                { id: "b", filePath: "b.flac", duration: 140 },
+            ]);
+            queueRedisPrimary.eval.mockRejectedValueOnce(
+                new Error(`${reason} private-reply`),
+            );
+            const worker = await import("../unifiedEnrichment");
+            expect(await worker[method]()).toBe(total);
+            expect(queueRedisPrimary.eval).toHaveBeenCalledTimes(calls);
+            expect(queueRedisPrimary.disconnect).toHaveBeenCalledTimes(
+                disconnects,
+            );
+            expect(queueRedisRecovery.eval).not.toHaveBeenCalled();
+            expect(prisma.track.update).not.toHaveBeenCalled();
+            expect(logger.error).toHaveBeenCalledWith(
+                "Queue admission failed",
+                { queueKey, reason },
+            );
+        },
+    );
 
     it("marks completion notification as sent without notifying when no new work existed", async () => {
         const {
@@ -1363,10 +1471,10 @@ describe("enrichment phases and reruns", () => {
 
         expect(queueRedisPrimary.rpush).toHaveBeenCalledTimes(2);
         expect(result.audioQueued).toBe(1);
-        expect(logger.error).toHaveBeenCalledWith(
-            "   Failed to queue Audio 1:",
-            expect.any(Error),
-        );
+        expect(logger.error).toHaveBeenCalledWith("Queue admission failed", {
+            queueKey: "audio:analysis:queue",
+            reason: "unknown",
+        });
     });
 
     it("refreshes stale podcast feeds during the podcast phase", async () => {
@@ -1846,63 +1954,43 @@ describe("enrichment completion and recovery", () => {
         );
     });
 
-    it("logs core cache clear failures without aborting the cycle", async () => {
-        const {
-            claimRedisPrimary,
-            prisma,
-            getFeatures,
-            queueRedisPrimary,
-            enrichmentStateService,
-            logger,
-        } = setupUnifiedEnrichmentMocks();
-        (claimRedisPrimary.set as jest.Mock).mockResolvedValueOnce("OK");
-        getFeatures.mockResolvedValue({ vibeEmbeddings: false });
-        (prisma.artist.findMany as jest.Mock).mockResolvedValueOnce([]);
-        (prisma.track.findMany as jest.Mock).mockImplementation(async () => []);
-        (prisma.$transaction as jest.Mock)
-            .mockResolvedValueOnce([
-                [{ enrichmentStatus: "pending", _count: 1 }],
-                1,
-                0,
-                0,
-                1,
-                0,
-                0,
-                [{ count: BigInt(0) }],
-                0,
-                0,
-            ])
-            .mockResolvedValueOnce([
-                [{ enrichmentStatus: "completed", _count: 1 }],
-                1,
-                1,
-                1,
-                0,
-                0,
-                0,
-                [{ count: BigInt(1) }],
-                0,
-                0,
-            ]);
-        (queueRedisPrimary.scan as jest.Mock).mockRejectedValueOnce(
-            new Error("scan failed"),
-        );
-        (enrichmentStateService.getState as jest.Mock)
-            .mockResolvedValueOnce({ status: "idle" })
-            .mockResolvedValueOnce({ coreCacheCleared: false })
-            .mockResolvedValueOnce({
-                pendingMoodBucketBackfill: false,
-                moodBucketBackfillInProgress: false,
-            });
+    it.each(["core", "full"] as const)(
+        "leaves %s mix cleanup retryable after a failed scan",
+        async (stage) => {
+            const { queueRedisPrimary, enrichmentStateService, logger } =
+                setupUnifiedEnrichmentMocks();
+            const { clearCompletedMixes } =
+                await import("../enrichmentCompletion");
+            queueRedisPrimary.scan.mockRejectedValueOnce(
+                new Error("ECONNRESET private-command"),
+            );
+            await clearCompletedMixes(
+                stage,
+                jest.fn().mockReturnValue(queueRedisPrimary),
+            );
+            expect(queueRedisPrimary.scan).toHaveBeenCalledWith(
+                "0",
+                "MATCH",
+                "mixes:*",
+                "COUNT",
+                250,
+            );
+            expect(queueRedisPrimary.keys).not.toHaveBeenCalled();
+            expect(enrichmentStateService.updateState).not.toHaveBeenCalled();
+            expect(logger.error).toHaveBeenCalledWith(
+                "Failed to clear mix cache",
+                { stage, reason: "ECONNRESET" },
+            );
+        },
+    );
 
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const enrichment = require("../unifiedEnrichment");
-        await enrichment.runFullEnrichment();
-
-        expect(logger.error).toHaveBeenCalledWith(
-            "Failed to clear mix cache on core complete:",
-            expect.any(Error),
-        );
+    it("leaves mix cleanup pending when the queue has closed", async () => {
+        const { enrichmentStateService, logger } =
+            setupUnifiedEnrichmentMocks();
+        const { clearCompletedMixes } = await import("../enrichmentCompletion");
+        await clearCompletedMixes("core", () => null);
+        expect(enrichmentStateService.updateState).not.toHaveBeenCalled();
+        expect(logger.error).not.toHaveBeenCalled();
     });
 
     it("retries progress reads on unknown prisma engine-empty errors", async () => {
@@ -2011,36 +2099,21 @@ describe("enrichment completion and recovery", () => {
         );
     });
 
-    it("warns and skips vibe phase when audio queue length cannot be read", async () => {
-        const { claimRedisPrimary, prisma, queueRedisPrimary, logger } =
+    it("warns and skips the vibe phase after two unavailable audio queue reads", async () => {
+        const { queueRedisPrimary, queueRedisRecovery, logger, getFeatures } =
             setupUnifiedEnrichmentMocks();
-        (claimRedisPrimary.set as jest.Mock).mockResolvedValueOnce("OK");
-        (prisma.artist.findMany as jest.Mock).mockResolvedValueOnce([]);
-        (prisma.track.findMany as jest.Mock).mockResolvedValue(async () => []);
-        (prisma.track.count as jest.Mock).mockImplementation(
-            async (args?: { where?: any }) => {
-                const where = args?.where;
-                if (!where) return 1;
-                if (where.AND) return 1;
-                if (where.analysisStatus === "completed") return 1;
-                if (where.analysisStatus === "pending") return 0;
-                if (where.analysisStatus === "processing") return 0;
-                if (where.analysisStatus === "failed") return 0;
-                if (where.vibeAnalysisStatus === "processing") return 0;
-                return 0;
-            },
-        );
-        (queueRedisPrimary.llen as jest.Mock).mockRejectedValue(
-            new Error("queue length unavailable"),
-        );
-
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const enrichment = require("../unifiedEnrichment");
-        await enrichment.runFullEnrichment();
-
+        getFeatures.mockResolvedValue({ vibeEmbeddings: true });
+        queueRedisPrimary.llen.mockRejectedValueOnce(new Error("ETIMEDOUT"));
+        queueRedisRecovery.llen.mockRejectedValueOnce(new Error("ETIMEDOUT"));
+        const { __unifiedEnrichmentTestables: worker } =
+            await import("../unifiedEnrichment");
+        expect(await worker.executeVibePhase()).toBe(0);
+        expect(queueRedisPrimary.llen).toHaveBeenCalledTimes(1);
+        expect(queueRedisRecovery.llen).toHaveBeenCalledTimes(1);
+        expect(queueRedisRecovery.mget).not.toHaveBeenCalled();
         expect(logger.warn).toHaveBeenCalledWith(
-            "Unable to read audio analysis queue length; skipping vibe phase this cycle",
-            expect.any(Error),
+            expect.stringContaining("skipping vibe phase"),
+            { reason: "ETIMEDOUT" },
         );
     });
 
@@ -2110,75 +2183,6 @@ describe("enrichment completion and recovery", () => {
         expect(enrichmentStateService.updateState).toHaveBeenCalledWith({
             moodBucketBackfillInProgress: false,
         });
-    });
-
-    it("logs full-complete mix-cache clear failures without crashing", async () => {
-        const {
-            claimRedisPrimary,
-            prisma,
-            getFeatures,
-            queueRedisPrimary,
-            enrichmentStateService,
-            logger,
-        } = setupUnifiedEnrichmentMocks();
-        (claimRedisPrimary.set as jest.Mock).mockResolvedValueOnce("OK");
-        getFeatures.mockResolvedValue({ vibeEmbeddings: false });
-        (prisma.artist.findMany as jest.Mock).mockResolvedValueOnce([]);
-        (prisma.track.findMany as jest.Mock).mockResolvedValue(async () => []);
-        (prisma.$transaction as jest.Mock)
-            .mockResolvedValueOnce([
-                [{ enrichmentStatus: "pending", _count: 1 }],
-                1,
-                0,
-                0,
-                1,
-                0,
-                0,
-                [{ count: BigInt(0) }],
-                0,
-                0,
-            ])
-            .mockResolvedValueOnce([
-                [{ enrichmentStatus: "completed", _count: 1 }],
-                1,
-                1,
-                1,
-                0,
-                0,
-                0,
-                [{ count: BigInt(1) }],
-                0,
-                0,
-            ]);
-        (queueRedisPrimary.scan as jest.Mock).mockRejectedValueOnce(
-            new Error("mix key lookup failed"),
-        );
-        (enrichmentStateService.getState as jest.Mock)
-            .mockResolvedValueOnce({ status: "idle" })
-            .mockResolvedValueOnce({ coreCacheCleared: true })
-            .mockResolvedValueOnce({
-                pendingMoodBucketBackfill: false,
-                moodBucketBackfillInProgress: false,
-            })
-            .mockResolvedValueOnce({ fullCacheCleared: false })
-            .mockResolvedValueOnce({ completionNotificationSent: true });
-
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const enrichment = require("../unifiedEnrichment");
-        await enrichment.runFullEnrichment();
-
-        expect(queueRedisPrimary.scan).toHaveBeenCalledWith(
-            "0",
-            "MATCH",
-            "mixes:*",
-            "COUNT",
-            250,
-        );
-        expect(queueRedisPrimary.keys).not.toHaveBeenCalled();
-        expect(logger.error).toHaveBeenCalledWith(
-            "Failed to clear mix cache on full complete:",
-            expect.any(Error),
-        );
     });
 
     it("marks tracks as _not_found when Last.fm returns no tag payload", async () => {
@@ -2270,142 +2274,51 @@ describe("enrichment completion and recovery", () => {
 });
 
 describe("enrichment queues and controls", () => {
-    it("logs vibe queue enqueue failures and continues cycle progress", async () => {
-        const {
-            claimRedisPrimary,
-            prisma,
-            getFeatures,
-            queueRedisPrimary,
-            logger,
-        } = setupUnifiedEnrichmentMocks();
-        (claimRedisPrimary.set as jest.Mock).mockResolvedValueOnce("OK");
-        getFeatures.mockResolvedValue({ vibeEmbeddings: true });
-        (prisma.artist.findMany as jest.Mock).mockResolvedValueOnce([]);
-        (prisma.track.findMany as jest.Mock).mockImplementation(
-            async (query?: any) =>
-                query?.where?.OR?.some(
-                    (candidate: any) =>
-                        candidate.embeddings?.none?.spaceId === "space-active",
-                )
-                    ? [
-                          {
-                              id: "track-vibe-fail",
-                              filePath: "/music/track-vibe-fail.flac",
-                              vibeAnalysisStatus: null,
-                          },
-                      ]
-                    : [],
-        );
-        (prisma.track.count as jest.Mock).mockImplementation(
-            async (args?: { where?: any }) => {
-                const where = args?.where;
-                if (!where) return 1;
-                if (where.AND) return 1;
-                if (where.analysisStatus === "completed") return 1;
-                if (where.analysisStatus === "pending") return 0;
-                if (where.analysisStatus === "processing") return 0;
-                if (where.analysisStatus === "failed") return 0;
-                if (where.vibeAnalysisStatus === "processing") return 0;
-                return 0;
-            },
-        );
-        (prisma.$queryRaw as jest.Mock)
-            .mockResolvedValueOnce([{ count: BigInt(0) }])
-            .mockResolvedValueOnce([{ count: BigInt(0) }])
-            .mockResolvedValueOnce([{ count: BigInt(0) }])
-            .mockResolvedValueOnce([{ count: BigInt(0) }]);
-        (queueRedisPrimary.rpush as jest.Mock).mockRejectedValueOnce(
-            new Error("push failed"),
-        );
-        (queueRedisPrimary.llen as jest.Mock).mockResolvedValue(0);
+    it.each([true, false])(
+        "respects the vibe retry delay with a reconnected client (%s)",
+        async (reconnect) => {
+            const { prisma, queueRedisPrimary, queueRedisRecovery } =
+                setupUnifiedEnrichmentMocks();
+            (prisma.track.findMany as jest.Mock).mockResolvedValueOnce([
+                { id: "b", filePath: "b.flac" },
+            ]);
+            if (reconnect)
+                queueRedisPrimary.mget.mockRejectedValueOnce(
+                    new Error("Command timed out"),
+                );
+            const reader = reconnect ? queueRedisRecovery : queueRedisPrimary;
+            (reader.mget as jest.Mock).mockResolvedValueOnce([
+                String(Date.now() + 60_000),
+            ]);
+            const worker = await import("../unifiedEnrichment");
+            expect(await worker.reRunVibeEmbeddingsOnly()).toBe(0);
+            expect(reader.mget).toHaveBeenCalledWith(
+                "soundspan:vibe-retry-after:v1:b",
+            );
+            expect(queueRedisPrimary.eval).not.toHaveBeenCalled();
+            expect(queueRedisRecovery.eval).not.toHaveBeenCalled();
+        },
+    );
 
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const enrichment = require("../unifiedEnrichment");
-        await enrichment.reRunVibeEmbeddingsOnly();
-
-        expect(logger.error).toHaveBeenCalledWith(
-            "   Failed to queue vibe embedding for track-vibe-fail:",
-            expect.any(Error),
-        );
-    });
-
-    it("does not mark vibe status processing when CLAP queue push fails", async () => {
-        const { prisma, getFeatures, queueRedisPrimary, logger } =
+    it("rejects after two failed retry reads without admitting work", async () => {
+        const { prisma, queueRedisPrimary, queueRedisRecovery } =
             setupUnifiedEnrichmentMocks();
-        getFeatures.mockResolvedValueOnce({ vibeEmbeddings: true });
         (prisma.track.findMany as jest.Mock).mockResolvedValueOnce([
-            {
-                id: "track-vibe-rpush-fail",
-                filePath: "/music/track-vibe-rpush-fail.flac",
-                vibeAnalysisStatus: null,
-            },
+            { id: "b", filePath: "b.flac" },
         ]);
-        (queueRedisPrimary.rpush as jest.Mock).mockRejectedValueOnce(
-            new Error("push failed"),
+        queueRedisPrimary.mget.mockRejectedValueOnce(
+            new Error("Command timed out"),
         );
-
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const enrichment = require("../unifiedEnrichment");
-        const queued = await enrichment.reRunVibeEmbeddingsOnly();
-
-        expect(queued).toBe(0);
-        expect(prisma.track.update).not.toHaveBeenCalled();
-        expect(logger.error).toHaveBeenCalledWith(
-            "   Failed to queue vibe embedding for track-vibe-rpush-fail:",
-            expect.any(Error),
+        queueRedisRecovery.mget.mockRejectedValueOnce(
+            new Error("ECONNRESET private-metadata"),
         );
-    });
-
-    it("skips automatic vibe candidates before their retry not-before", async () => {
-        const { prisma, getFeatures, queueRedisPrimary } =
-            setupUnifiedEnrichmentMocks();
-        getFeatures.mockResolvedValueOnce({ vibeEmbeddings: true });
-        (prisma.track.findMany as jest.Mock).mockResolvedValueOnce([
-            {
-                id: "track-vibe-delayed",
-                filePath: "/music/track-vibe-delayed.flac",
-                vibeAnalysisStatus: "pending",
-            },
-        ]);
-        (queueRedisPrimary.mget as jest.Mock).mockResolvedValueOnce([
-            String(Date.now() + 60_000),
-        ]);
-
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const enrichment = require("../unifiedEnrichment");
-        const queued = await enrichment.reRunVibeEmbeddingsOnly();
-
-        expect(queued).toBe(0);
-        expect(queueRedisPrimary.mget).toHaveBeenCalledWith(
-            "soundspan:vibe-retry-after:v1:track-vibe-delayed",
+        const worker = await import("../unifiedEnrichment");
+        await expect(worker.reRunVibeEmbeddingsOnly()).rejects.toThrow(
+            /^Unable to read vibe retry state$/,
         );
-        expect(queueRedisPrimary.rpush).not.toHaveBeenCalled();
-    });
-
-    it("retries CLAP queue push with recreated redis client when the connection closes", async () => {
-        const { prisma, getFeatures, queueRedisPrimary, queueRedisRecovery } =
-            setupUnifiedEnrichmentMocks();
-        getFeatures.mockResolvedValueOnce({ vibeEmbeddings: true });
-        (prisma.track.findMany as jest.Mock).mockResolvedValueOnce([
-            {
-                id: "track-vibe-rpush-recovery",
-                filePath: "/music/track-vibe-rpush-recovery.flac",
-                vibeAnalysisStatus: null,
-            },
-        ]);
-        (queueRedisPrimary.rpush as jest.Mock).mockRejectedValueOnce(
-            new Error("Connection is closed"),
-        );
-
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const enrichment = require("../unifiedEnrichment");
-        const queued = await enrichment.reRunVibeEmbeddingsOnly();
-
-        expect(queued).toBe(1);
-        expect(queueRedisPrimary.disconnect).toHaveBeenCalledTimes(1);
-        expect(queueRedisPrimary.rpush).toHaveBeenCalledTimes(1);
-        expect(queueRedisRecovery.rpush).toHaveBeenCalledTimes(1);
-        expect(prisma.track.update).not.toHaveBeenCalled();
+        expect(queueRedisRecovery.mget).toHaveBeenCalledTimes(1);
+        expect(queueRedisRecovery.disconnect).toHaveBeenCalledTimes(1);
+        expect(queueRedisRecovery.eval).not.toHaveBeenCalled();
     });
 
     it("logs vibe cleanup reset counts and queued embeddings", async () => {
@@ -2420,7 +2333,6 @@ describe("enrichment queues and controls", () => {
         (claimRedisPrimary.set as jest.Mock).mockResolvedValueOnce("OK");
         getFeatures.mockResolvedValue({ vibeEmbeddings: true });
         (prisma.artist.findMany as jest.Mock).mockResolvedValueOnce([]);
-        (prisma.track.findMany as jest.Mock).mockResolvedValue(async () => []);
         (prisma.track.count as jest.Mock).mockImplementation(
             async (args?: { where?: any }) => {
                 const where = args?.where;
@@ -3617,93 +3529,6 @@ describe("enrichment failure details and retries", () => {
                 errorMessage: "[object Object]",
                 errorCode: "LASTFM_ERROR",
             }),
-        );
-    });
-
-    it("retries queue redis operations when retryable errors are thrown as strings", async () => {
-        const {
-            claimRedisPrimary,
-            prisma,
-            getFeatures,
-            queueRedisPrimary,
-            queueRedisRecovery,
-        } = setupUnifiedEnrichmentMocks();
-        (claimRedisPrimary.set as jest.Mock).mockResolvedValueOnce("OK");
-        getFeatures.mockResolvedValue({ vibeEmbeddings: false });
-        (prisma.artist.findMany as jest.Mock).mockResolvedValueOnce([]);
-        (prisma.track.findMany as jest.Mock).mockImplementation(
-            async (query?: any) => {
-                if (query?.include?.album) return [];
-                if (
-                    query?.where?.analysisStatus === "pending" &&
-                    query?.select?.filePath
-                ) {
-                    return [
-                        {
-                            id: "audio-string-retry",
-                            filePath: "/music/audio-string-retry.flac",
-                            title: "Audio String Retry",
-                            duration: 180,
-                        },
-                    ];
-                }
-                return [];
-            },
-        );
-        (queueRedisPrimary.rpush as jest.Mock).mockRejectedValueOnce(
-            "Connection is closed",
-        );
-
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const enrichment = require("../unifiedEnrichment");
-        await enrichment.runFullEnrichment();
-
-        expect(queueRedisPrimary.disconnect).toHaveBeenCalledTimes(1);
-        expect(queueRedisPrimary.rpush).toHaveBeenCalledTimes(1);
-        expect(queueRedisRecovery.rpush).toHaveBeenCalledTimes(1);
-    });
-
-    it("keeps queued-audio summary silent when all queue pushes fail", async () => {
-        const {
-            claimRedisPrimary,
-            prisma,
-            getFeatures,
-            queueRedisPrimary,
-            logger,
-        } = setupUnifiedEnrichmentMocks();
-        (claimRedisPrimary.set as jest.Mock).mockResolvedValueOnce("OK");
-        getFeatures.mockResolvedValue({ vibeEmbeddings: false });
-        (prisma.artist.findMany as jest.Mock).mockResolvedValueOnce([]);
-        (prisma.track.findMany as jest.Mock).mockImplementation(
-            async (query?: any) => {
-                if (query?.include?.album) return [];
-                if (
-                    query?.where?.analysisStatus === "pending" &&
-                    query?.select?.filePath
-                ) {
-                    return [
-                        {
-                            id: "audio-none-queued",
-                            filePath: "/music/audio-none.flac",
-                            title: "Audio None",
-                            duration: 120,
-                        },
-                    ];
-                }
-                return [];
-            },
-        );
-        (queueRedisPrimary.rpush as jest.Mock).mockRejectedValue(
-            new Error("push failed hard"),
-        );
-
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const enrichment = require("../unifiedEnrichment");
-        const result = await enrichment.runFullEnrichment();
-
-        expect(result.audioQueued).toBe(0);
-        expect(logger.debug).not.toHaveBeenCalledWith(
-            expect.stringContaining("Queued 0 tracks for audio analysis"),
         );
     });
 
