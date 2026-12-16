@@ -5,6 +5,7 @@ import request from "supertest";
 
 const mockProxy = jest.fn();
 const mockInfo = jest.fn();
+const mockDetail = jest.fn();
 const mockSettings = jest.fn();
 const mockRead = jest.fn();
 const mockClear = jest.fn();
@@ -64,6 +65,9 @@ jest.mock("../../services/youtubeMusic", () => ({
         restoreOAuthWithCredentials: jest.fn(),
         getStreamProxy: (...args: unknown[]) => mockProxy(...args),
         getStreamInfo: (...args: unknown[]) => mockInfo(...args),
+        getAlbum: (...args: unknown[]) => mockDetail(...args),
+        getArtist: (...args: unknown[]) => mockDetail(...args),
+        getSong: (...args: unknown[]) => mockDetail(...args),
     },
 }));
 
@@ -97,6 +101,7 @@ beforeEach(() => {
     jest.clearAllMocks();
     mockProxy.mockReset();
     mockInfo.mockReset().mockResolvedValue(recording);
+    mockDetail.mockReset().mockResolvedValue({ title: "Test" });
     mockRead.mockResolvedValue({
         userId: "listener",
         ytMusicOAuthJson: "stored",
@@ -190,7 +195,7 @@ function routeHandler(route: string) {
         (entry) => entry.route?.path === "/" + route + "/:videoId",
     );
     const handle = layer?.route?.stack.at(-1)?.handle;
-    if (!handle) throw new Error("Missing audio route");
+    if (!handle) throw new Error("Missing YouTube Music route");
     return handle;
 }
 
@@ -470,6 +475,7 @@ it.each(AUDIO)(
 );
 
 const META = ["stream-info", "stream-info-public"];
+const DETAILS = ["album", "artist", "song"];
 const recording = {
     videoId: VIDEO,
     abr: 170,
@@ -572,7 +578,7 @@ it.each(["disconnect", "replace"])(
     },
 );
 
-it.each(META)(
+it.each([...META, "song"])(
     "cancels an abandoned %s request before the sidecar responds",
     async (route) => {
         const entered = barrier();
@@ -587,7 +593,8 @@ it.each(META)(
             status: jest.fn().mockReturnThis(),
             json: jest.fn(),
         });
-        mockInfo.mockImplementationOnce(async () => {
+        const lookup = route === "song" ? mockDetail : mockInfo;
+        lookup.mockImplementationOnce(async () => {
             entered.release();
             await finish.ready;
             return recording;
@@ -599,7 +606,7 @@ it.each(META)(
             next,
         );
         await entered.ready;
-        const signal = mockInfo.mock.calls[0][3] as AbortSignal | undefined;
+        const signal = lookup.mock.calls[0].at(-1) as AbortSignal | undefined;
         res.emit("close");
         finish.release();
         await done;
@@ -610,3 +617,66 @@ it.each(META)(
         expect(res.listenerCount("close")).toBe(0);
     },
 );
+
+it.each(["song/short", "album/one%2Ftwo", "artist/one%5Ctwo", "artist/%0A"])(
+    "rejects malformed %s before settings and account reads",
+    async (tail) => {
+        const result = await request(app).get("/api/ytmusic/" + tail);
+        expect(result.status).toBe(400);
+        expect(mockSettings).not.toHaveBeenCalled();
+        expect(mockRead).not.toHaveBeenCalled();
+        expect(mockDetail).not.toHaveBeenCalled();
+    },
+);
+
+it.each(DETAILS)(
+    "discards listener-specific %s data after disconnect",
+    async (route) => {
+        mockDetail.mockImplementationOnce(async () => {
+            await clearYtUserOAuth("listener");
+            return { title: privateMarker };
+        });
+        const result = await request(app).get(path(route));
+        expect(result.status).toBe(401);
+        expect(result.text).not.toContain(privateMarker);
+        expect(mockDetail.mock.calls[0][2]?.aborted).toBe(true);
+    },
+);
+
+it.each(DETAILS)(
+    "retires a pending %s settings check on account replacement",
+    async (route) => {
+        mockSettings.mockImplementationOnce(async () => {
+            await saveYtOAuth("listener", "fixture");
+            return { ytMusicEnabled: true };
+        });
+        const result = await request(app).get(path(route));
+        expect(result.status).toBe(401);
+        expect(mockDetail).not.toHaveBeenCalled();
+    },
+);
+
+it.each([404, 429, 503, 504])(
+    "keeps catalog status %i private diagnostics out of replies and logs",
+    async (status) => {
+        mockDetail.mockRejectedValueOnce(
+            Object.assign(new Error(privateMarker), {
+                response: { status, data: privateMarker },
+            }),
+        );
+        const result = await request(app).get(path("song"));
+        expect(result.status).toBe(status);
+        expect(result.text).not.toContain(privateMarker);
+        expect(mockLog.mock.calls.flat().join(" ")).not.toContain(
+            privateMarker,
+        );
+    },
+);
+
+it("logs an internal catalog failure without its provider error", async () => {
+    mockDetail.mockRejectedValueOnce(new Error(privateMarker));
+    const result = await request(app).get(path("artist"));
+    expect(result.status).toBe(500);
+    expect(result.text).not.toContain(privateMarker);
+    expect(mockLog.mock.calls.flat().join(" ")).not.toContain(privateMarker);
+});

@@ -1,5 +1,7 @@
 import { logger } from "../utils/logger";
 import type { MappingProvider } from "./remoteProviders/types";
+import { getHttpErrorStatus } from "./remoteProviders/response";
+import type { YtMusicSong } from "./youtubeMusic";
 
 const log =
     typeof (logger as { child?: unknown }).child === "function"
@@ -180,34 +182,26 @@ async function resolveTidalMetadata(
     return resolved;
 }
 
-type YtMetadataSong = {
-    title?: string;
-    artist?: string;
-    album?: string;
-    duration?: number;
-    thumbnails?: unknown[];
-};
-
 async function fetchYtMetadataSong(
     userId: string,
     videoId: string,
-): Promise<YtMetadataSong | null> {
+): Promise<YtMusicSong | null> {
     const { ytMusicService } = await import("./youtubeMusic");
-    let song: YtMetadataSong | null = null;
+    let song: YtMusicSong | null = null;
     try {
         song = await ytMusicService.getSong(userId, videoId);
     } catch (error) {
-        log.debug(
-            `Falling back to __public__ YT metadata lookup for videoId=${videoId}`,
-            error,
-        );
+        const status = getHttpErrorStatus(error);
+        // Another identity cannot shorten the provider's pause or restart this deadline.
+        if (status === 429 || status === 503 || status === 504) throw error;
+        log.debug("Trying public YouTube Music metadata", { status });
     }
     return song ?? ytMusicService.getSong("__public__", videoId);
 }
 
 function applyYtMetadata(
     resolved: ResolvedRemoteTrackMetadata,
-    song: YtMetadataSong,
+    song: YtMusicSong,
 ): ResolvedRemoteTrackMetadata {
     const title = normalizeOptionalString(song.title);
     const artist = normalizeOptionalString(song.artist);
@@ -264,10 +258,10 @@ export async function resolveRemoteTrackMetadataForRequest(
         }
         return await resolveYtMetadata(lookup, resolved);
     } catch (error) {
-        log.warn(
-            `Failed to resolve inline metadata for ${lookup.provider} track`,
-            error,
-        );
+        log.warn("Failed to resolve inline metadata", {
+            provider: lookup.provider,
+            status: getHttpErrorStatus(error),
+        });
         return resolved;
     }
 }

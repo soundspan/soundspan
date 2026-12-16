@@ -171,7 +171,7 @@ export async function getUserIdOrPublic(userId: string): Promise<string> {
     return "__public__";
 }
 
-/** Bind playback setup to one listener session. Only pending reads should use the retirement signal. */
+/** Bind catalog and playback setup to one listener session. Only pending reads use the retirement signal. */
 export function readYtPlayback<T>(
     userId: string,
     ready: () => Promise<boolean>,

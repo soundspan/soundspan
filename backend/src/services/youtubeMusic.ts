@@ -12,7 +12,16 @@
 import axios, { AxiosInstance } from "axios";
 import http from "node:http";
 import type { Readable } from "node:stream";
-import { requireYoutubeVideoId } from "./remoteProviders/streamInput";
+import {
+    requireYoutubeVideoId,
+    youtubeVideoIdSchema,
+} from "./remoteProviders/streamInput";
+import {
+    readYouTubeAlbum,
+    readYouTubeArtist,
+    readYouTubeSong,
+    youtubeCatalogId,
+} from "./remoteProviders/youtubeDetail";
 import { getHttpErrorStatus, streamError } from "./remoteProviders/response";
 import { mapWithConcurrency } from "./trackBatch";
 import {
@@ -27,6 +36,7 @@ import { readYouTubeStreamInfo } from "./remoteProviders/youtubeStreamInfo";
 import https from "node:https";
 import { config } from "../config";
 import { logger } from "../utils/logger";
+import { asPlainObject } from "../utils/plainObject";
 import type { CanonicalMediaSearchResult } from "@soundspan/media-metadata-contract";
 import { cachedSingleflight } from "../utils/singleflight";
 import {
@@ -52,6 +62,20 @@ const AVAILABILITY_CACHE_TTL_MS = 10_000;
 // The sidecar's default YTMUSIC_BROWSE_TIMEOUT is 30 seconds. Leave margin so
 // its sanitized 503/504 response reaches the backend before Axios times out.
 const LIBRARY_PLAYLISTS_TIMEOUT_MS = 35_000;
+const DETAIL_TIMEOUT_MS = 30_000;
+
+function detailError(
+    error: unknown,
+    deadline: AbortSignal,
+    caller?: AbortSignal,
+) {
+    if (caller?.aborted)
+        return new DOMException("YouTube Music lookup cancelled", "AbortError");
+    const code = asPlainObject(error).code;
+    if (deadline.aborted || code === "ETIMEDOUT" || code === "ECONNABORTED")
+        return new YouTubeReadStopped(504);
+    return new YouTubeReadStopped(getHttpErrorStatus(error));
+}
 
 // ── Types ──────────────────────────────────────────────────────────
 
@@ -74,35 +98,14 @@ export interface YtMusicCanonicalSearchResponse {
     results: CanonicalMediaSearchResult[];
 }
 
-export interface YtMusicAlbum {
-    browseId: string;
-    title: string;
-    artist: string;
-    year?: string;
-    thumbnails: any[];
-    tracks: any[];
-    trackCount: number;
-    duration?: string;
-    type: string;
-}
+/** Album and ordered tracks, including the listener's like status. */
+export type YtMusicAlbum = ReturnType<typeof readYouTubeAlbum>;
 
-export interface YtMusicArtist {
-    channelId: string;
-    name: string;
-    thumbnails: any[];
-    description?: string;
-    albums: any[];
-    songs: any[];
-}
+/** Artist details with catalog previews. */
+export type YtMusicArtist = ReturnType<typeof readYouTubeArtist>;
 
-export interface YtMusicSong {
-    videoId: string;
-    title: string;
-    artist: string;
-    album?: string;
-    duration?: number;
-    thumbnails: any[];
-}
+/** Recording details used for playback and placeholder repair. */
+export type YtMusicSong = ReturnType<typeof readYouTubeSong>;
 
 /** Metadata available to the player. The sidecar retains the stream location. */
 export type YtMusicStreamInfo = ReturnType<typeof readYouTubeStreamInfo>;
@@ -446,25 +449,68 @@ class YouTubeMusicService {
 
     // ── Browse ─────────────────────────────────────────────────────
 
-    async getAlbum(userId: string, browseId: string): Promise<YtMusicAlbum> {
-        const res = await this.client.get(`/album/${browseId}`, {
-            params: { user_id: userId },
-        });
-        return res.data;
+    private async readDetail(
+        kind: "album" | "artist" | "song",
+        userId: string,
+        id: string,
+        signal?: AbortSignal,
+    ): Promise<unknown> {
+        const schema =
+            kind === "song" ? youtubeVideoIdSchema : youtubeCatalogId;
+        const parsed = schema.safeParse(id);
+        if (!parsed.success)
+            throw new Error("Invalid YouTube Music identifier");
+        const deadline = AbortSignal.timeout(DETAIL_TIMEOUT_MS);
+        const active = signal ? AbortSignal.any([signal, deadline]) : deadline;
+        try {
+            active.throwIfAborted();
+            const reply = await this.client.get<unknown>(
+                `/${kind}/${encodeURIComponent(parsed.data)}`,
+                {
+                    params: { user_id: userId },
+                    signal: active,
+                    timeout: DETAIL_TIMEOUT_MS,
+                    maxRedirects: 0,
+                    allowAbsoluteUrls: false,
+                    // Same JSON ceiling as album requests in youtubeDownload.
+                    maxContentLength: 8 * 1024 * 1024,
+                },
+            );
+            active.throwIfAborted();
+            return reply.data;
+        } catch (error) {
+            throw detailError(error, deadline, signal);
+        }
     }
 
-    async getArtist(userId: string, channelId: string): Promise<YtMusicArtist> {
-        const res = await this.client.get(`/artist/${channelId}`, {
-            params: { user_id: userId },
-        });
-        return res.data;
+    /** Fetch one album without retrying or following redirects. */
+    async getAlbum(
+        userId: string,
+        browseId: string,
+        signal?: AbortSignal,
+    ): Promise<YtMusicAlbum> {
+        const data = await this.readDetail("album", userId, browseId, signal);
+        return readYouTubeAlbum(browseId, data);
     }
 
-    async getSong(userId: string, videoId: string): Promise<YtMusicSong> {
-        const res = await this.client.get(`/song/${videoId}`, {
-            params: { user_id: userId },
-        });
-        return res.data;
+    /** Fetch one artist and its previews. */
+    async getArtist(
+        userId: string,
+        channelId: string,
+        signal?: AbortSignal,
+    ): Promise<YtMusicArtist> {
+        const data = await this.readDetail("artist", userId, channelId, signal);
+        return readYouTubeArtist(channelId, data);
+    }
+
+    /** Fetch one recording by its exact video identifier. */
+    async getSong(
+        userId: string,
+        videoId: string,
+        signal?: AbortSignal,
+    ): Promise<YtMusicSong> {
+        const data = await this.readDetail("song", userId, videoId, signal);
+        return readYouTubeSong(videoId, data);
     }
 
     // ── Streaming ──────────────────────────────────────────────────
