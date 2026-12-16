@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events";
+import { promises as fs } from "node:fs";
 import { Readable } from "node:stream";
 import {
     mkdtemp,
@@ -82,6 +83,11 @@ const url = process.env.INTEGRATION_DATABASE_URL;
 const db = process.env.VIBE_INTEGRATION_DATABASE;
 const suite = url && db ? describe : describe.skip;
 const trackId = "local";
+const peerTrack = {
+    trackId: "peer-record",
+    peerId: "peer",
+    remoteId: "remote-track",
+};
 const quality = "medium";
 const catalogTime = new Date("2024-01-01T00:00:00Z");
 const date = new Date("2025-03-01T00:00:00Z");
@@ -161,6 +167,68 @@ function latch() {
     return { promise, release };
 }
 
+async function seedPeer() {
+    const { trackId: id, peerId, remoteId } = peerTrack;
+    const user = await prisma.user.create({ data: { username: "peer-owner" } });
+    await prisma.federationPeer.create({
+        data: {
+            id: peerId,
+            name: "Peer",
+            direction: "CONSUMER",
+            scopes: ["library:read"],
+            createdById: user.id,
+        },
+    });
+    await prisma.track.create({
+        data: {
+            id,
+            peerId,
+            remoteId,
+            origin: "FEDERATED",
+            albumId: "album",
+            title: "Peer song",
+            trackNo: 2,
+            duration: 10,
+            fileModified: catalogTime,
+            fileSize: 5,
+            audioHash: "first",
+        },
+    });
+}
+
+function peerSource(bytes: string) {
+    return {
+        stream: Readable.from([bytes]),
+        status: 200,
+        mimeType: "audio/flac",
+        contentLength: Buffer.byteLength(bytes),
+    };
+}
+
+async function fillPeer(loadSource = async () => peerSource("old")) {
+    const result = await service.cacheFederatedStream(
+        peerTrack,
+        "original",
+        catalogTime,
+        "audio/flac",
+        loadSource,
+    );
+    if ("stream" in result) throw new Error("Expected a complete peer fill");
+    return result.filePath;
+}
+
+function revisePeer(audioHash: string | null) {
+    return prisma.track.update({
+        where: { id: peerTrack.trackId },
+        data: {
+            audioHash,
+            fileModified: catalogTime,
+            remoteId: peerTrack.remoteId,
+        },
+        select: { id: true },
+    });
+}
+
 function setupHooks() {
     let admin: Client | undefined;
     beforeAll(async () => {
@@ -169,6 +237,7 @@ function setupHooks() {
         admin = await createScaleDatabase(url, db);
         await applyScaleMigrations(process.env.DATABASE_URL);
         await seed();
+        await seedPeer();
     });
     afterAll(async () => {
         await prisma.$disconnect();
@@ -197,7 +266,10 @@ async function prepareFiles() {
         transcodeCacheMaxGb: 1,
     });
     service = new AudioStreamingService(root, cache, 1);
-    await prisma.transcodedFile.deleteMany({ where: { trackId } });
+    await prisma.transcodedFile.deleteMany({
+        where: { trackId: { in: [trackId, peerTrack.trackId] } },
+    });
+    await revisePeer("first");
     await replace("alpha");
     encode.mockReset().mockImplementation(async (input, output) => {
         await writeFile(output, "mp3-" + (await readFile(input, "utf8")));
@@ -320,29 +392,139 @@ suite("local transcode freshness", () => {
     });
 
     it("never reuses a retired peer path during refill", async () => {
-        const peer = () =>
-            service.cacheFederatedStream(
-                trackId,
-                "original",
-                catalogTime,
-                "audio/flac",
-                async () => ({
-                    stream: Readable.from(["media"]),
-                    status: 200,
-                    mimeType: "audio/flac",
-                    contentLength: 5,
+        const old = await fillPeer();
+        await prisma.transcodedFile.deleteMany({
+            where: { trackId: peerTrack.trackId },
+        });
+        const fresh = await fillPeer(async () => peerSource("media"));
+        await unlink(old);
+        expect(fresh).not.toBe(old);
+        expect(await readFile(fresh, "utf8")).toBe("media");
+        expect(await outputs()).toEqual([basename(fresh)]);
+    });
+
+    it("rejects an old peer fill after a same-time hash change and failed sync cleanup", async () => {
+        const old = await fillPeer();
+        const load = jest.fn(async () => peerSource("new"));
+        expect(await fillPeer(load)).toBe(old);
+        expect(load).not.toHaveBeenCalled();
+        await revisePeer("second");
+        const fresh = await fillPeer(load);
+        expect(load).toHaveBeenCalledTimes(1);
+        expect(await readFile(fresh, "utf8")).toBe("new");
+        expect(await outputs()).toEqual([basename(fresh)]);
+    });
+
+    it("treats a generation with no peer revision as a miss", async () => {
+        const cachePath = "a".repeat(32) + ".audio";
+        await writeFile(join(cache, cachePath), "old");
+        await prisma.transcodedFile.create({
+            data: {
+                trackId: peerTrack.trackId,
+                quality: "original",
+                sourceModified: catalogTime,
+                cacheSize: 3,
+                cachePath,
+            },
+        });
+        const fresh = await fillPeer(async () => peerSource("new"));
+        expect(await readFile(fresh, "utf8")).toBe("new");
+        expect(await outputs()).toEqual([basename(fresh)]);
+    });
+
+    it("checks the peer timestamp when no audio hash is available", async () => {
+        await revisePeer(null);
+        const old = await fillPeer();
+        expect(await fillPeer()).toBe(old);
+        await prisma.track.update({
+            where: { id: peerTrack.trackId },
+            data: { fileModified: date },
+        });
+        const fresh = await fillPeer(async () => peerSource("new"));
+        expect(await readFile(fresh, "utf8")).toBe("new");
+        expect(await outputs()).toEqual([basename(fresh)]);
+    });
+
+    it.each(["rebind", "hash", "time"])(
+        "prevents a peer hit when %s changes during file validation",
+        async (change) => {
+            if (change === "time") await revisePeer(null);
+            const path = await fillPeer();
+            const file = await fs.lstat(path);
+            const row = await prisma.transcodedFile.findFirstOrThrow({
+                where: { trackId: peerTrack.trackId },
+            });
+            const data =
+                change === "rebind"
+                    ? { remoteId: "rebound" }
+                    : change === "time"
+                      ? { fileModified: date }
+                      : { audioHash: "changed" };
+            jest.spyOn(fs, "lstat").mockImplementationOnce(async () => {
+                await prisma.track.update({
+                    where: { id: peerTrack.trackId },
+                    data,
+                });
+                return file;
+            });
+            await expect(
+                service.getCachedFederatedStreamFilePath(
+                    peerTrack,
+                    "original",
+                    "audio/flac",
+                ),
+            ).rejects.toMatchObject({ code: "TRANSCODE_FAILED" });
+            expect(
+                await prisma.transcodedFile.findUnique({
+                    where: { id: row.id },
                 }),
-            );
-        const old = await peer();
-        if ("stream" in old) throw new Error("Expected a complete peer fill");
-        await prisma.transcodedFile.deleteMany({ where: { trackId } });
-        const fresh = await peer();
-        if ("stream" in fresh)
-            throw new Error("Expected a replacement peer fill");
-        await unlink(old.filePath);
-        expect(fresh.filePath).not.toBe(old.filePath);
-        expect(await readFile(fresh.filePath, "utf8")).toBe("media");
-        expect(await outputs()).toEqual([basename(fresh.filePath)]);
+            ).toEqual(row);
+            expect(await outputs()).toEqual([basename(path)]);
+        },
+    );
+
+    it("keeps the winner if an old request arrives after a peer rebind", async () => {
+        const path = await fillPeer();
+        await prisma.track.update({
+            where: { id: peerTrack.trackId },
+            data: { remoteId: "another-remote" },
+        });
+        const load = jest.fn(async () => peerSource("wrong"));
+        await expect(fillPeer(load)).rejects.toThrow();
+        expect(load).not.toHaveBeenCalled();
+        expect(await outputs()).toEqual([basename(path)]);
+    });
+
+    it("discards a peer fill if the hash changes during transfer", async () => {
+        await expect(
+            fillPeer(async () => {
+                await revisePeer("second");
+                return peerSource("old");
+            }),
+        ).rejects.toThrow();
+        expect(await prisma.transcodedFile.count()).toBe(0);
+        expect(await outputs()).toEqual([]);
+    });
+
+    it("does not join a peer fill from another revision or remove its replacement", async () => {
+        const started = latch();
+        const release = latch();
+        const old = fillPeer(async () => {
+            started.release();
+            await release.promise;
+            return peerSource("old");
+        });
+        await started.promise;
+        await revisePeer("second");
+        const load = jest.fn(async () => peerSource("new"));
+        const current = fillPeer(load);
+        release.release();
+        const [first, second] = await Promise.allSettled([old, current]);
+        expect(first.status).toBe("rejected");
+        if (second.status === "rejected") throw second.reason;
+        expect(load).toHaveBeenCalledTimes(1);
+        expect(await readFile(second.value, "utf8")).toBe("new");
+        expect(await outputs()).toEqual([basename(second.value)]);
     });
 
     it("stores a large source signature independently from a small encoded length", async () => {

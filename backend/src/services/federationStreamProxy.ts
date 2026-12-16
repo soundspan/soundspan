@@ -20,6 +20,7 @@ import {
     type FederationStreamOutcome,
 } from "../metrics";
 import { safeFederationErrorMessage } from "./federationPeerHealth";
+import type { PeerTrack } from "./federatedTranscodeCache";
 
 const log = logger.child("FederationStreamProxy");
 const PASSTHROUGH_HEADERS = [
@@ -178,6 +179,14 @@ async function loadPeerStreamSource(
     };
 }
 
+function peerTrack(input: FederationStreamInput): PeerTrack {
+    return {
+        trackId: input.trackId,
+        peerId: input.peer.id,
+        remoteId: input.remoteId,
+    };
+}
+
 async function cacheOrReloadPeerStream(
     input: FederationStreamInput,
     service: AudioStreamingService,
@@ -187,7 +196,7 @@ async function cacheOrReloadPeerStream(
 ) {
     try {
         return await service.cacheFederatedStream(
-            input.trackId,
+            peerTrack(input),
             input.quality,
             input.sourceModified,
             fallbackMime,
@@ -214,7 +223,7 @@ async function serveFederatedStream(
             ? (input.sourceMime ?? "audio/mpeg")
             : "audio/mpeg";
     const cached = await service.getCachedFederatedStreamFilePath(
-        input.trackId,
+        peerTrack(input),
         input.quality,
         fallbackMime,
     );

@@ -4,6 +4,7 @@
  */
 import { promises as fs } from "fs";
 import { join } from "node:path";
+import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "../utils/db";
 import { AppError, ErrorCategory, ErrorCode } from "../utils/errors";
@@ -75,14 +76,20 @@ export async function retireTranscode(
     return true;
 }
 
-/** Touch the observed file only if another task has not replaced it. */
+/** Touch the observed generation only while any supplied catalog condition holds. */
 export async function touchTranscode(
     root: string,
     row: Entry,
+    track?: Prisma.TrackWhereInput,
 ): Promise<string | null> {
     const { id, cachePath, cacheSize } = row;
     const touched = await prisma.transcodedFile.updateMany({
-        where: { id, cachePath, cacheSize },
+        where: {
+            id,
+            cachePath,
+            cacheSize,
+            ...(track && { track: { is: track } }),
+        },
         data: { lastAccessed: new Date() },
     });
     return touched.count === 1 ? join(root, cachePath) : null;

@@ -307,6 +307,31 @@ function createMockResponse(headersSent = false): MockResponse {
     return response;
 }
 
+function binding(trackId: string) {
+    return { trackId, peerId: "peer", remoteId: "remote-" + trackId };
+}
+
+async function peerGeneration(
+    service: AudioStreamingService,
+    id: string,
+    quality: "high" | "original",
+) {
+    const filled = await service.cacheFederatedStream(
+        binding(id),
+        quality,
+        sourceTime,
+        "audio/flac",
+        async () => ({
+            stream: Readable.from(["audio"]),
+            mimeType: "audio/flac",
+            status: 200,
+            contentLength: null,
+        }),
+    );
+    if ("stream" in filled) throw new Error("Expected a cached generation");
+    return path.basename(filled.filePath);
+}
+
 describe("AudioStreamingService", () => {
     const createdServices: AudioStreamingService[] = [];
     let setIntervalSpy: jest.SpyInstance;
@@ -344,6 +369,8 @@ describe("AudioStreamingService", () => {
 
         mockFsExistsSync.mockReturnValue(true);
         mockPrisma.track.findUnique.mockImplementation(async ({ where }) => ({
+            audioHash: "current",
+            fileModified: sourceTime,
             filePath: where.id.startsWith("track-concurrency-")
                 ? "source-" + where.id.slice(-1) + ".flac"
                 : "source.flac",
@@ -907,7 +934,7 @@ describe("AudioStreamingService", () => {
             });
 
             const result = await service.cacheFederatedStream(
-                "fed-track-1",
+                binding("fed-track-1"),
                 "original",
                 new Date("2026-08-15T12:00:00.000Z"),
                 "audio/flac",
@@ -940,7 +967,8 @@ describe("AudioStreamingService", () => {
 
         it("keeps the winning peer fill when a concurrent insert wins", async () => {
             const service = createService();
-            const winner = "a".repeat(32) + ".audio";
+            const winner = await peerGeneration(service, "fed-race", "high");
+            mockFsRename.mockClear();
             mockPrisma.transcodedFile.createMany.mockImplementationOnce(
                 async () => {
                     mockPrisma.transcodedFile.findFirst.mockResolvedValueOnce({
@@ -953,7 +981,7 @@ describe("AudioStreamingService", () => {
                 },
             );
             const result = await service.cacheFederatedStream(
-                "fed-race",
+                binding("fed-race"),
                 "high",
                 sourceTime,
                 "audio/flac",
@@ -974,6 +1002,29 @@ describe("AudioStreamingService", () => {
             expect(mockFsUnlink).not.toHaveBeenCalledWith("/cache/" + winner);
         });
 
+        it("withdraws only its own peer file if the revision changes during publication", async () => {
+            const service = createService();
+            mockPrisma.transcodedFile.createMany.mockImplementationOnce(
+                async () => {
+                    mockPrisma.track.findUnique.mockResolvedValueOnce({
+                        audioHash: "new",
+                        fileModified: sourceTime,
+                    });
+                    return { count: 1 };
+                },
+            );
+            await expect(
+                peerGeneration(service, "fed-new", "high"),
+            ).rejects.toMatchObject({
+                code: ErrorCode.TRANSCODE_FAILED,
+            });
+            const output = mockFsRename.mock.calls[0][1];
+            expect(mockPrisma.transcodedFile.deleteMany).toHaveBeenCalledWith({
+                where: { cachePath: path.basename(output) },
+            });
+            expect(mockFsUnlink).toHaveBeenCalledWith(output);
+        });
+
         it("rejects a peer index path outside the cache without deleting the target", async () => {
             const service = createService();
             mockPrisma.transcodedFile.findFirst.mockResolvedValueOnce({
@@ -984,7 +1035,7 @@ describe("AudioStreamingService", () => {
             });
             await expect(
                 service.getCachedFederatedStreamFilePath(
-                    "fed",
+                    binding("fed"),
                     "original",
                     "audio/flac",
                 ),
@@ -994,9 +1045,14 @@ describe("AudioStreamingService", () => {
 
         it("returns an existing federated cache entry without loading the peer", async () => {
             const service = createService();
+            const name = await peerGeneration(
+                service,
+                "fed-track-1",
+                "original",
+            );
             mockPrisma.transcodedFile.findFirst.mockResolvedValueOnce({
                 id: "fed-cache-1",
-                cachePath: "a".repeat(32) + ".audio",
+                cachePath: name,
                 cacheSize: 1024,
                 lastAccessed: sourceTime,
             });
@@ -1004,19 +1060,19 @@ describe("AudioStreamingService", () => {
 
             await expect(
                 service.getCachedFederatedStreamFilePath(
-                    "fed-track-1",
+                    binding("fed-track-1"),
                     "original",
                     "audio/flac",
                 ),
             ).resolves.toEqual({
-                filePath: "/cache/" + "a".repeat(32) + ".audio",
+                filePath: "/cache/" + name,
                 mimeType: "audio/flac",
             });
             expect(loadStream).not.toHaveBeenCalled();
             expect(mockPrisma.transcodedFile.updateMany).toHaveBeenCalledWith({
                 where: expect.objectContaining({
                     id: "fed-cache-1",
-                    cachePath: "a".repeat(32) + ".audio",
+                    cachePath: name,
                 }),
                 data: { lastAccessed: expect.any(Date) },
             });
@@ -1039,14 +1095,14 @@ describe("AudioStreamingService", () => {
             });
 
             const first = service.cacheFederatedStream(
-                "fed-track-2",
+                binding("fed-track-2"),
                 "medium",
                 new Date("2026-08-15T12:00:00.000Z"),
                 "audio/mpeg",
                 loadStream,
             );
             const second = service.cacheFederatedStream(
-                "fed-track-2",
+                binding("fed-track-2"),
                 "medium",
                 new Date("2026-08-15T12:00:00.000Z"),
                 "audio/mpeg",
@@ -1074,7 +1130,7 @@ describe("AudioStreamingService", () => {
 
             await expect(
                 service.cacheFederatedStream(
-                    "fed-track-too-large",
+                    binding("fed-track-too-large"),
                     "original",
                     new Date("2026-08-15T12:00:00.000Z"),
                     "audio/flac",
@@ -1107,14 +1163,14 @@ describe("AudioStreamingService", () => {
                 .mockResolvedValueOnce(secondSource);
 
             const first = service.cacheFederatedStream(
-                "fed-track-concurrent-oversized",
+                binding("fed-track-concurrent-oversized"),
                 "original",
                 new Date("2026-08-15T12:00:00.000Z"),
                 "audio/flac",
                 loadStream,
             );
             const second = service.cacheFederatedStream(
-                "fed-track-concurrent-oversized",
+                binding("fed-track-concurrent-oversized"),
                 "original",
                 new Date("2026-08-15T12:00:00.000Z"),
                 "audio/flac",
@@ -1142,7 +1198,7 @@ describe("AudioStreamingService", () => {
 
                 await expect(
                     service.cacheFederatedStream(
-                        `fed-track-${status}`,
+                        binding(`fed-track-${status}`),
                         "original",
                         new Date("2026-08-15T12:00:00.000Z"),
                         "audio/flac",
@@ -1178,7 +1234,7 @@ describe("AudioStreamingService", () => {
 
             await expect(
                 service.cacheFederatedStream(
-                    "fed-track-overflow",
+                    binding("fed-track-overflow"),
                     "original",
                     new Date("2026-08-15T12:00:00.000Z"),
                     "audio/flac",
@@ -1209,7 +1265,7 @@ describe("AudioStreamingService", () => {
 
             await expect(
                 service.cacheFederatedStream(
-                    "fed-track-write-failure",
+                    binding("fed-track-write-failure"),
                     "original",
                     new Date("2026-08-15T12:00:00.000Z"),
                     "audio/flac",
