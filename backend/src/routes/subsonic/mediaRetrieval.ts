@@ -18,6 +18,7 @@ import {
     resolveTrackPathWithinRoot,
 } from "../../utils/subsonicMedia";
 import { logger } from "../../utils/logger";
+import { bindStreamAbort } from "../../utils/streamAbort";
 import { proxyFederatedTrackStream } from "../../services/federationStreamProxy";
 import { proxyFederatedCover } from "../../services/federationCoverProxy";
 import {
@@ -413,32 +414,6 @@ async function getLocalStreamFile(
             absolutePath,
         );
     }
-}
-
-function bindStreamAbort(
-    req: Request,
-    res: Response,
-): {
-    signal: AbortSignal;
-    dispose: () => void;
-} {
-    const controller = new AbortController();
-    const abort = (): void => controller.abort();
-    if (typeof req.once === "function") req.once("aborted", abort);
-    if (typeof res.once === "function") {
-        res.once("close", abort);
-        res.once("error", abort);
-    }
-    return {
-        signal: controller.signal,
-        dispose: () => {
-            if (typeof req.off === "function") req.off("aborted", abort);
-            if (typeof res.off === "function") {
-                res.off("close", abort);
-                res.off("error", abort);
-            }
-        },
-    };
 }
 
 async function serveLocalSubsonicStream(input: {

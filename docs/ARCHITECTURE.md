@@ -128,7 +128,14 @@ A listener can
 also supply a JSON object with a nonempty access token and a string refresh
 token. The backend validates the input before storage.
 
-Each API process serializes credential changes for a listener. A sign-in
+Each API process orders listener credential changes with the same
+[service](../backend/src/services/listenerCredentials.ts) for TIDAL and
+YouTube Music. Each provider has its own state. The process caches up to
+1,000 status flags per provider. A positive flag lasts up to 60 seconds
+and a negative flag lasts up to 15 seconds. A TIDAL sign-in reserves
+its order before the asynchronous enablement check. A disconnect
+retires pending checks without waiting for them. A pending device poll
+does not supersede a successful grant. A sign-in
 waits for an earlier restore and confirms that the sidecar has cleared its
 previous session before it saves a replacement. If the clear fails, the
 saved credential remains unchanged. A failed restore reports a sign-in
@@ -222,8 +229,13 @@ clearing a connection retires both sets of entries for that listener.
 Workers check the connection before using a cached result and again before
 storing a provider response. The auth lock precedes either cache lock.
 Provider calls run outside those locks. The sidecar rejects late results with
-401 for a missing session and 409 for a replacement. The backend stream
-handlers mark a listener as signed out only on 401 from the sidecar.
+401 for a missing session and 409 for a replacement. A 401 from the
+current session invalidates its cached status for the next request.
+The API checks the admin setting and sidecar availability before opening
+a stream. It caches these checks for 30 and 10 seconds respectively.
+A disconnect or replacement retires pending status, search, match and
+stream results in the same API process. The API releases unused stream
+bodies and cancels a pending audio request when the browser disconnects.
 An open audio stream can finish.
 
 The sidecar gives a listener's restore or token refresh one 30-second

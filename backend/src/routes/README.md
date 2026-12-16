@@ -121,7 +121,7 @@ route file is intentionally incremental (per touched file), not a big-bang.
 | `backend/src/routes/systemSettings.ts`     | `/api/system-settings`                                                                                |
 | `backend/src/routes/systemSettingsConnectionTests.ts` | Admin connection test schemas and error mapping helper |
 | `backend/src/routes/systemSettingsFederationSchema.ts` | Federation settings schema helper; not a router                                        |
-| `backend/src/routes/tidalStreaming.ts`     | `/api/tidal-streaming`                                                                                |
+| `backend/src/routes/tidalStreaming.ts`     | `/api/tidal-streaming` uses [listener credentials](../services/tidalCredentials.ts) for sign-in, status, search, matching and streams. The [stream abort binding](../utils/streamAbort.ts) also serves Subsonic playback. |
 | `backend/src/routes/trackMappings.ts`      | `/api/track-mappings`                                                                                 |
 | `backend/src/routes/vibe.ts`               | `/api/vibe`                                                                                           |
 | `backend/src/routes/vibeJourneyRequest.ts` | Shared request-validation helper; not a router                                                        |

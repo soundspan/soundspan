@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A TIDAL disconnect or replacement retires pending searches, matches and stream requests for that connection. New streams require TIDAL to be enabled. Closing the player cancels pending stream setup. Already playing streams can finish.
+- A TIDAL sign-in waiting for an availability check cannot undo a later disconnect or successful sign-in.
 - Settings offers a retry if preferences cannot load. Edits stay with the signed-in listener and survive a profile picture refresh. Saving an Explore preference updates that listener’s provider visibility.
 - Listener preferences and display name save together. Concurrent first visits keep the preferences saved by the first request.
 - Explore keeps provider preferences, TIDAL shelves and YouTube Music mixes separate for each listener. It hides private results while checking a connection and after a failed refresh.

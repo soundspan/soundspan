@@ -28,234 +28,54 @@ import {
     sendRouteError,
 } from "../utils/routeErrorResponse";
 import { tidalStoredCredentials } from "../services/tidalAuthResponses";
+import { InvalidTidalTokenResponse } from "../services/tidalDeviceAuth";
 import {
-    InvalidTidalTokenResponse,
-    tidalPollWait,
-} from "../services/tidalDeviceAuth";
-import { tidalStreamingService } from "../services/tidalStreaming";
-import { prisma } from "../utils/db";
-import { encrypt } from "../utils/encryption";
+    clearTidalUserOAuth,
+    failedTidalExchange,
+    getTidalListenerStatus,
+    pollTidalOAuth,
+    readTidalSession,
+    saveTidalOAuth,
+} from "../services/tidalCredentials";
+import {
+    tidalStreamingService,
+    type TidalMatchResult,
+} from "../services/tidalStreaming";
+import { terminateCommittedStream } from "../services/mappedProviderStream";
+import { bindStreamAbort } from "../utils/streamAbort";
 import { logger } from "../utils/logger";
 import { trackMappingService } from "../services/trackMappingService";
-import { coalesceInFlightByKey } from "../utils/singleflight";
-import { config } from "../config";
 
 const router = Router();
 const authLog = logger.child("TidalStreaming");
-const OAUTH_CACHE_TTL_MS = config.nodeEnv === "test" ? 0 : 60_000;
-const OAUTH_NEGATIVE_CACHE_TTL_MS = config.nodeEnv === "test" ? 0 : 15_000;
-const tidalOauthSessionCache = new Map<
-    string,
-    { authenticated: boolean; expiresAt: number }
->();
-const tidalOauthInstallInFlight = new Map<string, Promise<boolean>>();
-const tidalOauthRestoreInFlight = new Map<string, Promise<boolean>>();
-const tidalOauthClearInFlight = new Map<string, Promise<void>>();
-const tidalOauthCredentialInFlight = new Map<string, Set<Promise<unknown>>>();
-const tidalOauthGeneration = new Map<string, number>();
-const setTidalOAuthCache = (
-    userId: string,
-    authenticated: boolean,
-    ttlMs = OAUTH_CACHE_TTL_MS,
-) => {
-    if (ttlMs <= 0) {
-        tidalOauthSessionCache.delete(userId);
-        return;
-    }
-    if (!authenticated) {
-        // Cache negative results with a shorter TTL so non-linked users
-        // don't hit sidecar/DB on every browse/stream request, while still
-        // picking up new OAuth links within a reasonable window.
-        tidalOauthSessionCache.set(userId, {
-            authenticated: false,
-            expiresAt: Date.now() + OAUTH_NEGATIVE_CACHE_TTL_MS,
-        });
-        return;
-    }
-    tidalOauthSessionCache.set(userId, {
-        authenticated,
-        expiresAt: Date.now() + ttlMs,
-    });
-};
 
-const getCachedTidalOAuth = (userId: string): boolean | null => {
-    const entry = tidalOauthSessionCache.get(userId);
-    if (!entry) return null;
-    if (entry.expiresAt <= Date.now()) {
-        tidalOauthSessionCache.delete(userId);
-        return null;
-    }
-    return entry.authenticated;
-};
-
-const invalidateTidalOAuthGeneration = (userId: string): number => {
-    const generation = (tidalOauthGeneration.get(userId) ?? 0) + 1;
-    tidalOauthGeneration.set(userId, generation);
-    tidalOauthSessionCache.delete(userId);
-    return generation;
-};
-
-const getTidalOAuthGeneration = (userId: string): number =>
-    tidalOauthGeneration.get(userId) ?? 0;
-
-const isCurrentTidalOAuthGeneration = (
-    userId: string,
-    generation: number,
-): boolean => getTidalOAuthGeneration(userId) === generation;
-
-async function trackTidalOAuthCredentialOperation<T>(
-    userId: string,
-    factory: () => Promise<T>,
-): Promise<T> {
-    // Reserve a save in request order, before yielding to another sign-in.
-    // The installation itself starts in a microtask after registration.
-    const operation = factory();
-    const operations =
-        tidalOauthCredentialInFlight.get(userId) ?? new Set<Promise<unknown>>();
-    tidalOauthCredentialInFlight.set(userId, operations);
-    operations.add(operation);
-    try {
-        return await operation;
-    } finally {
-        operations.delete(operation);
-        if (!operations.size) {
-            tidalOauthCredentialInFlight.delete(userId);
-            if (!tidalOauthClearInFlight.has(userId))
-                tidalOauthGeneration.delete(userId);
-        }
-    }
-}
-
-async function runTidalOAuthCredentialOperation<T>(
-    userId: string,
-    factory: (generation: number) => Promise<T>,
-): Promise<T> {
-    const clearInFlight = tidalOauthClearInFlight.get(userId);
-    if (clearInFlight) {
-        await clearInFlight;
-    }
-
-    const generation = getTidalOAuthGeneration(userId);
-    return trackTidalOAuthCredentialOperation(userId, () =>
-        factory(generation),
-    );
-}
-
-// ── Guard middleware ───────────────────────────────────────────────
-
-/**
- * Require that TIDAL streaming is enabled (admin toggle) AND the
- * sidecar is reachable.
- */
-async function requireTidalStreamingEnabled(
-    req: Request,
-    res: Response,
-    next: Function,
-) {
-    const enabled = await tidalStreamingService.isEnabled();
-    if (!enabled) {
-        return res.status(404).json({
-            error: "TIDAL streaming is not enabled",
-        });
-    }
-    const available = await tidalStreamingService.isAvailable();
-    if (!available) {
-        return res.status(503).json({
-            error: "TIDAL service is not available",
-        });
-    }
-    next();
-}
-
-// ── Lazy OAuth restore ────────────────────────────────────────────
-
-/**
- * Ensure the user's TIDAL OAuth credentials are loaded into the
- * sidecar. Called before any per-user streaming request.
- */
-async function ensureUserOAuth(userId: string): Promise<boolean> {
-    const cached = getCachedTidalOAuth(userId);
-    if (cached !== null) {
-        return cached;
-    }
-
-    return runTidalOAuthCredentialOperation(userId, async (generation) => {
-        if (
-            !isCurrentTidalOAuthGeneration(userId, generation) ||
-            tidalOauthInstallInFlight.has(userId)
-        )
+// A credential operation reserves its order before it runs this check.
+function checkAccess(res: Response, signal?: AbortSignal) {
+    return async () => {
+        const enabled = await tidalStreamingService.isEnabled();
+        if (signal?.aborted || res.destroyed || res.writableEnded) return false;
+        if (!enabled) {
+            sendRouteError(res, 404, "TIDAL streaming is not enabled");
             return false;
-        return coalesceInFlightByKey(tidalOauthRestoreInFlight, userId, () =>
-            restoreTidalUserOAuth(userId, generation),
-        );
-    });
-}
-
-async function restoreTidalUserOAuth(
-    userId: string,
-    generation: number,
-): Promise<boolean> {
-    // A sidecar can survive a failed disconnect. The stored credential is
-    // required even when the authenticated sidecar reports a live session.
-    const settings = await prisma.userSettings.findUnique({
-        where: { userId },
-        select: { tidalOAuthJson: true },
-    });
-    if (!isCurrentTidalOAuthGeneration(userId, generation)) return false;
-    const stored = settings?.tidalOAuthJson;
-    const active =
-        stored &&
-        (await tidalStreamingService
-            .checkSidecarAuthStatus(userId, stored)
-            .catch(() => false));
-    if (!isCurrentTidalOAuthGeneration(userId, generation)) return false;
-    const connected =
-        !!stored &&
-        (active || (await tidalStreamingService.restoreOAuth(userId, stored)));
-    if (!isCurrentTidalOAuthGeneration(userId, generation)) return false;
-    setTidalOAuthCache(userId, connected);
-    return connected;
-}
-
-async function clearTidalUserOAuth(userId: string): Promise<void> {
-    const existingClear = tidalOauthClearInFlight.get(userId);
-    if (existingClear) {
-        return existingClear;
-    }
-
-    const generation = invalidateTidalOAuthGeneration(userId);
-    const pendingCredentials = [
-        ...(tidalOauthCredentialInFlight.get(userId) ?? []),
-    ];
-    const clearOperation = performTidalOAuthClear(
-        userId,
-        generation,
-        pendingCredentials,
-    ).finally(() => {
-        if (tidalOauthClearInFlight.get(userId) === clearOperation) {
-            tidalOauthClearInFlight.delete(userId);
-            if (!tidalOauthCredentialInFlight.has(userId))
-                tidalOauthGeneration.delete(userId);
         }
-    });
-    tidalOauthClearInFlight.set(userId, clearOperation);
-    return clearOperation;
+        const available = await tidalStreamingService.isAvailable();
+        if (signal?.aborted || res.destroyed || res.writableEnded) return false;
+        if (!available) {
+            sendRouteError(res, 503, "TIDAL service is not available");
+            return false;
+        }
+        return true;
+    };
 }
 
-async function performTidalOAuthClear(
-    userId: string,
-    generation: number,
-    pendingCredentials: ReadonlyArray<Promise<unknown>>,
-): Promise<void> {
-    await Promise.allSettled(pendingCredentials);
-    await prisma.userSettings.update({
-        where: { userId },
-        data: { tidalOAuthJson: null },
-    });
-    await tidalStreamingService.clearAuth(userId);
-    if (isCurrentTidalOAuthGeneration(userId, generation)) {
-        setTidalOAuthCache(userId, false);
-    }
+const requireTidalStreamingEnabled = asyncHandler(async (_req, res, next) => {
+    const ready = checkAccess(res);
+    if (await ready()) next();
+});
+
+function disconnected(res: Response) {
+    if (res.headersSent || res.destroyed || res.writableEnded) return;
+    return sendRouteError(res, 401, "Not authenticated to TIDAL");
 }
 
 function isTidalCredential(value: string) {
@@ -265,112 +85,6 @@ function isTidalCredential(value: string) {
     } catch {
         return false;
     }
-}
-
-async function persistTidalOAuthCredential(
-    userId: string,
-    generation: number,
-    oauthJson: string,
-): Promise<boolean> {
-    if (!isCurrentTidalOAuthGeneration(userId, generation)) return false;
-    const revision = invalidateTidalOAuthGeneration(userId);
-    const previous =
-        tidalOauthInstallInFlight.get(userId) ??
-        tidalOauthRestoreInFlight.get(userId);
-    const install = Promise.resolve().then(async () => {
-        // Wait for the preceding write to finish even if that request failed.
-        if (previous) await Promise.allSettled([previous]);
-        if (!isCurrentTidalOAuthGeneration(userId, revision)) return false;
-        return installTidalCredential(userId, revision, encrypt(oauthJson));
-    });
-    tidalOauthInstallInFlight.set(userId, install);
-    try {
-        return await install;
-    } finally {
-        if (tidalOauthInstallInFlight.get(userId) === install)
-            tidalOauthInstallInFlight.delete(userId);
-    }
-}
-
-async function installTidalCredential(
-    userId: string,
-    generation: number,
-    encryptedOAuth: string,
-) {
-    // If the new credentials fail, a later probe must not see the previous account.
-    await tidalStreamingService.clearAuth(userId, {
-        requireConfirmation: true,
-    });
-    if (!isCurrentTidalOAuthGeneration(userId, generation)) return false;
-    await prisma.userSettings.upsert({
-        where: { userId },
-        update: { tidalOAuthJson: encryptedOAuth },
-        create: { userId, tidalOAuthJson: encryptedOAuth },
-    });
-    if (!isCurrentTidalOAuthGeneration(userId, generation)) return false;
-    const restored = await tidalStreamingService.restoreOAuth(
-        userId,
-        encryptedOAuth,
-    );
-    if (!isCurrentTidalOAuthGeneration(userId, generation)) return false;
-    if (!restored) throw new Error("TIDAL restore failed");
-    setTidalOAuthCache(userId, true);
-    return true;
-}
-
-type TidalOAuthPollResponse =
-    | { status: "error"; error: string }
-    | { status: "pending"; slowDown?: true }
-    | {
-          status: "success";
-          username: string | undefined;
-          country_code: string;
-      };
-
-const failedTidalExchange = {
-    status: "error",
-    error: "TIDAL connection failed",
-} as const;
-
-async function pollTidalOAuthCredential(
-    userId: string,
-    generation: number,
-    deviceCode: string,
-): Promise<TidalOAuthPollResponse> {
-    if (!isCurrentTidalOAuthGeneration(userId, generation)) {
-        return { status: "pending" };
-    }
-    const tokens = await tidalStreamingService.pollDeviceAuth(deviceCode);
-    if (tokens === null || tokens === "slow_down") return tidalPollWait(tokens);
-
-    const oauthJson = JSON.stringify({
-        access_token: tokens.access_token,
-        refresh_token: tokens.refresh_token,
-        tidal_user_id: tokens.user_id,
-        country_code: tokens.country_code,
-        username: tokens.username,
-    });
-    try {
-        const persisted = await persistTidalOAuthCredential(
-            userId,
-            generation,
-            oauthJson,
-        );
-        if (!persisted) return failedTidalExchange;
-    } catch {
-        // The provider already consumed the device code. The web client
-        // retries transport failures, but stops on a terminal poll result.
-        authLog.error(
-            "Device authentication could not install TIDAL credentials",
-        );
-        return failedTidalExchange;
-    }
-
-    return {
-        status: "success",
-        username: tokens.username,
-        country_code: tokens.country_code,
-    };
 }
 
 // ── Routes ─────────────────────────────────────────────────────────
@@ -415,22 +129,7 @@ router.get(
     asyncHandler(async (req: Request, res: Response) => {
         try {
             const userId = req.user!.id;
-            const [enabled, available, authStatus] = await Promise.all([
-                tidalStreamingService.isEnabled(),
-                tidalStreamingService.isAvailable(),
-                tidalStreamingService.getAuthStatus(userId),
-            ]);
-            const authenticated =
-                enabled && available && authStatus.credentialsConfigured
-                    ? await ensureUserOAuth(userId)
-                    : false;
-
-            res.json({
-                enabled,
-                available,
-                authenticated,
-                credentialsConfigured: authStatus.credentialsConfigured,
-            });
+            res.json(await getTidalListenerStatus(userId));
         } catch {
             authLog.error("Status check failed");
             sendInternalRouteError(res, "Failed to check TIDAL status");
@@ -539,7 +238,6 @@ router.post(
 router.post(
     "/auth/device-code/poll",
     requireAuth,
-    requireTidalStreamingEnabled,
     asyncHandler(async (req: Request, res: Response) => {
         const schema = z.object({
             deviceCode: z.string().refine((value) => value.trim().length > 0),
@@ -552,16 +250,12 @@ router.post(
         const userId = req.user!.id;
 
         try {
-            const result = await runTidalOAuthCredentialOperation(
+            const result = await pollTidalOAuth(
                 userId,
-                (generation) =>
-                    pollTidalOAuthCredential(
-                        userId,
-                        generation,
-                        parsed.data.deviceCode,
-                    ),
+                parsed.data.deviceCode,
+                checkAccess(res),
             );
-            res.json(result);
+            if (result !== null) res.json(result);
         } catch (error) {
             authLog.error("Poll auth failed");
             if (error instanceof InvalidTidalTokenResponse) {
@@ -615,7 +309,6 @@ router.post(
 router.post(
     "/auth/save-token",
     requireAuth,
-    requireTidalStreamingEnabled,
     asyncHandler(async (req: Request, res: Response) => {
         const schema = z.object({ oauthJson: z.string() });
         const parsed = schema.safeParse(req.body);
@@ -629,16 +322,12 @@ router.post(
         const userId = req.user!.id;
 
         try {
-            const success = await runTidalOAuthCredentialOperation(
+            const success = await saveTidalOAuth(
                 userId,
-                (generation) =>
-                    persistTidalOAuthCredential(
-                        userId,
-                        generation,
-                        parsed.data.oauthJson,
-                    ),
+                parsed.data.oauthJson,
+                checkAccess(res),
             );
-            res.json({ success });
+            if (success !== null) res.json({ success });
         } catch {
             authLog.error("Save token failed");
             sendInternalRouteError(res, "Failed to save TIDAL token");
@@ -721,37 +410,64 @@ router.post(
 router.post(
     "/search",
     requireAuth,
-    requireTidalStreamingEnabled,
-    async (req: Request, res: Response) => {
+    asyncHandler(async (req: Request, res: Response) => {
         const userId = req.user!.id;
-        const schema = z.object({
-            query: z.string(),
-            filter: z.string().optional(),
-        });
-        const parsed = schema.safeParse(req.body);
-        if (!parsed.success) {
-            return res.status(400).json({ error: "query is required" });
-        }
-
+        const parsed = z
+            .object({ query: z.string(), filter: z.string().optional() })
+            .safeParse(req.body);
+        if (!parsed.success)
+            return sendRouteError(res, 400, "query is required");
         try {
-            const hasAuth = await ensureUserOAuth(userId);
-            if (!hasAuth) {
-                return res
-                    .status(401)
-                    .json({ error: "Not authenticated to TIDAL" });
-            }
-
-            const results = await tidalStreamingService.search(
+            const result = await readTidalSession(
                 userId,
-                parsed.data.query,
+                checkAccess(res),
+                async () => ({
+                    data: await tidalStreamingService.search(
+                        userId,
+                        parsed.data.query,
+                    ),
+                }),
             );
-            res.json(results);
-        } catch (err: any) {
-            logger.error("[TIDAL-STREAM] Search failed:", err.message);
-            res.status(500).json({ error: "TIDAL search failed" });
+            if (!result) return disconnected(res);
+            res.json(result.data);
+        } catch {
+            authLog.error("Search failed");
+            sendInternalRouteError(res, "TIDAL search failed");
         }
-    },
+    }),
 );
+
+const matchTrack = z.object({
+    artist: z.string(),
+    title: z.string(),
+    albumTitle: z.string().optional(),
+    duration: z.number().positive().optional(),
+    isrc: z.string().trim().min(6).max(20).optional(),
+});
+const maxBatch = 50;
+const matchBatch = z.object({ tracks: z.array(matchTrack).max(maxBatch) });
+
+async function saveMatches(
+    tracks: z.output<typeof matchTrack>[],
+    matches: (TidalMatchResult | null)[],
+) {
+    try {
+        for (let i = 0; i < maxBatch && i < tracks.length; i++) {
+            const match = matches[i];
+            if (!match) continue;
+            await trackMappingService.upsertTrackTidal({
+                tidalId: match.id,
+                title: match.title,
+                artist: match.artist,
+                album: tracks[i].albumTitle || "",
+                duration: match.duration,
+                isrc: match.isrc,
+            });
+        }
+    } catch {
+        authLog.warn("Failed to persist gap-fill tracks");
+    }
+}
 
 /**
  * @openapi
@@ -800,45 +516,34 @@ router.post(
 router.post(
     "/match",
     requireAuth,
-    requireTidalStreamingEnabled,
-    async (req: Request, res: Response) => {
+    asyncHandler(async (req: Request, res: Response) => {
         const userId = req.user!.id;
-        const schema = z.object({
-            artist: z.string(),
-            title: z.string(),
-            albumTitle: z.string().optional(),
-            duration: z.number().positive().optional(),
-            isrc: z.string().trim().min(6).max(20).optional(),
-        });
-        const parsed = schema.safeParse(req.body);
-        if (!parsed.success) {
-            return res
-                .status(400)
-                .json({ error: "artist and title are required" });
-        }
-
+        const parsed = matchTrack.safeParse(req.body);
+        if (!parsed.success)
+            return sendRouteError(res, 400, "artist and title are required");
+        const { artist, title, albumTitle, duration, isrc } = parsed.data;
         try {
-            const hasAuth = await ensureUserOAuth(userId);
-            if (!hasAuth) {
-                return res
-                    .status(401)
-                    .json({ error: "Not authenticated to TIDAL" });
-            }
-
-            const match = await tidalStreamingService.findMatchForTrack(
+            const result = await readTidalSession(
                 userId,
-                parsed.data.artist,
-                parsed.data.title,
-                parsed.data.albumTitle,
-                parsed.data.duration,
-                parsed.data.isrc,
+                checkAccess(res),
+                async () => ({
+                    match: await tidalStreamingService.findMatchForTrack(
+                        userId,
+                        artist,
+                        title,
+                        albumTitle,
+                        duration,
+                        isrc,
+                    ),
+                }),
             );
-            res.json({ match });
-        } catch (err: any) {
-            logger.error("[TIDAL-STREAM] Match failed:", err.message);
-            res.status(500).json({ error: "TIDAL match failed" });
+            if (!result) return disconnected(res);
+            res.json(result);
+        } catch {
+            authLog.error("Match failed");
+            sendInternalRouteError(res, "TIDAL match failed");
         }
-    },
+    }),
 );
 
 /**
@@ -896,71 +601,116 @@ router.post(
 router.post(
     "/match-batch",
     requireAuth,
-    requireTidalStreamingEnabled,
-    async (req: Request, res: Response) => {
+    asyncHandler(async (req: Request, res: Response) => {
         const userId = req.user!.id;
-        const schema = z.object({
-            tracks: z
-                .array(
-                    z.object({
-                        artist: z.string(),
-                        title: z.string(),
-                        albumTitle: z.string().optional(),
-                        duration: z.number().positive().optional(),
-                        isrc: z.string().trim().min(6).max(20).optional(),
-                    }),
-                )
-                .max(50),
-        });
-        const parsed = schema.safeParse(req.body);
-        if (!parsed.success) {
-            return res.status(400).json({ error: "tracks array is required" });
-        }
-
+        const parsed = matchBatch.safeParse(req.body);
+        if (!parsed.success)
+            return sendRouteError(res, 400, "tracks array is required");
+        const { tracks } = parsed.data;
         try {
-            const hasAuth = await ensureUserOAuth(userId);
-            if (!hasAuth) {
-                return res
-                    .status(401)
-                    .json({ error: "Not authenticated to TIDAL" });
-            }
-
-            const matches = await tidalStreamingService.findMatchesForAlbum(
+            const matches = await readTidalSession(
                 userId,
-                parsed.data.tracks,
+                checkAccess(res),
+                () => tidalStreamingService.findMatchesForAlbum(userId, tracks),
             );
-
-            // Fire-and-forget: persist matched tracks as TrackTidal rows
-            Promise.resolve().then(async () => {
-                try {
-                    for (let i = 0; i < matches.length; i++) {
-                        const match = matches[i];
-                        if (!match) continue;
-                        const inputTrack = parsed.data.tracks[i];
-                        await trackMappingService.upsertTrackTidal({
-                            tidalId: match.id,
-                            title: match.title,
-                            artist: match.artist,
-                            album: inputTrack.albumTitle || "",
-                            duration: match.duration,
-                            isrc: match.isrc,
-                        });
-                    }
-                } catch (err) {
-                    logger.warn(
-                        "[TIDAL-STREAM] Failed to persist gap-fill TrackTidal rows:",
-                        err,
-                    );
-                }
-            });
-
+            if (!matches) return disconnected(res);
+            void saveMatches(tracks, matches);
             res.json({ matches });
-        } catch (err: any) {
-            logger.error("[TIDAL-STREAM] Batch match failed:", err.message);
-            res.status(500).json({ error: "TIDAL batch match failed" });
+        } catch {
+            authLog.error("Batch match failed");
+            sendInternalRouteError(res, "TIDAL batch match failed");
         }
-    },
+    }),
 );
+
+const trackIdSchema = z
+    .string()
+    .regex(/^[0-9]+$/)
+    .transform(Number)
+    .pipe(z.int().positive());
+type TrackRequest = Request<{ trackId: string }>;
+type StreamResponse = Awaited<
+    ReturnType<typeof tidalStreamingService.getStreamProxy>
+>;
+
+function readTrackRequest(
+    req: TrackRequest,
+    res: Response,
+    signal?: AbortSignal,
+) {
+    if (req.aborted || res.destroyed || res.writableEnded) return null;
+    const trackId = trackIdSchema.safeParse(req.params.trackId);
+    if (!trackId.success) {
+        sendRouteError(res, 400, "Invalid trackId");
+        return null;
+    }
+    const quality = z.string().optional().safeParse(req.query.quality);
+    if (!quality.success) {
+        sendRouteError(res, 400, "Invalid quality");
+        return null;
+    }
+    return {
+        userId: req.user!.id,
+        ready: checkAccess(res, signal),
+        signal,
+        trackId: trackId.data,
+        quality: quality.data,
+    };
+}
+
+function requestStream<T>(
+    track: NonNullable<ReturnType<typeof readTrackRequest>>,
+    load: (quality: string) => Promise<T>,
+    discard?: (value: T) => void,
+) {
+    return readTidalSession(
+        track.userId,
+        track.ready,
+        async (current) => {
+            if (track.signal?.aborted) return null;
+            const quality =
+                track.quality ||
+                (await tidalStreamingService.getUserPreferredQuality(
+                    track.userId,
+                ));
+            if (!current() || track.signal?.aborted) return null;
+            return load(quality);
+        },
+        discard,
+    );
+}
+
+function closeStream(stream: StreamResponse) {
+    if (!stream.data.destroyed) stream.data.destroy();
+}
+
+function streamFailure(res: Response) {
+    authLog.warn("Upstream stream failed");
+    if (res.destroyed || res.writableEnded) return;
+    if (res.headersSent) return terminateCommittedStream(res);
+    res.removeHeader("Content-Range");
+    res.removeHeader("Content-Type");
+    sendRouteError(res, 502, "Upstream stream failed");
+}
+
+function forwardStream(stream: StreamResponse, res: Response) {
+    if (res.destroyed || res.writableEnded) return closeStream(stream);
+    try {
+        res.status(stream.status);
+        res.setHeader("Accept-Ranges", "bytes");
+        res.setHeader("Cache-Control", "no-cache");
+        const type = stream.headers["content-type"];
+        const range = stream.headers["content-range"];
+        if (type) res.setHeader("Content-Type", type);
+        if (range) res.setHeader("Content-Range", range);
+        stream.data.on("error", () => streamFailure(res));
+        res.on("close", () => closeStream(stream));
+        stream.data.pipe(res);
+    } catch (error) {
+        closeStream(stream);
+        throw error;
+    }
+}
 
 /**
  * @openapi
@@ -976,6 +726,7 @@ router.post(
  *         required: true
  *         schema:
  *           type: integer
+ *           minimum: 1
  *       - in: query
  *         name: quality
  *         schema:
@@ -985,7 +736,7 @@ router.post(
  *       200:
  *         description: Stream info including quality and codec details
  *       400:
- *         description: Invalid trackId
+ *         description: Invalid trackId or quality
  *       401:
  *         description: Not authenticated or not authenticated to TIDAL
  *       404:
@@ -1000,44 +751,24 @@ router.post(
 router.get(
     "/stream-info/:trackId",
     requireAuthOrToken,
-    requireTidalStreamingEnabled,
-    async (req: Request<{ trackId: string }>, res: Response) => {
-        const userId = req.user!.id;
-        const trackId = parseInt(req.params.trackId, 10);
-        if (isNaN(trackId)) {
-            return res.status(400).json({ error: "Invalid trackId" });
-        }
-
-        let quality = req.query.quality as string | undefined;
-
+    asyncHandler(async (req: TrackRequest, res: Response) => {
+        const track = readTrackRequest(req, res);
+        if (!track) return;
         try {
-            const hasAuth = await ensureUserOAuth(userId);
-            if (!hasAuth) {
-                setTidalOAuthCache(userId, false);
-                return res
-                    .status(401)
-                    .json({ error: "Not authenticated to TIDAL" });
-            }
-
-            if (!quality) {
-                quality =
-                    await tidalStreamingService.getUserPreferredQuality(userId);
-            }
-
-            const info = await tidalStreamingService.getStreamInfo(
-                userId,
-                trackId,
-                quality,
+            const info = await requestStream(track, (quality) =>
+                tidalStreamingService.getStreamInfo(
+                    track.userId,
+                    track.trackId,
+                    quality,
+                ),
             );
+            if (!info) return disconnected(res);
             res.json(info);
-        } catch (err: any) {
-            if (err?.response?.status === 401) {
-                setTidalOAuthCache(userId, false);
-            }
-            logger.error("[TIDAL-STREAM] Stream info failed:", err.message);
-            res.status(500).json({ error: "Failed to get stream info" });
+        } catch {
+            authLog.error("Stream info failed");
+            sendInternalRouteError(res, "Failed to get stream info");
         }
-    },
+    }),
 );
 
 /**
@@ -1054,6 +785,7 @@ router.get(
  *         required: true
  *         schema:
  *           type: integer
+ *           minimum: 1
  *       - in: query
  *         name: quality
  *         schema:
@@ -1070,9 +802,13 @@ router.get(
  *       206:
  *         description: Partial audio stream data (range request)
  *       400:
- *         description: Invalid trackId
+ *         description: Invalid trackId or quality
  *       401:
  *         description: Not authenticated or not authenticated to TIDAL
+ *       404:
+ *         description: TIDAL streaming is not enabled
+ *       503:
+ *         description: TIDAL service is not available
  */
 /**
  * GET /stream/:trackId
@@ -1083,91 +819,38 @@ router.get(
 router.get(
     "/stream/:trackId",
     requireAuthOrToken,
-    async (req: Request<{ trackId: string }>, res: Response) => {
-        const userId = req.user!.id;
-        const trackId = parseInt(req.params.trackId, 10);
-        if (isNaN(trackId)) {
-            return res.status(400).json({ error: "Invalid trackId" });
-        }
-
-        // Get user's preferred quality
-        let quality = req.query.quality as string | undefined;
-        if (!quality) {
-            quality =
-                await tidalStreamingService.getUserPreferredQuality(userId);
-        }
-
+    asyncHandler(async (req: TrackRequest, res: Response) => {
+        const { signal, dispose } = bindStreamAbort(req, res);
         try {
-            const hasAuth = await ensureUserOAuth(userId);
-            if (!hasAuth) {
-                setTidalOAuthCache(userId, false);
-                return res
-                    .status(401)
-                    .json({ error: "Not authenticated to TIDAL" });
-            }
-
-            const rangeHeader = req.headers.range;
-            const stream = await tidalStreamingService.getStreamProxy(
-                userId,
-                trackId,
-                quality,
-                rangeHeader,
+            const track = readTrackRequest(req, res, signal);
+            if (!track) return;
+            const stream = await requestStream(
+                track,
+                (quality) =>
+                    tidalStreamingService.getStreamProxy(
+                        track.userId,
+                        track.trackId,
+                        quality,
+                        req.headers.range,
+                        signal,
+                    ),
+                closeStream,
             );
-
-            // Forward response headers
-            const responseHeaders: Record<string, string> = {
-                "Accept-Ranges": "bytes",
-                "Cache-Control": "no-cache",
-            };
-
-            if (stream.headers["content-type"]) {
-                responseHeaders["Content-Type"] =
-                    stream.headers["content-type"];
+            if (signal.aborted) {
+                if (stream) closeStream(stream);
+                return;
             }
-            if (stream.headers["content-range"]) {
-                responseHeaders["Content-Range"] =
-                    stream.headers["content-range"];
-            }
-
-            res.status(stream.status);
-            Object.entries(responseHeaders).forEach(([key, value]) => {
-                res.setHeader(key, value);
-            });
-
-            stream.data.on("error", (streamErr: Error) => {
-                logger.warn(
-                    `[TIDAL-STREAM] Upstream stream error for track ${trackId}: ${streamErr.message}`,
-                );
-                if (!res.headersSent) {
-                    res.status(502).json({ error: "Upstream stream failed" });
-                } else {
-                    res.end();
-                }
-            });
-            // Clean up upstream stream when client disconnects
-            res.on("close", () => {
-                if (
-                    stream.data &&
-                    typeof stream.data.destroy === "function" &&
-                    !stream.data.destroyed
-                ) {
-                    stream.data.destroy();
-                }
-            });
-            stream.data.pipe(res);
-        } catch (err: any) {
-            if (err?.response?.status === 401) {
-                setTidalOAuthCache(userId, false);
-            }
-            logger.error(
-                `[TIDAL-STREAM] Stream proxy failed for track ${trackId}:`,
-                err.message,
-            );
-            if (!res.headersSent) {
-                res.status(500).json({ error: "Stream failed" });
-            }
+            if (stream) return forwardStream(stream, res);
+            return disconnected(res);
+        } catch {
+            if (signal.aborted || res.destroyed || res.writableEnded) return;
+            authLog.error("Stream proxy failed");
+            if (res.headersSent) return terminateCommittedStream(res);
+            sendInternalRouteError(res, "Stream failed");
+        } finally {
+            dispose();
         }
-    },
+    }),
 );
 
 export default router;

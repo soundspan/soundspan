@@ -92,6 +92,7 @@ jest.mock("../../utils/logger", () => ({
 import { tidalStreamingService } from "../tidalStreaming";
 import { BrowseCacheBusy } from "../browseResultCache";
 import crypto from "node:crypto";
+import { PassThrough } from "node:stream";
 
 type MatchTrackInput = {
     artist: string;
@@ -1297,6 +1298,55 @@ describe("tidal streaming service", () => {
                 "/user/search/batch?user_id=user%201%2Falpha",
                 [{ query: "artist track", limit: 5 }],
             );
+        });
+
+        it.each([401, 503])(
+            "releases a rejected %i audio body and preserves the status",
+            async (status) => {
+                const body = new PassThrough();
+                const release = jest.spyOn(body, "destroy");
+                const error = {
+                    message: "private-marker",
+                    response: { status, data: body },
+                };
+                mockClient.get.mockRejectedValueOnce(error);
+                const result = tidalStreamingService.getStreamProxy(
+                    "listener",
+                    39,
+                );
+                await expect(result).rejects.toMatchObject({
+                    response: { status },
+                });
+                await expect(result).rejects.not.toHaveProperty(
+                    "message",
+                    "private-marker",
+                );
+                await expect(result).rejects.not.toHaveProperty(
+                    "response.data",
+                );
+                expect(body.destroyed).toBe(true);
+                expect(release).toHaveBeenCalledTimes(1);
+            },
+        );
+        it("passes stream cancellation to the transport", async () => {
+            const signal = new AbortController().signal;
+            const data = new PassThrough();
+            mockClient.get.mockResolvedValueOnce({
+                data,
+                headers: {},
+                status: 200,
+            });
+            await tidalStreamingService.getStreamProxy(
+                "listener",
+                39,
+                undefined,
+                undefined,
+                signal,
+            );
+            expect(mockClient.get.mock.lastCall?.[1]?.signal === signal).toBe(
+                true,
+            );
+            data.destroy();
         });
 
         it("forwards the requested quality and byte range", async () => {

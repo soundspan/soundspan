@@ -11,6 +11,7 @@
 
 import axios, { AxiosInstance } from "axios";
 import { scrypt } from "node:crypto";
+import { Readable } from "node:stream";
 import pLimit from "p-limit";
 import { BrowseCacheBusy } from "./browseResultCache";
 import { isV2Envelope } from "../utils/encryptedColumns";
@@ -174,6 +175,25 @@ const SIDE_CAR_HTTP_AGENT = new http.Agent(SIDECAR_AGENT_OPTIONS);
 const SIDE_CAR_HTTPS_AGENT = new https.Agent(SIDECAR_AGENT_OPTIONS);
 const AVAILABILITY_CACHE_TTL_MS = 10_000;
 const ENABLED_CACHE_TTL_MS = 30_000;
+
+// Axios can reject with a live audio body. Keep only the status needed by
+// the listener session, even for a failure reported after a disconnect.
+function streamError(cause: unknown): Error {
+    const error = new Error("TIDAL stream unavailable");
+    if (!cause || typeof cause !== "object" || !("response" in cause))
+        return error;
+    const { response } = cause;
+    if (!response || typeof response !== "object") return error;
+    if (
+        "data" in response &&
+        response.data instanceof Readable &&
+        !response.data.destroyed
+    )
+        response.data.destroy();
+    if (!("status" in response) || typeof response.status !== "number")
+        return error;
+    return Object.assign(error, { response: { status: response.status } });
+}
 
 // ── Types ──────────────────────────────────────────────────────────
 
@@ -512,8 +532,9 @@ class TidalStreamingService {
         trackId: number,
         quality?: string,
         rangeHeader?: string,
+        signal?: AbortSignal,
     ): Promise<{
-        data: any;
+        data: Readable;
         headers: Record<string, string>;
         status: number;
     }> {
@@ -525,14 +546,16 @@ class TidalStreamingService {
         const headers: Record<string, string> = {};
         if (rangeHeader) headers["Range"] = rangeHeader;
 
-        const res = await this.client.get(
-            `/user/stream/${trackId}?${params.toString()}`,
-            {
+        const res = await this.client
+            .get<Readable>(`/user/stream/${trackId}?${params.toString()}`, {
                 responseType: "stream",
                 headers,
+                signal,
                 timeout: 300000, // 5 min for long streams
-            },
-        );
+            })
+            .catch((error: unknown) => {
+                throw streamError(error);
+            });
 
         return {
             data: res.data,

@@ -1,0 +1,194 @@
+import { config } from "../config";
+import { prisma } from "../utils/db";
+import { encrypt } from "../utils/encryption";
+import { logger } from "../utils/logger";
+import {
+    ListenerCredentials,
+    type CredentialAttempt,
+} from "./listenerCredentials";
+import { hasTidalStatus, tidalPollWait } from "./tidalDeviceAuth";
+import { tidalStreamingService } from "./tidalStreaming";
+
+const authLog = logger.child("TidalStreaming");
+const credentials = new ListenerCredentials(
+    Date.now,
+    config.nodeEnv === "test" ? 0 : 1000,
+);
+type Current = () => boolean;
+type CheckAccess = () => Promise<boolean>;
+
+async function restore(userId: string, current: Current) {
+    // The sidecar may outlive a failed disconnect. Require a saved grant too.
+    const settings = await prisma.userSettings.findUnique({
+        where: { userId },
+        select: { tidalOAuthJson: true },
+    });
+    const stored = settings?.tidalOAuthJson;
+    if (!current() || typeof stored !== "string" || !stored.trim())
+        return false;
+    const active = await tidalStreamingService
+        .checkSidecarAuthStatus(userId, stored)
+        .catch(() => false);
+    if (!current()) return false;
+    return active || tidalStreamingService.restoreOAuth(userId, stored);
+}
+
+function connected(userId: string) {
+    return credentials.ensure(userId, (current) => restore(userId, current));
+}
+
+/** Return only status flags and ignore a retired connection, even on a delayed first lookup. */
+export async function getTidalListenerStatus(userId: string) {
+    const availability = Promise.all([
+        tidalStreamingService.isEnabled(),
+        tidalStreamingService.isAvailable(),
+    ]);
+    const link = credentials.read(userId, async (current) => {
+        const status = await tidalStreamingService.getAuthStatus(userId);
+        if (!current() || !status.credentialsConfigured) return null;
+        const [enabled, available] = await availability;
+        const authenticated =
+            enabled && available && current() && (await connected(userId));
+        return { authenticated };
+    });
+    const [[enabled, available], active] = await Promise.all([
+        availability,
+        link,
+    ]);
+    return {
+        enabled,
+        available,
+        authenticated: active?.authenticated ?? false,
+        credentialsConfigured: active !== null,
+    };
+}
+
+/** Limit a private read to one TIDAL session. Release a late stream before it can be sent. */
+export function readTidalSession<T>(
+    userId: string,
+    ready: CheckAccess,
+    load: (current: Current) => Promise<T | null>,
+    discard?: (value: T) => void,
+) {
+    return credentials.read(
+        userId,
+        async (current) => {
+            if (!(await ready()) || !current()) return null;
+            if (!(await connected(userId)) || !current()) return null;
+            try {
+                return await load(current);
+            } catch (error) {
+                if (!current()) return null;
+                if (hasTidalStatus(error, 401)) credentials.invalidate(userId);
+                throw error;
+            }
+        },
+        discard,
+    );
+}
+
+/** Drain older writes before clearing the saved grant and the sidecar session. */
+export function clearTidalUserOAuth(userId: string) {
+    return credentials.clear(userId, async () => {
+        await prisma.userSettings.update({
+            where: { userId },
+            data: { tidalOAuthJson: null },
+        });
+        await tidalStreamingService.clearAuth(userId);
+    });
+}
+
+async function install(userId: string, current: Current, oauthJson: string) {
+    const tidalOAuthJson = encrypt(oauthJson);
+    // Confirm retirement before storing a replacement. A failed clear must
+    // leave the previous credential intact.
+    await tidalStreamingService.clearAuth(userId, {
+        requireConfirmation: true,
+    });
+    if (!current()) return false;
+    await prisma.userSettings.upsert({
+        where: { userId },
+        update: { tidalOAuthJson },
+        create: { userId, tidalOAuthJson },
+    });
+    if (!current()) return false;
+    const restored = await tidalStreamingService.restoreOAuth(
+        userId,
+        tidalOAuthJson,
+    );
+    if (!current()) return false;
+    if (!restored) throw new Error("TIDAL restore failed");
+    return true;
+}
+
+/** Order a validated manual grant with device exchanges and disconnects. */
+export function saveTidalOAuth(
+    userId: string,
+    oauthJson: string,
+    ready: CheckAccess,
+) {
+    return credentials.authorizeWhen(userId, ready, (attempt) =>
+        attempt.install((latest) => install(userId, latest, oauthJson)),
+    );
+}
+
+type TidalOAuthPollResponse =
+    | { status: "error"; error: string }
+    | { status: "pending"; slowDown?: true }
+    | {
+          status: "success";
+          username: string | undefined;
+          country_code: string;
+      };
+
+/** A consumed or superseded code ends the polling attempt. */
+export const failedTidalExchange = {
+    status: "error",
+    error: "TIDAL connection failed",
+} as const;
+
+/** Reserve the order before contacting the provider. Pending polls do not replace a grant. */
+export function pollTidalOAuth(
+    userId: string,
+    deviceCode: string,
+    ready: CheckAccess,
+) {
+    return credentials.authorizeWhen(userId, ready, (attempt) =>
+        exchange(userId, attempt, deviceCode),
+    );
+}
+
+async function exchange(
+    userId: string,
+    attempt: CredentialAttempt,
+    deviceCode: string,
+): Promise<TidalOAuthPollResponse> {
+    if (!attempt.current()) return failedTidalExchange;
+    const tokens = await tidalStreamingService.pollDeviceAuth(deviceCode);
+    if (!attempt.current()) return failedTidalExchange;
+    if (tokens === null || tokens === "slow_down") return tidalPollWait(tokens);
+    const oauthJson = JSON.stringify({
+        access_token: tokens.access_token,
+        refresh_token: tokens.refresh_token,
+        tidal_user_id: tokens.user_id,
+        country_code: tokens.country_code,
+        username: tokens.username,
+    });
+    try {
+        const stored = await attempt.install((latest) =>
+            install(userId, latest, oauthJson),
+        );
+        if (!stored) return failedTidalExchange;
+    } catch {
+        // A transport retry cannot repair a consumed device grant.
+        authLog.error(
+            "Device authentication could not install TIDAL credentials",
+        );
+        return failedTidalExchange;
+    }
+    return {
+        status: "success",
+        username: tokens.username,
+        country_code: tokens.country_code,
+    };
+}
