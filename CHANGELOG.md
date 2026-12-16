@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Listener preferences and display name save together. Concurrent first visits keep the preferences saved by the first request.
 - Explore keeps provider preferences, TIDAL shelves and YouTube Music mixes separate for each listener. It hides private results while checking a connection and after a failed refresh.
 - YouTube Music saves a device grant before activating it. In one server process, a late sign-in cannot replace a newer successful sign-in. Disconnecting retires pending imports and personal library results. A changed connection uses its own cached mixes.
 - Settings offers a retry when the app-password list cannot load. Revoking a password hides its one-time value. Switching accounts clears the previous listener’s password controls. A delayed reply cannot change a different confirmation.
@@ -58,6 +59,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Listener settings exclude stored provider credentials from reads and saves. Settings errors omit storage and upload diagnostics.
 - YouTube Music sign-in keeps device codes and raw provider errors out of credential logs. Incomplete authorization replies stop sign-in before replacing saved credentials. The sidecar refuses linked credential files and prevents a delayed refresh from restoring a cleared account. Shared streaming error reports use fixed messages.
 - Delayed sign-in and request retries cannot reuse a replacement account. A failed response keeps its HTTP status without including parser output in error messages.
 - Playback queues, media selections and resume positions stay with the signed-in listener on shared browsers. Soundspan ignores unowned browser entries. An unsynced queue without an owner may disappear from the player. Volume stays device-wide.

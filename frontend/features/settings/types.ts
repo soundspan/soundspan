@@ -11,6 +11,7 @@ export type DownloadSource = "soulseek" | "lidarr" | "tidal" | "youtube";
 /** Fallback behavior when the primary download source is unavailable. */
 export type DownloadFallback = "none" | DownloadSource;
 
+/** Preferences and profile metadata visible to a listener. */
 export interface UserSettings {
     displayName?: string | null;
     hasProfilePicture?: boolean;
@@ -24,10 +25,8 @@ export interface UserSettings {
     // YouTube Music (per-user)
     showYtMusicExplore: boolean;
     showTidalExplore: boolean;
-    ytMusicOAuthJson?: string;
     ytMusicQuality: "LOW" | "MEDIUM" | "HIGH" | "LOSSLESS";
     // Per-user TIDAL streaming
-    tidalOAuthJson?: string;
     tidalStreamingQuality: "LOW" | "HIGH" | "LOSSLESS" | "HI_RES_LOSSLESS";
 }
 

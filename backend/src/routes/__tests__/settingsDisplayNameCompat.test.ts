@@ -7,6 +7,7 @@ jest.mock("../../middleware/auth", () => ({
 
 jest.mock("../../utils/logger", () => ({
     logger: {
+        child: jest.fn(() => jest.requireMock("../../utils/logger").logger),
         debug: jest.fn(),
         info: jest.fn(),
         warn: jest.fn(),
@@ -28,6 +29,10 @@ jest.mock("../../services/tidalStreaming", () => ({
 
 jest.mock("../../utils/db", () => ({
     prisma: {
+        $transaction: jest.fn(
+            async (operation: (tx: unknown) => Promise<unknown>) =>
+                operation(jest.requireMock("../../utils/db").prisma),
+        ),
         userSettings: {
             findUnique: jest.fn(),
             create: jest.fn(),
@@ -74,6 +79,7 @@ function createRes() {
     const res: any = {
         statusCode: 200,
         body: undefined as unknown,
+        setHeader: jest.fn(),
         status: jest.fn(function (code: number) {
             res.statusCode = code;
             return res;
@@ -145,6 +151,7 @@ describe("settings displayName compatibility", () => {
 
             expect(res.statusCode).toBe(200);
             expect(mockUserSettingsUpsert).toHaveBeenCalledWith({
+                select: expect.objectContaining({ userId: true }),
                 where: { userId: "user-1" },
                 create: { userId: "user-1", loudnessMode },
                 update: { loudnessMode },
@@ -191,6 +198,7 @@ describe("settings displayName compatibility", () => {
         await getSettingsHandler(req, res);
 
         expect(mockUserSettingsCreate).toHaveBeenCalledWith({
+            select: expect.objectContaining({ userId: true }),
             data: {
                 userId: "user-1",
                 playbackQuality: "medium",
@@ -255,6 +263,7 @@ describe("settings displayName compatibility", () => {
         await updateSettingsHandler(req, res);
 
         expect(mockUserUpdate).toHaveBeenCalledWith({
+            select: { displayName: true },
             where: { id: "user-1" },
             data: { displayName: "Mary-Jane Doe" },
         });
@@ -316,6 +325,7 @@ describe("settings displayName compatibility", () => {
         await updateSettingsHandler(req, res);
 
         expect(mockUserUpdate).toHaveBeenCalledWith({
+            select: { displayName: true },
             where: { id: "user-1" },
             data: { displayName: null },
         });

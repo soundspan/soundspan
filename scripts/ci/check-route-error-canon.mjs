@@ -43,7 +43,6 @@ const BASELINE = Object.freeze({
     "backend/src/routes/recommendations.ts": 4,
     "backend/src/routes/releases.ts": 4,
     "backend/src/routes/search.ts": 4,
-    "backend/src/routes/settings.ts": 5,
     "backend/src/routes/shareLinks.ts": 6,
     "backend/src/routes/social.ts": 3,
     "backend/src/routes/soulseek.ts": 6,
@@ -73,8 +72,6 @@ const LEAK_BASELINE = Object.freeze({
     // podcasts.ts remaining 2: Prisma-retry classification helper (~L83) and logger-only describeAxiosError (~L133); neither reaches a response body.
     // podcasts.ts +1: retry classification's ternary-consequent error.message (~L108); frozen under the ratchet-widening (slice-X1) scope guard.
     "backend/src/routes/podcasts.ts": 3,
-    // settings.ts remaining 1: multer MulterError.message in a 400 upload-validation response (~L307), behind an instanceof MulterError guard; library-owned validation text.
-    "backend/src/routes/settings.ts": 1,
     // soulseek.ts at zero for the property-value pattern; the admin-gated direct-download 404 still forwards result.error as the sendRouteError message (admin-only surface, slice-J follow-up).
     "backend/src/routes/soulseek.ts": 0,
     // subsonic/mediaRetrieval.ts +1: cover-fetch failure classification's ternary-consequent error.message; frozen under the ratchet-widening (slice-X1) scope guard.

@@ -1,4 +1,9 @@
 import { type ApiClientConstructor, type ApiData } from "./core";
+import {
+    readListenerSettings,
+    writableSettings,
+    type SettingsUpdate,
+} from "./userSettings";
 
 /** Provider and migration state returned by the system features endpoint. */
 export interface VibeSystemStatus {
@@ -37,16 +42,19 @@ export interface SystemFeatures {
 /** Add settings-domain operations to an API client base class. */
 export function WithSettings<TBase extends ApiClientConstructor>(Base: TBase) {
     abstract class SettingsApi extends Base {
-        // Settings
+        /** Load only the listener-facing preferences and profile metadata. */
         async getSettings(signal?: AbortSignal) {
-            return this.request<ApiData>("/settings", { signal });
+            const reply = await this.request<unknown>("/settings", { signal });
+            return readListenerSettings(reply);
         }
 
-        async updateSettings(settings: ApiData) {
-            return this.request<ApiData>("/settings", {
+        /** Submit only changed preference fields. Identity comes from the session. */
+        async updateSettings(settings: SettingsUpdate) {
+            const reply = await this.request<unknown>("/settings", {
                 method: "POST",
-                body: JSON.stringify(settings),
+                body: JSON.stringify(writableSettings(settings)),
             });
+            return readListenerSettings(reply);
         }
 
         // Profile Picture

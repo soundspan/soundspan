@@ -3,8 +3,14 @@ import multer from "multer";
 import sharp from "sharp";
 import { logger } from "../utils/logger";
 import { requireAuth, requireAdmin } from "../middleware/auth";
-import { prisma } from "../utils/db";
+import { asyncHandler } from "../middleware/asyncHandler";
+import {
+    sendInternalRouteError,
+    sendRouteError,
+} from "../utils/routeErrorResponse";
+import { prisma, type Prisma } from "../utils/db";
 import { z } from "zod";
+import { hasErrorCode } from "../utils/prismaErrors";
 import { staleJobCleanupService } from "../services/staleJobCleanup";
 import { tidalStreamingService } from "../services/tidalStreaming";
 
@@ -14,6 +20,7 @@ const upload = multer({
 });
 
 const router = Router();
+const log = logger.child("Settings");
 
 router.use(requireAuth);
 
@@ -47,6 +54,102 @@ const settingsSchema = z.object({
     displayName: displayNameSchema.nullable().optional(),
 });
 
+// Explicitly select public settings on every read and write. A new column
+// stays private unless the response contract also includes it.
+const preferenceSelect = {
+    userId: true,
+    playbackQuality: true,
+    loudnessMode: true,
+    shareOnlinePresence: true,
+    shareListeningStatus: true,
+    wifiOnly: true,
+    offlineEnabled: true,
+    maxCacheSizeMb: true,
+    showYtMusicExplore: true,
+    showTidalExplore: true,
+    ytMusicQuality: true,
+    tidalStreamingQuality: true,
+} satisfies Prisma.UserSettingsSelect;
+
+const preferenceRow = settingsSchema.omit({ displayName: true }).extend({
+    userId: z.string().min(1),
+});
+
+function listenerPreferences(row: unknown, userId: string) {
+    const result = preferenceRow.safeParse(row);
+    if (!result.success || result.data.userId !== userId)
+        throw new Error("Invalid listener preferences");
+    return result.data;
+}
+
+function findPreferences(userId: string) {
+    return prisma.userSettings.findUnique({
+        where: { userId },
+        select: preferenceSelect,
+    });
+}
+async function createPreferences(userId: string) {
+    try {
+        return await prisma.userSettings.create({
+            data: {
+                userId,
+                playbackQuality: "medium",
+                shareOnlinePresence: false,
+                shareListeningStatus: false,
+                wifiOnly: false,
+                offlineEnabled: false,
+                maxCacheSizeMb: 5120,
+                showYtMusicExplore: true,
+                showTidalExplore: true,
+            },
+            select: preferenceSelect,
+        });
+    } catch (error) {
+        // The listener ID is the only unique key. Never overwrite another first visit.
+        if (!hasErrorCode(error, "P2002")) throw error;
+        return findPreferences(userId);
+    }
+}
+
+async function savedProfile(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    displayName: string | null | undefined,
+) {
+    const profile = {
+        where: { id: userId },
+        select: { displayName: true },
+    } as const;
+    if (displayName === undefined) return tx.user.findUnique(profile);
+    return tx.user.update({
+        ...profile,
+        data: { displayName: displayName || null },
+    });
+}
+
+async function savePreferences(
+    userId: string,
+    data: z.infer<typeof settingsSchema>,
+) {
+    const { displayName, ...preferences } = data;
+    const saved = await prisma.$transaction(async (tx) => {
+        const row = await tx.userSettings.upsert({
+            where: { userId },
+            create: { userId, ...preferences },
+            update: preferences,
+            select: preferenceSelect,
+        });
+        // Confirm the response inside the transaction. A rejected setting
+        // must not silently change another preference such as social sharing.
+        const confirmed = listenerPreferences(row, userId);
+        const profile = await savedProfile(tx, userId, displayName);
+        return { ...confirmed, displayName: profile?.displayName ?? null };
+    });
+    if (preferences.tidalStreamingQuality !== undefined)
+        tidalStreamingService.clearUserQualityCache(userId);
+    return saved;
+}
+
 /**
  * @openapi
  * /api/settings:
@@ -57,60 +160,39 @@ const settingsSchema = z.object({
  *       - apiKeyAuth: []
  *     responses:
  *       200:
- *         description: User settings including display name and profile picture status
+ *         description: Listener preferences, display name and profile picture status. Provider credentials are excluded.
  *       401:
  *         description: Not authenticated
  */
 // GET /settings
-router.get("/", async (req, res) => {
-    try {
-        const userId = req.user!.id;
-
-        const [existingSettings, user] = await Promise.all([
-            prisma.userSettings.findUnique({
-                where: { userId },
-            }),
-            prisma.user.findUnique({
-                where: { id: userId },
-                select: { displayName: true, profilePicture: false },
-            }),
-        ]);
-
-        // Check if user has a profile picture without loading the blob
-        const hasProfilePicture =
-            (await prisma.user.count({
-                where: { id: userId, profilePicture: { not: null } },
-            })) > 0;
-
-        let settings = existingSettings;
-
-        // Create default settings if they don't exist
-        if (!settings) {
-            settings = await prisma.userSettings.create({
-                data: {
-                    userId,
-                    playbackQuality: "medium",
-                    shareOnlinePresence: false,
-                    shareListeningStatus: false,
-                    wifiOnly: false,
-                    offlineEnabled: false,
-                    maxCacheSizeMb: 5120,
-                    showYtMusicExplore: true,
-                    showTidalExplore: true,
-                },
+router.get(
+    "/",
+    asyncHandler(async (req, res) => {
+        res.setHeader("Cache-Control", "private, no-store");
+        try {
+            const userId = req.user!.id;
+            const [existing, user, count] = await Promise.all([
+                findPreferences(userId),
+                prisma.user.findUnique({
+                    where: { id: userId },
+                    select: { displayName: true, profilePicture: false },
+                }),
+                prisma.user.count({
+                    where: { id: userId, profilePicture: { not: null } },
+                }),
+            ]);
+            const row = existing ?? (await createPreferences(userId));
+            return res.json({
+                ...listenerPreferences(row, userId),
+                displayName: user?.displayName ?? null,
+                hasProfilePicture: count > 0,
             });
+        } catch {
+            log.error("Get settings failed");
+            return sendInternalRouteError(res, "Failed to get settings");
         }
-
-        res.json({
-            ...settings,
-            displayName: user?.displayName ?? null,
-            hasProfilePicture,
-        });
-    } catch (error) {
-        logger.error("Get settings error:", error);
-        res.status(500).json({ error: "Failed to get settings" });
-    }
-});
+    }),
+);
 
 /**
  * @openapi
@@ -160,65 +242,30 @@ router.get("/", async (req, res) => {
  *                 nullable: true
  *     responses:
  *       200:
- *         description: Settings updated successfully
+ *         description: Saved listener preferences and display name. Provider credentials are excluded.
  *       400:
  *         description: Invalid settings
  *       401:
  *         description: Not authenticated
  */
 // POST /settings
-router.post("/", async (req, res) => {
-    try {
-        const userId = req.user!.id;
-        const data = settingsSchema.parse(req.body);
-        const { displayName, ...settingsData } = data;
-
-        const normalizedDisplayName =
-            displayName === undefined
-                ? undefined
-                : displayName === null || displayName.trim().length === 0
-                  ? null
-                  : displayName.trim();
-
-        const settings = await prisma.userSettings.upsert({
-            where: { userId },
-            create: {
-                userId,
-                ...settingsData,
-            },
-            update: settingsData,
-        });
-
-        if (settingsData.tidalStreamingQuality !== undefined) {
-            tidalStreamingService.clearUserQualityCache(userId);
-        }
-
-        if (normalizedDisplayName !== undefined) {
-            await prisma.user.update({
-                where: { id: userId },
-                data: { displayName: normalizedDisplayName },
+router.post(
+    "/",
+    asyncHandler(async (req, res) => {
+        res.setHeader("Cache-Control", "private, no-store");
+        const input = settingsSchema.safeParse(req.body);
+        if (!input.success)
+            return sendRouteError(res, 400, "Invalid settings", {
+                details: input.error.issues,
             });
+        try {
+            return res.json(await savePreferences(req.user!.id, input.data));
+        } catch {
+            log.error("Update settings failed");
+            return sendInternalRouteError(res, "Failed to update settings");
         }
-
-        const user = await prisma.user.findUnique({
-            where: { id: userId },
-            select: { displayName: true },
-        });
-
-        res.json({
-            ...settings,
-            displayName: user?.displayName ?? null,
-        });
-    } catch (error) {
-        if (error instanceof z.ZodError) {
-            return res
-                .status(400)
-                .json({ error: "Invalid settings", details: error.issues });
-        }
-        logger.error("Update settings error:", error);
-        res.status(500).json({ error: "Failed to update settings" });
-    }
-});
+    }),
+);
 
 /**
  * @openapi
@@ -237,25 +284,29 @@ router.post("/", async (req, res) => {
  *         description: Admin access required
  */
 // POST /settings/cleanup-stale-jobs
-router.post("/cleanup-stale-jobs", requireAdmin, async (req, res) => {
-    try {
-        const result = await staleJobCleanupService.cleanupAll();
+router.post(
+    "/cleanup-stale-jobs",
+    requireAdmin,
+    asyncHandler(async (req, res) => {
+        try {
+            const result = await staleJobCleanupService.cleanupAll();
 
-        res.json({
-            success: true,
-            cleaned: {
-                discoveryBatches: result.discoveryBatches,
-                downloadJobs: result.downloadJobs,
-                spotifyImportJobs: result.spotifyImportJobs,
-                bullQueues: result.bullQueues,
-            },
-            totalCleaned: result.totalCleaned,
-        });
-    } catch (error) {
-        logger.error("Stale job cleanup error:", error);
-        res.status(500).json({ error: "Failed to cleanup stale jobs" });
-    }
-});
+            res.json({
+                success: true,
+                cleaned: {
+                    discoveryBatches: result.discoveryBatches,
+                    downloadJobs: result.downloadJobs,
+                    spotifyImportJobs: result.spotifyImportJobs,
+                    bullQueues: result.bullQueues,
+                },
+                totalCleaned: result.totalCleaned,
+            });
+        } catch {
+            log.error("Stale job cleanup failed");
+            return sendInternalRouteError(res, "Failed to cleanup stale jobs");
+        }
+    }),
+);
 
 /**
  * @openapi
@@ -298,33 +349,30 @@ router.post(
     "/profile-picture",
     (req, res, next) => {
         upload.single("file")(req, res, (err) => {
-            if (err instanceof multer.MulterError) {
-                if (err.code === "LIMIT_FILE_SIZE") {
-                    return res
-                        .status(400)
-                        .json({ error: "File too large. Maximum 5MB." });
-                }
-                return res.status(400).json({ error: err.message });
-            }
-            if (err) {
-                return res.status(400).json({ error: "Upload failed" });
-            }
+            if (
+                err instanceof multer.MulterError &&
+                err.code === "LIMIT_FILE_SIZE"
+            )
+                return sendRouteError(res, 400, "File too large. Maximum 5MB.");
+            if (err) return sendRouteError(res, 400, "Upload failed");
             next();
         });
     },
-    async (req, res) => {
+    asyncHandler(async (req, res) => {
         try {
             const userId = req.user!.id;
             const file = req.file;
 
             if (!file) {
-                return res.status(400).json({ error: "No file provided" });
+                return sendRouteError(res, 400, "No file provided");
             }
 
             if (!ALLOWED_IMAGE_MIMES.has(file.mimetype)) {
-                return res.status(400).json({
-                    error: "Invalid file type. Allowed: JPEG, PNG, WebP, GIF",
-                });
+                return sendRouteError(
+                    res,
+                    400,
+                    "Invalid file type. Allowed: JPEG, PNG, WebP, GIF",
+                );
             }
 
             const buffer = await sharp(file.buffer)
@@ -335,17 +383,19 @@ router.post(
 
             await prisma.user.update({
                 where: { id: userId },
+                select: { id: true },
                 data: { profilePicture: new Uint8Array(buffer) },
             });
 
             return res.json({ success: true });
-        } catch (error) {
-            logger.error("Profile picture upload error:", error);
-            return res
-                .status(500)
-                .json({ error: "Failed to upload profile picture" });
+        } catch {
+            log.error("Profile picture upload failed");
+            return sendInternalRouteError(
+                res,
+                "Failed to upload profile picture",
+            );
         }
-    },
+    }),
 );
 
 /**
@@ -363,22 +413,27 @@ router.post(
  *         description: Not authenticated
  */
 // DELETE /settings/profile-picture
-router.delete("/profile-picture", async (req, res) => {
-    try {
-        const userId = req.user!.id;
+router.delete(
+    "/profile-picture",
+    asyncHandler(async (req, res) => {
+        try {
+            const userId = req.user!.id;
 
-        await prisma.user.update({
-            where: { id: userId },
-            data: { profilePicture: null },
-        });
+            await prisma.user.update({
+                where: { id: userId },
+                select: { id: true },
+                data: { profilePicture: null },
+            });
 
-        return res.json({ success: true });
-    } catch (error) {
-        logger.error("Profile picture delete error:", error);
-        return res
-            .status(500)
-            .json({ error: "Failed to delete profile picture" });
-    }
-});
+            return res.json({ success: true });
+        } catch {
+            log.error("Profile picture delete failed");
+            return sendInternalRouteError(
+                res,
+                "Failed to delete profile picture",
+            );
+        }
+    }),
+);
 
 export default router;
