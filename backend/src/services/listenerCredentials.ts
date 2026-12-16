@@ -4,6 +4,7 @@ type Current = () => boolean;
 type CredentialOperation = (current: Current) => Promise<boolean>;
 type Session = { authenticated: boolean; expiresAt: number };
 type Activity = { checking: number; operations: Set<Promise<unknown>> };
+type ReadGroup = { count: number; retired: AbortController };
 
 /** A sign-in attempt may publish once, unless a newer grant or a disconnect wins. */
 export interface CredentialAttempt {
@@ -17,7 +18,7 @@ export interface CredentialAttempt {
  */
 export class ListenerCredentials {
     private readonly sessions = new Map<string, Session>();
-    private readonly readers = new Map<string, { count: number }>();
+    private readonly readers = new Map<string, ReadGroup>();
     private readonly restoring = new Map<string, Promise<boolean>>();
     private readonly installing = new Map<string, Promise<boolean>>();
     private readonly clearing = new Map<string, Promise<void>>();
@@ -51,8 +52,10 @@ export class ListenerCredentials {
 
     private supersede(userId: string, revision: bigint): Current {
         this.revisions.set(userId, revision);
+        const group = this.readers.get(userId);
         this.readers.delete(userId);
         this.invalidate(userId);
+        group?.retired.abort();
         return () => this.revisions.get(userId) === revision;
     }
 
@@ -93,20 +96,23 @@ export class ListenerCredentials {
         }
     }
 
-    /** Retire private reads without delaying disconnect. Dispose late resources before returning. */
+    /** Signal retirement to pending reads in this session. Discard late replies without delaying disconnect. */
     async read<T>(
         userId: string,
-        load: (current: Current) => Promise<T | null>,
+        load: (current: Current, retired: AbortSignal) => Promise<T | null>,
         discard?: (value: T) => void,
     ): Promise<T | null> {
         if (this.clearing.has(userId) || this.installing.has(userId))
             return null;
-        const group = this.readers.get(userId) ?? { count: 0 };
+        const group = this.readers.get(userId) ?? {
+            count: 0,
+            retired: new AbortController(),
+        };
         this.readers.set(userId, group);
         group.count++;
         const current = () => this.readers.get(userId) === group;
         try {
-            const result = await load(current);
+            const result = await load(current, group.retired.signal);
             if (current()) return result;
             if (result !== null) discard?.(result);
             return null;

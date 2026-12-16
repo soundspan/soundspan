@@ -4,6 +4,7 @@ import type { Request, Response } from "express";
 import request from "supertest";
 
 const mockProxy = jest.fn();
+const mockInfo = jest.fn();
 const mockSettings = jest.fn();
 const mockRead = jest.fn();
 const mockClear = jest.fn();
@@ -62,6 +63,7 @@ jest.mock("../../services/youtubeMusic", () => ({
         clearAuth: (id: string) => mockClear(id),
         restoreOAuthWithCredentials: jest.fn(),
         getStreamProxy: (...args: unknown[]) => mockProxy(...args),
+        getStreamInfo: (...args: unknown[]) => mockInfo(...args),
     },
 }));
 
@@ -94,6 +96,7 @@ function media() {
 beforeEach(() => {
     jest.clearAllMocks();
     mockProxy.mockReset();
+    mockInfo.mockReset().mockResolvedValue(recording);
     mockRead.mockResolvedValue({
         userId: "listener",
         ytMusicOAuthJson: "stored",
@@ -463,5 +466,147 @@ it.each(AUDIO)(
         expect(res.status).not.toHaveBeenCalled();
         expect(res.listenerCount("close")).toBe(0);
         expect(next).not.toHaveBeenCalled();
+    },
+);
+
+const META = ["stream-info", "stream-info-public"];
+const recording = {
+    videoId: VIDEO,
+    abr: 170,
+    acodec: "opus",
+    duration: 200,
+    content_type: "webm",
+};
+
+it.each(META)(
+    "rejects an invalid %s ID before personal reads",
+    async (route) => {
+        const result = await request(app).get(
+            "/api/ytmusic/" + route + "/short",
+        );
+        expect(result.status).toBe(400);
+        expect(mockSettings).not.toHaveBeenCalled();
+        expect(mockRead).not.toHaveBeenCalled();
+        expect(mockInfo).not.toHaveBeenCalled();
+    },
+);
+
+it.each(META)(
+    "rejects a repeated %s quality before accessing settings",
+    async (route) => {
+        const result = await request(app).get(
+            path(route) + "?quality=high&quality=low",
+        );
+        expect(result.status).toBe(400);
+        expect(mockSettings).not.toHaveBeenCalled();
+        expect(mockInfo).not.toHaveBeenCalled();
+    },
+);
+
+it.each(META)(
+    "uses the active identity for %s and returns display fields alone",
+    async (route) => {
+        mockInfo.mockResolvedValueOnce({
+            ...recording,
+            url: privateMarker,
+            expires_at: 999,
+        });
+        const result = await request(app).get(path(route) + "?quality=low");
+        const identity = route === "stream-info" ? "listener" : "__public__";
+        expect(result.status).toBe(200);
+        expect(result.body).toStrictEqual(recording);
+        expect(mockInfo).toHaveBeenCalledWith(
+            identity,
+            VIDEO,
+            "low",
+            expect.any(AbortSignal),
+        );
+        if (identity === "__public__") expect(mockRead).not.toHaveBeenCalled();
+    },
+);
+
+it.each(META)("sanitizes errors from %s", async (route) => {
+    mockInfo.mockRejectedValueOnce(new Error(privateMarker));
+    const result = await request(app).get(path(route) + "?quality=low");
+    expect(result.status).toBe(500);
+    expect(result.body).toStrictEqual({ error: "Failed to get stream info" });
+    expect(mockLog.mock.calls.flat().join(" ")).not.toContain(privateMarker);
+});
+
+it.each([400, 503, 504])(
+    "keeps metadata status %i without provider details",
+    async (status) => {
+        mockInfo.mockRejectedValueOnce({
+            response: { status, data: privateMarker },
+        });
+        const result = await request(app).get(path("stream-info"));
+        expect(result.status).toBe(status);
+        expect(result.text).not.toContain(privateMarker);
+    },
+);
+
+it.each(["disconnect", "replace"])(
+    "retires pending metadata on listener %s",
+    async (action) => {
+        const entered = barrier();
+        const finish = barrier();
+        mockInfo.mockImplementationOnce(async () => {
+            entered.release();
+            await finish.ready;
+            return recording;
+        });
+        const pending = request(app)
+            .get(path("stream-info") + "?quality=high")
+            .then((res) => res);
+        try {
+            await entered.ready;
+            if (action === "disconnect") await clearYtUserOAuth("listener");
+            else await saveYtOAuth("listener", "fixture");
+        } finally {
+            finish.release();
+        }
+        const result = await pending;
+        expect(result.status).toBe(401);
+        expect(result.body.videoId).toBeUndefined();
+        expect(mockInfo.mock.calls[0][3]?.aborted).toBe(true);
+    },
+);
+
+it.each(META)(
+    "cancels an abandoned %s request before the sidecar responds",
+    async (route) => {
+        const entered = barrier();
+        const finish = barrier();
+        const req = Object.assign(new EventEmitter(), {
+            user: { id: "listener" },
+            params: { videoId: VIDEO },
+            query: { quality: "low" },
+            headers: {},
+        });
+        const res = Object.assign(new EventEmitter(), {
+            status: jest.fn().mockReturnThis(),
+            json: jest.fn(),
+        });
+        mockInfo.mockImplementationOnce(async () => {
+            entered.release();
+            await finish.ready;
+            return recording;
+        });
+        const next = jest.fn();
+        const done = routeHandler(route)(
+            req as unknown as Request,
+            res as unknown as Response,
+            next,
+        );
+        await entered.ready;
+        const signal = mockInfo.mock.calls[0][3] as AbortSignal | undefined;
+        res.emit("close");
+        finish.release();
+        await done;
+        expect(signal?.aborted).toBe(true);
+        expect(res.json).not.toHaveBeenCalled();
+        expect(next).not.toHaveBeenCalled();
+        expect(req.listenerCount("aborted")).toBe(0);
+        expect(res.listenerCount("close")).toBe(0);
     },
 );
