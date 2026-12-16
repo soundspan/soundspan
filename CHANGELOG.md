@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Redis connection logs retain failure categories without command text or server addresses. Stalled queue events keep the job ID and omit the payload.
 - Playlist import retries and recovery keep provider messages out of queue failure history and worker logs.
 - Playlist imports validate track positions, confidence and counts before saving. Invalid M3U files return a client error. The import API omits raw provider errors and invalid track IDs from failure messages.
 - Desktop volume opens when the slider receives focus and stays reachable on touchscreens. Listen Together group details work by keyboard and keep hidden links out of the tab order.

@@ -1,5 +1,6 @@
 import Bull from "bull";
 import { logger } from "../utils/logger";
+import { redisFailureReason } from "../utils/ioredisErrors";
 import { config } from "../config";
 
 const log = logger.child("BullQueues");
@@ -42,12 +43,8 @@ function buildBullRedisConfig(
             redisConfig.tls = {};
         }
 
-        log.debug(
-            `Redis config resolved (host=${redisUrl.hostname}, port=${port}, db=${redisConfig.db ?? 0}, tls=${isTls})`,
-        );
-
         return redisConfig as Bull.QueueOptions["redis"];
-    } catch (error) {
+    } catch {
         log.warn(
             `Failed to parse REDIS_URL for queues, falling back to ${fallback.host}:${fallback.port}`,
         );
@@ -208,14 +205,13 @@ export const queues = [
 // Add error handlers to all queues to prevent unhandled exceptions
 queues.forEach((queue) => {
     queue.on("error", (error) => {
-        log.error(`Bull queue error (${queue.name})`, error);
+        log.error(`Bull queue error (${queue.name})`, {
+            reason: redisFailureReason(error),
+        });
     });
 
     queue.on("stalled", (job) => {
-        log.warn(`Bull job stalled (${queue.name}):`, {
-            jobId: job.id,
-            data: job.data,
-        });
+        log.warn(`Bull job stalled (${queue.name})`, { jobId: job.id });
     });
 });
 

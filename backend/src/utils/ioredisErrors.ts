@@ -1,4 +1,12 @@
 const SOCKET_CODES = ["ECONNRESET", "EPIPE", "ETIMEDOUT"] as const;
+const DIAGNOSTIC_CODES = [
+    ...SOCKET_CODES,
+    "ECONNREFUSED",
+    "ENOTFOUND",
+    "EAI_AGAIN",
+    "EHOSTUNREACH",
+    "ENETUNREACH",
+] as const;
 
 /**
  * Preserve the worker message checks for considering a retry.
@@ -20,10 +28,10 @@ export function redisConnectionFailure(error: unknown) {
     return SOCKET_CODES.find((code) => message.includes(code)) ?? null;
 }
 
-/** Report a fixed ioredis event category without exposing addresses or commands. */
+/** Report a fixed Redis diagnostic category without exposing addresses or commands. */
 export function redisFailureReason(error: unknown) {
     if (error instanceof Error && "code" in error) {
-        const code = SOCKET_CODES.find((value) => value === error.code);
+        const code = DIAGNOSTIC_CODES.find((value) => value === error.code);
         if (code) return code;
     }
     return redisConnectionFailure(error) ?? "unknown";

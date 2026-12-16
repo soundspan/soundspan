@@ -80,9 +80,9 @@ describe("workers/queues", () => {
             "worker-artist-expansion",
             "scrobble-forwarding",
         ]);
-        expect(logger.debug).toHaveBeenCalledWith(
-            expect.stringContaining("Redis config resolved"),
-        );
+        expect(logger.debug.mock.calls).toEqual([
+            ["Bull queues initialized with stability settings"],
+        ]);
     });
 
     it("falls back to localhost redis config when REDIS_URL is invalid", () => {
@@ -176,23 +176,16 @@ describe("workers/queues", () => {
             (call: any[]) => call[0] === "stalled",
         )?.[1];
 
-        const err = new Error("queue exploded");
-        errorHandler(err);
+        errorHandler(new Error("read ECONNRESET at private-fixture"));
         stalledHandler({ id: "job-1", data: { payload: true } });
 
         expect(logger.error).toHaveBeenCalledWith(
             "Bull queue error (library-scan)",
-            err,
+            { reason: "ECONNRESET" },
         );
         expect(logger.warn).toHaveBeenCalledWith(
-            "Bull job stalled (library-scan):",
-            {
-                jobId: "job-1",
-                data: { payload: true },
-            },
-        );
-        expect(logger.debug).toHaveBeenCalledWith(
-            "Bull queues initialized with stability settings",
+            "Bull job stalled (library-scan)",
+            { jobId: "job-1" },
         );
     });
 });

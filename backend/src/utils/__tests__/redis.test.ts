@@ -39,6 +39,7 @@ jest.mock("redis", () => ({
 
 jest.mock("../logger", () => ({
     logger: {
+        child: jest.fn().mockReturnThis(),
         debug: (...args: unknown[]) => mockRedisLoggerDebug(...args),
         error: (...args: unknown[]) => mockRedisLoggerError(...args),
     },
@@ -138,14 +139,15 @@ describe("redisClient", () => {
         expect(client.on).toHaveBeenCalledWith("ready", expect.any(Function));
     });
 
-    it("logs Redis errors without throwing", async () => {
+    it("records only a category for Redis connection errors", async () => {
         await import("../redis");
 
-        expect(() => handlers.error(new Error("boom"))).not.toThrow();
-        expect(mockRedisLoggerError).toHaveBeenCalledWith(
-            "Redis error:",
-            "boom",
+        handlers.error(
+            Object.assign(new Error("private-fixture"), { code: "EPIPE" }),
         );
+        expect(mockRedisLoggerError.mock.calls).toEqual([
+            ["Redis error", { reason: "EPIPE" }],
+        ]);
     });
 
     it("does not eagerly connect under Jest", async () => {
@@ -184,8 +186,8 @@ describe("redisClient", () => {
 
             expect(client.connect).toHaveBeenCalledTimes(1);
             expect(mockRedisLoggerError).toHaveBeenCalledWith(
-                "Redis initial connection failed:",
-                "offline",
+                "Redis initial connection failed",
+                { reason: "unknown" },
             );
             expect(mockRedisLoggerDebug).toHaveBeenCalledWith(
                 "Redis will continue retrying in the background...",
@@ -312,6 +314,30 @@ describe("redisClient", () => {
 
         expect(dedicatedClient.destroy).toHaveBeenCalledTimes(1);
         expect(dedicatedClient.blPop).not.toHaveBeenCalled();
+    });
+
+    it("keeps dedicated connection errors private during use and shutdown", async () => {
+        const { blockingBlPop, closeBlockingBlPop } = await import("../redis");
+        await blockingBlPop("k", 30);
+        const onError = dedicatedClient.on.mock.calls.find(
+            ([event]) => event === "error",
+        )?.[1];
+        if (!onError) throw new Error("Missing blocking client error handler");
+        onError(new Error("ETIMEDOUT at private-fixture"));
+        dedicatedClient.destroy.mockImplementation(() => {
+            throw new Error("private-fixture");
+        });
+        await closeBlockingBlPop("k");
+        onError(new Error("late private-fixture"));
+        expect(mockRedisLoggerError.mock.calls).toEqual([
+            [
+                "Dedicated Redis blocking connection error",
+                { reason: "ETIMEDOUT" },
+            ],
+        ]);
+        expect(mockRedisLoggerDebug).toHaveBeenCalledWith(
+            "Failed to destroy dedicated Redis connection",
+        );
     });
 
     it("destroys a blocking connection immediately during shutdown", async () => {
