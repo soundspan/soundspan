@@ -16,7 +16,7 @@ Start-here guide for `frontend/features/settings`.
 | Path | Kind |
 | --- | --- |
 | `components/sections/AccountSection.tsx` | components |
-| `components/sections/AppPasswordsPanel.tsx` | components |
+| `components/sections/AppPasswordsPanel.tsx` | Loads validated metadata for the signed-in listener. An invalid list offers a retry. Only creation reveals a password. Dismissal, revocation or a change of listener closes that display. Each row owns its confirmation. |
 | `components/sections/AIServicesSection.tsx` | components |
 | `components/sections/APIKeysSection.tsx` | components |
 | `components/sections/AudiobookshelfSection.tsx` | components |

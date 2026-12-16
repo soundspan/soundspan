@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
+import { useAuth } from "@/lib/auth-context";
 import type { AuthConfig } from "@/lib/api/auth";
 import { createFrontendLogger } from "@/lib/logger";
 import { SettingsSection } from "../ui";
@@ -56,6 +57,11 @@ function LinkNoticeBanner({ notice }: { notice: LinkNotice }) {
 
 /** Renders sign-in identity and OpenSubsonic app-password settings. */
 export function SignInSecuritySection() {
+    const { user } = useAuth();
+    return user?.id ? <AccountSecurity key={user.id} /> : null;
+}
+
+function AccountSecurity() {
     const [authConfig, setAuthConfig] = useState<AuthConfig | null>(null);
     const [notice, setNotice] = useState<LinkNotice | null>(null);
 
@@ -69,8 +75,8 @@ export function SignInSecuritySection() {
             .then((config) => {
                 if (active) setAuthConfig(config);
             })
-            .catch((error: unknown) => {
-                logger.error("Failed to load auth capabilities", { error });
+            .catch(() => {
+                if (active) logger.error("Failed to load auth capabilities");
             });
         return () => {
             active = false;

@@ -1,4 +1,13 @@
 import { parseSessionTokens, type ApiClientConstructor } from "./core";
+import {
+    readAppPasswordList,
+    readAppPasswordRevocation,
+    readCreatedPassword,
+    type AppPasswordMetadata,
+    type CreatedAppPassword,
+} from "./appPasswords";
+
+export type { AppPasswordMetadata, CreatedAppPassword } from "./appPasswords";
 
 /** Public authentication capabilities returned by the backend. */
 export interface AuthConfig {
@@ -15,19 +24,6 @@ export interface ExternalIdentity {
     displayName: string | null;
     subjectHint: string;
     createdAt: string;
-}
-
-/** Safe metadata for an active OpenSubsonic app password. */
-export interface AppPasswordMetadata {
-    id: string;
-    displayName: string;
-    createdAt: string;
-    lastUsedAt: string | null;
-}
-
-/** A newly created app password whose secret is returned only once. */
-export interface CreatedAppPassword extends AppPasswordMetadata {
-    secret: string;
 }
 
 /** User fields returned after any successful login flow. */
@@ -161,33 +157,33 @@ export function WithAuth<TBase extends ApiClientConstructor>(Base: TBase) {
         }
 
         /** Lists active app-password metadata without secret values. */
-        async listAppPasswords(): Promise<{
+        async listAppPasswords(signal?: AbortSignal): Promise<{
             appPasswords: AppPasswordMetadata[];
         }> {
-            return this.request<{ appPasswords: AppPasswordMetadata[] }>(
-                "/auth/app-passwords",
-            );
+            const data = await this.request<unknown>("/auth/app-passwords", {
+                signal,
+            });
+            return readAppPasswordList(data);
         }
 
         /** Creates an app password and returns its one-time plaintext secret. */
         async createAppPassword(
             displayName: string,
         ): Promise<{ appPassword: CreatedAppPassword }> {
-            return this.request<{ appPassword: CreatedAppPassword }>(
-                "/auth/app-passwords",
-                {
-                    method: "POST",
-                    body: JSON.stringify({ displayName }),
-                },
-            );
+            const data = await this.request<unknown>("/auth/app-passwords", {
+                method: "POST",
+                body: JSON.stringify({ displayName }),
+            });
+            return readCreatedPassword(data);
         }
 
         /** Revokes one app password owned by the current account. */
         async revokeAppPassword(id: string): Promise<{ message: string }> {
-            return this.request<{ message: string }>(
+            const data = await this.request<unknown>(
                 `/auth/app-passwords/${encodeURIComponent(id)}`,
                 { method: "DELETE" },
             );
+            return readAppPasswordRevocation(data);
         }
 
         /** Exchanges a one-time OIDC callback code and stores login tokens. */
