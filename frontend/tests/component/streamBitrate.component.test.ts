@@ -15,6 +15,9 @@ type Source = "youtube" | "tidal" | "peer" | "youtube-direct";
 type Row = {
     id: string;
     streamSource?: Source;
+    source?: string;
+    filePath?: string;
+    peer?: { name: string };
     tidalTrackId?: number;
     youtubeVideoId?: string;
 };
@@ -386,4 +389,93 @@ test("an unknown codec with a built-in property name remains display text", asyn
         formatYtQualityBadge("__proto__", 320),
         "__PROTO__ · 320 kbps",
     );
+});
+mock.module("@/lib/audio-state-context", {
+    exports: { useAudioState: () => ({ currentTrack: current }) },
+});
+mock.module("@/lib/audio-playback-context", {
+    exports: { usePlaybackStatus: () => ({ streamProfile: null }) },
+});
+
+async function renderInfo(t: TestContext) {
+    const { createRoot } = await import("react-dom/client");
+    const { PlaybackQualityBadgeWithStats } =
+        await import("../../components/player/PlaybackQualityBadgeWithStats");
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    const client = new QueryClient({
+        defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+    });
+    const render = () =>
+        React.act(async () => {
+            root.render(
+                React.createElement(
+                    QueryClientProvider,
+                    { client },
+                    React.createElement(PlaybackQualityBadgeWithStats, {
+                        size: "mini",
+                    }),
+                ),
+            );
+        });
+    t.after(async () => {
+        await React.act(async () => root.unmount());
+        client.clear();
+        host.remove();
+    });
+    await render();
+    await until(() => Boolean(host.querySelector("button[aria-expanded]")));
+    await React.act(async () =>
+        host.querySelector<HTMLButtonElement>("button")?.click(),
+    );
+    return {
+        render,
+        details: () => host.querySelector("section")?.textContent ?? "",
+    };
+}
+
+test("stream info shows one TIDAL estimate and clears its contents at logout", async (t) => {
+    current = tidal(37);
+    load = async () => "aac";
+    const { render, details } = await renderInfo(t);
+    await until(() => details().includes("320 kbps"));
+    assert.match(details(), /ServiceTIDALCodecAACQualityHIGH/);
+    assert.match(details(), /LosslessNo/);
+    assert.equal(loads("tidal").length, 1);
+    listener = "";
+    await render();
+    assert.equal(details(), "");
+});
+
+test("a lossless TIDAL reading omits the lossy estimate", async (t) => {
+    current = tidal(37);
+    load = async () => "flac";
+    const { details } = await renderInfo(t);
+    await until(() => details().includes("LosslessYes"));
+    assert.doesNotMatch(details(), /Bitrate|kbps/);
+});
+
+test("stream info displays the measured YouTube Music bitrate without local fields", async (t) => {
+    current = yt("video-12345");
+    load = async () => "opus";
+    const { details } = await renderInfo(t);
+    await until(() => details().includes("128 kbps"));
+    assert.match(details(), /ServiceYouTube MusicCodecOPUS/);
+    assert.doesNotMatch(details(), /File|Delivery|Lossless|Quality/);
+    assert.equal(loads("linked").length, 1);
+});
+
+test("peer stream info identifies the peer and omits directory names", async (t) => {
+    current = {
+        id: "shared",
+        streamSource: "peer",
+        source: "federated",
+        peer: { name: "Other library" },
+        filePath: "private\\path/to/song.mp3",
+    };
+    load = async () => "mp3";
+    const { details } = await renderInfo(t);
+    await until(() => details().includes("192 kbps"));
+    assert.match(details(), /ServiceOther libraryFilesong.mp3/);
+    assert.doesNotMatch(details(), /private|path|Delivery/);
 });

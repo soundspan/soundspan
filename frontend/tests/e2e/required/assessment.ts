@@ -56,6 +56,10 @@ export const requiredJourneys = [
         "playerLayout.spec.ts",
         "Player layout",
         [
+            "stream info opens above the mini-player on a narrow screen",
+            "desktop stream info accepts keyboard and hover without changing playback",
+            "stream info closes before the desktop overlay",
+            "keyboard focus keeps hovered stream info open after the pointer leaves",
             "desktop transport stays centered with quality and Vibe controls",
             "overlay stays onscreen while opening at 390px",
             "overlay stays onscreen while opening at 1440px",
