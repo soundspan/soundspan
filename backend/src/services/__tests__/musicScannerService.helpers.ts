@@ -29,6 +29,7 @@ const mockPrisma = {
         deleteMany: jest.fn(),
     },
     album: {
+        groupBy: jest.fn(),
         findMany: jest.fn(),
         deleteMany: jest.fn(),
         updateMany: jest.fn(),
@@ -351,6 +352,7 @@ function makeDirent(name: string, kind: "file" | "dir" | "symlink") {
 }
 
 beforeEach(() => {
+    mockPrisma.album.groupBy.mockReset().mockResolvedValue([]);
     queueInstances.length = 0;
     mockConfig.scanFileConcurrency = 2;
     mockConfig.workers.trackRemovalRetentionDays = 90;

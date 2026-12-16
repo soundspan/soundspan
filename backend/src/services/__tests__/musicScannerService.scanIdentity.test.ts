@@ -160,6 +160,179 @@ describe("MusicScannerService.scanLibrary", () => {
         jest.restoreAllMocks();
     });
 
+    it.each([-1, 0.5, Number.MAX_SAFE_INTEGER + 1])(
+        "rejects an invalid byte count of %s before catalog changes",
+        async (size) => {
+            mockReaddir.mockResolvedValueOnce([
+                makeDirent("track.flac", "file"),
+            ]);
+            mockStat.mockResolvedValue({
+                mtime: new Date("2026-02-01T00:00:00Z"),
+                size,
+            });
+            const result = await new MusicScannerService().scanLibrary(
+                "/music",
+            );
+            expect(result.tracksAdded).toBe(0);
+            expect(result.errors).toEqual([
+                {
+                    file: "/music/track.flac",
+                    error: "Invalid recording byte count",
+                },
+            ]);
+            expect(mockPrisma.track.upsert).not.toHaveBeenCalled();
+            expect(mockPrisma.ownedAlbum.upsert).not.toHaveBeenCalled();
+            expect(mockComputeAudioStreamHash).not.toHaveBeenCalled();
+        },
+    );
+
+    it("keeps the same exact byte count on insert and rescan", async () => {
+        mockReaddir.mockResolvedValueOnce([makeDirent("concert.flac", "file")]);
+        const size = 2_147_483_647;
+        const mtime = new Date("2026-02-01T00:00:00Z");
+        mockStat.mockResolvedValue({
+            mtime,
+            size,
+        });
+        const result = await new MusicScannerService().scanLibrary("/music");
+        expect(result.errors).toEqual([]);
+        expect(mockPrisma.track.upsert).toHaveBeenCalledWith(
+            expect.objectContaining({
+                create: expect.objectContaining({
+                    fileSize: size,
+                    filePath: "concert.flac",
+                }),
+                update: expect.objectContaining({
+                    fileSize: size,
+                    removedAt: null,
+                }),
+            }),
+        );
+        mockReaddir.mockResolvedValueOnce([makeDirent("concert.flac", "file")]);
+        mockPrisma.track.findMany.mockResolvedValueOnce([
+            identityTrack("concert", "concert.flac", {
+                fileModified: mtime,
+                fileSize: size,
+            }),
+        ]);
+        const next = await new MusicScannerService().scanLibrary("/music");
+        expect(next).toMatchObject({
+            errors: [],
+            tracksAdded: 0,
+            tracksUpdated: 0,
+        });
+        expect(mockPrisma.track.upsert).toHaveBeenCalledTimes(1);
+        expect(mockParseFile).toHaveBeenCalledTimes(1);
+    });
+
+    it("reports an optional cover lookup failure without logging its details or losing the recording", async () => {
+        mockReaddir.mockResolvedValueOnce([makeDirent("concert.flac", "file")]);
+        mockPrisma.album.findFirst.mockResolvedValue(null);
+        mockPrisma.album.findMany.mockResolvedValue([]);
+        mockExtractCoverArt.mockResolvedValueOnce(null);
+        mockResolveAlbumCover.mockRejectedValueOnce(
+            new Error("provider diagnostic"),
+        );
+        const result = await new MusicScannerService(
+            undefined,
+            "/covers",
+        ).scanLibrary("/music");
+        expect(result.tracksAdded).toBe(1);
+        expect(result.errors).toEqual([]);
+        expect(mockLogger.warn).toHaveBeenCalledWith(
+            "Album cover lookup failed during scan",
+        );
+    });
+
+    it.each(["parsing", "hashing"])(
+        "keeps prior recording data when a file changes during %s",
+        async (phase) => {
+            const old = identityTrack("track-1", "song.flac", {
+                fileSize: 777,
+                audioHash: "previous",
+            });
+            mockReaddir.mockResolvedValue([makeDirent("song.flac", "file")]);
+            mockPrisma.track.findMany.mockResolvedValue([old]);
+            mockPrisma.systemSettings.findFirst.mockResolvedValue({
+                discNoBackfillDone: false,
+            });
+            const duringHash = phase === "hashing";
+            const original = {
+                mtime: old.fileModified,
+                size: duringHash ? 1024 : 777,
+            };
+            mockStat.mockResolvedValueOnce(original);
+            if (duringHash) mockStat.mockResolvedValueOnce(original);
+            mockStat.mockResolvedValue({ mtime: old.fileModified, size: 4096 });
+            mockComputeAudioStreamHash.mockResolvedValue("previous");
+            const scanner = new MusicScannerService();
+            const first = await scanner.scanLibrary("/music");
+            expect(first.tracksUpdated).toBe(0);
+            expect(first.errors).toEqual([
+                {
+                    file: "/music/song.flac",
+                    error: "Recording changed during scan",
+                },
+            ]);
+            expect(mockPrisma.track.upsert).not.toHaveBeenCalled();
+            const retry = await scanner.scanLibrary("/music");
+            expect(retry).toMatchObject({ tracksUpdated: 1, errors: [] });
+            expect(mockPrisma.track.upsert).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    update: expect.objectContaining({
+                        fileSize: 4096,
+                        audioHash: "previous",
+                    }),
+                }),
+            );
+        },
+    );
+
+    it("rechecks a recording when only the size changes", async () => {
+        const old = identityTrack("track-1", "song.flac", {
+            fileSize: 777,
+            audioHash: "same",
+        });
+        mockPrisma.track.findMany.mockResolvedValueOnce([old]);
+        mockReaddir.mockResolvedValueOnce([makeDirent("song.flac", "file")]);
+        mockStat.mockResolvedValue({ mtime: old.fileModified, size: 4096 });
+        mockComputeAudioStreamHash.mockResolvedValue("same");
+        mockPrisma.track.upsert.mockResolvedValueOnce({ id: old.id });
+        const result = await new MusicScannerService().scanLibrary("/music");
+        expect(result.errors).toEqual([]);
+        expect(result.tracksUpdated).toBe(1);
+        expect(mockComputeAudioStreamHash).toHaveBeenCalledWith(
+            "/music/song.flac",
+        );
+        expect(mockPrisma.track.upsert).toHaveBeenCalledWith(
+            expect.objectContaining({
+                where: { filePath: "song.flac" },
+                update: expect.objectContaining({
+                    fileSize: 4096,
+                    audioHash: "same",
+                }),
+            }),
+        );
+    });
+
+    it("checks the two ownership locations without loading the artist's albums", async () => {
+        mockReaddir.mockResolvedValueOnce([makeDirent("song.flac", "file")]);
+        mockPrisma.album.groupBy.mockResolvedValueOnce([
+            { location: "DISCOVER" },
+            { location: "LIBRARY" },
+        ]);
+        const result = await new MusicScannerService().scanLibrary("/music");
+        expect(result.errors).toEqual([]);
+        expect(mockPrisma.album.groupBy).toHaveBeenCalledWith({
+            by: ["location"],
+            where: {
+                artistId: "artist-1",
+                location: { in: ["DISCOVER", "LIBRARY"] },
+            },
+        });
+        expect(mockPrisma.ownedAlbum.upsert).toHaveBeenCalled();
+    });
+
     it("processes new files and upserts tracks", async () => {
         const scanner = new MusicScannerService();
         const audioFile = "/music/Artist/Test Track.flac";
@@ -342,19 +515,20 @@ describe("MusicScannerService.scanLibrary", () => {
             discNoBackfillDone: false,
         });
         mockPrisma.track.findMany.mockResolvedValue([
-            {
-                id: "track-1",
-                filePath: "Artist/Track.mp3",
+            identityTrack("track-1", "Artist/Track.mp3", {
+                fileSize: 777,
                 fileModified: new Date("2026-02-10T00:00:00.000Z"),
                 audioHash: "sha256:" + "ee".repeat(32),
-            },
+            }),
         ]);
         mockStat.mockResolvedValue({
             mtime: new Date("2026-02-01T00:00:00.000Z"),
             size: 777,
         });
 
-        await scanner.scanLibrary("/music");
+        const result = await scanner.scanLibrary("/music");
+        expect(result.errors).toEqual([]);
+        expect(result.tracksUpdated).toBe(1);
 
         expect(mockComputeAudioStreamHash).not.toHaveBeenCalled();
         const [upsertArg] = mockPrisma.track.upsert.mock.calls[0];
@@ -374,19 +548,20 @@ describe("MusicScannerService.scanLibrary", () => {
             discNoBackfillDone: false,
         });
         mockPrisma.track.findMany.mockResolvedValue([
-            {
-                id: "track-1",
-                filePath: "Artist/Track.mp3",
+            identityTrack("track-1", "Artist/Track.mp3", {
+                fileSize: 777,
                 fileModified: new Date("2026-02-10T00:00:00.000Z"),
                 audioHash: null,
-            },
+            }),
         ]);
         mockStat.mockResolvedValue({
             mtime: new Date("2026-02-01T00:00:00.000Z"),
             size: 777,
         });
 
-        await scanner.scanLibrary("/music");
+        const result = await scanner.scanLibrary("/music");
+        expect(result.errors).toEqual([]);
+        expect(result.tracksUpdated).toBe(1);
 
         expect(mockComputeAudioStreamHash).toHaveBeenCalledWith(audioFile);
     });
@@ -400,12 +575,11 @@ describe("MusicScannerService.scanLibrary", () => {
             "findAudioFiles",
         ).mockResolvedValue([audioFile]);
         mockPrisma.track.findMany.mockResolvedValue([
-            {
-                id: "track-1",
-                filePath: "Artist/Track.mp3",
+            identityTrack("track-1", "Artist/Track.mp3", {
+                fileSize: 777,
                 fileModified: new Date("2026-01-01T00:00:00.000Z"),
                 audioHash: "sha256:" + "ee".repeat(32),
-            },
+            }),
         ]);
         mockStat.mockResolvedValue({
             mtime: new Date("2026-02-01T00:00:00.000Z"),
@@ -414,7 +588,9 @@ describe("MusicScannerService.scanLibrary", () => {
         mockComputeAudioStreamHash.mockResolvedValue(null);
         mockPrisma.track.upsert.mockResolvedValueOnce({ id: "track-1" });
 
-        await scanner.scanLibrary("/music");
+        const result = await scanner.scanLibrary("/music");
+        expect(result.errors).toEqual([]);
+        expect(result.tracksUpdated).toBe(1);
 
         expect(mockComputeAudioStreamHash).toHaveBeenCalledWith(audioFile);
         const [upsertArg] = mockPrisma.track.upsert.mock.calls[0];
@@ -425,6 +601,7 @@ describe("MusicScannerService.scanLibrary", () => {
             data: { loudnessLufs: null, truePeakDb: null },
         });
         expect(mockRecomputeAlbumLoudness).toHaveBeenCalledWith(mockPrisma, [
+            "album-1",
             "album-1",
         ]);
         expect(mockPrisma.trackEmbedding.deleteMany).not.toHaveBeenCalled();
@@ -440,12 +617,11 @@ describe("MusicScannerService.scanLibrary", () => {
             "findAudioFiles",
         ).mockResolvedValue([audioFile]);
         mockPrisma.track.findMany.mockResolvedValue([
-            {
-                id: "track-1",
-                filePath: "Artist/Track.mp3",
+            identityTrack("track-1", "Artist/Track.mp3", {
+                fileSize: 777,
                 fileModified: new Date("2026-01-01T00:00:00.000Z"),
                 audioHash: null,
-            },
+            }),
         ]);
         mockStat.mockResolvedValue({
             mtime: new Date("2026-02-01T00:00:00.000Z"),
@@ -454,7 +630,9 @@ describe("MusicScannerService.scanLibrary", () => {
         mockComputeAudioStreamHash.mockResolvedValue(null);
         mockPrisma.track.upsert.mockResolvedValueOnce({ id: "track-1" });
 
-        await scanner.scanLibrary("/music");
+        const result = await scanner.scanLibrary("/music");
+        expect(result.errors).toEqual([]);
+        expect(result.tracksUpdated).toBe(1);
 
         expect(mockPrisma.track.upsert).toHaveBeenCalledWith(
             expect.objectContaining({
@@ -469,6 +647,7 @@ describe("MusicScannerService.scanLibrary", () => {
             data: { loudnessLufs: null, truePeakDb: null },
         });
         expect(mockRecomputeAlbumLoudness).toHaveBeenCalledWith(mockPrisma, [
+            "album-1",
             "album-1",
         ]);
         expect(mockPrisma.trackEmbedding.deleteMany).not.toHaveBeenCalled();
@@ -953,14 +1132,16 @@ describe("MusicScannerService.scanLibrary", () => {
 
     it("shares an in-scan album resolution across normalized title variants", async () => {
         const scanner = new MusicScannerService();
-        const lookup = deferred<{
-            id: string;
-            title: string;
-            coverUrl: null;
-            location: "LIBRARY";
-            rgMbid: string;
-            _count: { tracks: number };
-        }>();
+        const lookup = deferred<
+            Array<{
+                id: string;
+                title: string;
+                coverUrl: null;
+                location: "LIBRARY";
+                rgMbid: string;
+                _count: { tracks: number };
+            }>
+        >();
         const audioFiles = [
             "/music/Artist/Album/01.flac",
             "/music/Artist/Album/02.flac",
@@ -981,24 +1162,36 @@ describe("MusicScannerService.scanLibrary", () => {
             },
             format: { duration: 180, codec: "audio/flac" },
         }));
-        mockPrisma.album.findMany.mockReturnValue(lookup.promise);
+        mockPrisma.album.findMany.mockImplementation(async (query) =>
+            query?.select?._count ? lookup.promise : [],
+        );
 
         const scan = scanner.scanLibrary("/music");
         await waitForCondition(() => mockParseFile.mock.calls.length === 2);
-        await waitForCondition(
-            () => mockPrisma.album.findMany.mock.calls.length > 0,
+        await waitForCondition(() =>
+            mockPrisma.album.findMany.mock.calls.some(
+                ([query]) => query?.select?._count,
+            ),
         );
-        lookup.resolve({
-            id: "album-existing",
-            title: "Café & Rain",
-            coverUrl: null,
-            location: "LIBRARY",
-            rgMbid: "real-existing",
-            _count: { tracks: 1 },
-        });
+        lookup.resolve([
+            {
+                id: "album-existing",
+                title: "Café & Rain",
+                coverUrl: null,
+                location: "LIBRARY",
+                rgMbid: "real-existing",
+                _count: { tracks: 1 },
+            },
+        ]);
 
-        await scan;
-
+        const result = await scan;
+        expect(result.errors).toEqual([]);
+        expect(result.tracksAdded).toBe(2);
+        expect(
+            mockPrisma.track.upsert.mock.calls.map(
+                ([input]) => input.create.albumId,
+            ),
+        ).toEqual(["album-existing", "album-existing"]);
         const identityLookups = mockPrisma.album.findMany.mock.calls.filter(
             ([query]) =>
                 query?.where?.artistId === "artist-1" && query?.select?._count,
@@ -1232,7 +1425,7 @@ describe("MusicScannerService.scanLibrary", () => {
             },
             "findAudioFiles",
         ).mockResolvedValue([audioFile]);
-        mockStat.mockResolvedValueOnce({
+        mockStat.mockResolvedValue({
             mtime: new Date("2026-02-15T00:00:00.000Z"),
             size: 2_048,
         });
@@ -2118,8 +2311,8 @@ describe("MusicScannerService.scanLibrary", () => {
 
         expect(result.tracksAdded).toBe(1);
         expect(mockLogger.error).toHaveBeenCalledWith(
-            "[Scan] Artist counts update failed:",
-            expect.any(Error),
+            "Artist count update failed",
+            { error: expect.any(Error) },
         );
     });
 });

@@ -2,24 +2,25 @@ import * as fs from "fs";
 import type { Prisma } from "@prisma/client";
 import { logger } from "../utils/logger";
 import * as path from "path";
-import { parseFile } from "music-metadata";
+import { confirmScanSource, readScanRecording } from "./scanRecording";
+import { safeResolvePath } from "../utils/safeResolvePath";
 import { prisma } from "../utils/db";
 import PQueue from "p-queue";
 import { CoverArtExtractor } from "./coverArtExtractor";
-import { resolveAlbumCover } from "./metadata/albumCoverResolver";
+import {
+    type AlbumCoverInput,
+    resolveAlbumCover,
+} from "./metadata/albumCoverResolver";
 import {
     normalizeArtistName,
     normalizeForExactKey,
-    canonicalizeVariousArtists,
     extractPrimaryArtist,
-    parseArtistFromPath,
 } from "../utils/artistNormalization";
 import { processBatched } from "../utils/async";
 import { computeAudioStreamHash } from "./audioHash";
 import { matchTrackIdentities } from "./trackIdentityMatcher";
 import { cleanupOrphanedLibraryEntities } from "./libraryOrphanCleanup";
 import { config } from "../config";
-import { extractTrackIdentityTags } from "./trackIdentityTags";
 import { trackMappingService } from "./trackMappingService";
 import {
     federationDedupConfidence,
@@ -28,7 +29,6 @@ import {
 import { rebindMovedTrack } from "./trackRebinding";
 import { recomputeAlbumLoudness } from "./albumLoudness";
 import { persistScannedTrack } from "./scannedTrackPersistence";
-import { deriveAudioFormatLabel } from "./audioFormatLabel";
 import { promoteAlbumOwnership } from "./albumOwnershipPromotion";
 import { updateArtistCountsInBatches } from "./artistCountsService";
 import {
@@ -161,20 +161,143 @@ type DiscoveryDownloadIdentity = Prisma.DownloadJobGetPayload<{
 }>;
 type AlbumResolution = Awaited<ReturnType<typeof resolveScannerAlbum>>;
 
-// Ogg/Opus duration parsing can merge a full picture packet before discarding
-// it under skipCovers. Serialize only this fallback to cap retained buffers.
-let durationFallbackTail: Promise<void> = Promise.resolve();
+type ScanRecording = Awaited<ReturnType<typeof readScanRecording>>;
+type ScanArtist = Awaited<ReturnType<typeof resolveRecordingArtist>>;
 
-function parseFullFileDuration(filePath: string): ReturnType<typeof parseFile> {
-    const result = durationFallbackTail.then(
-        () => parseFile(filePath, { duration: true, skipCovers: true }),
-        () => parseFile(filePath, { duration: true, skipCovers: true }),
+async function resolveRecordingArtist(input: ScanRecording["artist"]) {
+    const { artist, artistName, matchKind } = await resolveScannerArtist(input);
+    // Only an exact match may adopt better capitalization from tags.
+    const current = artist.name[0];
+    const next = artistName[0];
+    if (
+        matchKind === "exact" &&
+        artist.name !== artistName &&
+        current &&
+        next &&
+        current === current.toLowerCase() &&
+        next === next.toUpperCase()
+    ) {
+        await prisma.artist.update({
+            where: { id: artist.id },
+            data: { name: artistName },
+        });
+    }
+    return { artistId: artist.id, artistName };
+}
+
+async function scanHash(
+    absolutePath: string,
+    computeHash: boolean,
+    existing: string | null,
+) {
+    const computed = computeHash
+        ? await computeAudioStreamHash(absolutePath)
+        : undefined;
+    // A failed read must not erase the last known audio identity.
+    if (computed === undefined || (computed === null && existing !== null))
+        return { computed, fields: {} };
+    return {
+        computed,
+        fields: {
+            audioHash: computed,
+            audioHashedAt: computed ? new Date() : null,
+        },
+    };
+}
+
+function needsCover(root: string, coverUrl: string | null): boolean {
+    if (!coverUrl) return true;
+    if (!coverUrl.startsWith("native:")) return false;
+    const file = safeResolvePath(root, coverUrl.slice("native:".length));
+    return !file || !fs.existsSync(file);
+}
+
+async function saveProviderCover(
+    albumId: string,
+    input: AlbumCoverInput,
+): Promise<void> {
+    try {
+        const cover = await resolveAlbumCover(input);
+        if (cover)
+            await prisma.album.update({
+                where: { id: albumId },
+                data: { coverUrl: cover.url },
+            });
+    } catch {
+        scanLogger.warn("Album cover lookup failed during scan");
+    }
+}
+
+interface ScanBatch {
+    musicPath: string;
+    result: ScanResult;
+    progress: ScanProgress;
+    tracksByPath: ReadonlyMap<string, LocalIdentityTrackRow>;
+    needsDiscBackfill: boolean;
+    newTrackPaths: Set<string>;
+    albumPromotions: Map<string, Promise<void>>;
+    failedPaths: Set<string>;
+}
+
+interface RecordingPlan {
+    observed?: fs.Stats;
+    existing?: LocalIdentityTrackRow;
+    changed: boolean;
+    albumPromotions: Map<string, Promise<void>>;
+}
+
+function createScanBatch(
+    musicPath: string,
+    filesTotal: number,
+    tracksByPath: ScanBatch["tracksByPath"],
+    needsDiscBackfill: boolean,
+): ScanBatch {
+    const result: ScanResult = {
+        tracksAdded: 0,
+        tracksUpdated: 0,
+        tracksRemoved: 0,
+        errors: [],
+        duration: 0,
+    };
+
+    return {
+        musicPath,
+        result,
+        needsDiscBackfill,
+        tracksByPath,
+        progress: {
+            filesScanned: 0,
+            filesTotal,
+            currentFile: "",
+            errors: [],
+        },
+        newTrackPaths: new Set(),
+        failedPaths: new Set(),
+        albumPromotions: new Map(),
+    };
+}
+
+function recordingChanged(
+    track: LocalIdentityTrackRow,
+    stats: fs.Stats,
+): boolean {
+    return (
+        isTrackRemoved(track) ||
+        !track.fileModified ||
+        track.fileModified < stats.mtime ||
+        track.fileSize !== stats.size
     );
-    durationFallbackTail = result.then(
-        () => undefined,
-        () => undefined,
-    );
-    return result;
+}
+
+function recordFileError(batch: ScanBatch, file: string, cause: unknown): void {
+    if (batch.failedPaths.has(file)) return;
+    batch.failedPaths.add(file);
+    const error = { file, error: toErrorMessage(cause) };
+    batch.result.errors.push(error);
+    batch.progress.errors.push(error);
+    scanLogger.error("Recording scan failed", {
+        failedFiles: batch.failedPaths.size,
+    });
 }
 
 interface ScanProgress {
@@ -196,7 +319,10 @@ interface ScanResult {
 export class MusicScannerService {
     private scanQueue = new PQueue({ concurrency: config.scanFileConcurrency });
     private progressCallback?: (progress: ScanProgress) => void;
-    private coverArtExtractor?: CoverArtExtractor;
+    private readonly coverArtExtractor?: {
+        root: string;
+        extractor: CoverArtExtractor;
+    };
     private touchedArtistIds = new Set<string>();
     private albumResolutions = new Map<string, Promise<AlbumResolution>>();
     private discoveryDownloadIdentities?: Promise<DiscoveryDownloadIdentity[]>;
@@ -207,7 +333,10 @@ export class MusicScannerService {
     ) {
         this.progressCallback = progressCallback;
         if (coverCachePath) {
-            this.coverArtExtractor = new CoverArtExtractor(coverCachePath);
+            this.coverArtExtractor = {
+                root: coverCachePath,
+                extractor: new CoverArtExtractor(coverCachePath),
+            };
         }
     }
 
@@ -460,176 +589,88 @@ export class MusicScannerService {
         return result.rebound;
     }
 
-    /** Scans the music directory and updates the database. */
-    async scanLibrary(musicPath: string): Promise<ScanResult> {
-        const startTime = Date.now();
-        this.touchedArtistIds = new Set<string>();
-        this.discoveryDownloadIdentities = undefined;
-        const result: ScanResult = {
-            tracksAdded: 0,
-            tracksUpdated: 0,
-            tracksRemoved: 0,
-            errors: [],
-            duration: 0,
-        };
+    private async scanOneFile(batch: ScanBatch, file: string): Promise<void> {
+        const relativePath = path.relative(batch.musicPath, file);
+        const existing = batch.tracksByPath.get(relativePath);
+        try {
+            batch.progress.currentFile = relativePath;
+            this.progressCallback?.(batch.progress);
+            const stats = await fs.promises.stat(file);
+            const changed = existing
+                ? recordingChanged(existing, stats)
+                : false;
+            if (existing && !changed && !batch.needsDiscBackfill) return;
+            await this.processAudioFile(file, relativePath, {
+                observed: stats,
+                existing,
+                changed,
+                albumPromotions: batch.albumPromotions,
+            });
+            if (existing) {
+                batch.result.tracksUpdated++;
+                this.touchedArtistIds.add(existing.album.artistId);
+            } else {
+                batch.result.tracksAdded++;
+                batch.newTrackPaths.add(relativePath);
+            }
+        } catch (error: unknown) {
+            if (existing) await this.noteUnreadableTrack(existing, error);
+            recordFileError(batch, file, error);
+        } finally {
+            batch.progress.filesScanned++;
+            batch.progress.currentFile = relativePath;
+            this.progressCallback?.(batch.progress);
+        }
+    }
 
-        logger.debug(`Starting library scan: ${musicPath}`);
-
-        const audioFiles = await this.findAudioFiles(musicPath);
-        logger.debug(`Found ${audioFiles.length} audio files`);
-        const scannedPaths = new Set(
-            audioFiles.map((file) => path.relative(musicPath, file)),
-        );
-
-        // Load active tracks plus removed rows that still own a scanned path.
-        const existingTracks = await this.loadTracksForScan(scannedPaths);
-
-        const tracksByPath = new Map(
-            existingTracks.map((t) => [t.filePath, t]),
-        );
-
-        // Existing tracks default to disc 1 until this one-time backfill runs.
-        const settings = await prisma.systemSettings.findFirst();
-        const needsDiscBackfill = !(settings?.discNoBackfillDone ?? false);
-        if (needsDiscBackfill) {
-            logger.info(
-                "[Scanner] One-time disc-number backfill — will re-read disc metadata from all files",
+    private async noteUnreadableTrack(
+        track: LocalIdentityTrackRow,
+        error: unknown,
+    ): Promise<void> {
+        try {
+            await this.markTrackHealthIssue(
+                track.id,
+                "UNREADABLE_METADATA",
+                track.filePath,
+                toErrorMessage(error),
             );
+        } catch {
+            scanLogger.error("Failed to record an unreadable recording");
         }
+    }
 
-        let filesScanned = 0;
-        const progress: ScanProgress = {
-            filesScanned: 0,
-            filesTotal: audioFiles.length,
-            currentFile: "",
-            errors: [],
-        };
-        const newTrackPaths = new Set<string>();
-        const albumPromotions = new Map<string, Promise<void>>();
-        const scanTasks: Promise<unknown>[] = [];
-        const recordFileError = (audioFile: string, err: unknown): void => {
-            if (result.errors.some((error) => error.file === audioFile)) return;
-            const error = {
-                file: audioFile,
-                error: toErrorMessage(err),
-            };
-            result.errors.push(error);
-            progress.errors.push(error);
-            logger.error(`Error processing ${audioFile}:`, err);
-        };
-
-        for (const audioFile of audioFiles) {
+    private async scanFiles(
+        batch: ScanBatch,
+        files: readonly string[],
+    ): Promise<void> {
+        const pending = new Set<Promise<unknown>>();
+        for (const file of files) {
             await this.scanQueue.onSizeLessThan(config.scanFileConcurrency * 4);
-            const scanTask = async (): Promise<void> => {
-                const relativePath = path.relative(musicPath, audioFile);
-                let countedAsExisting: boolean | undefined;
-                try {
-                    progress.currentFile = relativePath;
-                    this.progressCallback?.(progress);
-
-                    const stats = await fs.promises.stat(audioFile);
-                    const fileModified = stats.mtime;
-
-                    const existingTrack = tracksByPath.get(relativePath);
-
-                    if (existingTrack) {
-                        if (
-                            !isTrackRemoved(existingTrack) &&
-                            !needsDiscBackfill &&
-                            existingTrack.fileModified &&
-                            existingTrack.fileModified >= fileModified
-                        ) {
-                            return;
-                        }
-                        result.tracksUpdated++;
-                        countedAsExisting = true;
-                    } else {
-                        result.tracksAdded++;
-                        countedAsExisting = false;
-                    }
-
-                    // Hash only new or content-changed files (durable track
-                    // identity, #457). Unchanged files reprocessed for the
-                    // disc backfill keep their stored hash untouched.
-                    const needsHash =
-                        !existingTrack ||
-                        isTrackRemoved(existingTrack) ||
-                        !existingTrack.audioHash ||
-                        !existingTrack.fileModified ||
-                        existingTrack.fileModified < fileModified;
-
-                    const removedTrack =
-                        existingTrack && isTrackRemoved(existingTrack);
-                    const contentChangeDetected = Boolean(
-                        existingTrack &&
-                        (removedTrack ||
-                            !existingTrack.fileModified ||
-                            existingTrack.fileModified < fileModified),
-                    );
-                    await this.processAudioFile(
-                        audioFile,
-                        relativePath,
-                        musicPath,
-                        needsHash,
-                        existingTrack?.audioHash ?? null,
-                        existingTrack?.albumId ?? null,
-                        existingTrack?.duration ?? null,
-                        contentChangeDetected,
-                        Boolean(removedTrack),
-                        albumPromotions,
-                    );
-                    if (existingTrack)
-                        this.touchedArtistIds.add(existingTrack.album.artistId);
-                    if (!existingTrack) newTrackPaths.add(relativePath);
-                } catch (err: unknown) {
-                    const existingTrack = tracksByPath.get(relativePath);
-                    if (countedAsExisting === true) result.tracksUpdated -= 1;
-                    if (countedAsExisting === false) result.tracksAdded -= 1;
-                    if (existingTrack) {
-                        try {
-                            await this.markTrackHealthIssue(
-                                existingTrack.id,
-                                "UNREADABLE_METADATA",
-                                existingTrack.filePath,
-                                toErrorMessage(err),
-                            );
-                        } catch (healthError: unknown) {
-                            logger.error(
-                                `Failed to record health issue for ${audioFile}:`,
-                                healthError,
-                            );
-                        }
-                    }
-                    recordFileError(audioFile, err);
-                } finally {
-                    filesScanned++;
-                    progress.filesScanned = filesScanned;
-                    progress.currentFile = relativePath;
-                    try {
-                        this.progressCallback?.(progress);
-                    } catch (error: unknown) {
-                        recordFileError(audioFile, error);
-                    }
-                }
-            };
-            const queuedTask = this.scanQueue
-                .add(scanTask)
-                .catch((error: unknown) => recordFileError(audioFile, error));
-            scanTasks.push(queuedTask);
+            const task = this.scanQueue
+                .add(() => this.scanOneFile(batch, file))
+                .catch((error: unknown) => recordFileError(batch, file, error))
+                .finally(() => {
+                    pending.delete(task);
+                });
+            pending.add(task);
         }
-
         await this.scanQueue.onIdle();
-        await Promise.all(scanTasks);
+        await Promise.all(pending);
+    }
 
-        const tracksToRemove = existingTracks.filter(
-            (track) =>
-                !isTrackRemoved(track) && !scannedPaths.has(track.filePath),
-        );
-
+    private async reconcilePaths(
+        batch: ScanBatch,
+        tracksToRemove: LocalIdentityTrackRow[],
+    ): Promise<void> {
+        const {
+            result,
+            newTrackPaths,
+            progress: { filesTotal },
+        } = batch;
         let reboundTracks = 0;
         let unmatchedTracks = tracksToRemove;
         let revivalCandidatePaths = [...newTrackPaths];
-        if (audioFiles.length > 0 && tracksToRemove.length > 0) {
+        if (filesTotal > 0 && tracksToRemove.length > 0) {
             const rebindResult = await this.rebindMovedTracks(tracksToRemove, [
                 ...newTrackPaths,
             ]);
@@ -656,7 +697,7 @@ export class MusicScannerService {
         if (unmatchedTracks.length > 0) {
             result.tracksRemoved = await this.handleMissingTracks(
                 unmatchedTracks,
-                audioFiles.length,
+                filesTotal,
             );
             if (result.tracksRemoved > 0) {
                 for (const track of unmatchedTracks) {
@@ -671,49 +712,98 @@ export class MusicScannerService {
             reboundTracks > 0 ||
             revivedTracks > 0;
 
-        // Soft-removed tracks preserve parents because they retain Track rows.
-        if (shouldCleanOrphans) {
-            // Scan-maintenance admission serializes this pass against scans.
-            try {
-                const dedupResult = await deduplicateScannerAlbums();
-                for (const artistId of dedupResult.affectedArtistIds) {
-                    this.touchedArtistIds.add(artistId);
-                }
-            } catch (error: unknown) {
-                scanLogger.error(
-                    "Scanner album deduplication failed; continuing orphan cleanup",
-                    { error },
-                );
+        if (shouldCleanOrphans) await this.cleanScanOrphans();
+    }
+
+    private async cleanScanOrphans(): Promise<void> {
+        // Scan-maintenance admission serializes this pass against scans.
+        try {
+            const dedupResult = await deduplicateScannerAlbums();
+            for (const artistId of dedupResult.affectedArtistIds) {
+                this.touchedArtistIds.add(artistId);
             }
-            await cleanupOrphanedLibraryEntities();
+        } catch (error: unknown) {
+            scanLogger.error(
+                "Scanner album deduplication failed; continuing orphan cleanup",
+                { error },
+            );
         }
+        await cleanupOrphanedLibraryEntities();
+    }
 
-        result.duration = Date.now() - startTime;
-        logger.debug(
-            `Scan complete: +${result.tracksAdded} ~${result.tracksUpdated} -${result.tracksRemoved} (${result.duration}ms)`,
-        );
-
+    private async finishScan(needsDiscBackfill: boolean): Promise<void> {
         // Mark disc-number backfill as done so future scans skip unchanged files normally
         if (needsDiscBackfill) {
             await prisma.systemSettings.updateMany({
                 data: { discNoBackfillDone: true },
             });
-            logger.info(
-                "[Scanner] Disc-number backfill complete — flagged as done",
-            );
+            scanLogger.info("Completed disc number backfill");
         }
 
         const touchedArtistIds = [...this.touchedArtistIds].sort();
         if (touchedArtistIds.length > 0) {
             updateArtistCountsInBatches(touchedArtistIds).catch((err) => {
-                logger.error("[Scan] Artist counts update failed:", err);
+                scanLogger.error("Artist count update failed", { error: err });
             });
         }
 
         // This unconditional bump covers dedup merges even when orphan cleanup
         // finds nothing to delete and therefore performs no cache bump itself.
         await bumpSearchCacheVersion();
+    }
 
+    /** Scans the music directory and updates the database. */
+    async scanLibrary(musicPath: string): Promise<ScanResult> {
+        const startTime = Date.now();
+        this.touchedArtistIds = new Set<string>();
+        this.discoveryDownloadIdentities = undefined;
+        scanLogger.debug("Starting library scan");
+
+        const audioFiles = await this.findAudioFiles(musicPath);
+        scanLogger.debug("Discovered audio files", {
+            count: audioFiles.length,
+        });
+        const scannedPaths = new Set(
+            audioFiles.map((file) => path.relative(musicPath, file)),
+        );
+
+        // Load active tracks plus removed rows that still own a scanned path.
+        const existingTracks = await this.loadTracksForScan(scannedPaths);
+
+        const tracksByPath = new Map(
+            existingTracks.map((t) => [t.filePath, t]),
+        );
+
+        // Existing tracks default to disc 1 until this one-time backfill runs.
+        const settings = await prisma.systemSettings.findFirst();
+        const needsDiscBackfill = !(settings?.discNoBackfillDone ?? false);
+        if (needsDiscBackfill) {
+            scanLogger.info(
+                "Reading disc metadata from all files for backfill",
+            );
+        }
+
+        const batch = createScanBatch(
+            musicPath,
+            audioFiles.length,
+            tracksByPath,
+            needsDiscBackfill,
+        );
+        const { result } = batch;
+        await this.scanFiles(batch, audioFiles);
+        const missing = existingTracks.filter(
+            (track) =>
+                !isTrackRemoved(track) && !scannedPaths.has(track.filePath),
+        );
+        await this.reconcilePaths(batch, missing);
+        result.duration = Date.now() - startTime;
+        scanLogger.debug("Library scan complete", {
+            added: result.tracksAdded,
+            updated: result.tracksUpdated,
+            removed: result.tracksRemoved,
+            durationMs: result.duration,
+        });
+        await this.finishScan(needsDiscBackfill);
         return result;
     }
 
@@ -1127,315 +1217,150 @@ export class MusicScannerService {
         return files;
     }
 
-    /**
-     * Imports one audio file. Persistence and loudness decisions remain in
-     * persistScannedTrack to keep this metadata workflow cohesive.
-     */
-    private async processAudioFile(
-        absolutePath: string,
+    private async isDiscoveryRelease(
         relativePath: string,
-        musicPath: string,
-        computeHash = true,
-        existingAudioHash: string | null = null,
-        previousAlbumId: string | null = null,
-        previousDuration: number | null = null,
-        contentChangeDetected = false,
-        revival = false,
-        albumPromotions: Map<string, Promise<void>> = new Map(),
-    ): Promise<void> {
-        let metadata = await parseFile(absolutePath, { skipCovers: true });
-        if (!metadata.format.duration) {
-            metadata = await parseFullFileDuration(absolutePath);
-        }
-        const stats = await fs.promises.stat(absolutePath);
-
-        const title =
-            metadata.common.title ||
-            path.basename(relativePath, path.extname(relativePath));
-        const trackNo = metadata.common.trackNumber || 0;
-        const discNo = metadata.common.discNumber || 1;
-        const duration = Math.floor(metadata.format.duration || 0);
-        const mime = deriveAudioFormatLabel(metadata.format, relativePath);
-        const { recordingMbid, isrc } = extractTrackIdentityTags(metadata);
-
-        // Artist and album info
-        // IMPORTANT: Prefer albumArtist over artist to keep albums grouped under the primary artist
-        // This prevents featured artists from creating separate album entries
-        // e.g., "Artist A feat. Artist B" track should still be under "Artist A"'s album
-        let rawArtistName =
-            metadata.common.albumArtist || metadata.common.artist || "";
-
-        // Folder fallback: If metadata is empty, try to parse from folder structure
-        if (!rawArtistName || rawArtistName.trim() === "") {
-            const folderPath = path.dirname(relativePath);
-            const folderName = path.basename(folderPath);
-            let parsedArtist = parseArtistFromPath(folderName);
-
-            // If the immediate parent folder didn't yield an artist (e.g. it's an album
-            // folder like "Robbin' The Hood"), try the grandparent folder which may be
-            // the artist folder in an Artist/Album/Track directory structure.
-            if (!parsedArtist) {
-                const grandparentPath = path.dirname(folderPath);
-                const grandparentName = path.basename(grandparentPath);
-                // Only use grandparent if it's a real folder name (not empty, not the root)
-                if (
-                    grandparentName &&
-                    grandparentName !== "." &&
-                    grandparentName !== "/"
-                ) {
-                    // The grandparent folder is likely the artist name itself
-                    // (e.g., "Sublime" in Sublime/Robbin' The Hood/track.flac)
-                    const gpParsed = parseArtistFromPath(grandparentName);
-                    if (gpParsed) {
-                        parsedArtist = gpParsed;
-                    } else if (
-                        grandparentName.length >= 2 &&
-                        !/^\d+$/.test(grandparentName)
-                    ) {
-                        // Use the grandparent folder name directly as the artist
-                        parsedArtist = grandparentName;
-                    }
-                }
-            }
-
-            if (parsedArtist) {
-                logger.debug(
-                    `[Scanner] No metadata artist found, using folder: "${folderName}" -> "${parsedArtist}"`,
-                );
-                rawArtistName = parsedArtist;
-            } else {
-                rawArtistName = "Unknown Artist";
-                logger.warn(
-                    `[Scanner] Unknown Artist assigned for: ${relativePath} (no metadata, folder parse failed: "${folderName}")`,
-                );
-            }
-        }
-
-        const albumTitle = metadata.common.album || "Unknown Album";
-        const year = metadata.common.year || null;
-
-        // ALWAYS extract primary artist first - this handles both:
-        // - Featured artists: "Artist A feat. Artist B" -> "Artist A"
-        // - Collaborations: "Artist A & Artist B" -> "Artist A"
-        // Band names like "Of Mice & Men" are preserved because extractPrimaryArtist
-        // only splits on " feat.", " ft.", " featuring ", " & ", etc. (with spaces)
-        const extractedPrimaryArtist = extractPrimaryArtist(rawArtistName);
-        let artistName = extractedPrimaryArtist;
-
-        // Canonicalize Various Artists variations (VA, V.A., <Various Artists>, etc.)
-        artistName = canonicalizeVariousArtists(artistName);
-
-        const artistMbid = metadata.common.mbArtistId?.[0];
-        const artistResolution = await resolveScannerArtist({
-            artistMbid,
-            artistName,
-            extractedPrimaryArtist,
-            rawArtistName,
-        });
-        let artist = artistResolution.artist;
-        artistName = artistResolution.artistName;
-
-        // Exact normalized-name matches may safely adopt better capitalization.
-        if (
-            artistResolution.matchKind === "exact" &&
-            artist.name !== artistName
-        ) {
-            // Check if the new name has better capitalization (starts with uppercase)
-            const currentNameIsLowercase =
-                artist.name[0] === artist.name[0].toLowerCase();
-            const newNameIsCapitalized =
-                artistName[0] === artistName[0].toUpperCase();
-
-            if (currentNameIsLowercase && newNameIsCapitalized) {
-                logger.debug(
-                    `Updating artist name capitalization: "${artist.name}" -> "${artistName}"`,
-                );
-                artist = await prisma.artist.update({
-                    where: { id: artist.id },
-                    data: { name: artistName },
-                });
-            }
-        }
-
-        const albumMbid = metadata.common.mbReleaseGroupId;
-
-        const isDiscoveryByPath = this.isDiscoveryPath(relativePath);
-        const isDiscoveryByJob = await this.isDiscoveryDownload(
-            artistName,
+        artist: ScanArtist,
+        albumTitle: string,
+    ): Promise<boolean> {
+        const fromJob = await this.isDiscoveryDownload(
+            artist.artistName,
             albumTitle,
         );
+        if (this.isDiscoveryPath(relativePath) || fromJob) return true;
+        const albums = await prisma.album.groupBy({
+            where: {
+                artistId: artist.artistId,
+                location: { in: ["DISCOVER", "LIBRARY"] },
+            },
+            by: ["location"],
+        });
+        const discoveryOnly =
+            albums.some((row) => row.location === "DISCOVER") &&
+            !albums.some((row) => row.location === "LIBRARY");
+        if (discoveryOnly)
+            scanLogger.debug(
+                `Discovery-only artist detected: ${artist.artistName}`,
+            );
+        return discoveryOnly;
+    }
 
-        let isDiscoveryArtist = false;
-        if (!isDiscoveryByPath && !isDiscoveryByJob) {
-            const artistAlbums = await prisma.album.findMany({
-                where: { artistId: artist.id },
-                select: { location: true },
-            });
-
-            // Artist is discovery-only only when they already have discovery
-            // albums and still have no owned library albums.
-            if (artistAlbums.length > 0) {
-                const hasLibraryAlbums = artistAlbums.some(
-                    (candidateAlbum) => candidateAlbum.location === "LIBRARY",
-                );
-                const hasDiscoveryAlbums = artistAlbums.some(
-                    (candidateAlbum) => candidateAlbum.location === "DISCOVER",
-                );
-                isDiscoveryArtist = hasDiscoveryAlbums && !hasLibraryAlbums;
-                if (isDiscoveryArtist) {
-                    logger.debug(
-                        `[Scanner] Discovery-only artist detected: ${artistName}`,
-                    );
-                }
-            }
+    private async fillMissingCover(
+        absolutePath: string,
+        album: AlbumResolution["album"],
+        input: AlbumCoverInput,
+    ): Promise<void> {
+        const cover = this.coverArtExtractor;
+        if (!cover || !needsCover(cover.root, album.coverUrl)) return;
+        const file = await cover.extractor.extractCoverArt(
+            absolutePath,
+            album.id,
+        );
+        if (!file) {
+            await saveProviderCover(album.id, input);
+            return;
         }
+        await prisma.album.update({
+            where: { id: album.id },
+            data: { coverUrl: `native:${file}` },
+        });
+    }
 
-        const isDiscoveryAlbum =
-            isDiscoveryByPath || isDiscoveryByJob || isDiscoveryArtist;
-
-        const albumResolutionKey = albumMbid
+    private async resolveRecordingAlbum(
+        recording: ScanRecording,
+        artist: ScanArtist,
+        paths: { relative: string; absolute: string },
+        albumPromotions: Map<string, Promise<void>>,
+    ): Promise<string> {
+        const { albumMbid, albumTitle, year } = recording;
+        const { artistId, artistName } = artist;
+        const isDiscoveryAlbum = await this.isDiscoveryRelease(
+            paths.relative,
+            artist,
+            albumTitle,
+        );
+        const key = albumMbid
             ? `mbid:${albumMbid}`
-            : `title:${artist.id}:${normalizeForExactKey(albumTitle)}`;
-        const albumResolution = await this.resolveOnce(
+            : `title:${artistId}:${normalizeForExactKey(albumTitle)}`;
+        const { album, wasMissing } = await this.resolveOnce(
             this.albumResolutions,
-            albumResolutionKey,
+            key,
             () =>
                 resolveScannerAlbum({
                     albumMbid,
                     albumPromotions,
                     albumTitle,
-                    artistId: artist.id,
+                    artistId,
                     isDiscoveryAlbum,
                     year,
                 }),
         );
-        let album = albumResolution.album;
-
-        if (albumResolution.wasMissing) {
-            // Extract cover art if we have an extractor
-            // Re-extract if: no cover, OR native cover file is missing
-            if (this.coverArtExtractor) {
-                let needsExtraction = !album.coverUrl;
-
-                if (album.coverUrl?.startsWith("native:")) {
-                    const nativePath = album.coverUrl.replace("native:", "");
-                    const extractorCachePath = path.join(
-                        (this.coverArtExtractor as any).coverCachePath,
-                        nativePath,
-                    );
-                    if (!fs.existsSync(extractorCachePath)) {
-                        needsExtraction = true;
-                    }
-                }
-
-                if (needsExtraction) {
-                    const coverPath =
-                        await this.coverArtExtractor.extractCoverArt(
-                            absolutePath,
-                            album.id,
-                        );
-                    if (coverPath) {
-                        await prisma.album.update({
-                            where: { id: album.id },
-                            data: { coverUrl: `native:${coverPath}` },
-                        });
-                    } else {
-                        // No embedded art, use the canonical provider ladder.
-                        try {
-                            const resolution = await resolveAlbumCover({
-                                artistName,
-                                albumTitle,
-                                rgMbid: albumMbid,
-                            });
-                            if (resolution) {
-                                await prisma.album.update({
-                                    where: { id: album.id },
-                                    data: { coverUrl: resolution.url },
-                                });
-                            }
-                        } catch (error) {
-                            // Silently fail - cover art is optional
-                        }
-                    }
-                }
-            }
+        if (wasMissing) {
+            await this.fillMissingCover(paths.absolute, album, {
+                artistName,
+                albumTitle,
+                rgMbid: albumMbid,
+            });
         }
-
         if (!isDiscoveryAlbum) {
-            if (album.location !== "LIBRARY") {
-                logger.info(
-                    `[Scanner] Promoting album "${album.title}" (${album.id}) from ${album.location} to LIBRARY after local scan`,
-                );
-            }
+            if (album.location !== "LIBRARY")
+                scanLogger.info("Promoting album to library after local scan", {
+                    albumId: album.id,
+                });
             await this.promoteNativeAlbumOnce(
-                { ...album, artistId: artist.id },
+                { ...album, artistId },
                 albumPromotions,
             );
-            album = { ...album, location: "LIBRARY" };
         }
+        return album.id;
+    }
 
-        const hashFields: {
-            audioHash?: string | null;
-            audioHashedAt?: Date | null;
-        } = {};
-        let computedAudioHash: string | null | undefined;
-        if (computeHash) {
-            computedAudioHash = await computeAudioStreamHash(absolutePath);
-            if (computedAudioHash !== null || existingAudioHash === null) {
-                hashFields.audioHash = computedAudioHash;
-                hashFields.audioHashedAt = computedAudioHash
-                    ? new Date()
-                    : null;
-            }
-        }
-
-        const trackUpsert = {
-            where: { filePath: relativePath },
-            create: {
-                albumId: album.id,
-                title,
-                trackNo,
-                discNo,
-                duration,
-                mime,
-                filePath: relativePath,
-                origin: "LOCAL",
-                fileModified: stats.mtime,
-                fileSize: stats.size,
-                recordingMbid,
-                isrc,
-                ...hashFields,
-            },
-            update: {
-                albumId: album.id,
-                title,
-                trackNo,
-                discNo,
-                duration,
-                mime,
-                fileModified: stats.mtime,
-                fileSize: stats.size,
-                recordingMbid,
-                isrc,
-                removedAt: null,
-                ...hashFields,
-            },
-        } satisfies Prisma.TrackUpsertArgs;
-
+    /** Import one validated recording and preserve replacement and revival decisions. */
+    private async processAudioFile(
+        absolutePath: string,
+        relativePath: string,
+        plan: RecordingPlan = { changed: false, albumPromotions: new Map() },
+    ): Promise<void> {
+        const { existing, changed, albumPromotions } = plan;
+        const existingAudioHash = existing?.audioHash ?? null;
+        const computeHash = changed || !existingAudioHash;
+        const recording = await readScanRecording(
+            absolutePath,
+            relativePath,
+            plan.observed,
+        );
+        const artist = await resolveRecordingArtist(recording.artist);
+        const albumId = await this.resolveRecordingAlbum(
+            recording,
+            artist,
+            { absolute: absolutePath, relative: relativePath },
+            albumPromotions,
+        );
+        const hash = await scanHash(
+            absolutePath,
+            computeHash,
+            existingAudioHash,
+        );
+        if (computeHash && plan.observed)
+            await confirmScanSource(absolutePath, plan.observed);
+        const fields = { albumId, ...recording.fields, ...hash.fields };
         await persistScannedTrack(
-            trackUpsert,
-            album.id,
-            duration,
             {
-                contentChangeDetected,
+                where: { filePath: relativePath },
+                create: { ...fields, filePath: relativePath, origin: "LOCAL" },
+                update: { ...fields, removedAt: null },
+            },
+            albumId,
+            recording.fields.duration,
+            {
+                contentChangeDetected: changed,
                 storedAudioHash: existingAudioHash,
-                computedAudioHash,
-                previousAlbumId,
-                previousDuration,
-                revival,
+                computedAudioHash: hash.computed,
+                previousAlbumId: existing?.albumId ?? null,
+                previousDuration: existing?.duration ?? null,
+                revival: existing ? isTrackRemoved(existing) : false,
             },
             (trackId) => this.clearTrackHealthIssue(trackId),
-            () => this.touchedArtistIds.add(artist.id),
+            () => this.touchedArtistIds.add(artist.artistId),
         );
     }
 }
