@@ -37,6 +37,8 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "../src/utils/db";
 import { albumDownloadQueue } from "../src/workers/queues";
 import { recoverUnqueuedAlbumDownloads } from "../src/services/albumDownloadQueueService";
+import { finalizeAlbumDownloadQueueFailure } from "../src/workers/processors/albumDownloadProcessor";
+import { AlbumPersistenceError } from "../src/services/download/albumAttempt";
 import { dispatchResolvedAlbumDownload } from "../src/services/downloadDispatcher";
 import {
     cancelDownload,
@@ -685,8 +687,52 @@ function testAcknowledgements() {
     );
 }
 
+async function failQueueJob(error: unknown) {
+    const job = { data: { jobId } } as Parameters<
+        typeof finalizeAlbumDownloadQueueFailure
+    >[0];
+    await finalizeAlbumDownloadQueueFailure(job, error, "failed");
+}
+
 function testQueueRecovery() {
-    it.each(["missing", "completed"])(
+    it("keeps the receipt when the last Bull attempt cannot persist progress", async () => {
+        await seed(receipt);
+        const outage = jest
+            .spyOn(prisma.downloadJob, "updateMany")
+            .mockRejectedValue(new Error("simulated storage outage"));
+        const failure: unknown = await runWorker().catch(
+            (error: unknown) => error,
+        );
+        outage.mockRestore();
+        expect(failure).toBeInstanceOf(AlbumPersistenceError);
+        await failQueueJob(failure);
+        expect(await stored()).toMatchObject({
+            status: "processing",
+            metadata: receipt,
+        });
+        expect(provider.startAlbumDownload).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        { youtubeAlbumBrowseId: browseId },
+        { currentSource: "tidal", tidalAlbumId: 42 },
+    ])(
+        "preserves the submission grace period for %j after a queue failure",
+        async (identity) => {
+            await seed({
+                ...identity,
+                albumSubmittedAt: new Date().toISOString(),
+            });
+            await failQueueJob(new Error("lost reply"));
+            await recoverUnqueuedAlbumDownloads(
+                new Date(Date.now() + 10 * 60_000),
+            );
+            expect((await stored()).status).toBe("processing");
+            expect(albumDownloadQueue.add).not.toHaveBeenCalled();
+        },
+    );
+
+    it.each(["missing", "completed", "failed"])(
         "recovers a %s Bull entry for a submitted transfer even after Activity dismissal",
         async (state) => {
             const saved = await seed(receipt);
@@ -708,8 +754,10 @@ function testQueueRecovery() {
                 expect.objectContaining({ jobId }),
                 { jobId: "albumdl:" + jobId },
             );
-            expect(remove).toHaveBeenCalledTimes(state === "completed" ? 1 : 0);
+            expect(remove).toHaveBeenCalledTimes(state === "missing" ? 0 : 1);
             await runWorker();
+            expect(provider.getAlbumDownloadJobStatus).toHaveBeenCalledTimes(1);
+            expect((await stored()).status).toBe("completed");
             expect(provider.startAlbumDownload).not.toHaveBeenCalled();
             expect(scan).toHaveBeenCalledTimes(1);
         },

@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import { hasYoutubeAlbumReceipt } from "./download/youtubeAlbumTransfer";
 import {
     awaitingAlbumReceipt,
     submittedAlbumSource,
@@ -326,14 +327,13 @@ async function retainedBullJobHandlesCandidate(
         case "paused":
             return true;
         case "failed":
+            // Drop the failed queue entry so recovery can poll the existing transfer.
+            if (submitted && hasYoutubeAlbumReceipt(submitted.metadata)) break;
             await finalizeRetainedFailedQueueJob(jobId, queueJob, submitted);
             return true;
-        case "completed":
-        case "stuck":
-        default:
-            await removeIncoherentQueueJob(jobId, queueJob);
-            return false;
     }
+    await removeIncoherentQueueJob(jobId, queueJob);
+    return false;
 }
 
 type AlbumCandidate = Awaited<

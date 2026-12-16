@@ -242,7 +242,7 @@ Open `Activity → Active` as an admin to see your active downloads.
 
 #### Retrying downloads
 
-If a worker restarts, Soundspan checks the saved YouTube Music transfer ID. It resumes tracking that transfer even if the download source setting has changed. Activity dismissal leaves this recovery in place.
+If a worker restarts or a queue job exhausts its retries, Soundspan checks the saved YouTube Music transfer ID. It resumes tracking that transfer even if the download source setting has changed. Activity dismissal leaves this recovery in place.
 
 After an interrupted YouTube Music or TIDAL submission, Soundspan allows up to 15 minutes for the original worker to return a result. If Soundspan cannot confirm the submission, it marks the job failed. The provider may still have saved tracks. Check the music folder and run a library scan before retrying.
 

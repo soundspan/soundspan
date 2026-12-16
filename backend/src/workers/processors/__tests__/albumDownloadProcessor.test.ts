@@ -756,6 +756,10 @@ describe("album download queue processor", () => {
     });
 
     it("finalizes an additive poison payload when it still carries a valid job id", async () => {
+        mockDownloadJobFindUnique.mockResolvedValueOnce({
+            ...routingJob,
+            status: "processing",
+        });
         const job = {
             data: {
                 jobId: payload.jobId,
@@ -777,58 +781,63 @@ describe("album download queue processor", () => {
         );
     });
 
-    it("marks a non-terminal persisted job failed after Bull exhausts retries", async () => {
-        const job = {
-            data: payload,
-            getState: jest.fn().mockResolvedValue("failed"),
-        } as any;
-
-        await finalizeAlbumDownloadQueueFailure(job, new Error("raw failure"));
-
-        expect(job.getState).toHaveBeenCalledTimes(1);
-        expect(mockDownloadJobUpdateMany).toHaveBeenCalledWith({
-            where: {
-                id: payload.jobId,
-                status: { in: ["pending", "processing"] },
+    const submitted = {
+        queuedVia: "album-download-queue",
+        currentSource: "youtube",
+    };
+    const savedId = "a".repeat(32);
+    it.each([
+        ["artist", routingJob.metadata],
+        ["album", { ...submitted, youtubeAlbumJobId: savedId }, "pending"],
+        ["album", { currentSource: "youtube", youtubeAlbumJobId: savedId }],
+        ["album", { ...submitted, youtubeAlbumJobId: "invalid" }],
+        [
+            "album",
+            {
+                ...submitted,
+                youtubeAlbumBrowseId: "MPRE123",
+                albumSubmittedAt: new Date(0).toISOString(),
             },
-            data: {
-                status: "failed",
-                error: "Download failed",
-                completedAt: expect.any(Date),
-            },
-        });
-    });
-
-    it("marks an artist expansion row failed after Bull exhausts retries", async () => {
-        const job = {
-            data: {
-                jobId: "artist-job-1",
-                artistMbid: "artist-mbid-1",
-                artistName: "Artist",
-                downloadType: "library",
-                rootFolderPath: "/music",
-                userId: "user-1",
-            },
-            getState: jest.fn().mockResolvedValue("failed"),
-        } as any;
-
-        await finalizeAlbumDownloadQueueFailure(job, new Error("raw failure"));
-
-        expect(mockDownloadJobUpdateMany).toHaveBeenCalledWith({
-            where: {
-                id: "artist-job-1",
-                status: { in: ["pending", "processing"] },
-            },
-            data: {
-                status: "failed",
-                error: "Download failed",
-                completedAt: expect.any(Date),
-            },
-        });
-    });
+        ],
+    ] as const)(
+        "fails only the observed %s attempt when recovery cannot resume %j",
+        async (type, metadata, status: string = "processing") => {
+            const current = {
+                ...routingJob,
+                type,
+                metadata,
+                targetMbid: payload.mbid,
+            };
+            mockDownloadJobFindUnique.mockResolvedValueOnce({
+                ...current,
+                status,
+            });
+            const job = {
+                data: { jobId: current.id },
+                getState: jest.fn().mockResolvedValue("failed"),
+            } as unknown as Job<unknown>;
+            await finalizeAlbumDownloadQueueFailure(
+                job,
+                new Error("raw failure"),
+            );
+            expect(job.getState).toHaveBeenCalledTimes(1);
+            expect(mockDownloadJobUpdateMany).toHaveBeenCalledWith({
+                where: {
+                    ...current,
+                    metadata: { equals: current.metadata },
+                    status: { in: ["pending", "processing"] },
+                },
+                data: {
+                    status: "failed",
+                    error: "Download failed",
+                    completedAt: expect.any(Date),
+                },
+            });
+        },
+    );
 
     it("leaves a terminal persisted job unchanged", async () => {
-        mockDownloadJobUpdateMany.mockResolvedValueOnce({ count: 0 });
+        mockDownloadJobFindUnique.mockResolvedValueOnce(null);
         const job = {
             data: payload,
             getState: jest.fn().mockResolvedValue("failed"),
@@ -838,7 +847,7 @@ describe("album download queue processor", () => {
             finalizeAlbumDownloadQueueFailure(job, new Error("raw failure")),
         ).resolves.toBeUndefined();
 
-        expect(mockDownloadJobUpdateMany).toHaveBeenCalledTimes(1);
+        expect(mockDownloadJobUpdateMany).not.toHaveBeenCalled();
     });
 
     it("re-checks Bull state and skips jobs that are still retrying", async () => {
