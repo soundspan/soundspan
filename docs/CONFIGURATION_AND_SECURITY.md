@@ -212,6 +212,12 @@ See the [`OIDC_SSO.md` topology matrix](OIDC_SSO.md#deployment-topology) for sup
 - Credentials are only decrypted for active sidecar operations
 - TIDAL tokens are refreshed automatically and re-encrypted when needed
 
+## Podcast playback
+
+Episode streams and cache status require a subscription for the signed-in listener. Each request checks that the episode belongs to the specified podcast. A missing episode, mismatched podcast or missing subscription returns the same 404 response.
+
+The server may reuse an episode file across authorized listeners. HTTP responses use `Cache-Control: private, no-store`. Exclude these paths from any proxy cache overrides. A stream already in progress can finish after an unsubscribe. Each subsequent seek or playback request checks access again.
+
 ## Federation Credential Security
 
 - Instance links use dedicated `Authorization: Bearer` credentials. They do not reuse user JWTs or API keys and never establish a user identity on the host.

@@ -1,4 +1,6 @@
 import { Request, Response } from "express";
+import { EventEmitter } from "node:events";
+import { inspect } from "node:util";
 
 const mockLookup = jest.fn();
 jest.mock("dns/promises", () => ({
@@ -11,6 +13,7 @@ jest.mock("../../middleware/auth", () => ({
         next(),
 }));
 
+const mockStreamLog = jest.fn();
 jest.mock("../../utils/logger", () => ({
     logger: {
         debug: jest.fn(),
@@ -18,10 +21,10 @@ jest.mock("../../utils/logger", () => ({
         warn: jest.fn(),
         error: jest.fn(),
         child: jest.fn(() => ({
-            debug: jest.fn(),
-            info: jest.fn(),
-            warn: jest.fn(),
-            error: jest.fn(),
+            debug: mockStreamLog,
+            info: mockStreamLog,
+            warn: mockStreamLog,
+            error: mockStreamLog,
         })),
     },
 }));
@@ -200,6 +203,7 @@ jest.mock("../../config", () => ({
 }));
 
 import router from "../podcasts";
+import { logger } from "../../utils/logger";
 
 function getHandler(
     path: string,
@@ -214,69 +218,57 @@ function getHandler(
     return layer.route.stack[layer.route.stack.length - 1].handle;
 }
 
+class EpisodeResponse extends EventEmitter {
+    statusCode = 200;
+    body: unknown;
+    headers: Record<string, unknown> = {};
+    headersSent = false;
+    writableEnded = false;
+    sentFile?: string;
+    sentFileOptions?: unknown;
+    redirectedTo?: string;
+    status = jest.fn((code: number) => {
+        this.statusCode = code;
+        return this;
+    });
+    json = jest.fn((payload: unknown) => {
+        this.body = payload;
+        this.headersSent = true;
+        return this;
+    });
+    setHeader = jest.fn((key: string, value: unknown) => {
+        this.headers[key] = value;
+        return this;
+    });
+    set = jest.fn((headers: Record<string, unknown>) => {
+        Object.assign(this.headers, headers);
+        return this;
+    });
+    writeHead = jest.fn((code: number, headers?: Record<string, unknown>) => {
+        this.statusCode = code;
+        Object.assign(this.headers, headers);
+        return this;
+    });
+    sendFile = jest.fn((filePath: string, options: unknown) => {
+        this.sentFile = filePath;
+        this.sentFileOptions = options;
+        this.headersSent = true;
+        return this;
+    });
+    redirect = jest.fn((url: string) => {
+        this.redirectedTo = url;
+        this.headersSent = true;
+        return this;
+    });
+    end = jest.fn(() => {
+        this.writableEnded = true;
+        this.headersSent = true;
+        return this;
+    });
+}
+
 function createRes() {
-    const headers: Record<string, any> = {};
-    const closeHandlers: Array<() => void> = [];
-    const res: any = {
-        statusCode: 200,
-        body: undefined as unknown,
-        headers,
-        headersSent: false,
-        writableEnded: false,
-        closeHandlers,
-        status: jest.fn(function (code: number) {
-            res.statusCode = code;
-            return res;
-        }),
-        json: jest.fn(function (payload: unknown) {
-            res.body = payload;
-            res.headersSent = true;
-            return res;
-        }),
-        setHeader: jest.fn(function (key: string, value: any) {
-            headers[key] = value;
-            return res;
-        }),
-        set: jest.fn(function (obj: Record<string, any>) {
-            for (const [k, v] of Object.entries(obj)) {
-                headers[k] = v;
-            }
-            return res;
-        }),
-        writeHead: jest.fn(function (
-            code: number,
-            outHeaders?: Record<string, any>,
-        ) {
-            res.statusCode = code;
-            if (outHeaders) {
-                for (const [k, v] of Object.entries(outHeaders)) {
-                    headers[k] = v;
-                }
-            }
-            return res;
-        }),
-        sendFile: jest.fn(function (filePath: string, options: unknown) {
-            res.sentFile = filePath;
-            res.sentFileOptions = options;
-            res.headersSent = true;
-            return res;
-        }),
-        redirect: jest.fn(function (url: string) {
-            res.redirectedTo = url;
-            res.headersSent = true;
-            return res;
-        }),
-        end: jest.fn(function () {
-            res.writableEnded = true;
-            res.headersSent = true;
-            return res;
-        }),
-        on: jest.fn(function (event: string, cb: () => void) {
-            if (event === "close") closeHandlers.push(cb);
-            return res;
-        }),
-    };
-    return res;
+    return new EpisodeResponse();
 }
 
 function createStream() {
@@ -292,79 +284,353 @@ function createStream() {
     return stream;
 }
 
-describe("podcasts streaming/runtime behavior", () => {
-    const cacheStatusHandler = getHandler(
-        "/:podcastId/episodes/:episodeId/cache-status",
-        "get",
-    );
-    const streamHandler = getHandler(
-        "/:podcastId/episodes/:episodeId/stream",
-        "get",
-    );
-    const progressHandler = getHandler(
-        "/:podcastId/episodes/:episodeId/progress",
-        "post",
-    );
-    const clearProgressHandler = getHandler(
-        "/:podcastId/episodes/:episodeId/progress",
-        "delete",
-    );
-    const similarHandler = getHandler("/:id/similar", "get");
-    const podcastCoverOptionsHandler = getHandler("/:id/cover", "options");
-    const coverHandler = getHandler("/:id/cover", "get");
-    const episodeCoverOptionsHandler = getHandler(
-        "/episodes/:episodeId/cover",
-        "options",
-    );
-    const episodeCoverHandler = getHandler("/episodes/:episodeId/cover", "get");
+const cacheStatusHandler = getHandler(
+    "/:podcastId/episodes/:episodeId/cache-status",
+    "get",
+);
+const streamHandler = getHandler(
+    "/:podcastId/episodes/:episodeId/stream",
+    "get",
+);
+const progressHandler = getHandler(
+    "/:podcastId/episodes/:episodeId/progress",
+    "post",
+);
+const clearProgressHandler = getHandler(
+    "/:podcastId/episodes/:episodeId/progress",
+    "delete",
+);
+const similarHandler = getHandler("/:id/similar", "get");
+const podcastCoverOptionsHandler = getHandler("/:id/cover", "options");
+const coverHandler = getHandler("/:id/cover", "get");
+const episodeCoverOptionsHandler = getHandler(
+    "/episodes/:episodeId/cover",
+    "options",
+);
+const episodeCoverHandler = getHandler("/episodes/:episodeId/cover", "get");
 
-    beforeEach(() => {
-        jest.clearAllMocks();
+beforeEach(() => {
+    jest.clearAllMocks();
 
-        prisma.$connect.mockResolvedValue(undefined);
-        prisma.podcast.findUnique.mockResolvedValue(null);
-        prisma.podcastEpisode.findUnique.mockResolvedValue(null);
-        prisma.podcastEpisode.update.mockResolvedValue({});
-        prisma.podcastProgress.upsert.mockResolvedValue({
-            currentTime: 30,
-            duration: 60,
-            isFinished: false,
-        });
-        prisma.podcastProgress.deleteMany.mockResolvedValue({ count: 1 });
-        prisma.podcastRecommendation.findMany.mockResolvedValue([]);
-        prisma.podcastRecommendation.deleteMany.mockResolvedValue({ count: 0 });
-        prisma.podcastRecommendation.createMany.mockResolvedValue({ count: 0 });
-        prisma.track.count.mockResolvedValue(0);
-        prisma.downloadJob.findMany.mockResolvedValue([]);
-        prisma.downloadJob.updateMany.mockResolvedValue({ count: 0 });
-        prisma.album.findMany.mockResolvedValue([]);
-        prisma.album.findFirst.mockResolvedValue(null);
-        prisma.artist.findUnique.mockResolvedValue(null);
+    resetPodcastQueries();
+    resetPodcastMedia();
+});
 
-        getCachedFilePath.mockResolvedValue(null);
-        isDownloading.mockReturnValue(false);
-        getDownloadProgress.mockReturnValue(null);
-        downloadInBackground.mockImplementation(() => undefined);
+function resetPodcastQueries() {
+    prisma.$connect.mockResolvedValue(undefined);
+    prisma.podcast.findUnique.mockResolvedValue(null);
+    prisma.podcastEpisode.findUnique.mockResolvedValue(null);
+    prisma.podcastEpisode.update.mockResolvedValue({});
+    prisma.podcastProgress.upsert.mockResolvedValue({
+        currentTime: 30,
+        duration: 60,
+        isFinished: false,
+    });
+    prisma.podcastProgress.deleteMany.mockResolvedValue({ count: 1 });
+    prisma.podcastRecommendation.findMany.mockResolvedValue([]);
+    prisma.podcastRecommendation.deleteMany.mockResolvedValue({ count: 0 });
+    prisma.podcastRecommendation.createMany.mockResolvedValue({ count: 0 });
+    prisma.track.count.mockResolvedValue(0);
+    prisma.downloadJob.findMany.mockResolvedValue([]);
+    prisma.downloadJob.updateMany.mockResolvedValue({ count: 0 });
+    prisma.album.findMany.mockResolvedValue([]);
+    prisma.album.findFirst.mockResolvedValue(null);
+    prisma.artist.findUnique.mockResolvedValue(null);
+}
 
-        getSimilarPodcasts.mockResolvedValue([]);
+function resetPodcastMedia() {
+    getCachedFilePath.mockResolvedValue(null);
+    isDownloading.mockReturnValue(false);
+    getDownloadProgress.mockReturnValue(null);
+    downloadInBackground.mockImplementation(() => undefined);
 
-        mockParseRangeHeader.mockReturnValue({ ok: true, start: 0, end: 99 });
-        mockLookup.mockResolvedValue([{ address: "93.184.216.34", family: 4 }]);
-        mockAxiosGet.mockReset();
-        mockAxiosHead.mockReset();
-        mockAxiosIsCancel.mockReturnValue(false);
-        mockAxiosIsAxiosError.mockReturnValue(false);
-        mockFsStat.mockResolvedValue({ size: 1000 });
-        mockCreateReadStream.mockReset();
+    getSimilarPodcasts.mockResolvedValue([]);
+
+    mockParseRangeHeader.mockReturnValue({ ok: true, start: 0, end: 99 });
+    mockLookup.mockResolvedValue([{ address: "93.184.216.34", family: 4 }]);
+    mockAxiosGet.mockReset();
+    mockAxiosHead.mockReset();
+    mockAxiosIsCancel.mockReturnValue(false);
+    mockAxiosIsAxiosError.mockReturnValue(false);
+    mockFsStat.mockResolvedValue({ size: 1000 });
+    mockCreateReadStream.mockReset();
+}
+
+describe("episode subscription and stream lifetime", () => {
+    const episode = {
+        id: "ep",
+        title: "private-title",
+        guid: "private-guid",
+        audioUrl: "https://media.example/episode.mp3?key=private-address",
+        mimeType: "audio/mpeg",
+        fileSize: 100,
+    };
+    const req = {
+        params: { podcastId: "show", episodeId: "ep" },
+        user: { id: "listener" },
+        headers: { "user-agent": "private-agent" },
+    };
+    const media = (body: ReturnType<typeof createStream>) => ({
+        status: 200,
+        headers: { "content-length": "100" },
+        data: body,
     });
 
+    it.each([cacheStatusHandler, streamHandler])(
+        "rejects a missing listener before reading media",
+        async (handler) => {
+            const res = createRes();
+            await handler({ ...req, user: undefined }, res);
+            expect(res.statusCode).toBe(404);
+            expect(prisma.podcastEpisode.findUnique).not.toHaveBeenCalled();
+            expect(getCachedFilePath).not.toHaveBeenCalled();
+        },
+    );
+
+    it("does not send private playback data to shared caches or logs", async () => {
+        const res = createRes();
+        prisma.podcastEpisode.findUnique.mockResolvedValueOnce(episode);
+        mockAxiosGet.mockResolvedValueOnce(media(createStream()));
+        await streamHandler(req, res);
+        expect(res.statusCode).toBe(200);
+        expect(res.headers["Cache-Control"]).toBe("private, no-store");
+        expect(
+            inspect(mockStreamLog.mock.calls, { depth: null }).includes(
+                "private-",
+            ),
+        ).toBe(false);
+        expect(
+            inspect(jest.mocked(logger.debug).mock.calls, {
+                depth: null,
+            }).includes("private-"),
+        ).toBe(false);
+    });
+
+    it("avoids leaking cache paths and failure text through diagnostic mode", async () => {
+        const res = createRes();
+        prisma.podcastEpisode.findUnique.mockResolvedValueOnce(episode);
+        getCachedFilePath.mockResolvedValueOnce(
+            "/private-directory/episode.mp3",
+        );
+        mockFsStat.mockRejectedValueOnce(new Error("private-read-error"));
+        mockAxiosGet.mockRejectedValueOnce(new Error("private-provider"));
+        await streamHandler(req, res);
+        expect(res.statusCode).toBe(500);
+        const calls = [
+            mockStreamLog,
+            logger.error,
+            logger.debug,
+            logger.warn,
+        ].flatMap((fn) => (jest.isMockFunction(fn) ? fn.mock.calls : []));
+        expect(inspect(calls, { depth: null }).includes("private-")).toBe(
+            false,
+        );
+        expect(mockStreamLog).toHaveBeenCalled();
+    });
+
+    it("discards work after the browser closes during media lookup", async () => {
+        const res = createRes();
+        prisma.podcastEpisode.findUnique.mockImplementationOnce(async () => {
+            res.emit("close");
+            return episode;
+        });
+        await streamHandler(req, res);
+        expect(getCachedFilePath).not.toHaveBeenCalled();
+        expect(downloadInBackground).not.toHaveBeenCalled();
+        expect(mockAxiosGet).not.toHaveBeenCalled();
+        expect(res.writeHead).not.toHaveBeenCalled();
+    });
+
+    it("stops after a late size response on a closed browser connection", async () => {
+        const res = createRes();
+        prisma.podcastEpisode.findUnique.mockResolvedValueOnce({
+            ...episode,
+            fileSize: null,
+        });
+        mockAxiosHead.mockImplementationOnce(async () => {
+            res.emit("close");
+            return { headers: { "content-length": "100" } };
+        });
+        await streamHandler(req, res);
+        expect(mockAxiosHead.mock.calls[0][1].signal?.aborted).toBe(true);
+        expect(prisma.podcastEpisode.update).not.toHaveBeenCalled();
+        expect(mockAxiosGet).not.toHaveBeenCalled();
+    });
+
+    it("closes a late response without forwarding it", async () => {
+        const res = createRes();
+        const body = createStream();
+        prisma.podcastEpisode.findUnique.mockResolvedValueOnce(episode);
+        mockAxiosGet.mockImplementationOnce(async () => {
+            res.emit("close");
+            return media(body);
+        });
+        await streamHandler(req, res);
+        expect(body.destroy).toHaveBeenCalledTimes(1);
+        expect(body.pipe).not.toHaveBeenCalled();
+        expect(res.writeHead).not.toHaveBeenCalled();
+    });
+
+    it("disposes a refused range response before retrying once", async () => {
+        const res = createRes();
+        const refused = createStream();
+        const second = createStream();
+        prisma.podcastEpisode.findUnique.mockResolvedValueOnce(episode);
+        mockAxiosGet
+            .mockRejectedValueOnce({
+                response: { status: 416, data: refused },
+            })
+            .mockResolvedValueOnce(media(second));
+        await streamHandler({ ...req, headers: { range: "bytes=0-99" } }, res);
+        expect(refused.destroy).toHaveBeenCalledTimes(1);
+        expect(second.pipe).toHaveBeenCalledWith(res);
+        expect(res.headers["Cache-Control"]).toBe("private, no-store");
+    });
+
+    it.each([
+        { "content-range": "bytes 38-89/90", "content-length": "52" },
+        { "content-range": "bytes 38-98/100", "content-length": "62" },
+        { "content-range": "bytes 37-98/100" },
+        { "content-range": "bytes 38-99/101" },
+        { "content-range": "bytes 38-99/100", "content-length": "63" },
+        { "content-length": "62x" },
+        { "content-length": "32" },
+        { "content-range": "invalid" },
+    ])(
+        "falls back to full media before sending a contradictory 206 %j",
+        async (headers) => {
+            const res = createRes();
+            const first = createStream();
+            const second = createStream();
+            prisma.podcastEpisode.findUnique.mockResolvedValueOnce(episode);
+            mockParseRangeHeader.mockReturnValueOnce({
+                ok: true,
+                start: 38,
+                end: 99,
+            });
+            mockAxiosGet
+                .mockResolvedValueOnce({ data: first, status: 206, headers })
+                .mockResolvedValueOnce(media(second));
+            await streamHandler(
+                { ...req, headers: { range: "bytes=38-99" } },
+                res,
+            );
+            expect(first.destroy).toHaveBeenCalledTimes(1);
+            expect(first.pipe).not.toHaveBeenCalled();
+            expect(res.statusCode).toBe(200);
+            expect(res.writeHead).toHaveBeenCalledTimes(1);
+            expect(res.headers["Content-Range"]).toBeUndefined();
+            expect(second.pipe).toHaveBeenCalledWith(res);
+            expect(mockAxiosGet).toHaveBeenCalledTimes(2);
+        },
+    );
+
+    it.each(["bytes 38-99/100", "Bytes 38-99/*"])(
+        "keeps a compatible partial response %s",
+        async (range) => {
+            const res = createRes();
+            const first = createStream();
+            prisma.podcastEpisode.findUnique.mockResolvedValueOnce(episode);
+            mockParseRangeHeader.mockReturnValueOnce({
+                ok: true,
+                start: 38,
+                end: 99,
+            });
+            mockAxiosGet.mockResolvedValueOnce({
+                data: first,
+                status: 206,
+                headers: { "content-range": range, "content-length": "62" },
+            });
+            await streamHandler(
+                { ...req, headers: { range: "bytes=38-99" } },
+                res,
+            );
+            expect(res.statusCode).toBe(206);
+            expect(res.headers["Content-Range"]).toBe("bytes 38-99/100");
+            expect(first.pipe).toHaveBeenCalledWith(res);
+            expect(mockAxiosGet).toHaveBeenCalledTimes(1);
+        },
+    );
+
+    it("releases the response when delivery finishes or closes prematurely", async () => {
+        const body = createStream();
+        const res = createRes();
+        prisma.podcastEpisode.findUnique.mockResolvedValueOnce(episode);
+        mockAxiosGet.mockResolvedValueOnce(media(body));
+        await streamHandler(req, res);
+        res.emit("finish");
+        res.emit("close");
+        expect(body.destroy).toHaveBeenCalledTimes(1);
+        expect(res.listenerCount("finish")).toBe(0);
+        expect(res.listenerCount("error")).toBe(0);
+        expect(res.listenerCount("close")).toBe(0);
+    });
+
+    it("does not start another fetch after a response has been committed", async () => {
+        const res = createRes();
+        const body = createStream();
+        body.pipe.mockImplementation(() => {
+            res.headersSent = true;
+            throw new Error("private-pipe");
+        });
+        prisma.podcastEpisode.findUnique.mockResolvedValueOnce(episode);
+        mockAxiosGet.mockResolvedValueOnce(media(body));
+        await streamHandler({ ...req, headers: { range: "bytes=0-99" } }, res);
+        expect(mockAxiosGet).toHaveBeenCalledTimes(1);
+        expect(body.destroy).toHaveBeenCalledTimes(1);
+        expect(res.end).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(["0", "-30", "34x", "33,22", "99999999999999999999"])(
+        "ignores invalid lengths %s",
+        async (length) => {
+            const res = createRes();
+            prisma.podcastEpisode.findUnique.mockResolvedValueOnce({
+                ...episode,
+                fileSize: null,
+            });
+            mockAxiosHead.mockResolvedValueOnce({
+                headers: { "content-length": length },
+            });
+            mockAxiosGet.mockResolvedValueOnce({
+                ...media(createStream()),
+                headers: { "content-length": length },
+            });
+            await streamHandler(req, res);
+            expect(res.statusCode).toBe(200);
+            expect(prisma.podcastEpisode.update).not.toHaveBeenCalled();
+            expect(res.headers["Content-Length"]).toBeUndefined();
+        },
+    );
+
+    it.each([
+        "text/html",
+        "text/html;audio/mpeg",
+        "audio/invalid\r\n",
+        "image/svg+xml",
+    ])("serves only a known media type for %j", async (mimeType) => {
+        const res = createRes();
+        prisma.podcastEpisode.findUnique.mockResolvedValueOnce({
+            ...episode,
+            mimeType,
+        });
+        mockAxiosGet.mockResolvedValueOnce(media(createStream()));
+        await streamHandler(req, res);
+        expect(res.headers["Content-Type"]).toBe("audio/mpeg");
+        expect(res.headers["X-Content-Type-Options"]).toBe("nosniff");
+    });
+});
+
+describe("cache reads and cached playback", () => {
     it("returns cache status data and handles cache-status failures", async () => {
+        prisma.podcastEpisode.findUnique.mockResolvedValue({ id: "ep-1" });
         getCachedFilePath.mockResolvedValueOnce("/cache/episode.mp3");
         isDownloading.mockReturnValueOnce(true);
         getDownloadProgress.mockReturnValueOnce({ progress: 42 });
 
         const req = {
             params: { podcastId: "pod-1", episodeId: "ep-1" },
+            user: { id: "user-1" },
         } as any;
         const res = createRes();
         await cacheStatusHandler(req, res);
@@ -384,7 +650,9 @@ describe("podcasts streaming/runtime behavior", () => {
         const errRes = createRes();
         await cacheStatusHandler(req, errRes);
         expect(errRes.statusCode).toBe(500);
-        expect(errRes.body).toEqual({ error: "Failed to check cache status" });
+        expect(errRes.body).toEqual({
+            error: "Failed to check cache status",
+        });
     });
 
     it("returns 404 for stream requests when episode does not exist", async () => {
@@ -439,9 +707,7 @@ describe("podcasts streaming/runtime behavior", () => {
         });
         expect(fileStream.pipe).toHaveBeenCalledWith(res);
 
-        for (const closeHandler of res.closeHandlers) {
-            closeHandler();
-        }
+        res.emit("close");
         expect(fileStream.destroy).toHaveBeenCalled();
     });
 
@@ -559,9 +825,7 @@ describe("podcasts streaming/runtime behavior", () => {
         cacheErrorHandler(new Error("stream broke after headers"));
         expect(res.end).toHaveBeenCalled();
 
-        for (const closeHandler of res.closeHandlers) {
-            closeHandler();
-        }
+        res.emit("close");
         expect(fileStream.destroy).toHaveBeenCalled();
     });
 
@@ -639,7 +903,7 @@ describe("podcasts streaming/runtime behavior", () => {
         expect(res.end).toHaveBeenCalled();
     });
 
-    it("emits stream debug diagnostics when podcast debug mode is enabled", async () => {
+    it("limits stream diagnostics to cache and range flags when podcast debug mode is enabled", async () => {
         const originalDebug = process.env.PODCAST_DEBUG;
         process.env.PODCAST_DEBUG = "1";
 
@@ -677,6 +941,17 @@ describe("podcasts streaming/runtime behavior", () => {
 
             expect(res.statusCode).toBe(206);
             expect(fileStream.pipe).toHaveBeenCalledWith(res);
+            expect(mockStreamLog).toHaveBeenCalledWith(
+                "Starting episode delivery",
+                { source: "cache", ranged: true },
+            );
+            const calls = [
+                ...mockStreamLog.mock.calls,
+                ...jest.mocked(logger.debug).mock.calls,
+            ];
+            expect(inspect(calls, { depth: null })).not.toMatch(
+                /ep-debug|jest-agent|bytes=0-127|guid-debug|Episode Debug/,
+            );
         } finally {
             if (typeof originalDebug === "undefined") {
                 delete process.env.PODCAST_DEBUG;
@@ -685,7 +960,8 @@ describe("podcasts streaming/runtime behavior", () => {
             }
         }
     });
-
+});
+describe("streaming from RSS", () => {
     it("falls back to RSS streaming when cached file is empty", async () => {
         prisma.podcastEpisode.findUnique.mockResolvedValueOnce({
             id: "ep-cache-empty",
@@ -771,13 +1047,13 @@ describe("podcasts streaming/runtime behavior", () => {
         )?.[1];
         expect(streamErrorHandler).toBeDefined();
         streamErrorHandler(
-            Object.assign(new Error("rss full stream error"), { code: "EIO" }),
+            Object.assign(new Error("rss full stream error"), {
+                code: "EIO",
+            }),
         );
         expect(res.end).toHaveBeenCalled();
 
-        for (const closeHandler of res.closeHandlers) {
-            closeHandler();
-        }
+        res.emit("close");
         expect(upstream.destroy).toHaveBeenCalled();
     });
 
@@ -873,7 +1149,11 @@ describe("podcasts streaming/runtime behavior", () => {
 
         expect(mockAxiosHead).toHaveBeenCalledWith(
             "https://audio/ep-norange-fail.mp3",
-            { maxRedirects: 0, timeout: 30000 },
+            {
+                maxRedirects: 0,
+                timeout: 30000,
+                signal: expect.any(AbortSignal),
+            },
         );
         expect(downloadInBackground).toHaveBeenCalledWith(
             "ep-norange-fail",
@@ -916,7 +1196,11 @@ describe("podcasts streaming/runtime behavior", () => {
 
         expect(mockAxiosHead).toHaveBeenCalledWith(
             "https://audio/ep-head-fail.mp3",
-            { maxRedirects: 0, timeout: 30000 },
+            {
+                maxRedirects: 0,
+                timeout: 30000,
+                signal: expect.any(AbortSignal),
+            },
         );
         expect(mockAxiosGet).toHaveBeenCalledTimes(1);
         expect(res.statusCode).toBe(200);
@@ -1000,9 +1284,7 @@ describe("podcasts streaming/runtime behavior", () => {
         );
         expect(res.end).toHaveBeenCalled();
 
-        for (const closeHandler of res.closeHandlers) {
-            closeHandler();
-        }
+        res.emit("close");
         expect(upstream.destroy).toHaveBeenCalled();
     });
 
@@ -1070,7 +1352,10 @@ describe("podcasts streaming/runtime behavior", () => {
         });
 
         const req = {
-            params: { podcastId: "pod-1", episodeId: "ep-rss-range-fallback" },
+            params: {
+                podcastId: "pod-1",
+                episodeId: "ep-rss-range-fallback",
+            },
             user: { id: "user-1" },
             headers: { range: "bytes=50-149", origin: "https://app.test" },
         } as any;
@@ -1106,9 +1391,7 @@ describe("podcasts streaming/runtime behavior", () => {
         );
         expect(res.end).toHaveBeenCalled();
 
-        for (const closeHandler of res.closeHandlers) {
-            closeHandler();
-        }
+        res.emit("close");
         expect(fallbackStream.destroy).toHaveBeenCalled();
     });
 
@@ -1134,7 +1417,10 @@ describe("podcasts streaming/runtime behavior", () => {
         );
 
         const req = {
-            params: { podcastId: "pod-1", episodeId: "ep-rss-range-cancel" },
+            params: {
+                podcastId: "pod-1",
+                episodeId: "ep-rss-range-cancel",
+            },
             user: { id: "user-1" },
             headers: { range: "bytes=0-99" },
         } as any;
@@ -1261,7 +1547,10 @@ describe("podcasts streaming/runtime behavior", () => {
         });
 
         const req = {
-            params: { podcastId: "pod-1", episodeId: "ep-private-redirect" },
+            params: {
+                podcastId: "pod-1",
+                episodeId: "ep-private-redirect",
+            },
             user: { id: "user-1" },
             headers: { range: "bytes=100-199" },
         } as any;
@@ -1333,7 +1622,8 @@ describe("podcasts streaming/runtime behavior", () => {
         expect(res.headers["Content-Range"]).toBe("bytes 100-199/4000");
         expect(upstream.pipe).toHaveBeenCalledWith(res);
     });
-
+});
+describe("podcast progress and artwork", () => {
     it("updates and clears episode progress with error handling", async () => {
         const progressReq = {
             params: { podcastId: "pod-1", episodeId: "ep-1" },

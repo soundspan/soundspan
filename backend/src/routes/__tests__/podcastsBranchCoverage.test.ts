@@ -595,6 +595,9 @@ describe("podcasts branch coverage additions", () => {
     });
 
     it("cache-status returns null progress and false path when uncached", async () => {
+        (prisma.podcastEpisode.findUnique as jest.Mock).mockResolvedValueOnce({
+            id: "ep-1",
+        });
         const req = {
             params: { podcastId: "pod-1", episodeId: "ep-1" },
             user: { id: "u1" },
