@@ -223,7 +223,7 @@ Notes:
 - `test:coverage` runs the entire unit suite with `tsx`. It then runs the activity tab, social navigation and playback history tests with `tsx/esm`. This keeps CommonJS helper code out of the measured modules and avoids source map differences across checkout paths.
 - `test:coverage:raw` runs the three measured suites. Each module must reach 100% line, branch and function coverage. The coverage check also requires the named branch cases to pass.
 - `typecheck` disables incremental state so local verification matches a clean CI checkout and includes standalone `tests/**` files.
-- `lint` enforces the ESLint warning budget with `--max-warnings=169`.
+- `lint` enforces the ESLint warning budget with `--max-warnings=164`.
 - `lint:hex` blocks increases above the 130-use baseline for arbitrary hardcoded
   hex utilities; use the centralized Tailwind theme tokens for new colors.
 
@@ -409,7 +409,7 @@ Quality visibility workflow:
 | -------------------------------------- | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Backend Tests + Coverage               | **Yes**      | Backend Jest tests plus coverage summary and artifacts. The summary step fails the job below the `COVERAGE_*_MIN` floors unless `CI_ENFORCE_TEST_GATE` is `false`.                                                                                                                                                    |
 | Backend PostgreSQL Integration         | Configurable | The analyzer queue-claim PostgreSQL test, a typecheck of `backend/tests-integration/`, and the backend real-PostgreSQL Jest suites, all against a pgvector service container. See [Backend PostgreSQL integration](#backend-postgresql-integration).                                                                  |
-| Frontend Quality Visibility            | **PRs** | ESLint with the enforced 169-warning ceiling, Next build, targeted unit coverage, component tests and [required Chromium journeys](#required-chromium-journeys). Pushes and manual runs follow the configurable setting. |
+| Frontend Quality Visibility            | **PRs** | ESLint with the enforced 164-warning ceiling, Next build, targeted unit coverage, component tests and [required Chromium journeys](#required-chromium-journeys). Pushes and manual runs follow the configurable setting. |
 | Python Sidecar Tests (matrix)          | Configurable | The four sidecar `pytest` suites. The root AIO image-hardening suite runs in Python Quality and is also included by local `npm run verify:python`.                                                                                                                                                                    |
 | Backend Typecheck / Frontend Typecheck | **Yes**      | Standalone TypeScript checks.                                                                                                                                                                                                                                                                                         |
 | Helm Chart Visibility                  | Configurable | Helm lint and render assertions.                                                                                                                                                                                                                                                                                      |
@@ -424,7 +424,7 @@ failures always fail the workflow.
 
 ### Enforced ratchets
 
-- Frontend ESLint runs with `--max-warnings=169`; any warning count above that
+- Frontend ESLint runs with `--max-warnings=164`; any warning count above that
   budget fails lint.
 - `npm --prefix frontend run lint:hex` blocks increases above the baseline of
   130 arbitrary hardcoded-hex Tailwind utilities.

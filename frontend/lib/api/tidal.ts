@@ -5,13 +5,14 @@ export function WithTidal<TBase extends ApiClientConstructor>(Base: TBase) {
     abstract class TidalApi extends Base {
         // ── TIDAL Streaming ────────────────────────────────────────────
 
-        async getTidalStreamingStatus(): Promise<{
+        /** Read the signed-in listener's connection until the caller leaves. */
+        async getTidalStreamingStatus(signal?: AbortSignal): Promise<{
             enabled: boolean;
             available: boolean;
             authenticated: boolean;
             credentialsConfigured: boolean;
         }> {
-            return this.request(`/tidal-streaming/status`);
+            return this.request(`/tidal-streaming/status`, { signal });
         }
 
         async initiateTidalAuth(): Promise<{
@@ -41,9 +42,9 @@ export function WithTidal<TBase extends ApiClientConstructor>(Base: TBase) {
         }
 
         async searchTidalStreaming(query: string): Promise<{
-            tracks: any[];
-            albums: any[];
-            artists: any[];
+            tracks: unknown[];
+            albums: unknown[];
+            artists: unknown[];
         }> {
             return this.post(`/tidal-streaming/search`, { query });
         }
@@ -84,6 +85,7 @@ export function WithTidal<TBase extends ApiClientConstructor>(Base: TBase) {
                 duration?: number;
                 isrc?: string;
             }>,
+            signal?: AbortSignal,
         ): Promise<{
             matches: Array<{
                 id: number;
@@ -93,7 +95,11 @@ export function WithTidal<TBase extends ApiClientConstructor>(Base: TBase) {
                 isrc?: string;
             } | null>;
         }> {
-            return this.post(`/tidal-streaming/match-batch`, { tracks });
+            return this.request("/tidal-streaming/match-batch", {
+                method: "POST",
+                body: JSON.stringify({ tracks }),
+                signal,
+            });
         }
 
         /**
@@ -142,7 +148,7 @@ export function WithTidal<TBase extends ApiClientConstructor>(Base: TBase) {
             return `${baseUrl}/api/browse/tidal/image?${params.toString()}`;
         }
 
-        async getTidalHomeShelves(): Promise<{
+        async getTidalHomeShelves(signal?: AbortSignal): Promise<{
             shelves: Array<{
                 title: string;
                 contents: Array<{
@@ -156,10 +162,10 @@ export function WithTidal<TBase extends ApiClientConstructor>(Base: TBase) {
                 }>;
             }>;
         }> {
-            return this.get("/browse/tidal/home");
+            return this.request("/browse/tidal/home", { signal });
         }
 
-        async getTidalExploreShelves(): Promise<{
+        async getTidalExploreShelves(signal?: AbortSignal): Promise<{
             shelves: Array<{
                 title: string;
                 contents: Array<{
@@ -173,10 +179,10 @@ export function WithTidal<TBase extends ApiClientConstructor>(Base: TBase) {
                 }>;
             }>;
         }> {
-            return this.get("/browse/tidal/explore");
+            return this.request("/browse/tidal/explore", { signal });
         }
 
-        async getTidalGenres(): Promise<{
+        async getTidalGenres(signal?: AbortSignal): Promise<{
             genres: Array<{
                 name: string;
                 path: string;
@@ -184,10 +190,10 @@ export function WithTidal<TBase extends ApiClientConstructor>(Base: TBase) {
                 imageUrl: string | null;
             }>;
         }> {
-            return this.get("/browse/tidal/genres");
+            return this.request("/browse/tidal/genres", { signal });
         }
 
-        async getTidalMoods(): Promise<{
+        async getTidalMoods(signal?: AbortSignal): Promise<{
             moods: Array<{
                 name: string;
                 path: string;
@@ -195,10 +201,10 @@ export function WithTidal<TBase extends ApiClientConstructor>(Base: TBase) {
                 imageUrl: string | null;
             }>;
         }> {
-            return this.get("/browse/tidal/moods");
+            return this.request("/browse/tidal/moods", { signal });
         }
 
-        async getTidalMixes(): Promise<{
+        async getTidalMixes(signal?: AbortSignal): Promise<{
             mixes: Array<{
                 mixId: string;
                 title: string;
@@ -206,7 +212,7 @@ export function WithTidal<TBase extends ApiClientConstructor>(Base: TBase) {
                 thumbnailUrl: string | null;
             }>;
         }> {
-            return this.get("/browse/tidal/mixes");
+            return this.request("/browse/tidal/mixes", { signal });
         }
 
         async getTidalGenrePlaylists(path: string): Promise<{

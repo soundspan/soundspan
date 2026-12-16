@@ -1384,8 +1384,8 @@ export interface TidalMixPreview {
 export function useTidalHomeShelvesQuery(options?: { enabled?: boolean }) {
     return useQuery<TidalBrowseShelf[]>({
         queryKey: queryKeys.browseTidalHome(),
-        queryFn: async () => {
-            const response = await api.getTidalHomeShelves();
+        queryFn: async ({ signal }) => {
+            const response = await api.getTidalHomeShelves(signal);
             return response?.shelves ?? [];
         },
         staleTime: 5 * 60 * 1000,
@@ -1399,8 +1399,8 @@ export function useTidalHomeShelvesQuery(options?: { enabled?: boolean }) {
 export function useTidalExploreShelvesQuery(options?: { enabled?: boolean }) {
     return useQuery<TidalBrowseShelf[]>({
         queryKey: queryKeys.browseTidalExplore(),
-        queryFn: async () => {
-            const response = await api.getTidalExploreShelves();
+        queryFn: async ({ signal }) => {
+            const response = await api.getTidalExploreShelves(signal);
             return response?.shelves ?? [];
         },
         staleTime: 5 * 60 * 1000,
@@ -1414,8 +1414,8 @@ export function useTidalExploreShelvesQuery(options?: { enabled?: boolean }) {
 export function useTidalGenresQuery(options?: { enabled?: boolean }) {
     return useQuery<TidalGenre[]>({
         queryKey: queryKeys.browseTidalGenres(),
-        queryFn: async () => {
-            const response = await api.getTidalGenres();
+        queryFn: async ({ signal }) => {
+            const response = await api.getTidalGenres(signal);
             return response?.genres ?? [];
         },
         staleTime: 5 * 60 * 1000,
@@ -1429,8 +1429,8 @@ export function useTidalGenresQuery(options?: { enabled?: boolean }) {
 export function useTidalMoodsQuery(options?: { enabled?: boolean }) {
     return useQuery<TidalGenre[]>({
         queryKey: queryKeys.browseTidalMoods(),
-        queryFn: async () => {
-            const response = await api.getTidalMoods();
+        queryFn: async ({ signal }) => {
+            const response = await api.getTidalMoods(signal);
             return response?.moods ?? [];
         },
         staleTime: 5 * 60 * 1000,
@@ -1444,8 +1444,8 @@ export function useTidalMoodsQuery(options?: { enabled?: boolean }) {
 export function useTidalMixesQuery(options?: { enabled?: boolean }) {
     return useQuery<TidalMixPreview[]>({
         queryKey: queryKeys.browseTidalMixes(),
-        queryFn: async () => {
-            const response = await api.getTidalMixes();
+        queryFn: async ({ signal }) => {
+            const response = await api.getTidalMixes(signal);
             return response?.mixes ?? [];
         },
         staleTime: 5 * 60 * 1000,

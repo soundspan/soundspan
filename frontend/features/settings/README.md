@@ -46,7 +46,7 @@ Start-here guide for `frontend/features/settings`.
 | `components/sections/SoulseekSection.tsx` | components |
 | `components/sections/StoragePathsSection.tsx` | components |
 | `components/sections/TidalSection.tsx` | components |
-| `components/sections/TidalStreamingSection.tsx` | components |
+| `components/sections/TidalStreamingSection.tsx` | Listener-specific device linking. Successful provider changes retire cached TIDAL matches and Explore data in this browser and refresh active status reads. |
 | `components/sections/UserManagementSection.tsx` | components |
 | `components/sections/usePurgeProgress.ts` | components |
 | `components/sections/YouTubeMusicSection.tsx` | components |

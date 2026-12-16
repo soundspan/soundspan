@@ -11,6 +11,7 @@ import {
 import { UserSettings } from "../../types";
 import { CheckCircle, XCircle, AlertTriangle, Music2 } from "lucide-react";
 import { api } from "@/lib/api";
+import { useTidalStatus, useRefreshTidalStatus } from "@/hooks/useTidalStatus";
 import { useDeviceAuthPolling } from "@/hooks/useDeviceAuthPolling";
 
 interface TidalStreamingCardProps {
@@ -28,182 +29,227 @@ const QUALITY_OPTIONS = [
     },
 ];
 
-/**
- * Renders the TidalStreamingCard component.
- */
-export function TidalStreamingCard({
-    settings,
-    onUpdate,
-}: TidalStreamingCardProps) {
-    // Service status
-    const [tidalEnabled, setTidalEnabled] = useState(false);
-    const [tidalAvailable, setTidalAvailable] = useState(false);
-    const [isAuthenticated, setIsAuthenticated] = useState(false);
-    const [statusLoading, setStatusLoading] = useState(true);
-    const [error, setError] = useState<string | null>(null);
-    const [success, setSuccess] = useState<string | null>(null);
+/** Keep the pending device flow and confirmation specific to the active listener. */
+export function TidalStreamingCard(props: TidalStreamingCardProps) {
+    const connection = useTidalStatus();
+    return (
+        <ListenerCard
+            key={connection.userId}
+            {...props}
+            connection={connection}
+        />
+    );
+}
 
-    const [copied, setCopied] = useState(false);
-    const authResultRef = useRef<Awaited<
-        ReturnType<typeof api.pollTidalAuth>
-    > | null>(null);
+function requireCode(value: unknown) {
+    if (typeof value !== "string" || !value.trim()) throw new TypeError();
+    return value.trim();
+}
 
-    // Check TIDAL streaming status on mount
-    useEffect(() => {
-        checkStatus();
-    }, []);
+function timerMs(seconds: number) {
+    // The device contract uses integer seconds. Browser timers take signed 32-bit milliseconds.
+    if (!Number.isSafeInteger(seconds) || seconds <= 0 || seconds > 2_147_483)
+        throw new TypeError();
+    return seconds * 1_000;
+}
 
-    const checkStatus = useCallback(async () => {
-        setStatusLoading(true);
-        try {
-            const status = await api.getTidalStreamingStatus();
-            setTidalEnabled(status.enabled);
-            setTidalAvailable(status.available);
-            setIsAuthenticated(status.authenticated);
-        } catch {
-            // TIDAL streaming not available
-        }
-        setStatusLoading(false);
-    }, []);
-
-    const initiateAuth = useCallback(async () => {
-        const deviceAuth = await api.initiateTidalAuth();
-        let authLink =
-            deviceAuth.verification_uri_complete || deviceAuth.verification_uri;
-        if (authLink && !authLink.startsWith("http"))
-            authLink = `https://${authLink}`;
+async function initiateAuth() {
+    try {
+        const data = await api.initiateTidalAuth();
+        const address = requireCode(
+            data.verification_uri_complete || data.verification_uri,
+        );
+        // TIDAL can omit the scheme. Device authorization requires TLS (RFC 8628 §3.3).
+        const url = new URL(
+            address.includes("://") ? address : "https://" + address,
+        );
+        if (url.protocol !== "https:" || url.username || url.password)
+            throw new TypeError();
         return {
-            deviceCode: deviceAuth.device_code,
-            verificationUri: authLink,
-            userCode: deviceAuth.user_code || "",
-            pollIntervalMs: (deviceAuth.interval || 5) * 1000,
-            expiresAtMs: Date.now() + (deviceAuth.expires_in || 300) * 1000,
+            deviceCode: requireCode(data.device_code),
+            verificationUri: url.href,
+            userCode: requireCode(data.user_code),
+            pollIntervalMs: timerMs(data.interval ?? 5),
+            expiresAtMs: Date.now() + timerMs(data.expires_in ?? 300),
         };
-    }, []);
+    } catch {
+        throw new Error("Failed to start TIDAL auth");
+    }
+}
 
-    const pollAuth = useCallback(async (deviceCode: string) => {
+function copyFromField(code: string) {
+    const textarea = document.createElement("textarea");
+    textarea.value = code;
+    document.body.appendChild(textarea);
+    try {
+        textarea.select();
+        return document.execCommand("copy");
+    } catch {
+        return false;
+    } finally {
+        textarea.remove();
+    }
+}
+
+function useCodeCopy(setError: (message: string) => void) {
+    const [feedback, show] = useState<{ delay: number } | null>(null);
+    const generation = useRef(0);
+    const retire = useCallback(() => {
+        generation.current++;
+    }, []);
+    useEffect(() => retire, [retire]);
+    useEffect(() => {
+        if (!feedback) return;
+        const timer = setTimeout(() => show(null), feedback.delay);
+        return () => clearTimeout(timer);
+    }, [feedback]);
+    const copy = useCallback(
+        async (code: string, url?: string) => {
+            const attempt = ++generation.current;
+            const current = api.captureSession();
+            let copied = false;
+            try {
+                await navigator.clipboard.writeText(code);
+                copied = true;
+            } catch {
+                // On an explicit copy, try the selected field fallback below.
+            }
+            if (!current() || generation.current !== attempt) return;
+            if (copied || (!url && copyFromField(code)))
+                show({ delay: url ? 3_000 : 2_000 });
+            else if (!url) setError("Copy the code manually");
+            if (url) window.open(url, "_blank", "noopener,noreferrer");
+        },
+        [setError],
+    );
+    return { copied: !!feedback, copy, retire };
+}
+
+function useTidalPolling(
+    setSuccess: (message: string) => void,
+    copy: ReturnType<typeof useCodeCopy>,
+) {
+    const refresh = useRefreshTidalStatus();
+    const username = useRef("");
+    const poll = async (deviceCode: string) => {
+        const current = api.captureSession();
         const result = await api.pollTidalAuth(deviceCode);
-        if (result.status === "pending") return { status: "pending" } as const;
-        if (result.status === "error") {
+        if (!current() || result?.status === "pending")
+            return { status: "pending" } as const;
+        if (result?.status !== "success") {
             return {
                 status: "error",
-                message: result.error || "Authentication failed",
+                message: "Authentication failed",
             } as const;
         }
-        authResultRef.current = result;
+        // The server can finish linking after the Settings view closes.
+        refresh();
+        username.current =
+            (typeof result.username === "string" && result.username.trim()) ||
+            "TIDAL user";
         return { status: "success" } as const;
-    }, []);
-
-    const handleSessionStarted = useCallback(
-        async (session: { userCode?: string; verificationUri: string }) => {
-            try {
-                await navigator.clipboard.writeText(session.userCode || "");
-                setCopied(true);
-                setTimeout(() => setCopied(false), 3000);
-            } catch {
-                // Clipboard may not be available
-            }
-            window.open(
-                session.verificationUri,
-                "_blank",
-                "noopener,noreferrer",
-            );
-        },
-        [],
-    );
-
-    const handleAuthSuccess = useCallback(() => {
-        const result = authResultRef.current;
-        if (!result) return;
-        setSuccess(`Connected as ${result.username || "TIDAL user"}`);
-        setError(null);
-        setIsAuthenticated(true);
-    }, []);
-
-    const {
-        phase: authState,
-        session: authSession,
-        error: authError,
-        timeLeftSeconds: timeLeft,
-        start: startAuthentication,
-        cancel: cancelAuthentication,
-    } = useDeviceAuthPolling({
+    };
+    return useDeviceAuthPolling({
         initiate: initiateAuth,
-        poll: pollAuth,
-        onSessionStarted: handleSessionStarted,
-        onSuccess: handleAuthSuccess,
+        poll,
+        onSessionStarted: (session) =>
+            void copy.copy(session.userCode || "", session.verificationUri),
+        onSuccess: () => {
+            copy.retire();
+            setSuccess("Connected as " + username.current);
+        },
         expiredMessage: "The sign-in code has expired. Please try again.",
         startErrorMessage: "Failed to start TIDAL auth",
     });
-    const authUrl = authSession?.verificationUri || "";
-    const userCode = authSession?.userCode || "";
+}
 
-    const handleLinkAccount = useCallback(async () => {
+function useDisconnect(onSuccess: () => void, onFailure: () => void) {
+    const [busy, setBusy] = useState(false);
+    const pending = useRef(false);
+    const refresh = useRefreshTidalStatus();
+    async function disconnect() {
+        if (pending.current) return;
+        pending.current = true;
+        setBusy(true);
+        const current = api.captureSession();
+        try {
+            const result = await api.clearTidalStreamingAuth();
+            if (!current()) return;
+            if (result?.success !== true) return onFailure();
+            refresh();
+            onSuccess();
+        } catch {
+            if (current()) onFailure();
+        } finally {
+            pending.current = false;
+            setBusy(false);
+        }
+    }
+    return { busy, disconnect };
+}
+
+function useTidalLink() {
+    const [error, setError] = useState<string | null>(null);
+    const [success, setSuccess] = useState<string | null>(null);
+    const copy = useCodeCopy(setError);
+    const flow = useTidalPolling(setSuccess, copy);
+    const cancel = () => {
+        copy.retire();
+        flow.cancel();
         setError(null);
         setSuccess(null);
-        await startAuthentication();
-    }, [startAuthentication]);
+    };
+    const start = () => {
+        cancel();
+        void flow.start();
+    };
+    const { busy, disconnect } = useDisconnect(cancel, () =>
+        setError("Failed to disconnect"),
+    );
+    return {
+        error: flow.error || error,
+        success,
+        flow,
+        start,
+        cancel,
+        disconnect,
+        busy,
+        copy,
+    };
+}
 
-    const handleCancelLink = useCallback(() => {
-        cancelAuthentication();
-        setError(null);
-    }, [cancelAuthentication]);
+type Connection = ReturnType<typeof useTidalStatus>;
+type Link = ReturnType<typeof useTidalLink>;
 
-    const handleDisconnect = useCallback(async () => {
-        try {
-            await api.clearTidalStreamingAuth();
-            setIsAuthenticated(false);
-            cancelAuthentication();
-            setSuccess(null);
-            setError(null);
-        } catch (err: unknown) {
-            setError(
-                err instanceof Error ? err.message : "Failed to disconnect",
-            );
-        }
-    }, [cancelAuthentication]);
-
-    const handleCopyCode = useCallback(async () => {
-        if (!userCode) return;
-        try {
-            await navigator.clipboard.writeText(userCode);
-            setCopied(true);
-            setTimeout(() => setCopied(false), 2000);
-        } catch {
-            const textarea = document.createElement("textarea");
-            textarea.value = userCode;
-            document.body.appendChild(textarea);
-            textarea.select();
-            document.execCommand("copy");
-            document.body.removeChild(textarea);
-            setCopied(true);
-            setTimeout(() => setCopied(false), 2000);
-        }
-    }, [userCode]);
-
-    // Derived card state
-    const isDisabled = !statusLoading && (!tidalEnabled || !tidalAvailable);
-    const disabledReason = !tidalEnabled
-        ? "Not enabled. Ask your administrator to enable it."
-        : !tidalAvailable
-          ? "TIDAL service is not running"
-          : undefined;
-    const isExpanded =
-        isAuthenticated || authState === "polling" || authState === "loading";
-
-    const statusText = statusLoading
-        ? "Checking..."
-        : isAuthenticated
-          ? "Connected"
-          : "Not connected";
-
-    const statusColor: "green" | "red" | "gray" = statusLoading
-        ? "gray"
-        : isAuthenticated
-          ? "green"
-          : "red";
-
-    const warningBanner = (
+function cardState(connection: Connection, link: Link) {
+    const { status, available, isStatusResolved } = connection;
+    const loading = !isStatusResolved;
+    const reason = !status
+        ? "Could not check TIDAL availability"
+        : !status.enabled
+          ? "Not enabled. Ask your administrator to enable it."
+          : !status.available
+            ? "TIDAL service is not running"
+            : undefined;
+    return {
+        disabled: !loading && !!reason,
+        disabledReason: reason,
+        statusText: loading
+            ? "Checking..."
+            : available
+              ? "Connected"
+              : "Not connected",
+        statusColor: loading ? "gray" : available ? "green" : "red",
+        expanded:
+            available ||
+            !!link.error ||
+            link.flow.phase === "polling" ||
+            link.flow.phase === "loading",
+        isLoading: loading || link.busy || link.flow.phase === "loading",
+    } as const;
+}
+function WarningBanner() {
+    return (
         <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2">
             <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
             <p className="text-xs text-amber-200/80">
@@ -213,102 +259,102 @@ export function TidalStreamingCard({
             </p>
         </div>
     );
+}
 
+function DevicePanel({ link }: { link: Link }) {
+    const { session, phase } = link.flow;
+    const userCode = session?.userCode;
+    if (!userCode || phase !== "polling") return null;
+    return (
+        <div className="space-y-3">
+            <DeviceAuthLinkPanel
+                userCode={userCode}
+                verificationUrl={session.verificationUri}
+                timeLeftSeconds={link.flow.timeLeftSeconds}
+                copied={link.copy.copied}
+                onCopyCode={() => void link.copy.copy(userCode)}
+                onCancel={link.cancel}
+                introText="A TIDAL authorization page should have opened. If it didn't, click the link below."
+                pasteInstruction="Enter this code on the TIDAL page"
+                signInInstruction={
+                    <>
+                        Sign in with your TIDAL account and click{" "}
+                        <strong className="text-white">Allow</strong>
+                    </>
+                }
+                openLinkLabel="Open TIDAL Authorization Page"
+            />
+        </div>
+    );
+}
+
+function Preferences({ settings, onUpdate }: TidalStreamingCardProps) {
+    return (
+        <>
+            <SettingsRow
+                label="Show on Explore Page"
+                description="Display TIDAL mixes, moods, and shelves on the Explore page"
+            >
+                <SettingsToggle
+                    checked={settings.showTidalExplore}
+                    onChange={(v) => onUpdate({ showTidalExplore: v })}
+                />
+            </SettingsRow>
+            <SettingsRow
+                label="Streaming Quality"
+                description="Audio quality for TIDAL streaming (requires matching subscription)"
+            >
+                <SettingsSelect
+                    value={settings.tidalStreamingQuality || "HIGH"}
+                    onChange={(v) =>
+                        onUpdate({
+                            tidalStreamingQuality:
+                                v as UserSettings["tidalStreamingQuality"],
+                        })
+                    }
+                    options={QUALITY_OPTIONS}
+                />
+            </SettingsRow>
+        </>
+    );
+}
+
+function ListenerCard({
+    settings,
+    onUpdate,
+    connection,
+}: TidalStreamingCardProps & { connection: Connection }) {
+    const link = useTidalLink();
     return (
         <IntegrationCard
             icon={<Music2 className="w-5 h-5 text-cyan-400" />}
             title="TIDAL"
-            statusText={statusText}
-            statusColor={statusColor}
-            connected={isAuthenticated}
-            onConnect={handleLinkAccount}
-            onDisconnect={handleDisconnect}
-            isLoading={statusLoading || authState === "loading"}
-            expanded={isExpanded}
-            disabled={isDisabled}
-            disabledReason={disabledReason}
-            warning={warningBanner}
+            {...cardState(connection, link)}
+            connected={connection.available}
+            onConnect={link.start}
+            onDisconnect={link.disconnect}
+            warning={<WarningBanner />}
         >
-            {/* Device Code Auth Flow (not authenticated) */}
-            {!isAuthenticated && tidalAvailable && (
-                <div className="space-y-3">
-                    {/* In linking flow — show device code + verification URL */}
-                    {userCode && authState === "polling" && (
-                        <DeviceAuthLinkPanel
-                            userCode={userCode}
-                            verificationUrl={authUrl}
-                            timeLeftSeconds={timeLeft}
-                            copied={copied}
-                            onCopyCode={handleCopyCode}
-                            onCancel={handleCancelLink}
-                            introText="A TIDAL authorization page should have opened. If it didn't, click the link below."
-                            pasteInstruction="Enter this code on the TIDAL page"
-                            signInInstruction={
-                                <>
-                                    Sign in with your TIDAL account and click{" "}
-                                    <strong className="text-white">
-                                        Allow
-                                    </strong>
-                                </>
-                            }
-                            openLinkLabel="Open TIDAL Authorization Page"
-                        />
-                    )}
-
-                    {(authError || error) && (
-                        <div className="flex items-start gap-2 text-sm text-red-400">
-                            <XCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
-                            <span>{authError || error}</span>
-                        </div>
-                    )}
-
-                    {success && (
-                        <div className="flex items-center gap-2 text-sm text-green-400">
-                            <CheckCircle className="w-4 h-4 flex-shrink-0" />
-                            <span>{success}</span>
-                        </div>
-                    )}
+            {!connection.available && connection.status?.available && (
+                <DevicePanel link={link} />
+            )}
+            {link.error && (
+                <div
+                    role="alert"
+                    className="flex items-center gap-2 text-sm text-red-400"
+                >
+                    <XCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                    <span>{link.error}</span>
                 </div>
             )}
-
-            {/* Success message (shown when already authenticated) */}
-            {isAuthenticated && success && (
+            {connection.available && link.success && (
                 <div className="flex items-center gap-2 text-sm text-green-400 mb-2">
                     <CheckCircle className="w-4 h-4 flex-shrink-0" />
-                    <span>{success}</span>
+                    <span>{link.success}</span>
                 </div>
             )}
-
-            {/* Explore Page Toggle — only when connected (TIDAL requires auth) */}
-            {isAuthenticated && (
-                <SettingsRow
-                    label="Show on Explore Page"
-                    description="Display TIDAL mixes, moods, and shelves on the Explore page"
-                >
-                    <SettingsToggle
-                        checked={settings.showTidalExplore}
-                        onChange={(v) => onUpdate({ showTidalExplore: v })}
-                    />
-                </SettingsRow>
-            )}
-
-            {/* Streaming Quality */}
-            {isAuthenticated && (
-                <SettingsRow
-                    label="Streaming Quality"
-                    description="Audio quality for TIDAL streaming (requires matching subscription)"
-                >
-                    <SettingsSelect
-                        value={settings.tidalStreamingQuality || "HIGH"}
-                        onChange={(v) =>
-                            onUpdate({
-                                tidalStreamingQuality:
-                                    v as UserSettings["tidalStreamingQuality"],
-                            })
-                        }
-                        options={QUALITY_OPTIONS}
-                    />
-                </SettingsRow>
+            {connection.available && (
+                <Preferences settings={settings} onUpdate={onUpdate} />
             )}
         </IntegrationCard>
     );

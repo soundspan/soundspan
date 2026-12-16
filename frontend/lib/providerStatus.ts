@@ -34,3 +34,19 @@ export function createProviderStatusCacheEntry(
         checkedAt: now,
     };
 }
+
+/** Availability flags shared by both streaming providers. */
+export interface RemoteProviderStatus {
+    enabled: boolean;
+    available: boolean;
+    authenticated: boolean;
+}
+
+/** TIDAL requires a personal sign-in. YouTube Music also supports public matching. */
+export function isRemoteProviderConnected(
+    status: RemoteProviderStatus | undefined,
+    requiresSignIn: boolean,
+): boolean {
+    if (status?.enabled !== true || status.available !== true) return false;
+    return !requiresSignIn || status.authenticated === true;
+}
