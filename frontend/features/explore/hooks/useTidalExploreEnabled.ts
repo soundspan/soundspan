@@ -8,10 +8,9 @@
  * Defaults to `false` while loading to prevent premature browse queries.
  */
 
-import { useQuery } from "@tanstack/react-query";
-import { api } from "@/lib/api";
+import { useTidalStatus } from "@/hooks/useTidalStatus";
+import { isRemoteProviderConnected } from "@/lib/providerStatus";
 import { useUserSettingsExplorePrefs } from "./useUserSettingsExplorePrefs";
-import { queryKeys } from "@/lib/queryKeys";
 
 interface TidalExploreState {
     /** True only when TIDAL is enabled, available, and authenticated. */
@@ -19,7 +18,7 @@ interface TidalExploreState {
 }
 
 /**
- * Pure derivation exported for direct unit testing.
+ * Require a usable connection and the listener's Explore preference.
  */
 export function deriveTidalExploreEnabled(status: {
     enabled: boolean;
@@ -30,9 +29,7 @@ export function deriveTidalExploreEnabled(status: {
 }): boolean {
     if (!status.isFetched) return false;
     return (
-        status.enabled &&
-        status.available &&
-        status.authenticated &&
+        isRemoteProviderConnected(status, true) &&
         status.userSettingEnabled !== false
     );
 }
@@ -41,16 +38,7 @@ export function deriveTidalExploreEnabled(status: {
  * Fetches TIDAL streaming status and derives explore visibility.
  */
 export function useTidalExploreEnabled(): TidalExploreState {
-    const { data, isFetched } = useQuery<{
-        enabled: boolean;
-        available: boolean;
-        authenticated: boolean;
-        credentialsConfigured: boolean;
-    }>({
-        queryKey: queryKeys.tidalStreamingStatus(),
-        queryFn: () => api.getTidalStreamingStatus(),
-        staleTime: 5 * 60 * 1000,
-    });
+    const { status: data, isStatusResolved: isFetched } = useTidalStatus();
 
     const { showTidalExplore: userSettingEnabled } =
         useUserSettingsExplorePrefs();

@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Album, artist, Library, Explore and Settings views share TIDAL status for the signed-in listener. Changing the connection clears browser matches and TIDAL shelves. Albums with more than 50 missing tracks use smaller batches and keep completed matches if a later batch fails.
 - Enter and Space operate the focused mini-player control. Play, Next and Like leave the full player closed. With the full player closed, playback shortcuts respect form fields, browser commands and keys handled by other controls.
 - Mobile browsers can zoom in. Keyboard users can open podcast genre results and retry a failed page without losing their place. Overlapping pages show each podcast once.
 - Both frontend proxies give playlist previews the same timeout. The Next fallback streams uploads, stops transfers when the client disconnects and reports interrupted downloads. Proxy startup logs omit the backend address.

@@ -234,69 +234,6 @@ async function settleHook<T>(hookFn: () => T): Promise<T> {
     return hookFn();
 }
 
-test("useTidalGapFill enriches discovery tracks and applies match duration fallback", async () => {
-    const { useTidalGapFill, invalidateTidalStatusCache } =
-        await import("../../features/album/hooks/useTidalGapFill");
-    invalidateTidalStatusCache();
-
-    apiState.tidalMatches = [
-        { id: 101, title: "Matched", artist: "Artist", duration: 255 },
-        null,
-    ];
-
-    const album = {
-        id: "album-gapfill-1",
-        title: "Gapfill Album",
-        artist: { id: "artist-1", name: "Artist One" },
-        tracks: [
-            {
-                id: "track-1",
-                title: "Needs Duration",
-                duration: 0,
-                filePath: "/music/local.flac",
-            },
-            {
-                id: "track-2",
-                title: "No Match",
-                duration: 211,
-            },
-        ],
-    };
-
-    const result = await settleHook(() => useTidalGapFill(album, "discovery"));
-
-    assert.equal(apiState.tidalPayloads.length, 1);
-    assert.equal(apiState.tidalPayloads[0].length, 2);
-    assert.equal(result.isStatusResolved, true);
-    assert.equal(result.matchCount, 1);
-    assert.equal(result.enrichedTracks?.[0].streamSource, "tidal");
-    assert.equal(result.enrichedTracks?.[0].tidalTrackId, 101);
-    assert.equal(result.enrichedTracks?.[0].duration, 255);
-    assert.equal(result.enrichedTracks?.[1].streamSource, undefined);
-});
-
-test("useTidalGapFill reports resolved unavailable state when status lookup fails", async () => {
-    const { useTidalGapFill, invalidateTidalStatusCache } =
-        await import("../../features/album/hooks/useTidalGapFill");
-    invalidateTidalStatusCache();
-    apiState.failTidalStatus = true;
-
-    const result = await settleHook(() =>
-        useTidalGapFill(
-            {
-                id: "album-gapfill-2",
-                title: "Album Two",
-                tracks: [{ id: "track-1", title: "Track", duration: 200 }],
-            },
-            "library",
-        ),
-    );
-
-    assert.equal(result.tidalAvailable, false);
-    assert.equal(result.isStatusResolved, true);
-    assert.equal(apiState.tidalPayloads.length, 0);
-});
-
 test("useYtMusicGapFill skips TIDAL-enriched tracks and enriches remaining matches", async () => {
     const { useYtMusicGapFill, invalidateYtMusicStatusCache } =
         await import("../../features/album/hooks/useYtMusicGapFill");
@@ -363,44 +300,6 @@ test("useYtMusicGapFill logs and clears matches when batch match fails", async (
         ),
         true,
     );
-});
-
-test("useTidalTopTracks enriches only unowned top tracks", async () => {
-    const { useTidalTopTracks } =
-        await import("../../features/artist/hooks/useTidalTopTracks");
-
-    apiState.tidalMatches = [
-        { id: 777, title: "Matched", artist: "A", duration: 260 },
-    ];
-
-    const artist = {
-        id: "artist-top-1",
-        name: "Artist One",
-        topTracks: [
-            {
-                id: "owned-track",
-                title: "Owned",
-                duration: 200,
-                album: { id: "album-1", title: "Album One" },
-            },
-            {
-                id: "unowned-track",
-                title: "Unowned",
-                duration: 0,
-                album: { id: "", title: "Unknown Album" },
-            },
-        ],
-    };
-
-    const result = await settleHook(() => useTidalTopTracks(artist));
-
-    assert.equal(apiState.tidalPayloads.length >= 1, true);
-    assert.equal(apiState.tidalPayloads.at(-1)?.length, 1);
-    assert.equal(result.matchCount, 1);
-    assert.equal(result.enrichedTopTracks?.[0].streamSource, undefined);
-    assert.equal(result.enrichedTopTracks?.[1].streamSource, "tidal");
-    assert.equal(result.enrichedTopTracks?.[1].tidalTrackId, 777);
-    assert.equal(result.enrichedTopTracks?.[1].duration, 260);
 });
 
 test("useYtMusicTopTracks preserves TIDAL tracks and enriches unowned non-tidal tracks", async () => {

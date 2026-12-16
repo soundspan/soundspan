@@ -18,7 +18,7 @@ import type { AlbumSource } from "../types";
 import {
     createProviderStatusCacheEntry,
     isProviderStatusCacheFresh,
-} from "./providerStatusCache";
+} from "@/lib/providerStatus";
 
 interface YtMusicMatch {
     videoId: string;

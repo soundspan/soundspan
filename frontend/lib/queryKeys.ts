@@ -104,6 +104,7 @@ export const queryKeys = {
     browseYtMusicMixes: () => ["browse", "ytmusic", "mixes"] as const,
 
     // Browse (TIDAL) — used by Explore page
+    browseTidalAll: () => ["browse", "tidal"] as const,
     browseTidalHome: () => ["browse", "tidal", "home"] as const,
     browseTidalExplore: () => ["browse", "tidal", "explore"] as const,
     browseTidalGenres: () => ["browse", "tidal", "genres"] as const,
@@ -171,7 +172,14 @@ export const queryKeys = {
     // Settings
     userSettings: () => ["user-settings"] as const,
     scrobblingStatus: () => ["scrobbling-status"] as const,
-    tidalStreamingStatus: () => ["tidal-streaming-status"] as const,
+    tidalStreamingStatus: (userId?: string) =>
+        userId
+            ? (["tidal-streaming-status", userId] as const)
+            : (["tidal-streaming-status"] as const),
+    providerMatches: (provider: "tidal", userId: string, request?: object) =>
+        request
+            ? (["provider-matches", provider, userId, request] as const)
+            : (["provider-matches", provider, userId] as const),
     ytMusicStatus: () => ["ytmusic-status"] as const,
 
     // Podcast discovery

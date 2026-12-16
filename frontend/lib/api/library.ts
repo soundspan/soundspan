@@ -452,7 +452,11 @@ export function WithLibrary<TBase extends ApiClientConstructor>(Base: TBase) {
         // Track Mappings (persisted gap-fill / provider resolution)
         // -----------------------------------------------------------------------
 
-        async getAlbumMappings(albumId: string): Promise<{
+        /** Load persisted provider matches for a single album. */
+        async getAlbumMappings(
+            albumId: string,
+            signal?: AbortSignal,
+        ): Promise<{
             mappings: Array<{
                 id: string;
                 trackId: string | null;
@@ -482,7 +486,10 @@ export function WithLibrary<TBase extends ApiClientConstructor>(Base: TBase) {
                 } | null;
             }>;
         }> {
-            return this.get(`/track-mappings/album/${albumId}`);
+            return this.request(
+                `/track-mappings/album/${encodeURIComponent(albumId)}`,
+                { signal },
+            );
         }
     }
     return LibraryApi;
