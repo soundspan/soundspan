@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Pause during buffering keeps the selected recording silent when it loads. Resume waits for the saved position. A pause during a network retry lets the player finish loading without starting playback.
 - The Howler player ignores late playback events and retries after a stop or track change. Pause cancels pending autoplay. Playback errors omit stream addresses and keep media codes and recovery hints.
 - Full-player shortcuts respect focused controls. On mobile, opening a panel moves focus to Back to player. Closing it returns focus to the selected panel button.
 - The native player honors a quick Pause or Play even when a previous browser notification is still queued. A network retry keeps the latest choice and the playback position.

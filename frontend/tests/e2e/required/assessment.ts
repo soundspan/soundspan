@@ -22,6 +22,7 @@ export const requiredJourneys = [
         "Playback",
         [
             "native audio advances, pauses, seeks, resumes and changes tracks",
+            "pausing during a delayed track load prevents autoplay until Play",
             "mini-player keyboard controls operate independently of full player",
         ],
     ],

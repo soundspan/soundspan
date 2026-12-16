@@ -41,6 +41,9 @@ function useLoadRefs({
     const progressSaveIntervalRef = useRef<NodeJS.Timeout | null>(null);
     const isUserInitiatedRef = useRef<boolean>(false);
     const isLoadingRef = useRef<boolean>(false);
+    // Each selection owns its initial play choice. A later change is a
+    // control request, even when the next episode keeps the same UI flags.
+    const loadingPlayChoiceRef = useRef(isPlaying);
     const outputStateRef = useRef<{ volume: number; isMuted: boolean }>({
         volume,
         isMuted,
@@ -70,6 +73,7 @@ function useLoadRefs({
         progressSaveIntervalRef,
         isUserInitiatedRef,
         isLoadingRef,
+        loadingPlayChoiceRef,
         outputStateRef,
         loudnessGainFactorRef,
         loadIdRef,

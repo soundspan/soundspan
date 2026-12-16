@@ -966,6 +966,49 @@ test("transient network load error retries via timer and recovers", () => {
     assert.equal(harness.mainElement().playCalls, 1);
 });
 
+function pauseDuringNetworkBackoff() {
+    const fixture = createHarness();
+    fixture.engine.load("https://stream.example/track.flac", {
+        autoplay: true,
+    });
+    fixture.mainElement().fireError(2, "network");
+    fixture.engine.pause();
+    return fixture;
+}
+
+test("pause lets a pending source retry finish without starting playback", () => {
+    const fixture = pauseDuringNetworkBackoff();
+    const element = fixture.mainElement();
+    fixture.scheduler.firePendingTimer();
+    assert.equal(element.srcAssignments, 2);
+    element.fireLoadedMetadata(200);
+    assert.equal(element.playCalls, 0);
+    assert.equal(eventTypes(fixture).includes("load"), true);
+    fixture.engine.play();
+    assert.equal(element.playCalls, 1);
+});
+
+test("resume before a source retry waits for metadata and plays once", () => {
+    const fixture = pauseDuringNetworkBackoff();
+    const element = fixture.mainElement();
+    fixture.engine.play();
+    fixture.scheduler.firePendingTimer();
+    assert.equal(element.srcAssignments, 2);
+    assert.equal(element.playCalls, 0);
+    element.fireLoadedMetadata(200);
+    assert.equal(element.playCalls, 1);
+});
+
+test("stop after pause retires the pending source retry", () => {
+    const fixture = pauseDuringNetworkBackoff();
+    fixture.engine.stop();
+    assert.equal(
+        fixture.scheduler.timers.some((timer) => !timer.cleared),
+        false,
+    );
+    assert.equal(fixture.mainElement().playCalls, 0);
+});
+
 test("retries exhaust into a loaderror with the MEDIA_ERR code as a string", () => {
     const harness = createHarness();
     harness.engine.load("https://stream.example/track.flac", {
