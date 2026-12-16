@@ -19,11 +19,15 @@ jest.mock("../../utils/logger", () => ({
     },
 }));
 
+function runTransaction(
+    batch: Promise<unknown>[] | ((tx: unknown) => Promise<unknown>),
+): Promise<unknown> {
+    return Array.isArray(batch) ? Promise.all(batch) : batch(prisma);
+}
+
 const prisma = {
     $connect: jest.fn(),
-    $transaction: jest.fn(async (batch: Promise<unknown>[]) =>
-        Promise.all(batch),
-    ),
+    $transaction: jest.fn(runTransaction),
     podcastSubscription: {
         findMany: jest.fn(async () => []),
         findUnique: jest.fn(async () => null),
@@ -241,6 +245,9 @@ function createRes(): MockRes {
 
 beforeEach(() => {
     jest.clearAllMocks();
+    (prisma.podcastEpisode.findUnique as jest.Mock)
+        .mockReset()
+        .mockResolvedValue(null);
     (prisma.$connect as jest.Mock).mockResolvedValue(undefined);
     normalizeSafeOutboundUrl.mockImplementation((url?: string) => url ?? null);
     mockAxiosIsAxiosError.mockReturnValue(false);
@@ -639,6 +646,9 @@ describe("podcasts branch coverage additions", () => {
     });
 
     it("progress update defaults isFinished to false and progress to 0 when duration is zero", async () => {
+        (prisma.podcastEpisode.findUnique as jest.Mock).mockResolvedValueOnce({
+            id: "ep-1",
+        });
         (prisma.podcastProgress.upsert as jest.Mock).mockResolvedValueOnce({
             currentTime: 10,
             duration: 0,
@@ -665,6 +675,9 @@ describe("podcasts branch coverage additions", () => {
     });
 
     it("progress update returns finished state when isFinished is true", async () => {
+        (prisma.podcastEpisode.findUnique as jest.Mock).mockResolvedValueOnce({
+            id: "ep-2",
+        });
         (prisma.podcastProgress.upsert as jest.Mock).mockResolvedValueOnce({
             currentTime: 100,
             duration: 100,

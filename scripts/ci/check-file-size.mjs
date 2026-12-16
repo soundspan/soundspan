@@ -57,7 +57,7 @@ const BASELINE = Object.freeze({
     "backend/src/routes/library/radio.ts": 1563,
     "backend/src/routes/library/tracks.ts": 1650,
     "backend/src/routes/playlists.ts": 2036,
-    "backend/src/routes/podcasts.ts": 1758,
+    "backend/src/routes/podcasts.ts": 1681,
     "backend/src/services/lidarr.ts": 1685,
     "backend/src/services/spotify.ts": 1623,
     "backend/src/workers/unifiedEnrichment.ts": 1608,

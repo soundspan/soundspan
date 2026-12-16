@@ -1,4 +1,5 @@
 import { Prisma, type DiscoverStatus } from "@prisma/client";
+import { isRetryableTransactionAbort } from "../utils/prismaErrors";
 
 /** Discovery identity used to resolve its catalog album without stale fallback. */
 export interface DiscoveryCatalogIdentity {
@@ -34,30 +35,6 @@ export class DiscoveryCatalogResolutionError extends Error {}
 export class DiscoveryLinkDriftError extends DiscoveryCatalogResolutionError {}
 
 const DISCOVERY_LINK_DRIFT_MAX_ATTEMPTS = 3;
-const RETRYABLE_TRANSACTION_ABORT_CODES = new Set(["P2034", "40001", "40P01"]);
-
-function isRetryableTransactionAbort(error: unknown): boolean {
-    if (typeof error !== "object" || error === null) return false;
-    const record = error as Record<string, unknown>;
-    const meta =
-        typeof record.meta === "object" && record.meta !== null
-            ? (record.meta as Record<string, unknown>)
-            : null;
-    const adapter =
-        typeof meta?.driverAdapterError === "object" &&
-        meta.driverAdapterError !== null
-            ? (meta.driverAdapterError as Record<string, unknown>)
-            : null;
-    const cause =
-        typeof adapter?.cause === "object" && adapter.cause !== null
-            ? (adapter.cause as Record<string, unknown>)
-            : null;
-    return [record, meta, cause].some(
-        (candidate) =>
-            typeof candidate?.code === "string" &&
-            RETRYABLE_TRANSACTION_ABORT_CODES.has(candidate.code),
-    );
-}
 
 function isRetryableDiscoveryTransactionError(error: unknown): boolean {
     if (error instanceof DiscoveryLinkDriftError) return true;

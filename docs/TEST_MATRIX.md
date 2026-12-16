@@ -171,6 +171,7 @@ Programmatic playlist service behavior is covered by
 - `npm --prefix backend test -- --runInBand podcastsStreamingRuntime.test.ts` checks range handling, redirect limits, media headers, private diagnostics and disconnect cleanup.
 - `npm --prefix backend test -- --runInBand podcastDownloadRuntime.test.ts` checks the cache queue, size limits, redirects, complete media responses, idle timeout and download log privacy.
 - Run `tests-integration/podcastPlaybackPostgres.integration.test.ts` against disposable PostgreSQL for listener scope, unsubscribe and exact byte ranges from a temporary file.
+- Run `tests-integration/podcastListenerStatePostgres.integration.test.ts` against disposable PostgreSQL to verify rollback, listener isolation, partial saves and removal during an in-flight save.
 
 ### Discover Weekly and Spotify database access
 

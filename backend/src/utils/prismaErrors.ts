@@ -49,6 +49,19 @@ function adapterCause(meta: ErrorRecord | null): ErrorRecord | null {
     return asRecord(adapter?.cause);
 }
 
+const TRANSACTION_ABORT_CODES = new Set(["P2034", "40001", "40P01"]);
+
+/** Recognize confirmed transaction aborts from Prisma and PostgreSQL, including adapter causes. */
+export function isRetryableTransactionAbort(error: unknown): boolean {
+    const record = asRecord(error);
+    const meta = asRecord(record?.meta);
+    return [record, meta, adapterCause(meta)].some(
+        (entry) =>
+            typeof entry?.code === "string" &&
+            TRANSACTION_ABORT_CODES.has(entry.code),
+    );
+}
+
 function foreignKeyNames(meta: ErrorRecord): string[] {
     const cause = adapterCause(meta);
     // The adapter nests the constraint under driverAdapterError.cause; the classic engine used flat keys.

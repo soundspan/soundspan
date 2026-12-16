@@ -19,6 +19,8 @@ Writes, transaction callbacks and other client operations run once. A connection
 
 The subscription service looks up the normalized feed URL before parsing. It saves a new feed, its episodes and the first subscription in a single nested write. If another listener creates the same feed, the service joins by that exact URL. The listener and podcast key prevents duplicate subscriptions. A matching iTunes ID alone cannot substitute for the feed URL.
 
+Podcast playback and progress saves check the episode, podcast and listener subscription together. A progress save and an unsubscribe each use a short serializable transaction. The service tries a transaction up to three times on a confirmed serialization failure or deadlock. A connection failure with an unknown commit outcome stops the operation. Unsubscribing removes that listener’s progress and download records in the same commit. Shared files have a separate lifecycle.
+
 The feed parser runs outside a database transaction. The refresh service retries only the initial read. It checks the stored URL, validators and refresh timestamp when updating a podcast. Feed metadata and episode inserts commit together. A concurrent change rejects the response. Fetch the current state before retrying an interrupted refresh.
 
 ## Mood assignments
@@ -213,6 +215,7 @@ Individual assignments and backfills use the same score writer. Each transaction
 | `backend/src/services/podcastDownload.ts` | Bounded episode downloads, file validation and cache cleanup |
 | `backend/src/services/podcastFeedFields.ts` | Shared feed and episode field projection |
 | `backend/src/services/podcastFeedRefresh.ts` | Conditional RSS refresh and episode insertion |
+| `backend/src/services/podcastListenerState.ts` | Subscription checks, progress saves and atomic unsubscribe |
 | `backend/src/services/podcastMedia.ts` | Shared media redirects, complete download validation and playback range fallback |
 | `backend/src/services/podcastSubscription.ts` | Atomic subscription and concurrent feed creation |
 | `backend/src/services/programmaticPlaylistArtistCap.ts` | Core |

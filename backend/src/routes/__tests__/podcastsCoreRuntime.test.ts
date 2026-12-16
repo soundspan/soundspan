@@ -27,11 +27,15 @@ jest.mock("../../utils/logger", () => ({
     },
 }));
 
+function runTransaction(
+    batch: Promise<unknown>[] | ((tx: unknown) => Promise<unknown>),
+): Promise<unknown> {
+    return Array.isArray(batch) ? Promise.all(batch) : batch(prisma);
+}
+
 const prisma = {
     $connect: jest.fn(),
-    $transaction: jest.fn(async (batch: Promise<unknown>[]) =>
-        Promise.all(batch),
-    ),
+    $transaction: jest.fn(runTransaction),
     podcastSubscription: {
         findMany: jest.fn(async () => []),
         findUnique: jest.fn(async () => null),
@@ -163,6 +167,10 @@ function createRes() {
 
 beforeEach(() => {
     jest.clearAllMocks();
+    prisma.$transaction.mockReset().mockImplementation(runTransaction);
+    prisma.podcastSubscription.deleteMany
+        .mockReset()
+        .mockResolvedValue({ count: 0 });
     mockConfig.features.federation = false;
     mockAxiosIsAxiosError.mockReturnValue(false);
     (prisma.$connect as jest.Mock).mockResolvedValue(undefined);
@@ -1131,6 +1139,31 @@ describe("podcast subscriptions", () => {
             success: true,
             message: "Unsubscribed successfully",
         });
+    });
+
+    it("retries a rolled-back unsubscribe without exposing listener details", async () => {
+        prisma.$transaction.mockRejectedValueOnce({
+            meta: { driverAdapterError: { cause: { code: "40P01" } } },
+        });
+        prisma.podcastSubscription.deleteMany.mockResolvedValueOnce({
+            count: 1,
+        });
+        const res = createRes();
+        await unsubscribeHandler(
+            {
+                params: { id: "private-show" },
+                user: { id: "private-user", username: "private-name" },
+            },
+            res,
+        );
+        expect(prisma.$transaction).toHaveBeenCalledTimes(2);
+        expect(prisma.podcastSubscription.deleteMany).toHaveBeenCalledTimes(1);
+        expect(res.statusCode).toBe(200);
+        expect(
+            JSON.stringify(jest.mocked(logger.debug).mock.calls).includes(
+                "private-",
+            ),
+        ).toBe(false);
     });
 
     it("returns 500 when unsubscribe cleanup fails", async () => {

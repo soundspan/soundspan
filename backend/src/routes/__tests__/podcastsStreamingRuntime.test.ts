@@ -29,8 +29,15 @@ jest.mock("../../utils/logger", () => ({
     },
 }));
 
+function runTransaction(
+    batch: Promise<unknown>[] | ((tx: unknown) => Promise<unknown>),
+): Promise<unknown> {
+    return Array.isArray(batch) ? Promise.all(batch) : batch(prisma);
+}
+
 const prisma = {
     $connect: jest.fn(),
+    $transaction: jest.fn(runTransaction),
     podcast: {
         findUnique: jest.fn(),
     },
@@ -317,11 +324,12 @@ beforeEach(() => {
 });
 
 function resetPodcastQueries() {
+    prisma.$transaction.mockReset().mockImplementation(runTransaction);
     prisma.$connect.mockResolvedValue(undefined);
     prisma.podcast.findUnique.mockResolvedValue(null);
-    prisma.podcastEpisode.findUnique.mockResolvedValue(null);
+    prisma.podcastEpisode.findUnique.mockReset().mockResolvedValue(null);
     prisma.podcastEpisode.update.mockResolvedValue({});
-    prisma.podcastProgress.upsert.mockResolvedValue({
+    prisma.podcastProgress.upsert.mockReset().mockResolvedValue({
         currentTime: 30,
         duration: 60,
         isFinished: false,
@@ -1624,7 +1632,85 @@ describe("streaming from RSS", () => {
     });
 });
 describe("podcast progress and artwork", () => {
+    const progressRequest = {
+        params: { podcastId: "private-show", episodeId: "private-episode" },
+        user: { id: "private-user", username: "private-name" },
+        body: { currentTime: 3, duration: 15 },
+    };
+
+    it.each([
+        { currentTime: -1 },
+        { duration: -1 },
+        { currentTime: "15" },
+        { duration: Number.POSITIVE_INFINITY },
+        { currentTime: Number.NaN },
+        { isFinished: "false" },
+        null,
+    ])(
+        "rejects malformed playback progress before database work (%#)",
+        async (body) => {
+            const res = createRes();
+            await progressHandler({ ...progressRequest, body }, res);
+            expect(res.statusCode).toBe(400);
+            expect(prisma.$transaction).not.toHaveBeenCalled();
+            expect(prisma.podcastProgress.upsert).not.toHaveBeenCalled();
+        },
+    );
+
+    it("rejects an unavailable episode before saving progress", async () => {
+        const res = createRes();
+        await progressHandler(progressRequest, res);
+        expect(res.statusCode).toBe(404);
+        expect(res.body).toEqual({ error: "Episode not found" });
+        expect(prisma.podcastProgress.upsert).not.toHaveBeenCalled();
+    });
+
+    it.each([{ code: "P2034" }, { meta: { code: "40001" } }])(
+        "rechecks access on a transaction abort (%#)",
+        async (failure) => {
+            prisma.podcastEpisode.findUnique.mockResolvedValueOnce({
+                id: "private-episode",
+            });
+            prisma.podcastProgress.upsert.mockRejectedValueOnce(failure);
+            const res = createRes();
+            await progressHandler(progressRequest, res);
+            expect(res.statusCode).toBe(404);
+            expect(prisma.$transaction).toHaveBeenCalledTimes(2);
+            expect(prisma.podcastEpisode.findUnique).toHaveBeenCalledTimes(2);
+            expect(prisma.podcastProgress.upsert).toHaveBeenCalledTimes(1);
+        },
+    );
+
+    it("stops on the third serialization conflict", async () => {
+        const res = createRes();
+        prisma.$transaction.mockRejectedValue({ code: "P2034" });
+        await progressHandler(progressRequest, res);
+        expect(res.statusCode).toBe(500);
+        expect(prisma.$transaction).toHaveBeenCalledTimes(3);
+    });
+
+    it("does not replay an ambiguous result or log progress inputs", async () => {
+        const res = createRes();
+        const failure = Object.assign(new Error("private-query"), {
+            code: "P1001",
+        });
+        prisma.podcastEpisode.findUnique.mockResolvedValueOnce({
+            id: "private-episode",
+        });
+        prisma.podcastProgress.upsert.mockRejectedValueOnce(failure);
+        await progressHandler(progressRequest, res);
+        expect(res.statusCode).toBe(500);
+        expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+        const calls = [mockStreamLog, logger.error, logger.debug].flatMap(
+            (fn) => (jest.isMockFunction(fn) ? fn.mock.calls : []),
+        );
+        expect(
+            inspect([calls, res.body], { depth: null }).includes("private-"),
+        ).toBe(false);
+    });
+
     it("updates and clears episode progress with error handling", async () => {
+        prisma.podcastEpisode.findUnique.mockResolvedValue({ id: "ep-1" });
         const progressReq = {
             params: { podcastId: "pod-1", episodeId: "ep-1" },
             user: { id: "user-1", username: "alice" },
