@@ -26,7 +26,10 @@ import { vibeAnalysisCleanupService } from "../services/vibeAnalysisCleanup";
 import { invalidateVibeAnalysis } from "../services/vibeInvalidation";
 import { getSystemSettings } from "../utils/systemSettings";
 import { featureDetection } from "../services/featureDetection";
-import { moodBucketService } from "../services/moodBucketService";
+import {
+    clearCompletedMixes,
+    completeEnrichment,
+} from "./enrichmentCompletion";
 import pLimit from "p-limit";
 import { enqueueReservedWork } from "./enrichmentQueue";
 import { filterMoodTags } from "./enrichmentMoodTags";
@@ -44,7 +47,6 @@ import {
     ExpiringMemo,
     shouldSkipEnrichmentSnapshot,
 } from "./enrichmentIdlePolicy";
-import { scanRedisKeys } from "./enrichmentMixCache";
 import { withPrismaRetry } from "../utils/prismaRetry";
 import { runWithSchedulerClaim } from "../utils/schedulerClaim";
 
@@ -427,101 +429,62 @@ export async function resetMoodTagsOnly(): Promise<{ count: number }> {
     return { count: result.count };
 }
 
-/**
- * Main enrichment cycle
- *
- * Flow:
- * 1. Artist metadata (Last.fm/MusicBrainz) - blocking, required for track enrichment
- * 2. Track tags (Last.fm mood tags) - blocking, quick API calls
- * 3. Audio analysis (Essentia) - NON-BLOCKING, queued to Redis for background processing
- *
- * Steps 1 & 2 must complete before enrichment is "done".
- * Step 3 runs entirely in background via the audio-analyzer Docker container.
- *
- * @param fullMode - If true, processes everything. If false, only pending items.
- */
-async function runEnrichmentCycle(fullMode: boolean): Promise<{
-    artists: number;
-    tracks: number;
-    audioQueued: number;
-}> {
-    const emptyResult = { artists: 0, tracks: 0, audioQueued: 0 };
+type CycleProgress = Awaited<ReturnType<typeof getEnrichmentProgress>>;
+type CycleResult = { artists: number; tracks: number; audioQueued: number };
+type CycleRun = { counts: CycleResult; processed: boolean };
+type CycleStart = { progress: CycleProgress | null; skip: boolean };
 
-    let currentState: Awaited<
-        ReturnType<typeof enrichmentStateService.getState>
-    > = null;
-
-    // Sync local pause flag with state service
-    if (!isPaused) {
-        currentState = await enrichmentStateService.getState();
-        if (
-            currentState?.status === "paused" ||
-            currentState?.status === "stopping"
-        ) {
-            isPaused = true;
-        }
+async function admitCycle(bypass: boolean): Promise<boolean> {
+    if (isPaused) return false;
+    const state = await enrichmentStateService.getState();
+    if (isPaused) return false;
+    if (state?.status === "paused" || state?.status === "stopping") {
+        isPaused = true;
+        return false;
     }
-
-    if (isPaused) {
-        return emptyResult;
-    }
-
-    // Skip if already running (unless full mode or immediate request)
-    const bypassRunningCheck = fullMode || immediateEnrichmentRequested;
-    if (isRunning && !bypassRunningCheck) {
-        return emptyResult;
-    }
-
-    // Enforce minimum interval (unless full mode or immediate request)
+    if (isRunning && !bypass) return false;
     const now = Date.now();
-    if (!bypassRunningCheck && now - lastRunTime < MIN_INTERVAL_MS) {
-        return emptyResult;
-    }
-
-    if (shouldSkipEnrichmentSnapshot(currentState, bypassRunningCheck)) {
+    if (!bypass && now - lastRunTime < MIN_INTERVAL_MS) return false;
+    if (shouldSkipEnrichmentSnapshot(state, bypass)) {
         consecutiveSystemFailures = 0;
-        return emptyResult;
+        return false;
     }
-
     immediateEnrichmentRequested = false;
     lastRunTime = now;
     isRunning = true;
+    return true;
+}
 
-    let artistsProcessed = 0;
-    let tracksProcessed = 0;
-    let audioQueued = 0;
-    let startingProgress: Awaited<
-        ReturnType<typeof getEnrichmentProgress>
-    > | null = null;
-    let hadOutstandingWorkAtCycleStart = true;
-    let cycleHadError = false;
+async function skipCompletedCycle(): Promise<boolean> {
+    const state = await enrichmentStateService.getState();
+    if (
+        isPaused ||
+        isStopping ||
+        state?.status === "paused" ||
+        state?.status === "stopping"
+    )
+        return true;
+    if (state?.pendingMoodBucketBackfill || state?.moodBucketBackfillInProgress)
+        return false;
+    if (state?.status !== "idle" || state.currentPhase !== null) {
+        await enrichmentStateService.updateState({
+            status: "idle",
+            currentPhase: null,
+        });
+    }
+    return true;
+}
 
+async function readCycleStart(bypass: boolean): Promise<CycleStart> {
+    let progress: CycleProgress | null = null;
     try {
-        startingProgress = await getEnrichmentProgress();
-        hadOutstandingWorkAtCycleStart = !startingProgress.isFullyComplete;
-
-        // Skip phase churn when the system is already fully complete and no
-        // completion follow-up work is queued (for example mood-bucket backfill).
-        if (!bypassRunningCheck && startingProgress.isFullyComplete) {
-            const currentState = await enrichmentStateService.getState();
-            const hasPendingCompletionFollowUp =
-                currentState?.pendingMoodBucketBackfill === true ||
-                currentState?.moodBucketBackfillInProgress === true;
-
-            if (!hasPendingCompletionFollowUp) {
-                if (
-                    currentState?.status !== "idle" ||
-                    currentState?.currentPhase !== null
-                ) {
-                    await enrichmentStateService.updateState({
-                        status: "idle",
-                        currentPhase: null,
-                    });
-                }
-                consecutiveSystemFailures = 0;
-                isRunning = false;
-                return emptyResult;
-            }
+        progress = await getEnrichmentProgress();
+        if (
+            !bypass &&
+            progress.isFullyComplete &&
+            (await skipCompletedCycle())
+        ) {
+            return { progress, skip: true };
         }
     } catch (error) {
         log.warn(
@@ -529,362 +492,194 @@ async function runEnrichmentCycle(fullMode: boolean): Promise<{
             error,
         );
     }
+    return { progress, skip: false };
+}
 
+async function runAnalysisPhases(run: CycleRun): Promise<boolean> {
+    if (!config.features.audioAnalysis) return true;
+    const audio = await runPhase("audio", executeAudioPhase);
+    if (audio === null) return false;
+    run.counts.audioQueued = audio;
+    run.processed ||= audio > 0;
+    const vibe = await runPhase("vibe", executeVibePhase);
+    if (vibe === null) return false;
+    run.processed ||= vibe > 0;
+    return true;
+}
+
+// Each phase can report zero items or halt the cycle. A halt must bypass all remaining phases and follow-up work.
+async function runCyclePhases(run: CycleRun): Promise<boolean> {
+    const artists = await runPhase("artists", executeArtistsPhase);
+    if (artists === null) return false;
+    run.counts.artists = artists;
+    run.processed ||= artists > 0;
+    const tracks = await runPhase("tracks", executeMoodTagsPhase);
+    if (tracks === null) return false;
+    run.counts.tracks = tracks;
+    run.processed ||= tracks > 0;
+    if (!(await runAnalysisPhases(run))) return false;
+    const podcasts = await runPhase("podcasts", executePodcastRefreshPhase);
+    if (podcasts === null) return false;
+    run.processed ||= podcasts > 0;
+    return true;
+}
+
+function logCycleProgress(progress: CycleProgress, showVibe: boolean): void {
+    log.debug(`\nEnrichment Progress`);
+    log.debug(
+        `   Artists: ${progress.artists.completed}/${progress.artists.total} (${progress.artists.progress}%)`,
+    );
+    log.debug(
+        `   Track Tags: ${progress.trackTags.enriched}/${progress.trackTags.total} (${progress.trackTags.progress}%)`,
+    );
+    log.debug(
+        `   Audio Analysis: ${progress.audioAnalysis.completed}/${progress.audioAnalysis.total} (${progress.audioAnalysis.progress}%) [background]`,
+    );
+    if (showVibe) {
+        log.debug(
+            `   Vibe Embeddings: ${progress.clapEmbeddings.completed}/${progress.clapEmbeddings.total} (${progress.clapEmbeddings.progress}%) [background]`,
+        );
+    }
+    log.debug("");
+}
+
+async function reportCycleProgress(showVibe: boolean): Promise<void> {
+    enrichmentProgressMemo.invalidate();
     try {
-        // Run phases sequentially, halting if stopped/paused
-        const artistResult = await runPhase("artists", executeArtistsPhase);
-        if (artistResult === null) {
-            consecutiveSystemFailures = 0;
-            return { artists: 0, tracks: 0, audioQueued: 0 };
-        }
-        artistsProcessed = artistResult;
-        lastCycleProcessedWork ||= artistsProcessed > 0;
-
-        const trackResult = await runPhase("tracks", executeMoodTagsPhase);
-        if (trackResult === null) {
-            consecutiveSystemFailures = 0;
-            return { artists: artistsProcessed, tracks: 0, audioQueued: 0 };
-        }
-        tracksProcessed = trackResult;
-        lastCycleProcessedWork ||= tracksProcessed > 0;
-
-        // Steps 3-4 (audio analysis + vibe embeddings queueing) are gated by
-        // the coarse AUDIO_ANALYSIS_ENABLED feature flag.
-        let vibeQueued = 0;
-        if (config.features.audioAnalysis) {
-            const audioResult = await runPhase("audio", executeAudioPhase);
-            if (audioResult === null) {
-                consecutiveSystemFailures = 0;
-                return {
-                    artists: artistsProcessed,
-                    tracks: tracksProcessed,
-                    audioQueued: 0,
-                };
-            }
-            audioQueued = audioResult;
-            lastCycleProcessedWork ||= audioQueued > 0;
-
-            const vibeResult = await runPhase("vibe", executeVibePhase);
-            if (vibeResult === null) {
-                consecutiveSystemFailures = 0;
-                return {
-                    artists: artistsProcessed,
-                    tracks: tracksProcessed,
-                    audioQueued,
-                };
-            }
-            vibeQueued = vibeResult;
-            lastCycleProcessedWork ||= vibeQueued > 0;
-        }
-
-        // Podcast refresh phase -- only runs if subscriptions exist
-        const podcastsProcessed =
-            (await runPhase("podcasts", executePodcastRefreshPhase)) ?? 0;
-        lastCycleProcessedWork ||= podcastsProcessed > 0;
-
-        const features = await featureDetection.getFeatures();
-
-        // Log progress (only if work was done)
-        const processedWorkThisCycle =
-            artistsProcessed > 0 ||
-            tracksProcessed > 0 ||
-            audioQueued > 0 ||
-            vibeQueued > 0 ||
-            podcastsProcessed > 0;
-        lastCycleProcessedWork = processedWorkThisCycle;
-        if (processedWorkThisCycle) {
-            enrichmentProgressMemo.invalidate();
-            try {
-                const progress = await getEnrichmentProgress();
-                log.debug(`\nEnrichment Progress`);
-                log.debug(
-                    `   Artists: ${progress.artists.completed}/${progress.artists.total} (${progress.artists.progress}%)`,
-                );
-                log.debug(
-                    `   Track Tags: ${progress.trackTags.enriched}/${progress.trackTags.total} (${progress.trackTags.progress}%)`,
-                );
-                log.debug(
-                    `   Audio Analysis: ${progress.audioAnalysis.completed}/${progress.audioAnalysis.total} (${progress.audioAnalysis.progress}%) [background]`,
-                );
-                if (features.vibeEmbeddings) {
-                    log.debug(
-                        `   Vibe Embeddings: ${progress.clapEmbeddings.completed}/${progress.clapEmbeddings.total} (${progress.clapEmbeddings.progress}%) [background]`,
-                    );
-                }
-                log.debug("");
-
-                // Update state with progress
-                await enrichmentStateService.updateState({
-                    artists: {
-                        total: progress.artists.total,
-                        completed: progress.artists.completed,
-                        failed: progress.artists.failed,
-                    },
-                    tracks: {
-                        total: progress.trackTags.total,
-                        completed: progress.trackTags.enriched,
-                        failed: 0,
-                    },
-                    audio: {
-                        total: progress.audioAnalysis.total,
-                        completed: progress.audioAnalysis.completed,
-                        failed: progress.audioAnalysis.failed,
-                        processing: progress.audioAnalysis.processing,
-                    },
-                    completionNotificationSent: false, // Reset flag when new work is processed
-                });
-            } catch (error) {
-                log.warn(
-                    "Failed to read/update enrichment progress after processing batch; continuing cycle:",
-                    error,
-                );
-            }
-
-            // Reset session failure counter when new work begins
-            sessionFailureCount = { artists: 0, tracks: 0, audio: 0 };
-        }
-
-        // Accumulate cycle failures into session counter before resetting
-        sessionFailureCount.artists += currentBatchFailures.artists.length;
-        sessionFailureCount.tracks += currentBatchFailures.tracks.length;
-        sessionFailureCount.audio += currentBatchFailures.audio.length;
-
-        // Reset batch failures (failures are viewable in Settings > Enrichment)
-        currentBatchFailures = { artists: [], tracks: [], audio: [] };
-
-        // If everything is complete, mark as idle and send notification (only once)
-        let progress: Awaited<ReturnType<typeof getEnrichmentProgress>>;
-        if (
-            !processedWorkThisCycle &&
-            startingProgress &&
-            !startingProgress.isFullyComplete
-        ) {
-            enrichmentProgressMemo.invalidate();
-        }
-        try {
-            progress = await getEnrichmentProgress();
-        } catch (error) {
-            log.warn(
-                "Failed to read completion progress snapshot; skipping completion-specific post-processing for this cycle:",
-                error,
-            );
-            return {
-                artists: artistsProcessed,
-                tracks: tracksProcessed,
-                audioQueued,
-            };
-        }
-
-        // Clear mixes cache when core enrichment completes (artist images now available)
-        if (progress.coreComplete) {
-            const state = await enrichmentStateService.getState();
-            if (!state?.coreCacheCleared) {
-                try {
-                    const redisInstance = getRedis();
-                    const mixKeys = await scanRedisKeys(
-                        redisInstance,
-                        "mixes:*",
-                    );
-                    if (mixKeys.length > 0) {
-                        await redisInstance.del(...mixKeys);
-                        log.info(
-                            `Cleared ${mixKeys.length} mix cache entries after core enrichment complete`,
-                        );
-                    }
-                    await enrichmentStateService.updateState({
-                        coreCacheCleared: true,
-                    });
-                } catch (error) {
-                    log.error(
-                        "Failed to clear mix cache on core complete:",
-                        error,
-                    );
-                }
-            }
-        }
-
-        if (!progress.isFullyComplete) {
-            await repointBackgroundPhase(progress);
-        }
-
-        if (progress.isFullyComplete) {
-            await enrichmentStateService.updateState({
-                status: "idle",
-                currentPhase: null,
-            });
-
-            const stateBeforeMoodBackfill =
-                await enrichmentStateService.getState();
-            if (
-                stateBeforeMoodBackfill?.pendingMoodBucketBackfill &&
-                !stateBeforeMoodBackfill?.moodBucketBackfillInProgress
-            ) {
-                try {
-                    await enrichmentStateService.updateState({
-                        moodBucketBackfillInProgress: true,
-                    });
-
-                    log.info(
-                        "Running automatic mood bucket backfill after full enrichment completion...",
-                    );
-                    const backfillResult =
-                        await moodBucketService.backfillAllTracks();
-                    log.info(
-                        `Mood bucket backfill complete: processed=${backfillResult.processed}, assigned=${backfillResult.assigned}`,
-                    );
-
-                    await enrichmentStateService.updateState({
-                        pendingMoodBucketBackfill: false,
-                        moodBucketBackfillInProgress: false,
-                    });
-                } catch (error) {
-                    log.error(
-                        "Automatic mood bucket backfill failed (will retry on next fully-complete cycle):",
-                        error,
-                    );
-                    await enrichmentStateService.updateState({
-                        moodBucketBackfillInProgress: false,
-                    });
-                }
-            }
-
-            // Clear mixes cache again when fully complete (audio analysis done)
-            const stateBeforeNotify = await enrichmentStateService.getState();
-            if (!stateBeforeNotify?.fullCacheCleared) {
-                try {
-                    const redisInstance = getRedis();
-                    const mixKeys = await scanRedisKeys(
-                        redisInstance,
-                        "mixes:*",
-                    );
-                    if (mixKeys.length > 0) {
-                        await redisInstance.del(...mixKeys);
-                        log.info(
-                            `Cleared ${mixKeys.length} mix cache entries after full enrichment complete`,
-                        );
-                    }
-                    await enrichmentStateService.updateState({
-                        fullCacheCleared: true,
-                    });
-                } catch (error) {
-                    log.error(
-                        "Failed to clear mix cache on full complete:",
-                        error,
-                    );
-                }
-            }
-
-            // Send completion notification only if not already sent
-            const state = await enrichmentStateService.getState();
-            const totalSessionFailures =
-                sessionFailureCount.artists +
-                sessionFailureCount.tracks +
-                sessionFailureCount.audio;
-            const shouldSendCompletionNotification =
-                hadOutstandingWorkAtCycleStart ||
-                processedWorkThisCycle ||
-                totalSessionFailures > 0;
-
-            if (!state?.completionNotificationSent) {
-                if (!shouldSendCompletionNotification) {
-                    await enrichmentStateService.updateState({
-                        completionNotificationSent: true,
-                    });
-                    log.debug(
-                        "Skipped completion notification (already complete at cycle start, no new work)",
-                    );
-                    return {
-                        artists: artistsProcessed,
-                        tracks: tracksProcessed,
-                        audioQueued,
-                    };
-                }
-
-                try {
-                    const { notificationService } =
-                        await import("../services/notificationService");
-                    // Get all users to notify (in a multi-user system, notify everyone)
-                    const users = await prisma.user.findMany({
-                        select: { id: true },
-                    });
-
-                    for (const user of users) {
-                        if (totalSessionFailures > 0) {
-                            const parts: string[] = [];
-                            if (sessionFailureCount.artists > 0)
-                                parts.push(
-                                    `${sessionFailureCount.artists} artist(s)`,
-                                );
-                            if (sessionFailureCount.tracks > 0)
-                                parts.push(
-                                    `${sessionFailureCount.tracks} track(s)`,
-                                );
-                            if (sessionFailureCount.audio > 0)
-                                parts.push(
-                                    `${sessionFailureCount.audio} audio analysis`,
-                                );
-
-                            await notificationService.create({
-                                userId: user.id,
-                                type: "error",
-                                title: "Enrichment Completed with Errors",
-                                message: `${totalSessionFailures} failures: ${parts.join(", ")}. Check Settings > Enrichment for details.`,
-                            });
-                        }
-
-                        await notificationService.notifySystem(
-                            user.id,
-                            "Enrichment Complete",
-                            `Enriched ${progress.artists.completed} artists, ${progress.trackTags.enriched} tracks, ${progress.audioAnalysis.completed} audio analyses`,
-                        );
-                    }
-
-                    // Mark notification as sent
-                    await enrichmentStateService.updateState({
-                        completionNotificationSent: true,
-                    });
-                    log.debug("Completion notification sent");
-                } catch (error) {
-                    log.error("Failed to send completion notification:", error);
-                }
-            } else {
-                log.debug("Completion notification already sent, skipping");
-            }
-        }
+        const progress = await getEnrichmentProgress();
+        logCycleProgress(progress, showVibe);
+        await enrichmentStateService.updateState({
+            artists: {
+                total: progress.artists.total,
+                completed: progress.artists.completed,
+                failed: progress.artists.failed,
+            },
+            tracks: {
+                total: progress.trackTags.total,
+                completed: progress.trackTags.enriched,
+                failed: 0,
+            },
+            audio: {
+                total: progress.audioAnalysis.total,
+                completed: progress.audioAnalysis.completed,
+                failed: progress.audioAnalysis.failed,
+                processing: progress.audioAnalysis.processing,
+            },
+            completionNotificationSent: false, // Reset flag when new work is processed
+        });
     } catch (error) {
-        cycleHadError = true;
-        log.error("Cycle error:", error);
+        log.warn(
+            "Failed to read/update enrichment progress after processing batch; continuing cycle:",
+            error,
+        );
+    }
+}
 
-        // Increment system failure counter
-        consecutiveSystemFailures++;
+function collectBatchFailures(processed: boolean): void {
+    if (processed) sessionFailureCount = { artists: 0, tracks: 0, audio: 0 };
+    sessionFailureCount.artists += currentBatchFailures.artists.length;
+    sessionFailureCount.tracks += currentBatchFailures.tracks.length;
+    sessionFailureCount.audio += currentBatchFailures.audio.length;
 
-        // Circuit breaker: Stop recording system failures after threshold
-        // This prevents infinite error loops when state management fails
-        if (consecutiveSystemFailures <= MAX_CONSECUTIVE_SYSTEM_FAILURES) {
-            // Record system-level failure
-            await enrichmentFailureService
-                .recordFailure({
-                    entityType: "artist", // Generic type for system errors
-                    entityId: "system",
-                    entityName: "Enrichment System",
-                    errorMessage: toErrorMessage(error),
-                    errorCode: "SYSTEM_ERROR",
-                })
-                .catch((err) => log.error("Failed to record failure:", err));
-        } else {
-            log.error(
-                `Circuit breaker triggered - ${consecutiveSystemFailures} consecutive system failures. ` +
-                    `Suppressing further error recording to prevent infinite loop.`,
-            );
+    // Reset batch failures (failures are viewable in Settings > Enrichment)
+    currentBatchFailures = { artists: [], tracks: [], audio: [] };
+}
+
+async function readCompletionProgress(
+    start: CycleProgress | null,
+    processed: boolean,
+): Promise<CycleProgress | null> {
+    if (!processed && start && !start.isFullyComplete)
+        enrichmentProgressMemo.invalidate();
+    try {
+        return await getEnrichmentProgress();
+    } catch (error) {
+        log.warn(
+            "Failed to read completion progress snapshot; skipping completion-specific post-processing for this cycle:",
+            error,
+        );
+        return null;
+    }
+}
+
+async function finishCycle(
+    start: CycleProgress | null,
+    processed: boolean,
+): Promise<void> {
+    const features = await featureDetection.getFeatures();
+    if (processed) await reportCycleProgress(features.vibeEmbeddings);
+    collectBatchFailures(processed);
+    const progress = await readCompletionProgress(start, processed);
+    if (!progress || (await shouldHaltCycle())) return;
+    if (progress.coreComplete) await clearCompletedMixes("core", getRedis);
+    if (await shouldHaltCycle()) return;
+    if (!progress.isFullyComplete) {
+        await repointBackgroundPhase(progress);
+        return;
+    }
+    await completeEnrichment(
+        {
+            hadWork: !start?.isFullyComplete || processed,
+            artists: progress.artists.completed,
+            tracks: progress.trackTags.enriched,
+            audio: progress.audioAnalysis.completed,
+            failures: { ...sessionFailureCount },
+        },
+        getRedis,
+    );
+}
+
+async function recordCycleFailure(error: unknown): Promise<void> {
+    log.error("Cycle error:", error);
+
+    // Increment system failure counter
+    consecutiveSystemFailures++;
+
+    // Circuit breaker: Stop recording system failures after threshold
+    // This prevents infinite error loops when state management fails
+    if (consecutiveSystemFailures <= MAX_CONSECUTIVE_SYSTEM_FAILURES) {
+        // Record system-level failure
+        await enrichmentFailureService
+            .recordFailure({
+                entityType: "artist", // Generic type for system errors
+                entityId: "system",
+                entityName: "Enrichment System",
+                errorMessage: toErrorMessage(error),
+                errorCode: "SYSTEM_ERROR",
+            })
+            .catch((err) => log.error("Failed to record failure:", err));
+    } else {
+        log.error(
+            `Circuit breaker triggered - ${consecutiveSystemFailures} consecutive system failures. ` +
+                `Suppressing further error recording to prevent infinite loop.`,
+        );
+    }
+}
+
+/** Run one ordered cycle, preserving the counts from each completed phase on halt. */
+async function runEnrichmentCycle(fullMode: boolean): Promise<CycleResult> {
+    const counts = { artists: 0, tracks: 0, audioQueued: 0 };
+    const bypass = fullMode || immediateEnrichmentRequested;
+    if (!(await admitCycle(bypass))) return counts;
+    const run = { counts, processed: false };
+    try {
+        if (isPaused) return counts;
+        const { progress, skip } = await readCycleStart(bypass);
+        if (
+            !(await shouldHaltCycle()) &&
+            !skip &&
+            (await runCyclePhases(run))
+        ) {
+            await finishCycle(progress, run.processed);
         }
+        consecutiveSystemFailures = 0;
+    } catch (error) {
+        await recordCycleFailure(error);
     } finally {
+        lastCycleProcessedWork = run.processed;
         isRunning = false;
     }
-
-    if (!cycleHadError) {
-        consecutiveSystemFailures = 0;
-    }
-    return { artists: artistsProcessed, tracks: tracksProcessed, audioQueued };
+    return counts;
 }
 
 /**
