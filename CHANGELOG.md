@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Mood backfills and individual assignments use the same transaction per track. Reanalysis drops obsolete moods, and removing an earlier track does not skip the next page.
 - Podcast refreshes save feed metadata and episodes together so failed inserts and delayed replies cannot hide new episodes or overwrite a newer refresh.
 - Enrichment controls and progress updates check the current Redis state before writing. A lost reply cannot replay an older pause over a newer stop or restart.
 - Pausing or stopping enrichment during podcast refresh or progress checks prevents the cycle from starting completion work or reopening a background phase.

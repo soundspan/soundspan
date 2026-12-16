@@ -135,7 +135,7 @@ Programmatic playlist service behavior is covered by
 | Enrichment               | `src/workers/__tests__/unifiedEnrichmentRuntime.test.ts`, `src/workers/__tests__/moodBucketWorker.test.ts`, `src/services/__tests__/enrichmentState.test.ts`, `src/services/__tests__/enrichmentSnapshot.test.ts`, `src/services/__tests__/enrichmentCommit.test.ts`, `src/utils/__tests__/ioredis.test.ts`, `src/utils/__tests__/ioredisErrors.test.ts`, `artistEnrichmentMbidConflict.test.ts`                                                                                                  |
 | Health                   | `apiEntrypointRuntime.test.ts` (health routes and their mount order)                                                                                                                                                                                             |
 | Listen Together          | `listenTogether*.test.ts` (9 files)                                                                                                                                                                                          |
-| Mood                     | `moodBucket*.test.ts` (2 files)                                                                                                                                                                                              |
+| Mood                     | `moodBucketWorkerReconciliationContract.test.ts`, `src/services/__tests__/moodBucketService.test.ts`                                                                                                                                                                                              |
 | Playlists                | `programmaticPlaylistArtistCap.test.ts`                                                                                                                                                                                      |
 | Prisma                   | `prismaBinaryTargetContract.test.ts`, `src/utils/__tests__/prismaRetry.test.ts`, `src/services/__tests__/moodBucketService.test.ts`, `src/workers/__tests__/unifiedEnrichmentRuntime.test.ts`, `src/services/__tests__/notificationService.test.ts`, `src/workers/__tests__/organizeSingles.test.ts`                                                                                                                                           |
 | Queue                    | `queueCleanerPrismaRetryContract.test.ts`                                                                                                                                                                                    |
@@ -145,6 +145,11 @@ Programmatic playlist service behavior is covered by
 
 - `npm --prefix backend test -- --runInBand enrichmentState.test.ts enrichmentSnapshot.test.ts enrichmentCommit.test.ts` covers transition decisions, parallel updates and lost acknowledgements.
 - Use a [disposable Redis database](TESTING.md#scale-smoke-tier) with a nonzero database number in `INTEGRATION_REDIS_URL`. Run `npm --prefix backend run test:scale -- --runTestsByPath tests-integration/enrichmentCommit.scale.integration.test.ts` for the stored state and the order of notifications on both channels.
+
+### Mood assignments
+
+- `npm --prefix backend test -- --runInBand moodBucketService.test.ts moodBucketWorker.test.ts` covers retry budgets, shutdown and individual and bulk assignments.
+- Use the [disposable PostgreSQL procedure](TESTING.md#backend-postgresql-integration) for `tests-integration/moodBucketWritesPostgres.integration.test.ts`. The tests cover competing writes, missing rows, score cleanup and page boundaries.
 
 ### Scheduler claims and shutdown
 

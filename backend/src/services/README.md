@@ -19,6 +19,10 @@ Writes, transaction callbacks and other client operations run once. A connection
 
 The feed parser runs outside a database transaction. The refresh service retries only the initial read. It checks the stored URL, validators and refresh timestamp when updating a podcast. Feed metadata and episode inserts commit together. A concurrent change rejects the response. Fetch the current state before retrying an interrupted refresh.
 
+## Mood assignments
+
+Individual assignments and backfills use the same score writer. Each transaction locks one track, rechecks the analysis inputs and replaces only the known mood scores. A missing or changed analysis leaves its scores untouched. Reads can retry. A caller must check current state after a failed write. Backfills read up to 100 tracks in ID order per page. A run that exceeds 100,000 pages reports an error. Earlier transactions remain committed.
+
 ## Service Modules
 
 | Service File | Area |
