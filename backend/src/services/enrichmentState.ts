@@ -22,6 +22,7 @@ import {
 } from "./enrichmentCommit";
 import {
     initialEnrichmentState,
+    InvalidEnrichmentSnapshot,
     isCurrentItemPatch,
     readEnrichmentSnapshot,
     transitionEnrichment,
@@ -103,10 +104,14 @@ class EnrichmentStateService {
         throw new Error("Enrichment Redis retry limit exhausted");
     }
 
-    private async readSnapshot() {
-        const raw = await this.withRetry("redis", "getState", (client) =>
+    private readRawState() {
+        return this.withRetry("redis", "getState", (client) =>
             client.get(ENRICHMENT_STATE_KEY),
         );
+    }
+
+    private async readSnapshot() {
+        const raw = await this.readRawState();
         return { raw, state: readEnrichmentSnapshot(raw) };
     }
 
@@ -134,15 +139,33 @@ class EnrichmentStateService {
         }
     }
 
-    /** Start a new cycle without replacing changes made after the read. */
-    async initializeState(): Promise<EnrichmentState> {
-        const { raw } = await this.readSnapshot();
+    /** Only the startup claim owner may replace a malformed snapshot. */
+    async initializeState(
+        startupClaim?: EnrichmentChange["startupClaim"],
+    ): Promise<EnrichmentState> {
+        const raw = await this.readRawState();
+        let repairClaim: EnrichmentChange["startupClaim"];
+        try {
+            const current = readEnrichmentSnapshot(raw);
+            if (
+                startupClaim &&
+                (current?.status === "paused" || current?.status === "stopping")
+            )
+                return current;
+        } catch (error) {
+            if (!startupClaim || !(error instanceof InvalidEnrichmentSnapshot))
+                throw error;
+            repairClaim = startupClaim;
+        }
         const state = initialEnrichmentState(new Date().toISOString());
         await this.commit("initializeState", {
             key: ENRICHMENT_STATE_KEY,
             expected: raw,
             next: serialize(state),
+            startupClaim: repairClaim,
         });
+        if (repairClaim)
+            log.warn("Replaced invalid enrichment state at worker startup");
         return state;
     }
 

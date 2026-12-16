@@ -12,14 +12,13 @@ function createStateClient() {
     const commands: string[] = [];
     async function apply(
         _script: string,
-        _count: number,
+        keyCount: number,
         _key: string,
-        expected: string,
-        next: string,
-        command: string,
-        first: string,
-        second: string,
+        ...args: string[]
     ) {
+        const [expected, next, command, first, second] = args.slice(
+            keyCount - 1,
+        );
         if ((stored ?? "") === next) return 2;
         if ((stored ?? "") !== expected) return 0;
         stored = next || null;
@@ -515,6 +514,69 @@ describe("enrichment confirmation and shutdown", () => {
         expect((await result)[0].status).toBe("rejected");
         expect(await service.getState()).toEqual(next);
     });
+
+    it.each(["", "test-private-marker", '{"status":"idle"}'])(
+        "repairs an invalid snapshot only at claimed startup (%s)",
+        async (raw) => {
+            const {
+                enrichmentStateService: service,
+                stateClient,
+                logger,
+            } = loadService();
+            stateClient.__setRaw(raw);
+            await expect(service.initializeState()).rejects.toThrow(
+                "Invalid enrichment state",
+            );
+            await expect(service.clear()).rejects.toThrow(
+                "Invalid enrichment state",
+            );
+            await service.initializeState({
+                key: "claim",
+                token: "test-token",
+            });
+            expect((await service.getState()).status).toBe("running");
+            expect(logger.warn.mock.calls).toEqual([
+                ["Replaced invalid enrichment state at worker startup"],
+            ]);
+        },
+    );
+
+    it("keeps healthy startup on the ordinary single-key state update", async () => {
+        const { enrichmentStateService: service, stateClient } = loadService();
+        await service.initializeState({ key: "claim", token: "worker" });
+        expect(stateClient.eval.mock.calls[0][1]).toBe(1);
+        expect((await service.getState()).status).toBe("running");
+    });
+
+    it.each(["pause", "stop"])(
+        "preserves a stored %s at startup",
+        async (command) => {
+            const { enrichmentStateService: service } = loadService();
+            await service.initializeState();
+            const controlled = await service[command]();
+            await service.initializeState({ key: "claim", token: "worker" });
+            expect(await service.getState()).toEqual(controlled);
+        },
+    );
+
+    it.each(["pause", "stop"])(
+        "rejects startup when %s lands between read and write",
+        async (command) => {
+            const { enrichmentStateService: service, stateClient } =
+                loadService();
+            await service.initializeState();
+            stateClient.eval.mockImplementationOnce(async (...args) => {
+                await service[command]();
+                return stateClient.apply(...args);
+            });
+            await expect(
+                service.initializeState({ key: "claim", token: "worker" }),
+            ).rejects.toThrow("Enrichment state changed");
+            expect((await service.getState()).status).toBe(
+                command === "pause" ? "paused" : "stopping",
+            );
+        },
+    );
 
     it("fails closed on malformed stored state even when a command is requested", async () => {
         const {
