@@ -1,5 +1,7 @@
-import type { Prisma } from "@prisma/client";
 import { randomUUID } from "node:crypto";
+import { Prisma } from "@prisma/client";
+import { z } from "zod";
+import { MAX_PAGE_ITEMS } from "../../services/federationClient";
 import type {
     AlbumEnvelope,
     ArtistEnvelope,
@@ -10,22 +12,66 @@ import type {
 } from "./federationSyncPage";
 import { syncedFederationTrackValues } from "./federationSyncTrackValues";
 
-/** Transaction-scoped raw-write surface used by federation page upserts. */
+/** Only the three catalog page statements have access to this transaction surface. */
 export type FederationPageWriteClient = Pick<
     Prisma.TransactionClient,
-    "$executeRaw"
+    "$queryRaw"
 >;
 
-function serializedPayload(rows: readonly object[]): string[] {
-    return rows.map((row) => JSON.stringify(row));
+const identity = z.object({
+    id: z.string().min(1),
+    remoteId: z.string().min(1),
+    peerId: z.string().min(1),
+});
+const storedArtist = identity.extend({ mbid: z.string().min(1) });
+const storedAlbum = identity.extend({
+    rgMbid: z.string().min(1),
+    artistId: z.string().min(1),
+});
+const storedTrack = identity.extend({ audioHash: z.string().nullable() });
+type PageInput = { item: { id: string } };
+
+function serializedPayload<Input extends PageInput>(
+    rows: readonly Input[],
+    fields: (row: Input) => object,
+): string[] {
+    if (rows.length > MAX_PAGE_ITEMS)
+        throw new RangeError("Federation page exceeded the item bound");
+    const keys = new Set<string>();
+    return rows.map((row) => {
+        if (keys.has(row.item.id))
+            throw new Error("Duplicate federation page identity");
+        keys.add(row.item.id);
+        return JSON.stringify(fields(row));
+    });
 }
 
-function assertAffectedRows(actual: number, expected: number): void {
-    if (actual !== expected) {
-        throw new Error(
-            `Federation page upsert affected ${actual} of ${expected} rows`,
-        );
+// ON CONFLICT can keep a row inserted after preload. RETURNING order is unspecified.
+function confirmedRows<Row extends z.infer<typeof identity>>(
+    peerId: string,
+    rows: readonly PageInput[],
+    returned: unknown,
+    schema: z.ZodType<Row>,
+): Omit<Row, "peerId">[] {
+    if (!Array.isArray(returned) || returned.length !== rows.length)
+        throw new Error("Invalid federation page result");
+    const byRemoteId = new Map<string, Omit<Row, "peerId">>();
+    const localIds = new Set<string>();
+    for (const value of returned) {
+        const parsed = schema.safeParse(value);
+        if (!parsed.success || parsed.data.peerId !== peerId)
+            throw new Error("Invalid federation page result");
+        const { peerId: _peerId, ...row } = parsed.data;
+        if (localIds.has(row.id) || byRemoteId.has(row.remoteId))
+            throw new Error("Invalid federation page result");
+        localIds.add(row.id);
+        byRemoteId.set(row.remoteId, row);
     }
+    return rows.map(({ item }) => {
+        const row = byRemoteId.get(item.id);
+        if (!row) throw new Error("Invalid federation page result");
+        return row;
+    });
 }
 
 /** Upserts one bounded artist page through one parameter-bound statement. */
@@ -39,23 +85,16 @@ export async function upsertFederationArtistPage(
     }[],
 ): Promise<RemoteArtistRow[]> {
     if (rows.length === 0) return [];
-    const persisted = rows.map(({ item, mbid, existingId }) => ({
+    const payload = serializedPayload(rows, ({ item, mbid, existingId }) => ({
         id: existingId ?? `fed:${randomUUID()}`,
+        peerId,
         remoteId: item.id,
         mbid,
+        name: item.attributes.name,
+        normalizedName: item.attributes.normalizedName,
+        lastSynced: new Date(item.updatedAt).toISOString(),
     }));
-    const payload = serializedPayload(
-        rows.map(({ item, mbid }, index) => ({
-            id: persisted[index].id,
-            peerId,
-            remoteId: item.id,
-            mbid,
-            name: item.attributes.name,
-            normalizedName: item.attributes.normalizedName,
-            lastSynced: new Date(item.updatedAt).toISOString(),
-        })),
-    );
-    const affected = await transaction.$executeRaw`
+    const stored = await transaction.$queryRaw<unknown>`
         WITH input AS (
             SELECT raw::jsonb AS value
             FROM unnest(${payload}::text[]) AS serialized(raw)
@@ -72,9 +111,9 @@ export async function upsertFederationArtistPage(
             "normalizedName" = EXCLUDED."normalizedName",
             "lastSynced" = EXCLUDED."lastSynced",
             "updatedAt" = NOW()
+        RETURNING id, "peerId", "remoteId", mbid
     `;
-    assertAffectedRows(affected, rows.length);
-    return persisted;
+    return confirmedRows(peerId, rows, stored, storedArtist);
 }
 
 /** Upserts one bounded album page through one parameter-bound statement. */
@@ -89,15 +128,10 @@ export async function upsertFederationAlbumPage(
     }[],
 ): Promise<RemoteAlbumRow[]> {
     if (rows.length === 0) return [];
-    const persisted = rows.map(({ item, artistId, rgMbid, existingId }) => ({
-        id: existingId ?? `fed:${randomUUID()}`,
-        remoteId: item.id,
-        artistId,
-        rgMbid,
-    }));
     const payload = serializedPayload(
-        rows.map(({ item, artistId, rgMbid }, index) => ({
-            id: persisted[index].id,
+        rows,
+        ({ item, artistId, rgMbid, existingId }) => ({
+            id: existingId ?? `fed:${randomUUID()}`,
             peerId,
             remoteId: item.id,
             artistId,
@@ -106,9 +140,9 @@ export async function upsertFederationAlbumPage(
             year: item.attributes.year,
             primaryType: item.attributes.primaryType,
             lastSynced: new Date(item.updatedAt).toISOString(),
-        })),
+        }),
     );
-    const affected = await transaction.$executeRaw`
+    const stored = await transaction.$queryRaw<unknown>`
         WITH input AS (
             SELECT raw::jsonb AS value
             FROM unnest(${payload}::text[]) AS serialized(raw)
@@ -128,56 +162,14 @@ export async function upsertFederationAlbumPage(
             "primaryType" = EXCLUDED."primaryType",
             "lastSynced" = EXCLUDED."lastSynced",
             "updatedAt" = NOW()
+        RETURNING id, "peerId", "remoteId", "artistId", "rgMbid"
     `;
-    assertAffectedRows(affected, rows.length);
-    return persisted;
+    return confirmedRows(peerId, rows, stored, storedAlbum);
 }
 
-function trackPayload(
-    peerId: string,
-    item: TrackEnvelope,
-    album: RemoteAlbumRow,
-    id: string,
-): object {
-    const values = syncedFederationTrackValues(item, album.id);
-    return {
-        id,
-        peerId,
-        remoteId: item.id,
-        ...values,
-        fileModified: values.fileModified.toISOString(),
-    };
-}
-
-/** Upserts one bounded track page through one parameter-bound statement. */
-export async function upsertFederationTrackPage(
-    transaction: FederationPageWriteClient,
-    peerId: string,
-    rows: readonly {
-        item: TrackEnvelope;
-        album: RemoteAlbumRow;
-        existing: RemoteTrackRow | null;
-    }[],
-): Promise<RemoteTrackRow[]> {
-    if (rows.length === 0) return [];
-    const persisted = rows.map(({ item, existing }) => ({
-        id: existing?.id ?? `fed:${randomUUID()}`,
-        remoteId: item.id,
-        audioHash:
-            item.attributes.audioHash === undefined
-                ? (existing?.audioHash ?? null)
-                : item.attributes.audioHash,
-    }));
-    const payload = serializedPayload(
-        rows.map(({ item, album }, index) =>
-            trackPayload(peerId, item, album, persisted[index].id),
-        ),
-    );
-    const affected = await transaction.$executeRaw`
-        WITH input AS (
-            SELECT raw::jsonb AS value
-            FROM unnest(${payload}::text[]) AS serialized(raw)
-        )
+// Look up a conflicting input row once for all optional features. An omitted
+// field preserves its stored value. An explicit null clears that value.
+const TRACK_UPSERT = Prisma.sql`
         INSERT INTO "Track" AS target
             (id, "peerId", "remoteId", "albumId", title, "discNo", "trackNo",
              duration, mime, "fileSize", "fileModified", origin, "filePath",
@@ -227,35 +219,87 @@ export async function upsertFederationTrackPage(
             "fileSize" = EXCLUDED."fileSize", "fileModified" = EXCLUDED."fileModified",
             "recordingMbid" = EXCLUDED."recordingMbid", isrc = EXCLUDED.isrc,
             "audioHash" = EXCLUDED."audioHash",
-            bpm = CASE WHEN (SELECT value ? 'bpm' FROM input WHERE value->>'remoteId' = EXCLUDED."remoteId") THEN EXCLUDED.bpm ELSE target.bpm END,
-            "beatsCount" = CASE WHEN (SELECT value ? 'beatsCount' FROM input WHERE value->>'remoteId' = EXCLUDED."remoteId") THEN EXCLUDED."beatsCount" ELSE target."beatsCount" END,
-            key = CASE WHEN (SELECT value ? 'key' FROM input WHERE value->>'remoteId' = EXCLUDED."remoteId") THEN EXCLUDED.key ELSE target.key END,
-            "keyScale" = CASE WHEN (SELECT value ? 'keyScale' FROM input WHERE value->>'remoteId' = EXCLUDED."remoteId") THEN EXCLUDED."keyScale" ELSE target."keyScale" END,
-            "keyStrength" = CASE WHEN (SELECT value ? 'keyStrength' FROM input WHERE value->>'remoteId' = EXCLUDED."remoteId") THEN EXCLUDED."keyStrength" ELSE target."keyStrength" END,
-            energy = CASE WHEN (SELECT value ? 'energy' FROM input WHERE value->>'remoteId' = EXCLUDED."remoteId") THEN EXCLUDED.energy ELSE target.energy END,
-            loudness = CASE WHEN (SELECT value ? 'loudness' FROM input WHERE value->>'remoteId' = EXCLUDED."remoteId") THEN EXCLUDED.loudness ELSE target.loudness END,
-            "loudnessLufs" = CASE WHEN (SELECT value ? 'loudnessLufs' FROM input WHERE value->>'remoteId' = EXCLUDED."remoteId") THEN EXCLUDED."loudnessLufs" ELSE target."loudnessLufs" END,
-            "truePeakDb" = CASE WHEN (SELECT value ? 'truePeakDb' FROM input WHERE value->>'remoteId' = EXCLUDED."remoteId") THEN EXCLUDED."truePeakDb" ELSE target."truePeakDb" END,
-            "dynamicRange" = CASE WHEN (SELECT value ? 'dynamicRange' FROM input WHERE value->>'remoteId' = EXCLUDED."remoteId") THEN EXCLUDED."dynamicRange" ELSE target."dynamicRange" END,
-            danceability = CASE WHEN (SELECT value ? 'danceability' FROM input WHERE value->>'remoteId' = EXCLUDED."remoteId") THEN EXCLUDED.danceability ELSE target.danceability END,
-            valence = CASE WHEN (SELECT value ? 'valence' FROM input WHERE value->>'remoteId' = EXCLUDED."remoteId") THEN EXCLUDED.valence ELSE target.valence END,
-            arousal = CASE WHEN (SELECT value ? 'arousal' FROM input WHERE value->>'remoteId' = EXCLUDED."remoteId") THEN EXCLUDED.arousal ELSE target.arousal END,
-            instrumentalness = CASE WHEN (SELECT value ? 'instrumentalness' FROM input WHERE value->>'remoteId' = EXCLUDED."remoteId") THEN EXCLUDED.instrumentalness ELSE target.instrumentalness END,
-            acousticness = CASE WHEN (SELECT value ? 'acousticness' FROM input WHERE value->>'remoteId' = EXCLUDED."remoteId") THEN EXCLUDED.acousticness ELSE target.acousticness END,
-            speechiness = CASE WHEN (SELECT value ? 'speechiness' FROM input WHERE value->>'remoteId' = EXCLUDED."remoteId") THEN EXCLUDED.speechiness ELSE target.speechiness END,
-            "moodHappy" = CASE WHEN (SELECT value ? 'moodHappy' FROM input WHERE value->>'remoteId' = EXCLUDED."remoteId") THEN EXCLUDED."moodHappy" ELSE target."moodHappy" END,
-            "moodSad" = CASE WHEN (SELECT value ? 'moodSad' FROM input WHERE value->>'remoteId' = EXCLUDED."remoteId") THEN EXCLUDED."moodSad" ELSE target."moodSad" END,
-            "moodRelaxed" = CASE WHEN (SELECT value ? 'moodRelaxed' FROM input WHERE value->>'remoteId' = EXCLUDED."remoteId") THEN EXCLUDED."moodRelaxed" ELSE target."moodRelaxed" END,
-            "moodAggressive" = CASE WHEN (SELECT value ? 'moodAggressive' FROM input WHERE value->>'remoteId' = EXCLUDED."remoteId") THEN EXCLUDED."moodAggressive" ELSE target."moodAggressive" END,
-            "moodParty" = CASE WHEN (SELECT value ? 'moodParty' FROM input WHERE value->>'remoteId' = EXCLUDED."remoteId") THEN EXCLUDED."moodParty" ELSE target."moodParty" END,
-            "moodAcoustic" = CASE WHEN (SELECT value ? 'moodAcoustic' FROM input WHERE value->>'remoteId' = EXCLUDED."remoteId") THEN EXCLUDED."moodAcoustic" ELSE target."moodAcoustic" END,
-            "moodElectronic" = CASE WHEN (SELECT value ? 'moodElectronic' FROM input WHERE value->>'remoteId' = EXCLUDED."remoteId") THEN EXCLUDED."moodElectronic" ELSE target."moodElectronic" END,
-            "danceabilityMl" = CASE WHEN (SELECT value ? 'danceabilityMl' FROM input WHERE value->>'remoteId' = EXCLUDED."remoteId") THEN EXCLUDED."danceabilityMl" ELSE target."danceabilityMl" END,
+            (bpm, "beatsCount", key, "keyScale", "keyStrength", energy,
+             loudness, "loudnessLufs", "truePeakDb", "dynamicRange",
+             danceability, valence, arousal, instrumentalness, acousticness,
+             speechiness, "moodHappy", "moodSad", "moodRelaxed",
+             "moodAggressive", "moodParty", "moodAcoustic", "moodElectronic",
+             "danceabilityMl") = (
+                SELECT CASE WHEN value ? 'bpm' THEN EXCLUDED.bpm ELSE target.bpm END,
+                       CASE WHEN value ? 'beatsCount' THEN EXCLUDED."beatsCount" ELSE target."beatsCount" END,
+                       CASE WHEN value ? 'key' THEN EXCLUDED.key ELSE target.key END,
+                       CASE WHEN value ? 'keyScale' THEN EXCLUDED."keyScale" ELSE target."keyScale" END,
+                       CASE WHEN value ? 'keyStrength' THEN EXCLUDED."keyStrength" ELSE target."keyStrength" END,
+                       CASE WHEN value ? 'energy' THEN EXCLUDED.energy ELSE target.energy END,
+                       CASE WHEN value ? 'loudness' THEN EXCLUDED.loudness ELSE target.loudness END,
+                       CASE WHEN value ? 'loudnessLufs' THEN EXCLUDED."loudnessLufs" ELSE target."loudnessLufs" END,
+                       CASE WHEN value ? 'truePeakDb' THEN EXCLUDED."truePeakDb" ELSE target."truePeakDb" END,
+                       CASE WHEN value ? 'dynamicRange' THEN EXCLUDED."dynamicRange" ELSE target."dynamicRange" END,
+                       CASE WHEN value ? 'danceability' THEN EXCLUDED.danceability ELSE target.danceability END,
+                       CASE WHEN value ? 'valence' THEN EXCLUDED.valence ELSE target.valence END,
+                       CASE WHEN value ? 'arousal' THEN EXCLUDED.arousal ELSE target.arousal END,
+                       CASE WHEN value ? 'instrumentalness' THEN EXCLUDED.instrumentalness ELSE target.instrumentalness END,
+                       CASE WHEN value ? 'acousticness' THEN EXCLUDED.acousticness ELSE target.acousticness END,
+                       CASE WHEN value ? 'speechiness' THEN EXCLUDED.speechiness ELSE target.speechiness END,
+                       CASE WHEN value ? 'moodHappy' THEN EXCLUDED."moodHappy" ELSE target."moodHappy" END,
+                       CASE WHEN value ? 'moodSad' THEN EXCLUDED."moodSad" ELSE target."moodSad" END,
+                       CASE WHEN value ? 'moodRelaxed' THEN EXCLUDED."moodRelaxed" ELSE target."moodRelaxed" END,
+                       CASE WHEN value ? 'moodAggressive' THEN EXCLUDED."moodAggressive" ELSE target."moodAggressive" END,
+                       CASE WHEN value ? 'moodParty' THEN EXCLUDED."moodParty" ELSE target."moodParty" END,
+                       CASE WHEN value ? 'moodAcoustic' THEN EXCLUDED."moodAcoustic" ELSE target."moodAcoustic" END,
+                       CASE WHEN value ? 'moodElectronic' THEN EXCLUDED."moodElectronic" ELSE target."moodElectronic" END,
+                       CASE WHEN value ? 'danceabilityMl' THEN EXCLUDED."danceabilityMl" ELSE target."danceabilityMl" END
+                FROM input
+                WHERE value->>'remoteId' = EXCLUDED."remoteId"
+            ),
             "moodTags" = EXCLUDED."moodTags",
             "essentiaGenres" = EXCLUDED."essentiaGenres", "lastfmTags" = EXCLUDED."lastfmTags",
             origin = 'FEDERATED', "filePath" = NULL, "removedAt" = NULL,
             "updatedAt" = NOW()
+`;
+
+function trackPayload(
+    peerId: string,
+    item: TrackEnvelope,
+    album: RemoteAlbumRow,
+    id: string,
+): object {
+    const values = syncedFederationTrackValues(item, album.id);
+    return {
+        id,
+        peerId,
+        remoteId: item.id,
+        ...values,
+        fileModified: values.fileModified.toISOString(),
+    };
+}
+
+/** Upserts one bounded track page through one parameter-bound statement. */
+export async function upsertFederationTrackPage(
+    transaction: FederationPageWriteClient,
+    peerId: string,
+    rows: readonly {
+        item: TrackEnvelope;
+        album: RemoteAlbumRow;
+        existing: RemoteTrackRow | null;
+    }[],
+): Promise<RemoteTrackRow[]> {
+    if (rows.length === 0) return [];
+    const payload = serializedPayload(rows, ({ item, album, existing }) =>
+        trackPayload(
+            peerId,
+            item,
+            album,
+            existing?.id ?? `fed:${randomUUID()}`,
+        ),
+    );
+    const stored = await transaction.$queryRaw<unknown>`
+        WITH input AS (
+            SELECT raw::jsonb AS value
+            FROM unnest(${payload}::text[]) AS serialized(raw)
+        )
+        ${TRACK_UPSERT}
+        RETURNING id, "peerId", "remoteId", "audioHash"
     `;
-    assertAffectedRows(affected, rows.length);
-    return persisted;
+    return confirmedRows(peerId, rows, stored, storedTrack);
 }

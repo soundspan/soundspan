@@ -1,4 +1,13 @@
+import { mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Client } from "pg";
+import {
+    getCachedPeerTranscode,
+    identifyPeerTranscode,
+    publishPeerTranscode,
+} from "../src/services/federatedTranscodeCache";
+import { config } from "../src/config";
 import type { FederationEnvelope } from "../src/services/federationClient";
 import type {
     AlbumEnvelope,
@@ -12,6 +21,7 @@ import {
 } from "../src/workers/processors/federationSyncPersistence";
 import { processFederationSync } from "../src/workers/processors/federationSyncProcessor";
 import { prisma } from "../src/utils/db";
+import { createPrismaClient } from "../src/utils/prismaClientFactory";
 import {
     applyScaleMigrations,
     createScaleDatabase,
@@ -63,6 +73,8 @@ jest.mock("../src/services/embeddingSpaces", () => {
 });
 
 let mockAfterRebindRead: (() => Promise<void>) | undefined;
+let mockBeforeCacheRead: (() => Promise<void>) | undefined;
+let mockAfterTrackRead: (() => Promise<void>) | undefined;
 
 // Let a second connection commit immediately after a genuine candidate read.
 jest.mock("../src/utils/db", () => {
@@ -70,9 +82,22 @@ jest.mock("../src/utils/db", () => {
         jest.requireActual<typeof import("../src/utils/db")>("../src/utils/db");
     const prisma = original.prisma.$extends({
         query: {
+            transcodedFile: {
+                async findMany({ args, query }) {
+                    const before = mockBeforeCacheRead;
+                    mockBeforeCacheRead = undefined;
+                    await before?.();
+                    return query(args);
+                },
+            },
             track: {
                 async findMany({ args, query }) {
                     const rows = await query(args);
+                    if (args.where?.peerId && args.where.remoteId) {
+                        const after = mockAfterTrackRead;
+                        mockAfterTrackRead = undefined;
+                        await after?.();
+                    }
                     if (args.where?.origin === "FEDERATED") {
                         const after = mockAfterRebindRead;
                         mockAfterRebindRead = undefined;
@@ -471,6 +496,223 @@ async function checkReboundTrack(id: string, remoteId: string, index: number) {
     });
 }
 
+function measuredFeatures(index: number, version: number) {
+    if (version === 1)
+        return { bpm: index, beatsCount: index, key: "C", danceabilityMl: 0.5 };
+    if (index % 2 === 0)
+        return {
+            bpm: undefined,
+            beatsCount: null,
+            key: "G",
+            danceabilityMl: undefined,
+        };
+    return { bpm: null, beatsCount: 0, key: undefined, danceabilityMl: 0 };
+}
+
+function measuredRows(id: string, version: number) {
+    return Array.from({ length: 500 }, (_, index) => {
+        const key = id + "-" + index;
+        const title = key + "-v" + version;
+        const person = {
+            ...artist,
+            id: "a-" + key,
+            attributes: {
+                ...artist.attributes,
+                name: title,
+                mbid: "mb-" + key,
+            },
+        };
+        const release = {
+            ...album,
+            id: "b-" + key,
+            parentRef: person.id,
+            attributes: { ...album.attributes, title, rgMbid: "rg-" + key },
+        };
+        const song = {
+            ...track,
+            id: "t-" + key,
+            parentRef: release.id,
+            attributes: {
+                ...track.attributes,
+                ...measuredFeatures(index, version),
+                title,
+                audioHash: "hash-" + title,
+            },
+        };
+        return { person, release, song };
+    });
+}
+
+async function writeMeasuredPages(id: string, version: number) {
+    const client = createPrismaClient({
+        connectionLimit: 1,
+        log: [{ emit: "event", level: "query" }],
+    });
+    let count = 0;
+    client.$on("query", () => {
+        count += 1;
+    });
+    const rows = measuredRows(id, version);
+    try {
+        return await client.$transaction(async (tx) => {
+            const baseline = count;
+            const people = await upsertFederationArtistPage(
+                tx,
+                id,
+                rows.map(({ person }) => ({
+                    item: person,
+                    mbid: person.attributes.mbid,
+                })),
+            );
+            expect(count - baseline).toBe(1);
+            const albums = await upsertFederationAlbumPage(
+                tx,
+                id,
+                rows.map(({ release }, i) => ({
+                    item: release,
+                    rgMbid: release.attributes.rgMbid,
+                    artistId: people[i].id,
+                })),
+            );
+            expect(count - baseline).toBe(2);
+            const tracks = await upsertFederationTrackPage(
+                tx,
+                id,
+                rows.map(({ song }, i) => ({
+                    item: song,
+                    album: albums[i],
+                    existing: null,
+                })),
+            );
+            expect(count - baseline).toBe(3);
+            return { people, albums, tracks };
+        });
+    } finally {
+        await client.$disconnect();
+    }
+}
+
+function competingTrack(peerId: string) {
+    return {
+        id: peerId + "-local",
+        peerId,
+        remoteId: peerId + "-track",
+        albumId: peerId + "-parent-album-row",
+        title: "Earlier recording",
+        trackNo: 99,
+        discNo: 2,
+        duration: 12,
+        fileModified: new Date(initialCursor),
+        fileSize: 1024,
+        origin: "FEDERATED" as const,
+        audioHash: "previous-hash",
+    };
+}
+
+type SyncRace = "insert" | "update" | "fill";
+const competingCachePath = "peer-8eff267d-8900-49cb-8168-98f8c882d739.audio";
+
+async function prepareCompetingSync(id: string, race: SyncRace) {
+    const row = competingTrack(id);
+    await seedProcessorPeer(id);
+    await seedPeerParentHierarchy(id, id);
+    if (race !== "insert")
+        await prisma.track.create({
+            data: race === "fill" ? row : { ...row, audioHash: "next-hash" },
+        });
+    const incoming = trackEnvelope(
+        row.remoteId,
+        id + "-parent-album",
+        "next-hash",
+    );
+    mockProcessorClients.set(
+        id,
+        processorClient(jest.fn(async () => deltaPage([incoming]))),
+    );
+    mockAfterTrackRead = async () => {
+        if (race !== "fill")
+            await prisma.track.upsert({
+                where: { id: row.id },
+                create: row,
+                update: { audioHash: row.audioHash },
+            });
+        await prisma.transcodedFile.create({
+            data: {
+                trackId: row.id,
+                quality: "low",
+                cacheSize: 3,
+                cachePath: competingCachePath,
+                sourceModified: row.fileModified,
+            },
+        });
+    };
+    return () => prisma.transcodedFile.count({ where: { trackId: row.id } });
+}
+
+async function withLateFill(
+    id: string,
+    check: (
+        location: Parameters<typeof getCachedPeerTranscode>[0],
+        count: () => Promise<number>,
+    ) => Promise<void>,
+) {
+    const count = await prepareCompetingSync(id, "fill");
+    const root = await mkdtemp(join(tmpdir(), "soundspan-late-peer-"));
+    const prop = jest.replaceProperty(config.music, "transcodeCachePath", root);
+    try {
+        const { id: trackId, remoteId } = competingTrack(id);
+        await check(
+            { root, trackId, peerId: id, remoteId, quality: "low" },
+            count,
+        );
+    } finally {
+        mockBeforeCacheRead = undefined;
+        mockAfterTrackRead = undefined;
+        prop.restore();
+        await rm(root, { recursive: true, force: true });
+    }
+}
+
+function onSecondCacheRead(action: () => Promise<void>): void {
+    mockBeforeCacheRead = async () => {
+        mockBeforeCacheRead = action;
+    };
+}
+
+async function applyWithoutHints(id: string) {
+    return prisma.$transaction(async (transaction) => {
+        const [artistRow] = await upsertFederationArtistPage(transaction, id, [
+            {
+                item: artist,
+                mbid: id + "-artist-mbid",
+            },
+        ]);
+        const [albumRow] = await upsertFederationAlbumPage(transaction, id, [
+            {
+                item: album,
+                artistId: artistRow.id,
+                rgMbid: id + "-album-mbid",
+            },
+        ]);
+        const [trackRow] = await upsertFederationTrackPage(transaction, id, [
+            {
+                item: track,
+                album: albumRow,
+                existing: null,
+            },
+        ]);
+        return { artistRow, albumRow, trackRow };
+    });
+}
+
+async function actualRemoteAlbum(id: string) {
+    const row = await prisma.album.findUniqueOrThrow({
+        where: { peerId_remoteId: { peerId: id, remoteId: album.id } },
+        select: { id: true, artistId: true, rgMbid: true },
+    });
+    return { ...row, remoteId: album.id };
+}
+
 describeWithPostgres(
     "federation catalog batch apply PostgreSQL behavior",
     () => {
@@ -478,6 +720,7 @@ describeWithPostgres(
 
         beforeEach(() => {
             mockAfterRebindRead = undefined;
+            mockAfterTrackRead = undefined;
             mockProcessorClients.clear();
             mockCreateFederationClient.mockClear();
         });
@@ -509,6 +752,277 @@ describeWithPostgres(
             await prisma.$disconnect();
             if (admin && databaseName)
                 await dropScaleDatabase(admin, databaseName);
+        });
+
+        it("uses one statement for each 500-row insert or fully changed page", async () => {
+            const id = "federation-maximum-page";
+            await seedProcessorPeer(id);
+            const original = await writeMeasuredPages(id, 1);
+            const changed = await writeMeasuredPages(id, 2);
+            expect(changed.people).toEqual(original.people);
+            expect(changed.albums).toEqual(original.albums);
+            expect(changed.tracks.map((row) => row.id)).toEqual(
+                original.tracks.map((row) => row.id),
+            );
+            const where = { peerId: id, title: { endsWith: "-v2" } };
+            expect(
+                await prisma.track.count({
+                    where: {
+                        ...where,
+                        album: {
+                            ...where,
+                            artist: { peerId: id, name: { endsWith: "-v2" } },
+                        },
+                    },
+                }),
+            ).toBe(500);
+            const songs = await prisma.track.findMany({
+                where: { peerId: id },
+                select: {
+                    remoteId: true,
+                    bpm: true,
+                    beatsCount: true,
+                    key: true,
+                    danceabilityMl: true,
+                },
+                take: 500,
+            });
+            expect(songs).toHaveLength(500);
+            for (const row of songs) {
+                const index = Number(row.remoteId?.split("-").at(-1));
+                expect(row).toMatchObject(
+                    index % 2 === 0
+                        ? {
+                              bpm: index,
+                              beatsCount: null,
+                              key: "G",
+                              danceabilityMl: 0.5,
+                          }
+                        : {
+                              bpm: null,
+                              beatsCount: 0,
+                              key: "C",
+                              danceabilityMl: 0,
+                          },
+                );
+            }
+        });
+
+        it("rejects oversized pages before sending a statement", async () => {
+            const id = "federation-too-many";
+            await seedProcessorPeer(id);
+            const input = Array.from({ length: 501 }, (_, index) => ({
+                item: { ...artist, id: "a-" + index },
+                mbid: id + "-" + index,
+            }));
+            await expect(
+                prisma.$transaction((tx) =>
+                    upsertFederationArtistPage(tx, id, input),
+                ),
+            ).rejects.toThrow("Federation page exceeded the item bound");
+            expect(await prisma.artist.count({ where: { peerId: id } })).toBe(
+                0,
+            );
+        });
+
+        it.each<SyncRace>(["insert", "update", "fill"])(
+            "retires competing cached audio after a successful page (%s)",
+            async (race) => {
+                const id = "cached-race-" + race;
+                const cacheCount = await prepareCompetingSync(id, race);
+                const dir = await mkdtemp(
+                    join(tmpdir(), "soundspan-cached-peer-"),
+                );
+                const root = jest.replaceProperty(
+                    config.music,
+                    "transcodeCachePath",
+                    dir,
+                );
+                const cachePath = join(dir, competingCachePath);
+                try {
+                    await writeFile(cachePath, "old");
+                    if (race !== "fill") {
+                        await expect(
+                            processFederationSync(processorJob(id)),
+                        ).rejects.toThrow();
+                        expect(mockAfterTrackRead).toBeUndefined();
+                        await expectPeerCursor(id, initialCursor);
+                        expect(await cacheCount()).toBe(1);
+                        expect(await readFile(cachePath, "utf8")).toBe("old");
+                    }
+                    await expect(
+                        processFederationSync(processorJob(id)),
+                    ).resolves.toMatchObject({ tracks: 1 });
+                    await expectPeerCursor(id, nextSince);
+                    expect(await cacheCount()).toBe(0);
+                    await expect(readFile(cachePath)).rejects.toMatchObject({
+                        code: "ENOENT",
+                    });
+                    expect(
+                        await prisma.track.findUnique({
+                            where: { id: id + "-local" },
+                            select: { audioHash: true },
+                        }),
+                    ).toEqual({ audioHash: "next-hash" });
+                } finally {
+                    root.restore();
+                    await rm(dir, { recursive: true, force: true });
+                }
+            },
+        );
+
+        it("leaves a current download intact during postcommit cleanup", async () => {
+            const id = "fresh-after-commit";
+            await withLateFill(id, async (location, count) => {
+                mockAfterTrackRead = undefined;
+                let path: string | undefined;
+                onSecondCacheRead(async () => {
+                    const input = await identifyPeerTranscode(location);
+                    const file =
+                        input.prefix +
+                        "8eff267d-8900-49cb-8168-98f8c882d739.audio";
+                    await writeFile(join(input.root, file), "new");
+                    path = await publishPeerTranscode(
+                        input,
+                        file,
+                        new Date(nextSince),
+                    );
+                });
+                await expect(
+                    processFederationSync(processorJob(id)),
+                ).resolves.toMatchObject({ tracks: 1 });
+                expect(path).toBeDefined();
+                expect(await count()).toBe(1);
+                await expect(getCachedPeerTranscode(location)).resolves.toBe(
+                    path,
+                );
+            });
+        });
+
+        it("rejects stale audio after failed postcommit cleanup and replay", async () => {
+            const id = "failed-postcommit-cleanup";
+            await withLateFill(id, async (location, count) => {
+                const path = join(location.root, competingCachePath);
+                await writeFile(path, "old");
+                onSecondCacheRead(async () => {
+                    throw new Error("cache read unavailable");
+                });
+                await expect(
+                    processFederationSync(processorJob(id)),
+                ).rejects.toThrow("cache read unavailable");
+                await expectPeerCursor(id, initialCursor);
+                const saved = await prisma.track.findUniqueOrThrow({
+                    where: { id: location.trackId },
+                    select: { audioHash: true },
+                });
+                expect(saved.audioHash).toBe("next-hash");
+                expect(await count()).toBe(1);
+                await expect(
+                    processFederationSync(processorJob(id)),
+                ).resolves.toMatchObject({ tracks: 1 });
+                await expectPeerCursor(id, nextSince);
+                await expect(
+                    getCachedPeerTranscode(location),
+                ).resolves.toBeNull();
+                expect(await count()).toBe(0);
+                await expect(readFile(path)).rejects.toMatchObject({
+                    code: "ENOENT",
+                });
+            });
+        });
+
+        it("returns the stored artist id when the preloaded artist was absent", async () => {
+            const id = "federation-stale-artist";
+            await seedProcessorPeer(id);
+            const { artistRow } = await applyWithoutHints(id);
+            const [persisted] = await prisma.$transaction((tx) =>
+                upsertFederationArtistPage(tx, id, [
+                    { item: artist, mbid: id + "-artist-mbid" },
+                ]),
+            );
+            expect(persisted).toEqual(artistRow);
+        });
+
+        it("returns the stored album id after a competing insert", async () => {
+            const id = "federation-stale-album";
+            await seedProcessorPeer(id);
+            const { artistRow, albumRow } = await applyWithoutHints(id);
+            const [persisted] = await prisma.$transaction((tx) =>
+                upsertFederationAlbumPage(tx, id, [
+                    {
+                        item: album,
+                        artistId: artistRow.id,
+                        rgMbid: id + "-album-mbid",
+                    },
+                ]),
+            );
+            expect(persisted).toEqual(albumRow);
+        });
+
+        it("keeps local identity, overrides and array order on a track replay without preload hints", async () => {
+            const id = "federation-stale-track";
+            await seedProcessorPeer(id);
+            const { trackRow, albumRow } = await applyWithoutHints(id);
+            const before = await prisma.track.update({
+                where: { id: trackRow.id },
+                data: {
+                    displayTitle: "Local change",
+                    dedupPinned: true,
+                    updatedAt: new Date(initialCursor),
+                },
+            });
+            const changed = {
+                ...track,
+                attributes: {
+                    ...track.attributes,
+                    bpm: undefined,
+                    energy: null,
+                    title: "Replacement",
+                    moodTags: ["b", "a", "b"],
+                    lastfmTags: undefined,
+                },
+            };
+            const [persisted] = await prisma.$transaction((tx) =>
+                upsertFederationTrackPage(tx, id, [
+                    { item: changed, album: albumRow, existing: null },
+                ]),
+            );
+            const after = await prisma.track.findUniqueOrThrow({
+                where: { id: before.id },
+            });
+            expect(after).toMatchObject({
+                title: "Replacement",
+                displayTitle: "Local change",
+                dedupPinned: true,
+                bpm: 123.5,
+                energy: null,
+                moodTags: ["b", "a", "b"],
+                lastfmTags: [],
+                fileModified: before.fileModified,
+            });
+            expect(after.updatedAt.getTime()).toBeGreaterThan(
+                before.updatedAt.getTime(),
+            );
+            expect(persisted).toEqual(trackRow);
+        });
+
+        it("rejects duplicate remote keys without publishing sibling changes", async () => {
+            const id = "federation-duplicate-track";
+            await seedProcessorPeer(id);
+            await applyWithoutHints(id);
+            const parent = await actualRemoteAlbum(id);
+            const sibling = trackEnvelope("sibling", album.id, "sibling-hash");
+            const rows = [sibling, track, track].map((item) => ({
+                item,
+                album: parent,
+                existing: null,
+            }));
+            await expect(
+                prisma.$transaction((tx) =>
+                    upsertFederationTrackPage(tx, id, rows),
+                ),
+            ).rejects.toThrow();
+            expect(await prisma.track.count({ where: { peerId: id } })).toBe(1);
         });
 
         it("keeps the earliest eligible row and finds later disc positions behind repeated keys", async () => {

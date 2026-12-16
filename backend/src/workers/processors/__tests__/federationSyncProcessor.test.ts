@@ -52,8 +52,12 @@ const mockLog = {
 mockLog.child.mockReturnValue(mockLog);
 
 const prisma = {
-    $executeRaw: jest.fn(async (_query: unknown, payload?: unknown[]) =>
-        Array.isArray(payload) ? payload.length : 0,
+    $queryRaw: jest.fn(
+        async (_query: unknown, payload?: string[]) =>
+            payload?.map((value) => ({
+                audioHash: null,
+                ...JSON.parse(value),
+            })) ?? [],
     ),
     $transaction: jest.fn(),
     federationPeer: {
@@ -146,6 +150,9 @@ jest.mock("../../../utils/redis", () => ({
 jest.mock("../../../services/artistCountsService", () => ({
     backfillAllArtistCounts,
     updateArtistCountsInBatches,
+}));
+jest.mock("../../../services/federatedTranscodeCache", () => ({
+    retireStalePeerFills: jest.fn(async () => []),
 }));
 jest.mock("../../../services/trackReplacement", () => ({
     clearTrackTranscodeCache,
@@ -296,7 +303,7 @@ function job() {
 }
 
 function rawUpsertRows(): Array<Record<string, unknown>> {
-    return prisma.$executeRaw.mock.calls.flatMap((call) => {
+    return prisma.$queryRaw.mock.calls.flatMap((call) => {
         const payload = call[1];
         return Array.isArray(payload)
             ? payload.map((value) => JSON.parse(String(value)))
@@ -1781,7 +1788,7 @@ describe("federation sync processor", () => {
         );
         expect(dedupUpdates).toHaveLength(1);
         expect(dedupUpdates[0][0].where.id.in).toHaveLength(2);
-        expect(prisma.$executeRaw).toHaveBeenCalledTimes(3);
+        expect(prisma.$queryRaw).toHaveBeenCalledTimes(3);
     });
 
     it("rejects a page that exceeds the shared federation item bound", async () => {

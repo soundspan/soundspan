@@ -619,6 +619,7 @@
                     "federationJobs.ts",
                     "processors/federationSyncProcessor.ts",
                     "processors/federationSyncPage.ts",
+                    "processors/federationSyncPersistence.ts",
                     "processors/federationSyncRebind.ts",
                     "processors/federationSyncDedup.ts",
                     "processors/federationHealthProcessor.ts"
@@ -637,6 +638,8 @@
                     "federationStreamProxy.test.ts",
                     "federationAudiobookProxy.test.ts",
                     "federationJobs.test.ts",
+                    "federationCatalogApplyPostgres.integration.test.ts",
+                    "federationSyncPersistence.test.ts",
                     "federationSyncProcessor.test.ts",
                     "federationHealthProcessor.test.ts"
                 ],

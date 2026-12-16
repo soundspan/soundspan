@@ -10,6 +10,7 @@ import {
     type FederationEnvelope,
     type FederationManifest,
 } from "../../services/federationClient";
+import { retireStalePeerFills } from "../../services/federatedTranscodeCache";
 import { updateArtistCountsInBatches } from "../../services/artistCountsService";
 import { trackMappingService } from "../../services/trackMappingService";
 import { outboundClientOptions } from "../../services/federationPeers";
@@ -536,13 +537,14 @@ async function loadAlbumPageState(
 }
 
 async function loadTrackPageState(
+    transaction: Pick<Prisma.TransactionClient, "track">,
     context: SyncContext,
     grouped: GroupedPage,
     state: PageState,
 ): Promise<void> {
     const remoteIds = grouped.tracks.map((item) => item.id);
     if (remoteIds.length === 0) return;
-    const rows = await prisma.track.findMany({
+    const rows = await transaction.track.findMany({
         where: { peerId: context.peerId, remoteId: { in: remoteIds } },
         select: { id: true, remoteId: true, audioHash: true },
     });
@@ -577,7 +579,6 @@ async function loadPageState(
     await Promise.all([
         loadArtistPageState(context, grouped, state),
         loadAlbumPageState(context, grouped, state),
-        loadTrackPageState(context, grouped, state),
     ]);
     return state;
 }
@@ -869,6 +870,7 @@ async function writeCatalogPage(
     transaction: Prisma.TransactionClient,
     { context, state, grouped, remember, storeEmbeddings }: CatalogPageWrite,
 ) {
+    await loadTrackPageState(transaction, context, grouped, state);
     await applyArtists(context, state, grouped.artists, remember, transaction);
     await applyAlbums(context, state, grouped.albums, remember, transaction);
     const resolvedAlbums = resolveTrackAlbums(context, state, grouped.tracks);
@@ -897,18 +899,22 @@ async function writeCatalogPage(
             space.id,
         );
     }
-    return { validTracks, cachePaths, mappings };
+    return {
+        validTracks,
+        cachePaths,
+        mappings,
+        changedHashIds: effects.changedHashIds,
+    };
 }
 
 function commitCatalogPage(write: CatalogPageWrite) {
-    // Candidate pages must see the same ordered rows. On a write conflict the
-    // job retries from the last saved cursor with fresh page and identity state.
-    const mayRebind = write.grouped.tracks.some(
-        (item) => !write.state.tracks.has(item.id),
-    );
+    // Keep the prior audio hash and rebind candidates in the write snapshot.
+    // A competing write aborts the page for retry from the saved cursor.
     return prisma.$transaction(
         (tx) => writeCatalogPage(tx, write),
-        mayRebind ? { isolationLevel: "RepeatableRead" } : undefined,
+        write.grouped.tracks.length > 0
+            ? { isolationLevel: "RepeatableRead" }
+            : undefined,
     );
 }
 
@@ -916,6 +922,12 @@ async function publishCatalogPage(
     page: Awaited<ReturnType<typeof commitCatalogPage>>,
 ) {
     await removeReplacementCacheFiles(page.cachePaths);
+    // A fill may have committed between the track snapshot and this commit.
+    // Recheck only the affected tracks before advancing the cursor.
+    if (page.changedHashIds.length > 0) {
+        const staleFills = await retireStalePeerFills(page.changedHashIds);
+        await removeReplacementCacheFiles(staleFills);
+    }
     for (const match of page.mappings) {
         await trackMappingService.createMapping({
             trackId: match.id,
