@@ -21,6 +21,9 @@ jest.mock("../../utils/logger", () => ({
 
 const prisma = {
     $connect: jest.fn(),
+    $transaction: jest.fn(async (batch: Promise<unknown>[]) =>
+        Promise.all(batch),
+    ),
     podcastSubscription: {
         findMany: jest.fn(async () => []),
         findUnique: jest.fn(async () => null),
@@ -236,6 +239,19 @@ function createRes(): MockRes {
     return res;
 }
 
+beforeEach(() => {
+    jest.clearAllMocks();
+    (prisma.$connect as jest.Mock).mockResolvedValue(undefined);
+    normalizeSafeOutboundUrl.mockImplementation((url?: string) => url ?? null);
+    mockAxiosIsAxiosError.mockReturnValue(false);
+    mockAxiosIsCancel.mockReturnValue(false);
+    getCachedFilePath.mockResolvedValue(null);
+    isDownloading.mockReturnValue(false);
+    getDownloadProgress.mockReturnValue(null);
+    getSimilarPodcasts.mockResolvedValue([]);
+    (prisma.podcastRecommendation.findMany as jest.Mock).mockResolvedValue([]);
+});
+
 describe("podcasts branch coverage additions", () => {
     const syncCoversHandler = getHandler("/sync-covers", "post");
     const listHandler = getHandler("/", "get");
@@ -256,24 +272,6 @@ describe("podcasts branch coverage additions", () => {
         "post",
     );
     const similarHandler = getHandler("/:id/similar", "get");
-    const refreshAllHandler = getHandler("/refresh-all", "post");
-
-    beforeEach(() => {
-        jest.clearAllMocks();
-        (prisma.$connect as jest.Mock).mockResolvedValue(undefined);
-        normalizeSafeOutboundUrl.mockImplementation(
-            (url?: string) => url ?? null,
-        );
-        mockAxiosIsAxiosError.mockReturnValue(false);
-        mockAxiosIsCancel.mockReturnValue(false);
-        getCachedFilePath.mockResolvedValue(null);
-        isDownloading.mockReturnValue(false);
-        getDownloadProgress.mockReturnValue(null);
-        getSimilarPodcasts.mockResolvedValue([]);
-        (prisma.podcastRecommendation.findMany as jest.Mock).mockResolvedValue(
-            [],
-        );
-    });
 
     it("sync-covers notification uses zero defaults when sync counts are missing", async () => {
         const req = { user: { id: "u1" } } as unknown;
@@ -692,9 +690,21 @@ describe("podcasts branch coverage additions", () => {
             isFinished: true,
         });
     });
+});
+
+describe("conditional and bulk podcast refresh", () => {
+    const refreshAllHandler = getHandler("/refresh-all", "post");
+
+    const feedDefaults = {
+        feedEtag: null,
+        feedLastModified: null,
+        lastRefreshed: new Date("2026-02-01T00:00:00Z"),
+        episodeCount: 0,
+    };
 
     it("refreshPodcastFeed handles RSSFeedNotModifiedError and updates metadata", async () => {
         (prisma.podcast.findUnique as jest.Mock).mockResolvedValueOnce({
+            ...feedDefaults,
             id: "pod-not-modified",
             feedUrl: "https://feed/not-modified.xml",
             feedEtag: '"stored-etag"',
@@ -715,7 +725,7 @@ describe("podcasts branch coverage additions", () => {
 
         expect(prisma.podcast.update).toHaveBeenCalledWith(
             expect.objectContaining({
-                where: { id: "pod-not-modified" },
+                where: expect.objectContaining({ id: "pod-not-modified" }),
                 data: expect.objectContaining({
                     feedEtag: '"updated-etag"',
                     feedLastModified: "Tue, 02 Mar 2026 00:00:00 GMT",
@@ -727,6 +737,7 @@ describe("podcasts branch coverage additions", () => {
 
     it("refreshPodcastFeed keeps stored etag/last-modified when not-modified error omits metadata", async () => {
         (prisma.podcast.findUnique as jest.Mock).mockResolvedValueOnce({
+            ...feedDefaults,
             id: "pod-not-modified-fallback",
             feedUrl: "https://feed/not-modified-fallback.xml",
             feedEtag: '"stored-only"',
@@ -756,6 +767,7 @@ describe("podcasts branch coverage additions", () => {
 
     it("refreshPodcastFeed sends empty options object when no conditional headers exist", async () => {
         (prisma.podcast.findUnique as jest.Mock).mockResolvedValueOnce({
+            ...feedDefaults,
             id: "pod-no-headers",
             feedUrl: "https://feed/no-headers.xml",
             feedEtag: null,
@@ -796,6 +808,7 @@ describe("podcasts branch coverage additions", () => {
 
         (prisma.podcast.findUnique as jest.Mock)
             .mockResolvedValueOnce({
+                ...feedDefaults,
                 id: "pod-ok",
                 feedUrl: "https://feed/ok.xml",
                 feedEtag: null,
@@ -803,6 +816,7 @@ describe("podcasts branch coverage additions", () => {
                 episodeCount: 0,
             })
             .mockResolvedValueOnce({
+                ...feedDefaults,
                 id: "pod-fail",
                 feedUrl: "https://feed/fail.xml",
                 feedEtag: null,
@@ -869,6 +883,7 @@ describe("podcasts branch coverage additions", () => {
             prisma.podcastSubscription.findMany as jest.Mock
         ).mockResolvedValueOnce([{ podcastId: "pod-unknown-error" }]);
         (prisma.podcast.findUnique as jest.Mock).mockResolvedValueOnce({
+            ...feedDefaults,
             id: "pod-unknown-error",
             feedUrl: "https://feed/unknown-error.xml",
             feedEtag: null,

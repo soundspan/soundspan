@@ -6,21 +6,26 @@ jest.mock("../../middleware/auth", () => ({
         next(),
 }));
 
+const mockRefreshError = jest.fn();
+
 jest.mock("../../utils/logger", () => ({
     logger: {
         debug: jest.fn(),
         warn: jest.fn(),
         error: jest.fn(),
-        child: jest.fn(() => ({
+        child: jest.fn((scope: string) => ({
             debug: jest.fn(),
             warn: jest.fn(),
-            error: jest.fn(),
+            error: scope === "PodcastRefresh" ? mockRefreshError : jest.fn(),
         })),
     },
 }));
 
 const prisma = {
     $connect: jest.fn(),
+    $transaction: jest.fn(async (batch: Promise<unknown>[]) =>
+        Promise.all(batch),
+    ),
     podcastSubscription: {
         findMany: jest.fn(async () => []),
         findUnique: jest.fn(async () => null),
@@ -52,17 +57,7 @@ const prisma = {
 
 jest.mock("../../utils/db", () => ({
     prisma,
-    Prisma: {
-        PrismaClientKnownRequestError: class PrismaClientKnownRequestError extends Error {
-            code: string;
-            constructor(message: string, code = "P2037") {
-                super(message);
-                this.code = code;
-            }
-        },
-        PrismaClientRustPanicError: class PrismaClientRustPanicError extends Error {},
-        PrismaClientUnknownRequestError: class PrismaClientUnknownRequestError extends Error {},
-    },
+    Prisma: jest.requireActual("@prisma/client").Prisma,
 }));
 
 const rssParserService = {
@@ -81,6 +76,7 @@ const rssParserService = {
     })),
 };
 jest.mock("../../services/rssParser", () => ({
+    RSSFeedNotModifiedError: class extends Error {},
     rssParserService,
 }));
 
@@ -156,34 +152,31 @@ function createRes() {
     return res;
 }
 
+beforeEach(() => {
+    jest.clearAllMocks();
+    mockConfig.features.federation = false;
+    mockAxiosIsAxiosError.mockReturnValue(false);
+    (prisma.$connect as jest.Mock).mockResolvedValue(undefined);
+    rssParserService.parseFeed.mockResolvedValue({
+        podcast: {
+            title: "Parsed Podcast",
+            author: "Parsed Author",
+            description: "Parsed Description",
+            imageUrl: "https://img/parsed.jpg",
+            itunesId: "itunes-parsed",
+            language: "en",
+            explicit: false,
+        },
+        episodes: [],
+        feedMetadata: {},
+    });
+});
+
 describe("podcasts core runtime behavior", () => {
     const syncCoversHandler = getHandler("/sync-covers", "post");
     const peerListingsHandler = getHandler("/peers", "get");
     const listHandler = getHandler("/", "get");
     const byIdHandler = getHandler("/:id", "get");
-    const subscribeHandler = getHandler("/subscribe", "post");
-    const unsubscribeHandler = getHandler("/:id/unsubscribe", "delete");
-    const refreshHandler = getHandler("/:id/refresh", "get");
-
-    beforeEach(() => {
-        jest.clearAllMocks();
-        mockConfig.features.federation = false;
-        mockAxiosIsAxiosError.mockReturnValue(false);
-        (prisma.$connect as jest.Mock).mockResolvedValue(undefined);
-        rssParserService.parseFeed.mockResolvedValue({
-            podcast: {
-                title: "Parsed Podcast",
-                author: "Parsed Author",
-                description: "Parsed Description",
-                imageUrl: "https://img/parsed.jpg",
-                itunesId: "itunes-parsed",
-                language: "en",
-                explicit: false,
-            },
-            episodes: [],
-            feedMetadata: {},
-        });
-    });
 
     it("feature-gates peer podcast listings", async () => {
         const res = createRes();
@@ -261,17 +254,6 @@ describe("podcasts core runtime behavior", () => {
             }),
         ]);
     });
-
-    function mockImmediateTimers() {
-        return jest.spyOn(global, "setTimeout").mockImplementation(((
-            handler: (...args: any[]) => void,
-        ) => {
-            if (typeof handler === "function") {
-                handler();
-            }
-            return 0 as unknown as ReturnType<typeof setTimeout>;
-        }) as typeof setTimeout);
-    }
 
     it("syncs podcast covers and emits a system notification", async () => {
         podcastCacheService.syncAllCovers.mockResolvedValueOnce({ synced: 4 });
@@ -632,6 +614,11 @@ describe("podcasts core runtime behavior", () => {
             error: "Failed to fetch podcast",
         });
     });
+});
+
+describe("podcast subscriptions", () => {
+    const subscribeHandler = getHandler("/subscribe", "post");
+    const unsubscribeHandler = getHandler("/:id/unsubscribe", "delete");
 
     it("validates subscribe payload requires feedUrl or itunesId", async () => {
         const req = {
@@ -1061,6 +1048,69 @@ describe("podcasts core runtime behavior", () => {
             error: "Failed to unsubscribe",
         });
     });
+});
+
+describe("podcast feed refresh", () => {
+    const refreshHandler = getHandler("/:id/refresh", "get");
+    function mockImmediateTimers() {
+        return jest.spyOn(global, "setTimeout").mockImplementation(((
+            handler: (...args: any[]) => void,
+        ) => {
+            if (typeof handler === "function") {
+                handler();
+            }
+            return 0 as unknown as ReturnType<typeof setTimeout>;
+        }) as typeof setTimeout);
+    }
+
+    const feedDefaults = {
+        feedEtag: null,
+        feedLastModified: null,
+        lastRefreshed: new Date("2026-02-01T00:00:00Z"),
+        episodeCount: 0,
+    };
+
+    it.each([
+        { id: "mismatch" },
+        { lastRefreshed: new Date(NaN) },
+        { episodeCount: -1 },
+        { feedEtag: 32 },
+    ])("rejects an inconsistent stored feed before parsing", async (patch) => {
+        (prisma.podcast.findUnique as jest.Mock).mockResolvedValueOnce({
+            ...feedDefaults,
+            id: "pod",
+            feedUrl: "https://feed.invalid/feed.xml",
+            ...patch,
+        });
+        await expect(refreshPodcastFeed("pod")).rejects.toThrow(
+            "Invalid stored podcast",
+        );
+        expect(rssParserService.parseFeed).not.toHaveBeenCalled();
+        expect(prisma.podcast.update).not.toHaveBeenCalled();
+    });
+
+    it("does not submit an update after the worker starts draining during parsing", async () => {
+        const { setRuntimeDrainState } =
+            await import("../../utils/runtimeLifecycle");
+        (prisma.podcast.findUnique as jest.Mock).mockResolvedValueOnce({
+            ...feedDefaults,
+            id: "pod",
+            feedUrl: "https://feed.invalid/feed.xml",
+        });
+        const parsed = { podcast: { title: "Test" }, episodes: [] };
+        (rssParserService.parseFeed as jest.Mock).mockImplementationOnce(
+            async () => {
+                setRuntimeDrainState(true);
+                return parsed;
+            },
+        );
+        try {
+            await expect(refreshPodcastFeed("pod")).rejects.toThrow("draining");
+            expect(prisma.podcast.update).not.toHaveBeenCalled();
+        } finally {
+            setRuntimeDrainState(false);
+        }
+    });
 
     it("returns 404 from refresh route when podcast does not exist", async () => {
         (prisma.podcast.findUnique as jest.Mock).mockResolvedValueOnce(null);
@@ -1079,6 +1129,7 @@ describe("podcasts core runtime behavior", () => {
 
     it("refreshes a podcast and reports new episode count", async () => {
         (prisma.podcast.findUnique as jest.Mock).mockResolvedValueOnce({
+            ...feedDefaults,
             id: "pod-refresh-1",
             feedUrl: "https://feed/refresh.xml",
         });
@@ -1121,7 +1172,7 @@ describe("podcasts core runtime behavior", () => {
 
         expect(prisma.podcast.update).toHaveBeenCalledWith(
             expect.objectContaining({
-                where: { id: "pod-refresh-1" },
+                where: expect.objectContaining({ id: "pod-refresh-1" }),
                 data: expect.objectContaining({
                     title: "Refresh Show",
                     episodeCount: 1,
@@ -1147,6 +1198,7 @@ describe("podcasts core runtime behavior", () => {
         (prisma.podcast.findUnique as jest.Mock)
             .mockReset()
             .mockResolvedValueOnce({
+                ...feedDefaults,
                 id: "pod-refresh-fail",
                 feedUrl: "https://feed/refresh-fail.xml",
             });
@@ -1172,6 +1224,7 @@ describe("podcasts core runtime behavior", () => {
         (prisma.podcast.findUnique as jest.Mock)
             .mockReset()
             .mockResolvedValueOnce({
+                ...feedDefaults,
                 id: "pod-refresh-empty",
                 feedUrl: "https://feed/refresh-empty.xml",
             });
@@ -1211,6 +1264,7 @@ describe("podcasts core runtime behavior", () => {
         (prisma.podcast.findUnique as jest.Mock)
             .mockReset()
             .mockResolvedValueOnce({
+                ...feedDefaults,
                 id: "pod-refresh-conditional",
                 feedUrl: "https://feed/conditional.xml",
                 feedEtag: '"stored-etag"',
@@ -1245,7 +1299,9 @@ describe("podcasts core runtime behavior", () => {
         );
         expect(prisma.podcast.update).toHaveBeenCalledWith(
             expect.objectContaining({
-                where: { id: "pod-refresh-conditional" },
+                where: expect.objectContaining({
+                    id: "pod-refresh-conditional",
+                }),
                 data: expect.objectContaining({
                     feedEtag: '"new-etag"',
                     feedLastModified: "Tue, 03 Feb 2026 00:00:00 GMT",
@@ -1258,6 +1314,7 @@ describe("podcasts core runtime behavior", () => {
         (prisma.podcast.findUnique as jest.Mock)
             .mockReset()
             .mockResolvedValueOnce({
+                ...feedDefaults,
                 id: "pod-refresh-not-modified",
                 feedUrl: "https://feed/not-modified.xml",
                 feedEtag: '"stored-etag"',
@@ -1297,7 +1354,9 @@ describe("podcasts core runtime behavior", () => {
         expect(prisma.podcastEpisode.createMany).not.toHaveBeenCalled();
         expect(prisma.podcast.update).toHaveBeenCalledWith(
             expect.objectContaining({
-                where: { id: "pod-refresh-not-modified" },
+                where: expect.objectContaining({
+                    id: "pod-refresh-not-modified",
+                }),
                 data: expect.objectContaining({
                     lastRefreshed: expect.any(Date),
                 }),
@@ -1309,6 +1368,7 @@ describe("podcasts core runtime behavior", () => {
         (prisma.podcast.findUnique as jest.Mock)
             .mockReset()
             .mockResolvedValueOnce({
+                ...feedDefaults,
                 id: "pod-refresh-stable-payload",
                 feedUrl: "https://feed/stable.xml",
                 feedEtag: '"stored-etag"',
@@ -1347,16 +1407,91 @@ describe("podcasts core runtime behavior", () => {
         });
     });
 
+    it("keeps terminal parser messages out of refresh responses and diagnostics", async () => {
+        const { logger } = jest.requireMock("../../utils/logger");
+        const failure = new Error("test-private-marker not found");
+        (prisma.podcast.findUnique as jest.Mock).mockResolvedValueOnce({
+            ...feedDefaults,
+            id: "pod",
+            feedUrl: "https://feed.invalid/one.xml",
+        });
+        rssParserService.parseFeed.mockRejectedValueOnce(failure);
+        const res = createRes();
+        await refreshHandler(
+            { params: { id: "pod" }, user: { id: "listener" } },
+            res,
+        );
+        expect(res.statusCode).toBe(500);
+        expect(res.body).toEqual({ error: "Failed to refresh podcast" });
+        expect(logger.error.mock.calls.flat()).not.toContain(failure);
+        expect(mockRefreshError.mock.calls).toEqual([
+            ["Podcast refresh failed"],
+        ]);
+    });
+
+    it("does not repeat metadata or insert work on an ambiguous connection failure", async () => {
+        const problem = new Error("Connection reset");
+        (prisma.podcast.findUnique as jest.Mock).mockResolvedValueOnce({
+            ...feedDefaults,
+            id: "pod",
+            feedUrl: "https://feed.invalid/one.xml",
+        });
+        (rssParserService.parseFeed as jest.Mock).mockResolvedValueOnce({
+            podcast: { title: "Updated" },
+            episodes: [{ guid: "one" }],
+        });
+        (prisma.podcastEpisode.createMany as jest.Mock).mockRejectedValueOnce(
+            problem,
+        );
+        await expect(refreshPodcastFeed("pod")).rejects.toBe(problem);
+        expect(prisma.podcast.update).toHaveBeenCalledTimes(1);
+        expect(prisma.podcastEpisode.createMany).toHaveBeenCalledTimes(1);
+        expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+        expect(prisma.$connect).not.toHaveBeenCalled();
+    });
+
+    it("does not replay a lost update on a not-modified response", async () => {
+        const problem = new Error("Connection reset");
+        (prisma.podcast.findUnique as jest.Mock).mockResolvedValueOnce({
+            ...feedDefaults,
+            id: "pod",
+            feedUrl: "https://feed.invalid/one.xml",
+        });
+        (rssParserService.parseFeed as jest.Mock).mockResolvedValueOnce({
+            notModified: true,
+        });
+        prisma.podcast.update.mockRejectedValueOnce(problem);
+        await expect(refreshPodcastFeed("pod")).rejects.toBe(problem);
+        expect(prisma.podcast.update).toHaveBeenCalledTimes(1);
+        expect(prisma.$connect).not.toHaveBeenCalled();
+    });
+
+    it("does not treat a generic reset in a typed unknown request as an engine exit", async () => {
+        const { Prisma } = jest.requireActual("@prisma/client");
+        const problem = new Prisma.PrismaClientUnknownRequestError(
+            "Connection reset",
+            { clientVersion: "test" },
+        );
+        prisma.podcast.findUnique.mockRejectedValueOnce(problem);
+        await expect(refreshPodcastFeed("pod")).rejects.toBe(problem);
+        expect(prisma.podcast.findUnique).toHaveBeenCalledTimes(1);
+        expect(prisma.$connect).not.toHaveBeenCalled();
+    });
+
     it("retries refresh lookup on Prisma rust panic errors", async () => {
         const setTimeoutSpy = mockImmediateTimers();
         // eslint-disable-next-line @typescript-eslint/no-var-requires
         const { Prisma } = require("../../utils/db");
-        const rustPanic = new Prisma.PrismaClientRustPanicError("panic");
+        const rustPanic = new Prisma.PrismaClientRustPanicError(
+            "panic",
+            "test",
+        );
 
         (prisma.podcast.findUnique as jest.Mock)
             .mockReset()
             .mockRejectedValueOnce(rustPanic)
             .mockResolvedValueOnce({
+                ...feedDefaults,
                 id: "pod-refresh-rust",
                 feedUrl: "https://feed/refresh-rust.xml",
             });
@@ -1388,12 +1523,14 @@ describe("podcasts core runtime behavior", () => {
         const { Prisma } = require("../../utils/db");
         const unknownTransient = new Prisma.PrismaClientUnknownRequestError(
             "Engine has already exited",
+            { clientVersion: "test" },
         );
 
         (prisma.podcast.findUnique as jest.Mock)
             .mockReset()
             .mockRejectedValueOnce(unknownTransient)
             .mockResolvedValueOnce({
+                ...feedDefaults,
                 id: "pod-refresh-unknown",
                 feedUrl: "https://feed/refresh-unknown.xml",
             });
@@ -1427,13 +1564,14 @@ describe("podcasts core runtime behavior", () => {
         const { Prisma } = require("../../utils/db");
         const transientKnownError = new Prisma.PrismaClientKnownRequestError(
             "database temporarily unavailable",
-            "P1001",
+            { code: "P1001", clientVersion: "test" },
         );
 
         (prisma.podcast.findUnique as jest.Mock)
             .mockReset()
             .mockRejectedValueOnce(transientKnownError)
             .mockResolvedValueOnce({
+                ...feedDefaults,
                 id: "pod-refresh-known",
                 feedUrl: "https://feed/refresh-known.xml",
             });
@@ -1452,7 +1590,7 @@ describe("podcasts core runtime behavior", () => {
         const { Prisma } = require("../../utils/db");
         const transientKnownError = new Prisma.PrismaClientKnownRequestError(
             "database still unavailable",
-            "P1002",
+            { code: "P1002", clientVersion: "test" },
         );
 
         (prisma.podcast.findUnique as jest.Mock)
@@ -1475,6 +1613,7 @@ describe("podcasts core runtime behavior", () => {
             .mockReset()
             .mockRejectedValueOnce(new Error("Connection reset"))
             .mockResolvedValueOnce({
+                ...feedDefaults,
                 id: "pod-refresh-generic",
                 feedUrl: "https://feed/refresh-generic.xml",
             });
@@ -1508,6 +1647,7 @@ describe("podcasts core runtime behavior", () => {
             .mockReset()
             .mockRejectedValueOnce(new Error("Can't reach database server"))
             .mockResolvedValueOnce({
+                ...feedDefaults,
                 id: "pod-refresh-db",
                 feedUrl: "https://feed/refresh-db.xml",
             });
@@ -1538,7 +1678,7 @@ describe("podcasts core runtime behavior", () => {
         const { Prisma } = require("../../utils/db");
         const nonRetryable = new Prisma.PrismaClientKnownRequestError(
             "constraint",
-            "P2002",
+            { code: "P2002", clientVersion: "test" },
         );
         (prisma.podcast.findUnique as jest.Mock)
             .mockReset()
@@ -1561,6 +1701,7 @@ describe("podcasts core runtime behavior", () => {
         // pod-a: successful refresh with 2 new episodes
         (prisma.podcast.findUnique as jest.Mock)
             .mockResolvedValueOnce({
+                ...feedDefaults,
                 id: "pod-a",
                 feedUrl: "https://feed/a.xml",
                 feedEtag: null,
@@ -1570,6 +1711,7 @@ describe("podcasts core runtime behavior", () => {
             })
             // pod-b: successful refresh with 0 new
             .mockResolvedValueOnce({
+                ...feedDefaults,
                 id: "pod-b",
                 feedUrl: "https://feed/b.xml",
                 feedEtag: '"etag-b"',
@@ -1617,12 +1759,11 @@ describe("podcasts core runtime behavior", () => {
                 feedMetadata: { etag: '"etag-b-new"' },
             });
 
-        (prisma.podcastEpisode.createMany as jest.Mock)
-            .mockResolvedValueOnce({ count: 2 })
-            .mockResolvedValueOnce({ count: 0 });
+        prisma.podcastEpisode.createMany.mockResolvedValueOnce({ count: 2 });
 
         const result = await refreshAllPodcastFeeds("user-1");
 
+        expect(prisma.podcastEpisode.createMany).toHaveBeenCalledTimes(1);
         expect(result.total).toBe(2);
         expect(result.results).toHaveLength(2);
         expect(result.results[0]).toEqual(
@@ -1652,6 +1793,7 @@ describe("podcasts core runtime behavior", () => {
         // pod-ok refreshes successfully
         (prisma.podcast.findUnique as jest.Mock)
             .mockResolvedValueOnce({
+                ...feedDefaults,
                 id: "pod-ok",
                 feedUrl: "https://feed/ok.xml",
                 feedEtag: null,
