@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Pausing or stopping enrichment during podcast refresh or progress checks prevents the cycle from starting completion work or reopening a background phase.
 - Database retries reject unsafe delay and attempt settings, stop after cancellation and report reconnect failures without disclosing connection details.
 - Concurrent enrichment retries reuse the working Redis client. Worker shutdown closes both connections and reports failures without logging socket details.
 - Discover Weekly and Spotify imports retry standalone database reads without replaying writes or entire transactions after a lost reply.

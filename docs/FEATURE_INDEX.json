@@ -184,6 +184,11 @@
                     "imageProxy.ts",
                     "imageStorage.ts",
                     "imageBackfill.ts"
+                ],
+                "workers": [
+                    "unifiedEnrichment.ts",
+                    "enrichmentCompletion.ts",
+                    "enrichmentCycleState.ts"
                 ]
             },
             "tests": {
