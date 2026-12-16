@@ -5,7 +5,7 @@ import { imageLimiter } from "../middleware/rateLimiter";
 import { spotifyService } from "../services/spotify";
 import { deezerService } from "../services/deezer";
 import { ytMusicService } from "../services/youtubeMusic";
-import { tidalStreamingService } from "../services/tidalStreaming";
+import { tidalBrowse } from "./browseTidal";
 import { getSystemSettings } from "../utils/systemSettings";
 import { parseBoundedInt } from "../utils/queryParams";
 import {
@@ -942,78 +942,7 @@ router.get("/ytmusic/mixes", async (req: Request, res: Response) => {
     }
 });
 
-// ── Simple TTL cache for TIDAL browse data ───────────────────
-const TIDAL_BROWSE_TTL_MS = 5 * 60 * 1000; // 5 minutes
-const TIDAL_BROWSE_MAX_CACHE_ENTRIES = 256;
-const tidalBrowseCache = new Map<string, { data: any; expiresAt: number }>();
-
-/**
- * Clear the TIDAL browse cache (exported for test isolation).
- */
-export function _resetTidalBrowseCache(): void {
-    tidalBrowseCache.clear();
-}
-
-function getTidalCachedOrNull<T>(key: string): T | null {
-    const entry = tidalBrowseCache.get(key);
-    if (entry && entry.expiresAt > Date.now()) return entry.data as T;
-    if (entry) tidalBrowseCache.delete(key);
-    return null;
-}
-
-function setTidalCache(key: string, data: any): void {
-    // Prune expired
-    const now = Date.now();
-    for (const [k, v] of tidalBrowseCache.entries()) {
-        if (v.expiresAt <= now) tidalBrowseCache.delete(k);
-    }
-    tidalBrowseCache.set(key, {
-        data,
-        expiresAt: Date.now() + TIDAL_BROWSE_TTL_MS,
-    });
-    while (tidalBrowseCache.size > TIDAL_BROWSE_MAX_CACHE_ENTRIES) {
-        const oldestKey = tidalBrowseCache.keys().next().value;
-        if (!oldestKey) break;
-        tidalBrowseCache.delete(oldestKey);
-    }
-}
-
-/**
- * Check that TIDAL integration is both enabled and the sidecar is reachable.
- * Returns false (and sends 403) when not available.
- */
-async function ensureTidalEnabled(
-    req: Request,
-    res: Response,
-): Promise<boolean> {
-    const [enabled, available] = await Promise.all([
-        tidalStreamingService.isEnabled(),
-        tidalStreamingService.isAvailable(),
-    ]);
-    if (!enabled || !available) {
-        res.status(403).json({
-            error: "TIDAL integration is not enabled or not available",
-        });
-        return false;
-    }
-    // Verify user has authenticated TIDAL credentials
-    const userId = req.user?.id;
-    if (userId) {
-        try {
-            const authStatus =
-                await tidalStreamingService.getAuthStatus(userId);
-            if (!authStatus.authenticated) {
-                res.status(403).json({
-                    error: "TIDAL credentials not authenticated",
-                });
-                return false;
-            }
-        } catch {
-            // If we can't verify auth, allow through — sidecar will enforce
-        }
-    }
-    return true;
-}
+export { _resetTidalBrowseCache } from "./browseTidal";
 
 const TIDAL_IMAGE_ALLOWED_HOSTS = ["resources.tidal.com", ".tidal.com"];
 
@@ -1114,38 +1043,15 @@ router.get(
  *       200:
  *         description: Array of shelves with contents
  *       403:
- *         description: TIDAL integration not enabled or unavailable
+ *         description: TIDAL unavailable or credentials missing
+ *       409:
+ *         description: TIDAL connection changed or could not be verified
+ *       503:
+ *         description: All TIDAL browse request slots are busy
  *       401:
  *         description: Not authenticated
  */
-router.get("/tidal/home", async (req: Request, res: Response) => {
-    try {
-        if (!(await ensureTidalEnabled(req, res))) {
-            return;
-        }
-
-        const userId = req.user!.id;
-        const quality =
-            await tidalStreamingService.getUserPreferredQuality(userId);
-        const cacheKey = `tidal:home:${quality}:${userId}`;
-
-        const cached = getTidalCachedOrNull(cacheKey);
-        if (cached) {
-            return res.json(cached);
-        }
-
-        const shelves = await tidalStreamingService.getHomeShelves(
-            userId,
-            quality,
-        );
-        const result = { shelves, source: "tidal" as const };
-        setTidalCache(cacheKey, result);
-        res.json(result);
-    } catch (error: any) {
-        logger.error("[Browse] TIDAL home error:", error?.message || "unknown");
-        res.status(500).json({ error: "Failed to fetch TIDAL home content" });
-    }
-});
+router.get("/tidal/home", tidalBrowse("home"));
 
 /**
  * @openapi
@@ -1159,43 +1065,15 @@ router.get("/tidal/home", async (req: Request, res: Response) => {
  *       200:
  *         description: Array of shelves with contents
  *       403:
- *         description: TIDAL integration not enabled or unavailable
+ *         description: TIDAL unavailable or credentials missing
+ *       409:
+ *         description: TIDAL connection changed or could not be verified
+ *       503:
+ *         description: All TIDAL browse request slots are busy
  *       401:
  *         description: Not authenticated
  */
-router.get("/tidal/explore", async (req: Request, res: Response) => {
-    try {
-        if (!(await ensureTidalEnabled(req, res))) {
-            return;
-        }
-
-        const userId = req.user!.id;
-        const quality =
-            await tidalStreamingService.getUserPreferredQuality(userId);
-        const cacheKey = `tidal:explore:${quality}:${userId}`;
-
-        const cached = getTidalCachedOrNull(cacheKey);
-        if (cached) {
-            return res.json(cached);
-        }
-
-        const shelves = await tidalStreamingService.getExploreShelves(
-            userId,
-            quality,
-        );
-        const result = { shelves, source: "tidal" as const };
-        setTidalCache(cacheKey, result);
-        res.json(result);
-    } catch (error: any) {
-        logger.error(
-            "[Browse] TIDAL explore error:",
-            error?.message || "unknown",
-        );
-        res.status(500).json({
-            error: "Failed to fetch TIDAL explore content",
-        });
-    }
-});
+router.get("/tidal/explore", tidalBrowse("explore"));
 
 /**
  * @openapi
@@ -1209,38 +1087,15 @@ router.get("/tidal/explore", async (req: Request, res: Response) => {
  *       200:
  *         description: List of genre categories
  *       403:
- *         description: TIDAL integration not enabled or unavailable
+ *         description: TIDAL unavailable or credentials missing
+ *       409:
+ *         description: TIDAL connection changed or could not be verified
+ *       503:
+ *         description: All TIDAL browse request slots are busy
  *       401:
  *         description: Not authenticated
  */
-router.get("/tidal/genres", async (req: Request, res: Response) => {
-    try {
-        if (!(await ensureTidalEnabled(req, res))) {
-            return;
-        }
-
-        const userId = req.user!.id;
-        const quality =
-            await tidalStreamingService.getUserPreferredQuality(userId);
-        const cacheKey = `tidal:genres:${quality}:${userId}`;
-
-        const cached = getTidalCachedOrNull(cacheKey);
-        if (cached) {
-            return res.json(cached);
-        }
-
-        const genres = await tidalStreamingService.getGenres(userId, quality);
-        const result = { genres, source: "tidal" as const };
-        setTidalCache(cacheKey, result);
-        res.json(result);
-    } catch (error: any) {
-        logger.error(
-            "[Browse] TIDAL genres error:",
-            error?.message || "unknown",
-        );
-        res.status(500).json({ error: "Failed to fetch TIDAL genres" });
-    }
-});
+router.get("/tidal/genres", tidalBrowse("genres"));
 
 /**
  * @openapi
@@ -1254,38 +1109,15 @@ router.get("/tidal/genres", async (req: Request, res: Response) => {
  *       200:
  *         description: List of mood categories
  *       403:
- *         description: TIDAL integration not enabled or unavailable
+ *         description: TIDAL unavailable or credentials missing
+ *       409:
+ *         description: TIDAL connection changed or could not be verified
+ *       503:
+ *         description: All TIDAL browse request slots are busy
  *       401:
  *         description: Not authenticated
  */
-router.get("/tidal/moods", async (req: Request, res: Response) => {
-    try {
-        if (!(await ensureTidalEnabled(req, res))) {
-            return;
-        }
-
-        const userId = req.user!.id;
-        const quality =
-            await tidalStreamingService.getUserPreferredQuality(userId);
-        const cacheKey = `tidal:moods:${quality}:${userId}`;
-
-        const cached = getTidalCachedOrNull(cacheKey);
-        if (cached) {
-            return res.json(cached);
-        }
-
-        const moods = await tidalStreamingService.getMoods(userId, quality);
-        const result = { moods, source: "tidal" as const };
-        setTidalCache(cacheKey, result);
-        res.json(result);
-    } catch (error: any) {
-        logger.error(
-            "[Browse] TIDAL moods error:",
-            error?.message || "unknown",
-        );
-        res.status(500).json({ error: "Failed to fetch TIDAL moods" });
-    }
-});
+router.get("/tidal/moods", tidalBrowse("moods"));
 
 /**
  * @openapi
@@ -1299,38 +1131,15 @@ router.get("/tidal/moods", async (req: Request, res: Response) => {
  *       200:
  *         description: List of personal mix previews
  *       403:
- *         description: TIDAL integration not enabled or unavailable
+ *         description: TIDAL unavailable or credentials missing
+ *       409:
+ *         description: TIDAL connection changed or could not be verified
+ *       503:
+ *         description: All TIDAL browse request slots are busy
  *       401:
  *         description: Not authenticated
  */
-router.get("/tidal/mixes", async (req: Request, res: Response) => {
-    try {
-        if (!(await ensureTidalEnabled(req, res))) {
-            return;
-        }
-
-        const userId = req.user!.id;
-        const quality =
-            await tidalStreamingService.getUserPreferredQuality(userId);
-        const cacheKey = `tidal:mixes:${quality}:${userId}`;
-
-        const cached = getTidalCachedOrNull(cacheKey);
-        if (cached) {
-            return res.json(cached);
-        }
-
-        const mixes = await tidalStreamingService.getMixes(userId, quality);
-        const result = { mixes, source: "tidal" as const };
-        setTidalCache(cacheKey, result);
-        res.json(result);
-    } catch (error: any) {
-        logger.error(
-            "[Browse] TIDAL mixes error:",
-            error?.message || "unknown",
-        );
-        res.status(500).json({ error: "Failed to fetch TIDAL mixes" });
-    }
-});
+router.get("/tidal/mixes", tidalBrowse("mixes"));
 
 /**
  * @openapi
@@ -1353,54 +1162,15 @@ router.get("/tidal/mixes", async (req: Request, res: Response) => {
  *       400:
  *         description: Missing path query parameter
  *       403:
- *         description: TIDAL integration not enabled or unavailable
+ *         description: TIDAL unavailable or credentials missing
+ *       409:
+ *         description: TIDAL connection changed or could not be verified
+ *       503:
+ *         description: All TIDAL browse request slots are busy
  *       401:
  *         description: Not authenticated
  */
-router.get("/tidal/genre-playlists", async (req: Request, res: Response) => {
-    try {
-        if (!(await ensureTidalEnabled(req, res))) {
-            return;
-        }
-
-        const path = req.query.path;
-        if (typeof path !== "string" || !path.trim()) {
-            return res
-                .status(400)
-                .json({ error: "path query parameter is required" });
-        }
-        if (path.length > 200) {
-            return res.status(400).json({ error: "path parameter too long" });
-        }
-
-        const userId = req.user!.id;
-        const quality =
-            await tidalStreamingService.getUserPreferredQuality(userId);
-        const cacheKey = `tidal:genre-playlists:${quality}:${path}:${userId}`;
-
-        const cached = getTidalCachedOrNull(cacheKey);
-        if (cached) {
-            return res.json(cached);
-        }
-
-        const playlists = await tidalStreamingService.getGenrePlaylists(
-            userId,
-            path,
-            quality,
-        );
-        const result = { playlists, source: "tidal" as const };
-        setTidalCache(cacheKey, result);
-        res.json(result);
-    } catch (error: any) {
-        logger.error(
-            "[Browse] TIDAL genre playlists error:",
-            error?.message || "unknown",
-        );
-        res.status(500).json({
-            error: "Failed to fetch TIDAL genre playlists",
-        });
-    }
-});
+router.get("/tidal/genre-playlists", tidalBrowse("genrePlaylists"));
 
 /**
  * @openapi
@@ -1426,56 +1196,15 @@ router.get("/tidal/genre-playlists", async (req: Request, res: Response) => {
  *       200:
  *         description: Playlist details with tracks
  *       403:
- *         description: TIDAL integration not enabled or unavailable
+ *         description: TIDAL unavailable or credentials missing
+ *       409:
+ *         description: TIDAL connection changed or could not be verified
+ *       503:
+ *         description: All TIDAL browse request slots are busy
  *       401:
  *         description: Not authenticated
  */
-router.get(
-    "/tidal/playlist/:id",
-    async (req: Request<{ id: string }>, res: Response) => {
-        try {
-            if (!(await ensureTidalEnabled(req, res))) {
-                return;
-            }
-
-            const { id } = req.params;
-            const userId = req.user!.id;
-            const limitRaw = req.query.limit;
-            const limit =
-                typeof limitRaw === "string" && limitRaw.trim()
-                    ? Number.parseInt(limitRaw, 10)
-                    : undefined;
-            const validLimit =
-                typeof limit === "number" && Number.isFinite(limit) && limit > 0
-                    ? Math.min(limit, 500)
-                    : undefined;
-            const quality =
-                await tidalStreamingService.getUserPreferredQuality(userId);
-            const cacheKey = `tidal:playlist:${quality}:${id}:${validLimit ?? "all"}:${userId}`;
-
-            const cached = getTidalCachedOrNull(cacheKey);
-            if (cached) {
-                return res.json(cached);
-            }
-
-            const playlist = await tidalStreamingService.getBrowsePlaylist(
-                userId,
-                id,
-                quality,
-                validLimit,
-            );
-            const result = { ...playlist, source: "tidal" as const };
-            setTidalCache(cacheKey, result);
-            res.json(result);
-        } catch (error: any) {
-            logger.error(
-                "[Browse] TIDAL playlist error:",
-                error?.message || "unknown",
-            );
-            res.status(500).json({ error: "Failed to fetch TIDAL playlist" });
-        }
-    },
-);
+router.get("/tidal/playlist/:id", tidalBrowse("playlist"));
 
 /**
  * @openapi
@@ -1496,45 +1225,14 @@ router.get(
  *       200:
  *         description: Mix details with tracks
  *       403:
- *         description: TIDAL integration not enabled or unavailable
+ *         description: TIDAL unavailable or credentials missing
+ *       409:
+ *         description: TIDAL connection changed or could not be verified
+ *       503:
+ *         description: All TIDAL browse request slots are busy
  *       401:
  *         description: Not authenticated
  */
-router.get(
-    "/tidal/mix/:id",
-    async (req: Request<{ id: string }>, res: Response) => {
-        try {
-            if (!(await ensureTidalEnabled(req, res))) {
-                return;
-            }
-
-            const { id } = req.params;
-            const userId = req.user!.id;
-            const quality =
-                await tidalStreamingService.getUserPreferredQuality(userId);
-            const cacheKey = `tidal:mix:${quality}:${id}:${userId}`;
-
-            const cached = getTidalCachedOrNull(cacheKey);
-            if (cached) {
-                return res.json(cached);
-            }
-
-            const mix = await tidalStreamingService.getBrowseMix(
-                userId,
-                id,
-                quality,
-            );
-            const result = { ...mix, source: "tidal" as const };
-            setTidalCache(cacheKey, result);
-            res.json(result);
-        } catch (error: any) {
-            logger.error(
-                "[Browse] TIDAL mix error:",
-                error?.message || "unknown",
-            );
-            res.status(500).json({ error: "Failed to fetch TIDAL mix" });
-        }
-    },
-);
+router.get("/tidal/mix/:id", tidalBrowse("mix"));
 
 export default router;

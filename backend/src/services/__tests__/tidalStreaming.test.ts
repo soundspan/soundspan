@@ -90,6 +90,8 @@ jest.mock("../../utils/logger", () => ({
 }));
 
 import { tidalStreamingService } from "../tidalStreaming";
+import { BrowseCacheBusy } from "../browseResultCache";
+import crypto from "node:crypto";
 
 type MatchTrackInput = {
     artist: string;
@@ -165,6 +167,289 @@ function loadIsolatedService(
 
     process.env = { ...ORIGINAL_ENV };
     return isolatedService as TidalStreamingPrivate;
+}
+
+const accountRow = JSON.stringify({
+    access_token: "fixture",
+    refresh_token: "sample",
+    tidal_user_id: "42",
+});
+const verifiedHeader = "x-soundspan-tidal-binding";
+const listenerBinding = "account.WyJsaXN0ZW5lciIsIjQyIl0";
+const userBinding = "account.WyJ1c2VyLTEiLCI0MiJd";
+
+const browseData = { shelves: [{ title: "fixture", contents: [] }] };
+
+async function requestedListener() {
+    const context = await tidalStreamingService.getBrowseContext("listener");
+    if (!context) throw new Error("Expected an active browse connection");
+    return { userId: "listener", scope: context.scope };
+}
+
+function browseBindingTests() {
+    const data = browseData;
+    const settings = mockPrisma.userSettings.findUnique;
+    it.each([
+        undefined,
+        "b".repeat(64),
+        userBinding,
+        ["invalid"],
+        "account.",
+        "account.WyJsaXN0ZW5lciIsIjQyIl0,duplicate",
+    ])(
+        "discards replies without a matching listener and account %#",
+        async (header) => {
+            settings.mockResolvedValue({
+                userId: "listener",
+                tidalOAuthJson: accountRow,
+            });
+            mockClient.get.mockResolvedValueOnce({
+                data,
+                headers: { [verifiedHeader]: header },
+            });
+            await expect(
+                tidalStreamingService.getHomeShelves("listener", "HIGH"),
+            ).rejects.toMatchObject({ status: 409 });
+        },
+    );
+    it("rejects the previous provider after the same listener reconnects", async () => {
+        const newRow = JSON.stringify({
+            ...JSON.parse(accountRow),
+            tidal_user_id: "43",
+        });
+        settings.mockResolvedValue({
+            userId: "listener",
+            tidalOAuthJson: newRow,
+        });
+        const listener = await requestedListener();
+        mockClient.get.mockResolvedValueOnce({
+            data,
+            headers: { [verifiedHeader]: listenerBinding },
+        });
+        await expect(
+            tidalStreamingService.getHomeShelves(listener, "HIGH"),
+        ).rejects.toMatchObject({ status: 409 });
+        expect(settings).toHaveBeenCalledTimes(4);
+    });
+    it.each([
+        null,
+        { userId: "listener", tidalOAuthJson: "invalid" },
+        { userId: "listener", tidalOAuthJson: "" },
+    ])("rejects absent or invalid current credentials %#", async (row) => {
+        settings.mockResolvedValueOnce(row);
+        mockClient.get.mockResolvedValueOnce({
+            data,
+            headers: { [verifiedHeader]: listenerBinding },
+        });
+        await expect(
+            tidalStreamingService.getHomeShelves("listener", "HIGH"),
+        ).rejects.toMatchObject({ status: 403 });
+    });
+}
+
+function browseRefreshTests() {
+    const data = browseData;
+    const settings = mockPrisma.userSettings.findUnique;
+    it("matches a literal UTF-8 account pair without admitting it to the cache key", async () => {
+        const userId = "lístener";
+        settings.mockResolvedValue({ userId, tidalOAuthJson: accountRow });
+        const binding = "account.WyJsw61zdGVuZXIiLCI0MiJd";
+        mockClient.get.mockResolvedValueOnce({
+            data,
+            headers: { [verifiedHeader]: binding },
+        });
+        const context = await tidalStreamingService.getBrowseContext(userId);
+        if (!context) throw new Error("Expected a connection");
+        expect(context.scope).toMatch(/^[a-f0-9]{64}$/);
+        expect(JSON.stringify(context)).not.toContain(binding);
+        const result = await tidalStreamingService.getHomeShelves(
+            { userId, scope: context.scope },
+            "HIGH",
+        );
+        expect(result).toEqual(data.shelves);
+        expect(JSON.stringify(mockLogger.debug.mock.calls)).not.toContain(
+            binding,
+        );
+    });
+    it("signals a retryable conflict when a refresh supersedes an in-flight snapshot", async () => {
+        settings
+            .mockResolvedValueOnce({
+                userId: "listener",
+                tidalOAuthJson: accountRow,
+            })
+            .mockResolvedValueOnce({
+                userId: "listener",
+                tidalOAuthJson: accountRow,
+            })
+            .mockResolvedValue({
+                userId: "listener",
+                tidalOAuthJson: "enc:" + accountRow,
+            });
+        const listener = await requestedListener();
+        mockClient.get.mockResolvedValueOnce({
+            data,
+            headers: { [verifiedHeader]: listenerBinding },
+        });
+        await expect(
+            tidalStreamingService.getHomeShelves(listener, "HIGH"),
+        ).rejects.toMatchObject({ status: 409 });
+        expect(settings).toHaveBeenCalledTimes(4);
+    });
+}
+
+const legacyRow = JSON.stringify({
+    access_token: "example",
+    refresh_token: "test",
+    user_id: "hint",
+});
+
+function legacySnapshotTests() {
+    const settings = mockPrisma.userSettings.findUnique;
+    it.each([
+        [null, 403],
+        [accountRow, 409],
+    ] as const)(
+        "retires a pending legacy lookup on a session change %#",
+        async (replacement, status) => {
+            settings
+                .mockResolvedValueOnce({
+                    userId: "listener",
+                    tidalOAuthJson: legacyRow,
+                })
+                .mockResolvedValue({
+                    userId: "listener",
+                    tidalOAuthJson: replacement,
+                });
+            await expect(
+                tidalStreamingService.getBrowseContext("listener"),
+            ).rejects.toMatchObject({ status });
+        },
+    );
+    it.each([legacyRow, accountRow])(
+        "checks the saved credential just before posting a restore %#",
+        async (observed) => {
+            settings.mockResolvedValue({
+                userId: "listener",
+                tidalOAuthJson: null,
+            });
+            mockClient.post.mockResolvedValue({
+                data: { success: true, user_id: "42" },
+            });
+            expect(
+                await tidalStreamingService.restoreOAuth("listener", observed),
+            ).toBe(false);
+            expect(mockClient.post).not.toHaveBeenCalled();
+        },
+    );
+    it("binds the same encrypted legacy envelope to each listener separately", async () => {
+        const envelope = [
+            "v2",
+            "a".repeat(32),
+            "b".repeat(24),
+            "c".repeat(32),
+            "deadbeef",
+        ].join(":");
+        settings.mockImplementation(async ({ where }) => ({
+            userId: where.userId,
+            tidalOAuthJson: envelope,
+        }));
+        mockClient.post.mockResolvedValue({
+            data: { success: true, user_id: "42" },
+        });
+        for (const id of ["first", "second"]) {
+            mockDecrypt.mockReturnValueOnce(legacyRow);
+            expect(await tidalStreamingService.restoreOAuth(id, envelope)).toBe(
+                true,
+            );
+        }
+        const revisions = mockClient.post.mock.calls.map(
+            ([, body]) => body.legacy_revision,
+        );
+        expect(revisions).toEqual(
+            Array(2).fill(expect.stringMatching(/^[a-f0-9]{64}$/)),
+        );
+        expect(new Set(revisions).size).toBe(2);
+    });
+}
+
+function legacyCapacityTests() {
+    it("bounds outstanding derivations and releases capacity", async () => {
+        mockPrisma.userSettings.findUnique.mockResolvedValue({
+            userId: "listener",
+            tidalOAuthJson: legacyRow,
+        });
+        let release!: () => void;
+        const barrier = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        const work = jest
+            .spyOn(crypto, "scrypt")
+            .mockImplementation((_password, _salt, _length, _options, done) => {
+                void barrier.then(() => done(null, Buffer.alloc(32, 1)));
+            });
+        const lookup = () => tidalStreamingService.getBrowseContext("listener");
+        const results = Promise.allSettled(Array.from({ length: 9 }, lookup));
+        try {
+            await new Promise<void>((resolve) => setImmediate(resolve));
+            expect(work).toHaveBeenCalledTimes(2);
+        } finally {
+            release();
+            await results;
+        }
+        const settled = await results;
+        expect(
+            settled.filter((result) => result.status === "fulfilled"),
+        ).toHaveLength(8);
+        expect(settled[8]).toMatchObject({
+            status: "rejected",
+            reason: expect.any(BrowseCacheBusy),
+        });
+        expect(work).toHaveBeenCalledTimes(8);
+        await expect(lookup()).resolves.toMatchObject({ quality: "HIGH" });
+    });
+}
+
+function legacyBindingTests() {
+    const data = browseData;
+    const settings = mockPrisma.userSettings.findUnique;
+    it("binds legacy credentials to the exact restore, ignoring the old id hint", async () => {
+        const row = JSON.stringify({
+            user_id: "42",
+            access_token: "test",
+            refresh_token: "example",
+        });
+        mockClient.post.mockResolvedValueOnce({
+            data: { success: true, user_id: "43" },
+        });
+        settings.mockResolvedValue({ userId: "listener", tidalOAuthJson: row });
+        await expect(
+            tidalStreamingService.restoreOAuth("listener", row),
+        ).resolves.toBe(true);
+        const revision = mockClient.post.mock.calls[0][1].legacy_revision;
+        expect(revision).toMatch(/^[0-9a-f]{64}$/);
+        mockClient.get
+            .mockResolvedValueOnce({
+                data,
+                headers: { [verifiedHeader]: listenerBinding },
+            })
+            .mockResolvedValue({
+                data,
+                headers: { [verifiedHeader]: revision },
+            });
+        await expect(
+            tidalStreamingService.getHomeShelves("listener", "HIGH"),
+        ).rejects.toMatchObject({ status: 409 });
+        await expect(
+            tidalStreamingService.getHomeShelves("listener", "HIGH"),
+        ).resolves.toEqual(data.shelves);
+        settings.mockResolvedValue({
+            userId: "listener",
+            tidalOAuthJson: "enc:" + row,
+        });
+        await expect(
+            tidalStreamingService.getHomeShelves("listener", "HIGH"),
+        ).rejects.toMatchObject({ status: 409 });
+    });
 }
 
 describe("tidal streaming service", () => {
@@ -280,6 +565,169 @@ describe("tidal streaming service", () => {
     });
 
     describe("per-user auth", () => {
+        it("uses the validated v2 envelope revision without retaining a credential", async () => {
+            const salt = "a".repeat(32),
+                iv = "b".repeat(24);
+            const observed = ["v2", salt, iv, "c".repeat(32), "deadbeef"].join(
+                ":",
+            );
+            mockPrisma.userSettings.findUnique.mockResolvedValueOnce({
+                userId: "listener",
+                tidalOAuthJson: observed,
+            });
+            mockDecrypt.mockReturnValueOnce(accountRow);
+            const current =
+                await tidalStreamingService.getBrowseContext("listener");
+            expect(current?.scope).toMatch(/^[a-f0-9]{64}$/);
+            expect(current?.scope).not.toContain("deadbeef");
+            expect(current?.scope).not.toContain("listener");
+            expect(mockDecrypt).toHaveBeenCalledTimes(1);
+            expect(mockPrisma.userSettings.findUnique).toHaveBeenCalledTimes(1);
+            for (const replacement of [
+                observed.replace(salt, "d".repeat(32)),
+                observed.replace(iv, "d".repeat(24)),
+            ]) {
+                mockPrisma.userSettings.findUnique.mockResolvedValueOnce({
+                    userId: "listener",
+                    tidalOAuthJson: replacement,
+                });
+                mockDecrypt.mockReturnValueOnce(accountRow);
+                const next =
+                    await tidalStreamingService.getBrowseContext("listener");
+                expect(next?.scope).toMatch(/^[a-f0-9]{64}$/);
+                expect(next?.scope).not.toBe(current?.scope);
+            }
+        });
+        it("never accepts a modified v2 envelope as a cache hit", async () => {
+            const observed = [
+                "v2",
+                "a".repeat(32),
+                "b".repeat(24),
+                "c".repeat(32),
+                "deadbeef",
+            ].join(":");
+            mockPrisma.userSettings.findUnique.mockResolvedValueOnce({
+                userId: "listener",
+                tidalOAuthJson: observed,
+            });
+            mockDecrypt.mockImplementationOnce(() => {
+                throw new Error("private-marker");
+            });
+            expect(
+                await tidalStreamingService.getBrowseContext("listener"),
+            ).toBeNull();
+            expect(JSON.stringify(mockLogger.warn.mock.calls)).not.toContain(
+                "private-marker",
+            );
+        });
+        it("ignores credentials returned for the wrong listener", async () => {
+            mockPrisma.userSettings.findUnique.mockResolvedValueOnce({
+                userId: "wrong",
+                tidalOAuthJson: accountRow,
+            });
+            expect(
+                await tidalStreamingService.getBrowseContext("listener"),
+            ).toBeNull();
+        });
+        it("scopes browse results to the current account without exposing saved credentials", async () => {
+            const settings = mockPrisma.userSettings.findUnique;
+            const initial = {
+                userId: "listener-a",
+                tidalOAuthJson: accountRow,
+                tidalStreamingQuality: "LOSSLESS",
+            };
+            settings.mockResolvedValue(initial);
+            const first =
+                await tidalStreamingService.getBrowseContext("listener-a");
+            expect(settings).toHaveBeenCalledTimes(2);
+            expect(settings).toHaveBeenCalledWith({
+                where: { userId: "listener-a" },
+                select: {
+                    userId: true,
+                    tidalOAuthJson: true,
+                    tidalStreamingQuality: true,
+                },
+            });
+            expect(first).toEqual({
+                scope: expect.any(String),
+                quality: "LOSSLESS",
+            });
+            expect(JSON.stringify(first)).not.toMatch(
+                /listener-a|fixture|sample/,
+            );
+            expect(
+                await tidalStreamingService.getBrowseContext("listener-a"),
+            ).toEqual(first);
+            settings.mockResolvedValue({
+                ...initial,
+                userId: "listener-b",
+            });
+            expect(
+                await tidalStreamingService.getBrowseContext("listener-b"),
+            ).not.toEqual(first);
+            settings.mockResolvedValue({
+                ...initial,
+                tidalOAuthJson: "enc:" + accountRow,
+            });
+            expect(
+                await tidalStreamingService.getBrowseContext("listener-a"),
+            ).not.toEqual(first);
+            settings.mockResolvedValue({
+                userId: "listener-a",
+                tidalOAuthJson: accountRow,
+            });
+            expect(
+                await tidalStreamingService.getBrowseContext("listener-a"),
+            ).toMatchObject({ quality: "HIGH" });
+            expect(mockDecrypt).toHaveBeenCalledTimes(5);
+        });
+        it.each([null, "", " ", 42])(
+            "denies missing or invalid browse credentials",
+            async (tidalOAuthJson) => {
+                mockPrisma.userSettings.findUnique.mockResolvedValue({
+                    userId: "listener",
+                    tidalOAuthJson,
+                });
+                expect(
+                    await tidalStreamingService.getBrowseContext("listener"),
+                ).toBeNull();
+            },
+        );
+        it("denies browsing without a settings row", async () => {
+            mockPrisma.userSettings.findUnique.mockResolvedValueOnce(null);
+            expect(
+                await tidalStreamingService.getBrowseContext("listener"),
+            ).toBeNull();
+        });
+        it.each([
+            ["MAX", "HI_RES_LOSSLESS"],
+            ["  low ", "LOW"],
+            [42, "HIGH"],
+            ["bad", "HIGH"],
+        ])(
+            "uses the same quality as the sidecar for %s",
+            async (tidalStreamingQuality, quality) => {
+                mockPrisma.userSettings.findUnique.mockResolvedValue({
+                    tidalStreamingQuality,
+                    userId: "listener",
+                    tidalOAuthJson: accountRow,
+                });
+                expect(
+                    await tidalStreamingService.getBrowseContext("listener"),
+                ).toMatchObject({ quality });
+            },
+        );
+        it("denies browsing when reading credentials fails", async () => {
+            mockPrisma.userSettings.findUnique.mockRejectedValueOnce(
+                new Error("private-marker"),
+            );
+            expect(
+                await tidalStreamingService.getBrowseContext("listener"),
+            ).toBeNull();
+            expect(JSON.stringify(mockLogger.warn.mock.calls)).not.toContain(
+                "private-marker",
+            );
+        });
         it("returns credential status for configured, unconfigured, and failed lookups", async () => {
             mockPrisma.userSettings.findUnique.mockResolvedValueOnce({
                 userId: "user-1",
@@ -393,6 +841,10 @@ describe("tidal streaming service", () => {
                 user_id: "legacy-user",
             });
             mockClient.post.mockResolvedValueOnce({ data: { success: true } });
+            mockPrisma.userSettings.findUnique.mockResolvedValue({
+                userId: "user/1",
+                tidalOAuthJson: oauthJson,
+            });
 
             await expect(
                 tidalStreamingService.restoreOAuth("user/1", oauthJson),
@@ -404,6 +856,7 @@ describe("tidal streaming service", () => {
                     access_token: "old-access",
                     refresh_token: "old-refresh",
                     user_id: "legacy-user",
+                    legacy_revision: expect.stringMatching(/^[0-9a-f]{64}$/),
                     country_code: "US",
                 },
             );
@@ -430,6 +883,10 @@ describe("tidal streaming service", () => {
                 },
             });
 
+            mockPrisma.userSettings.findUnique.mockResolvedValue({
+                userId: "user-1",
+                tidalOAuthJson: `enc:${oauthJson}`,
+            });
             await expect(
                 tidalStreamingService.restoreOAuth(
                     "user-1",
@@ -495,6 +952,10 @@ describe("tidal streaming service", () => {
             access_token: "fresh",
         };
         it("binds a restore to its canonical account before sidecar installation", async () => {
+            mockPrisma.userSettings.findUnique.mockResolvedValue({
+                userId: "u1",
+                tidalOAuthJson: original,
+            });
             mockClient.post.mockResolvedValueOnce({
                 data: { success: true, user_id: "42" },
             });
@@ -525,10 +986,15 @@ describe("tidal streaming service", () => {
         ])(
             "rejects an inconsistent restore reply %# without writing",
             async (data) => {
+                mockPrisma.userSettings.findUnique.mockResolvedValue({
+                    userId: "u1",
+                    tidalOAuthJson: original,
+                });
                 mockClient.post.mockResolvedValueOnce({ data });
                 expect(
                     await tidalStreamingService.restoreOAuth("u1", original),
                 ).toBe(false);
+                expect(mockClient.post).toHaveBeenCalledTimes(1);
                 expect(mockEncrypt).not.toHaveBeenCalled();
                 expect(mockPrisma.userSettings.update).not.toHaveBeenCalled();
                 expect(
@@ -552,6 +1018,10 @@ describe("tidal streaming service", () => {
         });
 
         it("reports a lost credential update without retrying the write", async () => {
+            mockPrisma.userSettings.findUnique.mockResolvedValue({
+                userId: "u1",
+                tidalOAuthJson: original,
+            });
             mockPrisma.userSettings.updateMany.mockResolvedValueOnce({
                 count: 0,
             });
@@ -565,6 +1035,13 @@ describe("tidal streaming service", () => {
         });
 
         it("returns false and logs when OAuth restoration fails", async () => {
+            mockPrisma.userSettings.findUnique.mockResolvedValue({
+                userId: "user-err",
+                tidalOAuthJson: JSON.stringify({
+                    access_token: "a",
+                    refresh_token: "r",
+                }),
+            });
             mockClient.post.mockRejectedValueOnce({
                 response: { data: { error: "invalid token" } },
                 message: "bad token",
@@ -577,6 +1054,7 @@ describe("tidal streaming service", () => {
                 ),
             ).resolves.toBe(false);
 
+            expect(mockClient.post).toHaveBeenCalledTimes(1);
             expect(mockLogger.error).toHaveBeenCalledWith(
                 "TIDAL credential restore failed",
             );
@@ -1255,7 +1733,49 @@ describe("tidal streaming service", () => {
         });
     });
 
+    describe("browse connection matching", browseBindingTests);
+    describe("browse refresh", browseRefreshTests);
+    describe("legacy connection matching", legacyBindingTests);
+    describe("legacy snapshot", legacySnapshotTests);
+    describe("legacy capacity", legacyCapacityTests);
     describe("browse methods", () => {
+        beforeEach(() => {
+            mockPrisma.userSettings.findUnique.mockImplementation(
+                async ({ where }) => ({
+                    userId: where.userId,
+                    tidalOAuthJson: accountRow,
+                }),
+            );
+        });
+        it.each([null, {}, { shelves: null }, { shelves: "private-marker" }])(
+            "rejects a missing or malformed shelf collection",
+            async (data) => {
+                mockClient.get.mockResolvedValueOnce({
+                    data,
+                    headers: { [verifiedHeader]: listenerBinding },
+                });
+                await expect(
+                    tidalStreamingService.getHomeShelves("listener", "HIGH"),
+                ).rejects.toThrow("Invalid TIDAL browse response");
+            },
+        );
+        it("strips unknown fields while keeping mix subtitles", async () => {
+            const detail = {
+                id: "mix",
+                title: "Example",
+                trackCount: 0,
+                tracks: [],
+                thumbnailUrl: null,
+                subTitle: "Sub",
+            };
+            mockClient.get.mockResolvedValueOnce({
+                data: { ...detail, unexpected: "private-marker" },
+                headers: { [verifiedHeader]: listenerBinding },
+            });
+            await expect(
+                tidalStreamingService.getBrowseMix("listener", "mix", "HIGH"),
+            ).resolves.toEqual(detail);
+        });
         it.each([
             {
                 methodName: "getHomeShelves",
@@ -1374,7 +1894,10 @@ describe("tidal streaming service", () => {
                 expectedPath,
                 expectedResult,
             }) => {
-                mockClient.get.mockResolvedValueOnce({ data: response });
+                mockClient.get.mockResolvedValueOnce({
+                    data: response,
+                    headers: { [verifiedHeader]: userBinding },
+                });
                 const browseService =
                     tidalStreamingService as unknown as Record<
                         string,
@@ -1391,7 +1914,7 @@ describe("tidal streaming service", () => {
             },
         );
 
-        it("proxies detailed browse playlist and mix requests", async () => {
+        it("proxies a personal playlist request", async () => {
             const playlistPayload = {
                 id: "playlist/42",
                 title: "Browse Playlist",
@@ -1399,7 +1922,10 @@ describe("tidal streaming service", () => {
                 thumbnailUrl: null,
                 tracks: [],
             };
-            mockClient.get.mockResolvedValueOnce({ data: playlistPayload });
+            mockClient.get.mockResolvedValueOnce({
+                data: playlistPayload,
+                headers: { [verifiedHeader]: userBinding },
+            });
 
             await expect(
                 tidalStreamingService.getBrowsePlaylist(
@@ -1414,7 +1940,9 @@ describe("tidal streaming service", () => {
                 "/user/browse/playlist/playlist%2F42?user_id=user-1&quality=LOSSLESS&limit=25",
                 { timeout: 15000 },
             );
+        });
 
+        it("proxies a public playlist without a personal binding", async () => {
             const publicPlaylistPayload = {
                 id: "public/1",
                 title: "Public Playlist",
@@ -1434,11 +1962,13 @@ describe("tidal streaming service", () => {
                 ),
             ).resolves.toEqual(publicPlaylistPayload);
             expect(mockClient.get).toHaveBeenNthCalledWith(
-                2,
+                1,
                 "/browse/playlist/public%2F1?quality=HIGH&limit=50",
                 { timeout: 15000 },
             );
+        });
 
+        it("proxies a personal mix request", async () => {
             const mixPayload = {
                 id: "mix/7",
                 title: "Mix Detail",
@@ -1446,13 +1976,16 @@ describe("tidal streaming service", () => {
                 thumbnailUrl: null,
                 tracks: [],
             };
-            mockClient.get.mockResolvedValueOnce({ data: mixPayload });
+            mockClient.get.mockResolvedValueOnce({
+                data: mixPayload,
+                headers: { [verifiedHeader]: userBinding },
+            });
 
             await expect(
                 tidalStreamingService.getBrowseMix("user-1", "mix/7", "HIGH"),
             ).resolves.toEqual(mixPayload);
             expect(mockClient.get).toHaveBeenNthCalledWith(
-                3,
+                1,
                 "/user/browse/mix/mix%2F7?user_id=user-1&quality=HIGH",
                 { timeout: 15000 },
             );

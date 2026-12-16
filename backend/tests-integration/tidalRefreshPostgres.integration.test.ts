@@ -1,4 +1,6 @@
 import type { Client } from "pg";
+import express from "express";
+import request from "supertest";
 import { prisma } from "../src/utils/db";
 import { decrypt, encrypt } from "../src/utils/encryption";
 import { isV2Envelope } from "../src/utils/encryptedColumns";
@@ -9,7 +11,10 @@ import {
 } from "./scaleTestDatabase";
 
 const mockPost = jest.fn();
-jest.mock("axios", () => ({ create: () => ({ post: mockPost }) }));
+const mockGet = jest.fn();
+jest.mock("axios", () => ({
+    create: () => ({ post: mockPost, get: mockGet }),
+}));
 jest.mock("../src/utils/logger", () => {
     const log = {
         debug: jest.fn(),
@@ -25,6 +30,7 @@ jest.mock("../src/utils/systemSettings", () => ({
 
 import { tidalService } from "../src/services/tidal";
 import { tidalStreamingService } from "../src/services/tidalStreaming";
+import { tidalBrowse, _resetTidalBrowseCache } from "../src/routes/browseTidal";
 
 const integrationUrl = process.env.INTEGRATION_DATABASE_URL;
 const databaseName = process.env.VIBE_INTEGRATION_DATABASE;
@@ -317,6 +323,24 @@ function testListenerWrites() {
 }
 
 function testLegacyListenerCredentials() {
+    it.each([null, "replacement"])(
+        "discards a superseded credential before restore %#",
+        async (next) => {
+            const observed = JSON.stringify({
+                access_token: "original",
+                refresh_token: "saved",
+                user_id: "hint",
+            });
+            await setSession(next ? encrypt(savedSession) : null);
+            mockPost.mockResolvedValueOnce({
+                data: { success: true, user_id: "42" },
+            });
+            expect(
+                await tidalStreamingService.restoreOAuth(userId, observed),
+            ).toBe(false);
+            expect(mockPost).not.toHaveBeenCalled();
+        },
+    );
     it("cannot recreate a disconnected session on a delayed legacy upgrade", async () => {
         await setSession(savedSession);
         mockPost.mockImplementationOnce(async () => {
@@ -359,6 +383,137 @@ function testLegacyListenerCredentials() {
     });
 }
 
+const bindingHeader = "x-soundspan-tidal-binding";
+const expectedBinding = "account.WyJsaXN0ZW5lciIsIjQyIl0";
+
+function personalHome() {
+    const app = express();
+    app.use((req, _res, next) => {
+        req.user = { id: userId, username: userId, role: "user" };
+        next();
+    });
+    app.get("/home", tidalBrowse("home"));
+    return () => request(app).get("/home");
+}
+
+function homeResponse(binding: string, title: string) {
+    return {
+        headers: { [bindingHeader]: binding },
+        data: { shelves: [{ title, contents: [] }] },
+    };
+}
+
+function testPersonalBrowse() {
+    beforeEach(async () => {
+        _resetTidalBrowseCache();
+        await setSession(encrypt(savedSession));
+        jest.spyOn(tidalStreamingService, "isEnabled").mockResolvedValue(true);
+        jest.spyOn(tidalStreamingService, "isAvailable").mockResolvedValue(
+            true,
+        );
+    });
+    afterEach(() => jest.restoreAllMocks());
+    describe("sidecar rejection", testRejectedBrowse);
+    describe("cached reads", testCachedBrowse);
+    describe("late replies", testLateBrowse);
+}
+
+function testRejectedBrowse() {
+    it.each([
+        [401, 403],
+        [409, 409],
+        [502, 500],
+    ])(
+        "handles a sidecar rejection with status %i",
+        async (upstream, expected) => {
+            const home = personalHome();
+            mockGet
+                .mockRejectedValueOnce({
+                    response: {
+                        status: upstream,
+                        data: { detail: "private-marker" },
+                    },
+                })
+                .mockResolvedValueOnce(
+                    homeResponse(expectedBinding, "current"),
+                );
+            const rejected = await home();
+            expect(rejected.status).toBe(expected);
+            expect(rejected.text).not.toContain("private-marker");
+            expect((await home()).status).toBe(200);
+            expect(mockGet).toHaveBeenCalledTimes(2);
+        },
+    );
+}
+
+function testCachedBrowse() {
+    it("requires the sidecar account to match the saved credential", async () => {
+        const home = personalHome();
+        mockGet
+            .mockResolvedValueOnce(homeResponse("a".repeat(64), "previous"))
+            .mockResolvedValueOnce(homeResponse(expectedBinding, "current"));
+        const wrong = await home();
+        expect(wrong.status).toBe(409);
+        expect(wrong.body).toEqual({ error: "TIDAL session changed" });
+        const current = await home();
+        expect(current.status).toBe(200);
+        expect(current.body).toEqual({
+            shelves: [{ title: "current", contents: [] }],
+            source: "tidal",
+        });
+        expect(current.headers[bindingHeader]).toBeUndefined();
+        expect(current.text).not.toContain(expectedBinding);
+        const hit = await home();
+        expect(hit.body).toEqual(current.body);
+        expect(mockGet).toHaveBeenCalledTimes(2);
+        await setSession(encrypt(savedSession.replace("42", "77")));
+        mockGet.mockResolvedValueOnce(homeResponse(expectedBinding, "current"));
+        expect((await home()).status).toBe(409);
+        await setSession(null);
+        expect((await home()).status).toBe(403);
+        expect(mockGet).toHaveBeenCalledTimes(3);
+    });
+}
+
+function testLateBrowse() {
+    it.each(["clear", "sign-in", "refresh"])(
+        "rejects a result after an overlapping %s",
+        async (change) => {
+            const home = personalHome();
+            mockGet.mockImplementationOnce(async () => {
+                if (change === "refresh") {
+                    const encrypted = await getSession();
+                    if (!encrypted)
+                        throw new Error("Expected an active session");
+                    mockPost.mockResolvedValueOnce(restored);
+                    expect(
+                        await tidalStreamingService.restoreOAuth(
+                            userId,
+                            encrypted,
+                        ),
+                    ).toBe(true);
+                } else {
+                    await setSession(
+                        change === "clear"
+                            ? null
+                            : encrypt(savedSession.replace("42", "77")),
+                    );
+                }
+                return homeResponse(expectedBinding, "old");
+            });
+            expect((await home()).status).toBe(change === "clear" ? 403 : 409);
+            await setSession(encrypt(savedSession));
+            mockGet.mockResolvedValueOnce(
+                homeResponse(expectedBinding, "signed-in"),
+            );
+            const retry = await home();
+            expect(retry.status).toBe(200);
+            expect(retry.body.shelves[0].title).toBe("signed-in");
+            expect(mockGet).toHaveBeenCalledTimes(2);
+        },
+    );
+}
+
 describeWithPostgres("TIDAL refresh", () => {
     let admin: Client | undefined;
     beforeAll(async () => {
@@ -377,6 +532,7 @@ describeWithPostgres("TIDAL refresh", () => {
     });
     beforeEach(async () => {
         mockPost.mockReset();
+        mockGet.mockReset();
         await tidalService.saveTokens(original);
     });
     afterAll(async () => {
@@ -388,4 +544,5 @@ describeWithPostgres("TIDAL refresh", () => {
     describe("concurrent searches", testConcurrentSearches);
     describe("listener credential writes", testListenerWrites);
     describe("legacy listener credentials", testLegacyListenerCredentials);
+    describe("personal browse results", testPersonalBrowse);
 });

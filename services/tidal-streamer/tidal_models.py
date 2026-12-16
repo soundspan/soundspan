@@ -2,7 +2,7 @@
 
 from typing import Literal, NamedTuple
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class AuthTokenRequest(BaseModel):
@@ -64,6 +64,7 @@ class UserAuthRestoreRequest(BaseModel):
     user_id: str
     country_code: str
     expected_user_id: str | None = None
+    legacy_revision: str | None = Field(None, pattern=r"^[0-9a-f]{64}$")
 
 
 class BatchSearchQuery(BaseModel):

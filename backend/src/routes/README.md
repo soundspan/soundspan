@@ -77,6 +77,7 @@ route file is intentionally incremental (per touched file), not a big-bang.
 | `backend/src/routes/auth.ts`               | `/api/auth` (compatibility re-export of `auth/index.ts`)                                              |
 | `backend/src/routes/backup.ts`             | `/api/backup` (admin backup download session and the cookie-scoped streaming download)               |
 | `backend/src/routes/browse.ts`             | `/api/browse`                                                                                         |
+| `backend/src/routes/browseTidal.ts`        | Shared handlers and listener context checks for the TIDAL browse routes in `browse.ts` |
 | `backend/src/routes/browseYtMusicErrors.ts` | Shared YouTube Music browse error mapping; not a router                                              |
 | `backend/src/routes/deviceLink.ts`         | `/api/device-link`                                                                                    |
 | `backend/src/routes/discover/index.ts`     | `/api/discover`                                                                                       |

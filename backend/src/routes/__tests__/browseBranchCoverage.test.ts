@@ -65,7 +65,7 @@ jest.mock("../../services/youtubeMusic", () => ({
 const tidalStreamingService = {
     isEnabled: jest.fn(),
     isAvailable: jest.fn(),
-    getAuthStatus: jest.fn(),
+    getBrowseContext: jest.fn(),
     getUserPreferredQuality: jest.fn(),
     getHomeShelves: jest.fn(),
     getExploreShelves: jest.fn(),
@@ -141,14 +141,18 @@ describe("browse branch coverage", () => {
 
         tidalStreamingService.isEnabled.mockResolvedValue(true);
         tidalStreamingService.isAvailable.mockResolvedValue(true);
-        tidalStreamingService.getAuthStatus.mockResolvedValue({
-            authenticated: true,
+        tidalStreamingService.getBrowseContext.mockResolvedValue({
+            quality: "HIGH",
+            scope: "fixture",
         });
         tidalStreamingService.getUserPreferredQuality.mockResolvedValue("HIGH");
         tidalStreamingService.getHomeShelves.mockResolvedValue([]);
         tidalStreamingService.getGenrePlaylists.mockResolvedValue([]);
         tidalStreamingService.getBrowsePlaylist.mockResolvedValue({
             id: "tidal-pl",
+            title: "fixture",
+            trackCount: 0,
+            thumbnailUrl: null,
             tracks: [],
         });
 
@@ -682,9 +686,7 @@ describe("browse branch coverage", () => {
         });
 
         it("returns 403 when user tidal credentials are not authenticated", async () => {
-            tidalStreamingService.getAuthStatus.mockResolvedValueOnce({
-                authenticated: false,
-            });
+            tidalStreamingService.getBrowseContext.mockResolvedValueOnce(null);
 
             const res = await request(app)
                 .get("/api/browse/tidal/home")
@@ -696,23 +698,18 @@ describe("browse branch coverage", () => {
             });
         });
 
-        it("allows request through when tidal auth status lookup throws", async () => {
-            tidalStreamingService.getAuthStatus.mockRejectedValueOnce(
+        it("fails closed when tidal auth status lookup throws", async () => {
+            tidalStreamingService.getBrowseContext.mockRejectedValueOnce(
                 new Error("status failed"),
             );
-            tidalStreamingService.getHomeShelves.mockResolvedValueOnce([
-                { title: "shelf", contents: [] },
-            ]);
-
             const res = await request(app)
                 .get("/api/browse/tidal/home")
                 .set(AUTH_HEADER, AUTH_VALUE);
-
-            expect(res.status).toBe(200);
+            expect(res.status).toBe(403);
             expect(res.body).toEqual({
-                shelves: [{ title: "shelf", contents: [] }],
-                source: "tidal",
+                error: "TIDAL credentials not authenticated",
             });
+            expect(tidalStreamingService.getHomeShelves).not.toHaveBeenCalled();
         });
 
         it("covers tidal explore cached and 500 branches", async () => {
@@ -760,7 +757,14 @@ describe("browse branch coverage", () => {
         });
 
         it("covers tidal moods cached and 500 branches", async () => {
-            tidalStreamingService.getMoods.mockResolvedValue([{ path: "m" }]);
+            tidalStreamingService.getMoods.mockResolvedValue([
+                {
+                    path: "m",
+                    name: "Chill",
+                    hasPlaylists: true,
+                    imageUrl: null,
+                },
+            ]);
             const first = await request(app)
                 .get("/api/browse/tidal/moods")
                 .set(AUTH_HEADER, AUTH_VALUE);
@@ -785,7 +789,14 @@ describe("browse branch coverage", () => {
         });
 
         it("covers tidal mixes cached and 500 branches", async () => {
-            tidalStreamingService.getMixes.mockResolvedValue([{ mixId: "m1" }]);
+            tidalStreamingService.getMixes.mockResolvedValue([
+                {
+                    mixId: "m1",
+                    title: "Daily",
+                    subTitle: "",
+                    thumbnailUrl: null,
+                },
+            ]);
             const first = await request(app)
                 .get("/api/browse/tidal/mixes")
                 .set(AUTH_HEADER, AUTH_VALUE);
@@ -822,7 +833,12 @@ describe("browse branch coverage", () => {
 
         it("covers tidal genre-playlists cached and 500 branches", async () => {
             tidalStreamingService.getGenrePlaylists.mockResolvedValue([
-                { playlistId: "g1" },
+                {
+                    playlistId: "g1",
+                    title: "Genre",
+                    thumbnailUrl: null,
+                    numTracks: 0,
+                },
             ]);
             const first = await request(app)
                 .get("/api/browse/tidal/genre-playlists?path=Pop")
@@ -856,7 +872,12 @@ describe("browse branch coverage", () => {
 
             expect(
                 tidalStreamingService.getBrowsePlaylist,
-            ).toHaveBeenCalledWith("user-1", "pl-1", "HIGH", 500);
+            ).toHaveBeenCalledWith(
+                { userId: "user-1", scope: "fixture" },
+                "pl-1",
+                "HIGH",
+                500,
+            );
         });
 
         it("drops invalid tidal playlist limit values", async () => {
@@ -866,7 +887,12 @@ describe("browse branch coverage", () => {
 
             expect(
                 tidalStreamingService.getBrowsePlaylist,
-            ).toHaveBeenCalledWith("user-1", "pl-1", "HIGH", undefined);
+            ).toHaveBeenCalledWith(
+                { userId: "user-1", scope: "fixture" },
+                "pl-1",
+                "HIGH",
+                undefined,
+            );
         });
 
         it("covers tidal mix route 500 branch", async () => {

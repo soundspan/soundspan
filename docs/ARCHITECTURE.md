@@ -155,6 +155,41 @@ supply a `user_id` hint. The verified session determines their account.
 A `tiddl` renewal must match both the active account and the provider session.
 The internal status response includes `tidal_user_id` for active sessions.
 
+The backend owns a private, per-process cache for the eight personal TIDAL
+browse routes. The saved listener connection in `UserSettings` determines
+access on every read. The key covers the listener, connection revision,
+stream quality, page, identifier and playlist limit. For authenticated v2
+envelopes the revision uses the listener ID and public random salt and nonce.
+Older rows use a listener-specific scrypt derivation. Each API process admits
+two derivations and queues up to six more. Further browse requests that
+need a derivation return 503. The backend rechecks the saved connection
+after derivation and before restoring a session. A replacement or disconnect
+makes the old key unreachable. A failed lookup denies access. Browser
+responses use `private, no-store`.
+
+The sidecar returns `X-Soundspan-Tidal-Binding` only on successful personal
+reads. For verified accounts it carries the Soundspan listener ID and TIDAL
+account ID in one base64url-encoded JSON pair prefixed with `account.`.
+The encoding provides no confidentiality. Keep this header out of logs,
+traces, caches and public responses. The backend compares the exact pair
+against the current connection. A legacy credential without a verified account
+uses an opaque `legacy_revision` from the exact saved value at restore.
+After a restore with token renewal, the backend saves the verified account
+and the sidecar uses that account for the binding. The backend checks the
+binding against the current credential before returning a fresh result.
+The binding stays on the internal connection. A missing session returns
+403. A missing binding or changed session returns 409. Upgrade the sidecar
+before the API when rolling out the binding check. Legacy sessions need one
+restore through the matching API to associate a revision with the connection.
+Roll back in reverse order.
+
+The cache stores validated shelf, category, mix and playlist data for at
+most five minutes. It holds up to 256 encoded responses of 256 KiB each
+and evicts the oldest on overflow. Larger responses bypass storage.
+Expired or invalid entries trigger a fresh read. Equal requests share one
+read. At 64 distinct reads in flight, additional misses return 503.
+Hits and requests for an active read still work. Failed reads stay uncached.
+
 The `tidalapi` browse client receives only the access token. The session
 ID for the provider account and the profile ID must both match the primary
 account before the client can serve a personal request.
