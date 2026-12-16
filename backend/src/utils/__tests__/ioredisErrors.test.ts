@@ -12,12 +12,19 @@ describe("ioredis connection failure classification", () => {
         expect(redisConnectionFailure(message)).toBe(expected);
     });
 
-    it("keeps a known socket code when the message contains private details", () => {
+    it.each([
+        "ECONNRESET",
+        "ECONNREFUSED",
+        "ENOTFOUND",
+        "EAI_AGAIN",
+        "EHOSTUNREACH",
+        "ENETUNREACH",
+    ])("logs %s without making it a retry decision", (code) => {
         const socket = Object.assign(new Error("private-test-marker"), {
-            code: "ECONNRESET",
+            code,
         });
         expect(redisConnectionFailure(socket)).toBeNull();
-        expect(redisFailureReason(socket)).toBe("ECONNRESET");
+        expect(redisFailureReason(socket)).toBe(code);
     });
 
     it.each([
