@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Federation sync groups track identity lookups by peer and disc. A host track ID change keeps the same local match across result pages during overlapping syncs.
 - Playlist imports and Soulseek downloads share bounded workers. Soulseek prepares each transfer when a worker is free. A batch can contain up to 100,000 entries.
 - Playlist import previews reuse one local matching index for the entire playlist.
 

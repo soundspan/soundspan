@@ -617,6 +617,9 @@
                 "workers": [
                     "federationJobs.ts",
                     "processors/federationSyncProcessor.ts",
+                    "processors/federationSyncPage.ts",
+                    "processors/federationSyncRebind.ts",
+                    "processors/federationSyncDedup.ts",
                     "processors/federationHealthProcessor.ts"
                 ]
             },

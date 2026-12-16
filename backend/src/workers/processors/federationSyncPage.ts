@@ -70,6 +70,13 @@ export interface GroupedPage {
     audiobooks: AudiobookEnvelope[];
 }
 
+/** Retain the first occurrence of each nonempty identity in a bounded federation page. */
+export function uniquePageValues(values: readonly (string | null)[]): string[] {
+    return [
+        ...new Set(values.filter((value): value is string => Boolean(value))),
+    ];
+}
+
 /** Group one bounded page by media type before dependency-ordered writes. */
 export function groupFederationPage(
     items: readonly FederationEnvelope[],

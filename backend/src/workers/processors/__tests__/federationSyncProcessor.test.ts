@@ -432,6 +432,37 @@ async function runIncrementalTrackPage(
     await processFederationSync(job());
 }
 
+function trackRebindFixture() {
+    return Array.from({ length: 500 }, (_, index) => ({
+        ...track,
+        id: "new-" + index,
+        attributes: {
+            ...track.attributes,
+            audioHash: "hash-" + index,
+            recordingMbid: "mbid-" + index,
+            isrc: "isrc-" + (index % 5),
+            discNo: index % 2,
+            trackNo: index + 1,
+            embedding: undefined,
+        },
+    }));
+}
+
+function setRebindDelta(changes: readonly unknown[]) {
+    prisma.federationPeer.findUnique.mockResolvedValue({
+        ...peer,
+        lastSyncCursor: manifest.serverTime,
+    });
+    client.getCatalogDelta.mockResolvedValue({
+        kind: "ok",
+        changes,
+        tombstones: [],
+        nextCursor: null,
+        nextSince: manifest.serverTime,
+        skippedInvalid: 0,
+    });
+}
+
 describe("federation sync processor", () => {
     beforeEach(() => {
         jest.clearAllMocks();
@@ -960,6 +991,112 @@ describe("federation sync processor", () => {
         await processFederationSync(job());
 
         expect(rawUpsertRowsFor("remote-track-1")).toHaveLength(2);
+    });
+
+    it("groups all supplied identity keys and exact disc positions in one lookup", async () => {
+        const tracks = trackRebindFixture();
+        setRebindDelta(tracks);
+        prisma.track.findMany.mockResolvedValue([]);
+        await processFederationSync(job());
+        const lookups = prisma.track.findMany.mock.calls.filter(
+            ([q]) => q.where.origin === "FEDERATED",
+        );
+        expect(lookups).toHaveLength(1);
+        const [query] = lookups[0];
+        expect(query.where.OR).toHaveLength(5);
+        expect(query).toMatchObject({
+            where: { peerId: "peer-1", removedAt: null },
+            take: 500,
+            orderBy: { id: "asc" },
+        });
+        expect(query.where.OR).toEqual(
+            expect.arrayContaining([
+                {
+                    audioHash: {
+                        in: tracks.map((t) => t.attributes.audioHash),
+                    },
+                },
+                {
+                    recordingMbid: {
+                        in: tracks.map((t) => t.attributes.recordingMbid),
+                    },
+                },
+                {
+                    isrc: {
+                        in: ["isrc-0", "isrc-1", "isrc-2", "isrc-3", "isrc-4"],
+                    },
+                },
+                ...[0, 1].map((discNo) => ({
+                    albumId: "album-local-row",
+                    discNo,
+                    trackNo: {
+                        in: tracks
+                            .filter((t) => t.attributes.discNo === discNo)
+                            .map((t) => t.attributes.trackNo),
+                    },
+                })),
+            ]),
+        );
+    });
+
+    it("pages candidate rows until a later missing identity is resolved", async () => {
+        const first = { ...track, id: "new-first" };
+        const second = {
+            ...track,
+            id: "new-second",
+            attributes: { ...track.attributes, trackNo: 3, audioHash: "later" },
+        };
+        const candidates = Array.from({ length: 500 }, (_, i) => ({
+            id: "prior-" + String(i).padStart(3, "0"),
+            audioHash: track.attributes.audioHash,
+            albumId: "other",
+            discNo: 2,
+            trackNo: 4,
+            recordingMbid: null,
+            isrc: null,
+        }));
+        setRebindDelta([first, second]);
+        prisma.track.findMany.mockImplementation(async ({ where }) => {
+            if (where.origin !== "FEDERATED") return [];
+            if (where.id?.gt === "prior-499")
+                return [
+                    { ...candidates[0], id: "prior-500", audioHash: "later" },
+                ];
+            return candidates;
+        });
+        await processFederationSync(job());
+        expect(
+            prisma.track.update.mock.calls.map(([call]) => [
+                call.where.id,
+                call.data.remoteId,
+            ]),
+        ).toEqual([
+            ["prior-000", first.id],
+            ["prior-500", second.id],
+        ]);
+    });
+
+    it("aborts a nonmatching candidate page without advancing the host cursor", async () => {
+        setRebindDelta([track]);
+        const row = {
+            id: "irrelevant",
+            audioHash: "irrelevant",
+            recordingMbid: null,
+            isrc: null,
+            albumId: "different",
+            discNo: 2,
+            trackNo: 3,
+        };
+        prisma.track.findMany.mockImplementation(async ({ where }) =>
+            where.origin === "FEDERATED"
+                ? Array.from({ length: 500 }, () => row)
+                : [],
+        );
+        await expect(processFederationSync(job())).rejects.toThrow(
+            "made no progress",
+        );
+        expect(prisma.federationPeer.update).not.toHaveBeenCalled();
+        expect(prisma.track.update).not.toHaveBeenCalled();
     });
 
     it("rebinds a stable federated identity when the remote track id changes", async () => {

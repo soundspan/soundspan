@@ -30,18 +30,19 @@ import { type ParsedFederationEmbeddingSpaceIdentity } from "../../services/fede
 import {
     createFederationPageState,
     groupFederationPage,
+    uniquePageValues,
     type AlbumEnvelope,
     type ArtistEnvelope,
     type AudiobookEnvelope,
     type GroupedPage,
     type PageState,
     type PodcastEnvelope,
-    type RebindTrackRow,
     type RemoteAlbumRow,
     type RemoteArtistRow,
     type RemoteTrackRow,
     type TrackEnvelope,
 } from "./federationSyncPage";
+import { findRebindTracks } from "./federationSyncRebind";
 import { recordAppliedFederationEmbeddingOutcome } from "./federationEmbeddingPageMetrics";
 import {
     decideFederationSyncEmbeddingPage,
@@ -390,12 +391,6 @@ async function ensureRemoteAlbum(
     };
 }
 
-function uniqueValues(values: Array<string | null>): string[] {
-    return [
-        ...new Set(values.filter((value): value is string => Boolean(value))),
-    ];
-}
-
 async function applyTrackDedupPage(
     transaction: Pick<Prisma.TransactionClient, "track">,
     rows: readonly { trackId: string; match: DedupMatch | null }[],
@@ -449,11 +444,11 @@ async function loadArtistPageState(
     grouped: GroupedPage,
     state: PageState,
 ): Promise<void> {
-    const remoteIds = uniqueValues([
+    const remoteIds = uniquePageValues([
         ...grouped.artists.map((item) => item.id),
         ...grouped.albums.map((item) => item.parentRef),
     ]);
-    const mbids = uniqueValues(
+    const mbids = uniquePageValues(
         grouped.artists.map((item) => item.attributes.mbid),
     );
     for (const mbid of mbids) state.loadedArtistMbids.add(mbid);
@@ -494,11 +489,11 @@ async function loadAlbumPageState(
     grouped: GroupedPage,
     state: PageState,
 ): Promise<void> {
-    const remoteIds = uniqueValues([
+    const remoteIds = uniquePageValues([
         ...grouped.albums.map((item) => item.id),
         ...grouped.tracks.map((item) => item.parentRef),
     ]);
-    const rgMbids = uniqueValues(
+    const rgMbids = uniquePageValues(
         grouped.albums.map((item) => item.attributes.rgMbid),
     );
     for (const rgMbid of rgMbids) state.loadedAlbumRgMbids.add(rgMbid);
@@ -558,40 +553,6 @@ async function loadTrackPageState(
     }
 }
 
-function trackRebindIdentity(item: TrackEnvelope, albumId: string) {
-    const attributes = item.attributes;
-    return [
-        ...(attributes.audioHash ? [{ audioHash: attributes.audioHash }] : []),
-        ...(attributes.recordingMbid
-            ? [{ recordingMbid: attributes.recordingMbid }]
-            : []),
-        ...(attributes.isrc ? [{ isrc: attributes.isrc }] : []),
-        {
-            albumId,
-            discNo: attributes.discNo,
-            trackNo: attributes.trackNo,
-        },
-    ];
-}
-
-function matchesRebindCandidate(
-    row: RebindTrackRow,
-    item: TrackEnvelope,
-    albumId: string,
-): boolean {
-    const attributes = item.attributes;
-    return (
-        (Boolean(attributes.audioHash) &&
-            row.audioHash === attributes.audioHash) ||
-        (Boolean(attributes.recordingMbid) &&
-            row.recordingMbid === attributes.recordingMbid) ||
-        (Boolean(attributes.isrc) && row.isrc === attributes.isrc) ||
-        (row.albumId === albumId &&
-            row.discNo === attributes.discNo &&
-            row.trackNo === attributes.trackNo)
-    );
-}
-
 async function loadTrackRebindPageState(
     transaction: Pick<Prisma.TransactionClient, "track">,
     context: SyncContext,
@@ -600,36 +561,12 @@ async function loadTrackRebindPageState(
     resolvedAlbums: ReadonlyMap<string, RemoteAlbumRow>,
 ): Promise<void> {
     const missing = items.filter((item) => !state.tracks.has(item.id));
-    if (missing.length === 0) return;
-    const rows = await transaction.track.findMany({
-        where: {
-            peerId: context.peerId,
-            origin: "FEDERATED",
-            removedAt: null,
-            OR: missing.flatMap((item) => {
-                const album = resolvedAlbums.get(item.id);
-                return album ? trackRebindIdentity(item, album.id) : [];
-            }),
-        },
-        orderBy: { id: "asc" },
-        select: {
-            id: true,
-            audioHash: true,
-            recordingMbid: true,
-            isrc: true,
-            albumId: true,
-            discNo: true,
-            trackNo: true,
-        },
-    });
-    for (const item of missing) {
-        const album = resolvedAlbums.get(item.id);
-        if (!album) continue;
-        const prior = rows.find((row) =>
-            matchesRebindCandidate(row, item, album.id),
-        );
-        if (prior) state.rebindTracks.set(item.id, prior);
-    }
+    state.rebindTracks = await findRebindTracks(
+        transaction,
+        context.peerId,
+        missing,
+        resolvedAlbums,
+    );
 }
 
 async function loadPageState(
@@ -920,6 +857,74 @@ async function applyAudiobooks(
     }
 }
 
+interface CatalogPageWrite {
+    context: SyncContext;
+    state: PageState;
+    grouped: GroupedPage;
+    remember: boolean;
+    storeEmbeddings: boolean;
+}
+
+async function writeCatalogPage(
+    transaction: Prisma.TransactionClient,
+    { context, state, grouped, remember, storeEmbeddings }: CatalogPageWrite,
+) {
+    await applyArtists(context, state, grouped.artists, remember, transaction);
+    await applyAlbums(context, state, grouped.albums, remember, transaction);
+    const resolvedAlbums = resolveTrackAlbums(context, state, grouped.tracks);
+    const validTracks = grouped.tracks.filter((item) =>
+        resolvedAlbums.has(item.id),
+    );
+    const effects = await applyTracks(
+        context,
+        state,
+        validTracks,
+        resolvedAlbums,
+        remember,
+        storeEmbeddings,
+        transaction,
+    );
+    const cachePaths = await clearTrackTranscodeCacheRows(
+        transaction,
+        effects.changedHashIds,
+    );
+    const mappings = await applyTrackDedupPage(transaction, effects.dedupRows);
+    const space = context.localEmbeddingSpace;
+    if (storeEmbeddings && space) {
+        await upsertTrackEmbeddingPageInTransaction(
+            transaction,
+            effects.embeddingRows,
+            space.id,
+        );
+    }
+    return { validTracks, cachePaths, mappings };
+}
+
+function commitCatalogPage(write: CatalogPageWrite) {
+    // Candidate pages must see the same ordered rows. On a write conflict the
+    // job retries from the last saved cursor with fresh page and identity state.
+    const mayRebind = write.grouped.tracks.some(
+        (item) => !write.state.tracks.has(item.id),
+    );
+    return prisma.$transaction(
+        (tx) => writeCatalogPage(tx, write),
+        mayRebind ? { isolationLevel: "RepeatableRead" } : undefined,
+    );
+}
+
+async function publishCatalogPage(
+    page: Awaited<ReturnType<typeof commitCatalogPage>>,
+) {
+    await removeReplacementCacheFiles(page.cachePaths);
+    for (const match of page.mappings) {
+        await trackMappingService.createMapping({
+            trackId: match.id,
+            confidence: match.confidence,
+            source: "federation",
+        });
+    }
+}
+
 async function applyChanges(
     context: SyncContext,
     client: ReturnType<typeof createFederationClient>,
@@ -944,64 +949,14 @@ async function applyChanges(
             ensureRemoteAlbum(context, state, client, remoteId, remember),
         (remoteId) => context.unavailableParents.album.add(remoteId),
     );
-    const page = await prisma.$transaction(async (transaction) => {
-        await applyArtists(
-            context,
-            state,
-            grouped.artists,
-            remember,
-            transaction,
-        );
-        await applyAlbums(
-            context,
-            state,
-            grouped.albums,
-            remember,
-            transaction,
-        );
-        const resolvedAlbums = resolveTrackAlbums(
-            context,
-            state,
-            grouped.tracks,
-        );
-        const validTracks = grouped.tracks.filter((item) =>
-            resolvedAlbums.has(item.id),
-        );
-        const effects = await applyTracks(
-            context,
-            state,
-            validTracks,
-            resolvedAlbums,
-            remember,
-            embeddingOutcome === "stored",
-            transaction,
-        );
-        const cachePaths = await clearTrackTranscodeCacheRows(
-            transaction,
-            effects.changedHashIds,
-        );
-        const mappings = await applyTrackDedupPage(
-            transaction,
-            effects.dedupRows,
-        );
-        const space = context.localEmbeddingSpace;
-        if (embeddingOutcome === "stored" && space) {
-            await upsertTrackEmbeddingPageInTransaction(
-                transaction,
-                effects.embeddingRows,
-                space.id,
-            );
-        }
-        return { validTracks, cachePaths, mappings };
+    const page = await commitCatalogPage({
+        context,
+        state,
+        grouped,
+        remember,
+        storeEmbeddings: embeddingOutcome === "stored",
     });
-    await removeReplacementCacheFiles(page.cachePaths);
-    for (const match of page.mappings) {
-        await trackMappingService.createMapping({
-            trackId: match.id,
-            confidence: match.confidence,
-            source: "federation",
-        });
-    }
+    await publishCatalogPage(page);
     await applyPodcasts(context, grouped.podcasts, remember);
     await applyAudiobooks(context, grouped.audiobooks, remember);
     recordAppliedFederationEmbeddingOutcome(embeddingOutcome, page.validTracks);

@@ -46,12 +46,18 @@ The release review accepted these behaviors without code changes:
 - The 52 frontend component-suite failures measured on `main` remain the comparison baseline; the federation-specific regression must pass within that sweep.
 - Duplicate tombstone rows are accepted because tombstone application is idempotent.
 
-Implemented follow-up (F12): page application batches remote-identity reads and
-local dedup candidate reads while retaining per-row upserts for concurrent-safe
-idempotency. Incremental sync recomputes counts only for touched artists; a
-full count backfill remains limited to completed full syncs. Full sync also
-persists page progress and uses a fresh host-ID pass before cleanup after a
-restart.
+Page application batches remote identity reads, local deduplication lookups and
+artist, album and track writes. Full and incremental syncs recompute counts for
+touched artists. Full sync saves page progress and refreshes host IDs before
+cleanup after a restart.
+
+When a track ID changes, the consumer checks active tracks from the same peer.
+It groups each identifier type separately and keeps track positions scoped to
+their album and disc. The first matching stored ID in ascending order wins.
+Candidate reads return at most 500 rows. Each full page removes at least one
+resolved identity before the next read. A page with possible ID changes uses
+one repeatable-read snapshot. On a write conflict the page rolls back and the
+job retries from the saved cursor. Cache file removal follows commit.
 
 ## Build chunks (each = one implementation increment + review gate + commit)
 
