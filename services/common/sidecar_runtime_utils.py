@@ -184,13 +184,12 @@ def sanitized_http_error(
     status: int,
     detail: str,
 ) -> HTTPException:
-    """Log full exception detail and return a generic client-facing error."""
-    logger.error(
-        "%s failed: %s",
-        operation,
-        exc,
-        exc_info=True,  # noqa: LOG014 -- callers invoke this from active exception handlers
-    )
+    """Log only the caller's fixed public message and HTTP status.
+
+    Operation labels can contain queries or URLs. Provider exceptions can also
+    carry credentials in their arguments, chained errors and tracebacks.
+    """
+    logger.error("HTTP %d: %s", status, detail)
     return HTTPException(status_code=status, detail=detail)
 
 
@@ -214,15 +213,17 @@ def require_internal_secret(request: Request) -> None:
         raise HTTPException(status_code=403, detail="Forbidden")
 
 
-def validate_user_id(user_id: str) -> None:
-    """Reject a ``user_id`` that is not a safe path/cache-key token.
+def validate_user_id(user_id: str) -> str:
+    """Return the exact allowlisted path and cache-key token.
 
     Raises ``HTTPException(400)`` for anything outside ``[A-Za-z0-9_-]{1,64}``
     so a value like ``../../etc/x`` can never be interpolated into a filesystem
     path (path traversal). Legit backend traffic (Prisma cuids) always passes.
     """
-    if not _USER_ID_RE.fullmatch(user_id or ""):
+    match = _USER_ID_RE.fullmatch(user_id) if isinstance(user_id, str) else None
+    if not match:
         raise HTTPException(status_code=400, detail="Invalid user_id")
+    return match.group(0)
 
 
 def env_int(name: str, default: int | str) -> int:

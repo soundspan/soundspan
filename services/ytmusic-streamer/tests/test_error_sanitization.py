@@ -1,4 +1,4 @@
-"""Future-contract tests for sanitizing internal errors in HTTP responses."""
+"""Protect HTTP errors and service logs from provider data."""
 
 from __future__ import annotations
 
@@ -16,10 +16,10 @@ MARKER = "sekrit-yt-abc123"
 LOGGER_NAME = "ytmusic-streamer"
 
 
-def test_shared_http_error_logs_detail_and_returns_generic_exception(
+def test_shared_http_error_logs_public_detail_only(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Keep provider details in logs while returning only the stable client detail."""
+    """Log one safe failure without retaining operation arguments or an exception."""
     import app  # noqa: F401 -- the runtime bootstraps the shared module path
 
     from services.common.sidecar_runtime_utils import sanitized_http_error
@@ -29,11 +29,18 @@ def test_shared_http_error_logs_detail_and_returns_generic_exception(
         try:
             raise RuntimeError(MARKER)
         except RuntimeError as error:
-            result = sanitized_http_error(logger, "shared operation", error, 502, "Safe detail")
+            result = sanitized_http_error(
+                logger, "shared operation " + MARKER, error, 502, "Safe detail"
+            )
 
     assert result.status_code == 502
     assert result.detail == "Safe detail"
-    assert MARKER in caplog.text
+    records = [record for record in caplog.records if record.name == logger.name]
+    assert len(records) == 1
+    assert "Safe detail" in records[0].getMessage()
+    assert "502" in records[0].getMessage()
+    assert MARKER not in caplog.text + repr(records[0].args)
+    assert records[0].exc_info is None
 
 
 def test_shared_pool_warning_filter_throttles_repeated_warnings(
@@ -87,7 +94,7 @@ async def test_auth_status_reason_sanitized(
     tmp_path: Path,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Auth status must log internal detail without returning it to clients."""
+    """Auth status reports the failure without printing credentials."""
     import app
 
     monkeypatch.setattr(app, "DATA_PATH", tmp_path)
@@ -105,10 +112,18 @@ async def test_auth_status_reason_sanitized(
     assert response.status_code == 200
     assert response.json()["authenticated"] is False
     assert MARKER not in response.text
+    assert_clean_error(caplog, "Stored credentials failed to load")
+
+
+def assert_clean_error(caplog: pytest.LogCaptureFixture, reason: str) -> None:
+    """Check the log event as well as its formatted output."""
+    assert MARKER not in caplog.text
     assert any(
         record.name == LOGGER_NAME
         and record.levelno >= logging.WARNING
-        and MARKER in record.getMessage()
+        and reason in record.getMessage()
+        and record.exc_info is None
+        and MARKER not in repr(record.args)
         for record in caplog.records
     )
 
@@ -117,7 +132,7 @@ async def test_auth_status_reason_sanitized(
 async def test_device_code_init_error_sanitized(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Device-code failures must keep logged exception details out of responses."""
+    """Device-code failures keep internal details out of logs and responses."""
     import app
 
     class FailingOAuthCredentials:
@@ -136,19 +151,14 @@ async def test_device_code_init_error_sanitized(
 
     assert response.status_code == 500
     assert MARKER not in response.text
-    assert any(
-        record.name == LOGGER_NAME
-        and record.levelno >= logging.WARNING
-        and MARKER in record.getMessage()
-        for record in caplog.records
-    )
+    assert_clean_error(caplog, "Failed to initiate device code flow")
 
 
 @pytest.mark.anyio
 async def test_search_error_sanitized(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Search failures must keep logged exception details out of responses."""
+    """Search failures keep the query and provider details private."""
     import app
 
     def raise_internal_error(
@@ -160,23 +170,18 @@ async def test_search_error_sanitized(
     monkeypatch.setattr(app, "_search_with_mode_fallback", raise_internal_error)
     caplog.set_level(logging.WARNING, logger=LOGGER_NAME)
 
-    response = await client.post("/search?user_id=u1", json={"query": "q"})
+    response = await client.post("/search?user_id=u1", json={"query": MARKER})
 
     assert response.status_code == 500
     assert MARKER not in response.text
-    assert any(
-        record.name == LOGGER_NAME
-        and record.levelno >= logging.WARNING
-        and MARKER in record.getMessage()
-        for record in caplog.records
-    )
+    assert_clean_error(caplog, "Search failed")
 
 
 @pytest.mark.anyio
 async def test_home_error_sanitized(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Home failures must keep logged exception details out of responses."""
+    """Home failures expose only safe context."""
     import app
 
     def raise_internal_error(mode: Any) -> Any:
@@ -190,18 +195,13 @@ async def test_home_error_sanitized(
 
     assert response.status_code == 500
     assert MARKER not in response.text
-    assert any(
-        record.name == LOGGER_NAME
-        and record.levelno >= logging.WARNING
-        and MARKER in record.getMessage()
-        for record in caplog.records
-    )
+    assert_clean_error(caplog, "Failed to load home")
 
 
 def test_stream_extraction_error_sanitized(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Stream extraction must log internal detail but return a generic 502."""
+    """Stream extraction reports an opaque failure with a 502."""
     import app
 
     class FailingYoutubeDL:
@@ -230,9 +230,4 @@ def test_stream_extraction_error_sanitized(
 
     assert excinfo.value.status_code == 502
     assert MARKER not in str(excinfo.value.detail)
-    assert any(
-        record.name == LOGGER_NAME
-        and record.levelno >= logging.WARNING
-        and MARKER in record.getMessage()
-        for record in caplog.records
-    )
+    assert_clean_error(caplog, "Failed to extract stream")
