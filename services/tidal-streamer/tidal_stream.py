@@ -2,7 +2,7 @@
 
 import time
 from collections.abc import AsyncIterator
-from typing import Any, cast
+from typing import Any
 
 import httpx
 from fastapi import HTTPException, Query, Request
@@ -132,14 +132,13 @@ async def _resolve_stream_info(
     operation: str,
 ) -> JsonObject:
     """Resolve one stream metadata payload through the auth-refresh boundary."""
-    result = await _run_user_api_call(
+    return await _run_user_api_call(
         user_id,
         lambda current_api: _get_stream_url_sync(
             user_id, track_id, normalized_quality, expected=current_api
         ),
         operation=operation,
     )
-    return cast(JsonObject, result)
 
 
 async def _refresh_stream_info(

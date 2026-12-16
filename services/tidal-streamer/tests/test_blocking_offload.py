@@ -217,6 +217,7 @@ async def test_browse_session_build_offloaded_to_worker_thread(
         captured["t"] = threading.current_thread().name
         return _fake_browse_session(endpoint)
 
+    app._store_user_session("u1", object(), "first", "refresh", "42", "US")
     monkeypatch.setattr(app, "_build_browse_session", fake_build_browse_session)
 
     response = await client.get(endpoint, params={"user_id": "u1", **params})

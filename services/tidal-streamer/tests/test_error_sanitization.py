@@ -168,8 +168,10 @@ async def test_user_auth_restore_failure_sanitized(
 async def test_browse_home_error_sanitized(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Browse-home failures are logged without exposing internal details."""
+    """Browse-home failures keep provider details out of replies and logs."""
     import app
+
+    app._store_user_session("u1", object(), "first", "refresh", "42", "US")
 
     def _boom() -> Any:
         raise Exception(MARKER)
@@ -185,7 +187,8 @@ async def test_browse_home_error_sanitized(
 
     assert resp.status_code == 500
     assert MARKER not in resp.text
-    assert MARKER in caplog.text
+    assert MARKER not in caplog.text
+    assert "TIDAL browse home failed" in caplog.text
 
 
 @pytest.mark.anyio

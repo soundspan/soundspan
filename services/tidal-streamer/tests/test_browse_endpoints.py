@@ -8,6 +8,8 @@ corresponding implementation is added to app.py.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -469,6 +471,8 @@ class TestBuildBrowseSession:
         with patch("app.Session") as mock_session_factory, patch("app.Config"):
             mock_session = MagicMock()
             mock_session_factory.return_value = mock_session
+            mock_session.user.id = "tidal-789"
+            mock_session.config.api_v1_location = "https://example.invalid/v1/"
 
             session = _build_browse_session("test-user")
 
@@ -508,6 +512,8 @@ class TestBuildBrowseSession:
         with patch("app.Session") as mock_session_factory, patch("app.Config"):
             mock_session = MagicMock()
             mock_session_factory.return_value = mock_session
+            mock_session.user.id = "tidal-ghi"
+            mock_session.config.api_v1_location = "https://example.invalid/v1/"
 
             first = _build_browse_session("cache-user")
             second = _build_browse_session("cache-user")
@@ -524,6 +530,16 @@ class TestBuildBrowseSession:
 # ═══════════════════════════════════════════════════════════════════════
 # 8. Browse endpoint HTTP tests
 # ═══════════════════════════════════════════════════════════════════════
+
+
+@contextmanager
+def _connected_browse(session: MagicMock) -> Iterator[None]:
+    """Attach the simulated SDK session to a signed-in listener."""
+    import app
+
+    app._store_user_session("test", object(), "access", "refresh", "42", "US")
+    with patch("app._build_browse_session", return_value=session):
+        yield
 
 
 class TestBrowseHomeEndpoint:
@@ -550,7 +566,7 @@ class TestBrowseHomeEndpoint:
         mock_session = MagicMock()
         mock_session.home.return_value = mock_page
 
-        with patch("app._build_browse_session", return_value=mock_session):
+        with _connected_browse(mock_session):
             resp = await client.get("/user/browse/home", params={"user_id": "test"})
 
         assert resp.status_code == 200
@@ -574,7 +590,7 @@ class TestBrowseExploreEndpoint:
         mock_session = MagicMock()
         mock_session.explore.return_value = mock_page
 
-        with patch("app._build_browse_session", return_value=mock_session):
+        with _connected_browse(mock_session):
             resp = await client.get("/user/browse/explore", params={"user_id": "test"})
 
         assert resp.status_code == 200
@@ -605,7 +621,7 @@ class TestBrowseGenresEndpoint:
         mock_session = MagicMock()
         mock_session.genres.return_value = mock_page
 
-        with patch("app._build_browse_session", return_value=mock_session):
+        with _connected_browse(mock_session):
             resp = await client.get("/user/browse/genres", params={"user_id": "test"})
 
         assert resp.status_code == 200
@@ -637,7 +653,7 @@ class TestBrowseMoodsEndpoint:
         mock_session = MagicMock()
         mock_session.moods.return_value = mock_page
 
-        with patch("app._build_browse_session", return_value=mock_session):
+        with _connected_browse(mock_session):
             resp = await client.get("/user/browse/moods", params={"user_id": "test"})
 
         assert resp.status_code == 200
@@ -668,7 +684,7 @@ class TestBrowseMixesEndpoint:
         mock_session = MagicMock()
         mock_session.mixes.return_value = mock_page
 
-        with patch("app._build_browse_session", return_value=mock_session):
+        with _connected_browse(mock_session):
             resp = await client.get("/user/browse/mixes", params={"user_id": "test"})
 
         assert resp.status_code == 200
@@ -693,7 +709,7 @@ class TestBrowseGenrePlaylistsEndpoint:
         mock_session = MagicMock()
         mock_session.page.get.return_value = mock_page
 
-        with patch("app._build_browse_session", return_value=mock_session):
+        with _connected_browse(mock_session):
             resp = await client.get(
                 "/user/browse/genre-playlists",
                 params={"user_id": "test", "path": "Pop"},
@@ -709,7 +725,7 @@ class TestBrowseGenrePlaylistsEndpoint:
         """Should return 422 when path query parameter is missing."""
         mock_session = MagicMock()
 
-        with patch("app._build_browse_session", return_value=mock_session):
+        with _connected_browse(mock_session):
             resp = await client.get(
                 "/user/browse/genre-playlists",
                 params={"user_id": "test"},
@@ -738,7 +754,7 @@ class TestBrowsePlaylistDetailEndpoint:
         mock_session = MagicMock()
         mock_session.playlist.return_value = playlist
 
-        with patch("app._build_browse_session", return_value=mock_session):
+        with _connected_browse(mock_session):
             resp = await client.get(
                 "/user/browse/playlist/detail-uuid-123",
                 params={"user_id": "test"},
@@ -757,7 +773,7 @@ class TestBrowsePlaylistDetailEndpoint:
         mock_session = MagicMock()
         mock_session.playlist.side_effect = Exception("Not found")
 
-        with patch("app._build_browse_session", return_value=mock_session):
+        with _connected_browse(mock_session):
             resp = await client.get(
                 "/user/browse/playlist/nonexistent-uuid",
                 params={"user_id": "test"},
@@ -773,7 +789,7 @@ class TestBrowsePlaylistDetailEndpoint:
         mock_session = MagicMock()
         mock_session.playlist.side_effect = RuntimeError("transport timeout")
 
-        with patch("app._build_browse_session", return_value=mock_session):
+        with _connected_browse(mock_session):
             resp = await client.get(
                 "/user/browse/playlist/detail-uuid-123",
                 params={"user_id": "test"},
@@ -859,7 +875,7 @@ class TestBrowseMixDetailEndpoint:
         mock_session = MagicMock()
         mock_session.mix.return_value = mix
 
-        with patch("app._build_browse_session", return_value=mock_session):
+        with _connected_browse(mock_session):
             resp = await client.get(
                 "/user/browse/mix/mix-detail-1",
                 params={"user_id": "test"},
@@ -879,7 +895,7 @@ class TestBrowseMixDetailEndpoint:
         mock_session = MagicMock()
         mock_session.mix.side_effect = Exception("Not found")
 
-        with patch("app._build_browse_session", return_value=mock_session):
+        with _connected_browse(mock_session):
             resp = await client.get(
                 "/user/browse/mix/nonexistent-mix",
                 params={"user_id": "test"},

@@ -2,9 +2,14 @@
 
 import asyncio
 import threading
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
+from functools import partial
+from time import monotonic
 from typing import Any, TypeVar
+from urllib.parse import urljoin
 
 from fastapi import Header, HTTPException, Query
 from tidal_cache import _clear_stream_cache, _normalize_stream_quality
@@ -85,15 +90,76 @@ _BROWSE_SESSION_MAX = 50
 _public_browse_sessions: dict[str, Session] = {}
 _public_browse_sessions_lock = threading.Lock()
 _PUBLIC_BROWSE_SESSION_MAX = 8
+_BROWSE_TIMEOUT_SECONDS = 15.0
+_browse_deadline: ContextVar[float | None] = ContextVar("browse_deadline", default=None)
+
+
+@asynccontextmanager
+async def _browse_budget(seconds: float) -> AsyncIterator[None]:
+    """Share the backend browse deadline across worker threads and retries."""
+    token = _browse_deadline.set(monotonic() + seconds)
+    try:
+        async with asyncio.timeout(seconds):
+            yield
+    except TimeoutError:
+        log.warning("TIDAL browse timed out")
+        raise HTTPException(status_code=504, detail="TIDAL browse timed out") from None
+    finally:
+        _browse_deadline.reset(token)
+
+
+def _remaining_browse_time() -> float:
+    """A worker can outlive its caller. Do not start more work after expiry."""
+    deadline = _browse_deadline.get()
+    if deadline is None:
+        return _BROWSE_TIMEOUT_SECONDS
+    remaining = deadline - monotonic()
+    if remaining <= 0:
+        raise TimeoutError("TIDAL browse timed out")
+    return remaining
+
+
+def _browse_request(
+    send: Callable[..., Any],
+    session_url: str,
+    account: str | None,
+    method: str,
+    url: str,
+    **kwargs: Any,
+) -> Any:
+    """Bound socket waits and check the session before the SDK loads a profile."""
+    kwargs["timeout"] = _remaining_browse_time()
+    response = send(method, url, **kwargs)
+    if account and url == session_url and response.ok:
+        # tidalapi follows userId, then replaces it with the fetched profile id.
+        try:
+            body = response.json()
+        except ValueError:
+            body = None
+        _verified_account(body.get("userId") if isinstance(body, dict) else None, account)
+    return response
+
+
+def _new_browse_session(quality: Quality, account: str | None = None) -> Session:
+    """Configure the session before tidalapi can make its first request."""
+    session = Session(Config(quality=quality))
+    transport = session.request_session
+    session_url = urljoin(session.config.api_v1_location, "sessions")
+    # tidalapi exposes its requests session without a timeout option.
+    transport.request = partial(  # type: ignore[method-assign]
+        _browse_request, transport.request, session_url, account
+    )
+    return session
 
 
 def _load_browse_session(quality: Quality, credentials: dict[str, str]) -> Session:
     """Run blocking OAuth validation with a snapshot, outside the cache locks."""
-    session = Session(Config(quality=quality))
+    session = _new_browse_session(quality, _verified_account(credentials.get("tidal_user_id")))
     accepted = session.load_oauth_session(
         token_type="Bearer",  # noqa: S106 -- OAuth token scheme, not a credential
         access_token=credentials["access_token"],
-        refresh_token=credentials.get("refresh_token"),
+        # Only the primary client can verify a renewal against the current account.
+        refresh_token=None,
         expiry_time=None,
     )
     if not accepted:
@@ -132,6 +198,7 @@ def _build_browse_session(user_id: str, quality: str | None = None) -> Session:
         captured_api = _user_apis.get(user_id)
 
     session = _load_browse_session(api_quality, snapshot)
+    _remaining_browse_time()
     with _user_auth_state_lock:
         current = _user_auth_state.get(user_id)
         if not current:
@@ -142,6 +209,7 @@ def _build_browse_session(user_id: str, quality: str | None = None) -> Session:
             or _user_apis.get(user_id) is not captured_api
         ):
             raise HTTPException(status_code=409, detail="TIDAL session changed")
+        _verified_account(getattr(session.user, "id", None), snapshot["tidal_user_id"])
         return _publish_browse_session(cache_key, session)
 
 
@@ -155,7 +223,7 @@ def _build_public_browse_session(quality: str | None = None) -> Session:
     if cached is not None:
         return cached
 
-    session = Session(Config(quality=api_quality))
+    session = _new_browse_session(api_quality)
     with _public_browse_sessions_lock:
         while len(_public_browse_sessions) >= _PUBLIC_BROWSE_SESSION_MAX:
             _public_browse_sessions.pop(next(iter(_public_browse_sessions)), None)
@@ -204,7 +272,7 @@ def _get_user_api(user_id: str) -> TidalAPIProtocol:
     if not api:
         raise HTTPException(
             status_code=401,
-            detail=f"No TIDAL session for user {user_id}. Restore credentials first.",
+            detail="No TIDAL session. Restore credentials first.",
         )
     return api
 
@@ -454,22 +522,28 @@ def _connection_api(user_id: str, credentials: dict[str, str] | None) -> TidalAP
 
 async def _run_user_api_call(
     user_id: str,
-    func: Callable[[TidalAPIProtocol], Any],
+    func: Callable[[TidalAPIProtocol], _ProviderResult],
     operation: str,
-) -> Any:
+    *,
+    expired: Callable[[Exception], bool] = _is_token_expired_error,
+) -> _ProviderResult:
     """Retry an expired token once, without crossing a connection change."""
     with _user_auth_state_lock:
         api = _get_user_api(user_id)
         credentials = _user_auth_state.get(user_id)
     try:
         result = await asyncio.to_thread(func, api)
-    except ApiError as error:
+    except Exception as error:
         current = _connection_api(user_id, credentials)
-        if not _is_token_expired_error(error):
+        if not expired(error):
             raise
         log.warning("TIDAL token expired during %s, retrying once", operation)
         api = await _refresh_user_api(user_id) if current is api else current
-        result = await asyncio.to_thread(func, api)
+        try:
+            result = await asyncio.to_thread(func, api)
+        except Exception:
+            _connection_api(user_id, credentials)
+            raise
     _connection_api(user_id, credentials)
     return result
 
