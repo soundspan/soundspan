@@ -7,7 +7,7 @@ from typing import Any, cast
 import httpx
 from fastapi import HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
-from tidal_auth import _get_user_api, _run_user_api_call
+from tidal_auth import _get_user_api, _run_user_api_call, _user_auth_state_lock
 from tidal_cache import (
     _STREAM_CACHE_MAX_ENTRIES,
     STREAM_CACHE_TTL,
@@ -97,11 +97,12 @@ def _get_stream_url_sync(user_id: str, track_id: int, quality: str = "HIGH") -> 
     """Extract and cache stream URLs for a TIDAL track."""
     normalized_quality = _normalize_stream_quality(quality)
     cache_key = (user_id, track_id, normalized_quality)
-    cached = _get_cached_stream(cache_key, time.time())
+    with _user_auth_state_lock:
+        api = _get_user_api(user_id)
+        cached = _get_cached_stream(cache_key, time.time())
     if cached is not None:
         return cached
 
-    api = _get_user_api(user_id)
     stream = api.get_track_stream(track_id=track_id, quality=normalized_quality)
     urls, file_extension = parse_track_stream(stream)
     if stream.manifestMimeType == _DASH_MANIFEST_MIME_TYPE:
@@ -112,7 +113,11 @@ def _get_stream_url_sync(user_id: str, track_id: int, quality: str = "HIGH") -> 
         content_type, audio_codec = _direct_stream_format(file_extension)
 
     result = _stream_result(stream, urls, content_type, audio_codec, normalized_quality)
-    _set_cached_stream(cache_key, result)
+    with _user_auth_state_lock:
+        if _get_user_api(user_id) is not api:
+            # The backend caches a 401 as signed out. A replacement is still authenticated.
+            raise HTTPException(status_code=409, detail="TIDAL session changed")
+        _set_cached_stream(cache_key, result)
     return result
 
 

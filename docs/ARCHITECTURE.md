@@ -108,13 +108,23 @@ The cache uses size-based eviction without a fixed TTL. PostgreSQL sums encoded 
 ### Gap-Fill Playback (TIDAL)
 
 ```
-Browser → GET /api/tidal-streaming/stream/:tidalId
-  → backend → tidal-streamer:8585/stream
+Browser → GET /api/tidal-streaming/stream/:trackId
+  → backend → tidal-streamer:8585/user/stream/:trackId
     → tidal-streamer uses tiddl + per-user OAuth token → TIDAL CDN
   → audio stream proxied back to browser
 ```
 
 Each user authenticates their own TIDAL account via device-code OAuth flow. Stream quality is per-user configurable. The backend looks up the user's encrypted OAuth credentials from `UserSettings.tidalOAuthJson`.
+
+The sidecar keeps up to 50 authenticated browse sessions and 1,000 stream
+manifests. Stream entries expire after ten minutes. Restoring, refreshing or
+clearing a connection retires both sets of entries for that listener.
+Workers check the connection before using a cached result and again before
+storing a provider response. The auth lock precedes either cache lock.
+Provider calls run outside those locks. The sidecar rejects late results with
+401 for a missing session and 409 for a replacement. The backend stream
+handlers mark a listener as signed out only on 401 from the sidecar.
+An open audio stream can finish.
 
 TIDAL has **two separate auth identities**: the per-user OAuth above (streaming only) and a single admin-owned download connection whose encrypted tokens live in `SystemSettings.tidalAccessToken`/`tidalRefreshToken`. Album and single-song downloads always use the admin connection (`backend/src/services/tidal.ts`), never per-user credentials. The admin connection is established exclusively through the `/api/system-settings/tidal-auth` device-code endpoints; the general settings API neither returns the token material (`GET` reports a `tidalConnected` boolean instead) nor accepts it on save, so a settings round-trip cannot overwrite the stored tokens.
 

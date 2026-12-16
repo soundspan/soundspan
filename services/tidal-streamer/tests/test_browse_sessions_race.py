@@ -7,6 +7,7 @@ import types
 from typing import Any
 
 import pytest
+from fastapi import HTTPException
 
 
 def _assert_lock_held(lock: threading.Lock) -> None:
@@ -150,10 +151,11 @@ def test_build_browse_session_locks_dict_ops_and_constructs_unlocked(
     loaded_tokens = {}
     session: Any = types.SimpleNamespace()
 
-    def load_oauth_session(**kwargs: Any) -> None:
+    def load_oauth_session(**kwargs: Any) -> bool:
         _assert_lock_available(browse_lock, "OAuth session load")
         _assert_lock_available(auth_lock, "OAuth session load")
         loaded_tokens.update(kwargs)
+        return True
 
     def build_session(_config: Any) -> Any:
         _assert_lock_available(browse_lock, "session construction")
@@ -172,12 +174,13 @@ def test_build_browse_session_locks_dict_ops_and_constructs_unlocked(
     monkeypatch.setattr(app, "Config", lambda **kwargs: kwargs)
     monkeypatch.setattr(app, "Session", build_session)
 
-    result = app._build_browse_session("target")
+    with pytest.raises(HTTPException) as rejected:
+        app._build_browse_session("target")
 
-    assert result is session
+    assert rejected.value.status_code == 409
     assert loaded_tokens["access_token"] == "old-access"
     assert loaded_tokens["refresh_token"] == "old-refresh"
-    assert set(dict.copy(browse_sessions)) == {f"target:{app.TIDALAPI_DEFAULT_QUALITY.value}"}
+    assert set(dict.copy(browse_sessions)) == {"oldest"}
 
 
 def test_build_public_browse_session_locks_dict_ops_and_constructs_unlocked(
@@ -223,7 +226,7 @@ def test_browse_session_eviction_preserves_size_cap_and_removes_oldest(
     monkeypatch.setattr(
         app,
         "Session",
-        lambda _config: types.SimpleNamespace(load_oauth_session=lambda **_kwargs: None),
+        lambda _config: types.SimpleNamespace(load_oauth_session=lambda **_kwargs: True),
     )
 
     app._build_browse_session("target")
