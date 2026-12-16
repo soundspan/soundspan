@@ -40,6 +40,11 @@ export const tidalStoredCredentials = z.looseObject({
 
 /** Validate sidecar replies before reporting a connection or saving a token. */
 export const tidalAuthResponses = {
+    active: z.object({
+        authenticated: z.literal(true),
+        user_id: nonempty,
+        tidal_user_id: userId,
+    }),
     device: z.object({
         device_code: nonempty,
         user_code: nonempty,

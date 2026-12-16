@@ -17,6 +17,7 @@ import { config } from "../config";
 import { logger } from "../utils/logger";
 import { prisma } from "../utils/db";
 import { decrypt, encrypt } from "../utils/encryption";
+import { pollTidalDeviceAuth, startTidalDeviceAuth } from "./tidalDeviceAuth";
 import { cachedSingleflight } from "../utils/singleflight";
 import {
     tidalAuthResponses,
@@ -24,6 +25,12 @@ import {
 } from "./tidalAuthResponses";
 
 const authLog = logger.child("TidalStreaming");
+
+function readStoredCredential(observed: string) {
+    return tidalStoredCredentials.parse(
+        JSON.parse(decrypt(observed)) as unknown,
+    );
+}
 
 async function saveRefreshedCredential(
     userId: string,
@@ -266,17 +273,25 @@ class TidalStreamingService {
     }
 
     /**
-     * Ask the sidecar whether it already holds an in-memory session for this
-     * user. Goes through the authenticated client (F31) so it carries the
-     * internal secret; a network error propagates to the caller (which then
-     * falls back to restoring credentials from the DB).
+     * Reuse an authenticated session only for the saved provider account.
+     * Older sidecars and legacy hints need a verified restore instead.
      */
-    async checkSidecarAuthStatus(userId: string): Promise<boolean> {
-        const { data } = await this.client.get(
+    async checkSidecarAuthStatus(
+        userId: string,
+        observed: string,
+    ): Promise<boolean> {
+        const { tidal_user_id: account } = readStoredCredential(observed);
+        if (!account) return false;
+        const { data } = await this.client.get<unknown>(
             `/user/auth/status?user_id=${encodeURIComponent(userId)}`,
             { timeout: 5000 },
         );
-        return data?.authenticated === true;
+        const active = tidalAuthResponses.active.safeParse(data);
+        return (
+            active.success &&
+            active.data.user_id === userId &&
+            active.data.tidal_user_id === account
+        );
     }
 
     /**
@@ -285,9 +300,7 @@ class TidalStreamingService {
      */
     async restoreOAuth(userId: string, observed: string): Promise<boolean> {
         try {
-            const creds = tidalStoredCredentials.parse(
-                JSON.parse(decrypt(observed)) as unknown,
-            );
+            const creds = readStoredCredential(observed);
             const res = await this.client.post<unknown>(
                 `/user/auth/restore?user_id=${encodeURIComponent(userId)}`,
                 {
@@ -302,11 +315,7 @@ class TidalStreamingService {
             );
 
             const reply = tidalAuthResponses.restore.parse(res.data);
-            if (
-                creds.tidal_user_id &&
-                reply.user_id !== undefined &&
-                reply.user_id !== creds.tidal_user_id
-            ) {
+            if (creds.tidal_user_id && reply.user_id !== creds.tidal_user_id) {
                 authLog.warn(
                     "TIDAL credential restore returned a different account",
                 );
@@ -326,16 +335,30 @@ class TidalStreamingService {
     }
 
     /**
-     * Clear a user's TIDAL session from the sidecar.
+     * Clear the sidecar session. A replacement needs confirmation before it
+     * can store different credentials. Disconnect already revoked the row.
      */
-    async clearAuth(userId: string): Promise<void> {
+    async clearAuth(
+        userId: string,
+        options?: { requireConfirmation: boolean },
+    ): Promise<void> {
         try {
-            await this.client.post(
+            const { data } = await this.client.post<unknown>(
                 `/user/auth/clear?user_id=${encodeURIComponent(userId)}`,
             );
+            if (
+                data &&
+                typeof data === "object" &&
+                "success" in data &&
+                data.success === true
+            )
+                return;
         } catch {
-            authLog.warn("TIDAL session clear failed");
+            // Discard provider data before reporting the failed retirement.
         }
+        authLog.warn("TIDAL session clear failed");
+        if (options?.requireConfirmation)
+            throw new Error("TIDAL session clear failed");
     }
 
     // ── Device code auth flow ──────────────────────────────────────
@@ -344,38 +367,16 @@ class TidalStreamingService {
      * Step 1 — initiate device-code OAuth.
      * Uses the same /auth/device endpoint as admin auth.
      */
-    async initiateDeviceAuth(): Promise<{
-        device_code: string;
-        user_code: string;
-        verification_uri: string;
-        verification_uri_complete: string;
-        expires_in: number;
-        interval: number;
-    }> {
-        const res = await this.client.post("/auth/device");
-        return res.data;
+    async initiateDeviceAuth() {
+        return startTidalDeviceAuth(this.client);
     }
 
     /**
      * Step 2 — poll for token completion.
      * Returns null while still pending, or the full token data on success.
      */
-    async pollDeviceAuth(deviceCode: string): Promise<{
-        access_token: string;
-        refresh_token: string;
-        user_id: string;
-        country_code: string;
-        username?: string;
-    } | null> {
-        try {
-            const res = await this.client.post("/auth/token", {
-                device_code: deviceCode,
-            });
-            return res.data;
-        } catch (err: any) {
-            if (err.response?.status === 428) return null; // still waiting
-            throw err;
-        }
+    async pollDeviceAuth(deviceCode: string) {
+        return pollTidalDeviceAuth(this.client, deviceCode);
     }
 
     // ── Search ─────────────────────────────────────────────────────

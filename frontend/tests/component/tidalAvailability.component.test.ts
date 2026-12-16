@@ -653,6 +653,28 @@ test("an old clipboard completion cannot launch the device link after switching 
     assert.equal(opened.mock.callCount(), 0);
 });
 
+test("a consumed device code stops polling on a terminal connection failure", async (t) => {
+    status = async () => disconnected;
+    let requests = 0;
+    poll = async () => {
+        requests++;
+        return { status: "error", error: "TIDAL connection failed" };
+    };
+    t.mock.method(window, "open", () => null);
+    t.mock.method(navigator.clipboard, "writeText", async () => undefined);
+    const { node, settled } = await mount(t, true);
+    await settled();
+    await press(node, "Connect");
+    await until(() => !!node.querySelector('[role="alert"]'));
+    await React.act(async () => {
+        await wait(1_100);
+    });
+    assert.equal(requests, 1);
+    assert.match(node.textContent ?? "", /Authentication failed/);
+    assert.doesNotMatch(node.textContent ?? "", /Connected as|fixture/);
+    assert.equal(statuses.length, 1);
+});
+
 test("unknown poll results cannot confirm a connection", async (t) => {
     status = async () => disconnected;
     poll = async () => ({ status: "unknown" });

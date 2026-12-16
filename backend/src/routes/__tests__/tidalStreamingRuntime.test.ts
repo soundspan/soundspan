@@ -5,6 +5,7 @@ jest.mock("../../middleware/auth", () => ({
 
 jest.mock("../../utils/logger", () => ({
     logger: {
+        child: jest.fn(() => jest.requireMock("../../utils/logger").logger),
         debug: jest.fn(),
         info: jest.fn(),
         warn: jest.fn(),
@@ -54,6 +55,8 @@ jest.mock("../../utils/encryption", () => ({
     decrypt: mockDecrypt,
 }));
 
+import { logger } from "../../utils/logger";
+import { InvalidTidalTokenResponse } from "../../services/tidalDeviceAuth";
 import { EventEmitter } from "node:events";
 jest.mock("../../config", () => ({ config: { nodeEnv: "test" } }));
 import router from "../tidalStreaming";
@@ -77,6 +80,14 @@ function getLastHandler(
 ) {
     const layer = getRouteLayer(path, method);
     return layer.route.stack[layer.route.stack.length - 1].handle;
+}
+
+function barrier() {
+    let resolve!: () => void;
+    const promise = new Promise<void>((complete) => {
+        resolve = complete;
+    });
+    return { promise, resolve };
 }
 
 function createRes() {
@@ -194,7 +205,7 @@ describe("tidal streaming route runtime", () => {
         // authenticated service client, not a bare axios.get.
         expect(
             tidalStreamingService.checkSidecarAuthStatus,
-        ).toHaveBeenCalledWith("u1");
+        ).toHaveBeenCalledWith("u1", 'enc:{"access_token":"abc"}');
 
         tidalStreamingService.getAuthStatus.mockRejectedValueOnce(
             new Error("status failed"),
@@ -232,13 +243,11 @@ describe("tidal streaming route runtime", () => {
     });
 
     it("coalesces concurrent missing-oauth lookups and preserves the unauthorized response", async () => {
-        let resolveAuthStatus!: (authenticated: boolean) => void;
-        tidalStreamingService.checkSidecarAuthStatus.mockReturnValueOnce(
-            new Promise<boolean>((resolve) => {
-                resolveAuthStatus = resolve;
-            }),
-        );
-        prisma.userSettings.findUnique.mockResolvedValueOnce(null);
+        const lookup = barrier();
+        prisma.userSettings.findUnique.mockImplementationOnce(async () => {
+            await lookup.promise;
+            return null;
+        });
         const req = {
             user: { id: "concurrent-no-oauth" },
             body: { query: "hello" },
@@ -250,14 +259,14 @@ describe("tidal streaming route runtime", () => {
         const secondRequest = searchHandler(req, secondRes);
         await Promise.resolve();
         await Promise.resolve();
-        expect(
-            tidalStreamingService.checkSidecarAuthStatus,
-        ).toHaveBeenCalledTimes(1);
-
-        resolveAuthStatus(false);
+        expect(prisma.userSettings.findUnique).toHaveBeenCalledTimes(1);
+        lookup.resolve();
         await Promise.all([firstRequest, secondRequest]);
 
         expect(prisma.userSettings.findUnique).toHaveBeenCalledTimes(1);
+        expect(
+            tidalStreamingService.checkSidecarAuthStatus,
+        ).not.toHaveBeenCalled();
         expect(firstRes.statusCode).toBe(401);
         expect(secondRes.statusCode).toBe(401);
         expect(firstRes.body).toEqual({ error: "Not authenticated to TIDAL" });
@@ -358,7 +367,10 @@ describe("tidal streaming route runtime", () => {
         resolvePoll();
         await Promise.all([pollRequest, clearRequest]);
 
-        expect(pollRes.body).toEqual({ status: "pending" });
+        expect(pollRes.body).toEqual({
+            status: "error",
+            error: "TIDAL connection failed",
+        });
         expect(clearRes.body).toEqual({ success: true });
         expect(prisma.userSettings.upsert).not.toHaveBeenCalled();
         expect(tidalStreamingService.restoreOAuth).not.toHaveBeenCalled();
@@ -373,7 +385,10 @@ describe("tidal streaming route runtime", () => {
         const saveRequest = saveTokenHandler(
             {
                 user: { id: userId },
-                body: { oauthJson: '{"access_token":"stale"}' },
+                body: {
+                    oauthJson:
+                        '{"access_token":"stale","refresh_token":"refresh"}',
+                },
             } as any,
             saveRes,
         );
@@ -414,101 +429,468 @@ describe("tidal streaming route runtime", () => {
         expect(next).toHaveBeenCalled();
     });
 
-    it("polls device auth with validation, pending, and success branches", async () => {
-        const invalidReq = { user: { id: "u1" }, body: {} } as any;
-        const invalidRes = createRes();
-        await pollHandler(invalidReq, invalidRes);
-        expect(invalidRes.statusCode).toBe(400);
+    describe("TIDAL credential changes", () => {
+        it("polls device auth with validation, pending, and success branches", async () => {
+            const invalidReq = { user: { id: "u1" }, body: {} } as any;
+            const invalidRes = createRes();
+            await pollHandler(invalidReq, invalidRes);
+            expect(invalidRes.statusCode).toBe(400);
 
-        tidalStreamingService.pollDeviceAuth.mockResolvedValueOnce(null);
-        const pendingReq = {
-            user: { id: "u1" },
-            body: { deviceCode: "device-code" },
-        } as any;
-        const pendingRes = createRes();
-        await pollHandler(pendingReq, pendingRes);
-        expect(pendingRes.statusCode).toBe(200);
-        expect(pendingRes.body).toEqual({ status: "pending" });
+            tidalStreamingService.pollDeviceAuth.mockResolvedValueOnce(null);
+            const pendingReq = {
+                user: { id: "u1" },
+                body: { deviceCode: "device-code" },
+            } as any;
+            const pendingRes = createRes();
+            await pollHandler(pendingReq, pendingRes);
+            expect(pendingRes.statusCode).toBe(200);
+            expect(pendingRes.body).toEqual({ status: "pending" });
 
-        tidalStreamingService.pollDeviceAuth.mockResolvedValueOnce({
-            access_token: "access",
-            refresh_token: "refresh",
-            user_id: "tidal-user",
-            country_code: "US",
-            username: "tidal-user-name",
+            tidalStreamingService.pollDeviceAuth.mockResolvedValueOnce({
+                access_token: "access",
+                refresh_token: "refresh",
+                user_id: "tidal-user",
+                country_code: "US",
+                username: "tidal-user-name",
+            });
+            const successReq = {
+                user: { id: "u1" },
+                body: { deviceCode: "device-code" },
+            } as any;
+            const successRes = createRes();
+            await pollHandler(successReq, successRes);
+
+            expect(successRes.statusCode).toBe(200);
+            expect(successRes.body).toEqual({
+                status: "success",
+                username: "tidal-user-name",
+                country_code: "US",
+            });
+            expect(prisma.userSettings.upsert).toHaveBeenCalled();
+            expect(tidalStreamingService.restoreOAuth).toHaveBeenCalled();
         });
-        const successReq = {
-            user: { id: "u1" },
-            body: { deviceCode: "device-code" },
-        } as any;
-        const successRes = createRes();
-        await pollHandler(successReq, successRes);
 
-        expect(successRes.statusCode).toBe(200);
-        expect(successRes.body).toEqual({
-            status: "success",
-            username: "tidal-user-name",
-            country_code: "US",
+        it("terminates the poll on malformed successful exchanges", async () => {
+            tidalStreamingService.pollDeviceAuth.mockRejectedValueOnce(
+                new InvalidTidalTokenResponse(),
+            );
+            const res = createRes();
+            await pollHandler(
+                { user: { id: "listener" }, body: { deviceCode: "code" } },
+                res,
+            );
+            expect(res.statusCode).toBe(200);
+            expect(res.body).toEqual({
+                status: "error",
+                error: "TIDAL connection failed",
+            });
+            expect(prisma.userSettings.upsert).not.toHaveBeenCalled();
+            expect(tidalStreamingService.clearAuth).not.toHaveBeenCalled();
         });
-        expect(prisma.userSettings.upsert).toHaveBeenCalled();
-        expect(tidalStreamingService.restoreOAuth).toHaveBeenCalled();
-    });
 
-    it("sanitizes device auth poll failures", async () => {
-        const req = {
-            user: { id: "u1" },
-            body: { deviceCode: "device-code" },
-        } as any;
+        it("sanitizes device auth poll failures", async () => {
+            const req = {
+                user: { id: "u1" },
+                body: { deviceCode: "device-code" },
+            } as any;
 
-        tidalStreamingService.pollDeviceAuth.mockRejectedValueOnce(
-            new Error("connect ECONNREFUSED 10.0.0.5:9999"),
+            tidalStreamingService.pollDeviceAuth.mockRejectedValueOnce(
+                new Error("connect ECONNREFUSED 10.0.0.5:9999"),
+            );
+            const errorRes = createRes();
+            await pollHandler(req, errorRes);
+
+            expect(errorRes.statusCode).toBe(500);
+            expect(errorRes.body).toEqual({
+                status: "error",
+                error: "Device-code poll failed",
+            });
+            expect(JSON.stringify(errorRes.body)).not.toContain("ECONNREFUSED");
+
+            tidalStreamingService.pollDeviceAuth.mockRejectedValueOnce(
+                "string-failure",
+            );
+            const stringErrorRes = createRes();
+            await expect(
+                pollHandler(req, stringErrorRes),
+            ).resolves.toBeUndefined();
+            expect(stringErrorRes.statusCode).toBe(500);
+            expect(stringErrorRes.body).toEqual({
+                status: "error",
+                error: "Device-code poll failed",
+            });
+        });
+
+        it.each([
+            "",
+            " ",
+            "{",
+            "null",
+            "[]",
+            "{}",
+            '{"access_token":42,"refresh_token":"r"}',
+            '{"access_token":"a"}',
+        ])(
+            "rejects malformed manual credentials before storage",
+            async (oauthJson) => {
+                const res = createRes();
+                await saveTokenHandler(
+                    { user: { id: "u1" }, body: { oauthJson } },
+                    res,
+                );
+                expect(res.statusCode).toBe(400);
+                expect(res.body).toEqual({
+                    error: "Invalid TIDAL credentials",
+                });
+                expect(mockEncrypt).not.toHaveBeenCalled();
+                expect(prisma.userSettings.upsert).not.toHaveBeenCalled();
+                expect(
+                    tidalStreamingService.restoreOAuth,
+                ).not.toHaveBeenCalled();
+            },
         );
-        const errorRes = createRes();
-        await pollHandler(req, errorRes);
 
-        expect(errorRes.statusCode).toBe(500);
-        expect(errorRes.body).toEqual({
-            status: "error",
-            error: "Device-code poll failed",
-        });
-        expect(JSON.stringify(errorRes.body)).not.toContain("ECONNREFUSED");
-
-        tidalStreamingService.pollDeviceAuth.mockRejectedValueOnce(
-            "string-failure",
+        it.each(["", "   "])(
+            "rejects blank device codes",
+            async (deviceCode) => {
+                const res = createRes();
+                await pollHandler(
+                    { user: { id: "u1" }, body: { deviceCode } },
+                    res,
+                );
+                expect(res.statusCode).toBe(400);
+                expect(
+                    tidalStreamingService.pollDeviceAuth,
+                ).not.toHaveBeenCalled();
+            },
         );
-        const stringErrorRes = createRes();
-        await expect(pollHandler(req, stringErrorRes)).resolves.toBeUndefined();
-        expect(stringErrorRes.statusCode).toBe(500);
-        expect(stringErrorRes.body).toEqual({
-            status: "error",
-            error: "Device-code poll failed",
+
+        const saveCredential = async (id: string, token: string) => {
+            const res = createRes();
+            const oauthJson = JSON.stringify({
+                access_token: token,
+                refresh_token: "refresh",
+            });
+            await saveTokenHandler({ user: { id }, body: { oauthJson } }, res);
+            return res;
+        };
+
+        it("accepts the latest of two manual saves in the same turn", async () => {
+            const requests = [
+                saveCredential("quick-saves", "first"),
+                saveCredential("quick-saves", "second"),
+            ];
+            const [first, second] = await Promise.all(requests);
+            expect(first.body).toEqual({ success: false });
+            expect(second.body).toEqual({ success: true });
+            expect(tidalStreamingService.restoreOAuth).toHaveBeenCalledTimes(1);
+            expect(
+                tidalStreamingService.restoreOAuth.mock.lastCall?.[1],
+            ).toContain("second");
         });
-    });
 
-    it("saves and clears auth tokens", async () => {
-        const invalidSaveReq = { user: { id: "u1" }, body: {} } as any;
-        const invalidSaveRes = createRes();
-        await saveTokenHandler(invalidSaveReq, invalidSaveRes);
-        expect(invalidSaveRes.statusCode).toBe(400);
+        it("drains a save on disconnect before a new account can restore", async () => {
+            const id = "drain-save";
+            const started = barrier();
+            const release = barrier();
+            const order: string[] = [];
+            tidalStreamingService.clearAuth.mockImplementation(async () => {
+                order.push("clear");
+            });
+            tidalStreamingService.restoreOAuth
+                .mockImplementationOnce(async () => {
+                    started.resolve();
+                    await release.promise;
+                    order.push("retired");
+                    return true;
+                })
+                .mockImplementationOnce(async () => {
+                    order.push("active");
+                    return true;
+                });
+            const first = saveCredential(id, "first");
+            await started.promise;
+            const result = createRes();
+            const cleared = clearAuthHandler({ user: { id } }, result);
+            const second = saveCredential(id, "second");
+            release.resolve();
+            const [before, after] = await Promise.all([first, second, cleared]);
+            expect(before.body).toEqual({ success: false });
+            expect(after.body).toEqual({ success: true });
+            expect(result.body).toEqual({ success: true });
+            expect(order).toEqual([
+                "clear",
+                "retired",
+                "clear",
+                "clear",
+                "active",
+            ]);
+            expect(prisma.userSettings.update).toHaveBeenCalledTimes(1);
+        });
 
-        const saveReq = {
-            user: { id: "u1" },
-            body: { oauthJson: '{"access_token":"x"}' },
-        } as any;
-        const saveRes = createRes();
-        await saveTokenHandler(saveReq, saveRes);
-        expect(saveRes.statusCode).toBe(200);
-        expect(saveRes.body).toEqual({ success: true });
-        expect(prisma.userSettings.upsert).toHaveBeenCalled();
+        it("cannot reuse the previous account after a failed replacement", async () => {
+            const id = "failed-replacement";
+            let stored: string | null = null;
+            let active: string | null = null;
+            prisma.userSettings.findUnique.mockImplementation(async () => ({
+                tidalOAuthJson: stored,
+            }));
+            prisma.userSettings.upsert.mockImplementation(
+                async ({ update }) => {
+                    stored = update.tidalOAuthJson;
+                },
+            );
+            tidalStreamingService.clearAuth.mockImplementation(async () => {
+                active = null;
+            });
+            tidalStreamingService.checkSidecarAuthStatus.mockImplementation(
+                async () => active !== null,
+            );
+            tidalStreamingService.restoreOAuth.mockImplementation(
+                async (_id: string, value: string) => {
+                    if (value.includes("replacement")) return false;
+                    active = value;
+                    return true;
+                },
+            );
+            expect((await saveCredential(id, "original")).body).toEqual({
+                success: true,
+            });
+            expect((await saveCredential(id, "replacement")).statusCode).toBe(
+                500,
+            );
+            const status = createRes();
+            await statusHandler({ user: { id } }, status);
+            expect(status.body.authenticated).toBe(false);
+            const search = createRes();
+            await searchHandler(
+                { user: { id }, body: { query: "song" } },
+                search,
+            );
+            expect(search.statusCode).toBe(401);
+            expect(tidalStreamingService.search).not.toHaveBeenCalled();
+            expect(stored).toContain("replacement");
+            expect(tidalStreamingService.restoreOAuth).toHaveBeenLastCalledWith(
+                id,
+                stored,
+            );
+        });
 
-        const clearReq = { user: { id: "u1" } } as any;
-        const clearRes = createRes();
-        await clearAuthHandler(clearReq, clearRes);
-        expect(clearRes.statusCode).toBe(200);
-        expect(clearRes.body).toEqual({ success: true });
-        expect(prisma.userSettings.update).toHaveBeenCalledWith({
-            where: { userId: "u1" },
-            data: { tidalOAuthJson: null },
+        it("leaves the original credential intact if the previous session cannot retire", async () => {
+            tidalStreamingService.clearAuth.mockRejectedValueOnce(
+                new Error("unavailable"),
+            );
+            const result = await saveCredential(
+                "failed-retirement",
+                "replacement",
+            );
+            expect(result.statusCode).toBe(500);
+            expect(prisma.userSettings.upsert).not.toHaveBeenCalled();
+            expect(tidalStreamingService.restoreOAuth).not.toHaveBeenCalled();
+        });
+
+        it.each(["upsert", "restore"])(
+            "only confirms the latest save during a delayed %s",
+            async (stage) => {
+                const id = "save-" + stage;
+                const started = barrier();
+                const release = barrier();
+                const delay = async () => {
+                    started.resolve();
+                    await release.promise;
+                    return true;
+                };
+                if (stage === "upsert")
+                    prisma.userSettings.upsert.mockImplementationOnce(delay);
+                else
+                    tidalStreamingService.restoreOAuth.mockImplementationOnce(
+                        delay,
+                    );
+                const old = saveCredential(id, "original");
+                await started.promise;
+                const latest = saveCredential(id, "replacement");
+                await Promise.resolve();
+                release.resolve();
+                const [a, b] = await Promise.all([old, latest]);
+                expect(a.body).toEqual({ success: false });
+                expect(b.body).toEqual({ success: true });
+                expect(
+                    tidalStreamingService.restoreOAuth.mock.lastCall?.[1],
+                ).toContain("replacement");
+                expect(prisma.userSettings.update).not.toHaveBeenCalled();
+            },
+        );
+
+        it("does not let a late poll replace the next successful manual sign-in", async () => {
+            const id = "late-device";
+            const started = barrier();
+            const release = barrier();
+            tidalStreamingService.pollDeviceAuth.mockImplementationOnce(
+                async () => {
+                    started.resolve();
+                    await release.promise;
+                    return {
+                        access_token: "from-poll",
+                        refresh_token: "refresh",
+                        user_id: "old",
+                        country_code: "US",
+                    };
+                },
+            );
+            const pollRes = createRes();
+            const request = pollHandler(
+                { user: { id }, body: { deviceCode: "code" } },
+                pollRes,
+            );
+            await started.promise;
+            const latest = await saveCredential(id, "replacement");
+            release.resolve();
+            await request;
+            expect(latest.body).toEqual({ success: true });
+            expect(pollRes.body).toEqual({
+                status: "error",
+                error: "TIDAL connection failed",
+            });
+            expect(prisma.userSettings.upsert).toHaveBeenCalledTimes(1);
+            expect(tidalStreamingService.restoreOAuth).toHaveBeenCalledTimes(1);
+        });
+
+        it("rejects a positive sidecar probe when the listener no longer has a stored connection", async () => {
+            prisma.userSettings.findUnique.mockResolvedValue(null);
+            const res = createRes();
+            await searchHandler(
+                { user: { id: "signed-out" }, body: { query: "track" } },
+                res,
+            );
+            expect(res.statusCode).toBe(401);
+            expect(tidalStreamingService.search).not.toHaveBeenCalled();
+        });
+
+        it("does not confirm a save when the sidecar declines the restore", async () => {
+            const res = createRes();
+            tidalStreamingService.restoreOAuth.mockResolvedValueOnce(false);
+            await saveTokenHandler(
+                {
+                    user: { id: "u1" },
+                    body: {
+                        oauthJson: '{"access_token":"a","refresh_token":"r"}',
+                    },
+                },
+                res,
+            );
+            expect(res.statusCode).toBe(500);
+            expect(res.body).toEqual({ error: "Failed to save TIDAL token" });
+            expect(tidalStreamingService.restoreOAuth).toHaveBeenCalledTimes(1);
+        });
+
+        it("reports failure instead of polling a consumed device code after restore fails", async () => {
+            const res = createRes();
+            tidalStreamingService.pollDeviceAuth.mockResolvedValueOnce({
+                access_token: "a",
+                refresh_token: "r",
+                user_id: "123",
+                country_code: "US",
+            });
+            tidalStreamingService.restoreOAuth.mockResolvedValueOnce(false);
+            await pollHandler(
+                { user: { id: "u1" }, body: { deviceCode: "code" } },
+                res,
+            );
+            expect(res.statusCode).toBe(200);
+            expect(res.body).toEqual({
+                status: "error",
+                error: "TIDAL connection failed",
+            });
+            expect(tidalStreamingService.restoreOAuth).toHaveBeenCalledTimes(1);
+        });
+
+        it("keeps a failed sidecar clear from authorizing a disconnected listener", async () => {
+            const res = createRes();
+            tidalStreamingService.getAuthStatus.mockResolvedValueOnce({
+                authenticated: false,
+                credentialsConfigured: false,
+            });
+            prisma.userSettings.findUnique.mockResolvedValue(null);
+            await statusHandler({ user: { id: "u1" } }, res);
+            expect(res.body).toMatchObject({
+                authenticated: false,
+                credentialsConfigured: false,
+            });
+            expect(tidalStreamingService.restoreOAuth).not.toHaveBeenCalled();
+            expect(
+                tidalStreamingService.checkSidecarAuthStatus,
+            ).not.toHaveBeenCalled();
+        });
+
+        it("keeps credential and provider errors out of the auth logs", async () => {
+            const failed = new Error("private-marker");
+            const req = {
+                user: { id: "u1" },
+                body: {
+                    deviceCode: "code",
+                    oauthJson: '{"access_token":"a","refresh_token":"r"}',
+                },
+            };
+            tidalStreamingService.getAuthStatus.mockRejectedValueOnce(failed);
+            tidalStreamingService.initiateDeviceAuth.mockRejectedValueOnce(
+                failed,
+            );
+            tidalStreamingService.pollDeviceAuth.mockRejectedValueOnce(failed);
+            tidalStreamingService.restoreOAuth.mockRejectedValueOnce(failed);
+            tidalStreamingService.clearAuth
+                .mockResolvedValueOnce(undefined)
+                .mockRejectedValueOnce(failed);
+            for (const handler of [
+                statusHandler,
+                deviceCodeHandler,
+                pollHandler,
+                saveTokenHandler,
+                clearAuthHandler,
+            ]) {
+                const res = createRes();
+                await handler(req, res);
+                expect(res.statusCode).toBe(500);
+                expect(JSON.stringify(res.body)).not.toContain(
+                    "private-marker",
+                );
+            }
+            const calls = jest.mocked(logger.error).mock.calls;
+            expect(calls).toHaveLength(5);
+            expect(
+                calls.every(
+                    (args) => args.length === 1 && typeof args[0] === "string",
+                ),
+            ).toBe(true);
+            expect(JSON.stringify(calls)).not.toContain("private-marker");
+        });
+
+        it("saves and clears auth tokens", async () => {
+            const invalidSaveReq = { user: { id: "u1" }, body: {} } as any;
+            const invalidSaveRes = createRes();
+            await saveTokenHandler(invalidSaveReq, invalidSaveRes);
+            expect(invalidSaveRes.statusCode).toBe(400);
+
+            const saveReq = {
+                user: { id: "u1" },
+                body: {
+                    oauthJson: '{"access_token":"x","refresh_token":"refresh"}',
+                },
+            } as any;
+            const saveRes = createRes();
+            await saveTokenHandler(saveReq, saveRes);
+            expect(saveRes.statusCode).toBe(200);
+            expect(saveRes.body).toEqual({ success: true });
+            expect(prisma.userSettings.upsert).toHaveBeenCalled();
+
+            const clearReq = { user: { id: "u1" } } as any;
+            const clearRes = createRes();
+            await clearAuthHandler(clearReq, clearRes);
+            expect(clearRes.statusCode).toBe(200);
+            expect(clearRes.body).toEqual({ success: true });
+            expect(prisma.userSettings.update).toHaveBeenCalledWith({
+                where: { userId: "u1" },
+                data: { tidalOAuthJson: null },
+            });
         });
     });
 
@@ -518,9 +900,6 @@ describe("tidal streaming route runtime", () => {
         await searchHandler(invalidSearchReq, invalidSearchRes);
         expect(invalidSearchRes.statusCode).toBe(400);
 
-        tidalStreamingService.checkSidecarAuthStatus.mockResolvedValueOnce(
-            false,
-        );
         prisma.userSettings.findUnique.mockResolvedValueOnce(null);
         const noAuthReq = {
             user: { id: "u1" },
@@ -584,9 +963,6 @@ describe("tidal streaming route runtime", () => {
         await streamInfoHandler(invalidInfoReq, invalidInfoRes);
         expect(invalidInfoRes.statusCode).toBe(400);
 
-        tidalStreamingService.checkSidecarAuthStatus.mockResolvedValueOnce(
-            false,
-        );
         prisma.userSettings.findUnique.mockResolvedValueOnce(null);
         const noAuthInfoReq = {
             user: { id: "u1" },
@@ -885,7 +1261,9 @@ describe("tidal streaming route runtime", () => {
         await saveTokenHandler(
             {
                 user: { id: "u1" },
-                body: { oauthJson: '{"access_token":"x"}' },
+                body: {
+                    oauthJson: '{"access_token":"x","refresh_token":"refresh"}',
+                },
             },
             saveRes,
         );
