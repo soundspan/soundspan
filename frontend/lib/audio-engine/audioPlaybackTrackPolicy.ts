@@ -20,7 +20,7 @@ export interface RuntimeProviderTrack {
 interface QueueMedia extends RuntimeProviderTrack {
     id: string;
     itemType?: string;
-    filePath?: string;
+    filePath?: string | null;
 }
 
 type StreamUrls = Pick<

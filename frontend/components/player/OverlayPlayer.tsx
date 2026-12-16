@@ -52,24 +52,6 @@ import { OverlayLyricsTab } from "./overlay-tabs/OverlayLyricsTab";
 import { OverlayRelatedTab } from "./overlay-tabs/OverlayRelatedTab";
 import { frontendLogger as sharedFrontendLogger } from "@/lib/logger";
 import { toAddToPlaylistRef } from "@/lib/trackRef";
-import type { Track } from "@/lib/audio-state-context";
-
-function isPlayableTrack(value: unknown): value is Track {
-    if (!value || typeof value !== "object") return false;
-    const candidate = value as Partial<Track> & {
-        artist?: { name?: unknown };
-        album?: { title?: unknown };
-    };
-    return (
-        typeof candidate.id === "string" &&
-        typeof candidate.title === "string" &&
-        typeof candidate.duration === "number" &&
-        Boolean(candidate.artist) &&
-        typeof candidate.artist?.name === "string" &&
-        Boolean(candidate.album) &&
-        typeof candidate.album?.title === "string"
-    );
-}
 
 /**
  * Renders the OverlayPlayer component.
@@ -320,7 +302,7 @@ export function OverlayPlayer() {
         if (!currentTrack?.artist) return;
         setIsRadioLoading(true);
         try {
-            let response: { tracks: unknown[] } | null = null;
+            let response;
             const isRemote =
                 currentTrack.streamSource === "tidal" ||
                 currentTrack.streamSource === "youtube";
@@ -339,10 +321,9 @@ export function OverlayPlayer() {
                 toast.error("Artist information is required to start radio");
                 return;
             }
-            if (response.tracks && response.tracks.length > 0) {
+            if (response.tracks.length > 0) {
                 const filtered = response.tracks.filter(
-                    (t): t is Track =>
-                        isPlayableTrack(t) && t.id !== currentTrack.id,
+                    (t) => t.id !== currentTrack.id,
                 );
                 setUpcoming(filtered);
                 toast.success(

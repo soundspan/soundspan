@@ -32,6 +32,7 @@ import { TrackOverflowMenu } from "@/components/ui/TrackOverflowMenu";
 import { TidalBadge } from "@/components/ui/TidalBadge";
 import { YouTubeBadge } from "@/components/ui/YouTubeBadge";
 import { useToast } from "@/lib/toast-context";
+import { playPlaylistRadio } from "@/lib/radio/playPlaylistRadio";
 import { usePlayButtonFeedback } from "@/hooks/usePlayButtonFeedback";
 import { PlaylistSelector } from "@/components/ui/PlaylistSelector";
 import { toAddToPlaylistRef } from "@/lib/trackRef";
@@ -352,40 +353,9 @@ export default function MyLikedPlaylistPage() {
         playNow(toAudioTrack(track));
     };
 
-    const handleStartRadio = async () => {
-        if (!data?.playlist.id) return;
-        try {
-            toast.info("Starting playlist radio...");
-            const response = await api.getRadioTracks(
-                "playlist",
-                data.playlist.id,
-            );
-            if (response.tracks && response.tracks.length > 0) {
-                const tracks = response.tracks.map(
-                    (t: Record<string, unknown>) => ({
-                        id: t.id as string,
-                        title: t.title as string,
-                        artist: t.artist as { name: string; id?: string },
-                        album: t.album as {
-                            title: string;
-                            coverArt?: string;
-                            id?: string;
-                        },
-                        duration: t.duration as number,
-                    }),
-                );
-                playTracks(tracks, 0);
-                toast.success(`Playing ${tracks.length} radio tracks`);
-            } else {
-                toast.error("No radio tracks found for this playlist");
-            }
-        } catch (error) {
-            sharedFrontendLogger.error(
-                "Failed to start playlist radio:",
-                error,
-            );
-            toast.error("Failed to start playlist radio");
-        }
+    const handleStartRadio = () => {
+        if (data?.playlist.id)
+            return playPlaylistRadio(data.playlist.id, playTracks, toast);
     };
 
     if (isLoading) {

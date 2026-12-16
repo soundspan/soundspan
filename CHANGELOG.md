@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Radio skips unusable tracks before playback. Playlist radio keeps loudness measurements and discards late results after the listener changes.
 - Listen Together retires pending commands, readiness reports and reconnect playback when leaving or switching groups. A route check can finish in the lobby after a group ends.
 - Playback controls, group queue notices and Match Vibe prompts stay with the listener who started them. Shuffle navigation checks the current position once.
 - Audio and vibe analysis stop submitting a batch when Redis loses a write reply. Enrichment waits for a confirmed empty vibe queue before reporting completion when embeddings are enabled.

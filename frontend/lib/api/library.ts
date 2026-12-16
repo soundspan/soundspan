@@ -1,3 +1,5 @@
+import type { Track } from "../audio-state-context";
+import { isApiRecord } from "./responseFields";
 import { readLocalQuality } from "./playbackQuality";
 import { isRemoteTrack } from "../trackRef";
 import type {
@@ -19,6 +21,25 @@ import {
 
 /** Library browse origins accepted by the artists, albums, and tracks lists. */
 export type LibraryBrowseOrigin = "all" | "local" | "peers" | "remote";
+
+function isRadioTrack(value: unknown): value is Track {
+    return (
+        isApiRecord(value) &&
+        typeof value.id === "string" &&
+        value.id.trim().length > 0 &&
+        typeof value.title === "string" &&
+        typeof value.duration === "number" &&
+        Number.isFinite(value.duration) &&
+        value.duration >= 0 &&
+        (value.filePath == null || typeof value.filePath === "string") &&
+        isApiRecord(value.artist) &&
+        typeof value.artist.name === "string" &&
+        isApiRecord(value.album) &&
+        typeof value.album.title === "string" &&
+        (value.album.coverArt == null ||
+            typeof value.album.coverArt === "string")
+    );
+}
 
 /** Add library-domain operations to an API client base class. */
 export function WithLibrary<TBase extends ApiClientConstructor>(Base: TBase) {
@@ -282,9 +303,20 @@ export function WithLibrary<TBase extends ApiClientConstructor>(Base: TBase) {
         async getRadioTracks(type: string, value?: string, limit = 50) {
             const params = new URLSearchParams({ type, limit: String(limit) });
             if (value) params.append("value", value);
-            return this.request<{ tracks: ApiData[] }>(
+            const response = await this.request<unknown>(
                 `/library/radio?${params.toString()}`,
             );
+            if (
+                !isApiRecord(response) ||
+                !Array.isArray(response.tracks) ||
+                response.tracks.length > limit
+            ) {
+                throw new Error("Invalid radio response");
+            }
+            return {
+                ...response,
+                tracks: response.tracks.filter(isRadioTrack),
+            };
         }
 
         async createRadioPlaylist(input: {

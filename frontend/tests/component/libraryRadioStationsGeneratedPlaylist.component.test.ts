@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import type { RadioStation } from "../../features/home/components/LibraryRadioStations";
 import { after, beforeEach, mock, test } from "node:test";
 import React from "react";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
@@ -14,7 +15,6 @@ after(async () => {
 
 const state = {
     createCalls: [] as Array<Record<string, unknown>>,
-    getCalls: [] as string[],
     playCalls: 0,
     pushCalls: [] as string[],
 };
@@ -34,8 +34,7 @@ mock.module("@/lib/api", {
                 state.createCalls.push(input);
                 return { playlistId: "generated-1", entries: [] };
             },
-            get: async (path: string) => {
-                state.getCalls.push(path);
+            getRadioTracks: async () => {
                 return {
                     tracks: [
                         {
@@ -117,14 +116,13 @@ mock.module("@/utils/shuffle", {
 
 beforeEach(() => {
     state.createCalls.length = 0;
-    state.getCalls.length = 0;
     state.playCalls = 0;
     state.pushCalls.length = 0;
 });
 
 async function renderStations(
     t: { after: (fn: () => Promise<void> | void) => void },
-    stations: Array<Record<string, unknown>>,
+    stations: RadioStation[],
 ) {
     const { createRoot } = await import("react-dom/client");
     const { LibraryRadioStations } =
@@ -134,12 +132,10 @@ async function renderStations(
     t.after(async () => {
         await React.act(async () => root.unmount());
     });
+    const props = { stations, externalLoading: false };
     await React.act(async () => {
         root.render(
-            React.createElement(LibraryRadioStations, {
-                stations,
-                externalLoading: false,
-            } as never),
+            React.createElement<typeof props>(LibraryRadioStations, props),
         );
     });
     return container;
@@ -168,7 +164,6 @@ test("genre tiles generate a playlist and navigate without starting playback", a
     ]);
     assert.deepEqual(state.pushCalls, ["/playlist/generated-1"]);
     assert.equal(state.playCalls, 0);
-    assert.deepEqual(state.getCalls, []);
 });
 
 test("Shuffle All keeps instant-play behavior", async (t) => {
@@ -192,5 +187,4 @@ test("Shuffle All keeps instant-play behavior", async (t) => {
     assert.equal(state.createCalls.length, 0);
     assert.equal(state.pushCalls.length, 0);
     assert.equal(state.playCalls, 1);
-    assert.match(state.getCalls[0] ?? "", /^\/library\/radio\?/);
 });

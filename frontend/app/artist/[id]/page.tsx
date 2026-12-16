@@ -27,6 +27,7 @@ import { useDownloadActions } from "@/features/artist/hooks/useDownloadActions";
 import { useYtMusicTopTracks } from "@/features/artist/hooks/useYtMusicTopTracks";
 import { useTidalTopTracks } from "@/features/artist/hooks/useTidalTopTracks";
 import type { Track, Album } from "@/features/artist/types";
+import type { Track as PlaybackTrack } from "@/lib/audio-state-context";
 
 // Components
 import { ArtistHero } from "@/features/artist/components/ArtistHero";
@@ -130,10 +131,9 @@ export default function ArtistPage() {
     const [showPlaylistSelector, setShowPlaylistSelector] = useState(false);
     const [isAddingToPlaylist, setIsAddingToPlaylist] = useState(false);
     const [isLikingAll, setIsLikingAll] = useState(false);
-    const [radioConfirm, setRadioConfirm] = useState<{
-        tracks: Track[];
-        count: number;
-    } | null>(null);
+    const [radioConfirm, setRadioConfirm] = useState<PlaybackTrack[] | null>(
+        null,
+    );
     const radioConfirmedRef = useRef(false);
 
     // Enrich unowned top tracks with TIDAL streaming, then YT Music for remaining gaps
@@ -301,16 +301,12 @@ export default function ArtistPage() {
             toast.success(`Starting ${artist.name} Radio...`);
             const response = await api.getRadioTracks("artist", artist.id);
 
-            if (response.tracks && response.tracks.length > 0) {
+            if (response.tracks.length > 0) {
                 if (isInGroup) {
-                    setRadioConfirm({
-                        tracks: response.tracks,
-                        count: response.tracks.length,
-                    });
+                    setRadioConfirm(response.tracks);
                     return;
                 }
 
-                // Backend already returns properly formatted tracks - just pass them through
                 playTracks(response.tracks, 0);
                 toast.success(
                     `Playing ${artist.name} Radio (${response.tracks.length} tracks)`,
@@ -328,9 +324,9 @@ export default function ArtistPage() {
     const handleConfirmRadio = () => {
         if (!radioConfirm) return;
         radioConfirmedRef.current = true;
-        playTracks(radioConfirm.tracks as Parameters<typeof playTracks>[0], 0);
+        playTracks(radioConfirm, 0);
         toast.success(
-            `Playing ${artist?.name ?? "Artist"} Radio (${radioConfirm.count} tracks)`,
+            `Playing ${artist?.name ?? "Artist"} Radio (${radioConfirm.length} tracks)`,
         );
     };
 
@@ -518,7 +514,7 @@ export default function ArtistPage() {
                 onClose={handleCloseRadioConfirm}
                 onConfirm={handleConfirmRadio}
                 title="Add to shared queue?"
-                message={`You're in a Listen Together group. Starting artist radio will add ${radioConfirm?.count ?? 0} song${(radioConfirm?.count ?? 0) === 1 ? "" : "s"} to the shared queue. Continue?`}
+                message={`You're in a Listen Together group. Starting artist radio will add ${radioConfirm?.length ?? 0} song${(radioConfirm?.length ?? 0) === 1 ? "" : "s"} to the shared queue. Continue?`}
                 confirmText="Continue"
                 cancelText="Cancel"
                 variant="info"

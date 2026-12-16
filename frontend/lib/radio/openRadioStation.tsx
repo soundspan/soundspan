@@ -59,28 +59,26 @@ async function startShuffleAll(
     playTracks: OpenRadioStationHandlers["playTracks"],
     notifier: RadioStationNotifier,
 ): Promise<void> {
-    const params = new URLSearchParams({
-        type: "all",
-        limit: String(SHUFFLE_ALL_TRACK_LIMIT),
-    });
-    const response = await api.get<{ tracks: Track[] }>(
-        `/library/radio?${params.toString()}`,
+    const { tracks } = await api.getRadioTracks(
+        "all",
+        undefined,
+        SHUFFLE_ALL_TRACK_LIMIT,
     );
 
-    if (!response.tracks || response.tracks.length === 0) {
+    if (tracks.length === 0) {
         notifier.error(`No tracks found for ${station.name}`);
         return;
     }
 
     const minTracks = station.minTracks || DEFAULT_MIN_TRACKS;
-    if (response.tracks.length < minTracks) {
+    if (tracks.length < minTracks) {
         notifier.error(`Not enough tracks for ${station.name} radio`, {
-            description: `Found ${response.tracks.length}, need at least ${minTracks}`,
+            description: `Found ${tracks.length}, need at least ${minTracks}`,
         });
         return;
     }
 
-    const shuffled = shuffleArray(response.tracks);
+    const shuffled = shuffleArray(tracks);
     playTracks(shuffled, 0);
     notifier.stationStarted(station.name, shuffled.length);
 }
