@@ -12,6 +12,7 @@
 
 import Redis, { RedisOptions } from "ioredis";
 import { logger } from "./logger";
+import { redisFailureReason } from "./ioredisErrors";
 import { config } from "../config";
 
 const MAX_RETRY_DELAY_MS = 30_000; // 30 seconds
@@ -48,7 +49,9 @@ export function createIORedisClient(
     });
 
     client.on("error", (err) => {
-        log.error(`Error: ${err.message}`);
+        log.error("Redis client error", {
+            reason: redisFailureReason(err),
+        });
     });
 
     client.on("close", () => {

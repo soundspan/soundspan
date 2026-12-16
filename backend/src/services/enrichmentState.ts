@@ -6,19 +6,25 @@
  */
 
 import { logger } from "../utils/logger";
-import Redis from "ioredis";
+import type Redis from "ioredis";
+import { redisConnectionFailure } from "../utils/ioredisErrors";
+import { discardIORedis, quitIORedis } from "../utils/ioredisShutdown";
 import { createIORedisClient } from "../utils/ioredis";
 
 const ENRICHMENT_STATE_KEY = "enrichment:state";
 const ENRICHMENT_CONTROL_CHANNEL = "enrichment:control";
 const AUDIO_CONTROL_CHANNEL = "audio:analysis:control";
-const ENRICHMENT_STATE_REDIS_RETRY_ATTEMPTS = 3;
-const ENRICHMENT_PUBLISHER_REDIS_RETRY_ATTEMPTS = 3;
+const MAX_ATTEMPTS = 3;
+const log = logger.child("EnrichmentState");
+type ClientKind = "redis" | "publisher";
 
+/** Lifecycle status shared between API and worker. */
 export type EnrichmentStatus = "idle" | "running" | "paused" | "stopping";
+/** Active work category, or null between phases. */
 export type EnrichmentPhase =
     "artists" | "tracks" | "audio" | "vibe" | "podcasts" | null;
 
+/** Cross-process enrichment progress and control state. */
 export interface EnrichmentState {
     status: EnrichmentStatus;
     startedAt?: string;
@@ -67,96 +73,49 @@ class EnrichmentStateService {
         this.publisher = createIORedisClient("enrichment-publisher");
     }
 
-    private isRetryableRedisError(error: unknown): boolean {
-        const message =
-            error instanceof Error ? error.message : String(error ?? "");
-        return (
-            message.includes("Connection is closed") ||
-            message.includes("Connection is in closing state") ||
-            message.includes("ECONNRESET") ||
-            message.includes("ETIMEDOUT") ||
-            message.includes("EPIPE")
+    private closing?: Promise<void>;
+
+    private replaceClient(kind: ClientKind, failed: Redis): void {
+        if (this[kind] !== failed) return;
+        discardIORedis(failed, log);
+        this[kind] = createIORedisClient(
+            kind === "redis" ? "enrichment-state" : "enrichment-publisher",
         );
     }
 
-    private recreateStateClient(): void {
-        try {
-            this.redis.disconnect();
-        } catch {
-            // no-op
-        }
-        this.redis = createIORedisClient("enrichment-state");
-    }
-
-    private recreatePublisherClient(): void {
-        try {
-            this.publisher.disconnect();
-        } catch {
-            // no-op
-        }
-        this.publisher = createIORedisClient("enrichment-publisher");
-    }
-
-    private async withStateRetry<T>(
+    private async withRetry<T>(
+        kind: ClientKind,
         operationName: string,
-        operation: () => Promise<T>,
+        operation: (client: Redis) => Promise<T>,
     ): Promise<T> {
-        for (let attempt = 1; ; attempt += 1) {
+        for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+            if (this.closing) throw new Error("Enrichment Redis is closing");
+            const client = this[kind];
             try {
-                return await operation();
+                return await operation(client);
             } catch (error) {
-                if (
-                    !this.isRetryableRedisError(error) ||
-                    attempt === ENRICHMENT_STATE_REDIS_RETRY_ATTEMPTS
-                ) {
+                const reason = redisConnectionFailure(error);
+                if (!reason || attempt === MAX_ATTEMPTS || this.closing)
                     throw error;
-                }
-
-                logger.warn(
-                    `[Enrichment State] ${operationName} failed due to Redis connection closure (attempt ${attempt}/${ENRICHMENT_STATE_REDIS_RETRY_ATTEMPTS}); recreating client and retrying`,
-                    error,
+                log.warn(
+                    `${operationName} failed due to Redis connection closure`,
+                    { reason, attempt },
                 );
-                this.recreateStateClient();
+                this.replaceClient(kind, client);
                 await new Promise((resolve) =>
                     setTimeout(resolve, 250 * attempt),
                 );
             }
         }
-    }
-
-    private async withPublisherRetry<T>(
-        operationName: string,
-        operation: () => Promise<T>,
-    ): Promise<T> {
-        for (let attempt = 1; ; attempt += 1) {
-            try {
-                return await operation();
-            } catch (error) {
-                if (
-                    !this.isRetryableRedisError(error) ||
-                    attempt === ENRICHMENT_PUBLISHER_REDIS_RETRY_ATTEMPTS
-                ) {
-                    throw error;
-                }
-
-                logger.warn(
-                    `[Enrichment State] ${operationName} failed due to Redis connection closure (attempt ${attempt}/${ENRICHMENT_PUBLISHER_REDIS_RETRY_ATTEMPTS}); recreating publisher and retrying`,
-                    error,
-                );
-                this.recreatePublisherClient();
-                await new Promise((resolve) =>
-                    setTimeout(resolve, 250 * attempt),
-                );
-            }
-        }
+        throw new Error("Enrichment Redis retry limit exhausted");
     }
 
     /**
      * Get current enrichment state
      */
     async getState(): Promise<EnrichmentState | null> {
-        const data = await this.withStateRetry("getState", () =>
-            this.redis.get(ENRICHMENT_STATE_KEY),
+        const data = await this.withRetry("redis", "getState", (client) =>
+            client.get(ENRICHMENT_STATE_KEY),
         );
         if (!data) {
             return null;
@@ -192,8 +151,8 @@ class EnrichmentStateService {
      */
     async setState(state: EnrichmentState): Promise<void> {
         state.lastActivity = new Date().toISOString();
-        await this.withStateRetry("setState", () =>
-            this.redis.set(ENRICHMENT_STATE_KEY, JSON.stringify(state)),
+        await this.withRetry("redis", "setState", (client) =>
+            client.set(ENRICHMENT_STATE_KEY, JSON.stringify(state)),
         );
     }
 
@@ -208,7 +167,7 @@ class EnrichmentStateService {
 
         // Auto-initialize if state doesn't exist
         if (!current) {
-            logger.debug("[Enrichment State] State not found, initializing...");
+            log.debug("State not found, initializing...");
             current = await this.initializeState();
         }
 
@@ -236,14 +195,14 @@ class EnrichmentStateService {
         });
 
         // Notify workers via pub/sub
-        await this.withPublisherRetry("pause publish", () =>
-            this.publisher.publish(ENRICHMENT_CONTROL_CHANNEL, "pause"),
+        await this.withRetry("publisher", "pause publish", (client) =>
+            client.publish(ENRICHMENT_CONTROL_CHANNEL, "pause"),
         );
-        await this.withPublisherRetry("pause audio publish", () =>
-            this.publisher.publish(AUDIO_CONTROL_CHANNEL, "pause"),
+        await this.withRetry("publisher", "pause audio publish", (client) =>
+            client.publish(AUDIO_CONTROL_CHANNEL, "pause"),
         );
 
-        logger.debug("[Enrichment State] Paused");
+        log.debug("Paused");
         return updated;
     }
 
@@ -258,7 +217,7 @@ class EnrichmentStateService {
 
         // Idempotent: If already running, return success
         if (state.status === "running") {
-            logger.debug("[Enrichment State] Already running");
+            log.debug("Already running");
             return state;
         }
 
@@ -274,14 +233,14 @@ class EnrichmentStateService {
         });
 
         // Notify workers via pub/sub
-        await this.withPublisherRetry("resume publish", () =>
-            this.publisher.publish(ENRICHMENT_CONTROL_CHANNEL, "resume"),
+        await this.withRetry("publisher", "resume publish", (client) =>
+            client.publish(ENRICHMENT_CONTROL_CHANNEL, "resume"),
         );
-        await this.withPublisherRetry("resume audio publish", () =>
-            this.publisher.publish(AUDIO_CONTROL_CHANNEL, "resume"),
+        await this.withRetry("publisher", "resume audio publish", (client) =>
+            client.publish(AUDIO_CONTROL_CHANNEL, "resume"),
         );
 
-        logger.debug("[Enrichment State] Resumed");
+        log.debug("Resumed");
         return updated;
     }
 
@@ -296,7 +255,7 @@ class EnrichmentStateService {
 
         // Idempotent: If already idle, return success
         if (state.status === "idle") {
-            logger.debug("[Enrichment State] Already stopped (idle)");
+            log.debug("Already stopped (idle)");
             return state;
         }
 
@@ -306,15 +265,15 @@ class EnrichmentStateService {
         });
 
         // Notify workers via pub/sub
-        await this.withPublisherRetry("stop publish", () =>
-            this.publisher.publish(ENRICHMENT_CONTROL_CHANNEL, "stop"),
+        await this.withRetry("publisher", "stop publish", (client) =>
+            client.publish(ENRICHMENT_CONTROL_CHANNEL, "stop"),
         );
-        await this.withPublisherRetry("stop audio publish", () =>
-            this.publisher.publish(AUDIO_CONTROL_CHANNEL, "stop"),
+        await this.withRetry("publisher", "stop audio publish", (client) =>
+            client.publish(AUDIO_CONTROL_CHANNEL, "stop"),
         );
 
-        logger.debug(
-            "[Enrichment State] Stopping (worker will transition to idle when current item completes)...",
+        log.debug(
+            "Stopping (worker will transition to idle when current item completes)...",
         );
 
         return updated;
@@ -324,10 +283,10 @@ class EnrichmentStateService {
      * Clear enrichment state (set to idle)
      */
     async clear(): Promise<void> {
-        await this.withStateRetry("clear", () =>
-            this.redis.del(ENRICHMENT_STATE_KEY),
+        await this.withRetry("redis", "clear", (client) =>
+            client.del(ENRICHMENT_STATE_KEY),
         );
-        logger.debug("[Enrichment State] Cleared");
+        log.debug("Cleared");
     }
 
     /**
@@ -363,13 +322,21 @@ class EnrichmentStateService {
         return minutesSinceActivity > 15;
     }
 
-    /**
-     * Cleanup connections
-     */
-    async disconnect(): Promise<void> {
-        await Promise.allSettled([this.redis.quit(), this.publisher.quit()]);
+    private async closeClients(): Promise<void> {
+        const results = await Promise.allSettled([
+            quitIORedis(this.redis, log),
+            quitIORedis(this.publisher, log),
+        ]);
+        if (results.some((result) => result.status === "rejected")) {
+            throw new Error("Enrichment Redis shutdown failed");
+        }
+    }
+
+    /** Retire both connections once. Late failed operations cannot recreate them. */
+    disconnect(): Promise<void> {
+        return (this.closing ??= this.closeClients());
     }
 }
 
-// Singleton instance
+/** Worker and API access to the shared enrichment state and control channels. */
 export const enrichmentStateService = new EnrichmentStateService();

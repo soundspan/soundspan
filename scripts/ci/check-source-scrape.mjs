@@ -34,7 +34,6 @@ export const BASELINE = Object.freeze({
     "backend/src/__tests__/discoverProcessorIdempotencyContract.test.ts": 11,
     "backend/src/__tests__/embeddingSpaceMigration.test.ts": 9,
     "backend/src/__tests__/enrichmentCycleClaimContract.test.ts": 14,
-    "backend/src/__tests__/enrichmentStateRedisRetryContract.test.ts": 12,
     "backend/src/__tests__/healthEndpointContract.test.ts": 9,
     "backend/src/__tests__/moodBucketPrismaRetryContract.test.ts": 7,
     "backend/src/__tests__/moodBucketWorkerReconciliationContract.test.ts": 3,
