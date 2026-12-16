@@ -4,12 +4,36 @@ import path from "path";
 
 describe("organizeSingles worker", () => {
     const originalEnv = process.env;
+    let tmpRoot: string;
+
+    beforeEach(() => {
+        tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "soundspan-org-"));
+        process.env = { ...originalEnv, MUSIC_PATH: tmpRoot };
+    });
 
     afterEach(() => {
         process.env = originalEnv;
+        jest.restoreAllMocks();
         jest.resetModules();
         jest.clearAllMocks();
+        fs.rmSync(tmpRoot, { recursive: true, force: true });
     });
+
+    function unsetMusicPath() {
+        delete process.env.MUSIC_PATH;
+        // Keep the worker's parent-directory lookup inside this test's root.
+        jest.spyOn(process, "cwd").mockReturnValue(
+            path.join(tmpRoot, "backend"),
+        );
+    }
+
+    function seedLegacyTrack(album = "Artist A - Album A") {
+        const folder = path.join(tmpRoot, "Soulseek", album);
+        fs.mkdirSync(folder, { recursive: true });
+        const track = path.join(folder, "Track 1.mp3");
+        fs.writeFileSync(track, "audio");
+        return track;
+    }
 
     function loadOrganizeSingles(overrides?: {
         legacyJobs?: Array<{ id: string; subject: string }>;
@@ -45,19 +69,7 @@ describe("organizeSingles worker", () => {
     }
 
     it("migrates soulseek files into Singles and marks migration complete", async () => {
-        const tmpRoot = fs.mkdtempSync(
-            path.join(os.tmpdir(), "soundspan-org-"),
-        );
-        process.env = { ...originalEnv, MUSIC_PATH: tmpRoot };
-
-        const soulseekAlbum = path.join(
-            tmpRoot,
-            "Soulseek",
-            "Artist A - Album A (2020)",
-        );
-        fs.mkdirSync(soulseekAlbum, { recursive: true });
-        const sourceTrack = path.join(soulseekAlbum, "Track 1.mp3");
-        fs.writeFileSync(sourceTrack, "audio");
+        const sourceTrack = seedLegacyTrack("Artist A - Album A (2020)");
 
         const { module, prisma } = loadOrganizeSingles();
 
@@ -78,13 +90,8 @@ describe("organizeSingles worker", () => {
         expect(prisma.downloadJob.findMany).toHaveBeenCalled();
     });
 
-    it("marks legacy slskd jobs failed and queue wrapper swallows errors", async () => {
-        const tmpRoot = fs.mkdtempSync(
-            path.join(os.tmpdir(), "soundspan-org-"),
-        );
-        process.env = { ...originalEnv, MUSIC_PATH: tmpRoot };
-
-        const { module, logger, prisma } = loadOrganizeSingles({
+    it("marks legacy slskd jobs failed", async () => {
+        const { module, prisma } = loadOrganizeSingles({
             legacyJobs: [{ id: "job-1", subject: "Legacy Album" }],
         });
 
@@ -97,38 +104,24 @@ describe("organizeSingles worker", () => {
                 completedAt: expect.any(Date),
             },
         });
+    });
 
-        delete process.env.MUSIC_PATH;
-        const previousCwd = process.cwd();
-        process.chdir(tmpRoot);
-        try {
-            await expect(
-                module.queueOrganizeSingles(),
-            ).resolves.toBeUndefined();
-            expect(logger.error).toHaveBeenCalledWith(
-                "Organization failed",
-                expect.any(Error),
-            );
-        } finally {
-            process.chdir(previousCwd);
-        }
+    it("reports a missing music path without rejecting queued work", async () => {
+        const { module, logger } = loadOrganizeSingles();
+        unsetMusicPath();
+        await expect(module.queueOrganizeSingles()).resolves.toBeUndefined();
+        expect(logger.error).toHaveBeenCalledWith(
+            "Organization failed",
+            expect.objectContaining({
+                message: "MUSIC_PATH is not set. Cannot organize downloads.",
+            }),
+        );
     });
 
     it("skips migration work when marker already exists", async () => {
-        const tmpRoot = fs.mkdtempSync(
-            path.join(os.tmpdir(), "soundspan-org-"),
-        );
-        process.env = { ...originalEnv, MUSIC_PATH: tmpRoot };
         fs.writeFileSync(path.join(tmpRoot, ".soulseek-migrated"), "done");
 
-        const soulseekAlbum = path.join(
-            tmpRoot,
-            "Soulseek",
-            "Artist A - Album A",
-        );
-        fs.mkdirSync(soulseekAlbum, { recursive: true });
-        const sourceTrack = path.join(soulseekAlbum, "Track 1.mp3");
-        fs.writeFileSync(sourceTrack, "audio");
+        const sourceTrack = seedLegacyTrack();
 
         const { module } = loadOrganizeSingles();
         await module.organizeSingles();
@@ -137,11 +130,6 @@ describe("organizeSingles worker", () => {
     });
 
     it("marks migration complete when Soulseek folder is absent", async () => {
-        const tmpRoot = fs.mkdtempSync(
-            path.join(os.tmpdir(), "soundspan-org-"),
-        );
-        process.env = { ...originalEnv, MUSIC_PATH: tmpRoot };
-
         const { module } = loadOrganizeSingles();
         await module.organizeSingles();
 
@@ -151,47 +139,27 @@ describe("organizeSingles worker", () => {
     });
 
     it("falls back to MUSIC_PATH from ../.env when env var is unset", async () => {
-        const root = fs.mkdtempSync(
-            path.join(os.tmpdir(), "soundspan-org-root-"),
-        );
-        const cwdDir = path.join(root, "repo", "backend");
-        const musicDir = path.join(root, "music");
-        fs.mkdirSync(cwdDir, { recursive: true });
-        fs.mkdirSync(musicDir, { recursive: true });
+        unsetMusicPath();
+        const musicDir = path.join(tmpRoot, "music");
+        fs.mkdirSync(musicDir);
         fs.writeFileSync(
-            path.join(root, "repo", ".env"),
+            path.join(tmpRoot, ".env"),
             `MUSIC_PATH="${musicDir}"\n`,
         );
 
-        const previousCwd = process.cwd();
-        process.chdir(cwdDir);
-        process.env = { ...originalEnv };
-        delete process.env.MUSIC_PATH;
-
-        try {
-            const { module, sessionLog } = loadOrganizeSingles();
-            await module.organizeSingles();
-            expect(
-                fs.existsSync(path.join(musicDir, ".soulseek-migrated")),
-            ).toBe(true);
-            expect(JSON.stringify(sessionLog.mock.calls)).not.toContain(
-                musicDir,
-            );
-            expect(sessionLog).toHaveBeenCalledWith(
-                "ORGANIZE",
-                "Music path configured",
-            );
-        } finally {
-            process.chdir(previousCwd);
-        }
+        const { module, sessionLog } = loadOrganizeSingles();
+        await module.organizeSingles();
+        expect(fs.existsSync(path.join(musicDir, ".soulseek-migrated"))).toBe(
+            true,
+        );
+        expect(JSON.stringify(sessionLog.mock.calls)).not.toContain(musicDir);
+        expect(sessionLog).toHaveBeenCalledWith(
+            "ORGANIZE",
+            "Music path configured",
+        );
     });
 
     it("logs successful queue wrapper completion", async () => {
-        const tmpRoot = fs.mkdtempSync(
-            path.join(os.tmpdir(), "soundspan-org-"),
-        );
-        process.env = { ...originalEnv, MUSIC_PATH: tmpRoot };
-
         const { module, logger } = loadOrganizeSingles();
         await module.queueOrganizeSingles();
 
@@ -199,11 +167,6 @@ describe("organizeSingles worker", () => {
     });
 
     it("swallows legacy cleanup lookup failures and logs warning", async () => {
-        const tmpRoot = fs.mkdtempSync(
-            path.join(os.tmpdir(), "soundspan-org-"),
-        );
-        process.env = { ...originalEnv, MUSIC_PATH: tmpRoot };
-
         const { module, logger, sessionLog } = loadOrganizeSingles({
             legacyJobsError: new Error(
                 "legacy lookup failed at /srv/music/private",
@@ -226,28 +189,14 @@ describe("organizeSingles worker", () => {
     });
 
     it("keeps migration directory failures and absolute paths out of the session log", async () => {
-        const tmpRoot = fs.mkdtempSync(
-            path.join(os.tmpdir(), "soundspan-org-"),
-        );
-        process.env = { ...originalEnv, MUSIC_PATH: tmpRoot };
-        const soulseekAlbum = path.join(
-            tmpRoot,
-            "Soulseek",
-            "Artist A - Album A",
-        );
-        fs.mkdirSync(soulseekAlbum, { recursive: true });
-        fs.writeFileSync(path.join(soulseekAlbum, "Track 1.mp3"), "audio");
+        seedLegacyTrack();
 
         const { module, logger, sessionLog } = loadOrganizeSingles();
-        const mkdirSpy = jest.spyOn(fs, "mkdirSync").mockImplementation(() => {
+        jest.spyOn(fs, "mkdirSync").mockImplementation(() => {
             throw new Error(`EACCES: denied ${tmpRoot}`);
         });
 
-        try {
-            await module.organizeSingles();
-        } finally {
-            mkdirSpy.mockRestore();
-        }
+        await module.organizeSingles();
 
         expect(JSON.stringify(sessionLog.mock.calls)).not.toContain(tmpRoot);
         expect(sessionLog).toHaveBeenCalledWith(
@@ -265,30 +214,14 @@ describe("organizeSingles worker", () => {
     });
 
     it("keeps file migration failures and source paths out of the session log", async () => {
-        const tmpRoot = fs.mkdtempSync(
-            path.join(os.tmpdir(), "soundspan-org-"),
-        );
-        process.env = { ...originalEnv, MUSIC_PATH: tmpRoot };
-        const soulseekAlbum = path.join(
-            tmpRoot,
-            "Soulseek",
-            "Artist A - Album A",
-        );
-        fs.mkdirSync(soulseekAlbum, { recursive: true });
-        fs.writeFileSync(path.join(soulseekAlbum, "Track 1.mp3"), "audio");
+        seedLegacyTrack();
 
         const { module, logger, sessionLog } = loadOrganizeSingles();
-        const copySpy = jest
-            .spyOn(fs, "copyFileSync")
-            .mockImplementation(() => {
-                throw new Error(`EIO: failed ${tmpRoot}`);
-            });
+        jest.spyOn(fs, "copyFileSync").mockImplementation(() => {
+            throw new Error(`EIO: failed ${tmpRoot}`);
+        });
 
-        try {
-            await module.organizeSingles();
-        } finally {
-            copySpy.mockRestore();
-        }
+        await module.organizeSingles();
 
         expect(JSON.stringify(sessionLog.mock.calls)).not.toContain(tmpRoot);
         expect(sessionLog).toHaveBeenCalledWith(
