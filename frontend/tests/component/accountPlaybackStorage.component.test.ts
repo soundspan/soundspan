@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
-import { after, afterEach, beforeEach, mock, test } from "node:test";
+import {
+    after,
+    afterEach,
+    beforeEach,
+    mock,
+    test,
+    type TestContext,
+} from "node:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { act, createElement } from "react";
+import { toast } from "sonner";
 import { createPlaybackStorageKeys } from "../../lib/playbackStorage";
 
 GlobalRegistrator.register();
@@ -37,6 +45,7 @@ const api = {
     getTrack: mock.fn(async () => track),
     getAudiobook: mock.fn(async (): Promise<unknown> => null),
     getPodcast: mock.fn(async (): Promise<unknown> => null),
+    getVibeSimilarTracks: mock.fn(async () => ({ tracks: [older] })),
     savePlaybackState: mock.fn(async (_data: unknown) => null),
     clearPlaybackState: mock.fn(async () => {}),
 };
@@ -105,6 +114,7 @@ beforeEach(async () => {
         api.getTrack,
         api.getAudiobook,
         api.getPodcast,
+        api.getVibeSimilarTracks,
         api.savePlaybackState,
         api.clearPlaybackState,
     ])
@@ -392,6 +402,180 @@ test("marking a queue clear prevents stale restore only for the signed-in owner"
     assert.equal(player.read().state.currentTrack?.id, track.id);
     assert.equal(write.mock.callCount(), 0);
     write.mock.restore();
+});
+
+async function joinGroup(t: TestContext) {
+    const { listenTogetherSocket: socket } =
+        await import("../../lib/listen-together-socket");
+    const { setListenTogetherSessionSnapshot: setSession } =
+        await import("../../lib/listen-together-session");
+    t.mock.getter(socket, "hasActiveGroup", () => true);
+    t.mock.getter(socket, "activeGroupId", () => "group");
+    t.after(() => setSession(null));
+    const playback = {
+        isPlaying: false,
+        positionMs: 15000,
+        serverTime: 0,
+        currentIndex: 0,
+    };
+    const host = (isHost: boolean) =>
+        setSession({ groupId: "group", isHost, playback });
+    host(true);
+    return { socket, host };
+}
+
+test("retired controls cannot command a new listener's group", async (t) => {
+    const { audioSeekEmitter } = await import("../../lib/audio-seek-emitter");
+    await player.open("one");
+    const previous = player.read().controls;
+    await player.open("two");
+    const { socket, host } = await joinGroup(t);
+    const play = t.mock.method(socket, "play", async () => {});
+    const pause = t.mock.method(socket, "pause", async () => {});
+    const seek = t.mock.method(socket, "seek", async (_time: number) => {});
+    const seeks: number[] = [];
+    t.after(audioSeekEmitter.subscribe((time) => seeks.push(time)));
+    const current = player.read().controls;
+    host(false);
+    await act(async () => {
+        previous.resume();
+        current.resume();
+    });
+    host(true);
+    await act(async () => {
+        previous.pause();
+        previous.play();
+        previous.seek(10);
+        previous.skipForward();
+        previous.skipBackward();
+        current.pause();
+        current.play();
+        current.seek(20);
+    });
+    assert.deepEqual(
+        [play, pause, seek].map((fn) => fn.mock.callCount()),
+        [1, 1, 1],
+    );
+    assert.deepEqual(seeks, [15, 20]);
+});
+
+const accepted = { acceptedCount: 1, skippedCount: 0, truncated: false };
+
+test("old queue commands cannot change a new group or playback origin", async (t) => {
+    const { consumePlaybackAdvanceOrigin } =
+        await import("../../lib/audio-engine/playbackAdvanceOrigin");
+    await player.open("one");
+    const previous = player.read().controls;
+    await player.open("two");
+    const { socket } = await joinGroup(t);
+    const add = t.mock.method(socket, "addToQueue", async () => accepted);
+    const next = t.mock.method(socket, "insertNext", async () => accepted);
+    const remove = t.mock.method(socket, "removeFromQueue", async () => {});
+    consumePlaybackAdvanceOrigin();
+    await act(async () => {
+        previous.playTrack(track);
+        previous.playTracks([track]);
+        previous.playNext(track);
+        previous.playNow(track);
+        previous.addToQueue(track);
+        previous.removeFromQueue(0);
+    });
+    assert.deepEqual(
+        [add, next, remove].map((fn) => fn.mock.callCount()),
+        [0, 0, 0],
+    );
+    assert.equal(consumePlaybackAdvanceOrigin(), null);
+});
+
+test("the active listener keeps queue order, insertion and silent adds", async (t) => {
+    await player.open("one");
+    const { socket } = await joinGroup(t);
+    const success = t.mock.method(toast, "success", () => "fixture");
+    const add = t.mock.method(socket, "addToQueue", async () => accepted);
+    const next = t.mock.method(socket, "insertNext", async () => accepted);
+    const controls = player.read().controls;
+    await act(async () => {
+        controls.playTracks([older, track], 1);
+        controls.addToQueue(older, { silent: true });
+        controls.playNext(track);
+    });
+    assert.deepEqual(
+        add.mock.calls.map((call) => call.arguments[0]),
+        [[{ trackId: track.id }], [{ trackId: older.id }]],
+    );
+    assert.deepEqual(next.mock.calls[0].arguments[0], [{ trackId: track.id }]);
+    assert.deepEqual(
+        success.mock.calls.map((call) => call.arguments[0]),
+        ['Added "One" to group queue', 'Playing "One" next in group queue'],
+    );
+});
+
+test("selection and append keep their queue errors for the active listener", async (t) => {
+    await player.open("one");
+    const { socket } = await joinGroup(t);
+    const error = t.mock.method(toast, "error", () => "fixture");
+    const add = t.mock.method(socket, "addToQueue", async () => {
+        throw new Error();
+    });
+    const invalid = { ...track, id: " " };
+    const controls = player.read().controls;
+    await act(async () => {
+        controls.playTracks([invalid]);
+        controls.addTracksToQueue([invalid]);
+        controls.playTracks([track]);
+    });
+    assert.equal(add.mock.callCount(), 1);
+    assert.deepEqual(
+        error.mock.calls.map((call) => call.arguments[0]),
+        [
+            "No valid tracks to add to Listen Together queue",
+            "Failed to prepare tracks for Listen Together",
+            "Failed to add tracks to Listen Together queue",
+        ],
+    );
+});
+
+test("late queue results cannot show track titles or errors to the next listener", async (t) => {
+    await player.open("one");
+    const { socket } = await joinGroup(t);
+    const success = t.mock.method(toast, "success", () => "fixture");
+    const error = t.mock.method(toast, "error", () => "fixture");
+    const added = Promise.withResolvers<typeof accepted>();
+    const inserted = Promise.withResolvers<typeof accepted>();
+    t.mock.method(socket, "addToQueue", () => added.promise);
+    t.mock.method(socket, "insertNext", () => inserted.promise);
+    player.read().controls.playTrack(track);
+    player.read().controls.playNext(track);
+    await player.open("two");
+    await act(async () => {
+        added.resolve(accepted);
+        inserted.reject(new Error("previous listener"));
+    });
+    assert.equal(success.mock.callCount(), 0);
+    assert.equal(error.mock.callCount(), 0);
+});
+
+test("a late vibe lookup cannot ask to update a different listener's group", async (t) => {
+    const response = Promise.withResolvers<{ tracks: (typeof track)[] }>();
+    api.getPlaybackState.mock.mockImplementation(async () => server);
+    api.getVibeSimilarTracks.mock.mockImplementationOnce(
+        () => response.promise,
+    );
+    await player.open("one");
+    const pending = player.read().controls.startVibeMode();
+    await player.open("two");
+    await joinGroup(t);
+    const confirm = mock.fn(() => false);
+    Object.defineProperty(window, "confirm", {
+        configurable: true,
+        value: confirm,
+    });
+    t.after(() => {
+        Reflect.deleteProperty(window, "confirm");
+    });
+    response.resolve({ tracks: [older] });
+    assert.deepEqual(await pending, { success: false, trackCount: 0 });
+    assert.equal(confirm.mock.callCount(), 0);
 });
 
 test("a late missing track cannot erase a listener’s newer selection", async () => {

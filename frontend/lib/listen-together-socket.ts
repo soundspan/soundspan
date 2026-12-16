@@ -86,6 +86,13 @@ export interface QueueDelta {
     stateVersion: number;
 }
 
+/** Counts acknowledged by the group queue for an append or insertion. */
+export interface QueueMutationResult {
+    acceptedCount: number;
+    skippedCount: number;
+    truncated: boolean;
+}
+
 export interface QueueTrackInput {
     trackId?: string;
     tidalTrackId?: number;
@@ -761,11 +768,10 @@ export class ListenTogetherSocket {
         );
     }
 
-    async addToQueue(tracks: string[] | QueueTrackInput[]): Promise<{
-        acceptedCount: number;
-        skippedCount: number;
-        truncated: boolean;
-    }> {
+    /** Append tracks and return the acknowledged queue counts. */
+    async addToQueue(
+        tracks: string[] | QueueTrackInput[],
+    ): Promise<QueueMutationResult> {
         const response = await this.emitWithResponse(
             "queue",
             this.buildQueuePayload("add", tracks),
@@ -773,11 +779,10 @@ export class ListenTogetherSocket {
         return this.resolveQueueMutationResult(response, tracks.length);
     }
 
-    async insertNext(tracks: string[] | QueueTrackInput[]): Promise<{
-        acceptedCount: number;
-        skippedCount: number;
-        truncated: boolean;
-    }> {
+    /** Insert tracks after the current item and report the acknowledged counts. */
+    async insertNext(
+        tracks: string[] | QueueTrackInput[],
+    ): Promise<QueueMutationResult> {
         const response = await this.emitWithResponse(
             "queue",
             this.buildQueuePayload("insert-next", tracks),
@@ -986,7 +991,7 @@ export class ListenTogetherSocket {
     private resolveQueueMutationResult(
         response: ListenTogetherAckResponse,
         requestedCount: number,
-    ): { acceptedCount: number; skippedCount: number; truncated: boolean } {
+    ): QueueMutationResult {
         const acceptedCount =
             typeof response.acceptedCount === "number" &&
             Number.isFinite(response.acceptedCount)

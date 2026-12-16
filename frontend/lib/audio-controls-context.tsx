@@ -25,6 +25,7 @@ import { audioSeekEmitter } from "./audio-seek-emitter";
 import {
     getServerClockOffsetMs,
     listenTogetherSocket,
+    type QueueMutationResult,
     type QueueTrackInput,
 } from "./listen-together-socket";
 import {
@@ -87,41 +88,104 @@ function toListenTogetherQueueTrack(
     }
 }
 
-function showListenTogetherQueueMutationToasts(
-    result: { acceptedCount: number; skippedCount: number; truncated: boolean },
-    messages: {
-        singleAccepted: string;
-        multiAccepted: (acceptedCount: number) => string;
-        noneAccepted?: string;
-    },
-): void {
-    if (result.acceptedCount > 0) {
+function showQueueResult(result: QueueMutationResult, singleAccepted: string) {
+    const { acceptedCount, skippedCount, truncated } = result;
+    if (acceptedCount > 0) {
         toast.success(
-            result.acceptedCount === 1
-                ? messages.singleAccepted
-                : messages.multiAccepted(result.acceptedCount),
+            acceptedCount === 1
+                ? singleAccepted
+                : `Added ${acceptedCount} tracks to group queue`,
         );
     } else {
-        toast.info(
-            messages.noneAccepted ??
-                "Group queue is already at the 500-track cap",
-        );
+        toast.info("Group queue is already at the 500-track cap");
     }
-
-    if (result.truncated && result.skippedCount > 0) {
+    if (!skippedCount) return;
+    if (truncated) {
         toast.info(
-            result.acceptedCount > 0
-                ? `${result.skippedCount} track${result.skippedCount === 1 ? " was" : "s were"} skipped because Listen Together queues keep only the first 500 tracks`
+            acceptedCount > 0
+                ? `${skippedCount} track${skippedCount === 1 ? " was" : "s were"} skipped because Listen Together queues keep only the first 500 tracks`
                 : "Listen Together queues keep only the first 500 tracks. The group queue is already full.",
         );
         return;
     }
+    toast.info(
+        `Skipped ${skippedCount} track${skippedCount === 1 ? "" : "s"} while updating the group queue`,
+    );
+}
 
-    if (result.skippedCount > 0) {
-        toast.info(
-            `Skipped ${result.skippedCount} track${result.skippedCount === 1 ? "" : "s"} while updating the group queue`,
+function prepareGroupTracks(
+    tracks: readonly Track[],
+    emptyMessage = "Failed to prepare track for Listen Together",
+) {
+    const payloads: QueueTrackInput[] = [];
+    let title = "";
+    for (const track of tracks) {
+        const payload = toListenTogetherQueueTrack(track);
+        if (!payload) continue;
+        if (payloads.length === 0) title = track.title;
+        payloads.push(payload);
+    }
+    if (payloads.length === 0) {
+        toast.error(emptyMessage);
+        return null;
+    }
+    if (payloads.length < tracks.length)
+        toast.error(
+            "Some tracks were skipped while preparing group queue items",
+        );
+    return { payloads, title };
+}
+
+async function submitGroupTracks(
+    tracks: readonly Track[],
+    isCurrent: () => boolean,
+    options: {
+        next?: boolean;
+        silent?: boolean;
+        emptyMessage?: string;
+        failureMessage?: string;
+    } = {},
+) {
+    const prepared = prepareGroupTracks(tracks, options.emptyMessage);
+    if (!prepared) return;
+    const { payloads, title } = prepared;
+    try {
+        const result = options.next
+            ? await listenTogetherSocket.insertNext(payloads)
+            : await listenTogetherSocket.addToQueue(payloads);
+        if (!isCurrent() || options.silent) return;
+        showQueueResult(
+            result,
+            options.next
+                ? `Playing "${title}" next in group queue`
+                : `Added "${title}" to group queue`,
+        );
+    } catch (error) {
+        if (!isCurrent()) return;
+        toast.error(
+            error instanceof Error && error.message
+                ? error.message
+                : (options.failureMessage ??
+                      "Failed to add track to Listen Together queue"),
         );
     }
+}
+
+function withSeekProgress<T extends Audiobook | Podcast>(
+    item: T | null,
+    currentTime: number,
+) {
+    if (!item) return null;
+    return {
+        ...item,
+        progress: {
+            currentTime,
+            progress:
+                item.duration > 0 ? (currentTime / item.duration) * 100 : 0,
+            isFinished: false,
+            lastPlayedAt: new Date(),
+        },
+    };
 }
 
 export type QueueNavigationAction = "next" | "previous";
@@ -284,11 +348,6 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
     const playbackRef = useRef<ReturnType<typeof buildPlaybackView> | null>(
         null,
     );
-    const upNextInsertRef = useRef<number>(0);
-    const shuffleInsertPosRef = useRef<number>(0);
-    const lastQueueInsertAtRef = useRef<number | null>(null);
-    const lastCursorTrackIndexRef = useRef<number | null>(null);
-    const lastCursorIsShuffleRef = useRef<boolean | null>(null);
 
     // Identity of the media the player is currently on, readable from async
     // callbacks. Guards late progress-fetch resolutions (see
@@ -330,62 +389,6 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
         playbackRef.current ??= buildPlaybackView(statusRef, currentTimeRef);
         return playbackRef.current;
     }, []);
-
-    // Keep a stable "Up Next" insertion cursor like Spotify:
-    // - When the current track changes, reset to "right after current"
-    // - Each addToQueue inserts at the cursor and advances it
-    useEffect(() => {
-        if (state.playbackType !== "track") {
-            upNextInsertRef.current = 0;
-            shuffleInsertPosRef.current = 0;
-            lastCursorTrackIndexRef.current = null;
-            lastCursorIsShuffleRef.current = null;
-            return;
-        }
-        const prevIdx = lastCursorTrackIndexRef.current;
-        const prevShuffle = lastCursorIsShuffleRef.current;
-        const trackChanged = prevIdx !== state.currentIndex;
-        const shuffleToggled = prevShuffle !== state.isShuffle;
-
-        // Up-next cursor should never move backwards unless track changes / shuffle toggles
-        const baseUpNext = state.currentIndex + 1;
-        upNextInsertRef.current =
-            trackChanged || shuffleToggled
-                ? baseUpNext
-                : Math.max(upNextInsertRef.current, baseUpNext);
-
-        if (state.isShuffle) {
-            const currentShufflePos = state.shuffleIndices.indexOf(
-                state.currentIndex,
-            );
-            const baseShufflePos =
-                currentShufflePos >= 0 ? currentShufflePos + 1 : 0;
-            // Do NOT reset to base on every shuffleIndices update; only move forward.
-            shuffleInsertPosRef.current =
-                trackChanged || shuffleToggled
-                    ? baseShufflePos
-                    : Math.max(shuffleInsertPosRef.current, baseShufflePos);
-        } else {
-            shuffleInsertPosRef.current = 0;
-        }
-
-        lastCursorTrackIndexRef.current = state.currentIndex;
-        lastCursorIsShuffleRef.current = state.isShuffle;
-        queueDebugLog("Cursor updated", {
-            currentIndex: state.currentIndex,
-            isShuffle: state.isShuffle,
-            upNextCursor: upNextInsertRef.current,
-            shuffleCursor: shuffleInsertPosRef.current,
-            shuffleIndicesLen: state.shuffleIndices?.length || 0,
-            queueLen: state.queue?.length || 0,
-        });
-    }, [
-        state.currentIndex,
-        state.playbackType,
-        state.isShuffle,
-        state.shuffleIndices,
-        state.queue.length,
-    ]);
 
     const getActiveListenTogetherSession = useCallback(() => {
         return resolveActiveListenTogetherSession({
@@ -433,38 +436,23 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
         [keys, state, getPlaybackView],
     );
 
+    // A retained action must not change the new listener's recovery marker or group.
+    const beginAdvance = useCallback(
+        (origin: PlaybackAdvanceOrigin = "manual") => {
+            if (!storage.isCurrent()) return false;
+            writePlaybackAdvanceOrigin(origin, state.currentTrack?.id ?? null);
+            return true;
+        },
+        [storage, state.currentTrack?.id],
+    );
+
     const playTrack = useCallback(
         (track: Track) => {
-            writePlaybackAdvanceOrigin(
-                "manual",
-                state.currentTrack?.id ?? null,
-            );
+            if (!beginAdvance()) return;
             const playbackState = getPlaybackView();
             const ltSession = getActiveListenTogetherSession();
             if (ltSession) {
-                const queueTrack = toListenTogetherQueueTrack(track);
-                if (!queueTrack) {
-                    toast.error("Failed to prepare track for Listen Together");
-                    return;
-                }
-
-                void listenTogetherSocket
-                    .addToQueue([queueTrack])
-                    .then((result) => {
-                        showListenTogetherQueueMutationToasts(result, {
-                            singleAccepted: `Added "${track.title}" to group queue`,
-                            multiAccepted: (acceptedCount) =>
-                                acceptedCount === 1
-                                    ? `Added "${track.title}" to group queue`
-                                    : `Added ${acceptedCount} tracks to group queue`,
-                        });
-                    })
-                    .catch((err) => {
-                        toast.error(
-                            err?.message ||
-                                "Failed to add track to Listen Together queue",
-                        );
-                    });
+                void submitGroupTracks([track], storage.isCurrent);
                 return;
             }
 
@@ -487,15 +475,19 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
             state.setShuffleIndices([0]);
             state.setRepeatOneCount(0);
         },
-        [keys, state, getActiveListenTogetherSession, getPlaybackView],
+        [
+            beginAdvance,
+            storage,
+            keys,
+            state,
+            getActiveListenTogetherSession,
+            getPlaybackView,
+        ],
     );
 
     const playTracks = useCallback(
         (tracks: Track[], startIndex = 0, isVibeQueue = false) => {
-            writePlaybackAdvanceOrigin(
-                "manual",
-                state.currentTrack?.id ?? null,
-            );
+            if (!beginAdvance()) return;
             const playbackState = getPlaybackView();
             if (tracks.length === 0) {
                 return;
@@ -507,53 +499,16 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                     Math.max(startIndex, 0),
                     tracks.length - 1,
                 );
-                const selectedSlice = tracks.slice(safeStartIndex);
-                const queueTracks = selectedSlice
-                    .map((track) => ({
-                        track,
-                        queueTrack: toListenTogetherQueueTrack(track),
-                    }))
-                    .filter(
-                        (
-                            entry,
-                        ): entry is {
-                            track: Track;
-                            queueTrack: QueueTrackInput;
-                        } => entry.queueTrack !== null,
-                    );
-                const rejectedCount = selectedSlice.length - queueTracks.length;
-
-                if (queueTracks.length === 0) {
-                    toast.error(
-                        "No valid tracks to add to Listen Together queue",
-                    );
-                    return;
-                }
-
-                if (rejectedCount > 0) {
-                    toast.error(
-                        "Some tracks were skipped while preparing group queue items",
-                    );
-                }
-
-                const trackPayloads = queueTracks.map(
-                    (entry) => entry.queueTrack,
+                void submitGroupTracks(
+                    tracks.slice(safeStartIndex),
+                    storage.isCurrent,
+                    {
+                        emptyMessage:
+                            "No valid tracks to add to Listen Together queue",
+                        failureMessage:
+                            "Failed to add tracks to Listen Together queue",
+                    },
                 );
-                void listenTogetherSocket
-                    .addToQueue(trackPayloads)
-                    .then((result) => {
-                        showListenTogetherQueueMutationToasts(result, {
-                            singleAccepted: `Added "${queueTracks[0].track.title}" to group queue`,
-                            multiAccepted: (acceptedCount) =>
-                                `Added ${acceptedCount} tracks to group queue`,
-                        });
-                    })
-                    .catch((err) => {
-                        toast.error(
-                            err?.message ||
-                                "Failed to add tracks to Listen Together queue",
-                        );
-                    });
                 return;
             }
 
@@ -595,15 +550,19 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                 generateShuffleIndices(tracks, normalizedStartIndex),
             );
         },
-        [keys, state, getActiveListenTogetherSession, getPlaybackView],
+        [
+            beginAdvance,
+            storage,
+            keys,
+            state,
+            getActiveListenTogetherSession,
+            getPlaybackView,
+        ],
     );
 
     const playAudiobook = useCallback(
         (audiobook: Audiobook) => {
-            writePlaybackAdvanceOrigin(
-                "manual",
-                state.currentTrack?.id ?? null,
-            );
+            if (!beginAdvance()) return false;
             const ltSession = getActiveListenTogetherSession();
             if (ltSession) {
                 toast.error("Audiobooks are not supported in Listen Together");
@@ -627,7 +586,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
             }
             return true;
         },
-        [state, getActiveListenTogetherSession, getPlaybackView],
+        [beginAdvance, state, getActiveListenTogetherSession, getPlaybackView],
     );
 
     // Persists the playing episode's listening position before the player
@@ -661,10 +620,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
 
     const playPodcast = useCallback(
         (podcast: Podcast, options?: { episodeQueue?: EpisodeQueueItem[] }) => {
-            writePlaybackAdvanceOrigin(
-                "manual",
-                state.currentTrack?.id ?? null,
-            );
+            if (!beginAdvance()) return;
             const ltSession = getActiveListenTogetherSession();
             if (ltSession) {
                 toast.error("Podcasts are not supported in Listen Together");
@@ -732,6 +688,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
             }
         },
         [
+            beginAdvance,
             state,
             getActiveListenTogetherSession,
             persistEpisodeProgressBeforeSwitch,
@@ -741,6 +698,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
 
     const pause = useCallback(
         (options?: { suppressListenTogetherBroadcast?: boolean }) => {
+            if (!storage.isCurrent()) return;
             const playbackState = getPlaybackView();
             const ltSession = getActiveListenTogetherSession();
             playbackState.setIsPlaying(false);
@@ -751,7 +709,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                 listenTogetherSocket.pause().catch(() => {});
             }
         },
-        [getActiveListenTogetherSession, getPlaybackView],
+        [storage, getActiveListenTogetherSession, getPlaybackView],
     );
 
     // Makes the queue item at `index` the current media and starts playback,
@@ -859,6 +817,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
             listenTogetherPositionMs?: number;
             listenTogetherServerTimeMs?: number;
         }) => {
+            if (!storage.isCurrent()) return;
             const playbackState = getPlaybackView();
             if (!options?.suppressListenTogetherBroadcast) {
                 writePlaybackAdvanceOrigin(
@@ -915,7 +874,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
 
             playbackState.setIsPlaying(true);
         },
-        [state, getActiveListenTogetherSession, getPlaybackView],
+        [storage, state, getActiveListenTogetherSession, getPlaybackView],
     );
 
     const play = useCallback(() => {
@@ -924,7 +883,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
 
     const advanceQueue = useCallback(
         (origin: PlaybackAdvanceOrigin) => {
-            writePlaybackAdvanceOrigin(origin, state.currentTrack?.id ?? null);
+            if (!beginAdvance(origin)) return;
             const playbackState = getPlaybackView();
             const ltSession = getActiveListenTogetherSession();
             if (ltSession) {
@@ -967,16 +926,6 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
 
             state.setRepeatOneCount(0);
 
-            if (state.isShuffle) {
-                const currentShufflePos = state.shuffleIndices.indexOf(
-                    state.currentIndex,
-                );
-                queueDebugLog("next() shuffle", {
-                    currentIndex: state.currentIndex,
-                    currentShufflePos,
-                    shuffleIndicesLen: state.shuffleIndices.length,
-                });
-            }
             const advance = resolveQueueAdvance({
                 action: "next",
                 queue: state.queue,
@@ -1003,6 +952,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
             startQueueItemAtIndex(advance.index, nextItem, origin === null);
         },
         [
+            beginAdvance,
             state,
             startQueueItemAtIndex,
             getActiveListenTogetherSession,
@@ -1014,7 +964,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
     const next = useCallback(() => advanceQueue("manual"), [advanceQueue]);
 
     const previous = useCallback(() => {
-        writePlaybackAdvanceOrigin("manual", state.currentTrack?.id ?? null);
+        if (!beginAdvance()) return;
         const playbackState = getPlaybackView();
         const ltSession = getActiveListenTogetherSession();
         if (ltSession) {
@@ -1057,6 +1007,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
         }
         startQueueItemAtIndex(advance.index, prevItem);
     }, [
+        beginAdvance,
         state,
         startQueueItemAtIndex,
         getActiveListenTogetherSession,
@@ -1067,10 +1018,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
 
     const addTracksToQueue = useCallback(
         (tracks: Track[], options?: { silent?: boolean }) => {
-            writePlaybackAdvanceOrigin(
-                "manual",
-                state.currentTrack?.id ?? null,
-            );
+            if (!beginAdvance()) return;
             const playbackState = getPlaybackView();
             const shouldToastSuccess = !options?.silent;
             const validTracks = tracks.filter((track) => Boolean(track?.id));
@@ -1080,50 +1028,11 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
 
             const ltSession = getActiveListenTogetherSession();
             if (ltSession) {
-                const queueTracks = validTracks
-                    .map((track) => ({
-                        track,
-                        queueTrack: toListenTogetherQueueTrack(track),
-                    }))
-                    .filter(
-                        (
-                            entry,
-                        ): entry is {
-                            track: Track;
-                            queueTrack: QueueTrackInput;
-                        } => entry.queueTrack !== null,
-                    );
-                const rejectedCount = validTracks.length - queueTracks.length;
-
-                if (queueTracks.length === 0) {
-                    toast.error("Failed to prepare tracks for Listen Together");
-                    return;
-                }
-                if (rejectedCount > 0) {
-                    toast.error(
-                        "Some tracks were skipped while preparing group queue items",
-                    );
-                }
-
-                const trackPayloads = queueTracks.map(
-                    (entry) => entry.queueTrack,
-                );
-                listenTogetherSocket
-                    .addToQueue(trackPayloads)
-                    .then((result) => {
-                        if (!shouldToastSuccess) return;
-                        showListenTogetherQueueMutationToasts(result, {
-                            singleAccepted: `Added "${queueTracks[0].track.title}" to group queue`,
-                            multiAccepted: (acceptedCount) =>
-                                `Added ${acceptedCount} tracks to group queue`,
-                        });
-                    })
-                    .catch((err) => {
-                        toast.error(
-                            err?.message ||
-                                "Failed to add track to Listen Together queue",
-                        );
-                    });
+                void submitGroupTracks(validTracks, storage.isCurrent, {
+                    silent: options?.silent,
+                    emptyMessage:
+                        "Failed to prepare tracks for Listen Together",
+                });
                 return;
             }
 
@@ -1134,8 +1043,6 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                 currentIndex: state.currentIndex,
                 playbackType: state.playbackType,
                 isShuffle: state.isShuffle,
-                upNextCursor: upNextInsertRef.current,
-                shuffleCursor: shuffleInsertPosRef.current,
             });
 
             // Start a fresh queue only when it is empty and no podcast episode
@@ -1213,7 +1120,6 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
             state.setQueue((prevQueue) => {
                 const insertAt = prevQueue.length;
                 const newQueue = [...prevQueue, ...validTracks];
-                lastQueueInsertAtRef.current = insertAt + insertCount - 1;
                 queueDebugLog("addTracksToQueue() appended to end", {
                     insertAt,
                     insertCount,
@@ -1264,7 +1170,14 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                 }
             }
         },
-        [keys, state, getActiveListenTogetherSession, getPlaybackView],
+        [
+            beginAdvance,
+            storage,
+            keys,
+            state,
+            getActiveListenTogetherSession,
+            getPlaybackView,
+        ],
     );
 
     const addToQueue = useCallback(
@@ -1276,37 +1189,15 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
 
     const playNext = useCallback(
         (track: Track) => {
-            writePlaybackAdvanceOrigin(
-                "manual",
-                state.currentTrack?.id ?? null,
-            );
+            if (!beginAdvance()) return;
             if (!track?.id) return;
             const playbackState = getPlaybackView();
 
             const ltSession = getActiveListenTogetherSession();
             if (ltSession) {
-                const queueTrack = toListenTogetherQueueTrack(track);
-                if (!queueTrack) {
-                    toast.error("Failed to prepare track for Listen Together");
-                    return;
-                }
-                void listenTogetherSocket
-                    .insertNext([queueTrack])
-                    .then((result) => {
-                        showListenTogetherQueueMutationToasts(result, {
-                            singleAccepted: `Playing "${track.title}" next in group queue`,
-                            multiAccepted: (acceptedCount) =>
-                                acceptedCount === 1
-                                    ? `Playing "${track.title}" next in group queue`
-                                    : `Added ${acceptedCount} tracks to group queue`,
-                        });
-                    })
-                    .catch((err) => {
-                        toast.error(
-                            err?.message ||
-                                "Failed to add track to Listen Together queue",
-                        );
-                    });
+                void submitGroupTracks([track], storage.isCurrent, {
+                    next: true,
+                });
                 return;
             }
 
@@ -1351,10 +1242,6 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                 return newQueue;
             });
 
-            // Bump the Up Next cursor to account for the newly inserted track
-            upNextInsertRef.current =
-                Math.max(upNextInsertRef.current, insertAt) + 1;
-
             // Update shuffle indices if shuffle is on
             if (state.isShuffle) {
                 state.setShuffleIndices((prevIndices) => {
@@ -1382,15 +1269,19 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                 queueLen: state.queue.length + 1,
             });
         },
-        [keys, state, getActiveListenTogetherSession, getPlaybackView],
+        [
+            beginAdvance,
+            storage,
+            keys,
+            state,
+            getActiveListenTogetherSession,
+            getPlaybackView,
+        ],
     );
 
     const playNow = useCallback(
         (track: Track) => {
-            writePlaybackAdvanceOrigin(
-                "manual",
-                state.currentTrack?.id ?? null,
-            );
+            if (!beginAdvance()) return;
             if (!track?.id) return;
 
             const playbackState = getPlaybackView();
@@ -1398,28 +1289,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
 
             // Listen Together: add only this single track to the shared queue
             if (ltSession) {
-                const queueTrack = toListenTogetherQueueTrack(track);
-                if (!queueTrack) {
-                    toast.error("Failed to prepare track for Listen Together");
-                    return;
-                }
-                void listenTogetherSocket
-                    .addToQueue([queueTrack])
-                    .then((result) => {
-                        showListenTogetherQueueMutationToasts(result, {
-                            singleAccepted: `Added "${track.title}" to group queue`,
-                            multiAccepted: (acceptedCount) =>
-                                acceptedCount === 1
-                                    ? `Added "${track.title}" to group queue`
-                                    : `Added ${acceptedCount} tracks to group queue`,
-                        });
-                    })
-                    .catch((err) => {
-                        toast.error(
-                            err?.message ||
-                                "Failed to add track to Listen Together queue",
-                        );
-                    });
+                void submitGroupTracks([track], storage.isCurrent);
                 return;
             }
 
@@ -1472,10 +1342,6 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                     ? computedShuffleIndices
                     : generateShuffleIndices(newQueue, insertAt);
 
-            // Bump upNextInsertRef to account for the inserted track
-            upNextInsertRef.current =
-                Math.max(upNextInsertRef.current, insertAt) + 1;
-
             // Atomically commit all state together so React batches the update
             resetPersistedTrackStartPosition(keys, track.id);
             state.setQueue(newQueue);
@@ -1489,6 +1355,8 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
             playbackState.setIsPlaying(true);
         },
         [
+            beginAdvance,
+            storage,
             state,
             getActiveListenTogetherSession,
             persistEpisodeProgressBeforeSwitch,
@@ -1519,10 +1387,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
             episode: Episode,
             podcast: { id: string; title: string; coverUrl: string | null },
         ) => {
-            writePlaybackAdvanceOrigin(
-                "manual",
-                state.currentTrack?.id ?? null,
-            );
+            if (!beginAdvance()) return;
             const ltSession = getActiveListenTogetherSession();
             if (ltSession) {
                 toast.error("Podcasts are not supported in Listen Together");
@@ -1578,6 +1443,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
             toast.success(`Added "${episode.title}" to queue`);
         },
         [
+            beginAdvance,
             state,
             playPodcast,
             toEpisodeQueueItem,
@@ -1590,10 +1456,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
             episode: Episode,
             podcast: { id: string; title: string; coverUrl: string | null },
         ) => {
-            writePlaybackAdvanceOrigin(
-                "manual",
-                state.currentTrack?.id ?? null,
-            );
+            if (!beginAdvance()) return;
             const ltSession = getActiveListenTogetherSession();
             if (ltSession) {
                 toast.error("Podcasts are not supported in Listen Together");
@@ -1640,8 +1503,6 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                 newQueue.splice(insertAt, 0, item);
                 return newQueue;
             });
-            upNextInsertRef.current =
-                Math.max(upNextInsertRef.current, insertAt) + 1;
             if (state.isShuffle) {
                 state.setShuffleIndices((prevIndices) => {
                     if (prevIndices.length === 0) return prevIndices;
@@ -1661,6 +1522,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
             toast.success(`Playing "${episode.title}" next`);
         },
         [
+            beginAdvance,
             state,
             playPodcast,
             toEpisodeQueueItem,
@@ -1671,23 +1533,17 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
     // Jump to an arbitrary queue position without rebuilding the queue.
     const playQueueIndex = useCallback(
         (index: number) => {
-            writePlaybackAdvanceOrigin(
-                "manual",
-                state.currentTrack?.id ?? null,
-            );
+            if (!beginAdvance()) return;
             const item = state.queue[index];
             if (!item) return;
             startQueueItemAtIndex(index, item);
         },
-        [state, startQueueItemAtIndex],
+        [beginAdvance, state, startQueueItemAtIndex],
     );
 
     const removeFromQueue = useCallback(
         (index: number) => {
-            writePlaybackAdvanceOrigin(
-                "manual",
-                state.currentTrack?.id ?? null,
-            );
+            if (!beginAdvance()) return;
             const ltSession = getActiveListenTogetherSession();
             if (ltSession) {
                 listenTogetherSocket.removeFromQueue(index).catch(() => {});
@@ -1732,6 +1588,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
             }
         },
         [
+            beginAdvance,
             state,
             getActiveListenTogetherSession,
             persistEpisodeProgressBeforeSwitch,
@@ -1770,8 +1627,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
     );
 
     const clearQueue = useCallback(() => {
-        if (!storage.isCurrent()) return;
-        writePlaybackAdvanceOrigin("manual", state.currentTrack?.id ?? null);
+        if (!beginAdvance()) return;
         const ltSession = getActiveListenTogetherSession();
         if (ltSession) {
             listenTogetherSocket.clearQueue().catch(() => {});
@@ -1794,13 +1650,21 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
         writeMigratingStorageItem(keys.LAST_PLAYBACK_STATE_SAVE_AT, now);
         writeMigratingStorageItem(keys.QUEUE_CLEARED_AT, now);
         void storage.clearRemote();
-    }, [keys, storage, state, getActiveListenTogetherSession, getPlaybackView]);
+    }, [
+        beginAdvance,
+        keys,
+        storage,
+        state,
+        getActiveListenTogetherSession,
+        getPlaybackView,
+    ]);
 
     const latestState = useLatestRef(state);
     // Set upcoming tracks without interrupting current playback
     // preserveOrder=true will skip shuffle index generation (used for vibe mode)
     const setUpcoming = useCallback(
         (tracks: Track[], preserveOrder = false) => {
+            if (!storage.isCurrent()) return;
             // Radio results can arrive after playback has moved on.
             const latest = latestState.current;
             if (
@@ -1852,6 +1716,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
             );
         },
         [
+            storage,
             state.playbackType,
             latestState,
             getActiveListenTogetherSession,
@@ -1885,14 +1750,14 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
         const ltSession = getActiveListenTogetherSession();
         if (ltSession) return;
 
-        writePlaybackAdvanceOrigin("manual", state.currentTrack?.id ?? null);
+        if (!beginAdvance()) return;
         state.setRepeatMode((prev) => {
             if (prev === "off") return "all";
             if (prev === "all") return "one";
             return "off";
         });
         state.setRepeatOneCount(0);
-    }, [state, getActiveListenTogetherSession]);
+    }, [beginAdvance, state, getActiveListenTogetherSession]);
 
     const updateCurrentTime = useCallback(
         (time: number) => {
@@ -1909,6 +1774,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                 suppressListenTogetherBroadcast?: boolean;
             },
         ) => {
+            if (!storage.isCurrent()) return;
             const playbackState = getPlaybackView();
             const ltSession = getActiveListenTogetherSession();
             if (
@@ -1942,47 +1808,15 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
             // Optimistically update local playback time for instant UI feedback
             playbackState.setCurrentTime(clampedTime);
 
-            // Keep audiobook/podcast progress in sync locally so detail pages reflect scrubs
-            if (state.playbackType === "audiobook" && state.currentAudiobook) {
-                // IMPORTANT: use functional update to avoid stale-closure overwrites
-                // (seeking must never be able to swap the currently-playing audiobook)
-                state.setCurrentAudiobook((prev) => {
-                    if (!prev) return prev;
-                    const duration = prev.duration || 0;
-                    const progressPercent =
-                        duration > 0 ? (clampedTime / duration) * 100 : 0;
-                    return {
-                        ...prev,
-                        progress: {
-                            currentTime: clampedTime,
-                            progress: progressPercent,
-                            isFinished: false,
-                            lastPlayedAt: new Date(),
-                        },
-                    };
-                });
-            } else if (
-                state.playbackType === "podcast" &&
-                state.currentPodcast
-            ) {
-                // IMPORTANT: use functional update to avoid stale-closure overwrites
-                // (seeking must never be able to swap the currently-playing episode)
-                state.setCurrentPodcast((prev) => {
-                    if (!prev) return prev;
-                    const duration = prev.duration || 0;
-                    const progressPercent =
-                        duration > 0 ? (clampedTime / duration) * 100 : 0;
-                    return {
-                        ...prev,
-                        progress: {
-                            currentTime: clampedTime,
-                            progress: progressPercent,
-                            isFinished: false,
-                            lastPlayedAt: new Date(),
-                        },
-                    };
-                });
-            }
+            // Update the latest spoken item rather than a captured render.
+            if (state.playbackType === "audiobook" && state.currentAudiobook)
+                state.setCurrentAudiobook((book) =>
+                    withSeekProgress(book, clampedTime),
+                );
+            if (state.playbackType === "podcast" && state.currentPodcast)
+                state.setCurrentPodcast((episode) =>
+                    withSeekProgress(episode, clampedTime),
+                );
 
             audioSeekEmitter.emit(clampedTime);
 
@@ -1993,7 +1827,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                 listenTogetherSocket.seek(clampedTime * 1000).catch(() => {});
             }
         },
-        [state, getActiveListenTogetherSession, getPlaybackView],
+        [storage, state, getActiveListenTogetherSession, getPlaybackView],
     );
 
     const skipForward = useCallback(
@@ -2023,7 +1857,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
         trackCount: number;
     }> => {
         const currentTrack = state.currentTrack;
-        if (!currentTrack?.id) {
+        if (!storage.isCurrent() || !currentTrack?.id) {
             return { success: false, trackCount: 0 };
         }
 
@@ -2033,7 +1867,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                 50,
             );
 
-            if (!response.tracks || response.tracks.length === 0) {
+            if (!storage.isCurrent() || !response.tracks?.length) {
                 return { success: false, trackCount: 0 };
             }
 
@@ -2044,10 +1878,6 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                     ...response.tracks.map((t) => t.id),
                 ];
                 const uniqueQueueIds = Array.from(new Set(queueIds));
-
-                if (uniqueQueueIds.length === 0) {
-                    return { success: false, trackCount: 0 };
-                }
 
                 if (typeof window !== "undefined") {
                     const trackLabel =
@@ -2065,11 +1895,9 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
 
                 const queueResult =
                     await listenTogetherSocket.addToQueue(uniqueQueueIds);
-                showListenTogetherQueueMutationToasts(queueResult, {
-                    singleAccepted: "Added 1 track to group queue",
-                    multiAccepted: (acceptedCount) =>
-                        `Added ${acceptedCount} tracks to group queue`,
-                });
+                if (!storage.isCurrent())
+                    return { success: false, trackCount: 0 };
+                showQueueResult(queueResult, "Added 1 track to group queue");
                 return {
                     success: queueResult.acceptedCount > 0,
                     trackCount: queueResult.acceptedCount,
@@ -2131,6 +1959,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
 
             return { success: true, trackCount: response.tracks.length };
         } catch (error) {
+            if (!storage.isCurrent()) return { success: false, trackCount: 0 };
             sharedFrontendLogger.error(
                 "[Vibe] Failed to get similar tracks:",
                 error,
@@ -2140,7 +1969,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
             }
             return { success: false, trackCount: 0 };
         }
-    }, [state, getActiveListenTogetherSession]);
+    }, [storage, state, getActiveListenTogetherSession]);
 
     const stopVibeMode = useCallback(() => {
         state.setVibeMode(false);
