@@ -147,6 +147,7 @@ function redisFixture() {
 function serviceFixtures() {
     const enrichmentStateService = {
         getState: jest.fn(async () => ({ status: "idle" })),
+        acknowledgeStop: jest.fn(async () => false),
         clear: jest.fn(async () => undefined),
         initializeState: jest.fn(async () => undefined),
         updateState: jest.fn(async () => undefined),
@@ -2568,6 +2569,247 @@ describe("enrichment queues and controls", () => {
             expect.any(Error),
         );
     });
+});
+
+describe("enrichment phase controls and completion", () => {
+    it("keeps a later resume delivered before the stop reply", async () => {
+        const { controlSubscriber, enrichmentStateService: state } =
+            setupUnifiedEnrichmentMocks();
+        const worker = await import("../unifiedEnrichment");
+        const runtime = worker.__unifiedEnrichmentTestables;
+        await worker.startUnifiedEnrichmentWorker();
+        try {
+            const message = controlSubscriber.on.mock.calls.find(
+                ([event]) => event === "message",
+            )?.[1];
+            state.getState.mockResolvedValueOnce({ status: "stopping" });
+            state.acknowledgeStop.mockImplementationOnce(async () => {
+                message("enrichment:control", "resume");
+                return true;
+            });
+            await runtime.runEnrichmentCycle(false);
+            expect(state.acknowledgeStop).toHaveBeenCalledTimes(1);
+            expect(runtime.__getRuntimeStateForTests().isPaused).toBe(false);
+        } finally {
+            await worker.stopUnifiedEnrichmentWorker();
+        }
+    });
+
+    it("yields to a replacement cycle while acknowledging a stored stop", async () => {
+        const { enrichmentStateService: state, enrichmentFailureService } =
+            setupUnifiedEnrichmentMocks();
+        const { EnrichmentConflict } =
+            await import("../../services/enrichmentCommit");
+        const { __unifiedEnrichmentTestables: worker } =
+            await import("../unifiedEnrichment");
+        state.getState.mockResolvedValueOnce({ status: "stopping" });
+        state.acknowledgeStop.mockRejectedValueOnce(new EnrichmentConflict());
+        await worker.runEnrichmentCycle(false);
+        expect(state.acknowledgeStop).toHaveBeenCalledTimes(1);
+        expect(state.updateState).not.toHaveBeenCalled();
+        expect(enrichmentFailureService.recordFailure).not.toHaveBeenCalled();
+        expect(worker.__getRuntimeStateForTests().isPaused).toBe(false);
+    });
+
+    it.each(["artists", "tracks", "podcasts", "audio"])(
+        "holds a stored stop at %s across the next scheduled cycle",
+        async (phase) => {
+            const { prisma, enrichmentStateService: state } =
+                setupUnifiedEnrichmentMocks({
+                    configFeatures: { audioAnalysis: false },
+                });
+            const { EnrichmentConflict } =
+                await import("../../services/enrichmentCommit");
+            const { __unifiedEnrichmentTestables: worker } =
+                await import("../unifiedEnrichment");
+            (state.updateState as jest.Mock).mockImplementation(
+                async (update: { currentPhase?: string }) => {
+                    if (update.currentPhase === phase)
+                        throw new EnrichmentConflict();
+                },
+            );
+            state.acknowledgeStop.mockResolvedValueOnce(true);
+            await worker.runEnrichmentCycle(true);
+            expect(state.acknowledgeStop).toHaveBeenCalledTimes(1);
+            worker.__setRuntimeStateForTests({ lastRunTime: 0 });
+            prisma.artist.findMany.mockClear();
+            state.updateState.mockClear();
+            await worker.runEnrichmentCycle(false);
+            expect(state.updateState).not.toHaveBeenCalled();
+            expect(prisma.artist.findMany).not.toHaveBeenCalled();
+        },
+    );
+
+    it("retains a concurrent pause when a stop acknowledgment loses its race", async () => {
+        const { enrichmentStateService: state } = setupUnifiedEnrichmentMocks();
+        const { __unifiedEnrichmentTestables: worker } =
+            await import("../unifiedEnrichment");
+        state.getState.mockResolvedValueOnce({ status: "stopping" });
+        state.acknowledgeStop.mockImplementationOnce(async () => {
+            worker.__setRuntimeStateForTests({ isPaused: true });
+            return false;
+        });
+        await worker.runEnrichmentCycle(false);
+        await worker.runEnrichmentCycle(false);
+        expect(state.updateState).not.toHaveBeenCalled();
+        expect(worker.__getRuntimeStateForTests().isPaused).toBe(true);
+    });
+
+    it("settles a competing stop before any phase work without recording a system error", async () => {
+        const {
+            claimRedisPrimary: claim,
+            enrichmentStateService: state,
+            enrichmentFailureService: failures,
+            prisma,
+        } = setupUnifiedEnrichmentMocks();
+        (claim.set as jest.Mock).mockResolvedValueOnce("OK");
+        const { EnrichmentConflict } =
+            await import("../../services/enrichmentCommit");
+        state.updateState.mockRejectedValueOnce(new EnrichmentConflict());
+        state.acknowledgeStop.mockResolvedValueOnce(true);
+        const worker = await import("../unifiedEnrichment");
+        await expect(worker.triggerEnrichmentNow()).resolves.toEqual({
+            artists: 0,
+            tracks: 0,
+            audioQueued: 0,
+        });
+        expect(state.acknowledgeStop).toHaveBeenCalledTimes(1);
+        expect(prisma.artist.findMany).not.toHaveBeenCalled();
+        expect(failures.recordFailure).not.toHaveBeenCalled();
+        expect(claim.eval).toHaveBeenCalledTimes(1);
+    });
+
+    it("leaves a conflicting pause in place without starting the next phase", async () => {
+        const {
+            claimRedisPrimary: claim,
+            enrichmentStateService: state,
+            enrichmentFailureService: failures,
+            prisma,
+        } = setupUnifiedEnrichmentMocks();
+        (claim.set as jest.Mock).mockResolvedValueOnce("OK");
+        const { EnrichmentConflict } =
+            await import("../../services/enrichmentCommit");
+        state.updateState.mockRejectedValueOnce(new EnrichmentConflict());
+        state.acknowledgeStop.mockResolvedValueOnce(false);
+        const worker = await import("../unifiedEnrichment");
+        await worker.triggerEnrichmentNow();
+        expect(state.acknowledgeStop).toHaveBeenCalledTimes(1);
+        expect(state.updateState).toHaveBeenCalledTimes(1);
+        expect(prisma.artist.findMany).not.toHaveBeenCalled();
+        expect(failures.recordFailure).not.toHaveBeenCalled();
+    });
+
+    it("acknowledges a stop received between claims while the worker is paused", async () => {
+        jest.useFakeTimers();
+        const {
+            controlSubscriber,
+            claimRedisPrimary: claim,
+            enrichmentStateService: state,
+            prisma,
+        } = setupUnifiedEnrichmentMocks();
+        (claim.set as jest.Mock)
+            .mockResolvedValueOnce(null)
+            .mockResolvedValueOnce("OK");
+        state.acknowledgeStop.mockResolvedValueOnce(true);
+        const worker = await import("../unifiedEnrichment");
+        await worker.startUnifiedEnrichmentWorker();
+        try {
+            const handler = controlSubscriber.on.mock.calls.find(
+                ([event]) => event === "message",
+            )?.[1];
+            handler("enrichment:control", "stop");
+            await jest.advanceTimersByTimeAsync(10_000);
+            expect(state.acknowledgeStop).toHaveBeenCalledTimes(1);
+            expect(prisma.artist.findMany).not.toHaveBeenCalled();
+        } finally {
+            await worker.stopUnifiedEnrichmentWorker();
+        }
+    });
+
+    it.each([true, false])(
+        "accepts a winning control when setting idle with full run %s",
+        async (full) => {
+            const {
+                prisma,
+                enrichmentStateService: state,
+                moodBucketService,
+                enrichmentFailureService,
+            } = setupUnifiedEnrichmentMocks({
+                configFeatures: { audioAnalysis: false },
+            });
+            const { EnrichmentConflict } =
+                await import("../../services/enrichmentCommit");
+            const { __unifiedEnrichmentTestables: worker } =
+                await import("../unifiedEnrichment");
+            (prisma.$transaction as jest.Mock).mockResolvedValue([
+                [{ enrichmentStatus: "completed", _count: 1 }],
+                1,
+                [{ count: 1n }],
+                1,
+                1,
+                0,
+                0,
+                0,
+                [{ count: 1n }],
+                0,
+                0,
+            ]);
+            const active = {
+                status: "running",
+                pendingMoodBucketBackfill: full,
+            };
+            state.getState.mockResolvedValue(active);
+            (state.updateState as jest.Mock).mockImplementation(
+                async (update: { status?: string }) => {
+                    if (update.status === "idle")
+                        throw new EnrichmentConflict();
+                },
+            );
+            state.acknowledgeStop.mockResolvedValueOnce(full);
+            await worker.runEnrichmentCycle(full);
+            expect(state.acknowledgeStop).toHaveBeenCalledTimes(1);
+            expect(moodBucketService.backfillAllTracks).not.toHaveBeenCalled();
+            expect(
+                enrichmentFailureService.recordFailure,
+            ).not.toHaveBeenCalled();
+            expect(prisma.user.findMany).not.toHaveBeenCalled();
+            if (!full) expect(prisma.artist.findMany).not.toHaveBeenCalled();
+            if (full) {
+                worker.__setRuntimeStateForTests({ lastRunTime: 0 });
+                state.updateState.mockClear();
+                await worker.runEnrichmentCycle(false);
+                expect(state.updateState).not.toHaveBeenCalled();
+            }
+        },
+    );
+
+    it("acknowledges a stored stop that arrived without a local message before admission", async () => {
+        const { prisma, enrichmentStateService: state } =
+            setupUnifiedEnrichmentMocks();
+        state.getState.mockResolvedValue({ status: "stopping" });
+        state.acknowledgeStop.mockResolvedValueOnce(true);
+        const { __unifiedEnrichmentTestables: worker } =
+            await import("../unifiedEnrichment");
+        await worker.runEnrichmentCycle(false);
+        expect(state.acknowledgeStop).toHaveBeenCalledTimes(1);
+        expect(state.updateState).not.toHaveBeenCalled();
+        expect(prisma.artist.findMany).not.toHaveBeenCalled();
+        expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it("skips the executor when a pause is delivered as the phase starts", async () => {
+        const { prisma, enrichmentStateService: state } =
+            setupUnifiedEnrichmentMocks();
+        const { __unifiedEnrichmentTestables: worker } =
+            await import("../unifiedEnrichment");
+        state.updateState.mockImplementationOnce(async () => {
+            worker.__setRuntimeStateForTests({ isPaused: true });
+            return undefined;
+        });
+        await worker.runEnrichmentCycle(true);
+        expect(state.updateState).toHaveBeenCalledTimes(1);
+        expect(prisma.artist.findMany).not.toHaveBeenCalled();
+    });
 
     it("halts a cycle after stop+resume when stopping flag is still set", async () => {
         const { controlSubscriber, claimRedisPrimary, enrichmentStateService } =
@@ -2590,10 +2832,7 @@ describe("enrichment queues and controls", () => {
         const result = await enrichment.triggerEnrichmentNow();
 
         expect(result).toEqual({ artists: 0, tracks: 0, audioQueued: 0 });
-        expect(enrichmentStateService.updateState).toHaveBeenCalledWith({
-            status: "idle",
-            currentPhase: null,
-        });
+        expect(enrichmentStateService.acknowledgeStop).toHaveBeenCalledTimes(1);
 
         await enrichment.stopUnifiedEnrichmentWorker();
     });
@@ -3046,45 +3285,50 @@ describe("enrichment queues and controls", () => {
         },
     );
 
-    it("acknowledges a stop during the starting progress read even when the library is complete", async () => {
-        const { prisma, enrichmentStateService: state } =
-            setupUnifiedEnrichmentMocks({
-                configFeatures: { audioAnalysis: false },
-            });
-        const { __unifiedEnrichmentTestables: worker } =
-            await import("../unifiedEnrichment");
-        state.getState
-            .mockResolvedValueOnce({ status: "running" })
-            .mockResolvedValue({ status: "stopping" });
-        (prisma.$transaction as jest.Mock).mockImplementationOnce(async () => {
-            worker.__setRuntimeStateForTests({
-                isPaused: true,
-                isStopping: true,
-            });
-            return [
-                [{ enrichmentStatus: "completed", _count: 1 }],
-                1,
-                [{ count: 1n }],
-                1,
-                1,
-                0,
-                0,
-                0,
-                [{ count: 1n }],
-                0,
-                0,
-            ];
-        });
-        await worker.runEnrichmentCycle(false);
-        await worker.runEnrichmentCycle(false);
-        expect(prisma.artist.findMany).not.toHaveBeenCalled();
-        expect(state.updateState).toHaveBeenCalledTimes(1);
-        expect(state.updateState).toHaveBeenCalledWith({
-            status: "idle",
-            currentPhase: null,
-        });
-        expect(worker.__getRuntimeStateForTests().isStopping).toBe(false);
-    });
+    it.each([true, false])(
+        "holds a stop during the starting progress read with local delivery %s",
+        async (delivered) => {
+            const { prisma, enrichmentStateService: state } =
+                setupUnifiedEnrichmentMocks({
+                    configFeatures: { audioAnalysis: false },
+                });
+            const { __unifiedEnrichmentTestables: worker } =
+                await import("../unifiedEnrichment");
+            state.getState
+                .mockResolvedValueOnce({ status: "running" })
+                .mockResolvedValueOnce({ status: "stopping" });
+            state.acknowledgeStop.mockResolvedValueOnce(true);
+            (prisma.$transaction as jest.Mock).mockImplementationOnce(
+                async () => {
+                    if (delivered)
+                        worker.__setRuntimeStateForTests({
+                            isPaused: true,
+                            isStopping: true,
+                        });
+                    return [
+                        [{ enrichmentStatus: "completed", _count: 1 }],
+                        1,
+                        [{ count: 1n }],
+                        1,
+                        1,
+                        0,
+                        0,
+                        0,
+                        [{ count: 1n }],
+                        0,
+                        0,
+                    ];
+                },
+            );
+            await worker.runEnrichmentCycle(false);
+            worker.__setRuntimeStateForTests({ lastRunTime: 0 });
+            await worker.runEnrichmentCycle(false);
+            expect(prisma.artist.findMany).not.toHaveBeenCalled();
+            expect(state.acknowledgeStop).toHaveBeenCalledTimes(1);
+            expect(state.updateState).not.toHaveBeenCalled();
+            expect(worker.__getRuntimeStateForTests().isStopping).toBe(false);
+        },
+    );
 
     it("guards paused artist and track batch workers before processing loop bodies", async () => {
         const { prisma } = setupUnifiedEnrichmentMocks();

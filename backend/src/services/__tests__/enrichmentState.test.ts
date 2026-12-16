@@ -1,91 +1,105 @@
-describe("enrichmentStateService", () => {
-    const originalEnv = process.env;
+const originalEnv = process.env;
 
-    afterEach(() => {
-        process.env = originalEnv;
-        jest.useRealTimers();
-        jest.resetModules();
-        jest.clearAllMocks();
+afterEach(() => {
+    process.env = originalEnv;
+    jest.useRealTimers();
+    jest.resetModules();
+    jest.clearAllMocks();
+});
+
+function createStateClient() {
+    let stored: string | null = null;
+    const commands: string[] = [];
+    async function apply(
+        _script: string,
+        _count: number,
+        _key: string,
+        expected: string,
+        next: string,
+        command: string,
+        first: string,
+        second: string,
+    ) {
+        if ((stored ?? "") === next) return 2;
+        if ((stored ?? "") !== expected) return 0;
+        stored = next || null;
+        if (command)
+            commands.push(first + " " + command, second + " " + command);
+        return 1;
+    }
+    return {
+        get: jest.fn(async () => stored),
+        eval: jest.fn(apply),
+        apply,
+        commands,
+        disconnect: jest.fn(),
+        quit: jest.fn(async () => "OK"),
+        __setRaw(raw: string | null) {
+            stored = raw;
+        },
+    };
+}
+
+function createPublisherClient(state = createStateClient()) {
+    return {
+        get: state.get,
+        eval: jest.fn(state.apply),
+        disconnect: jest.fn(),
+        quit: jest.fn(async () => "OK"),
+    };
+}
+
+function loadService(options?: {
+    stateClient?: ReturnType<typeof createStateClient>;
+    publisherClient?: ReturnType<typeof createPublisherClient>;
+    extraClients?: Array<Record<string, unknown>>;
+}) {
+    process.env = { ...originalEnv };
+
+    const stateClient = options?.stateClient ?? createStateClient();
+    const publisherClient =
+        options?.publisherClient ?? createPublisherClient(stateClient);
+    const extraClients = options?.extraClients ?? [];
+
+    const clients = [stateClient, publisherClient, ...extraClients];
+    const createIORedisClient = jest.fn(() => {
+        if (clients.length > 0) {
+            return clients.shift();
+        }
+        return createPublisherClient();
     });
 
-    function createStateClient() {
-        let stored: string | null = null;
-        return {
-            get: jest.fn(async () => stored),
-            set: jest.fn(async (_key: string, value: string) => {
-                stored = value;
-                return "OK";
-            }),
-            del: jest.fn(async () => {
-                stored = null;
-                return 1;
-            }),
-            disconnect: jest.fn(),
-            quit: jest.fn(async () => "OK"),
-            __setRaw(raw: string | null) {
-                stored = raw;
-            },
-        };
-    }
+    const logger = {
+        debug: jest.fn(),
+        warn: jest.fn(),
+    };
 
-    function createPublisherClient() {
-        return {
-            publish: jest.fn(async () => 1),
-            disconnect: jest.fn(),
-            quit: jest.fn(async () => "OK"),
-        };
-    }
+    Object.assign(logger, { child: jest.fn(() => logger) });
 
-    function loadService(options?: {
-        stateClient?: ReturnType<typeof createStateClient>;
-        publisherClient?: ReturnType<typeof createPublisherClient>;
-        extraClients?: Array<Record<string, unknown>>;
-    }) {
-        process.env = { ...originalEnv };
+    jest.doMock("../../utils/ioredis", () => ({
+        createIORedisClient,
+    }));
+    jest.doMock("../../utils/logger", () => ({
+        logger,
+    }));
+    jest.doMock("ioredis", () => ({
+        __esModule: true,
+        default: jest.fn(),
+    }));
 
-        const stateClient = options?.stateClient ?? createStateClient();
-        const publisherClient =
-            options?.publisherClient ?? createPublisherClient();
-        const extraClients = options?.extraClients ?? [];
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { enrichmentStateService } = require("../enrichmentState");
 
-        const clients = [stateClient, publisherClient, ...extraClients];
-        const createIORedisClient = jest.fn(() => {
-            if (clients.length > 0) {
-                return clients.shift();
-            }
-            return createPublisherClient();
-        });
+    return {
+        enrichmentStateService,
+        stateClient,
+        publisherClient,
+        logger,
+        createIORedisClient,
+    };
+}
 
-        const logger = {
-            debug: jest.fn(),
-            warn: jest.fn(),
-        };
-
-        Object.assign(logger, { child: jest.fn(() => logger) });
-
-        jest.doMock("../../utils/ioredis", () => ({
-            createIORedisClient,
-        }));
-        jest.doMock("../../utils/logger", () => ({
-            logger,
-        }));
-        jest.doMock("ioredis", () => ({
-            __esModule: true,
-            default: jest.fn(),
-        }));
-
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const { enrichmentStateService } = require("../enrichmentState");
-
-        return {
-            enrichmentStateService,
-            stateClient,
-            publisherClient,
-            logger,
-            createIORedisClient,
-        };
-    }
-
+describe("enrichment controls and client recovery", () => {
     it("initializes, pauses, resumes, stops, and clears enrichment state", async () => {
         const { enrichmentStateService, stateClient, publisherClient } =
             loadService();
@@ -105,34 +119,27 @@ describe("enrichmentStateService", () => {
         await enrichmentStateService.clear();
         await expect(enrichmentStateService.getState()).resolves.toBeNull();
 
-        expect(stateClient.set).toHaveBeenCalled();
-        expect(stateClient.del).toHaveBeenCalledWith("enrichment:state");
-        expect(publisherClient.publish).toHaveBeenCalledWith(
-            "enrichment:control",
-            "pause",
-        );
-        expect(publisherClient.publish).toHaveBeenCalledWith(
-            "audio:analysis:control",
-            "pause",
-        );
-        expect(publisherClient.publish).toHaveBeenCalledWith(
-            "enrichment:control",
-            "resume",
-        );
-        expect(publisherClient.publish).toHaveBeenCalledWith(
-            "enrichment:control",
-            "stop",
-        );
+        expect(stateClient.eval).toHaveBeenCalledTimes(2);
+        expect(publisherClient.eval).toHaveBeenCalledTimes(3);
+        expect(stateClient.commands).toEqual([
+            "enrichment:control pause",
+            "audio:analysis:control pause",
+            "enrichment:control resume",
+            "audio:analysis:control resume",
+            "enrichment:control stop",
+            "audio:analysis:control stop",
+        ]);
     });
 
-    it("retries publisher operations after connection-closed errors", async () => {
+    it("confirms an applied command after a lost reply without resending", async () => {
         const stateClient = createStateClient();
         const failingPublisher = createPublisherClient();
-        failingPublisher.publish.mockRejectedValueOnce(
-            new Error("Connection is closed."),
-        );
+        failingPublisher.eval.mockImplementationOnce(async (...args) => {
+            await stateClient.apply(...args);
+            throw new Error("Connection is closed.");
+        });
 
-        const replacementPublisher = createPublisherClient();
+        const replacementPublisher = createPublisherClient(stateClient);
 
         const { enrichmentStateService, logger, createIORedisClient } =
             loadService({
@@ -154,10 +161,11 @@ describe("enrichmentStateService", () => {
         );
         // state + publisher + recreated publisher
         expect(createIORedisClient).toHaveBeenCalledTimes(3);
-        expect(replacementPublisher.publish).toHaveBeenCalledWith(
-            "enrichment:control",
-            "pause",
-        );
+        expect(replacementPublisher.eval).not.toHaveBeenCalled();
+        expect(stateClient.commands).toEqual([
+            "enrichment:control pause",
+            "audio:analysis:control pause",
+        ]);
     });
 
     it("retries state reads after connection-closed errors and recreates state client", async () => {
@@ -231,48 +239,308 @@ describe("enrichmentStateService", () => {
         ).toBe(false);
     });
 
-    it.each(["save", "publish"])(
-        "a socket code on %s alone cannot replay pause after a later stop",
-        async (operation) => {
+    it.each([true, false])(
+        "a lost acknowledgement cannot replay a pause after a later stop (applied %s)",
+        async (applied) => {
             jest.useFakeTimers();
             const stateClient = createStateClient();
-            const publisher = createPublisherClient();
+            const publisher = createPublisherClient(stateClient);
+            const replacement = createPublisherClient(stateClient);
             const { enrichmentStateService: service, createIORedisClient } =
                 loadService({
                     stateClient,
                     publisherClient: publisher,
-                    extraClients: [
-                        operation === "save"
-                            ? { ...stateClient }
-                            : { ...publisher },
-                    ],
+                    extraClients: [replacement],
                 });
-            const problem = Object.assign(
-                new Error("socket closed unexpectedly"),
-                { code: "ECONNRESET" },
-            );
             await service.initializeState();
-            if (operation === "save") {
-                stateClient.set.mockImplementationOnce(async (_key, data) => {
-                    stateClient.__setRaw(data);
-                    throw problem;
-                });
-            } else {
-                publisher.publish.mockRejectedValueOnce(problem);
-            }
-            const paused = Promise.allSettled([service.pause()]);
+            publisher.eval.mockImplementationOnce(async (...args) => {
+                if (applied) await stateClient.apply(...args);
+                throw new Error("Connection is closed.");
+            });
+            const result = Promise.allSettled([service.pause()]);
             await jest.advanceTimersByTimeAsync(0);
             await service.stop();
-            await jest.advanceTimersByTimeAsync(800);
-            expect((await paused)[0].status).toBe("rejected");
+            await jest.advanceTimersByTimeAsync(250);
+            expect((await result)[0].status).toBe("rejected");
             expect((await service.getState()).status).toBe("stopping");
-            expect(createIORedisClient).toHaveBeenCalledTimes(2);
-            expect(publisher.publish).toHaveBeenLastCalledWith(
-                "audio:analysis:control",
-                "stop",
+            expect(createIORedisClient).toHaveBeenCalledTimes(3);
+            expect(stateClient.commands.slice(-2)).toEqual([
+                "enrichment:control stop",
+                "audio:analysis:control stop",
+            ]);
+            expect(stateClient.commands).toHaveLength(applied ? 4 : 2);
+            expect(replacement.eval).toHaveBeenCalledTimes(1);
+        },
+    );
+
+    it("does not retry a socket code outside the recognized closure policy", async () => {
+        const {
+            enrichmentStateService: service,
+            publisherClient,
+            createIORedisClient,
+        } = loadService();
+        await service.initializeState();
+        const problem = Object.assign(new Error("socket closed unexpectedly"), {
+            code: "ECONNRESET",
+        });
+        publisherClient.eval.mockRejectedValueOnce(problem);
+        await expect(service.pause()).rejects.toThrow(
+            "Could not commit enrichment state",
+        );
+        await service.stop();
+        expect((await service.getState()).status).toBe("stopping");
+        expect(createIORedisClient).toHaveBeenCalledTimes(2);
+    });
+});
+
+describe("enrichment progress and revision conflicts", () => {
+    it("does not skip parallel artist and track work when one display name wins", async () => {
+        const { enrichmentStateService: service } = loadService();
+        await service.initializeState();
+        const updates = Array.from({ length: 12 }, (_, n) =>
+            service.updateState({ artists: { current: "name" + n } }),
+        );
+        const results = await Promise.all(updates);
+        const latest = await service.getState();
+        expect(latest.artists.current).toMatch(/^name/);
+        expect(results).toHaveLength(12);
+        expect(results.every((r) => r.status === "running")).toBe(true);
+    });
+
+    it("rejects a progress update after a concurrent control", async () => {
+        const { enrichmentStateService: service, stateClient } = loadService();
+        await service.initializeState();
+        stateClient.eval.mockImplementationOnce(async (...args) => {
+            await service.stop();
+            return stateClient.apply(...args);
+        });
+        await expect(
+            service.updateState({ artists: { current: "title" } }),
+        ).rejects.toThrow("Enrichment state changed during update");
+        expect((await service.getState()).status).toBe("stopping");
+    });
+
+    it("keeps a pause or a stop ahead of a new worker phase", async () => {
+        const { enrichmentStateService: service } = loadService();
+        await service.initializeState();
+        await service.pause();
+        const phase = { status: "running", currentPhase: "tracks" };
+        await expect(service.updateState(phase)).rejects.toThrow(
+            "Enrichment state changed during update",
+        );
+        expect(await service.acknowledgeStop()).toBe(false);
+        expect((await service.getState()).status).toBe("paused");
+        await service.stop();
+        await expect(service.updateState(phase)).rejects.toThrow(
+            "Enrichment state changed during update",
+        );
+        expect(await service.acknowledgeStop()).toBe(true);
+        expect(await service.getState()).toMatchObject({
+            status: "idle",
+            currentPhase: null,
+        });
+        expect(await service.acknowledgeStop()).toBe(false);
+    });
+
+    it.each(["pause", "stop"] as const)(
+        "rejects a completion after a %s has already won",
+        async (command) => {
+            const { enrichmentStateService: service } = loadService();
+            await service.initializeState();
+            const control = await service[command]();
+            await expect(
+                service.updateState({ status: "idle", currentPhase: null }),
+            ).rejects.toThrow("Enrichment state changed during update");
+            expect(await service.getState()).toEqual(control);
+            expect(await service.acknowledgeStop()).toBe(command === "stop");
+            expect((await service.getState()).status).toBe(
+                command === "stop" ? "idle" : "paused",
             );
         },
     );
+
+    it("cannot acknowledge a stop against a replacement cycle", async () => {
+        const { enrichmentStateService: service, stateClient } = loadService();
+        await service.initializeState();
+        await service.stop();
+        stateClient.eval.mockImplementationOnce(async (...args) => {
+            await service.initializeState();
+            return stateClient.apply(...args);
+        });
+        await expect(service.acknowledgeStop()).rejects.toThrow(
+            "Enrichment state changed during update",
+        );
+        expect((await service.getState()).status).toBe("running");
+    });
+
+    it("does not resurrect a cleared initialization after an ambiguous acknowledgement", async () => {
+        jest.useFakeTimers();
+        const stateClient = createStateClient();
+        const replacement = {
+            ...stateClient,
+            eval: jest.fn(stateClient.apply),
+        };
+        const { enrichmentStateService: service } = loadService({
+            stateClient,
+            extraClients: [replacement],
+        });
+        stateClient.eval.mockImplementationOnce(async (...args) => {
+            await stateClient.apply(...args);
+            throw new Error("Connection is closed.");
+        });
+        const result = Promise.allSettled([service.initializeState()]);
+        await jest.advanceTimersByTimeAsync(0);
+        await service.pause();
+        await service.clear();
+        await jest.advanceTimersByTimeAsync(250);
+        expect(await service.getState()).toBeNull();
+        expect((await result)[0].status).toBe("rejected");
+        expect(replacement.eval).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not replay a pause after stop and restart in the same millisecond", async () => {
+        jest.useFakeTimers();
+        const stateClient = createStateClient();
+        const publisher = createPublisherClient(stateClient);
+        const replacement = createPublisherClient(stateClient);
+        const { enrichmentStateService: service } = loadService({
+            stateClient,
+            publisherClient: publisher,
+            extraClients: [replacement],
+        });
+        await service.initializeState();
+        publisher.eval.mockImplementationOnce(async (...args) => {
+            await stateClient.apply(...args);
+            throw new Error("Connection is closed.");
+        });
+        const result = Promise.allSettled([service.pause()]);
+        await jest.advanceTimersByTimeAsync(0);
+        await service.stop();
+        const next = await service.initializeState();
+        await jest.advanceTimersByTimeAsync(250);
+        expect(await service.getState()).toEqual(next);
+        expect((await result)[0].status).toBe("rejected");
+        expect(replacement.eval).toHaveBeenCalledTimes(1);
+    });
+
+    it("distinguishes an in-flight clear from a replacement cycle with identical timestamps", async () => {
+        jest.useFakeTimers();
+        const { stateClient, enrichmentStateService: service } = loadService();
+        const first = await service.initializeState();
+        stateClient.eval.mockImplementationOnce(async (...args) => {
+            await service.initializeState();
+            return stateClient.apply(...args);
+        });
+        await expect(service.clear()).rejects.toThrow(
+            "Enrichment state changed during update",
+        );
+        expect(await service.getState()).toEqual(first);
+        expect(Object.keys(first)).not.toContain("revision");
+    });
+});
+
+describe("enrichment confirmation and shutdown", () => {
+    it("uses readback after a command timeout or a reconnect", async () => {
+        jest.useFakeTimers();
+        const stateClient = createStateClient();
+        const second = createStateClient();
+        second.get.mockRejectedValueOnce(new Error("Connection is closed."));
+        const third = { ...stateClient, eval: jest.fn(stateClient.apply) };
+        const { enrichmentStateService: service } = loadService({
+            stateClient,
+            extraClients: [second, third],
+        });
+        stateClient.eval.mockImplementationOnce(async (...args) => {
+            await stateClient.apply(...args);
+            throw new Error("Command timed out");
+        });
+        const pending = Promise.allSettled([service.initializeState()]);
+        await jest.advanceTimersByTimeAsync(750);
+        expect((await pending)[0].status).toBe("fulfilled");
+        expect(second.eval).not.toHaveBeenCalled();
+        expect(third.eval).not.toHaveBeenCalled();
+        expect((await service.getState()).status).toBe("running");
+    });
+
+    it("rejects an unconfirmed write instead of replaying it on a fresh connection", async () => {
+        jest.useFakeTimers();
+        const stateClient = createStateClient();
+        const replacement = {
+            ...stateClient,
+            eval: jest.fn(stateClient.apply),
+        };
+        const { enrichmentStateService: service, createIORedisClient } =
+            loadService({ stateClient, extraClients: [replacement] });
+        const failure = Object.assign(new Error("lost reply"), {
+            name: "MaxRetriesPerRequestError",
+        });
+        stateClient.eval.mockRejectedValueOnce(failure);
+        const pending = Promise.allSettled([service.initializeState()]);
+        await jest.advanceTimersByTimeAsync(250);
+        expect((await pending)[0].status).toBe("rejected");
+        expect(replacement.eval).not.toHaveBeenCalled();
+        expect(createIORedisClient).toHaveBeenCalledTimes(3);
+        for (const name of ["enrichment-state", "enrichment-publisher"]) {
+            expect(createIORedisClient).toHaveBeenCalledWith(
+                name,
+                expect.objectContaining({
+                    autoResendUnfulfilledCommands: false,
+                    maxRetriesPerRequest: 0,
+                    commandTimeout: 10000,
+                }),
+            );
+        }
+    });
+
+    it("does not treat a lost reply to an older clear as a request to erase a new cycle", async () => {
+        jest.useFakeTimers();
+        const stateClient = createStateClient();
+        const replacement = {
+            ...stateClient,
+            eval: jest.fn(stateClient.apply),
+        };
+        const { enrichmentStateService: service } = loadService({
+            stateClient,
+            extraClients: [replacement],
+        });
+        await service.initializeState();
+        stateClient.eval.mockImplementationOnce(async (...args) => {
+            await stateClient.apply(...args);
+            throw new Error("Connection is closed.");
+        });
+        const result = Promise.allSettled([service.clear()]);
+        await jest.advanceTimersByTimeAsync(0);
+        const next = await service.initializeState();
+        await jest.advanceTimersByTimeAsync(250);
+        expect((await result)[0].status).toBe("rejected");
+        expect(await service.getState()).toEqual(next);
+    });
+
+    it("fails closed on malformed stored state even when a command is requested", async () => {
+        const {
+            enrichmentStateService: service,
+            stateClient,
+            publisherClient,
+        } = loadService();
+        stateClient.__setRaw("test-private-marker");
+        await expect(service.pause()).rejects.toThrow(
+            /^Invalid enrichment state$/,
+        );
+        expect(publisherClient.eval).not.toHaveBeenCalled();
+        expect(stateClient.eval).not.toHaveBeenCalled();
+    });
+
+    it("keeps write payloads out of terminal Redis errors", async () => {
+        const { enrichmentStateService: service, stateClient } = loadService();
+        const failure = Object.assign(new Error("private-test-marker"), {
+            command: { args: ["private-test-marker"] },
+        });
+        stateClient.eval.mockRejectedValueOnce(failure);
+        await expect(service.initializeState()).rejects.toThrow(
+            /^Could not commit enrichment state$/,
+        );
+        expect(stateClient.eval).toHaveBeenCalledTimes(1);
+    });
 
     it("stops after three tries with bounded delays and the original failure", async () => {
         jest.useFakeTimers();
@@ -383,7 +651,7 @@ describe("enrichmentStateService", () => {
     it("does not retry non-retryable publisher errors", async () => {
         const stateClient = createStateClient();
         const failingPublisher = createPublisherClient();
-        failingPublisher.publish.mockRejectedValueOnce(
+        failingPublisher.eval.mockRejectedValueOnce(
             new Error("publisher forbidden"),
         );
 
@@ -395,7 +663,7 @@ describe("enrichmentStateService", () => {
 
         await enrichmentStateService.initializeState();
         await expect(enrichmentStateService.pause()).rejects.toThrow(
-            "publisher forbidden",
+            "Could not commit enrichment state",
         );
         expect(logger.warn).not.toHaveBeenCalled();
         expect(createIORedisClient).toHaveBeenCalledTimes(2);

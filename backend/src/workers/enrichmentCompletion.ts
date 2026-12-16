@@ -144,10 +144,6 @@ export async function completeEnrichment(
     summary: Completion,
     getRedis: () => Redis,
 ): Promise<void> {
-    await enrichmentStateService.updateState({
-        status: "idle",
-        currentPhase: null,
-    });
     await backfillPendingMoods();
     await clearCompletedMixes("full", getRedis);
     await recordCompletion(summary);

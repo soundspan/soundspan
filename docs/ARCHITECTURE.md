@@ -444,6 +444,26 @@ Scheduler (backend or backend-worker) → enrichment worker
 
 Enrichment runs on a configurable schedule. `Artist.enrichmentStatus` tracks progress. `EnrichmentFailure` table tracks retry state for failed lookups.
 
+The API and workers share `enrichment:state` in Redis 7. A progress update
+compares the stored snapshot with the one used to decide the change. A
+control request also publishes the command to `enrichment:control` and
+`audio:analysis:control` in the same [Redis script](https://redis.io/docs/latest/develop/programmability/eval-intro/).
+The Redis account needs `EVAL`, `GET`, `SET` and `DEL` for this key and
+`PUBLISH` on both channels. The script checks both channel permissions before
+writing. See [Redis script permissions](https://redis.io/docs/latest/develop/programmability/lua-api/).
+
+Each stored snapshot carries an internal revision. The status API omits it.
+After a disconnect or command timeout, Soundspan reads the current value
+to confirm the result. It never resends a write after a lost reply. A
+conflict can mean another writer changed the state after the request ran.
+Read the status before repeating a failed control.
+[Pub/Sub delivery](https://redis.io/docs/latest/develop/pubsub/) is best effort.
+Disconnected subscribers can miss a command. A worker that acknowledges a
+stored stop also holds scheduled cycles until a local start or resume.
+This hold stays in that worker process. Run the same build on all API and
+worker replicas. A writer that skips the comparison can overwrite a newer
+snapshot.
+
 ## Backend Process Roles
 
 The backend supports three runtime roles via `BACKEND_PROCESS_ROLE`:

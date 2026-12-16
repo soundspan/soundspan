@@ -174,6 +174,8 @@
                     "albumResolutionService.ts",
                     "artistCountsService.ts",
                     "enrichment.ts",
+                    "enrichmentCommit.ts",
+                    "enrichmentSnapshot.ts",
                     "enrichmentState.ts",
                     "enrichmentFailureService.ts",
                     "musicbrainz.ts",
@@ -200,6 +202,8 @@
                     "artistEnrichmentMbidConflict.test.ts",
                     "unifiedEnrichmentRuntime.test.ts",
                     "moodBucketWorker.test.ts",
+                    "enrichmentCommit.test.ts",
+                    "enrichmentSnapshot.test.ts",
                     "enrichmentState.test.ts",
                     "ioredis.test.ts",
                     "ioredisErrors.test.ts"

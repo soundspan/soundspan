@@ -34,7 +34,7 @@ import pLimit from "p-limit";
 import { enqueueReservedWork } from "./enrichmentQueue";
 import { filterMoodTags } from "./enrichmentMoodTags";
 import { withTimeout } from "./enrichmentTimeout";
-import { repointBackgroundPhase } from "./enrichmentCycleState";
+import { EnrichmentCycleControl } from "./enrichmentCycleState";
 import {
     ENRICHABLE_TRACK_WHERE,
     LOCAL_TRACK_WHERE,
@@ -71,7 +71,7 @@ let isRunning = false;
 let enrichmentInterval: NodeJS.Timeout | null = null;
 let redis: Redis | null = null;
 let controlSubscriber: Redis | null = null;
-let isPaused = false;
+const cycleControl = new EnrichmentCycleControl(enrichmentStateService);
 let isStopping = false;
 let immediateEnrichmentRequested = false;
 let consecutiveSystemFailures = 0; // Track consecutive system-level failures
@@ -168,7 +168,10 @@ async function runEnrichmentCycleClaimed(
         ENRICHMENT_CLAIM_KEY,
         ENRICHMENT_CLAIM_TTL_MS,
         operationName,
-        () => runEnrichmentCycle(fullMode),
+        async () => {
+            if (isStopping && (await shouldHaltCycle())) return emptyResult;
+            return runEnrichmentCycle(fullMode);
+        },
     );
     return claim.acquired ? claim.value : emptyResult;
 }
@@ -186,14 +189,14 @@ async function setupControlChannel() {
                 log.debug(`Received control message: ${message}`);
 
                 if (message === "pause") {
-                    isPaused = true;
+                    cycleControl.pause();
                     log.debug("Paused");
                 } else if (message === "resume") {
-                    isPaused = false;
+                    cycleControl.resume();
                     log.debug("Resumed");
                 } else if (message === "stop") {
                     isStopping = true;
-                    isPaused = true;
+                    cycleControl.pause();
                     log.debug(
                         "Stopping gracefully - completing current item...",
                     );
@@ -223,7 +226,7 @@ export async function startUnifiedEnrichmentWorker() {
     }
 
     // Ensure startup begins from a clean local runtime state.
-    isPaused = false;
+    cycleControl.resume();
     isStopping = false;
 
     // Check if there's existing state that might be problematic
@@ -277,7 +280,7 @@ async function waitForActiveCycleToStop(
  * Executes stopUnifiedEnrichmentWorker.
  */
 export async function stopUnifiedEnrichmentWorker() {
-    isPaused = true;
+    cycleControl.pause();
     isStopping = true;
     immediateEnrichmentRequested = false;
 
@@ -290,10 +293,7 @@ export async function stopUnifiedEnrichmentWorker() {
     await waitForActiveCycleToStop();
 
     try {
-        await enrichmentStateService.updateState({
-            status: "idle",
-            currentPhase: null,
-        });
+        await cycleControl.setPhase(null);
     } catch (err) {
         log.error("Failed to update state:", err);
     } finally {
@@ -343,7 +343,7 @@ export async function runFullEnrichment(options?: {
     const forceMoodBucketBackfill = options?.forceMoodBucketBackfill === true;
 
     // Reset pause state when starting full enrichment
-    isPaused = false;
+    cycleControl.resume();
 
     // Initialize state for new enrichment
     await enrichmentStateService.initializeState();
@@ -435,11 +435,15 @@ type CycleRun = { counts: CycleResult; processed: boolean };
 type CycleStart = { progress: CycleProgress | null; skip: boolean };
 
 async function admitCycle(bypass: boolean): Promise<boolean> {
-    if (isPaused) return false;
+    if (cycleControl.paused) return false;
     const state = await enrichmentStateService.getState();
-    if (isPaused) return false;
-    if (state?.status === "paused" || state?.status === "stopping") {
-        isPaused = true;
+    if (cycleControl.paused) return false;
+    if (state?.status === "stopping") {
+        await cycleControl.acknowledgeStop();
+        return false;
+    }
+    if (state?.status === "paused") {
+        cycleControl.pause();
         return false;
     }
     if (isRunning && !bypass) return false;
@@ -457,20 +461,13 @@ async function admitCycle(bypass: boolean): Promise<boolean> {
 
 async function skipCompletedCycle(): Promise<boolean> {
     const state = await enrichmentStateService.getState();
-    if (
-        isPaused ||
-        isStopping ||
-        state?.status === "paused" ||
-        state?.status === "stopping"
-    )
+    if (state?.status === "stopping") isStopping = true;
+    if (cycleControl.paused || isStopping || state?.status === "paused")
         return true;
     if (state?.pendingMoodBucketBackfill || state?.moodBucketBackfillInProgress)
         return false;
     if (state?.status !== "idle" || state.currentPhase !== null) {
-        await enrichmentStateService.updateState({
-            status: "idle",
-            currentPhase: null,
-        });
+        await cycleControl.setPhase(null);
     }
     return true;
 }
@@ -614,9 +611,10 @@ async function finishCycle(
     if (progress.coreComplete) await clearCompletedMixes("core", getRedis);
     if (await shouldHaltCycle()) return;
     if (!progress.isFullyComplete) {
-        await repointBackgroundPhase(progress);
+        await cycleControl.repointBackgroundPhase(progress);
         return;
     }
+    if (!(await cycleControl.setPhase(null))) return;
     await completeEnrichment(
         {
             hadWork: !start?.isFullyComplete || processed,
@@ -663,7 +661,7 @@ async function runEnrichmentCycle(fullMode: boolean): Promise<CycleResult> {
     if (!(await admitCycle(bypass))) return counts;
     const run = { counts, processed: false };
     try {
-        if (isPaused) return counts;
+        if (cycleControl.paused) return counts;
         const { progress, skip } = await readCycleStart(bypass);
         if (
             !(await shouldHaltCycle()) &&
@@ -725,7 +723,7 @@ async function enrichArtistsBatch(): Promise<number> {
         artists.map((artist) =>
             limit(async () => {
                 // Check if paused before processing
-                if (isPaused) {
+                if (cycleControl.paused) {
                     throw new Error("Paused");
                 }
 
@@ -834,7 +832,7 @@ async function enrichTrackTagsBatch(): Promise<number> {
         tracks.map((track) =>
             limit(async () => {
                 // Check if paused before processing
-                if (isPaused) {
+                if (cycleControl.paused) {
                     throw new Error("Paused");
                 }
 
@@ -1055,14 +1053,11 @@ async function queueVibeEmbeddings(): Promise<number> {
  */
 async function shouldHaltCycle(): Promise<boolean> {
     if (isStopping) {
-        await enrichmentStateService.updateState({
-            status: "idle",
-            currentPhase: null,
-        });
+        await cycleControl.acknowledgeStop();
         isStopping = false;
         return true;
     }
-    return isPaused;
+    return cycleControl.paused;
 }
 
 /**
@@ -1072,18 +1067,10 @@ async function runPhase(
     phaseName: "artists" | "tracks" | "audio" | "vibe" | "podcasts",
     executor: () => Promise<number>,
 ): Promise<number | null> {
-    await enrichmentStateService.updateState({
-        status: "running",
-        currentPhase: phaseName,
-    });
-
+    if (!(await cycleControl.setPhase(phaseName))) return null;
+    if (await shouldHaltCycle()) return null;
     const result = await executor();
-
-    if (await shouldHaltCycle()) {
-        return null;
-    }
-
-    return result;
+    return (await shouldHaltCycle()) ? null : result;
 }
 
 async function executeArtistsPhase(): Promise<number> {
@@ -1163,7 +1150,7 @@ async function executePodcastRefreshPhase(): Promise<number> {
     let refreshed = 0;
 
     for (const podcast of stalePodcasts) {
-        if (isPaused || isStopping) break;
+        if (cycleControl.paused || isStopping) break;
 
         try {
             const result = await withTimeout(
@@ -1457,7 +1444,7 @@ export async function triggerEnrichmentNow(): Promise<{
     enrichmentProgressMemo.invalidate();
 
     // Reset pause state when triggering enrichment
-    isPaused = false;
+    cycleControl.resume();
 
     // Set flag to bypass isRunning check (prevents race conditions)
     immediateEnrichmentRequested = true;
@@ -1476,7 +1463,7 @@ export async function reRunArtistsOnly(): Promise<{ count: number }> {
     const result = await resetArtistsOnly();
 
     log.debug("Starting sequential enrichment from artists phase...");
-    isPaused = false;
+    cycleControl.resume();
     immediateEnrichmentRequested = true;
 
     // Run full cycle but it will stop after artists phase if paused/stopped
@@ -1499,7 +1486,7 @@ export async function reRunMoodTagsOnly(): Promise<{ count: number }> {
     const result = await resetMoodTagsOnly();
 
     log.debug("Starting sequential enrichment from mood tags phase...");
-    isPaused = false;
+    cycleControl.resume();
     immediateEnrichmentRequested = true;
 
     const cycleResult = await runEnrichmentCycleClaimed(
@@ -1584,7 +1571,8 @@ export const __unifiedEnrichmentTestables = {
             isRunning = nextState.isRunning;
         }
         if (typeof nextState.isPaused === "boolean") {
-            isPaused = nextState.isPaused;
+            if (nextState.isPaused) cycleControl.pause();
+            else cycleControl.resume();
         }
         if (typeof nextState.isStopping === "boolean") {
             isStopping = nextState.isStopping;
@@ -1609,7 +1597,7 @@ export const __unifiedEnrichmentTestables = {
     },
     __getRuntimeStateForTests: () => ({
         isRunning,
-        isPaused,
+        isPaused: cycleControl.paused,
         isStopping,
         immediateEnrichmentRequested,
         consecutiveSystemFailures,
