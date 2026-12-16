@@ -1,4 +1,5 @@
 import { Readable } from "node:stream";
+import { inspect } from "node:util";
 
 const mockParseString = jest.fn();
 const mockAxiosGet = jest.fn();
@@ -374,12 +375,10 @@ describe("rssParserService", () => {
             },
         ]);
         expect(mockLogger.warn).toHaveBeenCalledTimes(2);
-        expect(mockLogger.warn).toHaveBeenCalledWith(
-            'Skipping episode "QuickTime is unsupported" - no audio found',
-        );
-        expect(mockLogger.warn).toHaveBeenCalledWith(
-            'Skipping episode "Missing type is unsupported" - no audio found',
-        );
+        expect(mockLogger.warn.mock.calls).toEqual([
+            ["Skipping episode without playable media"],
+            ["Skipping episode without playable media"],
+        ]);
         expect(
             mockLogger.debug.mock.calls.filter(
                 ([message]) => message === "Parsed video podcast episodes",
@@ -569,8 +568,7 @@ describe("rssParserService", () => {
         expect(result.episodes).toHaveLength(1);
         expect(result.episodes[0].title).toBe("Good item");
         expect(mockLogger.error).toHaveBeenCalledWith(
-            'Error parsing episode "Broken item"',
-            "bad image metadata",
+            "Failed to parse episode",
         );
     });
 
@@ -645,17 +643,134 @@ describe("rssParserService", () => {
         expect(mockParseString).not.toHaveBeenCalled();
     });
 
-    it("wraps and rethrows top-level request failures", async () => {
-        mockAxiosGet.mockRejectedValueOnce(new Error("request timed out"));
+    it("keeps feed and redirect URLs, authors, episode titles and parse errors out of diagnostics", async () => {
+        mockAxiosGet.mockResolvedValueOnce({
+            status: 302,
+            headers: {
+                location: "https://media.invalid/feed?key=private-redirect",
+            },
+            data: "",
+        });
+        const malformed = {
+            title: "private-broken",
+            get enclosure(): never {
+                throw new Error("private-error");
+            },
+        };
+        mockFeedResponse({
+            title: "private-title",
+            author: "private-author",
+            items: [
+                { title: "private-missing" },
+                {
+                    title: "private-oversize",
+                    enclosure: {
+                        url: "https://media.invalid/private-audio",
+                        type: "audio/mpeg",
+                        length: "-1",
+                    },
+                },
+                malformed,
+                {
+                    title: "private-ok",
+                    enclosure: {
+                        url: "https://media.invalid/private-audio",
+                        type: "audio/mpeg",
+                    },
+                },
+            ],
+        });
+        const result = await rssParserService.parseFeed(
+            "https://example.com/private-source",
+        );
+        expect(result.podcast.title).toBe("private-title");
+        expect(result.episodes.map((e) => e.title)).toEqual(["private-ok"]);
+        expect(mockLogger.warn).toHaveBeenCalledTimes(2);
+        expect(mockLogger.error).toHaveBeenCalledTimes(1);
+        const output = [
+            mockLogger.debug,
+            mockLogger.warn,
+            mockLogger.error,
+        ].flatMap((fn) => fn.mock.calls);
+        expect(inspect(output, { depth: null }).includes("private-")).toBe(
+            false,
+        );
+    });
+
+    it.each([
+        new Error("private-network"),
+        {
+            isAxiosError: true,
+            response: { status: "private-status", data: "private-body" },
+        },
+        { isAxiosError: true, response: { status: 1000 } },
+        { isAxiosError: true, response: { status: 200.5 } },
+    ])(
+        "contains untrusted network failures at the parser boundary",
+        async (failure) => {
+            mockAxiosGet.mockRejectedValueOnce(failure);
+            await expect(
+                rssParserService.parseFeed("https://media.invalid/test"),
+            ).rejects.toThrow(
+                /^Failed to parse podcast feed: Unknown feed error$/,
+            );
+            expect(mockLogger.error).not.toHaveBeenCalled();
+        },
+    );
+
+    it("does not relay XML exception details to the caller", async () => {
+        mockAxiosGet.mockResolvedValueOnce({
+            status: 200,
+            headers: {},
+            data: "<rss />",
+        });
+        mockParseString.mockRejectedValueOnce(new Error("private-xml"));
+        await expect(
+            rssParserService.parseFeed("https://media.invalid/test"),
+        ).rejects.toThrow(/^Failed to parse podcast feed: Unknown feed error$/);
+        expect(mockLogger.error).not.toHaveBeenCalled();
+    });
+
+    it("releases the error response stream and preserves only its numeric status", async () => {
+        const body = Readable.from(["private-body"]);
+        mockAxiosGet.mockRejectedValueOnce({
+            isAxiosError: true,
+            response: { status: 404, data: body },
+        });
+        await expect(
+            rssParserService.parseFeed("https://media.invalid/test"),
+        ).rejects.toThrow(/^Failed to parse podcast feed: Status code 404$/);
+        expect(body.destroyed).toBe(true);
+        expect(mockLogger.error).not.toHaveBeenCalled();
+    });
+
+    it("releases an unchanged feed stream without reporting an error", async () => {
+        const body = Readable.from([]);
+        mockAxiosGet.mockResolvedValueOnce({
+            status: 304,
+            headers: { etag: "validator" },
+            data: body,
+        });
+        await expect(
+            rssParserService.parseFeed("https://media.invalid/test"),
+        ).rejects.toBeInstanceOf(RSSFeedNotModifiedError);
+        expect(body.destroyed).toBe(true);
+        expect(mockLogger.error).not.toHaveBeenCalled();
+    });
+
+    it("classifies a request timeout without returning the dependency message", async () => {
+        mockAxiosGet.mockRejectedValueOnce(
+            Object.assign(new Error("private-timeout"), {
+                isAxiosError: true,
+                code: "ECONNABORTED",
+            }),
+        );
 
         await expect(
             rssParserService.parseFeed("https://example.com/unreachable.xml"),
         ).rejects.toThrow("Failed to parse podcast feed: request timed out");
 
-        expect(mockLogger.error).toHaveBeenCalledWith(
-            "Failed to parse feed",
-            "request timed out",
-        );
+        expect(mockLogger.error).not.toHaveBeenCalled();
     });
 
     it("uses a curated message when a dependency rejects with a non-Error value", async () => {
@@ -665,10 +780,7 @@ describe("rssParserService", () => {
             rssParserService.parseFeed("https://example.com/unreachable.xml"),
         ).rejects.toThrow("Failed to parse podcast feed: Unknown feed error");
 
-        expect(mockLogger.error).toHaveBeenCalledWith(
-            "Failed to parse feed",
-            "Unknown feed error",
-        );
+        expect(mockLogger.error).not.toHaveBeenCalled();
     });
 
     it("rejects unsafe feed urls before parseURL is called", async () => {
