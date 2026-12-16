@@ -101,6 +101,17 @@ These scripts intentionally run outside Jest because they are operator diagnosti
 Run the [Python sidecar commands](#python-sidecars) in separate environments.
 The `verify:ci` and `verify:python` shortcuts use a single Python interpreter.
 
+### Federation SQL
+
+Run `npm run check:federation-sql:test` and `npm run check:federation-sql` after `npm run setup:ci`.
+The check parses backend scripts with `federat` in the path, excluding test files.
+It requires one direct `$queryRaw` tag in each of the three [approved page writers](../AGENTS.md#repository-specific-rules).
+It rejects additional direct raw SQL references, unsafe variants and raw fragments.
+It checks syntax and location. Review computed properties, indirect aliases and imported helpers separately.
+
+Use the [PostgreSQL integration suite](#backend-postgresql-integration) to verify the SQL behavior.
+The federation catalog test checks full-page insert and replay counts, conflicts, returned identities, cleanup and rollback.
+
 ### Changed functions
 
 Run `npm run check:function-size` at the repository root after `npm run setup:ci`.
@@ -414,7 +425,7 @@ Quality visibility workflow:
 | Backend Typecheck / Frontend Typecheck | **Yes**      | Standalone TypeScript checks.                                                                                                                                                                                                                                                                                         |
 | Helm Chart Visibility                  | Configurable | Helm lint and render assertions.                                                                                                                                                                                                                                                                                      |
 | Python Quality                         | **Yes**      | Root AIO image-hardening tests, `ruff check`, `ruff format --check`, the aggregate `mypy` run, and four per-sidecar `mypy` runs that avoid top-level module collisions.                                                                                                                                               |
-| Enforcement Gates                      | **Yes**      | Route-error canonicalization, the source-file-size ratchet, the environment-variable documentation and deployment parity ratchet, the source-scrape ratchet, the routes README index check, and npm override staleness, each with its self-test; the infrastructure and release helper tests (`npm run check:infra-release:test`); Dockerfile hygiene; and the 130-use hardcoded-hex baseline. The companion Enforcement Gates Build job runs the [media metadata contract](#media-metadata-contract), [changed-function checks](#changed-functions), OpenAPI route synchronization and repository-wide Prettier checks. Local `npm run verify:gates` runs the checks from both jobs. |
+| Enforcement Gates                      | **Yes**      | Route-error canonicalization, the source-file-size ratchet, the environment-variable documentation and deployment parity ratchet, the source-scrape ratchet, the routes README index check, and npm override staleness, each with its self-test; the infrastructure and release helper tests (`npm run check:infra-release:test`); Dockerfile hygiene; and the 130-use hardcoded-hex baseline. The companion Enforcement Gates Build job runs the [media metadata contract](#media-metadata-contract), [federation SQL](#federation-sql), [changed-function checks](#changed-functions), OpenAPI route synchronization and repository-wide Prettier checks. Local `npm run verify:gates` runs the checks from both jobs. |
 
 Configurable jobs set `continue-on-error` unless the repository variable
 `CI_NON_BLOCKING_TEST_VISIBILITY` is `false`. With the variable unset or set to

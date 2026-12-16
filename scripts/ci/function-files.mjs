@@ -67,6 +67,19 @@ function listed(args) {
     return fields;
 }
 
+/** List tracked and untracked backend scripts for repository policy checks. */
+export function backendScripts() {
+    return listed([
+        "ls-files",
+        "-z",
+        "--cached",
+        "--others",
+        "--exclude-standard",
+        "--",
+        "backend/src",
+    ]).filter((file) => language(file) === "script");
+}
+
 function changed(base) {
     const fields = listed([
         "diff",
