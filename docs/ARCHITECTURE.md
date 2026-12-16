@@ -257,6 +257,10 @@ The sidecar call blocks until the file is written, so the route answers `202` as
 
 ### Gap-Fill Playback (YouTube Music)
 
+The sign-in sidecar returns device codes only to the caller. It records fixed events for credential changes and retries. The shared streaming error helper logs a fixed message and HTTP status. Keep request bodies, provider replies, query strings and credential file contents out of diagnostics.
+
+Device authorization treats missing or blank access tokens, invalid JSON values and failed storage as terminal errors. A transport failure before the provider replies can be retried. If storage outlives its deadline, the sidecar returns HTTP 503 and keeps the listener's playlist cache invalid until the operation settles.
+
 ```
 Browser → GET /api/ytmusic/proxy/:videoId
   → backend → ytmusic-streamer:8586/proxy

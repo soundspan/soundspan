@@ -4,7 +4,7 @@ import asyncio
 import json
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
-from typing import Any, cast
+from typing import Any
 
 from fastapi import HTTPException, Query, Request
 from ytmusic_client import (
@@ -24,7 +24,7 @@ CREDENTIAL_MUTATION_SETTLEMENT_TIMEOUT_SECONDS = 30.0
 _CREDENTIAL_MUTATION_CANCELLATION_LIMIT = 64
 _CREDENTIAL_MUTATION_ERROR_DETAIL = "Credential update temporarily unavailable"
 _retained_credential_mutation_tasks: set[asyncio.Task[None]] = set()
-_retained_credential_mutation_contexts: dict[asyncio.Task[None], tuple[str, int]] = {}
+_retained_credential_mutation_contexts: dict[asyncio.Task[None], int] = {}
 _late_credential_mutation_tasks: set[asyncio.Task[None]] = set()
 
 
@@ -70,49 +70,44 @@ def _clear_credential_files(user_id: str) -> None:
 async def _await_credential_filesystem_mutation(
     mutation: Callable[..., None],
     *args: Any,
-    user_id: str,
     generation: int,
 ) -> None:
     """Retain a filesystem mutation task until it settles through cancellation."""
     task = asyncio.create_task(asyncio.to_thread(mutation, *args))
-    _retain_credential_mutation_task(task, (user_id, generation))
+    _retain_credential_mutation_task(task, generation)
     await _await_retained_task(task, "Credential filesystem mutation failed during cancellation")
 
 
 def _consume_retained_credential_mutation_task(task: asyncio.Task[None]) -> None:
     """Release and observe one retained task after late settlement."""
     _retained_credential_mutation_tasks.discard(task)
-    context = _retained_credential_mutation_contexts.pop(task, None)
+    generation = _retained_credential_mutation_contexts.pop(task, None)
     settled_late = task in _late_credential_mutation_tasks
     _late_credential_mutation_tasks.discard(task)
     if task.cancelled():
         return
     error = task.exception()
-    if not settled_late or context is None:
+    if not settled_late or generation is None:
         return
-    user_id, generation = context
     if error is None:
         log.debug(
-            "Credential filesystem mutation for user %s generation %d settled after timeout",
-            user_id,
+            "Credential filesystem mutation generation %d settled after timeout",
             generation,
         )
         return
     log.warning(
-        "Credential filesystem mutation for user %s generation %d failed after timeout: %s",
-        user_id,
+        "Credential filesystem mutation generation %d failed after timeout",
         generation,
-        error,
     )
 
 
 def _retain_credential_mutation_task(
-    task: asyncio.Task[None], context: tuple[str, int] | None = None
+    task: asyncio.Task[None], generation: int | None = None
 ) -> None:
     """Keep one mutation task alive and guarantee exception retrieval."""
     _retained_credential_mutation_tasks.add(task)
-    if context is not None:
-        _retained_credential_mutation_contexts[task] = context
+    if generation is not None:
+        _retained_credential_mutation_contexts[task] = generation
     task.add_done_callback(_consume_retained_credential_mutation_task)
 
 
@@ -159,7 +154,7 @@ async def _await_retained_task(task: asyncio.Task[None], cancellation_failure: s
     except Exception:
         if cancellation is None:
             raise
-        log.exception(cancellation_failure)
+        log.error(cancellation_failure)
     if cancellation is not None:
         raise cancellation
 
@@ -200,7 +195,7 @@ async def _credential_mutation(user_id: str) -> AsyncIterator[int]:
         indeterminate = True
         _settle_abandoned_mutation_after_task(error.task, user_id, token)
         raise _sanitized_http_error(
-            f"Credential filesystem mutation for user {user_id}",
+            "Credential filesystem mutation",
             error,
             503,
             _CREDENTIAL_MUTATION_ERROR_DETAIL,
@@ -218,7 +213,7 @@ async def _credential_mutation(user_id: str) -> AsyncIterator[int]:
                 )
             except _CredentialMutationSettlementTimeout as error:
                 raise _sanitized_http_error(
-                    f"Credential mutation final sweep for user {user_id}",
+                    "Credential mutation final sweep",
                     error,
                     503,
                     _CREDENTIAL_MUTATION_ERROR_DETAIL,
@@ -236,12 +231,8 @@ async def auth_status(user_id: str = Query(...)) -> JsonObject:
     try:
         _get_ytmusic(user_id)
         return {"authenticated": True}
-    except Exception as e:
-        log.exception(
-            "Stored credentials failed to load for user %s: %s",
-            user_id,
-            e,
-        )
+    except Exception:
+        log.error("Stored credentials failed to load")
         return {
             "authenticated": False,
             "reason": "Stored credentials failed to load",
@@ -275,11 +266,10 @@ async def auth_restore(req: Request, user_id: str = Query(...)) -> JsonObject:
             oauth_json,
             client_id,
             client_secret,
-            user_id=user_id,
             generation=generation,
         )
 
-    log.info(f"OAuth credentials restored for user {user_id}")
+    log.info("OAuth credentials restored")
     return {"status": "ok", "message": "OAuth credentials restored"}
 
 
@@ -290,11 +280,10 @@ async def auth_clear(user_id: str = Query(...)) -> JsonObject:
         await _await_credential_filesystem_mutation(
             _clear_credential_files,
             user_id,
-            user_id=user_id,
             generation=generation,
         )
 
-    log.info(f"OAuth credentials cleared for user {user_id}")
+    log.info("OAuth credentials cleared")
     return {"status": "ok", "message": "OAuth credentials removed"}
 
 
@@ -310,7 +299,7 @@ async def auth_device_code(req: DeviceCodeRequest) -> JsonObject:
             client_secret=req.client_secret,
         )
         code = await asyncio.to_thread(oauth_creds.get_code)
-        log.info(f"Device code flow initiated, user_code: {code.get('user_code')}")
+        log.info("Device code flow initiated")
         return {
             "device_code": code["device_code"],
             "user_code": code["user_code"],
@@ -327,79 +316,82 @@ async def auth_device_code(req: DeviceCodeRequest) -> JsonObject:
         ) from e
 
 
+_POLL_DELAYS = ("authorization_pending", "slow_down")
+_POLL_ERRORS = {
+    "invalid_grant": "The sign-in code has expired or was already used. Please start over.",
+    "expired_token": "The sign-in code has expired. Please start over.",
+    "access_denied": "Access was denied. Please try again and click 'Allow' on the Google page.",
+    "invalid_client": "OAuth client credentials are invalid. Please ask your admin to check the Client ID and Secret.",
+}
+
+
+def _poll_error(code: object) -> JsonObject:
+    """Only return known delay reasons and fixed messages."""
+    if isinstance(code, str) and code in _POLL_DELAYS:
+        return {"status": "pending", "error": code}
+    log.warning("Device code poll rejected")
+    message = _POLL_ERRORS.get(code) if isinstance(code, str) else None
+    return {"status": "error", "error": message or "Authorization failed. Please try again."}
+
+
+def _poll_exception(error: Exception) -> JsonObject:
+    """The SDK can also report OAuth errors through its exception message."""
+    text = str(error).lower()
+    for code in (*_POLL_DELAYS, *_POLL_ERRORS):
+        if code in text:
+            return _poll_error(code)
+    raise _sanitized_http_error(
+        "Device code poll", error, 500, "Failed to poll device code"
+    ) from error
+
+
+async def _save_device_credentials(
+    user_id: str, req: DeviceCodePollRequest, token: dict[str, Any]
+) -> JsonObject:
+    """Install device credentials without retaining the provider reply in diagnostics."""
+    token_json = json.dumps(token, indent=True, allow_nan=False)
+    async with _credential_mutation(user_id) as generation:
+        await _await_credential_filesystem_mutation(
+            _write_credential_files,
+            user_id,
+            token_json,
+            req.client_id,
+            req.client_secret,
+            generation=generation,
+        )
+    log.info("Device code flow completed")
+    return {"status": "success", "oauth_json": token_json}
+
+
 @app.post("/auth/device-code/poll")
 async def auth_device_code_poll(
     req: DeviceCodePollRequest, user_id: str = Query(...)
 ) -> JsonObject:
-    """
-    Poll for device code authorization completion.
-    Returns the OAuth token JSON when the user completes authorization,
-    or a pending status if still waiting.
-    """
-    # User-friendly error descriptions
-    ERROR_MESSAGES = {
-        "invalid_grant": "The sign-in code has expired or was already used. Please start over.",
-        "expired_token": "The sign-in code has expired. Please start over.",
-        "access_denied": "Access was denied. Please try again and click 'Allow' on the Google page.",
-        "invalid_client": "OAuth client credentials are invalid. Please ask your admin to check the Client ID and Secret.",
-    }
-
+    """Return a pending status, a safe rejection, or the newly installed OAuth token."""
     try:
         oauth_creds = OAuthCredentials(
             client_id=req.client_id,
             client_secret=req.client_secret,
         )
-        token = cast(
-            dict[str, Any], await asyncio.to_thread(oauth_creds.token_from_code, req.device_code)
-        )
-
-        # Check if we got an error (authorization_pending, slow_down, etc.)
-        if "error" in token:
-            error = token["error"]
-            if error in ("authorization_pending", "slow_down"):
-                return {"status": "pending", "error": error}
-            friendly = ERROR_MESSAGES.get(
-                error, f"Authorization failed ({error}). Please try again."
-            )
-            log.error(f"Device code poll error: {error}")
-            return {"status": "error", "error": friendly}
-
-        # Success — we have a token. Save it for this user.
-        token_json = json.dumps(dict(token), indent=True)
-        async with _credential_mutation(user_id) as generation:
-            await _await_credential_filesystem_mutation(
-                _write_credential_files,
-                user_id,
-                token_json,
-                req.client_id,
-                req.client_secret,
-                user_id=user_id,
-                generation=generation,
-            )
-
-        log.info(f"Device code flow completed for user {user_id}")
-
-        return {
-            "status": "success",
-            "oauth_json": token_json,
-        }
+        token: object = await asyncio.to_thread(oauth_creds.token_from_code, req.device_code)
     except HTTPException:
         raise
-    except Exception as e:
-        error_str = str(e).lower()
-        # ytmusicapi raises exceptions for pending states too
-        if "authorization_pending" in error_str:
-            return {"status": "pending", "error": "authorization_pending"}
+    except Exception as error:
+        return _poll_exception(error)
 
-        # Check for known error types in exception messages
-        for error_key, friendly_msg in ERROR_MESSAGES.items():
-            if error_key in error_str:
-                log.warning(f"Device code poll error for user {user_id}: {error_key}")
-                return {"status": "error", "error": friendly_msg}
-
-        raise _sanitized_http_error(
-            f"Device code poll for user {user_id}",
-            e,
-            500,
-            "Failed to poll device code",
-        ) from e
+    if isinstance(token, dict) and "error" in token:
+        return _poll_error(token["error"])
+    # RFC 6749 section 5.1 requires an access token on a successful exchange.
+    if not isinstance(token, dict):
+        return _poll_error(None)
+    access = token.get("access_token")
+    if not isinstance(access, str) or not access.strip():
+        return _poll_error(None)
+    try:
+        return await _save_device_credentials(user_id, req, token)
+    except HTTPException:
+        raise
+    except Exception:
+        # The provider has completed this exchange. Replaying the code cannot repair it.
+        log.error("Device credentials could not be stored")
+        return _poll_error(None)

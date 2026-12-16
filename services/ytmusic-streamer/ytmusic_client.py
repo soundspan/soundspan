@@ -129,81 +129,64 @@ def _invalidate_public_ytmusic(strategy: Literal["tv", "native"]) -> None:
         _public_ytmusic_instances.pop(strategy, None)
 
 
+def _build_authenticated_client(
+    user_id: str, oauth_path: Path, session: requests.Session
+) -> YTMusic:
+    """Load the optional per-user client settings on the same bounded transport."""
+    credentials = _client_creds_file(user_id)
+    if not credentials.exists():
+        return YTMusic(str(oauth_path), language=YTMUSIC_LANGUAGE, requests_session=session)
+    data = json.loads(credentials.read_text())
+    oauth = OAuthCredentials(
+        client_id=data["client_id"], client_secret=data["client_secret"], session=session
+    )
+    return YTMusic(
+        str(oauth_path),
+        oauth_credentials=oauth,
+        language=YTMUSIC_LANGUAGE,
+        requests_session=session,
+    )
+
+
+def _load_ytmusic(user_id: str, oauth_path: Path) -> YTMusic:
+    """Transfer ownership of the session only after initialization succeeds."""
+    json.loads(oauth_path.read_text())
+    session = _build_ytmusic_requests_session()
+    try:
+        client = _build_authenticated_client(user_id, oauth_path, session)
+        # WORKAROUND(#813): WEB_REMIX can reject OAuth requests. TVHTML5
+        # responses use the separate TV search parser.
+        if _resolve_user_search_strategy(user_id) == "tv":
+            _apply_tv_client_context(client)
+        return client
+    except Exception:
+        session.close()
+        raise
+
+
 def _get_ytmusic(user_id: str) -> YTMusic:
     """Get or create an authenticated YTMusic instance for a specific user."""
     with _ytmusic_instances_lock:
         existing = _ytmusic_instances.get(user_id)
     if existing:
         return existing
-
     oauth_path = _oauth_file(user_id)
-    if oauth_path.exists():
-        try:
-            # Read the oauth JSON to check if it has custom client credentials
-            json.loads(oauth_path.read_text())
-
-            # Build OAuthCredentials if client_id/client_secret are stored alongside
-            request_session = _build_ytmusic_requests_session()
-            oauth_creds = None
-            creds_path = _client_creds_file(user_id)
-            if creds_path.exists():
-                creds_data = json.loads(creds_path.read_text())
-                oauth_creds = OAuthCredentials(
-                    client_id=creds_data["client_id"],
-                    client_secret=creds_data["client_secret"],
-                    session=request_session,
-                )
-
-            if oauth_creds:
-                yt = YTMusic(
-                    str(oauth_path),
-                    oauth_credentials=oauth_creds,
-                    language=YTMUSIC_LANGUAGE,
-                    requests_session=request_session,
-                )
-            else:
-                yt = YTMusic(
-                    str(oauth_path),
-                    language=YTMUSIC_LANGUAGE,
-                    requests_session=request_session,
-                )
-
-            client_mode = _resolve_user_search_strategy(user_id)
-            if client_mode == "tv":
-                # ── WORKAROUND(#813) START ──────────────────────────────
-                # Google broke OAuth + WEB_REMIX since ~Aug 29 2025.
-                # Switching the client context to TVHTML5 v7 makes OAuth
-                # requests succeed. The response format is different (TV
-                # renderers instead of musicShelfRenderer), so we use a
-                # custom search parser (_tv_search) below.
-                #
-                # Original values (set by ytmusicapi's initialize_context()):
-                #   clientName    = "WEB_REMIX"
-                #   clientVersion = "1.yyyymmdd.xx.xx"  (auto-detected)
-                #   yt.params     = "?alt=json&key=<INNERTUBE_API_KEY>"
-                _apply_tv_client_context(yt)
-                # ── WORKAROUND(#813) END ────────────────────────────────
-
-            with _ytmusic_instances_lock:
-                _ytmusic_instances[user_id] = yt
-            log.info(
-                "Loaded YTMusic for user %s (search_strategy=%s, configured_mode=%s)",
-                user_id,
-                client_mode,
-                SEARCH_MODE,
-            )
-            return yt
-        except Exception as e:
-            log.error(f"Failed to load OAuth for user {user_id}: {e}")
-            raise HTTPException(
-                status_code=401,
-                detail="OAuth credentials invalid. Please re-authenticate.",
-            )
-
-    raise HTTPException(
-        status_code=401,
-        detail="Not authenticated. Please set up OAuth first.",
-    )
+    if not oauth_path.exists():
+        raise HTTPException(
+            status_code=401,
+            detail="Not authenticated. Please set up OAuth first.",
+        )
+    try:
+        client = _load_ytmusic(user_id, oauth_path)
+    except Exception:
+        raise HTTPException(
+            status_code=401,
+            detail="OAuth credentials invalid. Please re-authenticate.",
+        ) from None
+    with _ytmusic_instances_lock:
+        _ytmusic_instances[user_id] = client
+    log.info("Loaded authenticated YTMusic client")
+    return client
 
 
 def _invalidate_ytmusic(user_id: str) -> None:
@@ -244,79 +227,45 @@ def _is_oauth_auth_error(err: Exception) -> bool:
     return any(marker in message for marker in markers)
 
 
+def _retry_authenticated(user_id: str, func: Callable[[YTMusic], Any]) -> Any:
+    """Reload once, preserving unrelated provider and transport failures."""
+    try:
+        refreshed = _get_ytmusic(user_id)
+        return func(refreshed)
+    except Exception as error:
+        if not _is_oauth_auth_error(error):
+            raise
+        if not isinstance(error, HTTPException):
+            _invalidate_ytmusic(user_id)
+        raise HTTPException(
+            status_code=401,
+            detail="OAuth credentials expired or invalid. Please re-authenticate.",
+        ) from None
+
+
 def _run_ytmusic_with_auth_retry(
     user_id: str,
     operation: str,
     func: Callable[[YTMusic], Any],
 ) -> Any:
-    """
-    Execute a YTMusic call with one invalidate/reload retry on auth errors.
-    """
-    yt = _get_ytmusic(user_id)
-
+    """Retry once on client fallback or credential failure without logging request data."""
+    client = _get_ytmusic(user_id)
     try:
-        return func(yt)
+        return func(client)
     except Exception as first_err:
-        # In auto mode, transparently migrate users to TV strategy when the
-        # known #813 invalid-argument failure appears on non-search calls.
         if (
             SEARCH_MODE == "auto"
             and user_id not in _ytmusic_auto_tv_fallback_users
             and _is_issue_813_invalid_argument_error(first_err)
         ):
-            log.warning(
-                "Detected ytmusicapi #813 signature during %s for user %s; "
-                "switching this user to TV fallback and retrying once.",
-                operation,
-                user_id,
-            )
+            log.warning("YouTube Music client rejected, switching to TV fallback and retrying once")
             _ytmusic_auto_tv_fallback_users.add(user_id)
-            _invalidate_ytmusic(user_id)
-            try:
-                fallback_client = _get_ytmusic(user_id)
-                return func(fallback_client)
-            except HTTPException as retry_http:
-                if retry_http.status_code == 401:
-                    raise HTTPException(
-                        status_code=401,
-                        detail="OAuth credentials expired or invalid. Please re-authenticate.",
-                    )
-                raise
-            except Exception as retry_err:
-                if _is_oauth_auth_error(retry_err):
-                    _invalidate_ytmusic(user_id)
-                    raise HTTPException(
-                        status_code=401,
-                        detail="OAuth credentials expired or invalid. Please re-authenticate.",
-                    )
-                raise
-
-        if not _is_oauth_auth_error(first_err):
+        elif _is_oauth_auth_error(first_err):
+            log.warning("OAuth issue, reloading credentials and retrying once")
+        else:
             raise
-
-        log.warning(
-            f"OAuth issue during {operation} for user {user_id}; reloading credentials and retrying once: {first_err}"
-        )
-        _invalidate_ytmusic(user_id)
-
-        try:
-            refreshed = _get_ytmusic(user_id)
-            return func(refreshed)
-        except HTTPException as retry_http:
-            if retry_http.status_code == 401:
-                raise HTTPException(
-                    status_code=401,
-                    detail="OAuth credentials expired or invalid. Please re-authenticate.",
-                )
-            raise
-        except Exception as retry_err:
-            if _is_oauth_auth_error(retry_err):
-                _invalidate_ytmusic(user_id)
-                raise HTTPException(
-                    status_code=401,
-                    detail="OAuth credentials expired or invalid. Please re-authenticate.",
-                )
-            raise
+    _invalidate_ytmusic(user_id)
+    return _retry_authenticated(user_id, func)
 
 
 def _is_issue_813_invalid_argument_error(err: Exception) -> bool:

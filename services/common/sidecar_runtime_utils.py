@@ -184,13 +184,12 @@ def sanitized_http_error(
     status: int,
     detail: str,
 ) -> HTTPException:
-    """Log full exception detail and return a generic client-facing error."""
-    logger.error(
-        "%s failed: %s",
-        operation,
-        exc,
-        exc_info=True,  # noqa: LOG014 -- callers invoke this from active exception handlers
-    )
+    """Log only the caller's fixed public message and HTTP status.
+
+    Operation labels can contain queries or URLs. Provider exceptions can also
+    carry credentials in their arguments, chained errors and tracebacks.
+    """
+    logger.error("HTTP %d: %s", status, detail)
     return HTTPException(status_code=status, detail=detail)
 
 

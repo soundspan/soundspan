@@ -1,4 +1,4 @@
-"""Future contract for sanitizing internal errors in HTTP responses."""
+"""Protect HTTP errors and service logs from provider data."""
 
 from __future__ import annotations
 
@@ -12,10 +12,10 @@ from httpx import AsyncClient
 MARKER = "sekrit-token-abc123"
 
 
-def test_shared_http_error_logs_detail_and_returns_generic_exception(
+def test_shared_http_error_logs_public_detail_only(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Keep provider details in logs while returning only the stable client detail."""
+    """Log one safe failure without retaining operation arguments or an exception."""
     from services.common.sidecar_runtime_utils import sanitized_http_error
 
     logger = logging.getLogger("tidal-shared-error-test")
@@ -23,11 +23,18 @@ def test_shared_http_error_logs_detail_and_returns_generic_exception(
         try:
             raise RuntimeError(MARKER)
         except RuntimeError as error:
-            result = sanitized_http_error(logger, "shared operation", error, 502, "Safe detail")
+            result = sanitized_http_error(
+                logger, "shared operation " + MARKER, error, 502, "Safe detail"
+            )
 
     assert result.status_code == 502
     assert result.detail == "Safe detail"
-    assert MARKER in caplog.text
+    records = [record for record in caplog.records if record.name == logger.name]
+    assert len(records) == 1
+    assert "Safe detail" in records[0].getMessage()
+    assert "502" in records[0].getMessage()
+    assert MARKER not in caplog.text + repr(records[0].args)
+    assert records[0].exc_info is None
 
 
 def test_shared_pool_warning_filter_throttles_repeated_warnings(
@@ -123,7 +130,8 @@ async def test_search_api_error_sanitized(
 
     assert resp.status_code == 500
     assert MARKER not in resp.text
-    assert MARKER in caplog.text
+    assert MARKER not in caplog.text
+    assert "TIDAL search failed" in caplog.text
 
 
 @pytest.mark.anyio
