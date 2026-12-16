@@ -35,6 +35,8 @@ import {
     type ListenTogetherSessionSnapshot,
 } from "./listen-together-session";
 import { toast } from "sonner";
+import { AudioWaveform } from "lucide-react";
+import { applyVibeQueue } from "./audio/vibeQueue";
 import {
     computePlayNowInsertion,
     computePodcastContextPlacement,
@@ -169,6 +171,58 @@ async function submitGroupTracks(
                       "Failed to add track to Listen Together queue"),
         );
     }
+}
+
+const noVibeMatch = { success: false, trackCount: 0 } as const;
+
+async function addVibeToGroup(ids: string[], isCurrent: () => boolean) {
+    const tracks = Array.from(new Set(ids));
+    const label = tracks.length === 1 ? "1 song" : `${tracks.length} songs`;
+    if (
+        !window.confirm(
+            `You're in a Listen Together group. Match Vibe will add ${label} to the shared queue. Continue?`,
+        )
+    ) {
+        toast.info("Match Vibe cancelled");
+        return noVibeMatch;
+    }
+    // A confirmed write still belongs to this listener and group if another lookup starts.
+    try {
+        const result = await listenTogetherSocket.addToQueue(tracks);
+        if (!isCurrent()) return noVibeMatch;
+        showQueueResult(result, "Added 1 track to group queue");
+        return {
+            success: result.acceptedCount > 0,
+            trackCount: result.acceptedCount,
+        };
+    } catch (error) {
+        if (isCurrent()) reportVibeFailure(error);
+        return noVibeMatch;
+    }
+}
+
+function showVibeMatch(count: number, selected: boolean) {
+    if (selected) {
+        toast.success(`Match Vibe: found ${count} similar tracks`);
+        return;
+    }
+    toast.success("Vibe mode on", {
+        description: `${count} similar tracks queued`,
+        icon: <AudioWaveform className="w-4 h-4 text-brand-hover" />,
+    });
+}
+
+function reportVibeFailure(error: unknown, automatic = false) {
+    const status =
+        error instanceof Error &&
+        "status" in error &&
+        typeof error.status === "number"
+            ? error.status
+            : null;
+    sharedFrontendLogger
+        .child("Vibe")
+        .error("Failed to match vibe", { status });
+    if (!automatic) toast.error("Failed to match vibe");
 }
 
 function withSeekProgress<T extends Audiobook | Podcast>(
@@ -463,6 +517,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                 state.setVibeQueueIds([]);
             }
 
+            activeQueueMediaIdRef.current = track.id;
             resetPersistedTrackStartPosition(keys, track.id);
             state.setPlaybackType("track");
             state.setCurrentTrack(track);
@@ -1851,131 +1906,61 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
         toggleMute,
     } = useVolumeModeControls(volumeMode);
 
-    // Vibe mode controls - uses CLAP similarity API
-    const startVibeMode = useCallback(async (): Promise<{
-        success: boolean;
-        trackCount: number;
-    }> => {
-        const currentTrack = state.currentTrack;
-        if (!storage.isCurrent() || !currentTrack?.id) {
-            return { success: false, trackCount: 0 };
-        }
-
-        try {
-            const response = await api.getVibeSimilarTracks(
-                currentTrack.id,
-                50,
-            );
-
-            if (!storage.isCurrent() || !response.tracks?.length) {
-                return { success: false, trackCount: 0 };
-            }
-
-            const ltSession = getActiveListenTogetherSession();
-            if (ltSession) {
-                const queueIds = [
-                    currentTrack.id,
-                    ...response.tracks.map((t) => t.id),
-                ];
-                const uniqueQueueIds = Array.from(new Set(queueIds));
-
-                if (typeof window !== "undefined") {
-                    const trackLabel =
-                        uniqueQueueIds.length === 1
-                            ? "1 song"
-                            : `${uniqueQueueIds.length} songs`;
-                    const confirmed = window.confirm(
-                        `You're in a Listen Together group. Match Vibe will add ${trackLabel} to the shared queue. Continue?`,
-                    );
-                    if (!confirmed) {
-                        toast.info("Match Vibe cancelled");
-                        return { success: false, trackCount: 0 };
-                    }
+    const pendingVibe = useRef<{ id: string } | null>(null);
+    const startVibeMode = useCallback<
+        AudioControlsContextType["startVibeMode"]
+    >(
+        async ({ track, automatic } = {}) => {
+            const seed = track ?? state.currentTrack;
+            if (!storage.isCurrent() || !seed?.id) return noVibeMatch;
+            const group = getActiveListenTogetherSession();
+            if (automatic && (group || pendingVibe.current?.id === seed.id))
+                return noVibeMatch;
+            const request = { id: seed.id };
+            pendingVibe.current = request;
+            if (track && !group) playTrack(track);
+            const sameGroup = listenTogetherSocket.captureMembership();
+            const sameOwner = () => storage.isCurrent() && sameGroup();
+            const isCurrent = () =>
+                pendingVibe.current === request &&
+                sameOwner() &&
+                (group !== null || activeQueueMediaIdRef.current === seed.id);
+            try {
+                const response = await api.getVibeSimilarTracks(seed.id, 50);
+                if (!isCurrent()) return noVibeMatch;
+                if (!response.tracks.length) {
+                    if (!automatic)
+                        toast.error("Couldn't find matching tracks");
+                    return noVibeMatch;
                 }
-
-                const queueResult =
-                    await listenTogetherSocket.addToQueue(uniqueQueueIds);
-                if (!storage.isCurrent())
-                    return { success: false, trackCount: 0 };
-                showQueueResult(queueResult, "Added 1 track to group queue");
-                return {
-                    success: queueResult.acceptedCount > 0,
-                    trackCount: queueResult.acceptedCount,
-                };
+                if (group) {
+                    return addVibeToGroup(
+                        [seed.id, ...response.tracks.map((t) => t.id)],
+                        sameOwner,
+                    );
+                }
+                applyVibeQueue(state, seed, response);
+                const trackCount = response.tracks.length;
+                if (!automatic) showVibeMatch(trackCount, Boolean(track));
+                return { success: true, trackCount };
+            } catch (error) {
+                if (isCurrent()) reportVibeFailure(error, automatic);
+                return noVibeMatch;
+            } finally {
+                if (pendingVibe.current === request) pendingVibe.current = null;
             }
-
-            // Disable shuffle when vibe mode starts - vibe queue is sorted by similarity
-            state.setIsShuffle(false);
-            state.setShuffleIndices([]);
-
-            // Build queue IDs including current track
-            const queueIds = [
-                currentTrack.id,
-                ...response.tracks.map((t) => t.id),
-            ];
-
-            // Map API response to Track format for the queue (with audio features for vibe badge)
-            const vibeTracks: Track[] = response.tracks.map((t) => ({
-                id: t.id,
-                title: t.title,
-                duration: t.duration,
-                artist: { name: t.artist.name, id: t.artist.id },
-                album: {
-                    title: t.album.title,
-                    coverArt: t.album.coverUrl || undefined,
-                    id: t.album.id,
-                },
-                audioFeatures: t.audioFeatures,
-            }));
-
-            // Set vibe mode state — use source features from the API response
-            state.setVibeMode(true);
-            state.setVibeSourceFeatures(
-                response.sourceFeatures || currentTrack.audioFeatures || null,
-            );
-            state.setVibeQueueIds(queueIds);
-
-            // Build new queue: current track (with source features) + similar tracks
-            state.setQueue((prev) => {
-                const current = prev[state.currentIndex];
-                const base =
-                    current && !isEpisodeQueueItem(current)
-                        ? current
-                        : currentTrack;
-                const enriched = response.sourceFeatures
-                    ? {
-                          ...base,
-                          audioFeatures: {
-                              ...base.audioFeatures,
-                              ...response.sourceFeatures,
-                          },
-                      }
-                    : base;
-                return [enriched, ...vibeTracks];
-            });
-
-            // Reset index to 0 (current track is now at index 0)
-            state.setCurrentIndex(0);
-
-            return { success: true, trackCount: response.tracks.length };
-        } catch (error) {
-            if (!storage.isCurrent()) return { success: false, trackCount: 0 };
-            sharedFrontendLogger.error(
-                "[Vibe] Failed to get similar tracks:",
-                error,
-            );
-            if (error instanceof Error) {
-                toast.error(error.message);
-            }
-            return { success: false, trackCount: 0 };
-        }
-    }, [storage, state, getActiveListenTogetherSession]);
+        },
+        [storage, state, playTrack, getActiveListenTogetherSession],
+    );
 
     const stopVibeMode = useCallback(() => {
+        if (!storage.isCurrent()) return;
+        pendingVibe.current = null;
         state.setVibeMode(false);
         state.setVibeSourceFeatures(null);
         state.setVibeQueueIds([]);
-    }, [state]);
+        toast.success("Vibe mode off");
+    }, [storage, state]);
 
     // Memoize the entire context value
     const value = useMemo(

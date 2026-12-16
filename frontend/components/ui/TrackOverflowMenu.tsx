@@ -216,17 +216,7 @@ export function TrackOverflowMenu({
         async (e: React.MouseEvent) => {
             e.stopPropagation();
             closeMenu();
-            // Play the track first, then start vibe mode
-            controls.playTrack(track);
-            // Small delay to let the track load before starting vibe
-            setTimeout(async () => {
-                const result = await controls.startVibeMode();
-                if (result.success) {
-                    toast.success(
-                        `Match Vibe: found ${result.trackCount} similar tracks`,
-                    );
-                }
-            }, 500);
+            await controls.startVibeMode({ track });
         },
         [track, controls, closeMenu],
     );

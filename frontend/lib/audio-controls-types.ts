@@ -76,6 +76,10 @@ export interface AudioControlsContextType {
     returnToPreviousMode: () => void;
     setVolume: (volume: number) => void;
     toggleMute: () => void;
-    startVibeMode: () => Promise<{ success: boolean; trackCount: number }>;
+    /** Match the selected track or the current song. Automatic requests suppress notices. */
+    startVibeMode: (options?: {
+        track?: Track;
+        automatic?: boolean;
+    }) => Promise<{ success: boolean; trackCount: number }>;
     stopVibeMode: () => void;
 }

@@ -8,7 +8,7 @@ import {
     type TestContext,
 } from "node:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
-import { act, createElement } from "react";
+import { act, createElement, useEffect } from "react";
 import { toast } from "sonner";
 import { createPlaybackStorageKeys } from "../../lib/playbackStorage";
 
@@ -45,7 +45,7 @@ const api = {
     getTrack: mock.fn(async () => track),
     getAudiobook: mock.fn(async (): Promise<unknown> => null),
     getPodcast: mock.fn(async (): Promise<unknown> => null),
-    getVibeSimilarTracks: mock.fn(async () => ({ tracks: [older] })),
+    getVibeSimilarTracks: mock.fn(async (_id: string) => ({ tracks: [older] })),
     savePlaybackState: mock.fn(async (_data: unknown) => null),
     clearPlaybackState: mock.fn(async () => {}),
 };
@@ -70,15 +70,28 @@ async function createPlayer() {
         output: useAudioVolumeMode(),
     });
     const playerRef: { current?: ReturnType<typeof usePlayerSnapshot> } = {};
-    function Probe() {
-        playerRef.current = usePlayerSnapshot();
+    function Probe({ autoMatch }: { autoMatch: boolean }) {
+        const snapshot = usePlayerSnapshot();
+        playerRef.current = snapshot;
+        const { currentTrack, currentIndex, queue } = snapshot.state;
+        const { startVibeMode } = snapshot.controls;
+        useEffect(() => {
+            if (autoMatch && currentTrack && currentIndex === queue.length - 1)
+                void startVibeMode({ automatic: true });
+        }, [
+            autoMatch,
+            currentTrack,
+            currentIndex,
+            queue.length,
+            startVibeMode,
+        ]);
         return null;
     }
     function read() {
         assert.ok(playerRef.current);
         return playerRef.current;
     }
-    async function open(userId: string) {
+    async function open(userId: string, autoMatch = false) {
         session++;
         await act(async () =>
             root.render(
@@ -91,7 +104,7 @@ async function createPlayer() {
                         createElement(
                             AudioControlsProvider,
                             null,
-                            createElement(Probe),
+                            createElement(Probe, { autoMatch }),
                         ),
                     ),
                 ),
@@ -555,6 +568,246 @@ test("late queue results cannot show track titles or errors to the next listener
     assert.equal(error.mock.callCount(), 0);
 });
 
+test("Match Vibe plays the selected track and builds from that seed", async () => {
+    api.getPlaybackState.mock.mockImplementation(async () => server);
+    await player.open("one");
+    const selected = { ...track, id: "selected" };
+    await act(async () => {
+        await player.read().controls.startVibeMode({ track: selected });
+    });
+    const { state } = player.read();
+    assert.equal(
+        api.getVibeSimilarTracks.mock.calls[0]?.arguments[0],
+        selected.id,
+    );
+    assert.equal(state.currentTrack?.id, selected.id);
+    assert.deepEqual(
+        state.queue.map((item) => item.id),
+        [selected.id, older.id],
+    );
+    assert.equal(state.vibeMode, true);
+});
+
+test("a late vibe lookup cannot replace a newly selected song", async () => {
+    api.getPlaybackState.mock.mockImplementation(async () => server);
+    const response = Promise.withResolvers<{ tracks: (typeof track)[] }>();
+    api.getVibeSimilarTracks.mock.mockImplementationOnce(
+        () => response.promise,
+    );
+    await player.open("one");
+    const pending = player.read().controls.startVibeMode();
+    await act(async () => player.read().controls.playTrack(older));
+    await act(async () => {
+        response.resolve({ tracks: [track] });
+        await pending;
+    });
+    const { state } = player.read();
+    assert.equal(state.currentTrack?.id, older.id);
+    assert.deepEqual(
+        state.queue.map((item) => item.id),
+        [older.id],
+    );
+    assert.equal(state.vibeMode, false);
+});
+
+test("a queue-end effect matches the song rendered in that commit", async () => {
+    await player.open("one", true);
+    await act(async () => player.read().controls.playTracks([track, older]));
+    await act(async () => player.read().controls.next());
+    assert.equal(
+        api.getVibeSimilarTracks.mock.calls[0]?.arguments[0],
+        older.id,
+    );
+    assert.equal(player.read().state.vibeMode, true);
+});
+
+test("playing a menu seed cannot trigger a second automatic match", async () => {
+    await player.open("one", true);
+    const response = Promise.withResolvers<{ tracks: (typeof track)[] }>();
+    api.getVibeSimilarTracks.mock.mockImplementationOnce(
+        () => response.promise,
+    );
+    const { controls } = player.read();
+    let pending: ReturnType<typeof controls.startVibeMode> | undefined;
+    await act(async () => {
+        pending = controls.startVibeMode({ track });
+    });
+    await act(async () => {
+        response.resolve({ tracks: [older] });
+        await pending;
+    });
+    assert.equal(api.getVibeSimilarTracks.mock.callCount(), 1);
+    assert.equal(player.read().state.vibeMode, true);
+});
+
+test("stopping Vibe discards an outstanding automatic match", async () => {
+    await player.open("one");
+    await act(async () => {
+        await player.read().controls.startVibeMode({ track });
+    });
+    const response = Promise.withResolvers<{ tracks: (typeof track)[] }>();
+    api.getVibeSimilarTracks.mock.mockImplementationOnce(
+        () => response.promise,
+    );
+    const pending = player.read().controls.startVibeMode({ automatic: true });
+    await act(async () => player.read().controls.stopVibeMode());
+    await act(async () => {
+        response.resolve({ tracks: [older] });
+        await pending;
+    });
+    assert.equal(player.read().state.vibeMode, false);
+});
+
+test("automatic matching keeps the playing queue entry's playback measurements", async () => {
+    await player.open("one");
+    await act(async () => player.read().controls.playTrack(track));
+    await act(async () =>
+        player.read().state.setQueue([{ ...track, loudnessLufs: -16 }]),
+    );
+    await act(async () => {
+        await player.read().controls.startVibeMode({ automatic: true });
+    });
+    const first = player.read().state.queue[0];
+    assert.ok(first && first.itemType !== "episode");
+    assert.equal(first.loudnessLufs, -16);
+});
+
+test("automatic matching stays quiet and manual matching reports one result", async (t) => {
+    api.getPlaybackState.mock.mockImplementation(async () => server);
+    await player.open("one");
+    const success = t.mock.method(toast, "success", () => "fixture");
+    const error = t.mock.method(toast, "error", () => "fixture");
+    await act(async () => {
+        await player.read().controls.startVibeMode({ automatic: true });
+    });
+    assert.equal(success.mock.callCount(), 0);
+    await act(async () => {
+        await player.read().controls.startVibeMode();
+    });
+    assert.deepEqual(
+        success.mock.calls.map((call) => call.arguments[0]),
+        ["Vibe mode on"],
+    );
+    api.getVibeSimilarTracks.mock.mockImplementationOnce(async () => ({
+        tracks: [],
+    }));
+    await player.read().controls.startVibeMode();
+    assert.deepEqual(
+        error.mock.calls.map((call) => call.arguments[0]),
+        ["Couldn't find matching tracks"],
+    );
+});
+
+test("failed Vibe requests report status without exposing response details", async (t) => {
+    await player.open("one");
+    await act(async () => player.read().controls.playTrack(track));
+    const { frontendLogger } = await import("../../lib/logger");
+    const logger = frontendLogger.child("fixture");
+    const logged = t.mock.method(logger, "error", () => {});
+    t.mock.method(frontendLogger, "child", () => logger);
+    const notice = t.mock.method(toast, "error", () => "fixture");
+    for (const automatic of [true, false]) {
+        api.getVibeSimilarTracks.mock.mockImplementationOnce(async () => {
+            throw Object.assign(new Error("private detail"), { status: 503 });
+        });
+        await player.read().controls.startVibeMode({ automatic });
+        assert.equal(notice.mock.callCount(), automatic ? 0 : 1);
+        assert.deepEqual(logged.mock.calls.at(-1)?.arguments, [
+            "Failed to match vibe",
+            { status: 503 },
+        ]);
+    }
+    assert.deepEqual(
+        notice.mock.calls.map((call) => call.arguments[0]),
+        ["Failed to match vibe"],
+    );
+});
+
+test("a group Match Vibe submits one confirmed selection and nothing on cancel", async (t) => {
+    api.getPlaybackState.mock.mockImplementation(async () => server);
+    await player.open("one");
+    const { socket } = await joinGroup(t);
+    const add = t.mock.method(socket, "addToQueue", async () => ({
+        ...accepted,
+        acceptedCount: 2,
+    }));
+    const success = t.mock.method(toast, "success", () => "fixture");
+    const info = t.mock.method(toast, "info", () => "fixture");
+    const selected = { ...track, id: "selected" };
+    const confirm = installVibePrompt(t);
+    const { controls } = player.read();
+    await controls.startVibeMode({ track: selected });
+    assert.equal(add.mock.callCount(), 0);
+    assert.deepEqual(
+        info.mock.calls.map((call) => call.arguments[0]),
+        ["Match Vibe cancelled"],
+    );
+    assert.equal(success.mock.callCount(), 0);
+    confirm.mock.mockImplementationOnce(() => true);
+    await controls.startVibeMode({ track: selected });
+    assert.equal(confirm.mock.callCount(), 2);
+    assert.deepEqual(
+        success.mock.calls.map((call) => call.arguments[0]),
+        ["Added 2 tracks to group queue"],
+    );
+    assert.deepEqual(
+        add.mock.calls.map((call) => call.arguments[0]),
+        [[selected.id, older.id]],
+    );
+    assert.equal(player.read().state.currentTrack?.id, track.id);
+});
+
+test("a second match cannot hide the acknowledgement of a confirmed group write", async (t) => {
+    await player.open("one");
+    const { socket } = await joinGroup(t);
+    const posted = Promise.withResolvers<void>();
+    const ack = Promise.withResolvers<typeof accepted>();
+    t.mock.method(socket, "addToQueue", () => {
+        posted.resolve();
+        return ack.promise;
+    });
+    const success = t.mock.method(toast, "success", () => "fixture");
+    const confirm = installVibePrompt(t);
+    confirm.mock.mockImplementationOnce(() => true);
+    const { controls } = player.read();
+    const first = controls.startVibeMode({ track });
+    await posted.promise;
+    await controls.startVibeMode({ track: older });
+    ack.resolve(accepted);
+    assert.deepEqual(await first, { success: true, trackCount: 1 });
+    assert.equal(success.mock.callCount(), 1);
+});
+
+test("a vibe request cannot follow a listener into a replacement group", async (t) => {
+    api.getPlaybackState.mock.mockImplementation(async () => server);
+    const response = Promise.withResolvers<{ tracks: (typeof track)[] }>();
+    api.getVibeSimilarTracks.mock.mockImplementationOnce(
+        () => response.promise,
+    );
+    await player.open("one");
+    const { socket } = await joinGroup(t);
+    let current = true;
+    t.mock.method(socket, "captureMembership", () => () => current);
+    const confirm = installVibePrompt(t);
+    const pending = player.read().controls.startVibeMode();
+    current = false;
+    response.resolve({ tracks: [older] });
+    await pending;
+    assert.equal(confirm.mock.callCount(), 0);
+});
+
+function installVibePrompt(t: TestContext) {
+    const confirm = mock.fn(() => false);
+    Object.defineProperty(window, "confirm", {
+        configurable: true,
+        value: confirm,
+    });
+    t.after(() => {
+        Reflect.deleteProperty(window, "confirm");
+    });
+    return confirm;
+}
+
 test("a late vibe lookup cannot ask to update a different listener's group", async (t) => {
     const response = Promise.withResolvers<{ tracks: (typeof track)[] }>();
     api.getPlaybackState.mock.mockImplementation(async () => server);
@@ -565,14 +818,7 @@ test("a late vibe lookup cannot ask to update a different listener's group", asy
     const pending = player.read().controls.startVibeMode();
     await player.open("two");
     await joinGroup(t);
-    const confirm = mock.fn(() => false);
-    Object.defineProperty(window, "confirm", {
-        configurable: true,
-        value: confirm,
-    });
-    t.after(() => {
-        Reflect.deleteProperty(window, "confirm");
-    });
+    const confirm = installVibePrompt(t);
     response.resolve({ tracks: [older] });
     assert.deepEqual(await pending, { success: false, trackCount: 0 });
     assert.equal(confirm.mock.callCount(), 0);

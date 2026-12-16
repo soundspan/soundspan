@@ -1,4 +1,5 @@
 import { useCallback, useEffect, type MutableRefObject } from "react";
+import type { AudioControlsContextType } from "@/lib/audio-controls-types";
 import { useProviderStatus } from "@/hooks/useProviderStatus";
 import { isRemoteProviderConnected } from "@/lib/providerStatus";
 import { getListenTogetherSessionSnapshot } from "@/lib/listen-together-session";
@@ -22,7 +23,7 @@ export function useYtMusicAuth(
 
 interface UseAutoMatchVibeOptions {
     refs: PlaybackOrchestratorRefs;
-    startVibeMode: () => Promise<{ success: boolean; trackCount: number }>;
+    startVibeMode: AudioControlsContextType["startVibeMode"];
 }
 
 /** Returns the existing deduplicated automatic Vibe request callback. */
@@ -66,7 +67,7 @@ export function useAutoMatchVibe({
             autoMatchVibeTrackIdRef.current = seedTrackId;
             autoMatchVibeLastAttemptAtRef.current = now;
 
-            const request = startVibeMode()
+            const request = startVibeMode({ automatic: true })
                 .then((result) => result.success && result.trackCount > 0)
                 .catch((error) => {
                     sharedFrontendLogger.error(
