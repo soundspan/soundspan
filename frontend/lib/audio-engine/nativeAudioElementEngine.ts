@@ -41,6 +41,21 @@ import {
 } from "@/lib/audio-engine/iosStandalonePwaBridge";
 import { DEFAULT_AUDIO_VOLUME, clampAudioVolume } from "@/lib/audio-volume";
 import { frontendLogger as sharedFrontendLogger } from "@/lib/logger";
+import { streamFailureHint } from "./audioPlaybackTrackPolicy";
+
+const log = sharedFrontendLogger.child("NativeAudioEngine");
+
+function playFailureName(reason: unknown) {
+    const name = reason instanceof Error ? reason.name : null;
+    switch (name) {
+        case "AbortError":
+        case "NotAllowedError":
+        case "NotSupportedError":
+            return name;
+        default:
+            return "UnknownError";
+    }
+}
 
 /** Structural subset of HTMLAudioElement the engine drives (testable). */
 export interface NativeAudioElementLike {
@@ -154,7 +169,7 @@ const defaultTelemetry = (
     event: string,
     fields: Record<string, unknown>,
 ): void => {
-    sharedFrontendLogger.info("[NativeAudioEngine][Telemetry]", {
+    log.info("Playback telemetry", {
         engineMode: "native",
         event,
         ...fields,
@@ -538,11 +553,8 @@ export class NativeAudioElementEngine implements AudioEngine {
         this.listeners.get(event)?.forEach((handler) => {
             try {
                 handler(payload);
-            } catch (err) {
-                sharedFrontendLogger.error(
-                    `[NativeAudioEngine] Event listener error (${event}):`,
-                    err,
-                );
+            } catch {
+                log.error("Event listener failed", { event });
             }
         });
     }
@@ -555,9 +567,7 @@ export class NativeAudioElementEngine implements AudioEngine {
         const element = this.ensureElement();
         const source = this.lastSource;
         if (!element || !source) {
-            sharedFrontendLogger.error(
-                "[NativeAudioEngine] Cannot apply load without an element and source.",
-            );
+            log.error("Cannot apply load without an element and source");
             return;
         }
         this.loadGeneration += 1;
@@ -573,7 +583,9 @@ export class NativeAudioElementEngine implements AudioEngine {
         // new one exists — the structural double-play guarantee.
         element.src = source.url;
         if (isRetry) {
-            this.telemetry("load_retry_applied", { url: source.url });
+            this.telemetry("load_retry_applied", {
+                attempt: this.policyState.automaticRetriesUsed,
+            });
         }
     }
 
@@ -586,7 +598,7 @@ export class NativeAudioElementEngine implements AudioEngine {
     private callPlay(): void {
         const element = this.element;
         if (!element) {
-            sharedFrontendLogger.warn("[NativeAudioEngine] No audio loaded");
+            log.warn("No audio loaded");
             return;
         }
         if (this.iosBridgeGate()) {
@@ -605,16 +617,11 @@ export class NativeAudioElementEngine implements AudioEngine {
                 ) {
                     return;
                 }
-                const errorName =
-                    err instanceof Error && err.name
-                        ? err.name
-                        : "UnknownError";
-                const errorMessage =
-                    err instanceof Error ? err.message : String(err);
                 this.dispatch({
                     type: "PLAY_PROMISE_REJECTED",
-                    errorName,
-                    errorMessage,
+                    errorName: playFailureName(err),
+                    errorMessage:
+                        streamFailureHint(err) ?? "Playback request failed",
                     isPageHidden: this.isPageHidden(),
                     nowMs: this.now(),
                 });
@@ -862,7 +869,9 @@ export class NativeAudioElementEngine implements AudioEngine {
                 return this.dispatch({
                     type: "ELEMENT_ERROR",
                     mediaErrorCode: element.error?.code ?? null,
-                    mediaErrorMessage: element.error?.message ?? null,
+                    mediaErrorMessage: streamFailureHint(
+                        element.error?.message,
+                    ),
                     isPageHidden: this.isPageHidden(),
                     currentTimeSec: element.currentTime || 0,
                     nowMs,
