@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Track recommendations exclude catalog-only albums and honor the 20-track limit when Last.fm returns extra entries.
 - Library shuffle limits database reads to the requested page size. A zero or negative limit uses the default of 100 tracks.
 - Library scans recheck recordings whose size changed even when their timestamp stayed the same. If a file changes during metadata or hash processing, the scanner reports the change and preserves the stored recording for the next scan.
 - Federation sync keeps the stored artist, album and track IDs when another sync inserts a row first. After a recording changes, cleanup removes stale downloads and keeps fresh audio.

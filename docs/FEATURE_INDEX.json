@@ -304,6 +304,8 @@
                     "programmaticPlaylists/weeklyAndMoodMixes.ts",
                     "programmaticPlaylistArtistCap.ts",
                     "moodBucketService.ts",
+                    "trackRecommendations.ts",
+                    "trackRecommendationMatches.ts",
                     "radioVibeEngine.ts"
                 ]
             },
@@ -312,7 +314,8 @@
                     "discoverRuntime.test.ts",
                     "discoverLegacyRuntime.test.ts",
                     "discoverRecommendationCompat.test.ts",
-                    "mixesRuntime.test.ts"
+                    "mixesRuntime.test.ts",
+                    "recommendationsRuntime.test.ts"
                 ],
                 "backend_contract": [
                     "discoverWeeklyModuleBoundariesRuntime.test.ts",
