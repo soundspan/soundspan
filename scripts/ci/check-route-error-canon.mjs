@@ -36,7 +36,6 @@ const BASELINE = Object.freeze({
     "backend/src/routes/offline.ts": 5,
     "backend/src/routes/onboarding.ts": 7,
     "backend/src/routes/playbackState.ts": 3,
-    "backend/src/routes/playlistImport.ts": 8,
     "backend/src/routes/playlists.ts": 14,
     "backend/src/routes/plays.ts": 4,
     "backend/src/routes/podcasts.ts": 8,
@@ -64,8 +63,6 @@ const LEAK_BASELINE = Object.freeze({
     "backend/src/routes/library/artists.ts": 1,
     "backend/src/routes/listenTogether.ts": 1,
     "backend/src/routes/playbackState.ts": 0,
-    // playlistImport.ts remaining 2: substring-guarded 400 echoes of playlistImportService's own thrown validation messages (~L434 preview, ~L516 "Invalid track reference" execute); code-owned text, not raw transport errors.
-    "backend/src/routes/playlistImport.ts": 2,
     // playlists.ts remaining 1: prefix-guarded ensureRemoteTrack validation message (code-owned 400 detail).
     "backend/src/routes/playlists.ts": 1,
     // podcasts.ts has one logger-only error.message use in describeAxiosError.

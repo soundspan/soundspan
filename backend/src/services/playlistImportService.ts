@@ -6,7 +6,12 @@
  * provider FKs.
  */
 
-import type { ResolvedMediaSource } from "@soundspan/media-metadata-contract";
+import {
+    buildPlaylistPreview,
+    type PlaylistPreview,
+    type ResolvedTrack,
+} from "./playlistImportPreview";
+import { importErrorSummary } from "./playlistImportErrors";
 import { chunkArray } from "../utils/async";
 import { prisma } from "../utils/db";
 import { TRACK_VISIBLE_WHERE } from "../utils/librarySorting";
@@ -52,6 +57,7 @@ function parseProviderUrlCandidate(rawUrl: string): URL | null {
     }
 }
 
+/** Playlist entry used to match local and provider recordings. */
 export interface ImportTrackMeta {
     artist: string;
     title: string;
@@ -64,22 +70,8 @@ export interface ImportTrackMeta {
     tidalId?: number;
 }
 
-export interface ResolvedTrack {
-    index: number;
-    artist: string;
-    title: string;
-    album?: string;
-    /** Local library track ID, if matched */
-    trackId?: string;
-    /** TrackYtMusic record ID, if resolved */
-    trackYtMusicId?: string;
-    /** TrackTidal record ID, if resolved */
-    trackTidalId?: string;
-    /** Resolution source */
-    source: ResolvedMediaSource | "unresolved";
-    /** Match confidence (0-100) */
-    confidence: number;
-}
+/** Position and provider match produced by the import service. */
+export type { ResolvedTrack } from "./playlistImportPreview";
 
 type SourceType = "spotify" | "deezer" | "youtube" | "tidal";
 type ProviderMatchInput = {
@@ -137,18 +129,6 @@ function matchLocalTracks(
     }
 
     return { resolved, unresolved, duplicateLocalMatches };
-}
-
-interface PlaylistPreview {
-    playlistName: string;
-    resolved: ResolvedTrack[];
-    summary: {
-        total: number;
-        local: number;
-        youtube: number;
-        tidal: number;
-        unresolved: number;
-    };
 }
 
 async function createImportedPlaylist(
@@ -380,8 +360,11 @@ class PlaylistImportService {
                         confidence: 85,
                     };
                 }
-            } catch (err) {
-                log.warn("Tidal match failed during import:", err);
+            } catch (error) {
+                log.warn(
+                    "Tidal match failed during import",
+                    importErrorSummary(error),
+                );
             }
         }
 
@@ -407,8 +390,11 @@ class PlaylistImportService {
                     confidence: 85,
                 };
             }
-        } catch (err) {
-            log.warn("YT Music match failed during import:", err);
+        } catch (error) {
+            log.warn(
+                "YT Music match failed during import",
+                importErrorSummary(error),
+            );
         }
 
         return { ...base, source: "unresolved", confidence: 0 };
@@ -444,16 +430,7 @@ class PlaylistImportService {
             hasTidalAuth,
         );
 
-        const summary = {
-            total: resolved.length,
-            local: resolved.filter((r) => r.source === "local").length,
-            youtube: resolved.filter((r) => r.source === "youtube").length,
-            tidal: resolved.filter((r) => r.source === "tidal").length,
-            unresolved: resolved.filter((r) => r.source === "unresolved")
-                .length,
-        };
-
-        return { playlistName: name, resolved, summary };
+        return buildPlaylistPreview(name, resolved);
     }
 
     /**
@@ -463,17 +440,7 @@ class PlaylistImportService {
     async previewM3UImport(
         playlistName: string,
         content: string,
-    ): Promise<{
-        playlistName: string;
-        resolved: ResolvedTrack[];
-        summary: {
-            total: number;
-            local: number;
-            youtube: number;
-            tidal: number;
-            unresolved: number;
-        };
-    }> {
+    ): Promise<PlaylistPreview> {
         const entries = parseM3U(content);
         const localCandidates = await this.getLocalLibraryCandidates();
         const matchIndex = buildM3UMatchIndex(localCandidates);
@@ -497,20 +464,7 @@ class PlaylistImportService {
             };
         });
 
-        return {
-            playlistName,
-            resolved,
-            summary: {
-                total: resolved.length,
-                local: resolved.filter((track) => track.source === "local")
-                    .length,
-                youtube: 0,
-                tidal: 0,
-                unresolved: resolved.filter(
-                    (track) => track.source === "unresolved",
-                ).length,
-            },
-        };
+        return buildPlaylistPreview(playlistName, resolved);
     }
 
     /**
@@ -706,8 +660,11 @@ class PlaylistImportService {
                         duration: match.duration,
                     });
                     return { index, trackYtMusicId: row.id };
-                } catch (err) {
-                    log.warn("YT Music upsert failed during import:", err);
+                } catch (error) {
+                    log.warn(
+                        "YT Music upsert failed during import",
+                        importErrorSummary(error),
+                    );
                     return null;
                 }
             },
@@ -752,8 +709,11 @@ class PlaylistImportService {
                         isrc: match.isrc,
                     });
                     return { index, trackTidalId: row.id };
-                } catch (err) {
-                    log.warn("Tidal upsert failed during import:", err);
+                } catch (error) {
+                    log.warn(
+                        "Tidal upsert failed during import",
+                        importErrorSummary(error),
+                    );
                     return null;
                 }
             },
@@ -821,10 +781,10 @@ class PlaylistImportService {
                             confidence: 100,
                         };
                     }
-                } catch (err) {
+                } catch (error) {
                     log.warn(
-                        "Native provider upsert failed during import:",
-                        err,
+                        "Native provider upsert failed during import",
+                        importErrorSummary(error),
                     );
                 }
             },
@@ -851,8 +811,11 @@ class PlaylistImportService {
                         const match = matches[index];
                         return match ? [{ ...item, match }] : [];
                     });
-                } catch (err) {
-                    log.warn("YT Music batch match failed during import:", err);
+                } catch (error) {
+                    log.warn(
+                        "YT Music batch match failed during import",
+                        importErrorSummary(error),
+                    );
                     return [];
                 }
             },
@@ -883,8 +846,11 @@ class PlaylistImportService {
                         const match = matches[index];
                         return match ? [{ ...item, match }] : [];
                     });
-                } catch (err) {
-                    log.warn("Tidal batch match failed during import:", err);
+                } catch (error) {
+                    log.warn(
+                        "Tidal batch match failed during import",
+                        importErrorSummary(error),
+                    );
                     return [];
                 }
             },
@@ -976,4 +942,5 @@ function getFallbackTitleFromPath(filePath: string): string {
     return filename.replace(/\.[^.]+$/, "");
 }
 
+/** Match playlist entries and persist the selected recordings. */
 export const playlistImportService = new PlaylistImportService();

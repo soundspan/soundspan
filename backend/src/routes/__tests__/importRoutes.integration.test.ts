@@ -20,6 +20,7 @@ jest.mock("../../middleware/auth", () => ({
 
 jest.mock("../../utils/logger", () => ({
     logger: {
+        child: jest.fn().mockReturnThis(),
         debug: jest.fn(),
         info: jest.fn(),
         warn: jest.fn(),
@@ -342,7 +343,15 @@ describe("import routes integration", () => {
         expect(mockImportPlaylist).not.toHaveBeenCalled();
     });
 
-    it("rejects execute when source/ID linkage is inconsistent", async () => {
+    it.each([
+        ["missing local identifier", { source: "local" }],
+        ["missing YouTube identifier", { source: "youtube" }],
+        ["missing TIDAL identifier", { source: "tidal" }],
+        ["negative index", { index: -1, trackId: "track-1" }],
+        ["fractional index", { index: 0.5, trackId: "track-1" }],
+        ["negative confidence", { confidence: -1, trackId: "track-1" }],
+        ["confidence above 100", { confidence: 101, trackId: "track-1" }],
+    ])("rejects execute with %s before importing", async (_label, invalid) => {
         const previewData = {
             playlistName: "Bad Playlist",
             resolved: [
@@ -352,44 +361,13 @@ describe("import routes integration", () => {
                     title: "T1",
                     source: "local",
                     confidence: 100,
-                    // source is "local" but has no trackId — inconsistent
+                    ...invalid,
                 },
             ],
             summary: {
                 total: 1,
                 local: 1,
                 youtube: 0,
-                tidal: 0,
-                unresolved: 0,
-            },
-        };
-
-        const res = await request(app)
-            .post("/api/import/execute")
-            .set(AUTH_HEADER, AUTH_VALUE)
-            .send({ previewData });
-
-        expect(res.status).toBe(400);
-        expect(mockImportPlaylist).not.toHaveBeenCalled();
-    });
-
-    it("rejects execute when youtube source has no trackYtMusicId", async () => {
-        const previewData = {
-            playlistName: "Bad YT Playlist",
-            resolved: [
-                {
-                    index: 0,
-                    artist: "A1",
-                    title: "T1",
-                    source: "youtube",
-                    confidence: 85,
-                    // missing trackYtMusicId
-                },
-            ],
-            summary: {
-                total: 1,
-                local: 0,
-                youtube: 1,
                 tidal: 0,
                 unresolved: 0,
             },

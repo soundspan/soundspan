@@ -209,7 +209,9 @@ Individual assignments and backfills use the same score writer. Each transaction
 | `backend/src/services/outboundAddressPolicy.ts` | Shared outbound IP address classification policy |
 | `backend/src/services/outboundUrlSafety.ts` | Core |
 | `backend/src/services/pinnedLookup.ts` | Per-connection DNS lookup restricted to one host and its approved addresses |
-| `backend/src/services/playlistImportService.ts` | Core |
+| `backend/src/services/playlistImportErrors.ts` | Safe diagnostics for playlist imports |
+| `backend/src/services/playlistImportPreview.ts` | Shared playlist preview schema and source counts |
+| `backend/src/services/playlistImportService.ts` | Playlist matching and import |
 | `backend/src/services/playlistMutationLock.ts` | Shared Playlist-first lock and ordinary item-mutation transactions |
 | `backend/src/services/playlistTrackResolution.ts` | Core |
 | `backend/src/services/playbackTrace.ts` | Playback telemetry |
