@@ -216,6 +216,171 @@ describe("podcast download runtime behavior", () => {
         throw new Error(`Timed out waiting for count ${expected}`);
     }
 
+    function privateInputsLogged(
+        mocks: ReturnType<typeof setupPodcastDownloadMocks>,
+    ) {
+        const { debug, warn, error } = mocks.logger;
+        return JSON.stringify([
+            debug.mock.calls,
+            warn.mock.calls,
+            error.mock.calls,
+        ]).includes("private-fixture");
+    }
+
+    it("releases failed response bodies and omits upstream details on every attempt", async () => {
+        const mocks = setupPodcastDownloadMocks();
+        const timers = mockImmediateTimers();
+        mockUncachedThreeByteEpisodes(mocks);
+        const destroy = jest.fn();
+        mocks.axiosGet.mockImplementation(async () => {
+            throw Object.assign(new Error("private-fixture-upstream"), {
+                response: { status: 503, data: { destroy } },
+            });
+        });
+        try {
+            const downloads = await import("../podcastDownload");
+            expect(
+                downloads.downloadInBackground(
+                    "private-fixture-episode",
+                    "https://audio.example/private-fixture.mp3",
+                    "private-fixture-user",
+                ),
+            ).toBe(true);
+            await downloads.drainAutoCacheDownloadQueue();
+            expect(mocks.axiosGet).toHaveBeenCalledTimes(3);
+            expect(destroy).toHaveBeenCalledTimes(3);
+            expect(privateInputsLogged(mocks)).toBe(false);
+            expect(mocks.fsPromises.rename).not.toHaveBeenCalled();
+        } finally {
+            timers.mockRestore();
+        }
+    });
+
+    it("keeps episode references out of normal cache and download diagnostics", async () => {
+        const mocks = setupPodcastDownloadMocks();
+        const downloads = await import("../podcastDownload");
+        const id = "private-fixture-episode";
+        expect(await downloads.getCachedFilePath(id)).toBeTruthy();
+        mockUncachedThreeByteEpisodes(mocks);
+        (mocks.axiosGet as jest.Mock).mockResolvedValue(
+            createSuccessfulDownloadResponse(() => undefined),
+        );
+        expect(
+            downloads.downloadInBackground(
+                id,
+                "https://audio.example/a.mp3",
+                "listener",
+            ),
+        ).toBe(true);
+        await downloads.drainAutoCacheDownloadQueue();
+        expect(mocks.prisma.podcastDownload.upsert).toHaveBeenCalledTimes(1);
+        expect(privateInputsLogged(mocks)).toBe(false);
+    });
+
+    it.each([
+        { "content-encoding": "gzip" },
+        { "content-encoding": "identity, gzip" },
+        { "content-range": "bytes 0-2/12" },
+        { "content-range": "bytes 2-4/5" },
+        { "content-range": "bytes 0-2/*" },
+        { "content-range": "nonsense" },
+    ])("discards an unusable full response with %o", async (headers) => {
+        const mocks = setupPodcastDownloadMocks();
+        const timers = mockImmediateTimers();
+        mockUncachedThreeByteEpisodes(mocks);
+        const response = createSuccessfulDownloadResponse(() => undefined);
+        Object.assign(response.headers, headers);
+        (mocks.axiosGet as jest.Mock).mockResolvedValue(response);
+        try {
+            const downloads = await import("../podcastDownload");
+            downloads.downloadInBackground(
+                "episode",
+                "https://audio.example/x",
+                "user",
+            );
+            await downloads.drainAutoCacheDownloadQueue();
+            expect(response.data.destroy).toHaveBeenCalledTimes(3);
+            expect(response.data.pipe).not.toHaveBeenCalled();
+            expect(mocks.fsModule.createWriteStream).not.toHaveBeenCalled();
+            expect(mocks.prisma.podcastEpisode.update).not.toHaveBeenCalled();
+            expect(mocks.prisma.podcastDownload.upsert).not.toHaveBeenCalled();
+        } finally {
+            timers.mockRestore();
+        }
+    });
+
+    it("accepts an explicit identity reply covering the entire episode", async () => {
+        const mocks = setupPodcastDownloadMocks();
+        mockUncachedThreeByteEpisodes(mocks);
+        const response = createSuccessfulDownloadResponse(() => undefined);
+        Object.assign(response.headers, {
+            "content-encoding": "Identity",
+            "content-range": "bytes 0-2/3",
+        });
+        (mocks.axiosGet as jest.Mock).mockResolvedValue(response);
+        const downloads = await import("../podcastDownload");
+        downloads.downloadInBackground(
+            "episode",
+            "https://audio.example/x",
+            "user",
+        );
+        await downloads.drainAutoCacheDownloadQueue();
+        expect(mocks.prisma.podcastDownload.upsert).toHaveBeenCalledTimes(1);
+    });
+
+    it("releases an unsolicited partial response before caching a full retry", async () => {
+        const mocks = setupPodcastDownloadMocks();
+        const timers = mockImmediateTimers();
+        mockUncachedThreeByteEpisodes(mocks);
+        const partial = {
+            ...createSuccessfulDownloadResponse(() => undefined),
+            status: 206,
+        };
+        (mocks.axiosGet as jest.Mock)
+            .mockResolvedValueOnce(partial)
+            .mockResolvedValueOnce(
+                createSuccessfulDownloadResponse(() => undefined),
+            );
+        try {
+            const downloads = await import("../podcastDownload");
+            downloads.downloadInBackground(
+                "episode",
+                "https://audio.example/a.mp3",
+                "listener",
+            );
+            await downloads.drainAutoCacheDownloadQueue();
+            expect(partial.data.destroy).toHaveBeenCalledTimes(1);
+            expect(partial.data.pipe).not.toHaveBeenCalled();
+            expect(mocks.axiosGet).toHaveBeenCalledTimes(2);
+            expect(mocks.fsPromises.rename).toHaveBeenCalledTimes(1);
+        } finally {
+            timers.mockRestore();
+        }
+    });
+
+    it.each(["3e0", "+3", "0x3", " 3 "])(
+        "rejects non-decimal Content-Length %p before writing",
+        async (raw) => {
+            const mocks = setupPodcastDownloadMocks();
+            mockUncachedThreeByteEpisodes(mocks);
+            const response = createSuccessfulDownloadResponse(() => undefined);
+            response.headers["content-length"] = raw;
+            (mocks.axiosGet as jest.Mock).mockResolvedValue(response);
+
+            const downloads = await import("../podcastDownload");
+            downloads.downloadInBackground(
+                "episode",
+                "https://audio.example/a.mp3",
+                "listener",
+            );
+            await downloads.drainAutoCacheDownloadQueue();
+            expect(mocks.axiosGet).toHaveBeenCalledTimes(1);
+            expect(response.data.destroy).toHaveBeenCalledTimes(1);
+            expect(mocks.fsModule.createWriteStream).not.toHaveBeenCalled();
+            expect(mocks.prisma.podcastEpisode.update).not.toHaveBeenCalled();
+        },
+    );
+
     it("validates a cached podcast file and updates access metadata", async () => {
         const mocks = setupPodcastDownloadMocks();
 
@@ -479,8 +644,12 @@ describe("podcast download runtime behavior", () => {
             ),
         ).toBe(false);
         expect(mocks.logger.warn).toHaveBeenCalledWith(
-            "Podcast auto-cache queue at capacity; rejecting download",
-            expect.objectContaining({ episodeId: "episode-overflow" }),
+            "Podcast auto-cache queue at capacity",
+            {
+                active: initialState.concurrency,
+                capacity: initialState.capacity,
+                queued: initialState.capacity,
+            },
         );
 
         controls.releaseDownloads();
@@ -1370,6 +1539,10 @@ describe("podcast download runtime behavior", () => {
         expect(mocks.fsPromises.unlink).toHaveBeenCalledWith(
             "/music/.soundspan/podcast-audio/episode-idle-timeout.tmp",
         );
+        expect(mocks.logger.error).toHaveBeenCalledWith(
+            "Background download failed",
+            { reason: "idle-timeout" },
+        );
     });
 
     it("resets the download idle timeout when data arrives", async () => {
@@ -1567,8 +1740,8 @@ describe("podcast download runtime behavior", () => {
             false,
         );
         expect(mocks.logger.error).toHaveBeenCalledWith(
-            "Background download failed for episode-retry-exhausted",
-            "stream error",
+            "Background download failed",
+            { reason: "transfer" },
         );
         setTimeoutSpy.mockRestore();
     });
@@ -1592,12 +1765,8 @@ describe("podcast download runtime behavior", () => {
         expect(mocks.fsPromises.rename).not.toHaveBeenCalled();
         expect(mocks.prisma.podcastDownload.upsert).not.toHaveBeenCalled();
         expect(mocks.logger.error).toHaveBeenCalledWith(
-            expect.stringContaining(
-                "Background download failed for episode-private",
-            ),
-            expect.stringContaining(
-                "Blocked SSRF-unsafe podcast download target",
-            ),
+            "Background download failed",
+            { reason: "blocked" },
         );
     });
 
@@ -1680,7 +1849,15 @@ describe("podcast download runtime behavior", () => {
         expect(mocks.axiosGet).toHaveBeenNthCalledWith(
             2,
             cdnUrl,
-            expect.objectContaining({ maxRedirects: 0 }),
+            expect.objectContaining({
+                maxRedirects: 0,
+                timeout: 600_000,
+                decompress: false,
+                headers: {
+                    "User-Agent": expect.any(String),
+                    "Accept-Encoding": "identity",
+                },
+            }),
         );
         expect(interimStream.destroy).toHaveBeenCalled();
         expect(mocks.fsPromises.rename).toHaveBeenCalled();
@@ -1731,7 +1908,7 @@ describe("podcast download runtime behavior", () => {
         }
 
         expect(mocks.logger.warn).toHaveBeenCalledWith(
-            expect.stringContaining("fileSize update failed"),
+            "Failed to persist the podcast download size",
         );
         expect(mocks.prisma.podcastDownload.upsert).toHaveBeenCalled();
     });
@@ -1758,8 +1935,7 @@ describe("podcast download runtime behavior", () => {
 
         expect(cleanup).toEqual({ deleted: 0, freedMb: 0 });
         expect(mocks.logger.error).toHaveBeenCalledWith(
-            "Failed to delete /music/.soundspan/podcast-audio/fail.mp3",
-            "db delete failed",
+            "Failed to delete an expired podcast download",
         );
     });
 

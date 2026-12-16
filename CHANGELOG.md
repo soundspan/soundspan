@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Podcast downloads discard compressed and partial replies before caching. Download logs report failure categories and omit episode addresses, references and file paths.
 - The podcast feed parser omits private URLs, titles and provider error text from diagnostics. It closes unused response streams when a feed is unchanged or a request fails.
 - The shared database client and error logger omit Prisma invocation details and query parameters. Development query logging reports durations through the shared log level.
 - Podcast playback and cache status check the listener’s subscription and the episode’s podcast. Playback responses stay private, and seeking falls back to full playback on conflicting provider ranges.

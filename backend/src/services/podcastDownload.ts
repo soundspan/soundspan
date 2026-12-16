@@ -5,13 +5,13 @@ import { config } from "../config";
 import fs from "fs/promises";
 import type { WriteStream } from "node:fs";
 import path from "path";
-import axios, { type AxiosResponse } from "axios";
+import type { AxiosResponse } from "axios";
 import pLimit from "p-limit";
-import { BRAND_USER_AGENT } from "../config/brand";
 import {
-    resolveSafeOutboundRedirectTarget,
-    resolveSafeOutboundUrl,
-} from "./outboundUrlSafety";
+    episodeLength,
+    openEpisodeDownload,
+    PodcastMediaBlockedError,
+} from "./podcastMedia";
 import { safeResolvePath } from "../utils/safeResolvePath";
 
 /**
@@ -33,7 +33,6 @@ interface DownloadProgress {
 }
 const downloadProgress = new Map<string, DownloadProgress>();
 const PODCAST_DOWNLOAD_IDLE_TIMEOUT_MS = 120_000;
-const MAX_PODCAST_DOWNLOAD_REDIRECTS = 5;
 const MAX_PODCAST_EPISODE_ID_LENGTH = 128;
 const PODCAST_EPISODE_ID_PATTERN = /^[A-Za-z0-9_-]+$/;
 const PODCAST_AUTO_CACHE_CONCURRENCY = 3;
@@ -44,10 +43,10 @@ const podcastDownloadLogger = logger.child("PodcastDownload");
 const autoCacheDownloadLimit = pLimit(PODCAST_AUTO_CACHE_CONCURRENCY);
 const admittedAutoCacheDownloads = new Set<Promise<void>>();
 
-class PodcastDownloadBlockedError extends Error {
-    constructor(url: string) {
-        super(`Blocked SSRF-unsafe podcast download target: ${url}`);
-        this.name = "PodcastDownloadBlockedError";
+class PodcastDownloadIdleError extends Error {
+    constructor() {
+        super("Podcast download stalled");
+        this.name = "PodcastDownloadIdleError";
     }
 }
 
@@ -63,44 +62,6 @@ class PodcastDownloadAuthorizationError extends Error {
         super("Podcast episode is not available to this user");
         this.name = "PodcastDownloadAuthorizationError";
     }
-}
-
-async function openSafePodcastDownloadStream(
-    rawUrl: string,
-    signal?: AbortSignal,
-): Promise<import("axios").AxiosResponse> {
-    let current = await resolveSafeOutboundUrl(rawUrl);
-    if (!current) throw new PodcastDownloadBlockedError(rawUrl);
-
-    for (let hop = 0; hop <= MAX_PODCAST_DOWNLOAD_REDIRECTS; hop += 1) {
-        const response = await axios.get(current, {
-            responseType: "stream",
-            timeout: 600000,
-            signal,
-            maxRedirects: 0,
-            headers: { "User-Agent": BRAND_USER_AGENT },
-            decompress: false,
-            validateStatus: (status) =>
-                (status >= 200 && status < 300) ||
-                (status >= 300 && status < 400),
-        });
-        if (response.status < 300) return response;
-        if (response.data && typeof response.data.destroy === "function") {
-            response.data.destroy();
-        }
-        if (hop === MAX_PODCAST_DOWNLOAD_REDIRECTS) {
-            throw new PodcastDownloadBlockedError(current);
-        }
-        const location =
-            typeof response.headers?.location === "string"
-                ? response.headers.location
-                : undefined;
-        if (!location) throw new PodcastDownloadBlockedError(current);
-        const next = await resolveSafeOutboundRedirectTarget(location, current);
-        if (!next) throw new PodcastDownloadBlockedError(location);
-        current = next;
-    }
-    throw new PodcastDownloadBlockedError(current);
 }
 
 // Cache directory for podcast audio files
@@ -181,7 +142,7 @@ async function deleteInvalidCachedFile(
     cachedPath: string,
     reason: string,
 ): Promise<void> {
-    podcastDownloadLogger.debug(`${reason} for ${episodeId}, deleting cache`);
+    podcastDownloadLogger.debug("Discarding invalid episode cache", { reason });
     await fs.unlink(cachedPath).catch(() => {});
     await withPrismaRetry(
         "getCachedFilePath.podcastDownload.deleteMany.invalidSize",
@@ -258,7 +219,7 @@ export async function getCachedFilePath(
     // Don't return cache path if still downloading - file may be incomplete
     if (downloadingEpisodes.has(episodeId)) {
         podcastDownloadLogger.debug(
-            `Episode ${episodeId} is still downloading, not using cache`,
+            "Skipping the cache during an episode download",
         );
         return null;
     }
@@ -290,9 +251,9 @@ export async function getCachedFilePath(
                     data: { lastAccessedAt: new Date() },
                 }),
         );
-        podcastDownloadLogger.debug(
-            `Cache valid for ${episodeId}: ${stats.size} bytes`,
-        );
+        podcastDownloadLogger.debug("Validated cached episode", {
+            bytes: stats.size,
+        });
         return cachedPath;
     } catch {
         return null;
@@ -307,10 +268,9 @@ async function performAutoCacheDownload(
     try {
         await performDownload(episodeId, audioUrl, userId);
     } catch (error) {
-        podcastDownloadLogger.error(
-            `Background download failed for ${episodeId}`,
-            toErrorMessage(error),
-        );
+        podcastDownloadLogger.error("Background download failed", {
+            reason: classifyDownloadFailure(error).reason,
+        });
     } finally {
         downloadingEpisodes.delete(episodeId);
     }
@@ -328,28 +288,21 @@ function enqueueAutoCacheDownload(
     admittedAutoCacheDownloads.add(task);
     void task.then(
         () => admittedAutoCacheDownloads.delete(task),
-        (error: unknown) => {
+        () => {
             admittedAutoCacheDownloads.delete(task);
             downloadingEpisodes.delete(episodeId);
-            podcastDownloadLogger.error(
-                `Auto-cache queue failed for ${episodeId}`,
-                toErrorMessage(error),
-            );
+            podcastDownloadLogger.error("Auto-cache queue failed");
         },
     );
     return true;
 }
 
-function rejectAutoCacheQueueOverflow(episodeId: string): false {
-    podcastDownloadLogger.warn(
-        "Podcast auto-cache queue at capacity; rejecting download",
-        {
-            episodeId,
-            active: autoCacheDownloadLimit.activeCount,
-            capacity: PODCAST_AUTO_CACHE_QUEUE_CAPACITY,
-            queued: autoCacheDownloadLimit.pendingCount,
-        },
-    );
+function rejectAutoCacheQueueOverflow(): false {
+    podcastDownloadLogger.warn("Podcast auto-cache queue at capacity", {
+        active: autoCacheDownloadLimit.activeCount,
+        capacity: PODCAST_AUTO_CACHE_QUEUE_CAPACITY,
+        queued: autoCacheDownloadLimit.pendingCount,
+    });
     return false;
 }
 
@@ -368,15 +321,13 @@ export function downloadInBackground(
         return false;
     }
     if (downloadingEpisodes.has(episodeId)) {
-        podcastDownloadLogger.debug(
-            `Already downloading episode ${episodeId}, skipping`,
-        );
+        podcastDownloadLogger.debug("Skipping duplicate episode download");
         return false;
     }
     if (
         autoCacheDownloadLimit.pendingCount >= PODCAST_AUTO_CACHE_QUEUE_CAPACITY
     ) {
-        return rejectAutoCacheQueueOverflow(episodeId);
+        return rejectAutoCacheQueueOverflow();
     }
     return enqueueAutoCacheDownload(episodeId, audioUrl, userId);
 }
@@ -441,12 +392,13 @@ async function authorizePodcastDownload(episodeId: string, userId: string) {
 
 function getDeclaredDownloadBytes(response: AxiosResponse): number {
     const rawDeclared = response.headers["content-length"];
-    if (rawDeclared === undefined) return 0;
-    const declared = Number(rawDeclared);
-    if (!Number.isSafeInteger(declared) || declared < 0) {
-        return MAX_PODCAST_DOWNLOAD_BYTES + 1;
-    }
-    return declared;
+    if (
+        rawDeclared === undefined ||
+        rawDeclared === 0 ||
+        (typeof rawDeclared === "string" && /^0+$/.test(rawDeclared))
+    )
+        return 0;
+    return episodeLength(rawDeclared) ?? MAX_PODCAST_DOWNLOAD_BYTES + 1;
 }
 
 function rejectOversizedDownload(
@@ -488,9 +440,9 @@ async function determineExpectedDownloadBytes(
                     }),
             );
         }
-    } catch (error) {
+    } catch {
         podcastDownloadLogger.warn(
-            `Failed to persist Content-Length: ${toErrorMessage(error)}`,
+            "Failed to persist the podcast download size",
         );
     }
     return expectedBytes;
@@ -525,9 +477,10 @@ function recordDownloadedChunk(
     const percent = expectedBytes
         ? Math.round((state.bytesDownloaded / expectedBytes) * 100)
         : 0;
-    podcastDownloadLogger.debug(
-        `Download progress ${episodeId}: ${percent}% (${Math.round(state.bytesDownloaded / 1024 / 1024)}MB)`,
-    );
+    podcastDownloadLogger.debug("Episode download progress", {
+        percent,
+        bytes: state.bytesDownloaded,
+    });
     state.lastLogTime = now;
     return true;
 }
@@ -538,12 +491,7 @@ function resetDownloadIdleTimer(
 ): void {
     clearDownloadIdleTimer(state);
     state.idleTimer = setTimeout(
-        () =>
-            abort(
-                new Error(
-                    `Download idle timeout after ${PODCAST_DOWNLOAD_IDLE_TIMEOUT_MS}ms`,
-                ),
-            ),
+        () => abort(new PodcastDownloadIdleError()),
         PODCAST_DOWNLOAD_IDLE_TIMEOUT_MS,
     );
     state.idleTimer.unref?.();
@@ -655,9 +603,7 @@ async function finalizePodcastDownload(
             },
         }),
     );
-    podcastDownloadLogger.debug(
-        `Successfully cached episode ${episodeId} (${fileSizeMb.toFixed(1)}MB)`,
-    );
+    podcastDownloadLogger.debug("Cached episode", { bytes: stats.size });
 }
 
 async function performDownloadAttempt(
@@ -684,19 +630,14 @@ async function performDownloadAttempt(
     await fs.unlink(paths.tempPath).catch(() => {});
 
     const controller = new AbortController();
-    const response = await openSafePodcastDownloadStream(
-        audioUrl,
-        controller.signal,
-    );
+    const response = await openEpisodeDownload(audioUrl, controller.signal);
     const expectedBytes = await determineExpectedDownloadBytes(
         episodeId,
         episode.fileSize,
         response,
         controller,
     );
-    podcastDownloadLogger.debug(
-        `Downloading ${episodeId} (${Math.round(expectedBytes / 1024 / 1024)}MB)`,
-    );
+    podcastDownloadLogger.debug("Downloading episode", { expectedBytes });
     downloadProgress.set(episodeId, {
         bytesDownloaded: 0,
         totalBytes: expectedBytes,
@@ -711,26 +652,31 @@ async function performDownloadAttempt(
     await finalizePodcastDownload(episodeId, userId, paths, expectedBytes);
 }
 
-function isNonRetryableDownloadError(error: unknown): boolean {
-    return (
-        error instanceof PodcastDownloadBlockedError ||
-        error instanceof PodcastDownloadLimitError ||
-        error instanceof PodcastDownloadAuthorizationError
-    );
+function classifyDownloadFailure(error: unknown) {
+    if (error instanceof PodcastMediaBlockedError)
+        return { reason: "blocked", retry: false };
+    if (error instanceof PodcastDownloadLimitError)
+        return { reason: "size", retry: false };
+    if (error instanceof PodcastDownloadAuthorizationError)
+        return { reason: "authorization", retry: false };
+    if (error instanceof PodcastDownloadIdleError)
+        return { reason: "idle-timeout", retry: true };
+    return { reason: "transfer", retry: true };
 }
 
-/** Performs one bounded series of download attempts. */
 async function performDownload(
     episodeId: string,
     audioUrl: string,
     userId: string,
 ): Promise<void> {
     const maxAttempts = 3;
+    const delayMs = 5_000;
     const paths = getPodcastDownloadPaths(episodeId);
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-        podcastDownloadLogger.debug(
-            `Starting download for ${episodeId} (attempt ${attempt}/${maxAttempts})`,
-        );
+        podcastDownloadLogger.debug("Starting episode download", {
+            attempt,
+            maxAttempts,
+        });
         try {
             await performDownloadAttempt(episodeId, audioUrl, userId, paths);
             downloadProgress.delete(episodeId);
@@ -738,13 +684,16 @@ async function performDownload(
         } catch (error) {
             await fs.unlink(paths.tempPath).catch(() => {});
             downloadProgress.delete(episodeId);
-            if (isNonRetryableDownloadError(error) || attempt === maxAttempts) {
+            const failure = classifyDownloadFailure(error);
+            if (!failure.retry || attempt === maxAttempts) {
                 throw error;
             }
-            podcastDownloadLogger.debug(
-                `Download failed (attempt ${attempt}), retrying in 5s: ${toErrorMessage(error)}`,
-            );
-            await new Promise((resolve) => setTimeout(resolve, 5000));
+            podcastDownloadLogger.debug("Retrying episode download", {
+                attempt,
+                delayMs,
+                reason: failure.reason,
+            });
+            await new Promise((resolve) => setTimeout(resolve, delayMs));
         }
     }
 }
@@ -774,14 +723,11 @@ async function deleteExpiredPodcastDownload(
                     where: { id: download.id },
                 }),
         );
-        podcastDownloadLogger.debug(
-            `Deleted expired cache record: ${path.basename(download.localPath)}`,
-        );
+        podcastDownloadLogger.debug("Deleted expired episode cache record");
         return safeLocalPath ? download.fileSizeMb : 0;
-    } catch (error) {
+    } catch {
         podcastDownloadLogger.error(
-            `Failed to delete ${download.localPath}`,
-            toErrorMessage(error),
+            "Failed to delete an expired podcast download",
         );
         return null;
     }
@@ -861,4 +807,3 @@ export async function getCacheStats(): Promise<{
 export function isDownloading(episodeId: string): boolean {
     return downloadingEpisodes.has(episodeId);
 }
-import { toErrorMessage } from "../utils/errors";
