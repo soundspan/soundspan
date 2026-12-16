@@ -677,6 +677,7 @@
                     "podcastsBranchCoverage.test.ts"
                 ],
                 "backend_contract": [
+                    "rssParser.test.ts",
                     "podcastFeedRefreshPostgres.integration.test.ts",
                     "podcastSubscriptionPostgres.integration.test.ts",
                     "podcastPlaybackPostgres.integration.test.ts"
