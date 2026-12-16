@@ -6,12 +6,17 @@
  * instant mood mix generation through simple database lookups.
  */
 
+import { isDeepStrictEqual } from "node:util";
+import type { Prisma } from "@prisma/client";
+import { z } from "zod";
+import { getRuntimeDrainSignal } from "../utils/runtimeLifecycle";
+import { withPrismaRetry } from "../utils/prismaRetry";
 import { logger } from "../utils/logger";
 import {
     TRACK_BROWSE_WHERE,
     TRACK_VISIBLE_WHERE,
 } from "../utils/librarySorting";
-import { prisma, Prisma } from "../utils/db";
+import { prisma } from "../utils/db";
 import { applyArtistCap } from "./programmaticPlaylistArtistCap";
 import { sampleUniform } from "./artistSlotAllocation";
 import { separateArtists } from "../utils/separateArtists";
@@ -140,26 +145,190 @@ const MOOD_GRADIENTS: Record<MoodType, string> = {
         "linear-gradient(to bottom, rgba(146, 64, 14, 0.6), rgba(124, 45, 18, 0.5), rgba(68, 64, 60, 0.4))",
 };
 
-interface TrackWithAnalysis {
-    id: string;
-    analysisMode: string | null;
-    analysisVersion: string | null;
-    moodHappy: number | null;
-    moodSad: number | null;
-    moodRelaxed: number | null;
-    moodAggressive: number | null;
-    moodParty: number | null;
-    moodAcoustic: number | null;
-    moodElectronic: number | null;
-    valence: number | null;
-    energy: number | null;
-    arousal: number | null;
-    danceability: number | null;
-    acousticness: number | null;
-    instrumentalness: number | null;
-    bpm: number | null;
-    keyScale: string | null;
-    moodTags: string[];
+const log = logger.child("MoodBucket");
+const PAGE_SIZE = 100;
+const MAX_BACKFILL_PAGES = 100_000;
+const activeAnalysis = {
+    ...TRACK_BROWSE_WHERE,
+    removedAt: null,
+    analysisStatus: "completed",
+} satisfies Prisma.TrackWhereInput;
+
+const trackIdSchema = z.string().refine((id) => id.trim().length > 0);
+const analysisSchema = z.object({
+    id: trackIdSchema,
+    analysisStatus: z.literal("completed"),
+    analyzedAt: z.date().nullable(),
+    analysisMode: z.string().nullable(),
+    analysisVersion: z.string().nullable(),
+    moodHappy: z.number().nullable(),
+    moodSad: z.number().nullable(),
+    moodRelaxed: z.number().nullable(),
+    moodAggressive: z.number().nullable(),
+    moodParty: z.number().nullable(),
+    moodAcoustic: z.number().nullable(),
+    moodElectronic: z.number().nullable(),
+    valence: z.number().nullable(),
+    energy: z.number().nullable(),
+    arousal: z.number().nullable(),
+    danceability: z.number().nullable(),
+    acousticness: z.number().nullable(),
+    instrumentalness: z.number().nullable(),
+    bpm: z.number().nullable(),
+    keyScale: z.string().nullable(),
+    moodTags: z.array(z.string()),
+});
+type Analysis = z.infer<typeof analysisSchema>;
+type TrackWithAnalysis = Omit<Analysis, "analysisStatus" | "analyzedAt">;
+const analysisFields = {
+    id: true,
+    analysisStatus: true,
+    analyzedAt: true,
+    analysisMode: true,
+    analysisVersion: true,
+    moodHappy: true,
+    moodSad: true,
+    moodRelaxed: true,
+    moodAggressive: true,
+    moodParty: true,
+    moodAcoustic: true,
+    moodElectronic: true,
+    valence: true,
+    energy: true,
+    arousal: true,
+    danceability: true,
+    acousticness: true,
+    instrumentalness: true,
+    bpm: true,
+    keyScale: true,
+    moodTags: true,
+} satisfies Prisma.TrackSelect & Record<keyof Analysis, true>;
+
+function checkTrackId(id: string): void {
+    if (!trackIdSchema.safeParse(id).success)
+        throw new Error("Invalid track identity");
+}
+
+function parseAnalysis(row: unknown, expectedId?: string): Analysis {
+    const result = analysisSchema.safeParse(row);
+    if (
+        !result.success ||
+        (expectedId !== undefined && result.data.id !== expectedId)
+    ) {
+        throw new Error("Invalid track analysis");
+    }
+    return result.data;
+}
+
+function readAnalysis(trackId: string, signal: AbortSignal) {
+    return withPrismaRetry(
+        "assignTrackToMoods.track.findUnique",
+        () =>
+            prisma.track.findUnique({
+                where: { ...activeAnalysis, id: trackId },
+                select: analysisFields,
+            }),
+        { signal, unknownRequest: "engine-only" },
+    );
+}
+
+async function readAnalysisPage(
+    after: string | undefined,
+    take: number,
+    signal: AbortSignal,
+): Promise<Analysis[]> {
+    const rows = await withPrismaRetry(
+        "backfillAllTracks.track.findMany",
+        () =>
+            prisma.track.findMany({
+                where: {
+                    ...activeAnalysis,
+                    ...(after ? { id: { gt: after } } : {}),
+                },
+                orderBy: { id: "asc" },
+                take,
+                select: analysisFields,
+            }),
+        { signal, unknownRequest: "engine-only" },
+    );
+    if (rows.length > take) throw new Error("Invalid track page");
+    const tracks = rows.map((row) => parseAnalysis(row));
+    const seen = new Set(tracks.map(({ id }) => id));
+    if (seen.size !== tracks.length || (after && seen.has(after))) {
+        throw new Error("Mood backfill did not advance");
+    }
+    return tracks;
+}
+
+async function writeScores(
+    tx: Prisma.TransactionClient,
+    trackId: string,
+    scores: Record<MoodType, number>,
+    signal: AbortSignal,
+) {
+    const assigned: MoodType[] = [];
+    const empty: MoodType[] = [];
+    for (const mood of VALID_MOODS) {
+        const score = scores[mood];
+        if (score === 0) {
+            empty.push(mood);
+            continue;
+        }
+        signal.throwIfAborted();
+        await tx.moodBucket.upsert({
+            where: { trackId_mood: { trackId, mood } },
+            create: { trackId, mood, score },
+            update: { score },
+        });
+        assigned.push(mood);
+    }
+    if (empty.length > 0) {
+        signal.throwIfAborted();
+        await tx.moodBucket.deleteMany({
+            where: { trackId, mood: { in: empty } },
+        });
+    }
+    return assigned;
+}
+
+async function lockCurrentAnalysis(
+    tx: Prisma.TransactionClient,
+    track: Analysis,
+    signal: AbortSignal,
+): Promise<boolean> {
+    // Serialize even disjoint mood writes on the parent track. Prisma cannot
+    // express a row lock. The lock also holds off reanalysis until commit.
+    const rows = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM "Track" WHERE id = ${track.id} FOR NO KEY UPDATE
+    `;
+    signal.throwIfAborted();
+    if (rows.length !== 1 || rows[0]?.id !== track.id) return false;
+    const current = await tx.track.findUnique({
+        where: { ...activeAnalysis, id: track.id },
+        select: analysisFields,
+    });
+    signal.throwIfAborted();
+    // Compare the inputs too. A title edit changes updatedAt, and two
+    // analyses can finish within one tick of the analysis clock.
+    return !!current && isDeepStrictEqual(parseAnalysis(current), track);
+}
+
+async function commitScores(
+    track: Analysis,
+    scores: Record<MoodType, number>,
+    signal: AbortSignal,
+): Promise<string[]> {
+    signal.throwIfAborted();
+    return prisma.$transaction(async (tx) => {
+        signal.throwIfAborted();
+        if (!(await lockCurrentAnalysis(tx, track, signal))) {
+            log.debug("Skipped mood assignment for a changed analysis");
+            return [];
+        }
+        const assigned = await writeScores(tx, track.id, scores, signal);
+        signal.throwIfAborted();
+        return assigned;
+    });
 }
 
 /**
@@ -168,170 +337,20 @@ interface TrackWithAnalysis {
 export class MoodBucketService {
     private readonly MAX_TRACKS_PER_ARTIST = 2;
     private readonly MAX_RELAXED_TRACKS_PER_ARTIST = 4;
-    private readonly PRISMA_RETRY_ATTEMPTS = 3;
     // Deliberately stricter than the journey pool's MIN_MOOD_BUCKET_TRACKS (5,
     // routes/vibe.ts) — a mood mix still has to survive per-artist diversity
     // capping down to a usable playlist, so its source pool needs more headroom.
     private readonly MOOD_MIX_MIN_POOL_TRACKS = 8;
 
-    private isRetryablePrismaError(error: unknown): boolean {
-        if (error instanceof Prisma.PrismaClientKnownRequestError) {
-            return ["P1001", "P1002", "P1017", "P2024", "P2037"].includes(
-                error.code,
-            );
-        }
-
-        if (error instanceof Prisma.PrismaClientRustPanicError) {
-            return true;
-        }
-
-        if (error instanceof Prisma.PrismaClientUnknownRequestError) {
-            const message = error.message || "";
-            return (
-                message.includes("Response from the Engine was empty") ||
-                message.includes("Engine has already exited")
-            );
-        }
-
-        const message =
-            error instanceof Error ? error.message : String(error ?? "");
-        return (
-            message.includes("Response from the Engine was empty") ||
-            message.includes("Engine has already exited") ||
-            message.includes("Can't reach database server") ||
-            message.includes("Connection reset")
-        );
-    }
-
-    private async withPrismaRetry<T>(
-        operationName: string,
-        operation: () => Promise<T>,
-    ): Promise<T> {
-        let lastError: unknown;
-
-        for (
-            let attempt = 1;
-            attempt <= this.PRISMA_RETRY_ATTEMPTS;
-            attempt += 1
-        ) {
-            try {
-                return await operation();
-            } catch (error) {
-                lastError = error;
-                if (
-                    !this.isRetryablePrismaError(error) ||
-                    attempt === this.PRISMA_RETRY_ATTEMPTS
-                ) {
-                    throw error;
-                }
-
-                logger.warn(
-                    `[MoodBucket] ${operationName} failed (attempt ${attempt}/${this.PRISMA_RETRY_ATTEMPTS}), retrying`,
-                    error,
-                );
-                await prisma.$connect().catch(() => {});
-                await new Promise((resolve) =>
-                    setTimeout(resolve, 250 * attempt),
-                );
-            }
-        }
-
-        throw lastError instanceof Error
-            ? lastError
-            : new Error(`[MoodBucket] ${operationName} failed after retries`);
-    }
-
-    /**
-     * Calculate mood scores for a track and assign to appropriate buckets
-     * Called after audio analysis completes
-     * Returns array of mood names the track was assigned to
-     */
+    /** Assign moods once for the active analysis of one track. */
     async assignTrackToMoods(trackId: string): Promise<string[]> {
-        const track = await this.withPrismaRetry(
-            "assignTrackToMoods.track.findUnique",
-            () =>
-                prisma.track.findUnique({
-                    where: { id: trackId, AND: [TRACK_BROWSE_WHERE] },
-                    select: {
-                        id: true,
-                        analysisStatus: true,
-                        analysisMode: true,
-                        analysisVersion: true,
-                        moodHappy: true,
-                        moodSad: true,
-                        moodRelaxed: true,
-                        moodAggressive: true,
-                        moodParty: true,
-                        moodAcoustic: true,
-                        moodElectronic: true,
-                        valence: true,
-                        energy: true,
-                        arousal: true,
-                        danceability: true,
-                        acousticness: true,
-                        instrumentalness: true,
-                        bpm: true,
-                        keyScale: true,
-                        moodTags: true,
-                    },
-                }),
-        );
-
-        if (!track || track.analysisStatus !== "completed") {
-            logger.debug(
-                `[MoodBucket] Track ${trackId} not analyzed yet, skipping`,
-            );
-            return [];
-        }
-
-        const moodScores = this.calculateMoodScores(track);
-
-        await this.withPrismaRetry("assignTrackToMoods.write", async () => {
-            // Upsert mood bucket entries for each mood with score > 0
-            const upsertOperations = Object.entries(moodScores)
-                .filter(([_, score]) => score > 0)
-                .map(([mood, score]) =>
-                    prisma.moodBucket.upsert({
-                        where: {
-                            trackId_mood: { trackId, mood },
-                        },
-                        create: {
-                            trackId,
-                            mood,
-                            score,
-                        },
-                        update: {
-                            score,
-                        },
-                    }),
-                );
-
-            // Also delete mood buckets where score dropped to 0
-            const deleteOperations = Object.entries(moodScores)
-                .filter(([_, score]) => score === 0)
-                .map(([mood]) =>
-                    prisma.moodBucket.deleteMany({
-                        where: { trackId, mood },
-                    }),
-                );
-
-            await prisma.$transaction([
-                ...upsertOperations,
-                ...deleteOperations,
-            ]);
-        });
-
-        const assignedMoods = Object.entries(moodScores)
-            .filter(([_, score]) => score > 0)
-            .map(([mood]) => mood);
-
-        logger.debug(
-            `[MoodBucket] Track ${trackId} assigned to moods: ${
-                assignedMoods.join(", ") || "none"
-            }`,
-        );
-
-        return assignedMoods;
+        checkTrackId(trackId);
+        const signal = getRuntimeDrainSignal();
+        const row = await readAnalysis(trackId, signal);
+        signal.throwIfAborted();
+        if (!row || row.analysisStatus !== "completed") return [];
+        const track = parseAnalysis(row, trackId);
+        return commitScores(track, this.calculateMoodScores(track), signal);
     }
 
     /**
@@ -740,120 +759,45 @@ export class MoodBucketService {
         };
     }
 
-    /**
-     * Backfill mood buckets for all analyzed tracks
-     * Used for initial population or after schema changes
-     */
+    /** Refresh analyzed tracks in stable ID order, one transaction per track. */
     async backfillAllTracks(
-        batchSize: number = 100,
+        batchSize: number = PAGE_SIZE,
     ): Promise<{ processed: number; assigned: number }> {
-        let processed = 0;
-        let assigned = 0;
-        let skip = 0;
-
-        logger.debug(
-            "[MoodBucket] Starting backfill of all analyzed tracks...",
-        );
-
-        while (true) {
-            const tracks = await prisma.track.findMany({
-                where: {
-                    analysisStatus: "completed",
-                    ...TRACK_BROWSE_WHERE,
-                },
-                select: {
-                    id: true,
-                    analysisMode: true,
-                    analysisVersion: true,
-                    moodHappy: true,
-                    moodSad: true,
-                    moodRelaxed: true,
-                    moodAggressive: true,
-                    moodParty: true,
-                    moodAcoustic: true,
-                    moodElectronic: true,
-                    valence: true,
-                    energy: true,
-                    arousal: true,
-                    danceability: true,
-                    acousticness: true,
-                    instrumentalness: true,
-                    bpm: true,
-                    keyScale: true,
-                    moodTags: true,
-                },
-                skip,
-                take: batchSize,
-            });
-
-            if (tracks.length === 0) break;
-
+        if (!Number.isSafeInteger(batchSize) || batchSize < 1)
+            throw new RangeError("Invalid mood backfill page size");
+        const take = Math.min(batchSize, PAGE_SIZE);
+        const signal = getRuntimeDrainSignal();
+        const totals = { processed: 0, assigned: 0 };
+        let after: string | undefined;
+        for (let page = 0; page < MAX_BACKFILL_PAGES; page++) {
+            const tracks = await readAnalysisPage(after, take, signal);
+            signal.throwIfAborted();
             for (const track of tracks) {
-                const moodScores = this.calculateMoodScores(track);
-                const moodsToAssign = Object.entries(moodScores)
-                    .filter(([_, score]) => score > 0)
-                    .map(([mood, score]) => ({
-                        trackId: track.id,
-                        mood,
-                        score,
-                    }));
-
-                if (moodsToAssign.length > 0) {
-                    // Use upsert for each mood
-                    await this.withPrismaRetry(
-                        "backfillAllTracks.moodBucket.upsert",
-                        async () => {
-                            await Promise.all(
-                                moodsToAssign.map((data) =>
-                                    prisma.moodBucket.upsert({
-                                        where: {
-                                            trackId_mood: {
-                                                trackId: data.trackId,
-                                                mood: data.mood,
-                                            },
-                                        },
-                                        create: {
-                                            trackId: data.trackId,
-                                            mood: data.mood,
-                                            score: data.score,
-                                        },
-                                        update: {
-                                            score: data.score,
-                                        },
-                                    }),
-                                ),
-                            );
-                        },
-                    );
-                    assigned += moodsToAssign.length;
-                }
-
-                processed++;
+                const moods = await commitScores(
+                    track,
+                    this.calculateMoodScores(track),
+                    signal,
+                );
+                signal.throwIfAborted();
+                totals.processed++;
+                totals.assigned += moods.length;
+                after = track.id;
             }
-
-            skip += batchSize;
-            logger.debug(
-                `[MoodBucket] Backfill progress: ${processed} tracks processed, ${assigned} mood assignments`,
-            );
+            log.debug("Mood backfill progress", { ...totals });
+            if (tracks.length < take) return totals;
         }
-
-        logger.debug(
-            `[MoodBucket] Backfill complete: ${processed} tracks processed, ${assigned} mood assignments`,
-        );
-        return { processed, assigned };
+        if ((await readAnalysisPage(after, 1, signal)).length)
+            throw new Error("Mood backfill exceeded its page limit");
+        return totals;
     }
 
-    /**
-     * Clear all mood bucket data for a track
-     * Used when a track is re-analyzed
-     */
+    /** Remove assignments once. A lost reply must not erase replacement scores. */
     async clearTrackMoods(trackId: string): Promise<void> {
-        await this.withPrismaRetry("clearTrackMoods.deleteMany", () =>
-            prisma.moodBucket.deleteMany({
-                where: { trackId },
-            }),
-        );
+        checkTrackId(trackId);
+        getRuntimeDrainSignal().throwIfAborted();
+        await prisma.moodBucket.deleteMany({ where: { trackId } });
     }
 }
 
+/** Shared mood assignment and mix service. */
 export const moodBucketService = new MoodBucketService();

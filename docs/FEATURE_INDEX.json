@@ -322,7 +322,8 @@
                     "programmaticPlaylistsDataDriven.test.ts",
                     "programmaticPlaylistsModuleBoundariesRuntime.test.ts",
                     "programmaticPlaylistsPriorityMixes.test.ts",
-                    "moodBucketPrismaRetryContract.test.ts",
+                    "moodBucketService.test.ts",
+                    "moodBucketWritesPostgres.integration.test.ts",
                     "moodBucketWorkerReconciliationContract.test.ts"
                 ]
             }

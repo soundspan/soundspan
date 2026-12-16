@@ -13,21 +13,12 @@ const mockPrisma = {
 
 jest.mock("../../utils/db", () => ({
     prisma: mockPrisma,
-    Prisma: {
-        PrismaClientKnownRequestError: class PrismaClientKnownRequestError extends Error {
-            code: string;
-            constructor(message: string, meta: { code: string }) {
-                super(message);
-                this.code = meta.code;
-            }
-        },
-        PrismaClientRustPanicError: class PrismaClientRustPanicError extends Error {},
-        PrismaClientUnknownRequestError: class PrismaClientUnknownRequestError extends Error {},
-    },
+    Prisma: jest.requireActual("@prisma/client").Prisma,
 }));
 
 jest.mock("../../utils/logger", () => ({
     logger: {
+        child: jest.fn().mockReturnThis(),
         debug: jest.fn(),
         info: jest.fn(),
         warn: jest.fn(),
@@ -58,6 +49,8 @@ import { applyArtistCap } from "../programmaticPlaylistArtistCap";
 
 type TestTrack = {
     id: string;
+    updatedAt: Date;
+    analyzedAt: Date | null;
     analysisStatus?: string;
     analysisMode: string | null;
     analysisVersion: string | null;
@@ -81,6 +74,8 @@ type TestTrack = {
 
 const makeTrack = (overrides: Partial<TestTrack> = {}): TestTrack => ({
     id: "track-1",
+    updatedAt: new Date(0),
+    analyzedAt: new Date(0),
     analysisStatus: "completed",
     analysisMode: "standard",
     analysisVersion: "1.0",
@@ -103,40 +98,53 @@ const makeTrack = (overrides: Partial<TestTrack> = {}): TestTrack => ({
     ...overrides,
 });
 
-type PrismaMockTypes = {
-    PrismaClientKnownRequestError: new (
-        message: string,
-        meta: { code: string },
-    ) => Error & { code: string };
-    PrismaClientRustPanicError: new (message: string) => Error;
-    PrismaClientUnknownRequestError: new (message: string) => Error;
-};
-
 type PrivateMoodBucketService = {
-    isRetryablePrismaError: (error: unknown) => boolean;
-    withPrismaRetry: <T>(
-        operationName: string,
-        operation: () => Promise<T>,
-    ) => Promise<T>;
     evaluateMoodRules: (
         track: TestTrack,
         rules: Record<string, unknown>,
     ) => number;
 };
 
-const prismaTypes = Prisma as unknown as PrismaMockTypes;
-
 const asPrivate = (instance: MoodBucketService): PrivateMoodBucketService =>
     instance as unknown as PrivateMoodBucketService;
 
 describe("MoodBucketService", () => {
+    const lockTrack = jest.fn();
+    const rows = new Map<string, TestTrack>();
+    function storedTrack(overrides: Partial<TestTrack> = {}) {
+        const row = makeTrack(overrides);
+        rows.set(row.id, row);
+        return row;
+    }
     let service: MoodBucketService;
 
     beforeEach(() => {
         jest.clearAllMocks();
+        rows.clear();
+        lockTrack
+            .mockReset()
+            .mockImplementation(async (_sql: unknown, id: string) => [{ id }]);
+        mockPrisma.track.findUnique.mockReset();
+        mockPrisma.track.findMany.mockReset();
+        mockPrisma.moodBucket.deleteMany.mockReset();
+        mockPrisma.$transaction.mockReset();
         service = new MoodBucketService();
         mockPrisma.$connect.mockResolvedValue(undefined);
-        mockPrisma.$transaction.mockResolvedValue([]);
+        mockPrisma.$transaction.mockImplementation(async (batch: unknown) =>
+            typeof batch === "function"
+                ? batch({
+                      $queryRaw: lockTrack,
+                      moodBucket: mockPrisma.moodBucket,
+                      track: {
+                          findUnique: async ({
+                              where,
+                          }: {
+                              where: { id: string };
+                          }) => rows.get(where.id) ?? null,
+                      },
+                  })
+                : Promise.all(Array.isArray(batch) ? batch : []),
+        );
         mockPrisma.moodBucket.deleteMany.mockResolvedValue({ count: 0 });
         mockPrisma.moodBucket.upsert.mockResolvedValue({});
     });
@@ -156,142 +164,218 @@ describe("MoodBucketService", () => {
         });
     });
 
-    describe("isRetryablePrismaError", () => {
-        it("handles all supported Prisma error types and messages", () => {
-            const privateService = asPrivate(service);
-            const knownRetryable =
-                new prismaTypes.PrismaClientKnownRequestError(
-                    "known retryable",
-                    { code: "P1001" },
+    describe("read recovery and write ownership", () => {
+        it.each(["", "  "])(
+            "rejects an invalid track identity before access [%s]",
+            async (id) => {
+                await expect(service.assignTrackToMoods(id)).rejects.toThrow(
+                    "Invalid track",
                 );
-            const knownNonRetryable =
-                new prismaTypes.PrismaClientKnownRequestError(
-                    "known non-retryable",
-                    { code: "P2002" },
+                await expect(service.clearTrackMoods(id)).rejects.toThrow(
+                    "Invalid track",
                 );
-            const rustPanic = new prismaTypes.PrismaClientRustPanicError(
-                "panic",
-            );
-            const unknownRetryable =
-                new prismaTypes.PrismaClientUnknownRequestError(
-                    "Engine has already exited",
-                );
-            const unknownNonRetryable =
-                new prismaTypes.PrismaClientUnknownRequestError(
-                    "other unknown",
-                );
+                expect(mockPrisma.track.findUnique).not.toHaveBeenCalled();
+                expect(mockPrisma.moodBucket.deleteMany).not.toHaveBeenCalled();
+            },
+        );
 
-            expect(privateService.isRetryablePrismaError(knownRetryable)).toBe(
-                true,
+        it.each([
+            makeTrack({ id: "unrelated" }),
+            makeTrack({ analyzedAt: new Date(NaN) }),
+            makeTrack({ valence: NaN }),
+            makeTrack({ analysisMode: "enhanced", energy: Infinity }),
+        ])("rejects invalid analysis input before writing", async (track) => {
+            mockPrisma.track.findUnique.mockResolvedValueOnce(track);
+            await expect(service.assignTrackToMoods("track-1")).rejects.toThrow(
+                "Invalid track",
             );
-            expect(
-                privateService.isRetryablePrismaError(knownNonRetryable),
-            ).toBe(false);
-            expect(privateService.isRetryablePrismaError(rustPanic)).toBe(true);
-            expect(
-                privateService.isRetryablePrismaError(unknownRetryable),
-            ).toBe(true);
-            expect(
-                privateService.isRetryablePrismaError(unknownNonRetryable),
-            ).toBe(false);
-            expect(
-                privateService.isRetryablePrismaError(
-                    new Error("Can't reach database server"),
-                ),
-            ).toBe(true);
-            expect(
-                privateService.isRetryablePrismaError(new Error("boom")),
-            ).toBe(false);
+            expect(mockPrisma.$transaction).not.toHaveBeenCalled();
         });
-    });
 
-    describe("withPrismaRetry", () => {
-        it("returns immediately on first successful attempt", async () => {
-            const privateService = asPrivate(service);
-            const op = jest.fn().mockResolvedValue("ok");
-            await expect(
-                privateService.withPrismaRetry("op", op),
-            ).resolves.toBe("ok");
-            expect(op).toHaveBeenCalledTimes(1);
+        it("uses bounded pages even for oversized batches", async () => {
+            mockPrisma.track.findMany.mockResolvedValueOnce([]);
+            await service.backfillAllTracks(1_000);
+            expect(mockPrisma.track.findMany).toHaveBeenCalledWith(
+                expect.objectContaining({ take: 100 }),
+            );
+        });
+
+        it("rejects a repeated cursor before replaying a batch", async () => {
+            mockPrisma.track.findMany
+                .mockResolvedValueOnce([storedTrack()])
+                .mockResolvedValueOnce([storedTrack()])
+                .mockResolvedValueOnce([]);
+            await expect(service.backfillAllTracks(1)).rejects.toThrow(
+                "did not advance",
+            );
+            expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
+        });
+
+        it("recovers a page read without repeating a completed track", async () => {
+            jest.useFakeTimers();
+            try {
+                mockPrisma.track.findMany
+                    .mockResolvedValueOnce([storedTrack()])
+                    .mockRejectedValueOnce(new Error("Connection reset"))
+                    .mockResolvedValueOnce([]);
+                const pending = expect(
+                    service.backfillAllTracks(1),
+                ).resolves.toMatchObject({ processed: 1 });
+                await jest.advanceTimersByTimeAsync(250);
+                await pending;
+                expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
+                expect(mockPrisma.track.findMany).toHaveBeenCalledTimes(3);
+            } finally {
+                jest.useRealTimers();
+            }
+        });
+
+        it.each([
+            new Prisma.PrismaClientKnownRequestError("busy", {
+                code: "P1001",
+                clientVersion: "test",
+            }),
+            new Prisma.PrismaClientRustPanicError("unavailable", "test"),
+            new Prisma.PrismaClientUnknownRequestError(
+                "Engine has already exited",
+                { clientVersion: "test" },
+            ),
+            new Error("Response from the Engine was empty"),
+            new Error("Can't reach database server"),
+        ])(
+            "recovers a transient lookup before writing once",
+            async (failure) => {
+                jest.useFakeTimers();
+                try {
+                    mockPrisma.track.findUnique
+                        .mockRejectedValueOnce(failure)
+                        .mockResolvedValueOnce(storedTrack());
+                    const pending = service.assignTrackToMoods("track-1");
+                    await jest.advanceTimersByTimeAsync(250);
+                    expect((await pending).length).toBeGreaterThan(0);
+                    expect(mockPrisma.$connect).toHaveBeenCalledTimes(1);
+                    expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
+                } finally {
+                    jest.useRealTimers();
+                }
+            },
+        );
+
+        it.each([
+            new Prisma.PrismaClientKnownRequestError("constraint", {
+                code: "P2002",
+                clientVersion: "test",
+            }),
+            new Prisma.PrismaClientUnknownRequestError("Connection reset", {
+                clientVersion: "test",
+            }),
+            Object.assign(new Error("Connection reset"), {
+                name: "AbortError",
+            }),
+            new Error("bad input"),
+        ])(
+            "propagates a terminal read without reconnect or write",
+            async (failure) => {
+                mockPrisma.track.findUnique.mockRejectedValueOnce(failure);
+                await expect(
+                    service.assignTrackToMoods("track-1"),
+                ).rejects.toBe(failure);
+                expect(mockPrisma.track.findUnique).toHaveBeenCalledTimes(1);
+                expect(mockPrisma.$connect).not.toHaveBeenCalled();
+                expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+            },
+        );
+
+        it("bounds unsuccessful reads at three attempts", async () => {
+            jest.useFakeTimers();
+            try {
+                const failure = new Error("Connection reset");
+                mockPrisma.track.findUnique.mockRejectedValue(failure);
+                const result = expect(
+                    service.assignTrackToMoods("track-1"),
+                ).rejects.toBe(failure);
+                await jest.advanceTimersByTimeAsync(750);
+                await result;
+                expect(mockPrisma.track.findUnique).toHaveBeenCalledTimes(3);
+                expect(mockPrisma.$connect).toHaveBeenCalledTimes(2);
+                expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+            } finally {
+                jest.useRealTimers();
+            }
+        });
+
+        it("does not submit the same assignment twice after an ambiguous commit", async () => {
+            mockPrisma.track.findUnique.mockResolvedValueOnce(storedTrack());
+            const failure = new Error("Connection reset");
+            mockPrisma.$transaction.mockRejectedValueOnce(failure);
+            await expect(service.assignTrackToMoods("track-1")).rejects.toBe(
+                failure,
+            );
+            expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
             expect(mockPrisma.$connect).not.toHaveBeenCalled();
         });
 
-        it("retries retryable error then succeeds", async () => {
-            const privateService = asPrivate(service);
-            const timeoutSpy = jest
-                .spyOn(global, "setTimeout")
-                .mockImplementation(((
-                    handler: Parameters<typeof setTimeout>[0],
-                ) => {
-                    if (typeof handler === "function") handler();
-                    return 0 as unknown as ReturnType<typeof setTimeout>;
-                }) as typeof setTimeout);
-
-            const op = jest
-                .fn()
-                .mockRejectedValueOnce(
-                    new Error("Response from the Engine was empty"),
-                )
-                .mockResolvedValueOnce("done");
-
-            await expect(
-                privateService.withPrismaRetry("op", op),
-            ).resolves.toBe("done");
-            expect(op).toHaveBeenCalledTimes(2);
-            expect(mockPrisma.$connect).toHaveBeenCalledTimes(1);
-            timeoutSpy.mockRestore();
-        });
-
-        it("throws immediately for non-retryable errors", async () => {
-            const privateService = asPrivate(service);
-            const err = new Error("fatal");
-            const op = jest.fn().mockRejectedValue(err);
-
-            await expect(privateService.withPrismaRetry("op", op)).rejects.toBe(
-                err,
+        it("does not send a second deletion over a replacement assignment", async () => {
+            const failure = new Error("Connection reset");
+            mockPrisma.moodBucket.deleteMany.mockRejectedValueOnce(failure);
+            await expect(service.clearTrackMoods("track-1")).rejects.toBe(
+                failure,
             );
-            expect(op).toHaveBeenCalledTimes(1);
+            expect(mockPrisma.moodBucket.deleteMany).toHaveBeenCalledTimes(1);
+            expect(mockPrisma.moodBucket.deleteMany).toHaveBeenCalledWith({
+                where: { trackId: "track-1" },
+            });
             expect(mockPrisma.$connect).not.toHaveBeenCalled();
         });
 
-        it("throws after max retry attempts are exhausted", async () => {
-            const privateService = asPrivate(service);
-            const timeoutSpy = jest
-                .spyOn(global, "setTimeout")
-                .mockImplementation(((
-                    handler: Parameters<typeof setTimeout>[0],
-                ) => {
-                    if (typeof handler === "function") handler();
-                    return 0 as unknown as ReturnType<typeof setTimeout>;
-                }) as typeof setTimeout);
-
-            const err = new Error("Connection reset");
-            const op = jest.fn().mockRejectedValue(err);
-
-            await expect(privateService.withPrismaRetry("op", op)).rejects.toBe(
-                err,
-            );
-            expect(op).toHaveBeenCalledTimes(3);
-            expect(mockPrisma.$connect).toHaveBeenCalledTimes(2);
-            timeoutSpy.mockRestore();
+        it("does not replay the rest of a batch after a failed transaction", async () => {
+            mockPrisma.track.findMany
+                .mockResolvedValueOnce([
+                    makeTrack(),
+                    makeTrack({ id: "track-2" }),
+                ])
+                .mockResolvedValueOnce([]);
+            const failure = new Error("Connection reset");
+            mockPrisma.$transaction.mockRejectedValueOnce(failure);
+            await expect(service.backfillAllTracks()).rejects.toBe(failure);
+            expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
+            expect(mockPrisma.$connect).not.toHaveBeenCalled();
         });
 
-        it("throws synthesized error when retries disabled and lastError is not Error", async () => {
-            const privateService = asPrivate(service);
-            Object.defineProperty(
-                service as unknown as object,
-                "PRISMA_RETRY_ATTEMPTS",
-                {
-                    value: 0,
-                },
-            );
-            const op = jest.fn().mockRejectedValue("string error");
-
-            await expect(
-                privateService.withPrismaRetry("op", op),
-            ).rejects.toThrow("[MoodBucket] op failed after retries");
-            expect(op).not.toHaveBeenCalled();
+        it("stops a backfill after the current transaction during drain", async () => {
+            const { setRuntimeDrainState } =
+                await import("../../utils/runtimeLifecycle");
+            mockPrisma.track.findMany
+                .mockResolvedValueOnce([
+                    makeTrack(),
+                    makeTrack({ id: "track-2" }),
+                ])
+                .mockResolvedValueOnce([]);
+            mockPrisma.$transaction.mockImplementationOnce(async () => {
+                setRuntimeDrainState(true);
+                return undefined;
+            });
+            try {
+                await expect(service.backfillAllTracks(2)).rejects.toThrow(
+                    "draining",
+                );
+                expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
+                expect(mockPrisma.track.findMany).toHaveBeenCalledTimes(1);
+            } finally {
+                setRuntimeDrainState(false);
+            }
         });
+
+        it.each([0, -1, 0.1, NaN, Infinity])(
+            "rejects invalid page size %s before reading",
+            async (size) => {
+                mockPrisma.track.findMany.mockResolvedValue([]);
+                await expect(service.backfillAllTracks(size)).rejects.toThrow(
+                    RangeError,
+                );
+                expect(mockPrisma.track.findMany).not.toHaveBeenCalled();
+            },
+        );
     });
 
     describe("calculateMoodScores and rules", () => {
@@ -536,6 +620,33 @@ describe("MoodBucketService", () => {
     });
 
     describe("backfillAllTracks and assignTrackToMoods", () => {
+        it("does not write a missing locked track", async () => {
+            mockPrisma.track.findUnique.mockResolvedValueOnce(storedTrack());
+            lockTrack.mockResolvedValueOnce([]);
+            expect(await service.assignTrackToMoods("track-1")).toEqual([]);
+            expect(mockPrisma.moodBucket.upsert).not.toHaveBeenCalled();
+            expect(mockPrisma.moodBucket.deleteMany).not.toHaveBeenCalled();
+        });
+
+        it("stops before writing when drain starts while waiting for a track", async () => {
+            const { setRuntimeDrainState } =
+                await import("../../utils/runtimeLifecycle");
+            mockPrisma.track.findUnique.mockResolvedValueOnce(storedTrack());
+            lockTrack.mockImplementationOnce(async () => {
+                setRuntimeDrainState(true);
+                return [{ id: "track-1" }];
+            });
+            try {
+                await expect(
+                    service.assignTrackToMoods("track-1"),
+                ).rejects.toThrow("draining");
+                expect(mockPrisma.moodBucket.upsert).not.toHaveBeenCalled();
+                expect(mockPrisma.moodBucket.deleteMany).not.toHaveBeenCalled();
+            } finally {
+                setRuntimeDrainState(false);
+            }
+        });
+
         it("returns zeroes when first backfill batch is empty", async () => {
             mockPrisma.track.findMany.mockResolvedValueOnce([]);
             await expect(service.backfillAllTracks(10)).resolves.toEqual({
@@ -548,7 +659,7 @@ describe("MoodBucketService", () => {
         it("backfills multiple batches and only upserts moods with score > 0", async () => {
             mockPrisma.track.findMany
                 .mockResolvedValueOnce([
-                    makeTrack({
+                    storedTrack({
                         id: "b1",
                         moodHappy: null,
                         moodSad: null,
@@ -556,7 +667,7 @@ describe("MoodBucketService", () => {
                     }),
                 ])
                 .mockResolvedValueOnce([
-                    makeTrack({
+                    storedTrack({
                         id: "b2",
                         moodHappy: null,
                         moodSad: null,
@@ -583,15 +694,21 @@ describe("MoodBucketService", () => {
             expect(result.assigned).toBe(1);
             expect(mockPrisma.track.findMany).toHaveBeenNthCalledWith(
                 1,
-                expect.objectContaining({ skip: 0, take: 1 }),
+                expect.objectContaining({ orderBy: { id: "asc" }, take: 1 }),
             );
             expect(mockPrisma.track.findMany).toHaveBeenNthCalledWith(
                 2,
-                expect.objectContaining({ skip: 1, take: 1 }),
+                expect.objectContaining({
+                    where: expect.objectContaining({ id: { gt: "b1" } }),
+                    take: 1,
+                }),
             );
             expect(mockPrisma.track.findMany).toHaveBeenNthCalledWith(
                 3,
-                expect.objectContaining({ skip: 2, take: 1 }),
+                expect.objectContaining({
+                    where: expect.objectContaining({ id: { gt: "b2" } }),
+                    take: 1,
+                }),
             );
             expect(mockPrisma.moodBucket.upsert).toHaveBeenCalledTimes(1);
         });
@@ -599,13 +716,13 @@ describe("MoodBucketService", () => {
         it("recovers a P2037 read before submitting one assignment transaction", async () => {
             jest.useFakeTimers();
             try {
-                const busy = new prismaTypes.PrismaClientKnownRequestError(
-                    "busy",
-                    { code: "P2037" },
-                );
+                const busy = new Prisma.PrismaClientKnownRequestError("busy", {
+                    code: "P2037",
+                    clientVersion: "test",
+                });
                 mockPrisma.track.findUnique
                     .mockRejectedValueOnce(busy)
-                    .mockResolvedValueOnce(makeTrack());
+                    .mockResolvedValueOnce(storedTrack());
                 const assigned = service.assignTrackToMoods("track-1");
                 await jest.advanceTimersByTimeAsync(249);
                 expect(mockPrisma.track.findUnique).toHaveBeenCalledTimes(1);
@@ -637,7 +754,8 @@ describe("MoodBucketService", () => {
 
         it("assignTrackToMoods issues only delete operations when all scores are zero", async () => {
             mockPrisma.track.findUnique.mockResolvedValue(
-                makeTrack({
+                storedTrack({
+                    id: "zero-track",
                     moodHappy: null,
                     moodSad: null,
                     moodRelaxed: null,
@@ -660,17 +778,19 @@ describe("MoodBucketService", () => {
             const assigned = await service.assignTrackToMoods("zero-track");
             expect(assigned).toEqual([]);
             expect(mockPrisma.moodBucket.upsert).not.toHaveBeenCalled();
-            expect(mockPrisma.moodBucket.deleteMany).toHaveBeenCalledTimes(
-                VALID_MOODS.length,
-            );
+            expect(mockPrisma.moodBucket.deleteMany).toHaveBeenCalledTimes(1);
+            expect(mockPrisma.moodBucket.deleteMany).toHaveBeenCalledWith({
+                where: { trackId: "zero-track", mood: { in: VALID_MOODS } },
+            });
             expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
         });
 
         it("assignTrackToMoods issues upserts for positive scores and deletes for zeros", async () => {
             mockPrisma.track.findUnique.mockResolvedValue(
-                makeTrack({
+                storedTrack({
                     moodHappy: null,
                     moodSad: null,
+                    id: "mixed-track",
                     moodTags: ["happy", "party"],
                 }),
             );
@@ -680,16 +800,26 @@ describe("MoodBucketService", () => {
                 expect.arrayContaining(["happy", "party"]),
             );
             expect(mockPrisma.moodBucket.upsert).toHaveBeenCalledTimes(2);
-            expect(mockPrisma.moodBucket.deleteMany).toHaveBeenCalledTimes(
-                VALID_MOODS.length - 2,
-            );
+            expect(mockPrisma.moodBucket.deleteMany).toHaveBeenCalledTimes(1);
+            expect(mockPrisma.moodBucket.deleteMany).toHaveBeenCalledWith({
+                where: {
+                    trackId: "mixed-track",
+                    mood: {
+                        in: VALID_MOODS.filter(
+                            (m) => m !== "happy" && m !== "party",
+                        ),
+                    },
+                },
+            });
             expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
         });
     });
 
     describe("exports sanity", () => {
         it("exports all mood keys as valid moods", () => {
-            expect(VALID_MOODS.sort()).toEqual(Object.keys(MOOD_CONFIG).sort());
+            expect([...VALID_MOODS].sort()).toEqual(
+                Object.keys(MOOD_CONFIG).sort(),
+            );
         });
     });
 });

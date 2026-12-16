@@ -73,6 +73,7 @@ jest.mock("../../middleware/auth", () => ({
 
 jest.mock("../../utils/logger", () => ({
     logger: {
+        child: jest.fn().mockReturnThis(),
         debug: jest.fn(),
         info: jest.fn(),
         warn: jest.fn(),
