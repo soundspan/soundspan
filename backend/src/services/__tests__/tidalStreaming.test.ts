@@ -175,10 +175,8 @@ const accountRow = JSON.stringify({
     tidal_user_id: "42",
 });
 const verifiedHeader = "x-soundspan-tidal-binding";
-const listenerBinding =
-    "e490cb184a0008f6bfb4767b7cfed1c4438f097b92e9845cb702c10d16a5fcd2";
-const userBinding =
-    "63daeb8004628b0de4be797bcae9632a4297745a01abc7843a6fafb7f48c0246";
+const listenerBinding = "account.WyJsaXN0ZW5lciIsIjQyIl0";
+const userBinding = "account.WyJ1c2VyLTEiLCI0MiJd";
 
 const browseData = { shelves: [{ title: "fixture", contents: [] }] };
 
@@ -191,7 +189,14 @@ async function requestedListener() {
 function browseBindingTests() {
     const data = browseData;
     const settings = mockPrisma.userSettings.findUnique;
-    it.each([undefined, "b".repeat(64), userBinding, ["invalid"]])(
+    it.each([
+        undefined,
+        "b".repeat(64),
+        userBinding,
+        ["invalid"],
+        "account.",
+        "account.WyJsaXN0ZW5lciIsIjQyIl0,duplicate",
+    ])(
         "discards replies without a matching listener and account %#",
         async (header) => {
             settings.mockResolvedValue({
@@ -245,6 +250,27 @@ function browseBindingTests() {
 function browseRefreshTests() {
     const data = browseData;
     const settings = mockPrisma.userSettings.findUnique;
+    it("matches a literal UTF-8 account pair without admitting it to the cache key", async () => {
+        const userId = "lístener";
+        settings.mockResolvedValue({ userId, tidalOAuthJson: accountRow });
+        const binding = "account.WyJsw61zdGVuZXIiLCI0MiJd";
+        mockClient.get.mockResolvedValueOnce({
+            data,
+            headers: { [verifiedHeader]: binding },
+        });
+        const context = await tidalStreamingService.getBrowseContext(userId);
+        if (!context) throw new Error("Expected a connection");
+        expect(context.scope).toMatch(/^[a-f0-9]{64}$/);
+        expect(JSON.stringify(context)).not.toContain(binding);
+        const result = await tidalStreamingService.getHomeShelves(
+            { userId, scope: context.scope },
+            "HIGH",
+        );
+        expect(result).toEqual(data.shelves);
+        expect(JSON.stringify(mockLogger.debug.mock.calls)).not.toContain(
+            binding,
+        );
+    });
     it("signals a retryable conflict when a refresh supersedes an in-flight snapshot", async () => {
         settings
             .mockResolvedValueOnce({

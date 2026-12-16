@@ -168,8 +168,11 @@ makes the old key unreachable. A failed lookup denies access. Browser
 responses use `private, no-store`.
 
 The sidecar returns `X-Soundspan-Tidal-Binding` only on successful personal
-reads. It identifies the Soundspan listener and the verified TIDAL account
-that served the request. A legacy credential without a verified account
+reads. For verified accounts it carries the Soundspan listener ID and TIDAL
+account ID in one base64url-encoded JSON pair prefixed with `account.`.
+The encoding provides no confidentiality. Keep this header out of logs,
+traces, caches and public responses. The backend compares the exact pair
+against the current connection. A legacy credential without a verified account
 uses an opaque `legacy_revision` from the exact saved value at restore.
 After a restore with token renewal, the backend saves the verified account
 and the sidecar uses that account for the binding. The backend checks the

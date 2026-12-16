@@ -128,10 +128,12 @@ function browseBinding(
 ) {
     // Match tidal_auth._browse_binding. A legacy user_id is only a hint.
     if (!account) return revision;
-    return buildSha256CacheKey({
-        identity: JSON.stringify(["tidal:browse:v1", userId, account]),
-        length: 64,
-    });
+    // This internal response header is an identity comparison, not a secret.
+    // Base64url transports the UTF-8 tuple safely. Never log or forward it.
+    return (
+        "account." +
+        Buffer.from(JSON.stringify([userId, account])).toString("base64url")
+    );
 }
 
 async function saveRefreshedCredential(

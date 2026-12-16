@@ -149,8 +149,22 @@ async def test_renewal_uses_verified_identity_even_for_cached_session(
 _ROUTES = ["home", "explore", "genres", "moods", "mixes", "genre-playlists", "playlist/p", "mix/m"]
 
 # Cross-runtime fixture for the listener and the provider-verified account 42.
-_EXPECTED_BINDING = "e490cb184a0008f6bfb4767b7cfed1c4438f097b92e9845cb702c10d16a5fcd2"
+_EXPECTED_BINDING = "account.WyJsaXN0ZW5lciIsIjQyIl0"
 _BINDING_HEADER = "x-soundspan-tidal-binding"
+
+
+async def test_account_binding_is_one_header_safe_tuple(
+    monkeypatch: pytest.MonkeyPatch, client: httpx.AsyncClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    import app
+
+    app._store_user_session("lístener", object(), "first", "refresh", "42", "US")
+    monkeypatch.setattr(app, "_build_browse_session", lambda *_args: _session_during(lambda: None))
+    reply = await client.get("/user/browse/home", params={"user_id": "lístener"})
+    assert reply.status_code == 200
+    binding = "account.WyJsw61zdGVuZXIiLCI0MiJd"
+    assert reply.headers.get(_BINDING_HEADER) == binding
+    assert binding not in reply.text + caplog.text
 
 
 @pytest.mark.parametrize("endpoint", _ROUTES)

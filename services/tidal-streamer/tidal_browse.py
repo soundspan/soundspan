@@ -73,8 +73,11 @@ _PERSONAL_RESPONSES: dict[int | str, JsonObject] = {
     200: {
         "headers": {
             "X-Soundspan-Tidal-Binding": {
-                "description": "Internal listener and account binding for this response",
-                "schema": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+                "description": "Private base64url listener and account pair or legacy revision",
+                "schema": {
+                    "type": "string",
+                    "pattern": r"^(account\.[a-zA-Z0-9_-]+|[0-9a-f]{64})$",
+                },
             }
         }
     }

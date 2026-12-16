@@ -1,7 +1,7 @@
 """Authentication routes and per-user TIDAL session state."""
 
 import asyncio
-import hashlib
+import base64
 import json
 import threading
 from collections.abc import AsyncIterator, Callable
@@ -362,10 +362,11 @@ def _browse_binding(user_id: str, api: TidalAPIProtocol) -> str:
         revision = credentials.get("legacy_revision")
     if revision:
         return revision
-    identity = json.dumps(
-        ["tidal:browse:v1", user_id, account], ensure_ascii=False, separators=(",", ":")
-    )
-    return hashlib.sha256(identity.encode("utf-8")).hexdigest()
+    # Base64url keeps a literal pair of IDs safe in an internal HTTP header.
+    # It provides no confidentiality. Do not log or forward the binding.
+    identity = json.dumps([user_id, account], ensure_ascii=False, separators=(",", ":"))
+    encoded = base64.urlsafe_b64encode(identity.encode("utf-8")).decode("ascii")
+    return "account." + encoded.rstrip("=")
 
 
 def _check_auth_work(work: _AuthWork) -> None:

@@ -384,8 +384,7 @@ function testLegacyListenerCredentials() {
 }
 
 const bindingHeader = "x-soundspan-tidal-binding";
-const expectedBinding =
-    "e490cb184a0008f6bfb4767b7cfed1c4438f097b92e9845cb702c10d16a5fcd2";
+const expectedBinding = "account.WyJsaXN0ZW5lciIsIjQyIl0";
 
 function personalHome() {
     const app = express();
@@ -463,6 +462,7 @@ function testCachedBrowse() {
             source: "tidal",
         });
         expect(current.headers[bindingHeader]).toBeUndefined();
+        expect(current.text).not.toContain(expectedBinding);
         const hit = await home();
         expect(hit.body).toEqual(current.body);
         expect(mockGet).toHaveBeenCalledTimes(2);
