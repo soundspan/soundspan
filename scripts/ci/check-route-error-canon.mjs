@@ -109,8 +109,7 @@ const LEAK_BASELINE = Object.freeze({
     // musicScanner.ts remaining 1: per-file scan-error detail stored in scan progress/health records (~L211); server-side scan state, admin-only surface.
     "backend/src/services/musicScanner.ts": 1,
     "backend/src/services/podcastCache.ts": 0,
-    // podcastDownload.ts remaining 2: internal error classification and logger detail; neither reaches a response body.
-    "backend/src/services/podcastDownload.ts": 2,
+    "backend/src/services/podcastDownload.ts": 0,
     // remoteTrackBackfillService.ts +2: numeric phase error counters (~L164 and ~L168); no error text; frozen under the ratchet-widening (slice-B2) scope guard.
     "backend/src/services/remoteTrackBackfillService.ts": 2,
     // simpleDownloadManager.ts remaining 4: download-job status objects (~L350, ~L371, ~L415, ~L436) persisted for the admin download-queue surface; frozen under the slice-E scope guard.

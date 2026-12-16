@@ -1,5 +1,6 @@
 import type { Readable } from "node:stream";
 import axios, { type AxiosResponse } from "axios";
+import { BRAND_USER_AGENT } from "../config/brand";
 import { prisma } from "../utils/db";
 import { logger } from "../utils/logger";
 import {
@@ -91,10 +92,34 @@ function releaseRejectedMedia(error: unknown) {
     }
 }
 
+type MediaRequest =
+    | { kind: "playback"; range?: EpisodeRange }
+    | { kind: "download"; range?: never };
+
+function mediaOptions(request: MediaRequest) {
+    if (request.kind === "download") {
+        return {
+            timeout: 600_000,
+            headers: {
+                "User-Agent": BRAND_USER_AGENT,
+                "Accept-Encoding": "identity",
+            },
+            decompress: false,
+        };
+    }
+    const { range } = request;
+    return {
+        timeout: range ? 30_000 : 60_000,
+        headers: range
+            ? { Range: `bytes=${range.start}-${range.end}` }
+            : undefined,
+    };
+}
+
 async function requestMedia(
     target: string,
     signal: AbortSignal,
-    range?: EpisodeRange,
+    request: MediaRequest,
 ) {
     signal.throwIfAborted();
     try {
@@ -102,13 +127,10 @@ async function requestMedia(
             responseType: "stream",
             signal,
             maxRedirects: 0,
-            timeout: range ? 30000 : 60000,
-            headers: range
-                ? { Range: `bytes=${range.start}-${range.end}` }
-                : undefined,
+            ...mediaOptions(request),
             validateStatus: (status) =>
                 status === 200 ||
-                (range !== undefined && status === 206) ||
+                (request.range !== undefined && status === 206) ||
                 (status >= 300 && status < 400),
         });
     } catch (error) {
@@ -129,6 +151,7 @@ async function redirectTarget(current: string, location: unknown, hop: number) {
 function matchesRange(
     headers: AxiosResponse<Readable>["headers"],
     range: EpisodeRange,
+    allowUnknownSize = true,
 ) {
     const length = headers["content-length"];
     if (
@@ -144,25 +167,52 @@ function matchesRange(
         match !== null &&
         Number(match[1]) === range.start &&
         Number(match[2]) === range.end &&
-        (match[3] === "*" || Number(match[3]) === range.size)
+        ((allowUnknownSize && match[3] === "*") ||
+            Number(match[3]) === range.size)
+    );
+}
+
+function isCompleteDownload(headers: AxiosResponse<Readable>["headers"]) {
+    const coding = headers["content-encoding"];
+    if (
+        coding !== undefined &&
+        (typeof coding !== "string" ||
+            coding.trim().toLowerCase() !== "identity")
+    )
+        return false;
+    if (headers["content-range"] === undefined) return true;
+    // A 200 should have no Content-Range. Tolerate one only if it describes the entire file.
+    const size = episodeLength(headers["content-length"]);
+    return (
+        size !== undefined &&
+        matchesRange(headers, { start: 0, end: size - 1, size }, false)
+    );
+}
+
+function matchesRequest(
+    response: AxiosResponse<Readable>,
+    request: MediaRequest,
+) {
+    if (response.status === 200)
+        return (
+            request.kind === "playback" || isCompleteDownload(response.headers)
+        );
+    return (
+        response.status === 206 &&
+        request.range !== undefined &&
+        matchesRange(response.headers, request.range)
     );
 }
 
 async function followMedia(
     url: string,
     signal: AbortSignal,
-    range?: EpisodeRange,
+    request: MediaRequest,
 ): Promise<AxiosResponse<Readable>> {
     let current = await mediaTarget(url, signal);
     for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
-        const response = await requestMedia(current, signal, range);
-        if (!signal.aborted && response.status === 200) return response;
-        if (
-            !signal.aborted &&
-            response.status === 206 &&
-            range &&
-            matchesRange(response.headers, range)
-        )
+        const response = await requestMedia(current, signal, request);
+        if (!signal.aborted && matchesRequest(response, request))
             return response;
         closeStream(response);
         signal.throwIfAborted();
@@ -173,6 +223,11 @@ async function followMedia(
     throw new PodcastMediaBlockedError();
 }
 
+/** Open only complete, uncompressed episode responses for the file cache. */
+export function openEpisodeDownload(url: string, signal: AbortSignal) {
+    return followMedia(url, signal, { kind: "download" });
+}
+
 /** Fall back once when a range request fails before the response is committed. */
 export async function openEpisodeMedia(
     url: string,
@@ -181,7 +236,10 @@ export async function openEpisodeMedia(
 ) {
     try {
         return {
-            response: await followMedia(url, signal, range),
+            response: await followMedia(url, signal, {
+                kind: "playback",
+                range,
+            }),
             requested: range,
         };
     } catch (error) {
@@ -194,7 +252,7 @@ export async function openEpisodeMedia(
             throw error;
         log.debug("Retrying the episode without a byte range");
         return {
-            response: await followMedia(url, signal),
+            response: await followMedia(url, signal, { kind: "playback" }),
             requested: undefined,
         };
     }

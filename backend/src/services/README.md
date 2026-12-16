@@ -210,10 +210,10 @@ Individual assignments and backfills use the same score writer. Each transaction
 | `backend/src/services/playlistTrackResolution.ts` | Core |
 | `backend/src/services/playbackTrace.ts` | Playback telemetry |
 | `backend/src/services/podcastCache.ts` | Core |
-| `backend/src/services/podcastDownload.ts` | Core |
+| `backend/src/services/podcastDownload.ts` | Bounded episode downloads, file validation and cache cleanup |
 | `backend/src/services/podcastFeedFields.ts` | Shared feed and episode field projection |
 | `backend/src/services/podcastFeedRefresh.ts` | Conditional RSS refresh and episode insertion |
-| `backend/src/services/podcastMedia.ts` | Size probes, validated playback redirects and range fallback |
+| `backend/src/services/podcastMedia.ts` | Shared media redirects, complete download validation and playback range fallback |
 | `backend/src/services/podcastSubscription.ts` | Atomic subscription and concurrent feed creation |
 | `backend/src/services/programmaticPlaylistArtistCap.ts` | Core |
 | `backend/src/services/programmaticPlaylists.ts` | Programmatic playlist compatibility façade |

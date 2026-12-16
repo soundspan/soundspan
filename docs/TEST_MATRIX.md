@@ -169,6 +169,7 @@ Programmatic playlist service behavior is covered by
 - Use the [disposable PostgreSQL procedure](TESTING.md#backend-postgresql-integration) for `tests-integration/podcastFeedRefreshPostgres.integration.test.ts`. It checks episode counts, rollback and competing refreshes.
 - Run `tests-integration/podcastSubscriptionPostgres.integration.test.ts` in the same isolated environment for failed subscription writes, concurrent listeners, duplicate episode IDs and conflicting feed identifiers.
 - `npm --prefix backend test -- --runInBand podcastsStreamingRuntime.test.ts` checks range handling, redirect limits, media headers, private diagnostics and disconnect cleanup.
+- `npm --prefix backend test -- --runInBand podcastDownloadRuntime.test.ts` checks the cache queue, size limits, redirects, complete media responses, idle timeout and download log privacy.
 - Run `tests-integration/podcastPlaybackPostgres.integration.test.ts` against disposable PostgreSQL for listener scope, unsubscribe and exact byte ranges from a temporary file.
 
 ### Discover Weekly and Spotify database access
