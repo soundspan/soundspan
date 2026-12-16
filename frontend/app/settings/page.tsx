@@ -1,13 +1,15 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect } from "react";
 import dynamic from "next/dynamic";
 import { useSearchParams } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
-import { createFrontendLogger } from "@/lib/logger";
-import { useSettingsData } from "@/features/settings/hooks/useSettingsData";
+import {
+    useSettingsData,
+    useSettingsEditor,
+} from "@/features/settings/hooks/useSettingsData";
 import { GradientSpinner } from "@/components/ui/GradientSpinner";
-import { InlineStatus, useInlineStatus } from "@/components/ui/InlineStatus";
+import { InlineStatus } from "@/components/ui/InlineStatus";
 import { SettingsLayout, SidebarItem } from "@/features/settings/components/ui";
 
 // Section components
@@ -61,83 +63,66 @@ const APIKeysSection = dynamic(
     { loading: renderSectionFallback },
 );
 
-const logger = createFrontendLogger("Settings.Page");
+type Source = ReturnType<typeof useSettingsData>;
+type Editor = ReturnType<typeof useSettingsEditor>;
 
-/**
- * Renders the SettingsPage component.
- */
-export default function SettingsPage() {
-    const { isAuthenticated, isLoading: authLoading } = useAuth();
-    useSearchParams();
-    const [isSaving, setIsSaving] = useState(false);
-    const saveStatus = useInlineStatus();
-
-    // User settings hook
-    const {
-        settings: userSettings,
-        isLoading: userSettingsLoading,
-        updateSettings: updateUserSettings,
-        saveSettings: saveUserSettings,
-        loadSettings: reloadUserSettings,
-    } = useSettingsData();
-
-    // Handle initial hash for section scrolling
-    useEffect(() => {
-        if (typeof window !== "undefined") {
-            const hash = window.location.hash.substring(1);
-            if (hash) {
-                setTimeout(() => {
-                    const element = document.getElementById(hash);
-                    if (element) {
-                        element.scrollIntoView({
-                            behavior: "smooth",
-                            block: "start",
-                        });
-                    }
-                }, 100);
-            }
-        }
-    }, []);
-
-    const handleSaveAll = useCallback(async () => {
-        setIsSaving(true);
-        saveStatus.setLoading();
-
-        try {
-            await saveUserSettings(userSettings);
-            setIsSaving(false);
-            saveStatus.setSuccess("Saved");
-        } catch (error) {
-            logger.error("Failed to save user settings from settings page", {
-                error,
-            });
-            setIsSaving(false);
-            saveStatus.setError("Failed to save");
-        }
-    }, [userSettings, saveUserSettings, saveStatus]);
-
-    if (authLoading) {
-        return (
-            <div className="flex items-center justify-center min-h-screen bg-surface">
-                <GradientSpinner size="md" />
-            </div>
-        );
-    }
-
-    if (!isAuthenticated) {
-        return null;
-    }
-
-    if (userSettingsLoading) {
-        return (
-            <div className="flex items-center justify-center min-h-screen bg-surface">
-                <GradientSpinner size="md" />
-            </div>
-        );
-    }
-
+function LoadingSettings() {
     return (
-        <SettingsLayout sidebarItems={sidebarItems} isAdmin={false}>
+        <div
+            role="status"
+            aria-label="Loading settings"
+            className="flex items-center justify-center min-h-screen bg-surface"
+        >
+            <GradientSpinner size="md" />
+        </div>
+    );
+}
+
+function SettingsRetry({
+    loaded,
+    reload,
+}: {
+    loaded: boolean;
+    reload: Source["loadSettings"];
+}) {
+    return (
+        <div className="flex flex-col items-center justify-center gap-4 px-4 py-6">
+            <p role="alert" className="text-red-400 text-sm text-center">
+                {loaded
+                    ? "Could not refresh your profile picture. Your edits are still here."
+                    : "Could not load your settings. Try again before editing."}
+            </p>
+            <button
+                type="button"
+                onClick={() => void reload()}
+                className="px-4 py-2 bg-white/10 hover:bg-white/20 text-white text-sm rounded-full focus-visible:outline-2"
+            >
+                Retry
+            </button>
+        </div>
+    );
+}
+
+function useSectionAnchor(loaded: boolean) {
+    useEffect(() => {
+        const hash = window.location.hash.slice(1);
+        if (!hash || !loaded) return;
+        const timer = window.setTimeout(() => {
+            document
+                .getElementById(hash)
+                ?.scrollIntoView({ behavior: "smooth", block: "start" });
+        }, 100);
+        return () => window.clearTimeout(timer);
+    }, [loaded]);
+}
+
+function PreferenceSections({
+    settings: userSettings,
+    updateSettings: updateUserSettings,
+    loadSettings,
+}: Pick<Editor, "updateSettings" | "settings"> & Pick<Source, "loadSettings">) {
+    return (
+        <>
             {/* Account (includes Subsonic app password) */}
             <AccountSection
                 settings={userSettings}
@@ -150,9 +135,7 @@ export default function SettingsPage() {
             <SocialSection
                 settings={userSettings}
                 onUpdate={updateUserSettings}
-                onReloadSettings={() =>
-                    reloadUserSettings({ background: true })
-                }
+                onReloadSettings={loadSettings}
             />
 
             {/* History & Personalization */}
@@ -181,25 +164,80 @@ export default function SettingsPage() {
 
             {/* API Keys */}
             <APIKeysSection />
+        </>
+    );
+}
 
-            {/* Save Button - Fixed at bottom */}
-            <div className="sticky bottom-0 pt-8 pb-8">
-                <div className="relative">
-                    <button
-                        onClick={handleSaveAll}
-                        disabled={isSaving}
-                        className="w-full bg-white text-black font-semibold py-3 px-4 rounded-full
+function SaveSettings({
+    isSaving,
+    dirty,
+    saveSettings,
+    saveStatus,
+}: Pick<Editor, "isSaving" | "dirty" | "saveSettings" | "saveStatus">) {
+    return (
+        <div className="sticky bottom-0 pt-8 pb-8">
+            <div className="relative">
+                <button
+                    onClick={saveSettings}
+                    disabled={isSaving || !dirty}
+                    className="w-full bg-white text-black font-semibold py-3 px-4 rounded-full
                             hover:scale-[1.02] active:scale-[0.98] transition-transform
                             disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
-                    >
-                        {isSaving ? "Saving..." : "Save"}
-                    </button>
-                    {/* Status appears below button, absolutely positioned */}
-                    <div className="absolute -bottom-6 left-1/2 -translate-x-1/2 bg-surface/90 backdrop-blur-sm px-3 py-0.5 rounded-full">
-                        <InlineStatus {...saveStatus.props} />
-                    </div>
+                >
+                    {isSaving ? "Saving..." : "Save"}
+                </button>
+                {/* Status appears below button, absolutely positioned */}
+                <div className="absolute -bottom-6 left-1/2 -translate-x-1/2 bg-surface/90 backdrop-blur-sm px-3 py-0.5 rounded-full">
+                    {saveStatus && <InlineStatus {...saveStatus} />}
                 </div>
             </div>
+        </div>
+    );
+}
+
+function Preferences({
+    source,
+}: {
+    source: Parameters<typeof useSettingsEditor>[0];
+}) {
+    const { loadError, loadSettings } = source;
+    const editor = useSettingsEditor(source);
+    const { settings, updateSettings } = editor;
+    return (
+        <SettingsLayout sidebarItems={sidebarItems} isAdmin={false}>
+            {loadError && <SettingsRetry loaded reload={loadSettings} />}
+            <PreferenceSections
+                settings={settings}
+                updateSettings={updateSettings}
+                loadSettings={loadSettings}
+            />
+            <SaveSettings
+                isSaving={editor.isSaving}
+                saveSettings={editor.saveSettings}
+                dirty={editor.dirty}
+                saveStatus={editor.saveStatus}
+            />
         </SettingsLayout>
     );
+}
+
+function ListenerSettings({ userId }: { userId: string }) {
+    const source = useSettingsData(userId);
+    const { saved, loadError, loadSettings } = source;
+    useSectionAnchor(!!saved);
+    if (saved) return <Preferences source={{ ...source, saved }} />;
+    return loadError ? (
+        <SettingsRetry loaded={false} reload={loadSettings} />
+    ) : (
+        <LoadingSettings />
+    );
+}
+
+/** Mount a fresh editor and account controls for every signed-in listener. */
+export default function SettingsPage() {
+    const { user, isAuthenticated, isLoading } = useAuth();
+    useSearchParams();
+    if (isLoading) return <LoadingSettings />;
+    if (!isAuthenticated || !user?.id) return null;
+    return <ListenerSettings key={user.id} userId={user.id} />;
 }

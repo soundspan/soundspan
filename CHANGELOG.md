@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Settings offers a retry if preferences cannot load. Edits stay with the signed-in listener and survive a profile picture refresh. Saving an Explore preference updates that listener’s provider visibility.
 - Listener preferences and display name save together. Concurrent first visits keep the preferences saved by the first request.
 - Explore keeps provider preferences, TIDAL shelves and YouTube Music mixes separate for each listener. It hides private results while checking a connection and after a failed refresh.
 - YouTube Music saves a device grant before activating it. In one server process, a late sign-in cannot replace a newer successful sign-in. Disconnecting retires pending imports and personal library results. A changed connection uses its own cached mixes.
