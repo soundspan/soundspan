@@ -138,3 +138,14 @@ export function isLikelyTransientStreamError(error: unknown): boolean {
         message.includes("504")
     );
 }
+
+/** Keep the recovery hints used by the player without forwarding raw stream errors. */
+export function streamFailureHint(error: unknown): string | null {
+    const detail = error instanceof Error ? error.message : error;
+    if (typeof detail !== "string") return null;
+    if (detail.includes("network") || detail.includes("MEDIA_ERR_NETWORK"))
+        return "network error";
+    return isLikelyTransientStreamError(detail)
+        ? "temporarily unavailable"
+        : null;
+}

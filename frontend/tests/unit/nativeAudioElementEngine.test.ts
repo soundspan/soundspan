@@ -642,6 +642,76 @@ test("notifyTrackEnded emits while playing, re-emits after end, and no-ops witho
 // Errors, retries, and recovery
 // ---------------------------------------------------------------------------
 
+test("a native retry reports the attempt without the source address", () => {
+    const harness = createHarness();
+    harness.engine.load("https://audio.test/fixture?marker=private-fixture");
+    harness.mainElement().fireError(2, "network");
+    harness.scheduler.firePendingTimer();
+    assert.deepEqual(harness.telemetryEvents.at(-1), {
+        event: "load_retry_applied",
+        fields: { attempt: 1 },
+    });
+    assert.equal(harness.mainElement().srcAssignments, 2);
+});
+
+test("native media errors keep the code and retry meaning without browser details", () => {
+    for (const [reason, label] of [
+        ["private-fixture", "MEDIA_ERR_SRC_NOT_SUPPORTED"],
+        [
+            "network private-fixture",
+            "MEDIA_ERR_SRC_NOT_SUPPORTED: network error",
+        ],
+        [
+            "503 private-fixture",
+            "MEDIA_ERR_SRC_NOT_SUPPORTED: temporarily unavailable",
+        ],
+    ]) {
+        const harness = createHarness();
+        harness.engine.load("https://audio.test/fixture");
+        harness.mainElement().fireError(4, reason);
+        const failure = harness.events.find((e) => e.type === "loaderror")
+            ?.payload as { error: Error; code: string };
+        assert.equal(failure.code, "4");
+        assert.equal(failure.error.message, label);
+    }
+});
+
+test("unexpected play rejections expose only a stable error category", async () => {
+    const harness = createHarness();
+    harness.engine.load("https://audio.test/fixture", { autoplay: true });
+    const element = harness.mainElement();
+    element.playBehavior = {
+        kind: "reject",
+        name: "private-name",
+        message: "private-fixture",
+    };
+    element.fireLoadedMetadata(12);
+    await Promise.resolve();
+    const failure = harness.events.find((e) => e.type === "playerror")
+        ?.payload as { error: Error; code: string };
+    assert.equal(failure.error.message, "Playback request failed");
+    assert.equal(failure.code, "UnknownError");
+    assert.deepEqual(harness.telemetryEvents.at(-1), {
+        event: "playback_error",
+        fields: { code: "UnknownError", classification: "play_rejected" },
+    });
+});
+
+test("a failed listener cannot forward its exception to the console", (t) => {
+    const log = t.mock.method(console, "error", () => {});
+    const harness = createHarness();
+    harness.engine.on("load", () => {
+        throw new Error("private-fixture");
+    });
+    harness.engine.load("https://audio.test/fixture", { autoplay: true });
+    harness.mainElement().fireLoadedMetadata(12);
+    assert.equal(harness.mainElement().playCalls, 1);
+    assert.deepEqual(
+        log.mock.calls.map((c) => c.arguments.slice(1)),
+        [[{ event: "load" }]],
+    );
+});
+
 test("transient network load error retries via timer and recovers", () => {
     const harness = createHarness();
     harness.engine.load("https://stream.example/track.flac", {

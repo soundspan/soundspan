@@ -85,7 +85,9 @@ metric log identity likewise moved from `[SegmentedStreaming][Metric]` to
 segment, and session traces themselves were removed with the segmented
 engine in issue #534.)
 
-This makes howler and native directly comparable over a soak window: playback error events by `MEDIA_ERR` code, playback-start latency, and recovery attempts. The engine additionally emits `[NativeAudioEngine][Telemetry]` events (`playback_start_latency`, `recovery_attempt`, `playback_error`, `load_retry_applied`) tagged `engineMode: native`.
+Compare playback errors by `MEDIA_ERR` code, start latency and recovery attempts over the same observation period for both engines. The `NativeAudioEngine` logger tags `playback_start_latency`, `recovery_attempt`, `playback_error` and `load_retry_applied` with `engineMode: native`.
+
+The `load_retry_applied` event reports the attempt number. Stream addresses, browser error text and listener exceptions stay out of these events. Playback errors keep the media code and the network or temporary availability category used for recovery.
 
 The criteria for evaluating any deployment that reverts to `howler` and considers switching back: no metric regression against the howler baseline and zero new double-play/background-death reports over a soak window.
 
