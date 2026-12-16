@@ -18,7 +18,7 @@ Companion to [federated-library-sharing.md](federated-library-sharing.md) (the s
 7. **Embedding sharing ships as scoped API support host-side** (`embeddings:read` includes 512-dim vectors in track envelopes) **and consumer-side import into `TrackEmbedding`**, but federated tracks still do not join vibe/similarity in v1 (decision 1). Consumers advertise response-space validation with `X-Soundspan-Embedding-Space-Accept: 1`. Headerless pre-2.3 consumers receive vectors only while the exporter uses the seeded teacher space; after a non-teacher cutover they receive metadata without vectors until both peers are upgraded. The data lands so enabling intelligence later is a query change, not a resync.
 8. **Owner-reversed 2026-08-15 for lyrics and stream caching; share links remain excluded.** Federated tracks may use metadata-only LRCLIB lookup, but embedded-file reads remain local-only. Complete proxied streams may enter the consumer transcode cache. Share links, acquisition downloads, and offline-library downloads remain deliberate egress exclusions: a consumer cannot grant third parties access to peer-owned media.
 9. **Peer stream auth**: the consumer's backend attaches the outbound token as `Authorization: Bearer` on proxied requests. Browser never sees peer credentials; frontend URLs stay same-origin.
-10. **Federated track IDs stay ordinary cuids locally.** The wire envelope uses the host's IDs; the consumer stores them as `(peerId, remoteId)` unique pairs. `unifiedTrackResponse` exposes `source: "federated"` plus `peer: { id, name, online }`.
+10. **Federated tracks keep local IDs.** The wire envelope uses the host ID. The consumer keys each mirror by `(peerId, remoteId)`. `unifiedTrackResponse` exposes `source: "federated"` and `peer: { id, name, online }`.
 11. **Manifest instance name uses `HOSTNAME`.** `config.federation.instanceName` reports `process.env.HOSTNAME`, with `soundspan` as the fallback, because `SystemSettings` has no instance-name field.
 12. **Existing denormalized artist counts remain local-only.** Federation sync may run the count backfill after catalog changes, but `libraryAlbumCount`, `discoveryAlbumCount`, and `totalTrackCount` exclude `FEDERATED` tracks. Peer-aware browse and search use their own row filters and projections.
 13. **Owner-reversed 2026-08-15: federated lyrics use metadata lookup.** Visible, dedup-suppressed federated rows may query LRCLIB from synced metadata. Embedded tag extraction remains guarded by `origin: LOCAL` and a local file path.
@@ -51,13 +51,25 @@ artist, album and track writes. Full and incremental syncs recompute counts for
 touched artists. Full sync saves page progress and refreshes host IDs before
 cleanup after a restart.
 
+Each nonempty artist, album or track group uses one parameterized upsert in
+the page transaction. The [database rule](../../AGENTS.md#repository-specific-rules)
+limits this path to 500 rows per group. The consumer validates the returned
+peer and row identities, then restores input order. A conflicting insert
+keeps the stored local ID. A missing, duplicate or unexpected result aborts
+the transaction.
+
 When a track ID changes, the consumer checks active tracks from the same peer.
 It groups each identifier type separately and keeps track positions scoped to
 their album and disc. The first matching stored ID in ascending order wins.
 Candidate reads return at most 500 rows. Each full page removes at least one
-resolved identity before the next read. A page with possible ID changes uses
-one repeatable-read snapshot. On a write conflict the page rolls back and the
-job retries from the saved cursor. Cache file removal follows commit.
+resolved identity before the next read. Each track page reads prior audio
+hashes and candidate IDs in the same repeatable-read snapshot as the writes.
+On a write conflict the page rolls back and the job retries from the saved
+cursor. Cache file removal follows commit. For tracks with changed audio
+hashes, a second check compares concurrent downloads with the current
+recording. It keeps new audio and retires stale files before the cursor
+advances. If that check fails after commit, playback still verifies the
+recording and rejects stale files on lookup.
 
 ## Build chunks (each = one implementation increment + review gate + commit)
 

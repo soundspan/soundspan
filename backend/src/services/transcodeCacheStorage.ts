@@ -68,12 +68,20 @@ export async function retireTranscode(
         where: { id, cachePath, lastAccessed, cacheSize },
     });
     if (removed.count !== 1) return false;
+    await unlinkRetiredTranscode(root, cachePath);
+    return true;
+}
+
+/** Remove an owned filename only after the cache record has been retired. */
+export async function unlinkRetiredTranscode(
+    root: string,
+    cachePath: string,
+): Promise<void> {
     if (/^[a-zA-Z0-9_-]{1,224}\.(?:mp3|audio)$/.test(cachePath)) {
         await unlinkCacheFile(join(root, cachePath));
     } else {
         log.warn("Skipped unsafe cache filename");
     }
-    return true;
 }
 
 /** Touch the observed generation only while any supplied catalog condition holds. */

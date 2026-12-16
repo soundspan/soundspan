@@ -1,13 +1,9 @@
-import * as fs from "fs";
-import * as path from "path";
+import { unlinkRetiredTranscode } from "./transcodeCacheStorage";
 import type { Prisma } from "@prisma/client";
 import { config } from "../config";
 import { prisma } from "../utils/db";
-import { logger } from "../utils/logger";
 import { invalidateVibeAnalysis } from "./vibeInvalidation";
 import { recomputeAlbumLoudness } from "./albumLoudness";
-
-const replacementLogger = logger.child("TrackReplacement");
 
 type ReplacementTransaction = Pick<
     Prisma.TransactionClient,
@@ -80,18 +76,10 @@ export async function removeReplacementCacheFiles(
     cachePaths: readonly string[],
 ): Promise<void> {
     for (const cachePath of cachePaths) {
-        const absolutePath = path.join(
+        await unlinkRetiredTranscode(
             config.music.transcodeCachePath,
             cachePath,
         );
-        try {
-            await fs.promises.unlink(absolutePath);
-        } catch (error: unknown) {
-            replacementLogger.warn(
-                `Failed to delete replacement transcode ${absolutePath}:`,
-                error,
-            );
-        }
     }
 }
 

@@ -13,9 +13,31 @@ jest.mock("../albumLoudness", () => ({
     recomputeAlbumLoudness: mockRecomputeAlbumLoudness,
 }));
 
-import { applyTrackReplacement } from "../trackReplacement";
+import { promises as fs } from "fs";
+import {
+    applyTrackReplacement,
+    removeReplacementCacheFiles,
+} from "../trackReplacement";
 
 describe("track replacement", () => {
+    it("unlinks only owned cache filenames after commit", async () => {
+        const remove = jest.spyOn(fs, "unlink").mockResolvedValue(undefined);
+        try {
+            await removeReplacementCacheFiles([
+                "current-123.mp3",
+                "peer-456.audio",
+                "../outside.mp3",
+                "nested/path.audio",
+                "unrelated.txt",
+            ]);
+            expect(remove.mock.calls).toEqual([
+                ["/tmp/soundspan-test-cache/current-123.mp3"],
+                ["/tmp/soundspan-test-cache/peer-456.audio"],
+            ]);
+        } finally {
+            remove.mockRestore();
+        }
+    });
     it("clears stale track and album loudness with the other derived state", async () => {
         const trackState = {
             id: "track-1",

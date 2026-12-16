@@ -181,8 +181,8 @@ Programmatic playlist service behavior is covered by
 
 ### Federation sync
 
-- `npm --prefix backend test -- --runInBand federationSyncProcessor.test.ts federationJobs.test.ts` checks peer identity lookups, local deduplication and queue retries.
-- Use the [throwaway PostgreSQL setup](TESTING.md#backend-postgresql-integration) before running `npm --prefix backend run test:integration -- --runTestsByPath tests-integration/federationCatalogApplyPostgres.integration.test.ts` for overlapping changes, candidate paging, rollback and cursor recovery.
+- `npm --prefix backend test -- --runInBand federationSyncProcessor.test.ts federationSyncPersistence.test.ts federationJobs.test.ts` checks peer identity lookups, page results, local deduplication and queue retries.
+- Use the [throwaway PostgreSQL setup](TESTING.md#backend-postgresql-integration) before running `npm --prefix backend run test:integration -- --runTestsByPath tests-integration/federationCatalogApplyPostgres.integration.test.ts`. Check one statement per 500-row group on insert and replay, stored IDs on conflicts, concurrent cache fills, candidate paging, rollback and cursor recovery.
 
 ### Discover Weekly and Spotify database access
 

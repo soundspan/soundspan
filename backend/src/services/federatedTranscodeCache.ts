@@ -45,6 +45,82 @@ function changedRecording(): AppError {
     );
 }
 
+function peerPrefix(
+    { trackId, peerId, remoteId }: PeerTrack,
+    quality: string,
+    { audioHash, fileModified }: z.infer<typeof revision>,
+): string {
+    const identity = JSON.stringify([
+        trackId,
+        peerId,
+        remoteId,
+        quality,
+        audioHash,
+        audioHash ? null : fileModified.getTime(),
+    ]);
+    const digest = buildSha256CacheKey({ identity, length: 64 });
+    return "peer-v1-" + digest + "-";
+}
+
+// One 500-track page, at most one entry per track and quality.
+const MAX_PAGE_TRACKS: typeof import("./federationClient").MAX_PAGE_ITEMS = 500;
+const MAX_PAGE_FILES = MAX_PAGE_TRACKS * 4;
+
+async function collectStaleFills(
+    transaction: Prisma.TransactionClient,
+    trackIds: readonly string[],
+): Promise<string[]> {
+    const files = await transaction.transcodedFile.findMany({
+        where: {
+            trackId: { in: [...trackIds] },
+            track: { is: { origin: "FEDERATED" } },
+        },
+        select: {
+            id: true,
+            cachePath: true,
+            trackId: true,
+            quality: true,
+            track: {
+                select: {
+                    peerId: true,
+                    remoteId: true,
+                    audioHash: true,
+                    fileModified: true,
+                },
+            },
+        },
+        take: MAX_PAGE_FILES,
+    });
+    const stale = files.filter(({ trackId, quality, cachePath, track }) => {
+        const { peerId, remoteId } = track;
+        if (!peerId || !remoteId) return false;
+        const prefix = peerPrefix(
+            { trackId, peerId, remoteId },
+            quality,
+            revision.parse(track),
+        );
+        return !cachePath.startsWith(prefix);
+    });
+    if (!stale.length) return [];
+    const result = await transaction.transcodedFile.deleteMany({
+        where: { id: { in: stale.map((row) => row.id) } },
+    });
+    if (result.count !== stale.length) throw changedRecording();
+    return stale.map((row) => row.cachePath);
+}
+
+/** Collect late fills from a prior recording without retiring the new generation. */
+export async function retireStalePeerFills(
+    trackIds: readonly string[],
+): Promise<string[]> {
+    if (!trackIds.length) return [];
+    if (trackIds.length > MAX_PAGE_TRACKS)
+        throw new RangeError("Peer cache page exceeds the track bound");
+    return prisma.$transaction((tx) => collectStaleFills(tx, trackIds), {
+        isolationLevel: "RepeatableRead",
+    });
+}
+
 /** Prefer the peer audio hash. A peer without hashes supplies only its catalog time. */
 export async function identifyPeerTranscode(
     input: Location,
@@ -63,17 +139,9 @@ export async function identifyPeerTranscode(
     });
     if (!track) throw changedRecording();
     const { audioHash, fileModified } = revision.parse(track);
-    const identity = JSON.stringify([
-        trackId,
-        peerId,
-        remoteId,
-        quality,
-        audioHash,
-        audioHash ? null : fileModified.getTime(),
-    ]);
-    const digest = buildSha256CacheKey({ identity, length: 64 });
+    const prefix = peerPrefix(input, quality, { audioHash, fileModified });
     const guard = { ...where, audioHash, ...(!audioHash && { fileModified }) };
-    return { ...input, prefix: "peer-v1-" + digest + "-", guard };
+    return { ...input, prefix, guard };
 }
 
 async function checkSource(input: PeerTranscode): Promise<void> {
