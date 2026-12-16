@@ -13,7 +13,17 @@ import axios, { AxiosInstance } from "axios";
 import http from "node:http";
 import type { Readable } from "node:stream";
 import { requireYoutubeVideoId } from "./remoteProviders/streamInput";
-import { streamError } from "./remoteProviders/response";
+import { getHttpErrorStatus, streamError } from "./remoteProviders/response";
+import { mapWithConcurrency } from "./trackBatch";
+import {
+    readYouTubeWithRetry,
+    YouTubeReadStopped,
+} from "./remoteProviders/youtubeRetry";
+import {
+    readYouTubeSearch,
+    readYouTubeBatch,
+} from "./remoteProviders/youtubeSearchResponse";
+import { readYouTubeStreamInfo } from "./remoteProviders/youtubeStreamInfo";
 import https from "node:https";
 import { config } from "../config";
 import { logger } from "../utils/logger";
@@ -54,10 +64,8 @@ export type YtMusicDeviceCode = ReturnType<typeof readYouTubeDevice>;
 /** Only a successful device exchange carries a credential for encrypted storage. */
 export type YtMusicDeviceCodePollResult = ReturnType<typeof readYouTubePoll>;
 
-export interface YtMusicSearchResult {
-    results: any[];
-    total: number;
-}
+/** Catalog records with a validated result list and count. */
+export type YtMusicSearchResult = ReturnType<typeof readYouTubeSearch>;
 
 export interface YtMusicCanonicalSearchResponse {
     query: string;
@@ -96,15 +104,8 @@ export interface YtMusicSong {
     thumbnails: any[];
 }
 
-export interface YtMusicStreamInfo {
-    videoId: string;
-    url: string;
-    content_type: string;
-    duration: number;
-    abr: number;
-    acodec: string;
-    expires_at: number;
-}
+/** Metadata available to the player. The sidecar retains the stream location. */
+export type YtMusicStreamInfo = ReturnType<typeof readYouTubeStreamInfo>;
 
 /** Shared stream quality parser and supported values. */
 export {
@@ -118,6 +119,17 @@ export interface YtMusicMixPreview {
     description: string;
     thumbnails: Array<{ url: string; width: number }>;
     count: string | null;
+}
+
+// The route and the YouTube Music batch endpoint accept at most 50 queries.
+const MAX_MATCH_TRACKS = 50;
+type TrackMatch = { videoId: string; title: string; duration: number } | null;
+
+function canChangeQuery(error: unknown) {
+    if (error instanceof YouTubeReadStopped) return false;
+    // A rejected filter or an unavailable batch endpoint can use another query form.
+    const status = getHttpErrorStatus(error);
+    return status === 400 || status === 404 || status === 405;
 }
 
 interface YtMusicMatchInput {
@@ -239,53 +251,6 @@ function toCanonicalSearchResultItem(
 }
 
 // ── Service ────────────────────────────────────────────────────────
-
-/**
- * Retry a function with exponential backoff for transient errors.
- * Retries on HTTP 429 (rate limited) and 5xx (server errors).
- */
-async function retryWithBackoff<T>(
-    fn: () => Promise<T>,
-    label: string,
-    maxRetries = 3,
-    baseDelayMs = 1000,
-): Promise<T> {
-    for (let attempt = 0; attempt <= maxRetries; attempt++) {
-        try {
-            return await fn();
-        } catch (err: any) {
-            const status = err?.response?.status;
-            const isRetryable =
-                status === 429 ||
-                (status >= 500 && status < 600) ||
-                err?.code === "ECONNRESET" ||
-                err?.code === "ETIMEDOUT";
-
-            if (!isRetryable || attempt === maxRetries) {
-                throw err;
-            }
-
-            // Use Retry-After header if available (YouTube sends it on 429)
-            const retryAfter = err?.response?.headers?.["retry-after"];
-            let delayMs: number;
-            if (retryAfter) {
-                delayMs = parseInt(retryAfter, 10) * 1000 || baseDelayMs;
-            } else {
-                // Exponential backoff with jitter: base * 2^attempt ± 25%
-                delayMs = baseDelayMs * Math.pow(2, attempt);
-                delayMs += delayMs * (Math.random() * 0.5 - 0.25);
-            }
-
-            logger.warn(
-                `[YTMusic] ${label} failed (status=${status}, attempt=${attempt + 1}/${maxRetries}), ` +
-                    `retrying in ${Math.round(delayMs)}ms`,
-            );
-            await new Promise((resolve) => setTimeout(resolve, delayMs));
-        }
-    }
-    // TypeScript: unreachable, but satisfies the compiler
-    throw new Error(`[YTMusic] ${label}: exhausted retries`);
-}
 
 class YouTubeMusicService {
     private client: AxiosInstance;
@@ -430,19 +395,26 @@ class YouTubeMusicService {
 
     // ── Search ─────────────────────────────────────────────────────
 
+    /** Search public catalog entries with one bounded retry budget. */
     async search(
         userId: string,
         query: string,
         filter?: "songs" | "albums" | "artists" | "videos",
+        signal?: AbortSignal,
     ): Promise<YtMusicSearchResult> {
-        return retryWithBackoff(async () => {
-            const res = await this.client.post(
-                "/search",
-                { query, filter },
-                { params: { user_id: userId } },
-            );
-            return res.data;
-        }, `search(${query})`);
+        const data = await readYouTubeWithRetry(
+            "search",
+            async (transport) => {
+                const res = await this.client.post<unknown>(
+                    "/search",
+                    { query, filter },
+                    { ...transport, params: { user_id: userId } },
+                );
+                return res.data;
+            },
+            signal,
+        );
+        return readYouTubeSearch(data);
     }
 
     async searchCanonical(
@@ -497,22 +469,28 @@ class YouTubeMusicService {
 
     // ── Streaming ──────────────────────────────────────────────────
 
-    /**
-     * Get stream metadata (URL, format, quality) for a video.
-     * The URL itself is IP-locked to the sidecar — callers should
-     * use `getStreamProxy` for actual audio delivery.
-     */
+    /** Read validated player metadata without forwarding the sidecar URL. */
     async getStreamInfo(
         userId: string,
         videoId: string,
         quality?: string,
+        signal?: AbortSignal,
     ): Promise<YtMusicStreamInfo> {
-        return retryWithBackoff(async () => {
-            const params: Record<string, string> = { user_id: userId };
-            if (quality) params.quality = quality;
-            const res = await this.client.get(`/stream/${videoId}`, { params });
-            return res.data;
-        }, `getStreamInfo(${videoId})`);
+        const id = requireYoutubeVideoId(videoId);
+        const params: Record<string, string> = { user_id: userId };
+        if (quality) params.quality = quality;
+        const data = await readYouTubeWithRetry(
+            "streamInfo",
+            async (transport) => {
+                const res = await this.client.get<unknown>(
+                    `/stream/${encodeURIComponent(id)}`,
+                    { ...transport, params },
+                );
+                return res.data;
+            },
+            signal,
+        );
+        return readYouTubeStreamInfo(id, data);
     }
 
     /**
@@ -595,154 +573,108 @@ class YouTubeMusicService {
             filter?: "songs" | "albums" | "artists" | "videos";
             limit?: number;
         }>,
-    ): Promise<Array<{ results: any[]; total: number; error: string | null }>> {
-        return retryWithBackoff(async () => {
-            const res = await this.client.post(
-                "/search/batch",
-                { queries },
-                {
-                    params: { user_id: userId },
-                    timeout: 60_000, // Longer timeout for batch
-                },
-            );
-            return res.data.results;
-        }, `searchBatch(${queries.length} queries)`);
+    ) {
+        const data = await readYouTubeWithRetry(
+            "searchBatch",
+            async (transport) => {
+                const res = await this.client.post<unknown>(
+                    "/search/batch",
+                    { queries },
+                    {
+                        ...transport,
+                        params: { user_id: userId },
+                    },
+                );
+                return res.data;
+            },
+        );
+        return readYouTubeBatch(data, queries.length);
     }
 
-    /**
-     * Match an entire album's tracks against YouTube Music in one
-     * batch call. Instead of N individual match requests (each doing
-     * up to 3 search fallbacks), this:
-     *   1. Sends all search queries in a single batch to the sidecar
-     *   2. Runs them concurrently on the sidecar via asyncio.gather
-     *   3. Returns matches keyed by track index
-     *
-     * Falls back to individual matching for tracks that didn't match
-     * in the filtered batch.
-     */
+    /** Match positions in one album, keeping partial hits if the second batch fails. */
     async findMatchesForAlbum(
         userId: string,
         tracks: YtMusicMatchInput[],
-    ): Promise<
-        Array<{ videoId: string; title: string; duration: number } | null>
-    > {
-        // Step 1: Build filtered "songs" search queries for all tracks
-        const queries = tracks.map((t) => {
-            const cleanArtist = this.sanitizeQuery(t.artist);
-            const cleanTitle = this.sanitizeQuery(t.title);
+    ): Promise<TrackMatch[]> {
+        if (!tracks.length) return [];
+        if (tracks.length > MAX_MATCH_TRACKS)
+            throw new RangeError("At most 50 YouTube Music tracks per batch");
+        let matches: TrackMatch[];
+        try {
+            matches = await this.matchBatch(userId, tracks, "songs");
+        } catch (error) {
+            if (!canChangeQuery(error)) {
+                logger.child("YouTubeMusic").warn("Album search stopped");
+                return tracks.map(() => null);
+            }
+            logger
+                .child("YouTubeMusic")
+                .warn("Batch search failed, trying individual tracks");
+            return this.individualMatches(userId, tracks);
+        }
+        const missing = matches.flatMap((match, i) =>
+            match === null ? [i] : [],
+        );
+        if (!missing.length) return matches;
+        try {
+            const extra = await this.matchBatch(
+                userId,
+                missing.map((i) => tracks[i]),
+                "album",
+            );
+            missing.forEach((index, i) => {
+                matches[index] = extra[i];
+            });
+        } catch {
+            logger.child("YouTubeMusic").warn("Batch fallback search failed");
+        }
+        return matches;
+    }
+
+    private async matchBatch(
+        userId: string,
+        tracks: YtMusicMatchInput[],
+        mode: "songs" | "album",
+    ): Promise<TrackMatch[]> {
+        const queries = tracks.map((track) => {
+            const short = this.shortQuery(track);
+            if (mode === "songs")
+                return { query: short, filter: "songs" as const, limit: 6 };
             return {
-                query: `${cleanArtist} ${cleanTitle}`,
-                filter: "songs" as const,
-                limit: 6,
+                query: this.albumQuery(short, track.albumTitle),
+                limit: 8,
             };
         });
+        const rows = await this.searchBatch(userId, queries);
+        return tracks.map((track, i) => {
+            const row = rows[i];
+            if (!row || row.error || !Array.isArray(row.results)) return null;
+            const song = this.selectBestCandidate(track, row.results);
+            return song ? this.toMatchResult(song, track.title) : null;
+        });
+    }
 
-        // Step 2: Execute all queries concurrently in one batch call
-        let batchResults: Array<{
-            results: any[];
-            total: number;
-            error: string | null;
-        }>;
-        try {
-            batchResults = await this.searchBatch(userId, queries);
-        } catch (err) {
-            logger.warn(
-                "[YTMusic] Batch search failed, falling back to individual:",
-                err,
-            );
-            // Fallback: match each track individually
-            return Promise.all(
-                tracks.map((t) =>
-                    this.findMatchForTrack(
-                        userId,
-                        t.artist,
-                        t.title,
-                        t.albumTitle,
-                        t.duration,
-                        t.isrc,
-                    ),
-                ),
-            );
-        }
+    private shortQuery(track: YtMusicMatchInput) {
+        return (
+            this.sanitizeQuery(track.artist) +
+            " " +
+            this.sanitizeQuery(track.title)
+        );
+    }
 
-        // Step 3: Extract matches from batch results
-        const matches: Array<{
-            videoId: string;
-            title: string;
-            duration: number;
-        } | null> = [];
-        const unmatchedIndices: number[] = [];
+    private albumQuery(short: string, title?: string) {
+        const album = title ? this.sanitizeQuery(title) : "";
+        return album ? short + " " + album : short;
+    }
 
-        for (let i = 0; i < tracks.length; i++) {
-            const result = batchResults[i];
-            if (result && !result.error && result.results?.length) {
-                const sourceTrack = tracks[i];
-                if (!sourceTrack) {
-                    matches.push(null);
-                    unmatchedIndices.push(i);
-                    continue;
-                }
-
-                const song = this.selectBestCandidate(
-                    sourceTrack,
-                    result.results,
-                );
-                if (song) {
-                    matches.push(this.toMatchResult(song, sourceTrack.title));
-                    continue;
-                }
-            }
-            // No match from filtered search — try unfiltered fallback
-            matches.push(null);
-            unmatchedIndices.push(i);
-        }
-
-        // Step 4: For unmatched tracks, try unfiltered search in a second batch
-        if (unmatchedIndices.length > 0) {
-            const fallbackQueries = unmatchedIndices.map((idx) => {
-                const t = tracks[idx];
-                const cleanArtist = this.sanitizeQuery(t.artist);
-                const cleanTitle = this.sanitizeQuery(t.title);
-                // Try with album title for disambiguation
-                const cleanAlbum = t.albumTitle
-                    ? this.sanitizeQuery(t.albumTitle)
-                    : "";
-                const query = cleanAlbum
-                    ? `${cleanArtist} ${cleanTitle} ${cleanAlbum}`
-                    : `${cleanArtist} ${cleanTitle}`;
-                return { query, limit: 8 };
-            });
-
-            try {
-                const fallbackResults = await this.searchBatch(
-                    userId,
-                    fallbackQueries,
-                );
-                for (let j = 0; j < unmatchedIndices.length; j++) {
-                    const idx = unmatchedIndices[j];
-                    const result = fallbackResults[j];
-                    if (result && !result.error && result.results?.length) {
-                        const sourceTrack = tracks[idx];
-                        if (!sourceTrack) continue;
-                        const song = this.selectBestCandidate(
-                            sourceTrack,
-                            result.results,
-                        );
-                        if (song) {
-                            matches[idx] = this.toMatchResult(
-                                song,
-                                sourceTrack.title,
-                            );
-                        }
-                    }
-                }
-            } catch (err) {
-                logger.warn("[YTMusic] Batch fallback search failed:", err);
-                // Leave unmatched tracks as null
-            }
-        }
-
-        return matches;
+    private individualMatches(userId: string, tracks: YtMusicMatchInput[]) {
+        // Match the sidecar's default batch concurrency. Stop this album on
+        // overload and keep earlier successes at their original positions.
+        const group = new AbortController();
+        return mapWithConcurrency(tracks, 3, async (track) => {
+            if (group.signal.aborted) return null;
+            return this.matchTrack(userId, track, group);
+        });
     }
 
     /**
@@ -996,16 +928,7 @@ class YouTubeMusicService {
         };
     }
 
-    /**
-     * Find a matching YouTube Music track for an album track that
-     * isn't in the local library. Searches by "{artist} {title}" and
-     * ranks candidates by title/artist/album/duration similarity.
-     *
-     * Uses a tiered fallback strategy:
-     *   1. artist + title (filtered to songs)
-     *   2. artist + title (unfiltered)
-     *   3. artist + title + album (unfiltered)
-     */
+    /** Search filtered songs, then unfiltered songs, then the album title where available. */
     async findMatchForTrack(
         userId: string,
         artist: string,
@@ -1013,63 +936,59 @@ class YouTubeMusicService {
         albumTitle?: string,
         duration?: number,
         isrc?: string,
-    ): Promise<{ videoId: string; title: string; duration: number } | null> {
-        const cleanArtist = this.sanitizeQuery(artist);
-        const cleanTitle = this.sanitizeQuery(title);
-        const shortQuery = `${cleanArtist} ${cleanTitle}`;
-        const sourceTrack: YtMusicMatchInput = {
-            artist: cleanArtist,
-            title: cleanTitle,
+    ): Promise<TrackMatch> {
+        return this.matchTrack(userId, {
+            artist,
+            title,
             albumTitle,
             duration,
             isrc,
+        });
+    }
+
+    private async matchTrack(
+        userId: string,
+        track: YtMusicMatchInput,
+        group?: AbortController,
+    ): Promise<TrackMatch> {
+        const source = {
+            ...track,
+            artist: this.sanitizeQuery(track.artist),
+            title: this.sanitizeQuery(track.title),
         };
-
-        // --- Attempt 1: filtered search (songs only) ---
-        try {
-            const result = await this.search(userId, shortQuery, "songs");
-            if (result.results?.length) {
-                const match = this.selectBestCandidate(
-                    sourceTrack,
-                    result.results,
-                );
-                if (match) return this.toMatchResult(match, title);
-            }
-        } catch {
-            // Filtered search failed (HTTP 400) — fall through
-        }
-
-        // --- Attempt 2: unfiltered search, pick first song ---
-        try {
-            const result = await this.search(userId, shortQuery);
-            const song = this.selectBestCandidate(
-                sourceTrack,
-                result.results || [],
-            );
-            if (song) return this.toMatchResult(song, title);
-        } catch {
-            // Unfiltered search also failed — fall through
-        }
-
-        // --- Attempt 3: add album title for disambiguation ---
-        if (albumTitle) {
-            const cleanAlbum = this.sanitizeQuery(albumTitle);
-            const longQuery = `${cleanArtist} ${cleanTitle} ${cleanAlbum}`;
+        const short = source.artist + " " + source.title;
+        for (const tier of ["songs", "unfiltered", "album"] as const) {
+            if (group?.signal.aborted) return null;
+            if (tier === "album" && !track.albumTitle) return null;
+            const query =
+                tier === "album"
+                    ? this.albumQuery(short, track.albumTitle)
+                    : short;
             try {
-                const result = await this.search(userId, longQuery);
+                const result = await this.search(
+                    userId,
+                    query,
+                    tier === "songs" ? "songs" : undefined,
+                    group?.signal,
+                );
                 const song = this.selectBestCandidate(
-                    { ...sourceTrack, albumTitle: cleanAlbum },
+                    source,
                     result.results || [],
                 );
-                if (song) return this.toMatchResult(song, title);
-            } catch (err) {
-                logger.warn(
-                    `[YTMusic] All search attempts failed for "${artist} - ${title}":`,
-                    err,
-                );
+                if (song) return this.toMatchResult(song, track.title);
+            } catch (error) {
+                if (group?.signal.aborted) return null;
+                if (!canChangeQuery(error)) {
+                    group?.abort();
+                    logger.child("YouTubeMusic").warn("Track search stopped");
+                    return null;
+                }
+                if (tier === "album")
+                    logger
+                        .child("YouTubeMusic")
+                        .warn("All track search attempts failed");
             }
         }
-
         return null;
     }
 
