@@ -60,8 +60,8 @@ export function useProviderStatus(
     {
         enabled = true,
         requireLink = false,
-        trackId,
-    }: { enabled?: boolean; requireLink?: boolean; trackId?: string } = {},
+        recheckKey,
+    }: { enabled?: boolean; requireLink?: boolean; recheckKey?: string } = {},
 ) {
     const { user, isAuthenticated, isLoading } = useAuth();
     const userId = (isAuthenticated && user?.id) || "";
@@ -80,17 +80,16 @@ export function useProviderStatus(
         result.isFetching && (personal || result.data === undefined);
     const status = userId && !checking ? (result.data ?? undefined) : undefined;
     const available = isRemoteProviderConnected(status, personal);
-    const previousTrack = useRef(trackId);
-    const stale = !!trackId && result.isStale;
+    const previousKey = useRef(recheckKey);
+    const stale = !!recheckKey && result.isStale;
     const refresh = result.refetch;
-    // A long-lived player can span a provider outage. Retry once on the next
-    // track after a negative result expires. Mini and full views share the read.
+    // Retry an expired outage once when the recording or set of gaps changes.
     useEffect(() => {
-        if (previousTrack.current === trackId) return;
-        previousTrack.current = trackId;
+        if (previousKey.current === recheckKey) return;
+        previousKey.current = recheckKey;
         if (enabled && userId && stale && !available && !checking)
             void refresh({ cancelRefetch: false });
-    }, [available, checking, enabled, refresh, stale, trackId, userId]);
+    }, [available, checking, enabled, refresh, stale, recheckKey, userId]);
     return {
         userId,
         status,

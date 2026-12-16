@@ -124,27 +124,27 @@ function useMatches(
     provider: StreamingProvider,
     userId: string,
     request: {
-        kind: View<MatchTrack>["kind"];
+        kind: View<MatchTrack>["kind"] | "discover";
         id: string | undefined;
         checkedAt: number;
         candidates: Candidate[];
     },
-    mappings: ReturnType<typeof useAlbumMappings>,
+    mappings?: ReturnType<typeof useAlbumMappings>,
 ) {
-    const enabled = request.candidates.length > 0 && !mappings.isFetching;
+    const enabled = request.candidates.length > 0 && !mappings?.isFetching;
     const result = useQuery({
         queryKey: queryKeys.providerMatches(
             provider,
             userId,
             enabled
-                ? { ...request, mappedAt: mappings.dataUpdatedAt }
+                ? { ...request, mappedAt: mappings?.dataUpdatedAt }
                 : undefined,
         ),
         queryFn: ({ signal }) =>
             loadProviderMatches(
                 provider,
                 request.candidates,
-                mappings.data?.byId,
+                mappings?.data?.byId,
                 signal,
             ),
         enabled,
@@ -157,7 +157,30 @@ function useMatches(
         data: enabled ? result.data : undefined,
         isMatching:
             request.candidates.length > 0 &&
-            (mappings.isFetching || result.isFetching),
+            (mappings?.isFetching || result.isFetching),
+    };
+}
+
+/** Match Discover gaps without an album lookup or a status request for local lists. */
+export function useDiscoverMatches(
+    provider: StreamingProvider,
+    {
+        candidates,
+        recheckKey,
+    }: { candidates: Candidate[]; recheckKey?: string },
+) {
+    const enabled = candidates.length > 0;
+    const { userId, available, checkedAt, isStatusResolved } =
+        useProviderStatus(provider, { enabled, recheckKey });
+    const result = useMatches(provider, userId, {
+        kind: "discover",
+        id: undefined,
+        checkedAt,
+        candidates: available ? candidates : [],
+    });
+    return {
+        matches: result.data?.matches,
+        isMatching: enabled && (!isStatusResolved || result.isMatching),
     };
 }
 

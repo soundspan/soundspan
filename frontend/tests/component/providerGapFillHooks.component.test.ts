@@ -1,388 +1,311 @@
 import assert from "node:assert/strict";
-import { beforeEach, mock, test } from "node:test";
+import { after, beforeEach, mock, test, type TestContext } from "node:test";
+import React from "react";
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { mountProviderView, until } from "../providerViewHarness";
+import { queryKeys } from "../../lib/queryKeys";
+import { PROVIDER_STATUS_NEGATIVE_TTL_MS } from "../../lib/providerStatus";
+import type { DiscoverTrack } from "../../features/discover/types";
 
-type DependencyList = ReadonlyArray<unknown> | undefined;
+GlobalRegistrator.register({ url: "http://localhost/discover" });
+Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
+after(() => GlobalRegistrator.unregister());
 
-function depsChanged(prev: DependencyList, next: DependencyList): boolean {
-    if (!prev || !next) return true;
-    if (prev.length !== next.length) return true;
-    for (let index = 0; index < prev.length; index += 1) {
-        if (!Object.is(prev[index], next[index])) {
-            return true;
-        }
-    }
-    return false;
-}
+const enabled = { enabled: true, available: true, authenticated: true };
+const publicStatus = { ...enabled, authenticated: false };
+const first = { videoId: "yt-first-01", duration: 200 };
+const second = { videoId: "yt-second02", duration: 233 };
+const tidalHit = { id: 11, duration: 201 };
+type Input = {
+    title: string;
+    artist: string;
+    albumTitle?: string;
+    duration?: number;
+};
+type Batch = { inputs: Input[]; signal: AbortSignal };
+type Match = (inputs: Input[]) => Promise<unknown[]>;
+const tidalCalls: Batch[] = [];
+const youtubeCalls: Batch[] = [];
+const reads: string[] = [];
+const warnings: unknown[][] = [];
+let tidal: Match;
+let youtube: Match;
+let tidalReady: boolean | Promise<boolean>;
+let youtubeReady: boolean;
+let listener: string | null;
+let tracks: DiscoverTrack[] | undefined;
 
-function createHookRuntime() {
-    const stateValues: unknown[] = [];
-    const refValues: Array<{ current: unknown }> = [];
-    const memoValues: unknown[] = [];
-    const memoDeps: DependencyList[] = [];
-    const effectDeps: DependencyList[] = [];
-    const cleanupByIndex: Array<(() => void) | undefined> = [];
-    const pendingEffects: Array<() => void> = [];
-    let hookIndex = 0;
-
+function entry(id: string, available = false): DiscoverTrack {
     return {
-        beginRender() {
-            hookIndex = 0;
-        },
-        reset() {
-            stateValues.length = 0;
-            refValues.length = 0;
-            memoValues.length = 0;
-            memoDeps.length = 0;
-            effectDeps.length = 0;
-            for (const cleanup of cleanupByIndex) {
-                cleanup?.();
-            }
-            cleanupByIndex.length = 0;
-            pendingEffects.length = 0;
-            hookIndex = 0;
-        },
-        useState<T>(initial: T | (() => T)) {
-            const idx = hookIndex;
-            hookIndex += 1;
-            if (!(idx in stateValues)) {
-                stateValues[idx] =
-                    typeof initial === "function"
-                        ? (initial as () => T)()
-                        : initial;
-            }
-            const setState = (value: T | ((current: T) => T)) => {
-                const current = stateValues[idx] as T;
-                stateValues[idx] =
-                    typeof value === "function"
-                        ? (value as (current: T) => T)(current)
-                        : value;
-            };
-            return [stateValues[idx] as T, setState] as const;
-        },
-        useRef<T>(initial: T) {
-            const idx = hookIndex;
-            hookIndex += 1;
-            if (!(idx in refValues)) {
-                refValues[idx] = { current: initial };
-            }
-            return refValues[idx] as { current: T };
-        },
-        useMemo<T>(factory: () => T, deps: DependencyList) {
-            const idx = hookIndex;
-            hookIndex += 1;
-            if (!(idx in memoValues) || depsChanged(memoDeps[idx], deps)) {
-                memoValues[idx] = factory();
-                memoDeps[idx] = deps;
-            }
-            return memoValues[idx] as T;
-        },
-        useCallback<T extends (...args: never[]) => unknown>(
-            callback: T,
-            deps: DependencyList,
-        ) {
-            return this.useMemo(() => callback, deps);
-        },
-        useEffect(effect: () => void | (() => void), deps: DependencyList) {
-            const idx = hookIndex;
-            hookIndex += 1;
-            if (depsChanged(effectDeps[idx], deps)) {
-                effectDeps[idx] = deps;
-                pendingEffects.push(() => {
-                    cleanupByIndex[idx]?.();
-                    const cleanup = effect();
-                    cleanupByIndex[idx] =
-                        typeof cleanup === "function" ? cleanup : undefined;
-                });
-            }
-        },
-        async flushEffects() {
-            const queue = pendingEffects.splice(0, pendingEffects.length);
-            for (const runEffect of queue) {
-                runEffect();
-            }
-            await Promise.resolve();
-            await Promise.resolve();
-        },
+        id,
+        available,
+        artist: "Artist",
+        title: "Title " + id,
+        album: "Album",
+        albumId: "album",
+        duration: 200,
+        coverUrl: null,
+        similarity: 0.8,
+        tier: "medium",
+        likedAt: null,
+        isLiked: false,
     };
 }
-
-const runtime = createHookRuntime();
-
-const loggerState = {
-    errors: [] as string[],
-};
-
-const apiState = {
-    tidalStatus: {
-        enabled: true,
-        available: true,
-        authenticated: true,
-    },
-    ytStatus: {
-        enabled: true,
-        available: true,
-        authenticated: true,
-    },
-    failTidalStatus: false,
-    failYtStatus: false,
-    rejectTidalBatch: false,
-    rejectYtBatch: false,
-    throwTidalBatch: false,
-    throwYtBatch: false,
-    tidalMatches: [] as Array<Record<string, unknown> | null>,
-    ytMatches: [] as Array<Record<string, unknown> | null>,
-    tidalPayloads: [] as Array<Record<string, unknown>[]>,
-    ytPayloads: [] as Array<Record<string, unknown>[]>,
-};
-
-mock.module("react", {
-    namedExports: {
-        useState: runtime.useState.bind(runtime),
-        useRef: runtime.useRef.bind(runtime),
-        useMemo: runtime.useMemo.bind(runtime),
-        useCallback: runtime.useCallback.bind(runtime),
-        useEffect: runtime.useEffect.bind(runtime),
-    },
-});
-
-mock.module("@/lib/logger", {
-    namedExports: {
-        frontendLogger: {
-            error: (...args: unknown[]) => {
-                loggerState.errors.push(args.map(String).join(" "));
-            },
-        },
-    },
-});
-
-mock.module("@/lib/api", {
-    namedExports: {
-        api: {
-            getTidalStreamingStatus: async () => {
-                if (apiState.failTidalStatus) {
-                    throw new Error("tidal status failed");
-                }
-                return apiState.tidalStatus;
-            },
-            getYtMusicStatus: async () => {
-                if (apiState.failYtStatus) {
-                    throw new Error("yt status failed");
-                }
-                return apiState.ytStatus;
-            },
-            matchTidalBatch: (payload: Array<Record<string, unknown>>) => {
-                apiState.tidalPayloads.push(payload);
-                if (apiState.throwTidalBatch) {
-                    throw new Error("tidal batch threw");
-                }
-                if (apiState.rejectTidalBatch) {
-                    return Promise.reject(new Error("tidal batch failed"));
-                }
-                return Promise.resolve({
-                    matches: apiState.tidalMatches,
-                });
-            },
-            matchYtMusicBatch: (payload: Array<Record<string, unknown>>) => {
-                apiState.ytPayloads.push(payload);
-                if (apiState.throwYtBatch) {
-                    throw new Error("yt batch threw");
-                }
-                if (apiState.rejectYtBatch) {
-                    return Promise.reject(new Error("yt batch failed"));
-                }
-                return Promise.resolve({
-                    matches: apiState.ytMatches,
-                });
-            },
-        },
-    },
-});
 
 beforeEach(() => {
-    runtime.reset();
-    loggerState.errors = [];
-
-    apiState.tidalStatus = {
-        enabled: true,
-        available: true,
-        authenticated: true,
-    };
-    apiState.ytStatus = {
-        enabled: true,
-        available: true,
-        authenticated: true,
-    };
-    apiState.failTidalStatus = false;
-    apiState.failYtStatus = false;
-    apiState.rejectTidalBatch = false;
-    apiState.rejectYtBatch = false;
-    apiState.throwTidalBatch = false;
-    apiState.throwYtBatch = false;
-    apiState.tidalMatches = [];
-    apiState.ytMatches = [];
-    apiState.tidalPayloads = [];
-    apiState.ytPayloads = [];
+    tracks = [entry("a")];
+    listener = "one";
+    tidalReady = true;
+    youtubeReady = true;
+    tidal = async (rows) => rows.map(() => tidalHit);
+    youtube = async (rows) => rows.map(() => first);
+    tidalCalls.length =
+        youtubeCalls.length =
+        reads.length =
+        warnings.length =
+            0;
 });
 
-async function settleHook<T>(hookFn: () => T): Promise<T> {
-    for (let pass = 0; pass < 5; pass += 1) {
-        runtime.beginRender();
-        hookFn();
-        await runtime.flushEffects();
-    }
-    runtime.beginRender();
-    return hookFn();
+const report = (...args: unknown[]) => warnings.push(args);
+mock.module("@/lib/logger", {
+    exports: {
+        frontendLogger: {
+            error: report,
+            child: () => ({ warn: report, error: report }),
+        },
+    },
+});
+mock.module("@/lib/auth-context", {
+    exports: {
+        useAuth: () => ({
+            user: listener ? { id: listener } : null,
+            isAuthenticated: !!listener,
+            isLoading: false,
+        }),
+    },
+});
+mock.module("@/lib/api", {
+    exports: {
+        api: {
+            getTidalStreamingStatus: async () => {
+                reads.push("tidal");
+                return { ...enabled, authenticated: await tidalReady };
+            },
+            getYtMusicStatus: async () => {
+                reads.push("youtube");
+                return { ...publicStatus, available: youtubeReady };
+            },
+            matchTidalBatch: async (inputs: Input[], signal: AbortSignal) => {
+                tidalCalls.push({ inputs, signal });
+                return { matches: await tidal(inputs) };
+            },
+            matchYtMusicBatch: async (inputs: Input[], signal: AbortSignal) => {
+                youtubeCalls.push({ inputs, signal });
+                return { matches: await youtube(inputs) };
+            },
+        },
+    },
+});
+
+async function mount(t: TestContext, sibling = false) {
+    const { useDiscoverProviderGapFill } =
+        await import("../../features/discover/hooks/useDiscoverProviderGapFill");
+    const { useProviderStatus, useRefreshProviderStatus } =
+        await import("../../hooks/useProviderStatus");
+    return mountProviderView(t, function usePage() {
+        const result = useDiscoverProviderGapFill(tracks);
+        useProviderStatus("tidal", { enabled: sibling });
+        useProviderStatus("youtube", { enabled: sibling });
+        const refresh = useRefreshProviderStatus("tidal");
+        return { ...result, refresh, done: !result.isMatching };
+    });
 }
 
-test("useDiscoverProviderGapFill marks tracks local when neither provider is available", async () => {
-    const { useDiscoverProviderGapFill } =
-        await import("../../features/discover/hooks/useDiscoverProviderGapFill");
-
-    apiState.tidalStatus = {
-        enabled: true,
-        available: false,
-        authenticated: false,
-    };
-    apiState.ytStatus = {
-        enabled: true,
-        available: false,
-        authenticated: false,
-    };
-
-    const tracks = [
-        {
-            id: "discover-1",
-            title: "Track 1",
-            artist: "Artist 1",
-            album: "Album 1",
-            albumId: "album-1",
-            similarity: 0.9,
-            tier: "high",
-            coverUrl: null,
-            available: true,
-            duration: 200,
-            isLiked: false,
-            likedAt: null,
-            sourceType: "tidal",
-            streamSource: "tidal",
-            tidalTrackId: 1,
-        },
-    ];
-
-    const result = await settleHook(() =>
-        useDiscoverProviderGapFill(tracks as any),
-    );
-
-    assert.equal(result.isMatching, false);
-    assert.equal(result.tracks[0].sourceType, "local");
-    assert.equal(result.tracks[0].streamSource, undefined);
-    assert.equal(result.providerCounts.local, 1);
-    assert.equal(result.providerCounts.tidal, 0);
-    assert.equal(result.providerCounts.youtube, 0);
+test("a fully local list needs no status request or match", async (t) => {
+    tracks = [entry("local", true)];
+    const view = await mount(t);
+    await view.settled();
+    assert.deepEqual(reads, []);
+    assert.equal(view.read().tracks[0].sourceType, "local");
+    assert.equal(tidalCalls.length + youtubeCalls.length, 0);
 });
 
-test("useDiscoverProviderGapFill prioritizes TIDAL matches over YT and handles matching errors", async () => {
-    const { useDiscoverProviderGapFill } =
-        await import("../../features/discover/hooks/useDiscoverProviderGapFill");
+test("an expired outage retries only when the Discover gaps change", async (t) => {
+    tidalReady = youtubeReady = false;
+    const view = await mount(t);
+    await view.settled();
+    tidalReady = youtubeReady = true;
+    tracks = [entry("b")];
+    await view.render();
+    assert.equal(reads.length, 2);
+    await React.act(async () => {
+        for (const key of [
+            queryKeys.tidalStreamingStatus("one"),
+            queryKeys.ytMusicStatus("one"),
+        ]) {
+            view.client.setQueryData(key, view.client.getQueryData(key), {
+                updatedAt: Date.now() - PROVIDER_STATUS_NEGATIVE_TTL_MS - 1,
+            });
+        }
+    });
+    tracks = [{ ...entry("b"), isLiked: true }];
+    await view.render();
+    assert.equal(reads.length, 2);
+    tracks = [entry("c")];
+    await view.render();
+    await until(() => view.read().tracks[0].tidalTrackId === 11);
+    assert.equal(reads.length, 4);
+    assert.equal(tidalCalls.length, 1);
+    assert.equal(youtubeCalls.length, 1);
+});
 
-    apiState.tidalStatus = {
-        enabled: true,
-        available: true,
-        authenticated: true,
+test("unsearchable gaps do not trigger status reads", async (t) => {
+    tracks = [
+        { ...entry("a"), artist: " " },
+        { ...entry("b"), title: "" },
+    ];
+    const view = await mount(t);
+    await view.settled();
+    assert.deepEqual(reads, []);
+    assert.equal(view.read().providerCounts.local, 2);
+});
+
+test("both unavailable providers leave no previous playback hints", async (t) => {
+    tidalReady = youtubeReady = false;
+    tracks = [
+        {
+            ...entry("a"),
+            sourceType: "tidal",
+            streamSource: "tidal",
+            tidalTrackId: 33,
+        },
+    ];
+    const view = await mount(t);
+    await view.settled();
+    assert.equal(view.read().tracks[0].sourceType, "local");
+    assert.equal(view.read().tracks[0].streamSource, undefined);
+    assert.equal(view.read().tracks[0].tidalTrackId, undefined);
+    assert.deepEqual(view.read().providerCounts, {
+        local: 1,
+        tidal: 0,
+        youtube: 0,
+    });
+    assert.equal(tidalCalls.length + youtubeCalls.length, 0);
+});
+
+test("share two status reads, match only gaps and preserve TIDAL priority", async (t) => {
+    tracks = [entry("a", true), entry("b"), entry("b")];
+    tidal = async () => [tidalHit, null];
+    youtube = async () => [first, second];
+    const view = await mount(t, true);
+    await view.settled();
+    const { providerCounts, tracks: rows } = view.read();
+    assert.deepEqual(reads.sort(), ["tidal", "youtube"]);
+    assert.deepEqual(providerCounts, { local: 1, tidal: 1, youtube: 1 });
+    assert.equal(rows[1].tidalTrackId, 11);
+    assert.equal(rows[1].youtubeVideoId, undefined);
+    assert.equal(rows[2].youtubeVideoId, second.videoId);
+    assert.equal(rows[2].duration, 200);
+    assert.equal(tidalCalls[0].inputs.length, 2);
+    assert.equal(youtubeCalls[0].inputs.length, 2);
+    assert.deepEqual(tidalCalls[0].inputs, youtubeCalls[0].inputs);
+});
+
+test("a late match is discarded on logout and cannot repopulate the next listener", async (t) => {
+    const pending = Promise.withResolvers<unknown[]>();
+    tidal = () => pending.promise;
+    youtubeReady = false;
+    const view = await mount(t);
+    await until(() => tidalCalls.length === 1);
+    listener = null;
+    await view.render();
+    assert.equal(tidalCalls[0].signal?.aborted, true);
+    assert.equal(view.read().tracks[0].streamSource, undefined);
+    listener = "two";
+    tidal = async () => [{ id: 77 }];
+    await view.render();
+    await until(() => view.read().tracks[0].tidalTrackId === 77);
+    await React.act(async () => pending.resolve([tidalHit]));
+    assert.equal(view.read().tracks[0].tidalTrackId, 77);
+    assert.equal(tidalCalls.length, 2);
+});
+
+test("disconnect invalidates the same playlist and keeps the public fallback", async (t) => {
+    const view = await mount(t);
+    await view.settled();
+    assert.equal(view.read().tracks[0].tidalTrackId, 11);
+    const status = Promise.withResolvers<boolean>();
+    tidalReady = status.promise;
+    await React.act(async () => view.read().refresh());
+    await until(() => view.read().isMatching);
+    assert.equal(view.read().tracks[0].tidalTrackId, undefined);
+    await React.act(async () => status.resolve(false));
+    await view.settled();
+    assert.equal(view.read().tracks[0].tidalTrackId, undefined);
+    assert.equal(view.read().tracks[0].youtubeVideoId, first.videoId);
+    assert.equal(youtubeCalls.length, 1);
+});
+
+test("same id reuses results for display updates and rechecks changed artist metadata", async (t) => {
+    tracks = [entry("a")];
+    const view = await mount(t);
+    await view.settled();
+    tracks = [{ ...entry("a"), isLiked: true, similarity: 0.9 }];
+    await view.render();
+    await view.settled();
+    assert.equal(view.read().tracks[0].isLiked, true);
+    assert.equal(tidalCalls.length, 1);
+    tidal = async () => [{ id: 55 }];
+    tracks = [{ ...entry("a"), artist: "Another artist" }];
+    await view.render();
+    await until(() => view.read().tracks[0].tidalTrackId === 55);
+    assert.equal(tidalCalls[1].inputs[0].artist, "Another artist");
+    assert.equal(youtubeCalls.length, 2);
+});
+
+test("matching batches respect the provider limit and omit invalid fields", async (t) => {
+    tracks = Array.from({ length: 52 }, (_, i) => entry(String(i)));
+    tracks[0].duration = Infinity;
+    tracks[1].title = "  ";
+    tracks[2].artist = " Another ";
+    const view = await mount(t);
+    await view.settled();
+    assert.deepEqual(
+        tidalCalls.map((b) => b.inputs.length),
+        [50, 1],
+    );
+    assert.deepEqual(
+        youtubeCalls.map((b) => b.inputs.length),
+        [50, 1],
+    );
+    assert.equal(tidalCalls[0].inputs[0].duration, undefined);
+    assert.equal(tidalCalls[0].inputs[1].artist, "Another");
+    assert.equal(view.read().tracks[1].streamSource, undefined);
+    assert.equal(view.read().tracks[51].tidalTrackId, 11);
+});
+
+test("a short reply and malformed hits cannot give the wrong recording a match", async (t) => {
+    tracks = [entry("a"), entry("b")];
+    tidal = async () => [tidalHit];
+    youtube = async () => [{ videoId: "bad" }, second];
+    const view = await mount(t);
+    await view.settled();
+    assert.equal(view.read().tracks[0].streamSource, undefined);
+    assert.equal(view.read().tracks[1].youtubeVideoId, second.videoId);
+    assert.equal(view.read().isMatching, false);
+});
+
+test("a provider failure keeps valid fallback matches and omits the raw error", async (t) => {
+    tidal = () => {
+        throw new Error("private-test-marker");
     };
-    apiState.ytStatus = { enabled: true, available: true, authenticated: true };
-    apiState.tidalMatches = [{ id: 11 }, null];
-    apiState.ytMatches = [{ videoId: "yt-11" }, { videoId: "yt-22" }];
-    const matchedInput = [
-        {
-            id: "discover-local",
-            title: "Local",
-            artist: "Artist Local",
-            album: "Album Local",
-            albumId: "album-local",
-            similarity: 0.95,
-            tier: "high",
-            coverUrl: null,
-            available: true,
-            duration: 200,
-            isLiked: false,
-            likedAt: null,
-        },
-        {
-            id: "discover-a",
-            title: "A",
-            artist: "Artist A",
-            album: "Album A",
-            albumId: "album-a",
-            similarity: 0.91,
-            tier: "high",
-            coverUrl: null,
-            available: false,
-            duration: 210,
-            isLiked: false,
-            likedAt: null,
-        },
-        {
-            id: "discover-b",
-            title: "B",
-            artist: "Artist B",
-            album: "Album B",
-            albumId: "album-b",
-            similarity: 0.81,
-            tier: "medium",
-            coverUrl: null,
-            available: false,
-            duration: 211,
-            isLiked: false,
-            likedAt: null,
-        },
-    ];
-
-    const matched = await settleHook(() =>
-        useDiscoverProviderGapFill(matchedInput as any),
-    );
-
-    // Local track stays local, unavailable tracks get gap-filled
-    assert.equal(matched.tracks[0].sourceType, "local");
-    assert.equal(matched.tracks[1].sourceType, "tidal");
-    assert.equal(matched.tracks[2].sourceType, "youtube");
-    assert.equal(matched.providerCounts.local, 1);
-    assert.equal(matched.providerCounts.tidal, 1);
-    assert.equal(matched.providerCounts.youtube, 1);
-    // Only unavailable tracks should be sent to batch matchers
-    assert.equal(apiState.tidalPayloads.at(-1)?.length, 2);
-    assert.equal(apiState.ytPayloads.at(-1)?.length, 2);
-
-    runtime.reset();
-    apiState.throwTidalBatch = true;
-    apiState.tidalPayloads = [];
-    apiState.ytPayloads = [];
-    const failedInput = [
-        {
-            id: "discover-error",
-            title: "Err",
-            artist: "Artist Err",
-            album: "Album Err",
-            albumId: "album-err",
-            similarity: 0.5,
-            tier: "explore",
-            coverUrl: null,
-            available: false,
-            duration: 190,
-            isLiked: false,
-            likedAt: null,
-        },
-    ];
-
-    const failed = await settleHook(() =>
-        useDiscoverProviderGapFill(failedInput as any),
-    );
-
-    assert.equal(failed.tracks[0].sourceType, undefined);
-    assert.equal(
-        loggerState.errors.some((entry) =>
-            entry.includes("[DiscoverGapFill] Provider matching failed:"),
-        ),
-        true,
+    const view = await mount(t);
+    await view.settled();
+    assert.equal(view.read().tracks[0].youtubeVideoId, first.videoId);
+    assert.ok(warnings.length > 0);
+    assert.ok(
+        !warnings
+            .flat()
+            .some((value) => String(value).includes("private-test-marker")),
     );
 });

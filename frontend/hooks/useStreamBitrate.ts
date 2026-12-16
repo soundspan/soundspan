@@ -365,7 +365,7 @@ export function useStreamBitrate() {
     const source = track?.streamSource;
     const access = useProviderStatus(source === "tidal" ? "tidal" : "youtube", {
         enabled: source === "youtube" || source === "tidal",
-        trackId: track?.id,
+        recheckKey: track?.id,
     });
     const target = sourceTarget(track, access, streamProfile?.youtube);
     const direct =
