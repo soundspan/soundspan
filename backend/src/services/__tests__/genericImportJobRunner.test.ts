@@ -102,7 +102,7 @@ describe("generic import job runner", () => {
             "Failed to enqueue persisted import job",
             expect.objectContaining({
                 jobId: "job-queue-failure",
-                error: queueError,
+                error: { name: "unknown" },
             }),
         );
     });
@@ -219,7 +219,9 @@ describe("generic import job runner", () => {
             requestedPlaylistName: null,
             status: "pending",
         });
-        const retryableError = new Error("provider temporarily unavailable");
+        const retryableError = Object.assign(new Error("private-fixture"), {
+            response: { status: 503, data: "private-fixture" },
+        });
         mockPreviewImport.mockRejectedValueOnce(retryableError);
 
         await expect(
@@ -237,7 +239,7 @@ describe("generic import job runner", () => {
             "Import job attempt failed; queue retry remains",
             expect.objectContaining({
                 jobId: "job-retry",
-                error: retryableError,
+                error: { status: 503 },
             }),
         );
     });
@@ -271,7 +273,7 @@ describe("generic import job runner", () => {
             "Import job failed",
             expect.objectContaining({
                 jobId: "job-final-attempt",
-                error: internalError,
+                error: { name: "unknown" },
             }),
         );
     });

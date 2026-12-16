@@ -3,14 +3,18 @@ import { prisma } from "../utils/db";
 import { logger } from "../utils/logger";
 import { genericImportQueue } from "../workers/queues";
 import { importJobStore, type StoredImportJob } from "./importJobStore";
+import { importErrorSummary } from "./playlistImportErrors";
 import { playlistImportService } from "./playlistImportService";
 
 const log = logger.child("GenericImportJobRunner");
-const RUN_JOB_NAME = "generic-import-run";
-const RECOVERY_JOB_NAME = "generic-import-recover";
+/** Bull job for a single persisted playlist import. */
+export const RUN_JOB_NAME = "generic-import-run";
+/** Bull job for the startup or scheduled import sweep. */
+export const RECOVERY_JOB_NAME = "generic-import-recover";
 const RECOVERY_BATCH_SIZE = 100;
 const RECOVERY_INTERVAL_MS = 60_000;
-const SAFE_FAILURE_MESSAGE = "Generic import job failed";
+/** Safe to retain in both the import store and Bull retry history. */
+export const SAFE_FAILURE_MESSAGE = "Generic import job failed";
 const ACTIVE_IMPORT_JOB_STATUSES = [
     "pending",
     "resolving",
@@ -49,7 +53,7 @@ export class GenericImportJobRunner {
         void this.enqueuePersistedJob(jobId).catch((error) => {
             log.error("Failed to enqueue persisted import job", {
                 jobId,
-                error,
+                error: importErrorSummary(error),
             });
         });
     }
@@ -142,7 +146,10 @@ export class GenericImportJobRunner {
         }
 
         await this.persistSafeFailure(jobId);
-        log.error("Import queue exhausted recovery", { jobId, error });
+        log.error("Import queue exhausted recovery", {
+            jobId,
+            error: importErrorSummary(error),
+        });
     }
 
     private async enqueuePersistedJob(jobId: string): Promise<void> {
@@ -237,7 +244,7 @@ export class GenericImportJobRunner {
         if (options.retryFailures && options.finalAttempt === false) {
             log.warn("Import job attempt failed; queue retry remains", {
                 jobId,
-                error,
+                error: importErrorSummary(error),
             });
             return;
         }
@@ -246,7 +253,10 @@ export class GenericImportJobRunner {
         if (latestJob && !isTerminalStatus(latestJob.status)) {
             await this.persistSafeFailure(jobId);
         }
-        log.error("Import job failed", { jobId, error });
+        log.error("Import job failed", {
+            jobId,
+            error: importErrorSummary(error),
+        });
     }
 
     private async persistSafeFailure(jobId: string): Promise<void> {
