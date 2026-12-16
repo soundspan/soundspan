@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- When a library peer is offline, web and Subsonic playback skip disabled providers and require a saved TIDAL connection. YouTube Music can use its public client. Disconnecting or replacing a linked account discards pending audio from that session.
+
 - A TIDAL disconnect or replacement retires pending searches, matches and stream requests for that connection. New streams require TIDAL to be enabled. Closing the player cancels pending stream setup. Already playing streams can finish.
 - A TIDAL sign-in waiting for an availability check cannot undo a later disconnect or successful sign-in.
 - Settings offers a retry if preferences cannot load. Edits stay with the signed-in listener and survive a profile picture refresh. Saving an Explore preference updates that listener’s provider visibility.

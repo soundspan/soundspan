@@ -11,6 +11,9 @@
 
 import axios, { AxiosInstance } from "axios";
 import http from "node:http";
+import type { Readable } from "node:stream";
+import { requireYoutubeVideoId } from "./remoteProviders/streamInput";
+import { streamError } from "./remoteProviders/response";
 import https from "node:https";
 import { config } from "../config";
 import { logger } from "../utils/logger";
@@ -103,7 +106,11 @@ export interface YtMusicStreamInfo {
     expires_at: number;
 }
 
-export type YtMusicStreamQuality = "low" | "medium" | "high" | "lossless";
+/** Shared stream quality parser and supported values. */
+export {
+    normalizeYtMusicStreamQuality,
+    type YtMusicStreamQuality,
+} from "./remoteProviders/streamInput";
 
 export interface YtMusicMixPreview {
     playlistId: string;
@@ -112,25 +119,6 @@ export interface YtMusicMixPreview {
     thumbnails: Array<{ url: string; width: number }>;
     count: string | null;
 }
-
-/**
- * Normalize user-provided or stored quality values to sidecar query values.
- * Accepts both persisted uppercase settings and lowercase request values.
- */
-export const normalizeYtMusicStreamQuality = (
-    quality: string | null | undefined,
-): YtMusicStreamQuality | undefined => {
-    const normalized = quality?.trim().toLowerCase();
-    if (
-        normalized === "low" ||
-        normalized === "medium" ||
-        normalized === "high" ||
-        normalized === "lossless"
-    ) {
-        return normalized;
-    }
-    return undefined;
-};
 
 interface YtMusicMatchInput {
     artist: string;
@@ -528,14 +516,14 @@ class YouTubeMusicService {
     }
 
     /**
-     * Return an Axios response that streams the audio bytes from the
-     * sidecar proxy. The caller should pipe `res.data` to the client.
+     * Open a proxied audio stream. The caller owns the body until handoff.
      */
     async getStreamProxy(
         userId: string,
         videoId: string,
         quality?: string,
         rangeHeader?: string,
+        signal?: AbortSignal,
     ) {
         const params: Record<string, string> = { user_id: userId };
         if (quality) params.quality = quality;
@@ -543,12 +531,22 @@ class YouTubeMusicService {
         const headers: Record<string, string> = {};
         if (rangeHeader) headers["Range"] = rangeHeader;
 
-        return this.client.get(`/proxy/${videoId}`, {
-            params,
-            headers,
-            responseType: "stream",
-            timeout: 120_000, // Longer timeout for streaming
-        });
+        const id = requireYoutubeVideoId(videoId);
+        const response = await this.client
+            .get<Readable>(`/proxy/${encodeURIComponent(id)}`, {
+                allowAbsoluteUrls: false,
+                maxRedirects: 0,
+                params,
+                headers,
+                responseType: "stream",
+                ...(signal ? { signal } : {}),
+                timeout: 120_000,
+            })
+            .catch((cause: unknown) => {
+                throw streamError("YouTube Music", cause);
+            });
+        const { data, status, headers: responseHeaders } = response;
+        return { data, status, headers: responseHeaders };
     }
 
     // ── Library ────────────────────────────────────────────────────

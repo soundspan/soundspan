@@ -1,3 +1,5 @@
+import { Readable } from "node:stream";
+
 const mockClient = {
     get: jest.fn(),
     post: jest.fn(),
@@ -305,6 +307,7 @@ describe("youtubeMusic service", () => {
         expect(normalizeYtMusicStreamQuality(" medium ")).toBe("medium");
         expect(normalizeYtMusicStreamQuality("HIGH")).toBe("high");
         expect(normalizeYtMusicStreamQuality("LOSSLESS")).toBe("lossless");
+        expect(normalizeYtMusicStreamQuality("original")).toBeUndefined();
         expect(normalizeYtMusicStreamQuality("ultra")).toBeUndefined();
         expect(normalizeYtMusicStreamQuality(undefined)).toBeUndefined();
     });
@@ -385,7 +388,7 @@ describe("youtubeMusic service", () => {
         });
     });
 
-    it("handles browse, stream, and library request shapes", async () => {
+    it("handles browse request shapes", async () => {
         mockClient.get
             .mockResolvedValueOnce({ data: { browseId: "album-1" } })
             .mockResolvedValueOnce({ data: { channelId: "artist-1" } })
@@ -404,7 +407,9 @@ describe("youtubeMusic service", () => {
         await expect(ytMusicService.getSong("u1", "song-1")).resolves.toEqual({
             videoId: "song-1",
         });
+    });
 
+    it("retries stream info with quality", async () => {
         jest.useFakeTimers();
         mockClient.get
             .mockRejectedValueOnce({
@@ -433,21 +438,27 @@ describe("youtubeMusic service", () => {
         expect(mockClient.get).toHaveBeenLastCalledWith("/stream/vid-1", {
             params: { user_id: "u1", quality: "high" },
         });
+    });
 
+    it("keeps quality and range on the configured stream endpoint", async () => {
         mockClient.get.mockResolvedValueOnce({ data: { pipe: jest.fn() } });
         await ytMusicService.getStreamProxy(
             "u1",
-            "vid-2",
+            "video-12345",
             "low",
             "bytes=0-512",
         );
-        expect(mockClient.get).toHaveBeenLastCalledWith("/proxy/vid-2", {
+        expect(mockClient.get).toHaveBeenLastCalledWith("/proxy/video-12345", {
+            maxRedirects: 0,
+            allowAbsoluteUrls: false,
             params: { user_id: "u1", quality: "low" },
             headers: { Range: "bytes=0-512" },
             responseType: "stream",
             timeout: 120000,
         });
+    });
 
+    it("handles library requests", async () => {
         mockClient.get
             .mockResolvedValueOnce({ data: { songs: [{ id: "s1" }] } })
             .mockResolvedValueOnce({ data: { albums: [{ id: "a1" }] } });
@@ -457,6 +468,63 @@ describe("youtubeMusic service", () => {
         await expect(
             ytMusicService.getLibraryAlbums("u1", 30),
         ).resolves.toEqual([{ id: "a1" }]);
+    });
+
+    it.each(["short", "video/12345", "video-123456"])(
+        "stops before opening an invalid stream ID %p",
+        async (value) => {
+            await expect(
+                ytMusicService.getStreamProxy("u1", value),
+            ).rejects.toThrow("youtubeVideoId");
+            expect(mockClient.get).not.toHaveBeenCalled();
+        },
+    );
+
+    it("passes cancellation to the stream proxy without returning request context", async () => {
+        const data = Readable.from(["audio"]);
+        const signal = new AbortController().signal;
+        mockClient.get.mockResolvedValueOnce({
+            status: 206,
+            headers: {},
+            data,
+            config: { marker: "private-marker" },
+        });
+        const proxy = await ytMusicService.getStreamProxy(
+            "u1",
+            "video-12345",
+            "low",
+            "bytes=0-1",
+            signal,
+        );
+        expect(mockClient.get.mock.calls[0][1].signal).toBe(signal);
+        expect(Object.keys(proxy).sort()).toEqual([
+            "data",
+            "headers",
+            "status",
+        ]);
+        expect(proxy.data).toBe(data);
+        data.destroy();
+    });
+
+    it("closes rejected audio and preserves just the error status", async () => {
+        const data = Readable.from(["body"]);
+        const error = Object.assign(new Error("private-marker"), {
+            response: {
+                data,
+                status: 451,
+                headers: { marker: "private-marker" },
+            },
+        });
+        mockClient.get.mockRejectedValueOnce(error);
+        const result = await ytMusicService
+            .getStreamProxy("u1", "video-12345")
+            .catch((cause: unknown) => cause);
+        expect(data.destroyed).toBe(true);
+        expect(String(result)).not.toContain("private-marker");
+        expect(result).toMatchObject({ response: { status: 451 } });
+        expect(JSON.stringify(result)).toEqual(
+            JSON.stringify({ response: { status: 451 } }),
+        );
     });
 
     it("runs batch search and album matching with second-pass fallback", async () => {

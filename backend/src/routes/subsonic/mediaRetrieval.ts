@@ -509,7 +509,6 @@ async function serveSubsonicPeerFallback(input: {
     timeOffsetSeconds: number;
 }): Promise<boolean> {
     const fallbacks = await loadPeerPlaybackFallback(input.trackId);
-    let youtubeUserId: string | undefined;
     for (let index = 0; index < 3; index += 1) {
         const fallback = fallbacks[index];
         if (!fallback) break;
@@ -524,16 +523,10 @@ async function serveSubsonicPeerFallback(input: {
             continue;
         }
         const userId = input.req.user!.id;
-        if (fallback.source === "ytmusic" && youtubeUserId === undefined) {
-            youtubeUserId = await import("../youtubeMusic").then((mod) =>
-                mod.getUserIdOrPublic(userId),
-            );
-        }
         const result = await serveMappedProviderStream({
             req: input.req,
             res: input.res,
             userId,
-            youtubeUserId,
             quality: input.quality,
             fallback,
         });

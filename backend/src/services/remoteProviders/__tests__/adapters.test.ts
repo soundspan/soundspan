@@ -1,3 +1,18 @@
+jest.mock("../../tidalCredentials", () => ({
+    readTidalSession: (
+        _userId: string,
+        _ready: unknown,
+        load: () => Promise<unknown>,
+    ) => load(),
+}));
+jest.mock("../../youtubeMusicCredentials", () => ({
+    readYtPlayback: (
+        userId: string,
+        _ready: unknown,
+        load: (userId: string) => Promise<unknown>,
+    ) => load(userId),
+}));
+
 const mockTidalStream = jest.fn();
 const mockTidalPlaylist = jest.fn();
 const mockTidalPublicPlaylist = jest.fn();
@@ -33,6 +48,41 @@ describe("remote provider adapter table", () => {
         jest.clearAllMocks();
     });
 
+    it.each([0, 0.5, Number.MAX_SAFE_INTEGER + 1])(
+        "rejects an invalid TIDAL mapping %p before dispatch",
+        async (tidalTrackId) => {
+            await expect(
+                remoteProviderAdapters.tidal.streamTrack({
+                    userId: "u",
+                    quality: "high",
+                    tidalTrackId,
+                }),
+            ).rejects.toThrow("Invalid TIDAL track ID");
+            expect(mockTidalStream).not.toHaveBeenCalled();
+        },
+    );
+
+    it.each([
+        "",
+        "short",
+        "video-123456",
+        "video/12345",
+        "video?12345",
+        "video#12345",
+    ])(
+        "rejects a malformed YouTube mapping %p before dispatch",
+        async (youtubeVideoId) => {
+            await expect(
+                remoteProviderAdapters.youtube.streamTrack({
+                    userId: "u",
+                    quality: "high",
+                    youtubeVideoId,
+                }),
+            ).rejects.toThrow("youtubeVideoId");
+            expect(mockYoutubeStream).not.toHaveBeenCalled();
+        },
+    );
+
     it("routes Tidal operations to Tidal services", async () => {
         const adapter = remoteProviderAdapters.tidal;
         mockTidalStream.mockResolvedValueOnce(null);
@@ -58,6 +108,7 @@ describe("remote provider adapter table", () => {
             42,
             "HIGH",
             "bytes=0-9",
+            undefined,
         );
         expect(mockTidalPlaylist).toHaveBeenCalledWith(
             "user-1",
@@ -77,7 +128,7 @@ describe("remote provider adapter table", () => {
 
         await adapter.streamTrack({
             userId: "oauth-user",
-            youtubeVideoId: "video-1",
+            youtubeVideoId: "video-12345",
             quality: "LOW",
         });
         await adapter.fetchPlaylist({
@@ -90,8 +141,9 @@ describe("remote provider adapter table", () => {
 
         expect(mockYoutubeStream).toHaveBeenCalledWith(
             "oauth-user",
-            "video-1",
-            "LOW",
+            "video-12345",
+            "low",
+            undefined,
             undefined,
         );
         expect(mockYoutubePlaylist).toHaveBeenCalledWith(

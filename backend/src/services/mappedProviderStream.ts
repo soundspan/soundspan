@@ -1,7 +1,13 @@
+import { validateHeaderValue } from "node:http";
 import { pipeline } from "node:stream/promises";
 import type { Request, Response } from "express";
 import type { PeerPlaybackFallback } from "./peerPlaybackFallback";
-import { remoteProviderAdapters } from "./remoteProviders/adapters";
+import { bindStreamAbort } from "../utils/streamAbort";
+import { closeStream } from "./remoteProviders/response";
+import {
+    remoteProviderAdapters,
+    type RemoteProviderStreamResponse,
+} from "./remoteProviders/adapters";
 import { toMappingProvider } from "./remoteProviders/types";
 
 const FORWARDED_STREAM_HEADERS = [
@@ -46,60 +52,97 @@ export function isMappedProviderResponseUnusable(
     return state.headersSent || state.destroyed || state.writableEnded;
 }
 
-function forwardStreamHeaders(
-    res: Response,
-    headers: Record<string, unknown>,
-): void {
-    for (let index = 0; index < FORWARDED_STREAM_HEADERS.length; index += 1) {
-        const name = FORWARDED_STREAM_HEADERS[index];
-        const value = headers[name];
-        if (typeof value === "string" || typeof value === "number") {
-            res.setHeader(name, String(value));
-        }
-    }
-}
-
-/** Proxies one already-mapped provider fallback through its bounded sidecar call. */
-export async function serveMappedProviderStream(input: {
+interface MappedStreamInput {
     req: Request;
     res: Response;
     userId: string;
-    youtubeUserId?: string;
     quality: string;
     fallback: PeerPlaybackFallback;
-}): Promise<MappedProviderStreamResult> {
-    const range =
-        typeof input.req.headers.range === "string"
-            ? input.req.headers.range
-            : undefined;
+}
+
+function openMappedStream(input: MappedStreamInput, signal: AbortSignal) {
+    const { fallback, req } = input;
+    if (fallback.source === "library") return null;
+    const adapter = remoteProviderAdapters[toMappingProvider(fallback.source)];
+    return adapter.streamTrack({
+        userId: input.userId,
+        quality: input.quality,
+        range:
+            typeof req.headers.range === "string"
+                ? req.headers.range
+                : undefined,
+        signal,
+        ...(fallback.source === "tidal"
+            ? { tidalTrackId: fallback.tidalTrackId }
+            : { youtubeVideoId: fallback.youtubeVideoId }),
+    });
+}
+
+// Check the full bounded selection before updating the response. A different
+// provider can still be tried if the sidecar returns malformed headers.
+function prepareAudio(
+    res: Response,
+    response: RemoteProviderStreamResponse,
+): void {
+    if (response.status !== 200 && response.status !== 206)
+        throw new Error("Invalid audio status");
+    const headers = new Map<string, string>();
+    for (const name of FORWARDED_STREAM_HEADERS) {
+        const value = response.headers[name];
+        if (typeof value !== "string" && typeof value !== "number") continue;
+        const text = String(value);
+        validateHeaderValue(name, text);
+        headers.set(name, text);
+    }
+    res.status(response.status);
+    for (const name of FORWARDED_STREAM_HEADERS) {
+        const value = headers.get(name);
+        if (value !== undefined) res.setHeader(name, value);
+    }
+}
+
+function failedStream(
+    { req, res }: MappedStreamInput,
+    signal: AbortSignal,
+): MappedProviderStreamResult {
+    if (req.aborted || signal.aborted) terminateCommittedStream(res);
+    return {
+        status: "failed",
+        failure: new Error("Mapped provider stream failed"),
+        responseState: mappedProviderResponseState(res),
+    };
+}
+
+/** Proxy a mapped replacement while the listener and the client are both present. */
+export async function serveMappedProviderStream(
+    input: MappedStreamInput,
+): Promise<MappedProviderStreamResult> {
+    const { req, res } = input;
+    const { signal, dispose } = bindStreamAbort(req, res);
+    let handedOff = false;
+    const closed = () =>
+        signal.aborted ||
+        req.aborted ||
+        isMappedProviderResponseUnusable(mappedProviderResponseState(res));
+    let response: RemoteProviderStreamResponse | null = null;
     try {
-        if (input.fallback.source === "library") {
-            return { status: "unavailable" };
+        if (closed()) return failedStream(input, signal);
+        response = await openMappedStream(input, signal);
+        if (closed()) {
+            if (response) closeStream(response);
+            return failedStream(input, signal);
         }
-        const adapter =
-            remoteProviderAdapters[toMappingProvider(input.fallback.source)];
-        const response = await adapter.streamTrack({
-            userId:
-                input.fallback.source === "ytmusic"
-                    ? (input.youtubeUserId ?? "__public__")
-                    : input.userId,
-            quality: input.quality,
-            range,
-            ...(input.fallback.source === "tidal"
-                ? { tidalTrackId: input.fallback.tidalTrackId }
-                : { youtubeVideoId: input.fallback.youtubeVideoId }),
-        });
         if (!response) return { status: "unavailable" };
-        input.res.status(response.status);
-        forwardStreamHeaders(input.res, response.headers);
-        await pipeline(response.data, input.res);
+        prepareAudio(res, response);
+        dispose();
+        handedOff = true;
+        await pipeline(response.data, res);
         return { status: "served" };
-    } catch (error) {
-        return {
-            status: "failed",
-            failure: error,
-            responseState: mappedProviderResponseState(input.res),
-        };
+    } catch {
+        if (response) closeStream(response);
+        return failedStream(input, signal);
+    } finally {
+        if (!handedOff) dispose();
     }
 }
 
