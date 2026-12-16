@@ -4,7 +4,6 @@ import {
     discardResponse,
     parseRetryAfterMs,
     readApiJson,
-    waitForRetry,
     withRequestDeadline,
     type RequestLifetime,
 } from "./requestLifetime";
@@ -16,10 +15,7 @@ const DEFAULT_API_TIMEOUT_MS = 15_000;
 const AUTH_REFRESH_TIMEOUT_MS = 30_000;
 /** Both playlist preview endpoints receive a minute to resolve the input. */
 export const IMPORT_PREVIEW_TIMEOUT_MS = 60_000;
-const DEFAULT_TIMEOUT_RETRY_BACKOFF_MS = 350;
-const MAX_TIMEOUT_RETRIES = 1;
 const MAX_AUTH_RETRIES = 2;
-const MAX_ATTEMPTS = 1 + MAX_AUTH_RETRIES + MAX_TIMEOUT_RETRIES;
 const PROACTIVE_REFRESH_LIFETIME_RATIO = 0.8;
 const INITIAL_PROACTIVE_REFRESH_BACKOFF_MS = 60_000;
 const MAX_PROACTIVE_REFRESH_BACKOFF_MS = 10 * 60_000;
@@ -39,7 +35,6 @@ interface ApiRequestOptions extends RequestInit {
 interface ApiOperation {
     endpoint: string;
     generation: number;
-    method: string;
     options: RequestInit;
     silent404?: boolean;
     lifetime: RequestLifetime;
@@ -636,40 +631,10 @@ export abstract class ApiClientCore {
         throw error;
     }
 
-    private async retryRead(
-        request: ApiOperation,
-        error: unknown,
-        retries: number,
-    ) {
-        const { lifetime, method } = request;
-        lifetime.check();
-        if (
-            (method !== "GET" && method !== "HEAD") ||
-            retries >= MAX_TIMEOUT_RETRIES ||
-            !hasApiErrorStatus(error, 408)
-        ) {
-            throw error;
-        }
-        // One early transport retry, jittered within the original backoff window.
-        const delay =
-            (DEFAULT_TIMEOUT_RETRY_BACKOFF_MS * (1 + Math.random())) / 2;
-        await waitForRetry(Math.floor(delay), lifetime);
-        if (!this.isCurrentSession(request.generation)) throw error;
-    }
-
     private async performRequest<T>(request: ApiOperation): Promise<T> {
         const { lifetime, endpoint, generation } = request;
-        let rotations = 0;
-        let timeouts = 0;
-        for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-            let response: Response;
-            try {
-                response = await this.dispatch(request);
-            } catch (error) {
-                await this.retryRead(request, error, timeouts);
-                timeouts++;
-                continue;
-            }
+        for (let attempt = 0; attempt <= MAX_AUTH_RETRIES; attempt++) {
+            const response = await this.dispatch(request);
             const data = await readApiJson(response, lifetime);
             lifetime.check();
             if (!response.ok) {
@@ -677,11 +642,10 @@ export abstract class ApiClientCore {
                     request,
                     response,
                     data,
-                    rotations,
+                    attempt,
                 );
                 lifetime.check();
                 if (failure) this.reportFailure(failure, request, attempt + 1);
-                rotations++;
                 continue;
             }
             if (
@@ -706,7 +670,6 @@ export abstract class ApiClientCore {
             ...init
         } = options;
         const generation = this.sessionGeneration;
-        const method = (init.method || "GET").toUpperCase();
         const key = sharedGetKey(endpoint, generation, options);
         const existing = key && this.inFlightGetRequests.get(key);
         if (existing) return existing as Promise<T>;
@@ -716,7 +679,6 @@ export abstract class ApiClientCore {
             (lifetime) =>
                 this.performRequest<T>({
                     endpoint,
-                    method,
                     generation,
                     lifetime,
                     silent404,

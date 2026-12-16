@@ -87,7 +87,7 @@ A timeout returns `504 UPSTREAM_TIMEOUT`. Receiving headers ends this timer. The
 
 The browser JSON client gives a request one deadline across the response body, token refresh wait and retries. The default is 15 seconds. Both playlist previews have 60 seconds. Bulk request actions have 85 seconds. Creating and completing a restore upload have 120 seconds. The caller can cancel at any point. Audio and file streams use separate paths.
 
-Plain GETs in one session share work when their endpoint, deadline length and error reporting agree. A request with its own cancellation signal or transport options runs independently. An early transport timeout permits one staggered retry for GET and HEAD within the remaining budget. An expired deadline ends the operation. The client never replays a write on a timeout.
+Plain GETs in one session share work when their endpoint, deadline length and error reporting agree. A request with its own cancellation signal or transport options runs independently. A timeout or fetch failure ends the operation. The client retries only after a successful session refresh.
 
 Only a 401 carrying the authentication middleware's `AUTH_REQUIRED` marker permits session recovery before dispatching again, at most twice. One token rotation serves concurrent callers. It has its own 30-second deadline. Each caller can stop waiting without interrupting another. Credential publication and dispatch both check the session that started the operation.
 

@@ -3,7 +3,7 @@
 /** Async neighbor data and derived compass view for travel mode. */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api } from "@/lib/api";
+import { api, type VibeFeatures, type VibeMatch } from "@/lib/api";
 import type { MapTrack } from "./types";
 import {
     compassNeighbors,
@@ -18,12 +18,7 @@ import type { VibeControls } from "./useVibeMode";
 
 const SIMILAR_LIMIT = 24;
 
-export interface VibeFeatures {
-    energy: number | null;
-    valence: number | null;
-    danceability: number | null;
-    arousal: number | null;
-}
+export type { VibeFeatures };
 
 export interface TravelView {
     currentId: string;
@@ -58,11 +53,7 @@ interface NeighborState {
     sourceFeatures: VibeFeatures | null;
 }
 
-type SimilarTrack = Awaited<
-    ReturnType<typeof api.getVibeSimilarTracks>
->["tracks"][number];
-
-function toCompassCandidate(track: SimilarTrack): CompassCandidate {
+function toCompassCandidate(track: VibeMatch): CompassCandidate {
     return {
         id: track.id,
         title: track.title,

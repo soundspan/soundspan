@@ -1,3 +1,4 @@
+import type { SimilarTracksResponse } from "../api";
 import { hasApiErrorStatus, type ApiClientConstructor } from "./core";
 
 /** Map Vibe API failures to concise operator or retry guidance. */
@@ -16,37 +17,9 @@ export function WithVibe<TBase extends ApiClientConstructor>(Base: TBase) {
     abstract class VibeApi extends Base {
         // Vibe (CLAP Similarity) API
         async getVibeSimilarTracks(trackId: string, limit = 20) {
-            return this.request<{
-                sourceTrackId: string;
-                sourceFeatures: {
-                    energy: number | null;
-                    valence: number | null;
-                    danceability: number | null;
-                    arousal: number | null;
-                } | null;
-                tracks: Array<{
-                    id: string;
-                    title: string;
-                    duration: number;
-                    trackNo: number;
-                    distance: number;
-                    album: {
-                        id: string;
-                        title: string;
-                        coverUrl: string | null;
-                    };
-                    artist: {
-                        id: string;
-                        name: string;
-                    };
-                    audioFeatures: {
-                        energy: number | null;
-                        valence: number | null;
-                        danceability: number | null;
-                        arousal: number | null;
-                    };
-                }>;
-            }>(`/vibe/similar/${trackId}?limit=${limit}`);
+            return this.request<SimilarTracksResponse>(
+                `/vibe/similar/${trackId}?limit=${limit}`,
+            );
         }
 
         async vibeSearch(query: string, limit = 20) {

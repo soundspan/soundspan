@@ -230,34 +230,15 @@ for (const status of [401, 503]) {
     });
 }
 
-test("aborting during a transient transport backoff suppresses retry", async (t) => {
+test("a rejected fetch is not replayed for reads or writes", async (t) => {
     const client = setup(t);
-    const controller = new AbortController();
+    const failure = new TypeError("network failure");
     const fetch = t.mock.method(globalThis, "fetch", async () => {
-        throw Object.assign(new Error("transient"), { status: 408 });
+        throw failure;
     });
-    const request = client.request("/a", { signal: controller.signal });
-    await flush();
-    const failure = settled(request);
-    controller.abort();
-    assert.equal(await failure, controller.signal.reason);
-    t.mock.timers.tick(500);
-    await flush();
-    assert.equal(fetch.mock.callCount(), 1);
-});
-
-test("one early timeout retry for reads, none for mutations", async (t) => {
-    const client = setup(t);
-    const fetch = t.mock.method(globalThis, "fetch", async () => {
-        throw Object.assign(new Error("transient"), { status: 408 });
-    });
-    await assert.rejects(client.post("/a"), /transient/);
-    const read = client.get("/a");
-    await flush();
+    assert.equal(await settled(client.post("/a")), failure);
+    assert.equal(await settled(client.get("/a")), failure);
     assert.equal(fetch.mock.callCount(), 2);
-    t.mock.timers.tick(350);
-    await assert.rejects(read, /transient/);
-    assert.equal(fetch.mock.callCount(), 3);
 });
 
 test("recurring auth failures exhaust two refresh attempts", async (t) => {
@@ -493,23 +474,6 @@ test("an exhausted marked failure logs one final outcome and attempt count", asy
         status: 401,
         attempts: 3,
     });
-});
-
-test("read retry delay is staggered within the existing maximum", async (t) => {
-    const client = setup(t);
-    t.mock.method(Math, "random", () => 0);
-    const fetch = t.mock.method(globalThis, "fetch", async () => {
-        throw Object.assign(new Error("transient"), { status: 408 });
-    });
-    const read = client.get("/a");
-    await flush();
-    t.mock.timers.tick(174);
-    await flush();
-    assert.equal(fetch.mock.callCount(), 1);
-    const failure = settled(read);
-    t.mock.timers.tick(1);
-    assert.match((await failure).message, /transient/);
-    assert.equal(fetch.mock.callCount(), 2);
 });
 
 test("a malformed refresh pair leaves the active credentials intact", async (t) => {

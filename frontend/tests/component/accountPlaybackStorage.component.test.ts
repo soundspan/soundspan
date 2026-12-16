@@ -658,9 +658,17 @@ test("stopping Vibe discards an outstanding automatic match", async () => {
     assert.equal(player.read().state.vibeMode, false);
 });
 
-test("automatic matching keeps the playing queue entry's playback measurements", async () => {
+test("automatic matching keeps playback measurements for the seed and matches", async () => {
     await player.open("one");
     await act(async () => player.read().controls.playTrack(track));
+    const album = {
+        ...older.album,
+        albumLoudnessLufs: -14,
+        albumTruePeakDb: -1,
+    };
+    api.getVibeSimilarTracks.mock.mockImplementationOnce(async () => ({
+        tracks: [{ ...older, loudnessLufs: -18, truePeakDb: 0, album }],
+    }));
     await act(async () =>
         player.read().state.setQueue([{ ...track, loudnessLufs: -16 }]),
     );
@@ -670,6 +678,12 @@ test("automatic matching keeps the playing queue entry's playback measurements",
     const first = player.read().state.queue[0];
     assert.ok(first && first.itemType !== "episode");
     assert.equal(first.loudnessLufs, -16);
+    const next = player.read().state.queue[1];
+    assert.ok(next && next.itemType !== "episode");
+    assert.equal(next.loudnessLufs, -18);
+    assert.equal(next.truePeakDb, 0);
+    assert.equal(next.album?.albumLoudnessLufs, -14);
+    assert.equal(next.album?.albumTruePeakDb, -1);
 });
 
 test("automatic matching stays quiet and manual matching reports one result", async (t) => {
