@@ -12,6 +12,7 @@
 import axios, { AxiosInstance } from "axios";
 import type { Readable } from "node:stream";
 import { requireTidalTrackId } from "./remoteProviders/streamInput";
+import { readTidalStreamInfo } from "./remoteProviders/tidalStreamInfo";
 import { streamError } from "./remoteProviders/response";
 import { BrowseCacheBusy } from "./browseResultCache";
 import { isV2Envelope } from "../utils/encryptedColumns";
@@ -149,6 +150,7 @@ const SIDE_CAR_HTTP_AGENT = new http.Agent(SIDECAR_AGENT_OPTIONS);
 const SIDE_CAR_HTTPS_AGENT = new https.Agent(SIDECAR_AGENT_OPTIONS);
 const AVAILABILITY_CACHE_TTL_MS = 10_000;
 const ENABLED_CACHE_TTL_MS = 30_000;
+const SIDECAR_TIMEOUT_MS = 30_000;
 
 function streamTrackSegment(trackId: number): string {
     return encodeURIComponent(requireTidalTrackId(trackId));
@@ -162,14 +164,8 @@ function streamOptions(userId: string, quality?: string) {
 
 // ── Types ──────────────────────────────────────────────────────────
 
-export interface TidalStreamInfo {
-    trackId: number;
-    quality: string;
-    acodec: string;
-    content_type: string;
-    bit_depth?: number;
-    sample_rate?: number;
-}
+/** Player metadata verified against the requested recording. */
+export type TidalStreamInfo = ReturnType<typeof readTidalStreamInfo>;
 
 export interface TidalMatchResult {
     id: number;
@@ -277,7 +273,7 @@ class TidalStreamingService {
 
         this.client = axios.create({
             baseURL: this.sidecarUrl,
-            timeout: 30000,
+            timeout: SIDECAR_TIMEOUT_MS,
             headers: {
                 "Content-Type": "application/json",
                 // Authenticate to the sidecar (F31); omitted when unset.
@@ -476,12 +472,23 @@ class TidalStreamingService {
         userId: string,
         trackId: number,
         quality?: string,
+        signal?: AbortSignal,
     ): Promise<TidalStreamInfo> {
-        const res = await this.client.get<TidalStreamInfo>(
-            `/user/stream-info/${streamTrackSegment(trackId)}`,
-            streamOptions(userId, quality),
-        );
-        return res.data;
+        const deadline = AbortSignal.timeout(SIDECAR_TIMEOUT_MS);
+        const active = signal ? AbortSignal.any([signal, deadline]) : deadline;
+        active.throwIfAborted();
+        const res = await this.client
+            .get<unknown>(`/user/stream-info/${streamTrackSegment(trackId)}`, {
+                ...streamOptions(userId, quality),
+                signal: active,
+                // Apply the same JSON ceiling as YouTube Music detail reads.
+                maxContentLength: 8 * 1024 * 1024,
+            })
+            .catch((error: unknown) => {
+                throw streamError("TIDAL", error);
+            });
+        active.throwIfAborted();
+        return readTidalStreamInfo(trackId, res.data);
     }
 
     /**

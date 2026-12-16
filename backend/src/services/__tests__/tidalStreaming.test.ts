@@ -1362,25 +1362,111 @@ describe("tidal streaming service", () => {
             },
         );
 
+        const info = {
+            trackId: 77,
+            quality: "LOSSLESS",
+            acodec: "flac",
+            content_type: "audio/flac",
+            bit_depth: 16,
+            sample_rate: 44100,
+        };
+
         it("keeps quality and listener values out of the stream information path", async () => {
-            const info = { trackId: 77, quality: "LOSSLESS" };
-            mockClient.get.mockResolvedValueOnce({ data: info });
+            mockClient.get.mockResolvedValueOnce({
+                data: { ...info, url: "private-marker", extra: true },
+            });
             await expect(
                 tidalStreamingService.getStreamInfo(
                     "listener 1",
                     77,
                     "HIGH & LOW",
                 ),
-            ).resolves.toBe(info);
+            ).resolves.toEqual(info);
             const [url, options] = mockClient.get.mock.calls[0];
             expect(url).toBe("/user/stream-info/77");
             expect(options).toMatchObject({
                 allowAbsoluteUrls: false,
                 maxRedirects: 0,
+                maxContentLength: 8 * 1024 * 1024,
+                signal: expect.any(AbortSignal),
             });
             expect(options.params.toString()).toBe(
                 "user_id=listener+1&quality=HIGH+%26+LOW",
             );
+        });
+
+        it.each([
+            null,
+            {},
+            { ...info, trackId: 78 },
+            { ...info, trackId: "77" },
+            { ...info, quality: {} },
+            { ...info, acodec: null },
+            { ...info, content_type: 0 },
+            { ...info, sample_rate: -1 },
+            { ...info, bit_depth: "24" },
+        ])("rejects invalid or mismatched stream metadata %#", async (data) => {
+            mockClient.get.mockResolvedValueOnce({ data });
+            await expect(
+                tidalStreamingService.getStreamInfo("listener", 77),
+            ).rejects.toThrow("Invalid TIDAL stream metadata");
+            expect(mockClient.get).toHaveBeenCalledTimes(1);
+        });
+
+        it("preserves unknown and omitted lossless measurements", async () => {
+            const minimal = {
+                trackId: 77,
+                quality: "HIGH",
+                acodec: "aac",
+                content_type: "audio/mp4",
+            };
+            for (const data of [
+                minimal,
+                { ...minimal, bit_depth: null, sample_rate: null },
+            ]) {
+                mockClient.get.mockResolvedValueOnce({ data });
+                await expect(
+                    tidalStreamingService.getStreamInfo("listener", 77),
+                ).resolves.toEqual(data);
+            }
+        });
+
+        it("aborts pending metadata without forwarding a late response", async () => {
+            const controller = new AbortController();
+            mockClient.get.mockImplementationOnce(async () => {
+                controller.abort();
+                return { data: info };
+            });
+            const read = () =>
+                tidalStreamingService.getStreamInfo(
+                    "listener",
+                    77,
+                    "LOW",
+                    controller.signal,
+                );
+            await expect(read()).rejects.toThrow();
+            expect(mockClient.get.mock.calls[0][1].signal.aborted).toBe(true);
+            await expect(read()).rejects.toThrow();
+            expect(mockClient.get).toHaveBeenCalledTimes(1);
+        });
+
+        it("keeps only the status from a failed metadata read", async () => {
+            mockClient.get.mockRejectedValueOnce(
+                Object.assign(new Error("fixture-detail"), {
+                    response: {
+                        status: 401,
+                        data: { detail: "fixture-detail" },
+                    },
+                    config: { params: "fixture-detail" },
+                }),
+            );
+            const read = tidalStreamingService.getStreamInfo("listener", 77);
+            await expect(read).rejects.toThrow("TIDAL stream unavailable");
+            await expect(read).rejects.toMatchObject({
+                response: { status: 401 },
+            });
+            await expect(read).rejects.not.toHaveProperty("config");
+            await expect(read).rejects.not.toHaveProperty("response.data");
         });
 
         it("forwards quality and byte range only to the configured stream endpoint", async () => {
