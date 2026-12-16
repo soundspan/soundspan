@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -347,43 +348,20 @@ class TestYTMusicLanguageParam:
         # Clean up
         _public_ytmusic_instances.clear()
 
-    def test_language_passed_to_authenticated_ytmusic(self) -> None:
-        """Authenticated (per-user) YTMusic should receive language kwarg."""
-        import json
+    def test_language_passed_to_authenticated_ytmusic(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Exercise real file parsing without attempting a provider connection."""
+        import app
 
-        from app import _ytmusic_instances
+        monkeypatch.setattr(app, "DATA_PATH", tmp_path)
+        monkeypatch.setattr(app, "_ytmusic_instances", {})
+        (tmp_path / "oauth_test-user-lang.json").write_text('{"access_token":"fixture"}')
 
-        user_id = "test-user-lang"
-        _ytmusic_instances.pop(user_id, None)
-
-        fake_oauth = json.dumps({"access_token": "fake", "token_type": "Bearer"})
-
-        # Simulate no client_creds file — scope __truediv__ to DATA_PATH only
-        creds_path = MagicMock()
-        creds_path.exists.return_value = False
-        mock_data_path = MagicMock()
-        mock_data_path.__truediv__ = MagicMock(return_value=creds_path)
-
-        with (
-            patch("app.YTMusic") as MockYTMusic,
-            patch("app._oauth_file") as mock_oauth_file,
-            patch("app.DATA_PATH", mock_data_path),
-        ):
-            MockYTMusic.return_value = MagicMock()
-
-            mock_path = MagicMock()
-            mock_path.exists.return_value = True
-            mock_path.read_text.return_value = fake_oauth
-            mock_oauth_file.return_value = mock_path
-
-            from app import _get_ytmusic
-
-            _get_ytmusic(user_id)
-
-            MockYTMusic.assert_called_once()
-            call_args = MockYTMusic.call_args
-            assert "language" in call_args.kwargs
-            assert call_args.kwargs["language"] == "en"
-
-        # Clean up
-        _ytmusic_instances.pop(user_id, None)
+        with patch("app.YTMusic") as construct:
+            app._get_ytmusic("test-user-lang")
+            construct.assert_called_once()
+            assert construct.call_args.kwargs["language"] == "en"
+            assert construct.call_args.args[0] == {"access_token": "fixture"}

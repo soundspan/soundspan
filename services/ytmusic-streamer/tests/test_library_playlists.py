@@ -269,6 +269,41 @@ def library_playlist_provider_runner(
     return real_runner
 
 
+def _stage_late_restore(
+    app: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> tuple[asyncio.Event, asyncio.Event, asyncio.Event]:
+    """Hold one credential write until its request deadline has expired."""
+
+    class CredentialSnapshot:
+        def __init__(self, oauth: dict[str, str], **_kwargs: Any) -> None:
+            self.credential = oauth["credential"]
+
+    started = asyncio.Event()
+    release = asyncio.Event()
+    settled = asyncio.Event()
+    original_finish = app.finish_library_credential_mutation
+
+    async def controlled_to_thread(function: Any, *args: Any, **kwargs: Any) -> Any:
+        if function is app._write_credential_files:
+            started.set()
+            await release.wait()
+        return function(*args, **kwargs)
+
+    async def tracked_finish(user_id: str, token: int) -> None:
+        await original_finish(user_id, token)
+        settled.set()
+
+    monkeypatch.setattr(app, "DATA_PATH", tmp_path)
+    monkeypatch.setattr(app, "YTMusic", CredentialSnapshot)
+    monkeypatch.setattr(app, "CREDENTIAL_MUTATION_SETTLEMENT_TIMEOUT_SECONDS", 0.05)
+    monkeypatch.setattr(asyncio, "to_thread", controlled_to_thread)
+    monkeypatch.setattr(app, "finish_library_credential_mutation", tracked_finish)
+    app._oauth_file("user-1").write_text('{"credential":"old"}')
+    return started, release, settled
+
+
 class TestLibraryPlaylists:
     """Verify /library/playlists returns user's library playlists."""
 
@@ -841,7 +876,7 @@ class TestLibraryPlaylists:
     async def test_restore_write_failure_still_sweeps_credential_state(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
-        """A partial restore must invalidate state tied to the replaced OAuth file."""
+        """A failed restore must retire the new token and any intervening cached state."""
         import app
 
         original_write = app._write_private_file
@@ -868,7 +903,7 @@ class TestLibraryPlaylists:
         with pytest.raises(OSError, match="client credentials write failed"):
             await app.auth_restore(request, user_id="user-1")
 
-        assert app._oauth_file("user-1").exists()
+        assert not app._oauth_file("user-1").exists()
         assert "user-1" not in app._ytmusic_instances
         assert "user-1" not in app._ytmusic_auto_tv_fallback_users
         assert not any(key[0] == "user-1" for key in app._library_playlist_error_cache)
@@ -1145,37 +1180,13 @@ class TestLibraryPlaylists:
         """Late mutation settlement must sweep clients cached after the request timed out."""
         import app
 
-        class CredentialSnapshot:
-            """Capture the credential contents used to construct one client."""
-
-            def __init__(self, oauth_path: str, **_kwargs: Any) -> None:
-                self.oauth_json = Path(oauth_path).read_text()
-
-        mutation_started = asyncio.Event()
-        release_mutation = asyncio.Event()
-        late_finalized = asyncio.Event()
+        mutation_started, release_mutation, late_finalized = _stage_late_restore(
+            app, monkeypatch, tmp_path
+        )
         loop = asyncio.get_running_loop()
         original_handler = loop.get_exception_handler()
         exception_contexts: list[dict[str, Any]] = []
-        original_finish = app.finish_library_credential_mutation
-        monkeypatch.setattr(app, "DATA_PATH", tmp_path)
-        monkeypatch.setattr(app, "YTMusic", CredentialSnapshot)
-        monkeypatch.setattr(app, "CREDENTIAL_MUTATION_SETTLEMENT_TIMEOUT_SECONDS", 0.05)
-        app._oauth_file("user-1").write_text('{"credential":"old"}')
-
-        async def controlled_to_thread(function: Any, *args: Any, **kwargs: Any) -> Any:
-            if function is app._write_credential_files:
-                mutation_started.set()
-                await release_mutation.wait()
-            return function(*args, **kwargs)
-
-        async def tracked_finish(user_id: str, token: int) -> None:
-            await original_finish(user_id, token)
-            late_finalized.set()
-
         loop.set_exception_handler(lambda _loop, context: exception_contexts.append(context))
-        monkeypatch.setattr(asyncio, "to_thread", controlled_to_thread)
-        monkeypatch.setattr(app, "finish_library_credential_mutation", tracked_finish)
         restore_task = asyncio.create_task(
             app.auth_restore(
                 _JsonRequest({"oauth_json": '{"credential":"new"}'}),
@@ -1202,7 +1213,7 @@ class TestLibraryPlaylists:
             assert "user-1" not in app._library_playlist_credential_mutations
             fresh_client = app._get_ytmusic("user-1")
             assert fresh_client is not stale_client
-            assert fresh_client.oauth_json == '{"credential":"new"}'
+            assert fresh_client.credential == "new"
 
             gc.collect()
             await _wait_for_ready_queue_turn()

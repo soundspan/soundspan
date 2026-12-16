@@ -52,7 +52,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- YouTube Music sign-in keeps device codes and raw provider errors out of credential logs. Incomplete authorization replies stop sign-in before replacing saved credentials. Shared streaming error reports use fixed messages.
+- YouTube Music sign-in keeps device codes and raw provider errors out of credential logs. Incomplete authorization replies stop sign-in before replacing saved credentials. The sidecar refuses linked credential files and prevents a delayed refresh from restoring a cleared account. Shared streaming error reports use fixed messages.
 - Delayed sign-in and request retries cannot reuse a replacement account. A failed response keeps its HTTP status without including parser output in error messages.
 - Playback queues, media selections and resume positions stay with the signed-in listener on shared browsers. Soundspan ignores unowned browser entries. An unsynced queue without an owner may disappear from the player. Volume stays device-wide.
 

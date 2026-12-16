@@ -13,9 +13,10 @@ from ytmusic_client import (
     _get_ytmusic,
     _invalidate_ytmusic,
     _oauth_file,
-    _unlink_if_exists,
-    _write_private_file,
 )
+from ytmusic_credentials import credential_bytes, credential_change, token_rollback
+from ytmusic_credentials import remove_credentials as _unlink_if_exists
+from ytmusic_credentials import write_credentials as _write_private_file
 from ytmusic_models import DeviceCodePollRequest, DeviceCodeRequest
 from ytmusic_runtime import DATA_PATH, JsonObject, _sanitized_http_error, app, log
 from ytmusicapi import OAuthCredentials
@@ -53,18 +54,32 @@ def _write_credential_files(
 ) -> None:
     """Write one complete credential replacement from a worker thread."""
     DATA_PATH.mkdir(parents=True, exist_ok=True)
-    _write_private_file(_oauth_file(user_id), oauth_json)
-    if client_id and client_secret:
-        _write_private_file(
-            _client_creds_file(user_id),
-            json.dumps({"client_id": client_id, "client_secret": client_secret}),
+    token_path = _oauth_file(user_id)
+    client_path = _client_creds_file(user_id)
+    with credential_change(token_path):
+        if not client_id or not client_secret:
+            _write_private_file(token_path, oauth_json)
+            return
+        settings = json.dumps(
+            {"client_id": client_id, "client_secret": client_secret}, ensure_ascii=False
         )
+        credential_bytes(settings)
+        rollback = token_rollback(token_path)
+        _write_private_file(token_path, oauth_json)
+        try:
+            _write_private_file(client_path, settings)
+        except Exception:
+            rollback()
+            raise
 
 
 def _clear_credential_files(user_id: str) -> None:
     """Remove both credential files from one worker thread."""
-    _unlink_if_exists(_oauth_file(user_id))
-    _unlink_if_exists(_client_creds_file(user_id))
+    token_path = _oauth_file(user_id)
+    client_path = _client_creds_file(user_id)
+    with credential_change(token_path):
+        _unlink_if_exists(token_path)
+        _unlink_if_exists(client_path)
 
 
 async def _await_credential_filesystem_mutation(
@@ -349,7 +364,7 @@ async def _save_device_credentials(
     user_id: str, req: DeviceCodePollRequest, token: dict[str, Any]
 ) -> JsonObject:
     """Install device credentials without retaining the provider reply in diagnostics."""
-    token_json = json.dumps(token, indent=True, allow_nan=False)
+    token_json = json.dumps(token, indent=True, allow_nan=False, ensure_ascii=False)
     async with _credential_mutation(user_id) as generation:
         await _await_credential_filesystem_mutation(
             _write_credential_files,
@@ -389,8 +404,10 @@ async def auth_device_code_poll(
         return _poll_error(None)
     try:
         return await _save_device_credentials(user_id, req, token)
-    except HTTPException:
-        raise
+    except HTTPException as error:
+        if error.status_code != 409:
+            raise
+        return _poll_error(None)
     except Exception:
         # The provider has completed this exchange. Replaying the code cannot repair it.
         log.error("Device credentials could not be stored")
