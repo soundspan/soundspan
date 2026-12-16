@@ -203,7 +203,7 @@ export class NativeAudioElementEngine implements AudioEngine {
         createInitialNativeEngineState();
     private lastSource: AudioEngineSource | null = null;
     private lastLoadOptions: AudioEngineLoadOptions | null = null;
-    private loadGeneration = 0;
+    private playbackGeneration = 0;
     private volume = DEFAULT_AUDIO_VOLUME;
     private muted = false;
     private retryTimerId: unknown = null;
@@ -293,19 +293,25 @@ export class NativeAudioElementEngine implements AudioEngine {
                     : null,
             nowMs: this.now(),
             sameLoadedSource,
+            elementPaused: this.element?.paused,
         });
     }
 
     play(): void {
         this.dispatch({
             type: "PLAY_REQUESTED",
+            elementPaused: this.element?.paused,
             currentTimeSec: this.element?.currentTime ?? 0,
             nowMs: this.now(),
         });
     }
 
     pause(): void {
-        this.dispatch({ type: "PAUSE_REQUESTED", nowMs: this.now() });
+        this.dispatch({
+            type: "PAUSE_REQUESTED",
+            nowMs: this.now(),
+            elementPaused: this.element?.paused,
+        });
     }
 
     stop(): void {
@@ -471,8 +477,10 @@ export class NativeAudioElementEngine implements AudioEngine {
             case "callPlay":
                 return this.callPlay();
             case "callPause":
+                this.playbackGeneration += 1;
                 return this.element?.pause();
             case "haltPlayback":
+                this.playbackGeneration += 1;
                 return this.haltPlayback();
             case "startTicker":
                 return this.startTicker();
@@ -570,7 +578,7 @@ export class NativeAudioElementEngine implements AudioEngine {
             log.error("Cannot apply load without an element and source");
             return;
         }
-        this.loadGeneration += 1;
+        this.playbackGeneration += 1;
         if (this.preloadedUrl === source.url) {
             // Consumed by this load; the buffer element stays for reuse.
             this.preloadedUrl = null;
@@ -607,13 +615,14 @@ export class NativeAudioElementEngine implements AudioEngine {
             );
             this.iosBridge.resumeIfSuspended();
         }
-        const generationAtPlay = this.loadGeneration;
+        this.playbackGeneration += 1;
+        const generationAtPlay = this.playbackGeneration;
         const result = element.play();
         if (result && typeof result.catch === "function") {
             result.catch((err: unknown) => {
                 if (
                     this.isDestroyed ||
-                    generationAtPlay !== this.loadGeneration
+                    generationAtPlay !== this.playbackGeneration
                 ) {
                     return;
                 }
@@ -839,8 +848,10 @@ export class NativeAudioElementEngine implements AudioEngine {
                     nowMs,
                 });
             case "playing":
+                if (element.paused) return;
                 return this.dispatch({ type: "ELEMENT_PLAYING", nowMs });
             case "pause":
+                if (!element.paused) return;
                 return this.dispatch({
                     type: "ELEMENT_PAUSED",
                     atEndOfStream: isAtEndOfStream(element),

@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The native player honors a quick Pause or Play even when a previous browser notification is still queued. A network retry keeps the latest choice and the playback position.
 - Native player retries report the attempt count without the stream address. Playback errors keep their recovery category and omit browser and listener exception text.
 - Player quality badges follow the current listener, track and streaming connection. The mini player and full player share each lookup and cancel it when the last view leaves. Changing a quality setting clears the affected readings.
 - TIDAL quality lookups stop when the browser closes or the listener disconnects. Only metadata for the requested track reaches the player. Audio already playing can finish.
