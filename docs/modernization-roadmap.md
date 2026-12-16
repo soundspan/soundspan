@@ -66,7 +66,7 @@ _(includes F54; dimension tallies double-count the F2/F44 and F17/F47 duplicate 
 | [F4](#f4)   | ⬜  | readability        | high        | L   | medium |     | #15  | frontend `type ApiData = any` erases types on ~90 return slots; strict:false + ES2017 h…             |
 | [F5](#f5)   | ⬜  | readability        | high        | L   | medium |     | #16  | AudioPlaybackOrchestrator is a 7080-LOC headless god-component (97 refs, 24 effects) wh…             |
 | [F6](#f6)   | ✅  | readability        | medium      | M   | low    |     | —    | Statistically-biased, non-transitive Array.sort() shuffle inlined 10x and a hand-copied…             |
-| [F7](#f7)   | ⬜  | readability        | medium      | M   | low    |     | #14  | Prisma-retry-proxy + retryable-error infrastructure is copy-pasted near-verbatim across…             |
+| [F7](#f7)   | 🟡  | readability        | medium      | M   | low    |     | #14  | Share Prisma retry and worker claim policies                                                      |
 | [F8](#f8)   | ⬜  | readability        | medium      | M   | low    |     | #14  | Manual req.query parsing repeated ~21x with `as string`+parseInt fallbacks instead of t…             |
 | [F9](#f9)   | ⬜  | readability        | medium      | M   | low    |     | #16  | Two parallel frontend systems each duplicated: dual toast renderers (sonner + custom) a…             |
 | [F10](#f10) | ⬜  | readability        | medium      | M   | low    |     | #16  | Per-page god-components and duplicated cover-art widgets: VibePage (1247 LOC, 16 useSta…             |
@@ -227,7 +227,9 @@ _(includes F54; dimension tallies double-count the F2/F44 and F17/F47 duplicate 
 
 ### F7 — Prisma-retry-proxy + retryable-error infrastructure is copy-pasted near-verbatim across discoverWeekly and spotifyImport (and the worker Redis claim-lock is duplicated 4x)
 
-**⬜ open** · dimension: readability · severity: medium · effort: M · risk: low · epic: #14
+**🟡 partial** · dimension: readability · severity: medium · effort: M · risk: low · epic: #14
+
+> **Implementation scope.** Discover Weekly and Spotify import share a typed client wrapper. [Automatic retries cover standalone reads](../backend/src/services/README.md#import-and-discovery-retries). Transaction callbacks can have side effects, and a lost reply can follow a successful write. These operations deliberately bypass automatic replay. Worker locks use `utils/schedulerClaim.ts`. Podcast and mood retry policies require separate review.
 
 > **Audit note.** ✓ Undercount: the retry predicate is duplicated in 8 files (not 7) — `jobs/queueCleaner.ts` is the 8th. Strengthens the finding.
 
