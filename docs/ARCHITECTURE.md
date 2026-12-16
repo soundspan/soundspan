@@ -314,13 +314,23 @@ When a track needs playback, resolution follows this priority chain:
 
 ```
 LOCAL Track.filePath → TIDAL (if user connected) → YouTube Music → Unplayable
-FEDERATED Track → owning peer stream proxy → Unplayable when peer is offline
+FEDERATED Track → owning peer stream proxy → local twin → mapped providers → Unplayable
 ```
 
 The `TrackMapping` table bridges between local tracks and provider tracks.
 Mappings are populated lazily during gap-fill, playlist import, background
 reconciliation, or federation deduplication. A federated row can also point to
 its local winner through `Track.dedupOfTrackId`.
+
+Web and Subsonic playback try at most one local twin and one mapping per
+provider before reporting the peer offline. Provider attempts follow the
+configured playback source order. Each attempt checks the administrator
+setting before selecting a listener. TIDAL requires an available sidecar and
+a connected account. YouTube Music can use its public client without a link.
+For original quality the YouTube Music sidecar uses its default quality.
+Disconnecting or replacing an account retires pending streams in that API
+process. A client disconnect cancels the pending audio request. Playback
+does not switch providers after sending headers.
 
 ### Listen Together (Real-Time Sync)
 

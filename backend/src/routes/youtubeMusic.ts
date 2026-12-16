@@ -19,13 +19,15 @@ import {
 } from "../services/youtubeMusic";
 import {
     clearYtUserOAuth,
-    ensureUserOAuth,
+    getUserIdOrPublic,
+    isYtMusicEnabled,
     getYtOAuthStatus,
     invalidateYtOAuth,
     pollYtOAuth,
     readYtLibrary,
     saveYtOAuth,
 } from "../services/youtubeMusicCredentials";
+import { getHttpErrorStatus } from "../services/remoteProviders/response";
 import { getSystemSettings } from "../utils/systemSettings";
 import { logger } from "../utils/logger";
 import { prisma } from "../utils/db";
@@ -56,21 +58,6 @@ const MATCH_BATCH_SCHEMA = z.object({
     tracks: z.array(MATCH_SCHEMA).min(1).max(50),
 });
 
-function getHttpErrorStatus(error: unknown): number | undefined {
-    if (typeof error !== "object" || error === null || !("response" in error)) {
-        return undefined;
-    }
-    const response = error.response;
-    if (
-        typeof response !== "object" ||
-        response === null ||
-        !("status" in response)
-    ) {
-        return undefined;
-    }
-    return typeof response.status === "number" ? response.status : undefined;
-}
-
 // ── Guard middleware ───────────────────────────────────────────────
 
 async function requireYtMusicEnabled(
@@ -79,8 +66,7 @@ async function requireYtMusicEnabled(
     next: NextFunction,
 ) {
     try {
-        const settings = await getSystemSettings();
-        if (!settings?.ytMusicEnabled) {
+        if (!(await isYtMusicEnabled())) {
             return res
                 .status(403)
                 .json({ error: "YouTube Music integration is not enabled" });
@@ -98,17 +84,6 @@ function sendMissingConnection(res: Response) {
         401,
         "YouTube Music authentication expired or missing. Please reconnect your account.",
     );
-}
-
-/**
- * Returns the user's ID if they have valid OAuth, otherwise "__public__".
- * Used for content endpoints that work without auth (album, artist, song,
- * stream-info, stream) so the admin toggle alone unlocks all core YT Music
- * functionality.
- */
-export async function getUserIdOrPublic(userId: string): Promise<string> {
-    const hasOAuth = await ensureUserOAuth(userId);
-    return hasOAuth ? userId : "__public__";
 }
 
 function handleYtMusicAuthError(

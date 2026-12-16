@@ -153,13 +153,19 @@ describe("youtubeMusic service branch coverage", () => {
             params: { user_id: "u1" },
         });
 
-        await ytMusicService.getStreamProxy("u1", "video-id");
-        expect(mockClient.get).toHaveBeenNthCalledWith(2, "/proxy/video-id", {
-            params: { user_id: "u1" },
-            headers: {},
-            responseType: "stream",
-            timeout: 120000,
-        });
+        await ytMusicService.getStreamProxy("u1", "video-12345");
+        expect(mockClient.get).toHaveBeenNthCalledWith(
+            2,
+            "/proxy/video-12345",
+            {
+                maxRedirects: 0,
+                allowAbsoluteUrls: false,
+                params: { user_id: "u1" },
+                headers: {},
+                responseType: "stream",
+                timeout: 120000,
+            },
+        );
 
         await expect(ytMusicService.getLibraryPlaylists("u1")).resolves.toEqual(
             [],

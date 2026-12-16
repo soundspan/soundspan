@@ -575,7 +575,6 @@ describe("handleStream", () => {
             req,
             res,
             userId: "user-1",
-            youtubeUserId: "user-1",
             quality: "original",
             fallback: { source: "ytmusic", youtubeVideoId: "video-1" },
         });
@@ -615,11 +614,12 @@ describe("handleStream", () => {
 
         await handleStream(buildReq({ id: "tr-federated-track" }), buildRes());
 
+        expect(mockGetYtMusicUserIdOrPublic).not.toHaveBeenCalled();
         expect(mockServeMappedProviderStream).toHaveBeenCalledTimes(2);
         expect(mockServeMappedProviderStream).toHaveBeenNthCalledWith(
             2,
             expect.objectContaining({
-                youtubeUserId: "user-1",
+                userId: "user-1",
                 quality: "original",
                 fallback: {
                     source: "ytmusic",

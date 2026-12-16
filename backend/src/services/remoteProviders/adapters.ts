@@ -1,3 +1,10 @@
+import type { Readable } from "node:stream";
+import { closeStream, getHttpErrorStatus } from "./response";
+import {
+    normalizeYtMusicStreamQuality,
+    requireTidalTrackId,
+    requireYoutubeVideoId,
+} from "./streamInput";
 import { prisma } from "../../utils/db";
 import type { ResolvedSource } from "../listenTogetherResolution";
 import type {
@@ -27,6 +34,7 @@ export interface RemoteProviderStreamInput {
     userId: string;
     quality: string;
     range?: string;
+    signal?: AbortSignal;
     tidalTrackId?: number;
     youtubeVideoId?: string;
 }
@@ -35,7 +43,7 @@ export interface RemoteProviderStreamInput {
 export interface RemoteProviderStreamResponse {
     status: number;
     headers: Record<string, unknown>;
-    data: NodeJS.ReadableStream;
+    data: Readable;
 }
 
 /** Common playlist request accepted by each provider adapter. */
@@ -93,27 +101,50 @@ type TidalPlaylist = Awaited<
     ReturnType<TidalStreamingService["getBrowsePlaylist"]>
 >;
 
-function errorStatusCode(error: unknown): number | null {
-    const status = (error as { response?: { status?: unknown } })?.response
-        ?.status;
-    return typeof status === "number" ? status : null;
+async function openTidalStream(input: RemoteProviderStreamInput) {
+    const id = requireTidalTrackId(input.tidalTrackId);
+    const { readTidalSession, tidalAccess } =
+        await import("../tidalCredentials");
+    const { tidalStreamingService } = await import("../tidalStreaming");
+    const closed = () => input.signal?.aborted === true;
+    return readTidalSession(
+        input.userId,
+        async () => !closed() && (await tidalAccess(closed)) === "ready",
+        async () =>
+            closed()
+                ? null
+                : tidalStreamingService.getStreamProxy(
+                      input.userId,
+                      id,
+                      input.quality,
+                      input.range,
+                      input.signal,
+                  ),
+        closeStream,
+    );
 }
 
-function requireTidalTrackId(input: RemoteProviderStreamInput): number {
-    if (
-        typeof input.tidalTrackId !== "number" ||
-        !Number.isFinite(input.tidalTrackId) ||
-        input.tidalTrackId <= 0
-    ) {
-        throw new Error("Tidal stream requires tidalTrackId > 0");
-    }
-    return input.tidalTrackId;
-}
-
-function requireYoutubeVideoId(input: RemoteProviderStreamInput): string {
-    const videoId = input.youtubeVideoId?.trim();
-    if (!videoId) throw new Error("YouTube stream requires youtubeVideoId");
-    return videoId;
+async function openYoutubeStream(input: RemoteProviderStreamInput) {
+    const id = requireYoutubeVideoId(input.youtubeVideoId?.trim());
+    const { isYtMusicEnabled, readYtPlayback } =
+        await import("../youtubeMusicCredentials");
+    const { ytMusicService } = await import("../youtubeMusic");
+    const closed = () => input.signal?.aborted === true;
+    return readYtPlayback(
+        input.userId,
+        async () => !closed() && (await isYtMusicEnabled()) && !closed(),
+        async (identity) =>
+            closed()
+                ? null
+                : ytMusicService.getStreamProxy(
+                      identity,
+                      id,
+                      normalizeYtMusicStreamQuality(input.quality),
+                      input.range,
+                      input.signal,
+                  ),
+        closeStream,
+    );
 }
 
 async function loadAuthenticatedTidalPlaylist(
@@ -128,7 +159,7 @@ async function loadAuthenticatedTidalPlaylist(
             input.quality,
         );
     } catch (error) {
-        const status = errorStatusCode(error);
+        const status = getHttpErrorStatus(error);
         if (status && status !== 401 && status !== 403) {
             if (status === 404) throw new Error("Tidal playlist not found");
             throw error;
@@ -147,7 +178,7 @@ async function loadPublicTidalPlaylist(
             input.quality,
         );
     } catch (error) {
-        const status = errorStatusCode(error);
+        const status = getHttpErrorStatus(error);
         if (status === 404) throw new Error("Tidal playlist not found");
         if (status === 401 || status === 403) {
             throw new Error("Tidal import requires authentication");
@@ -208,15 +239,7 @@ const tidalAdapter: RemoteProviderAdapter = {
     provider: "tidal",
     mappingProvider: "tidal",
     streamingProvider: "tidal",
-    async streamTrack(input) {
-        const { tidalStreamingService } = await import("../tidalStreaming");
-        return tidalStreamingService.getStreamProxy(
-            input.userId,
-            requireTidalTrackId(input),
-            input.quality,
-            input.range,
-        );
-    },
+    streamTrack: openTidalStream,
     fetchPlaylist: fetchTidalPlaylist,
     itemTrackId: (item) => item.trackTidalId,
     itemTrack: (item) => item.trackTidal,
@@ -241,15 +264,7 @@ const youtubeAdapter: RemoteProviderAdapter = {
     provider: "youtube",
     mappingProvider: "youtube",
     streamingProvider: "ytmusic",
-    async streamTrack(input) {
-        const { ytMusicService } = await import("../youtubeMusic");
-        return ytMusicService.getStreamProxy(
-            input.userId,
-            requireYoutubeVideoId(input),
-            input.quality,
-            input.range,
-        );
-    },
+    streamTrack: openYoutubeStream,
     async fetchPlaylist(input) {
         const { ytMusicService } = await import("../youtubeMusic");
         const playlist = await ytMusicService.getBrowsePlaylist(

@@ -17,6 +17,17 @@ const credentials = new ListenerCredentials(
 type Current = () => boolean;
 type CheckAccess = () => Promise<boolean>;
 
+/** Respect both the administrator switch and sidecar availability while setup is pending. */
+export async function tidalAccess(closed: () => boolean) {
+    if (closed()) return "closed";
+    const enabled = await tidalStreamingService.isEnabled();
+    if (closed()) return "closed";
+    if (!enabled) return "disabled";
+    const available = await tidalStreamingService.isAvailable();
+    if (closed()) return "closed";
+    return available ? "ready" : "unavailable";
+}
+
 async function restore(userId: string, current: Current) {
     // The sidecar may outlive a failed disconnect. Require a saved grant too.
     const settings = await prisma.userSettings.findUnique({

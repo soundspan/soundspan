@@ -67,7 +67,6 @@ export async function applyLibraryPeerFallback(input: {
     quality: string;
 }) {
     const fallbacks = await loadPeerPlaybackFallback(input.trackId);
-    let youtubeUserId: string | undefined;
     for (let index = 0; index < 3; index += 1) {
         const fallback = fallbacks[index];
         if (!fallback) break;
@@ -78,14 +77,8 @@ export async function applyLibraryPeerFallback(input: {
             if (track) return track;
             continue;
         }
-        if (fallback.source === "ytmusic" && youtubeUserId === undefined) {
-            youtubeUserId = await import("../youtubeMusic").then((mod) =>
-                mod.getUserIdOrPublic(input.userId),
-            );
-        }
         const result = await serveMappedProviderStream({
             ...input,
-            youtubeUserId,
             fallback,
         });
         if (result.status === "served") return null;

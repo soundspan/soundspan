@@ -5,6 +5,7 @@ import { logger } from "../utils/logger";
 import { getSystemSettings } from "../utils/systemSettings";
 import { coalesceInFlightByKey } from "../utils/singleflight";
 import { buildSha256CacheKey } from "./cacheHelpers";
+import { getHttpErrorStatus } from "./remoteProviders/response";
 import { devicePollWait } from "./deviceAuth";
 import {
     ListenerCredentials,
@@ -115,14 +116,45 @@ export function readYtLibrary<T>(
     });
 }
 
-/** Only allow private requests when the saved listener credential is usable. */
-export async function ensureUserOAuth(userId: string): Promise<boolean> {
+/** Apply the administrator setting before looking up a listener. */
+export async function isYtMusicEnabled(): Promise<boolean> {
+    return (await getSystemSettings())?.ytMusicEnabled === true;
+}
+
+/** Content reads can use the public client when the listener has no usable link. */
+export async function getUserIdOrPublic(userId: string): Promise<string> {
     try {
-        return await connected(userId);
+        if (await connected(userId)) return userId;
     } catch {
         authLog.debug("OAuth restore failed");
-        return false;
     }
+    return "__public__";
+}
+
+/** Bind playback setup to one listener session. Retire late replies on disconnect. */
+export function readYtPlayback<T>(
+    userId: string,
+    ready: () => Promise<boolean>,
+    load: (identity: string, current: Current) => Promise<T | null>,
+    discard?: (result: T) => void,
+) {
+    return credentials.read(
+        userId,
+        async (current) => {
+            if (!(await ready()) || !current()) return null;
+            const identity = await getUserIdOrPublic(userId);
+            if (!current()) return null;
+            try {
+                return await load(identity, current);
+            } catch (error) {
+                if (!current()) return null;
+                if (identity === userId && getHttpErrorStatus(error) === 401)
+                    credentials.invalidate(userId);
+                throw error;
+            }
+        },
+        discard,
+    );
 }
 
 /** Ignore late status results if the listener disconnected or replaced the session. */

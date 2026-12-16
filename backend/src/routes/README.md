@@ -145,7 +145,7 @@ composed from these order-dependent domain and helper modules:
 | `backend/src/routes/library/federationStreamPeer.ts`       | Federated stream-peer resolution helper                       |
 | `backend/src/routes/library/imageBackfill.ts`              | Image-backfill administration routes                          |
 | `backend/src/routes/library/libraryNativeTrackStream.ts`   | Native-track stream handler                                   |
-| `backend/src/routes/library/libraryPeerStream.ts`          | Peer-track stream handler                                     |
+| `backend/src/routes/library/libraryPeerStream.ts`          | Peer stream and [mapped playback](../services/mappedProviderStream.ts) shared with Subsonic |
 | `backend/src/routes/library/maintenance.ts`                | Scan and library-maintenance routes                           |
 | `backend/src/routes/library/metadataBackfill.ts`           | Metadata-backfill administration routes                       |
 | `backend/src/routes/library/radio.ts`                      | Library radio generation routes                               |

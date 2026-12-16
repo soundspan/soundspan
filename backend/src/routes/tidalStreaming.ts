@@ -36,12 +36,14 @@ import {
     pollTidalOAuth,
     readTidalSession,
     saveTidalOAuth,
+    tidalAccess,
 } from "../services/tidalCredentials";
 import {
     tidalStreamingService,
     type TidalMatchResult,
 } from "../services/tidalStreaming";
 import { terminateCommittedStream } from "../services/mappedProviderStream";
+import { closeStream } from "../services/remoteProviders/response";
 import { bindStreamAbort } from "../utils/streamAbort";
 import { logger } from "../utils/logger";
 import { trackMappingService } from "../services/trackMappingService";
@@ -52,19 +54,15 @@ const authLog = logger.child("TidalStreaming");
 // A credential operation reserves its order before it runs this check.
 function checkAccess(res: Response, signal?: AbortSignal) {
     return async () => {
-        const enabled = await tidalStreamingService.isEnabled();
-        if (signal?.aborted || res.destroyed || res.writableEnded) return false;
-        if (!enabled) {
+        const closed = () =>
+            Boolean(signal?.aborted || res.destroyed || res.writableEnded);
+        const access = await tidalAccess(closed);
+        if (closed()) return false;
+        if (access === "disabled")
             sendRouteError(res, 404, "TIDAL streaming is not enabled");
-            return false;
-        }
-        const available = await tidalStreamingService.isAvailable();
-        if (signal?.aborted || res.destroyed || res.writableEnded) return false;
-        if (!available) {
+        if (access === "unavailable")
             sendRouteError(res, 503, "TIDAL service is not available");
-            return false;
-        }
-        return true;
+        return access === "ready";
     };
 }
 
@@ -678,10 +676,6 @@ function requestStream<T>(
         },
         discard,
     );
-}
-
-function closeStream(stream: StreamResponse) {
-    if (!stream.data.destroyed) stream.data.destroy();
 }
 
 function streamFailure(res: Response) {

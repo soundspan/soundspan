@@ -101,8 +101,11 @@ artist, playlist, and state responses include peer-owned tracks. `stream` and
 `download` proxy federated audio through the owning peer and preserve Range
 requests; complete responses may be served from the consumer transcode cache.
 `getCoverArt` falls back to the peer cover proxy when local cover metadata is
-absent. An unavailable peer produces Subsonic error code `0` (`GENERIC`) with
-the message `Federation peer is offline`. Embedded-file lyrics remain
+absent. Before sending headers, `stream` can use a local twin or a mapped
+track from an enabled provider if the peer is offline. TIDAL requires a
+connected account. YouTube Music supports public playback. If no source is
+available, the peer error is `0` (`GENERIC`) with the message
+`Federation peer is offline`. Embedded-file lyrics remain
 local-only, while federated tracks may use metadata-based LRCLIB lookup.
 
 Alias support:

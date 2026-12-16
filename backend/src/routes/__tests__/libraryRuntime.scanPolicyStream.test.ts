@@ -1351,7 +1351,6 @@ describe("library stream runtime coverage", () => {
             req,
             res,
             userId: "user-1",
-            youtubeUserId: undefined,
             quality: "high",
             trackId: "fed-track-1",
             fallback: { source: "tidal", tidalTrackId: 42 },
@@ -1395,11 +1394,12 @@ describe("library stream runtime coverage", () => {
 
         await streamHandler(req, res);
 
+        expect(mockGetYtMusicUserIdOrPublic).not.toHaveBeenCalled();
         expect(mockServeMappedProviderStream).toHaveBeenCalledTimes(2);
         expect(mockServeMappedProviderStream).toHaveBeenNthCalledWith(
             2,
             expect.objectContaining({
-                youtubeUserId: "user-1",
+                userId: "user-1",
                 quality: "high",
                 fallback: {
                     source: "ytmusic",
