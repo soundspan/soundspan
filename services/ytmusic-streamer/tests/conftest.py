@@ -32,6 +32,7 @@ APP_MODULES = (
     "ytmusic_models",
     "ytmusic_runtime",
     "ytmusic_search",
+    "ytmusic_search_parser",
     "ytmusic_stream",
 )
 
