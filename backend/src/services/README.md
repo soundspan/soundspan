@@ -88,7 +88,9 @@ Writes, transaction callbacks and other client operations run once. A connection
 | `backend/src/services/embeddingSpaceLifecycle.ts` | Blue/green embedding-space cutover and retirement cleanup |
 | `backend/src/services/embeddingSpaces.ts` | Provider-space registry resolution, active cache, and worker target |
 | `backend/src/services/enrichment.ts` | Enrichment settings and compatibility facade over shared metadata field rules |
+| `backend/src/services/enrichmentCommit.ts` | Conditional Redis state changes and paired enrichment notifications |
 | `backend/src/services/enrichmentFailureService.ts` | Core |
+| `backend/src/services/enrichmentSnapshot.ts` | Enrichment state validation, worker progress and control decisions |
 | `backend/src/services/enrichmentState.ts` | Enrichment progress, control messages and Redis connection lifecycle |
 | `backend/src/services/fanart.ts` | Core |
 | `backend/src/services/featureDetection.ts` | Core |

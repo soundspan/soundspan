@@ -5,11 +5,27 @@
  * Allows pause/resume/stop controls and tracks current progress.
  */
 
+import { randomUUID } from "node:crypto";
 import { logger } from "../utils/logger";
 import type Redis from "ioredis";
 import { redisConnectionFailure } from "../utils/ioredisErrors";
 import { discardIORedis, quitIORedis } from "../utils/ioredisShutdown";
 import { createIORedisClient } from "../utils/ioredis";
+import {
+    commitEnrichmentChange,
+    EnrichmentConflict,
+    type EnrichmentChange,
+    type EnrichmentCommand,
+} from "./enrichmentCommit";
+import {
+    initialEnrichmentState,
+    isCurrentItemPatch,
+    readEnrichmentSnapshot,
+    transitionEnrichment,
+    updateEnrichmentSnapshot,
+    type EnrichmentPatch,
+    type EnrichmentState,
+} from "./enrichmentSnapshot";
 
 const ENRICHMENT_STATE_KEY = "enrichment:state";
 const ENRICHMENT_CONTROL_CHANNEL = "enrichment:control";
@@ -18,69 +34,61 @@ const MAX_ATTEMPTS = 3;
 const log = logger.child("EnrichmentState");
 type ClientKind = "redis" | "publisher";
 
-/** Lifecycle status shared between API and worker. */
-export type EnrichmentStatus = "idle" | "running" | "paused" | "stopping";
-/** Active work category, or null between phases. */
-export type EnrichmentPhase =
-    "artists" | "tracks" | "audio" | "vibe" | "podcasts" | null;
-
 /** Cross-process enrichment progress and control state. */
-export interface EnrichmentState {
-    status: EnrichmentStatus;
-    startedAt?: string;
-    pausedAt?: string;
-    stoppedAt?: string;
-    currentPhase: EnrichmentPhase;
-    lastActivity: string;
-    completionNotificationSent?: boolean; // Prevent repeated completion notifications
-    coreCacheCleared?: boolean; // Prevent repeated cache clearing on core complete
-    fullCacheCleared?: boolean; // Prevent repeated cache clearing on full complete
-    pendingMoodBucketBackfill?: boolean; // One-shot trigger for full mood bucket backfill after full enrichment
-    moodBucketBackfillInProgress?: boolean; // Guard to prevent duplicate backfill runs
-    stoppingInfo?: {
-        phase: string;
-        currentItem: string;
-        itemsRemaining: number;
-    };
+export type { EnrichmentState } from "./enrichmentSnapshot";
+/** Lifecycle status shared between API and worker. */
+export type EnrichmentStatus = EnrichmentState["status"];
+/** Active work category, or null between phases. */
+export type EnrichmentPhase = EnrichmentState["currentPhase"];
 
-    // Progress tracking
-    artists: {
-        total: number;
-        completed: number;
-        failed: number;
-        current?: string; // Currently processing artist name
-    };
-    tracks: {
-        total: number;
-        completed: number;
-        failed: number;
-        current?: string; // Currently processing track
-    };
-    audio: {
-        total: number;
-        completed: number;
-        failed: number;
-        processing: number; // Currently in worker pool
-    };
+function createCommandClient(kind: ClientKind): Redis {
+    // Only this service may decide how to recover a lost reply. Flush pending
+    // commands on the first disconnect instead of letting ioredis replay them.
+    return createIORedisClient(
+        kind === "redis" ? "enrichment-state" : "enrichment-publisher",
+        {
+            autoResendUnfulfilledCommands: false,
+            maxRetriesPerRequest: 0,
+            commandTimeout: 10_000,
+        },
+    );
+}
+
+function recoveryReason(error: unknown) {
+    if (error instanceof Error && error.name === "MaxRetriesPerRequestError")
+        return "closed";
+    if (
+        error instanceof Error &&
+        error.name === "Error" &&
+        error.message === "Command timed out"
+    )
+        return "timeout";
+    return redisConnectionFailure(error);
+}
+
+function serialize(state: EnrichmentState): string {
+    // Two cycles can start during one clock tick. The internal revision is
+    // stripped at the read boundary and is never part of the status response.
+    return JSON.stringify({ ...state, revision: randomUUID() });
+}
+
+async function confirmChange(
+    client: Redis,
+    change: EnrichmentChange,
+): Promise<void> {
+    const observed = await client.get(change.key);
+    if (observed !== change.next) throw new EnrichmentConflict();
 }
 
 class EnrichmentStateService {
-    private redis: Redis;
-    private publisher: Redis;
-
-    constructor() {
-        this.redis = createIORedisClient("enrichment-state");
-        this.publisher = createIORedisClient("enrichment-publisher");
-    }
-
+    private redis = createCommandClient("redis");
+    private publisher = createCommandClient("publisher");
     private closing?: Promise<void>;
 
     private replaceClient(kind: ClientKind, failed: Redis): void {
         if (this[kind] !== failed) return;
         discardIORedis(failed, log);
-        this[kind] = createIORedisClient(
-            kind === "redis" ? "enrichment-state" : "enrichment-publisher",
-        );
+        this[kind] = createCommandClient(kind);
     }
 
     private async withRetry<T>(
@@ -94,7 +102,7 @@ class EnrichmentStateService {
             try {
                 return await operation(client);
             } catch (error) {
-                const reason = redisConnectionFailure(error);
+                const reason = recoveryReason(error);
                 if (!reason || attempt === MAX_ATTEMPTS || this.closing)
                     throw error;
                 log.warn(
@@ -110,183 +118,158 @@ class EnrichmentStateService {
         throw new Error("Enrichment Redis retry limit exhausted");
     }
 
-    /**
-     * Get current enrichment state
-     */
-    async getState(): Promise<EnrichmentState | null> {
-        const data = await this.withRetry("redis", "getState", (client) =>
+    private async readSnapshot() {
+        const raw = await this.withRetry("redis", "getState", (client) =>
             client.get(ENRICHMENT_STATE_KEY),
         );
-        if (!data) {
-            return null;
-        }
-        return JSON.parse(data);
+        return { raw, state: readEnrichmentSnapshot(raw) };
     }
 
-    /**
-     * Initialize enrichment state
-     */
-    async initializeState(): Promise<EnrichmentState> {
-        const state: EnrichmentState = {
-            status: "running",
-            startedAt: new Date().toISOString(),
-            currentPhase: "artists",
-            lastActivity: new Date().toISOString(),
-            completionNotificationSent: false, // Reset notification flag on new enrichment
-            coreCacheCleared: false, // Reset cache flag on new enrichment
-            fullCacheCleared: false, // Reset cache flag on new enrichment
-            pendingMoodBucketBackfill: false,
-            moodBucketBackfillInProgress: false,
-            artists: { total: 0, completed: 0, failed: 0 },
-            tracks: { total: 0, completed: 0, failed: 0 },
-            audio: { total: 0, completed: 0, failed: 0, processing: 0 },
-        };
+    /** Read the current validated state, or null if the worker cleared it. */
+    async getState(): Promise<EnrichmentState | null> {
+        return (await this.readSnapshot()).state;
+    }
 
-        await this.setState(state);
+    private async commit(
+        operation: string,
+        change: EnrichmentChange,
+    ): Promise<void> {
+        const kind = change.command ? "publisher" : "redis";
+        let submitted = false;
+        try {
+            await this.withRetry(kind, operation, (client) => {
+                if (submitted) return confirmChange(client, change);
+                submitted = true;
+                return commitEnrichmentChange(client, change);
+            });
+        } catch (error) {
+            if (error instanceof EnrichmentConflict) throw error;
+            // Reply errors can contain the original script arguments.
+            throw new Error("Could not commit enrichment state");
+        }
+    }
+
+    /** Start a new cycle without replacing changes made after the read. */
+    async initializeState(): Promise<EnrichmentState> {
+        const { raw } = await this.readSnapshot();
+        const state = initialEnrichmentState(new Date().toISOString());
+        await this.commit("initializeState", {
+            key: ENRICHMENT_STATE_KEY,
+            expected: raw,
+            next: serialize(state),
+        });
         return state;
     }
 
-    /**
-     * Update enrichment state
-     */
-    async setState(state: EnrichmentState): Promise<void> {
-        state.lastActivity = new Date().toISOString();
-        await this.withRetry("redis", "setState", (client) =>
-            client.set(ENRICHMENT_STATE_KEY, JSON.stringify(state)),
-        );
+    private async resolveDisplayRace(
+        current: EnrichmentState,
+        error: unknown,
+        updates: EnrichmentPatch,
+    ) {
+        if (
+            !(error instanceof EnrichmentConflict) ||
+            !isCurrentItemPatch(updates)
+        )
+            throw error;
+        const latest = await this.getState();
+        // Parallel artists and tracks may report different names for the same
+        // batch. Let the first report stand without dropping the other tasks.
+        if (
+            !latest ||
+            latest.status !== "running" ||
+            latest.status !== current.status ||
+            latest.startedAt !== current.startedAt ||
+            latest.currentPhase !== current.currentPhase
+        )
+            throw error;
+        return latest;
     }
 
-    /**
-     * Update specific fields in state
-     * Auto-initializes state if it doesn't exist
-     */
-    async updateState(
-        updates: Partial<EnrichmentState>,
+    /** Apply progress to one observed state. A missing key starts a fresh cycle. */
+    async updateState(updates: EnrichmentPatch): Promise<EnrichmentState> {
+        const { raw, state } = await this.readSnapshot();
+        const at = new Date().toISOString();
+        if (
+            (updates.status === "running" || updates.status === "idle") &&
+            (state?.status === "paused" || state?.status === "stopping")
+        ) {
+            throw new EnrichmentConflict();
+        }
+        const current = state ?? initialEnrichmentState(at);
+        const updated = updateEnrichmentSnapshot(current, updates, at);
+        try {
+            await this.commit("updateState", {
+                key: ENRICHMENT_STATE_KEY,
+                expected: raw,
+                next: serialize(updated),
+            });
+        } catch (error) {
+            return this.resolveDisplayRace(current, error, updates);
+        }
+        return updated;
+    }
+
+    private async control(
+        command: EnrichmentCommand,
     ): Promise<EnrichmentState> {
-        let current = await this.getState();
-
-        // Auto-initialize if state doesn't exist
-        if (!current) {
-            log.debug("State not found, initializing...");
-            current = await this.initializeState();
-        }
-
-        const updated = { ...current, ...updates };
-        await this.setState(updated);
-        return updated;
-    }
-
-    /**
-     * Pause enrichment process
-     */
-    async pause(): Promise<EnrichmentState> {
-        const state = await this.getState();
-        if (!state) {
-            throw new Error("No active enrichment to pause");
-        }
-
-        if (state.status !== "running") {
-            throw new Error(`Cannot pause enrichment in ${state.status} state`);
-        }
-
-        const updated = await this.updateState({
-            status: "paused",
-            pausedAt: new Date().toISOString(),
+        const { raw, state } = await this.readSnapshot();
+        const next = transitionEnrichment(
+            state,
+            command,
+            new Date().toISOString(),
+        );
+        if (next === state) return next;
+        await this.commit(`${command} publish`, {
+            key: ENRICHMENT_STATE_KEY,
+            expected: raw,
+            next: serialize(next),
+            command,
+            channels: [ENRICHMENT_CONTROL_CHANNEL, AUDIO_CONTROL_CHANNEL],
         });
-
-        // Notify workers via pub/sub
-        await this.withRetry("publisher", "pause publish", (client) =>
-            client.publish(ENRICHMENT_CONTROL_CHANNEL, "pause"),
-        );
-        await this.withRetry("publisher", "pause audio publish", (client) =>
-            client.publish(AUDIO_CONTROL_CHANNEL, "pause"),
-        );
-
-        log.debug("Paused");
-        return updated;
+        return next;
     }
 
-    /**
-     * Resume enrichment process
-     */
-    async resume(): Promise<EnrichmentState> {
-        const state = await this.getState();
-        if (!state) {
-            throw new Error("No enrichment state to resume");
-        }
+    /** Pause the current running cycle. */
+    pause(): Promise<EnrichmentState> {
+        return this.control("pause");
+    }
 
-        // Idempotent: If already running, return success
-        if (state.status === "running") {
-            log.debug("Already running");
-            return state;
-        }
+    /** Resume a paused cycle or return the running state unchanged. */
+    resume(): Promise<EnrichmentState> {
+        return this.control("resume");
+    }
 
-        if (state.status !== "paused") {
-            throw new Error(
-                `Cannot resume enrichment in ${state.status} state`,
-            );
-        }
+    /** Request a stop after the current item finishes. */
+    stop(): Promise<EnrichmentState> {
+        return this.control("stop");
+    }
 
-        const updated = await this.updateState({
-            status: "running",
-            pausedAt: undefined,
+    /** Finish an observed stop without setting a later cycle to idle. */
+    async acknowledgeStop(): Promise<boolean> {
+        const { raw, state } = await this.readSnapshot();
+        if (!state || state.status !== "stopping") return false;
+        const idle = updateEnrichmentSnapshot(
+            state,
+            { status: "idle", currentPhase: null },
+            new Date().toISOString(),
+        );
+        await this.commit("acknowledgeStop", {
+            key: ENRICHMENT_STATE_KEY,
+            expected: raw,
+            next: serialize(idle),
         });
-
-        // Notify workers via pub/sub
-        await this.withRetry("publisher", "resume publish", (client) =>
-            client.publish(ENRICHMENT_CONTROL_CHANNEL, "resume"),
-        );
-        await this.withRetry("publisher", "resume audio publish", (client) =>
-            client.publish(AUDIO_CONTROL_CHANNEL, "resume"),
-        );
-
-        log.debug("Resumed");
-        return updated;
+        return true;
     }
 
-    /**
-     * Stop enrichment process
-     */
-    async stop(): Promise<EnrichmentState> {
-        const state = await this.getState();
-        if (!state) {
-            throw new Error("No active enrichment to stop");
-        }
-
-        // Idempotent: If already idle, return success
-        if (state.status === "idle") {
-            log.debug("Already stopped (idle)");
-            return state;
-        }
-
-        const updated = await this.updateState({
-            status: "stopping",
-            stoppedAt: new Date().toISOString(),
-        });
-
-        // Notify workers via pub/sub
-        await this.withRetry("publisher", "stop publish", (client) =>
-            client.publish(ENRICHMENT_CONTROL_CHANNEL, "stop"),
-        );
-        await this.withRetry("publisher", "stop audio publish", (client) =>
-            client.publish(AUDIO_CONTROL_CHANNEL, "stop"),
-        );
-
-        log.debug(
-            "Stopping (worker will transition to idle when current item completes)...",
-        );
-
-        return updated;
-    }
-
-    /**
-     * Clear enrichment state (set to idle)
-     */
+    /** Remove only the snapshot observed by this caller. */
     async clear(): Promise<void> {
-        await this.withRetry("redis", "clear", (client) =>
-            client.del(ENRICHMENT_STATE_KEY),
-        );
-        log.debug("Cleared");
+        const { raw } = await this.readSnapshot();
+        if (raw === null) return;
+        await this.commit("clear", {
+            key: ENRICHMENT_STATE_KEY,
+            expected: raw,
+            next: null,
+        });
     }
 
     /**
