@@ -176,6 +176,19 @@ const SIDE_CAR_HTTPS_AGENT = new https.Agent(SIDECAR_AGENT_OPTIONS);
 const AVAILABILITY_CACHE_TTL_MS = 10_000;
 const ENABLED_CACHE_TTL_MS = 30_000;
 
+function streamTrackSegment(trackId: number): string {
+    if (!Number.isSafeInteger(trackId) || trackId <= 0) {
+        throw new Error("Invalid TIDAL track ID");
+    }
+    return encodeURIComponent(trackId);
+}
+
+function streamOptions(userId: string, quality?: string) {
+    const params = new URLSearchParams({ user_id: userId });
+    if (quality) params.set("quality", quality);
+    return { params, allowAbsoluteUrls: false, maxRedirects: 0 };
+}
+
 // Axios can reject with a live audio body. Keep only the status needed by
 // the listener session, even for a failure reported after a disconnect.
 function streamError(cause: unknown): Error {
@@ -512,13 +525,9 @@ class TidalStreamingService {
         trackId: number,
         quality?: string,
     ): Promise<TidalStreamInfo> {
-        const params = new URLSearchParams({
-            user_id: userId,
-        });
-        if (quality) params.set("quality", quality);
-
-        const res = await this.client.get(
-            `/user/stream-info/${trackId}?${params.toString()}`,
+        const res = await this.client.get<TidalStreamInfo>(
+            `/user/stream-info/${streamTrackSegment(trackId)}`,
+            streamOptions(userId, quality),
         );
         return res.data;
     }
@@ -538,16 +547,12 @@ class TidalStreamingService {
         headers: Record<string, string>;
         status: number;
     }> {
-        const params = new URLSearchParams({
-            user_id: userId,
-        });
-        if (quality) params.set("quality", quality);
-
         const headers: Record<string, string> = {};
         if (rangeHeader) headers["Range"] = rangeHeader;
 
         const res = await this.client
-            .get<Readable>(`/user/stream/${trackId}?${params.toString()}`, {
+            .get<Readable>(`/user/stream/${streamTrackSegment(trackId)}`, {
+                ...streamOptions(userId, quality),
                 responseType: "stream",
                 headers,
                 signal,
