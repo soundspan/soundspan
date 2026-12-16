@@ -13,6 +13,7 @@ from ytmusic_client import (
     _get_ytmusic,
     _invalidate_ytmusic,
     _oauth_file,
+    _try_invalidate_ytmusic,
 )
 from ytmusic_credentials import credential_bytes, credential_change, token_rollback
 from ytmusic_credentials import remove_credentials as _unlink_if_exists
@@ -40,10 +41,10 @@ class _CredentialMutationSettlementTimeout(TimeoutError):
         self.task = task
 
 
-def _invalidate_credential_clients(user_id: str) -> None:
-    """Invalidate in-memory clients tied to one credential version."""
-    _invalidate_ytmusic(user_id)
+def _retire_idle_client(user_id: str) -> bool:
+    """Clear search state and report whether retirement completed without waiting."""
     _clear_user_search_fallback(user_id)
+    return _try_invalidate_ytmusic(user_id)
 
 
 def _write_credential_files(
@@ -191,7 +192,8 @@ async def _finalize_credential_mutation(user_id: str, token: int) -> None:
     from ytmusic_library import finish_library_credential_mutation
 
     try:
-        _invalidate_credential_clients(user_id)
+        if not _retire_idle_client(user_id):
+            await asyncio.to_thread(_invalidate_ytmusic, user_id)
     finally:
         await finish_library_credential_mutation(user_id, token)
 
@@ -204,7 +206,10 @@ async def _credential_mutation(user_id: str) -> AsyncIterator[int]:
     token = await begin_library_credential_mutation(user_id)
     indeterminate = False
     try:
-        _invalidate_credential_clients(user_id)
+        if not _retire_idle_client(user_id):
+            await _await_credential_filesystem_mutation(
+                _invalidate_ytmusic, user_id, generation=token
+            )
         yield token
     except _CredentialMutationSettlementTimeout as error:
         indeterminate = True
@@ -217,7 +222,8 @@ async def _credential_mutation(user_id: str) -> AsyncIterator[int]:
         ) from error
     finally:
         if indeterminate:
-            _invalidate_credential_clients(user_id)
+            if not _retire_idle_client(user_id):
+                log.debug("Active credential writer will retire in the final sweep")
         else:
             finalizer = asyncio.create_task(_finalize_credential_mutation(user_id, token))
             _retain_credential_mutation_task(finalizer)

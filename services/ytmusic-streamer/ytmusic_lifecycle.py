@@ -1,12 +1,12 @@
 """Health and process lifecycle routes for the assembled sidecar."""
 
+from ytmusic_auth import CREDENTIAL_MUTATION_SETTLEMENT_TIMEOUT_SECONDS
 from ytmusic_browse import YTMUSIC_HOME_FILTERED_SHELVES
 from ytmusic_client import (
     SEARCH_MODE,
     YTMUSIC_LANGUAGE,
     _ytmusic_auto_tv_fallback_users,
-    _ytmusic_instances,
-    _ytmusic_instances_lock,
+    shutdown_credential_writers,
 )
 from ytmusic_js_fallback import JS_CLIENT_FALLBACK_ENABLED
 from ytmusic_library import shutdown_library_playlist_provider
@@ -79,6 +79,5 @@ async def shutdown() -> None:
     await shutdown_library_playlist_provider()
     _clean_stream_cache()
     _clean_search_cache()
-    with _ytmusic_instances_lock:
-        _ytmusic_instances.clear()
+    await shutdown_credential_writers(CREDENTIAL_MUTATION_SETTLEMENT_TIMEOUT_SECONDS)
     log.info("YouTube Music Streamer shutting down")

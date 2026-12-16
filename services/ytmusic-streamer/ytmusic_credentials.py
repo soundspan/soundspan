@@ -10,10 +10,11 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import Future
-from contextlib import contextmanager, suppress
+from contextlib import AbstractContextManager, contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
+from weakref import WeakValueDictionary
 
 import requests
 from fastapi import HTTPException
@@ -24,9 +25,18 @@ from services.common.sidecar_runtime_utils import validate_user_id
 
 # Match the backend JSON ingress limit in backend/src/index.ts.
 _LIMIT = 1_048_576
-# Serialize only the local commit step, never an upstream OAuth exchange.
-_commit = threading.RLock()
+_registry = threading.Lock()
+_locks: WeakValueDictionary[Path, threading.RLock] = WeakValueDictionary()
 _changing: set[Path] = set()
+
+
+def _commit(path: Path) -> threading.RLock:
+    """Share a lock only while this path has active readers or writers."""
+    with _registry:
+        lock = _locks.get(path)
+        if lock is None:
+            lock = _locks[path] = threading.RLock()
+        return lock
 
 
 def _conflict() -> HTTPException:
@@ -36,14 +46,14 @@ def _conflict() -> HTTPException:
 @contextmanager
 def credential_change(token_path: Path) -> Iterator[None]:
     """Keep reads and refreshes away from a partial two-file operation."""
-    with _commit:
+    with _commit(token_path), _registry:
         if token_path in _changing:
             raise _conflict()
         _changing.add(token_path)
     try:
         yield
     finally:
-        with _commit:
+        with _registry:
             _changing.discard(token_path)
 
 
@@ -68,9 +78,16 @@ def _contained(root: Path, path: Path) -> Path:
 
 def credential_path(root: Path, prefix: Literal["oauth", "client_creds"], user_id: str) -> Path:
     """Build a single fixed-format filename from an allowlisted account token."""
+    if prefix not in ("oauth", "client_creds"):
+        raise HTTPException(status_code=400, detail="Invalid credential type")
     user = validate_user_id(user_id)
+    filename = f"{prefix}_{user}.json"
+    leaf = os.path.basename(filename)
+    # Reject an alias instead of stripping components and opening another account.
+    if leaf != filename:
+        raise _conflict()
     directory = root.resolve()
-    return _contained(directory, directory / f"{prefix}_{user}.json")
+    return _contained(directory, directory / leaf)
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,7 +117,7 @@ class CredentialFile:
 
     def require_current(self) -> None:
         """Reject removal, replacement, in-place edits and new aliases."""
-        with _commit:
+        with _registry:
             if self.path in _changing:
                 raise _conflict()
         try:
@@ -155,7 +172,7 @@ def _replace(path: Path, raw: bytes) -> FileVersion:
 
 def write_credentials(path: Path, content: str) -> None:
     """Replace one credential file with an owner-only file."""
-    with _commit:
+    with _commit(path):
         _replace(path, credential_bytes(content))
 
 
@@ -167,7 +184,7 @@ def token_rollback(path: Path) -> Callable[[], None]:
         previous = None
 
     def restore() -> None:
-        with _commit:
+        with _commit(path):
             if previous is None:
                 path.unlink(missing_ok=True)
             else:
@@ -178,7 +195,7 @@ def token_rollback(path: Path) -> Callable[[], None]:
 
 def remove_credentials(path: Path) -> None:
     """Remove a single entry without following a symlink or racing a refresh."""
-    with _commit:
+    with _commit(path):
         path.unlink(missing_ok=True)
 
 
@@ -191,6 +208,7 @@ class StoredOAuth(OAuthCredentials):
         client: CredentialFile,
         session: requests.Session,
         timeout: float,
+        active_session: Callable[[], AbstractContextManager[None]],
     ) -> None:
         super().__init__(
             client_id=client.data["client_id"],
@@ -200,6 +218,7 @@ class StoredOAuth(OAuthCredentials):
         self._token_file = token
         self._client_file = client
         self._timeout = timeout
+        self._active_session = active_session
         self._pending: Future[BaseTokenDict] | None = None
         self._guard = threading.Lock()
 
@@ -229,8 +248,9 @@ class StoredOAuth(OAuthCredentials):
     def _renew(self, refresh_token: str) -> BaseTokenDict:
         """Persist a renewal only while both originals still belong to this client."""
         original = self._token_file
-        original.require_current()
-        self._client_file.require_current()
+        with self._active_session():
+            original.require_current()
+            self._client_file.require_current()
         fresh = super().refresh_token(refresh_token)
         access = fresh.get("access_token")
         seconds = fresh.get("expires_in")
@@ -240,7 +260,7 @@ class StoredOAuth(OAuthCredentials):
             raise _conflict()
         data = {**original.data, **fresh, "expires_at": int(time.time()) + seconds}
         content = json.dumps(data, allow_nan=False)
-        with _commit:
+        with self._active_session(), _commit(original.path):
             original.require_current()
             self._client_file.require_current()
             version = _replace(original.path, credential_bytes(content))

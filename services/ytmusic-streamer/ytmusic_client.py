@@ -1,9 +1,11 @@
 """YouTube Music client construction, credentials, and auth retry policy."""
 
+import asyncio
 import os
 import threading
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 from typing import Any, Literal
@@ -41,10 +43,16 @@ class _ListenerSession:
 
     client: YTMusic | None = None
     readers: int = 0
+    # Retain only this generation's lock in the SDK callback, never the client.
+    gate: threading.RLock = field(default_factory=threading.RLock)
 
 
 _ytmusic_instances: dict[str, _ListenerSession] = {}
 _ytmusic_instances_lock = threading.Lock()
+_stopping = threading.Event()
+_renewing: set[threading.RLock] = set()
+_idle = threading.Event()
+_idle.set()
 _ytmusic_auto_tv_fallback_users: set[str] = set()
 # Public unauthenticated clients are used for search and matching.
 _public_ytmusic_instances: dict[Literal["tv", "native"], YTMusic] = {}
@@ -132,11 +140,11 @@ def _optional_client_file(user_id: str) -> CredentialFile | None:
         return None
 
 
-def _active_client(user_id: str, generation: _ListenerSession) -> YTMusic | None:
+def _active_session(user_id: str, generation: _ListenerSession) -> _ListenerSession:
     """Check the caller's generation while holding the instances lock."""
     if _ytmusic_instances.get(user_id) is not generation:
         raise ValueError("Account changed during initialization")
-    return generation.client
+    return generation
 
 
 def _install_client(
@@ -147,28 +155,55 @@ def _install_client(
     settings: CredentialFile | None,
 ) -> YTMusic:
     """Return the winner even if the SDK already renewed its original token."""
-    with _ytmusic_instances_lock:
-        existing = _active_client(user_id, generation)
+    with generation.gate:
+        with _ytmusic_instances_lock:
+            existing = _active_session(user_id, generation).client
         if existing is not None:
             return existing
         token.require_current()
         if settings:
             settings.require_current()
-        generation.client = client
+        with _ytmusic_instances_lock:
+            _active_session(user_id, generation).client = client
     return client
+
+
+@contextmanager
+def _active_renewal(user_id: str, gate: threading.RLock) -> Iterator[None]:
+    """Order local token commits with cache retirement, never with provider I/O."""
+    with gate:
+        with _ytmusic_instances_lock:
+            current = _ytmusic_instances.get(user_id)
+            if current is None or current.gate is not gate or current.client is None:
+                raise HTTPException(status_code=409, detail="Credential session changed")
+            _renewing.add(gate)
+            _idle.clear()
+        try:
+            yield
+        finally:
+            with _ytmusic_instances_lock:
+                _renewing.discard(gate)
+                if not _renewing:
+                    _idle.set()
 
 
 def _load_ytmusic(user_id: str, token: CredentialFile, generation: _ListenerSession) -> YTMusic:
     """Check for a concurrent winner before building a second client."""
     with _ytmusic_instances_lock:
-        existing = _active_client(user_id, generation)
+        existing = _active_session(user_id, generation).client
         if existing is not None:
             return existing
     settings = _optional_client_file(user_id)
     session = _build_ytmusic_requests_session()
     try:
         oauth = (
-            StoredOAuth(token, settings, session, YTMUSIC_REQUEST_TIMEOUT_SECONDS)
+            StoredOAuth(
+                token,
+                settings,
+                session,
+                YTMUSIC_REQUEST_TIMEOUT_SECONDS,
+                partial(_active_renewal, user_id, generation.gate),
+            )
             if settings
             else None
         )
@@ -193,6 +228,8 @@ def _load_ytmusic(user_id: str, token: CredentialFile, generation: _ListenerSess
 def _get_ytmusic(user_id: str) -> YTMusic:
     """Retire empty slots once the last construction attempt leaves."""
     with _ytmusic_instances_lock:
+        if _stopping.is_set():
+            raise HTTPException(status_code=503, detail="Service is stopping")
         generation = _ytmusic_instances.get(user_id)
         if generation is None:
             generation = _ytmusic_instances[user_id] = _ListenerSession()
@@ -229,10 +266,39 @@ def _read_client(user_id: str, generation: _ListenerSession) -> YTMusic:
         ) from None
 
 
-def _invalidate_ytmusic(user_id: str) -> None:
-    """Force re-creation of a user's YTMusic instance on next use."""
+async def shutdown_credential_writers(drain_seconds: float) -> None:
+    """Reject new clients. Wait only for local commits already in progress."""
     with _ytmusic_instances_lock:
-        _ytmusic_instances.pop(user_id, None)
+        _stopping.set()
+        _ytmusic_instances.clear()
+        if not _renewing:
+            return
+    async with asyncio.timeout(drain_seconds):
+        if not await asyncio.to_thread(_idle.wait, drain_seconds):
+            raise TimeoutError("YouTube Music credential writes still active")
+
+
+def _try_invalidate_ytmusic(user_id: str) -> bool:
+    """Retire idle clients on the event loop without waiting on local storage."""
+    with _ytmusic_instances_lock:
+        generation = _ytmusic_instances.get(user_id)
+        if generation is None:
+            return True
+        if generation.gate in _renewing:
+            return False
+        _ytmusic_instances.pop(user_id)
+        return True
+
+
+def _invalidate_ytmusic(user_id: str) -> None:
+    """Wait only for this listener's local commit before retiring its writer."""
+    with _ytmusic_instances_lock:
+        generation = _ytmusic_instances.get(user_id)
+    if generation is None:
+        return
+    with generation.gate, _ytmusic_instances_lock:
+        if _ytmusic_instances.get(user_id) is generation:
+            _ytmusic_instances.pop(user_id)
 
 
 def _is_oauth_auth_error(err: Exception) -> bool:
