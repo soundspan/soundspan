@@ -157,11 +157,13 @@ Programmatic playlist service behavior is covered by
 - `npm --prefix backend test -- --runInBand schedulerClaimConnection.test.ts unifiedEnrichmentRuntime.test.ts moodBucketWorker.test.ts discoverProcessor.test.ts` covers worker ownership, contention and shutdown order.
 - Use a [disposable Redis database](TESTING.md#scale-smoke-tier) with a nonzero database number in `INTEGRATION_REDIS_URL`. Run `npm --prefix backend run test:scale -- --runTestsByPath tests-integration/schedulerClaim.scale.integration.test.ts` for lease ownership, renewal and release.
 
-### Podcast subscriptions and refresh
+### Podcast subscriptions, playback and refresh
 
 - `npm --prefix backend test -- --runInBand podcastsCoreRuntime.test.ts podcastsBranchCoverage.test.ts` covers conditional requests, read retries, failure mapping and cancellation.
 - Use the [disposable PostgreSQL procedure](TESTING.md#backend-postgresql-integration) for `tests-integration/podcastFeedRefreshPostgres.integration.test.ts`. It checks episode counts, rollback and competing refreshes.
 - Run `tests-integration/podcastSubscriptionPostgres.integration.test.ts` in the same isolated environment for failed subscription writes, concurrent listeners, duplicate episode IDs and conflicting feed identifiers.
+- `npm --prefix backend test -- --runInBand podcastsStreamingRuntime.test.ts` checks range handling, redirect limits, media headers, private diagnostics and disconnect cleanup.
+- Run `tests-integration/podcastPlaybackPostgres.integration.test.ts` against disposable PostgreSQL for listener scope, unsubscribe and exact byte ranges from a temporary file.
 
 ### Discover Weekly and Spotify database access
 

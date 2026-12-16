@@ -11,14 +11,9 @@ import {
     MissingPodcastError,
 } from "../services/podcastFeedRefresh";
 import { podcastCacheService } from "../services/podcastCache";
-import { parseRangeHeader } from "../utils/rangeParser";
-import {
-    normalizeSafeOutboundUrl,
-    resolveSafeOutboundRedirectTarget,
-    resolveSafeOutboundUrl,
-} from "../services/outboundUrlSafety";
+import { episodeCacheStatus, streamEpisode } from "./podcastEpisodeStream";
+import { normalizeSafeOutboundUrl } from "../services/outboundUrlSafety";
 import axios from "axios";
-import fs from "fs";
 import pLimit from "p-limit";
 import {
     sendRouteError,
@@ -33,7 +28,6 @@ const router = Router();
 const ITUNES_DISCOVER_TIMEOUT_MS = 10000;
 const podcastRefreshLog = logger.child("PodcastRefresh");
 const subscriptionLog = logger.child("PodcastSubscription");
-const MAX_AUDIO_REDIRECTS = 5;
 const MAX_PODCAST_DISCOVERY_GENRES = 7;
 const MAX_PODCAST_GENRES_QUERY_LENGTH = 64;
 const PODCAST_GENRE_FETCH_CONCURRENCY = 3;
@@ -236,53 +230,6 @@ function areSubscribeIdentifiersAbsent(body: unknown): boolean {
     const feedUrl = "feedUrl" in body ? body.feedUrl : undefined;
     const itunesId = "itunesId" in body ? body.itunesId : undefined;
     return feedUrl === undefined && itunesId === undefined;
-}
-
-class PodcastEgressBlockedError extends Error {
-    constructor(url: string) {
-        super(`Blocked SSRF-unsafe podcast audio target: ${url}`);
-        this.name = "PodcastEgressBlockedError";
-    }
-}
-
-async function openSafeAudioStream(
-    rawUrl: string,
-    opts: {
-        headers?: Record<string, string>;
-        timeoutMs: number;
-        signal: AbortSignal;
-        validateStatus: (status: number) => boolean;
-    },
-): Promise<import("axios").AxiosResponse> {
-    let current = await resolveSafeOutboundUrl(rawUrl);
-    if (!current) throw new PodcastEgressBlockedError(rawUrl);
-
-    for (let hop = 0; ; hop += 1) {
-        const response = await axios.get(current, {
-            responseType: "stream",
-            timeout: opts.timeoutMs,
-            signal: opts.signal,
-            maxRedirects: 0,
-            headers: opts.headers,
-            validateStatus: (status) =>
-                opts.validateStatus(status) || (status >= 300 && status < 400),
-        });
-        if (response.status < 300) return response;
-        if (response.data && typeof response.data.destroy === "function") {
-            response.data.destroy();
-        }
-        if (hop >= MAX_AUDIO_REDIRECTS) {
-            throw new PodcastEgressBlockedError(current);
-        }
-        const location =
-            typeof response.headers?.location === "string"
-                ? response.headers.location
-                : undefined;
-        if (!location) throw new PodcastEgressBlockedError(current);
-        const next = await resolveSafeOutboundRedirectTarget(location, current);
-        if (!next) throw new PodcastEgressBlockedError(location);
-        current = next;
-    }
 }
 
 function describeAxiosError(error: unknown): string {
@@ -1155,6 +1102,10 @@ router.get(
  *         description: Cache status with download progress if applicable
  *       401:
  *         description: Not authenticated
+ *       404:
+ *         description: Episode unavailable to this subscriber for the requested podcast
+ *       500:
+ *         description: Cache lookup failed
  */
 /**
  * GET /podcasts/:podcastId/episodes/:episodeId/cache-status
@@ -1162,29 +1113,7 @@ router.get(
  * Used by frontend to know when it's safe to reload for seeking
  * Also returns download progress if downloading
  */
-router.get("/:podcastId/episodes/:episodeId/cache-status", async (req, res) => {
-    try {
-        const { episodeId } = req.params;
-
-        const { getCachedFilePath, isDownloading, getDownloadProgress } =
-            await import("../services/podcastDownload");
-
-        const cachedPath = await getCachedFilePath(episodeId);
-        const downloading = isDownloading(episodeId);
-        const progress = getDownloadProgress(episodeId);
-
-        res.json({
-            episodeId,
-            cached: !!cachedPath,
-            downloading,
-            downloadProgress: progress?.progress ?? null, // 0-100 or null
-            path: cachedPath ? true : false, // Don't expose actual path
-        });
-    } catch (error: any) {
-        logger.error("[PODCAST] Cache status check failed:", error);
-        res.status(500).json({ error: "Failed to check cache status" });
-    }
-});
+router.get("/:podcastId/episodes/:episodeId/cache-status", episodeCacheStatus);
 
 /**
  * @openapi
@@ -1220,7 +1149,13 @@ router.get("/:podcastId/episodes/:episodeId/cache-status", async (req, res) => {
  *       206:
  *         description: Partial podcast episode stream
  *       404:
- *         description: Episode not found
+ *         description: Episode unavailable to this subscriber for the requested podcast
+ *       416:
+ *         description: Range cannot be served by the upstream source
+ *       500:
+ *         description: Episode stream failed
+ *       502:
+ *         description: Upstream audio source not allowed
  *       401:
  *         description: Not authenticated
  */
@@ -1229,397 +1164,7 @@ router.get("/:podcastId/episodes/:episodeId/cache-status", async (req, res) => {
  * Stream a podcast episode (from local cache or RSS URL)
  * Auto-caches episodes in background for better seeking support
  */
-router.get("/:podcastId/episodes/:episodeId/stream", async (req, res) => {
-    try {
-        const { podcastId, episodeId } = req.params;
-        const userId = req.user?.id;
-        const podcastDebug = config.podcastDebug;
-
-        logger.debug(`\n [PODCAST STREAM] Request:`);
-        logger.debug(`   Podcast ID: ${podcastId}`);
-        logger.debug(`   Episode ID: ${episodeId}`);
-        if (podcastDebug) {
-            logger.debug(`   Range: ${req.headers.range || "none"}`);
-            logger.debug(`   UA: ${req.headers["user-agent"] || "unknown"}`);
-        }
-
-        const episode = await prisma.podcastEpisode.findUnique({
-            where: { id: episodeId },
-        });
-
-        if (!episode) {
-            return res.status(404).json({ error: "Episode not found" });
-        }
-
-        if (podcastDebug) {
-            logger.debug(`   Episode DB: title="${episode.title}"`);
-            logger.debug(`   Episode DB: guid="${episode.guid}"`);
-            logger.debug(`   Episode DB: audioUrl="${episode.audioUrl}"`);
-            logger.debug(
-                `   Episode DB: mimeType="${
-                    episode.mimeType || "unknown"
-                }" fileSize=${episode.fileSize || 0}`,
-            );
-        }
-
-        const range = req.headers.range;
-
-        // Import podcast download service
-        const { getCachedFilePath, downloadInBackground, isDownloading } =
-            await import("../services/podcastDownload");
-
-        // Check if episode is cached locally (with full range support)
-        const cachedPath = await getCachedFilePath(episodeId);
-
-        if (cachedPath) {
-            logger.debug(`   Streaming from cache: ${cachedPath}`);
-            try {
-                const stats = await fs.promises.stat(cachedPath);
-                const fileSize = stats.size;
-                if (podcastDebug) {
-                    logger.debug(`   Cache file size: ${fileSize}`);
-                }
-
-                if (fileSize === 0) {
-                    throw new Error("Cached file is empty");
-                }
-
-                if (range) {
-                    const parsed = parseRangeHeader(range, fileSize);
-
-                    let start: number;
-                    let end: number;
-
-                    if (!parsed.ok) {
-                        // Clamp to 1MB window near EOF instead of 416 (prevents client stalls during seeking)
-                        const clampWindowBytes = 1024 * 1024;
-                        start = Math.max(0, fileSize - clampWindowBytes);
-                        end = fileSize - 1;
-                        logger.debug(
-                            `    Invalid range, clamping to last ${fileSize - start} bytes`,
-                        );
-                    } else {
-                        start = parsed.start;
-                        end = parsed.end;
-                    }
-
-                    const chunkSize = end - start + 1;
-
-                    logger.debug(
-                        `    Serving range: bytes ${start}-${end}/${fileSize}`,
-                    );
-
-                    res.writeHead(206, {
-                        "Content-Range": `bytes ${start}-${end}/${fileSize}`,
-                        "Accept-Ranges": "bytes",
-                        "Content-Length": chunkSize,
-                        "Content-Type": episode.mimeType || "audio/mpeg",
-                        "Cache-Control": "public, max-age=3600",
-                    });
-
-                    const fileStream = fs.createReadStream(cachedPath, {
-                        start,
-                        end: end,
-                    });
-                    // Clean up file stream when client disconnects
-                    res.on("close", () => {
-                        if (!fileStream.destroyed) {
-                            fileStream.destroy();
-                        }
-                    });
-                    fileStream.pipe(res);
-                    fileStream.on("error", (err) => {
-                        logger.error("    Cache stream error:", err);
-                        if (!res.headersSent) {
-                            res.status(500).json({
-                                error: "Failed to stream episode",
-                            });
-                        } else {
-                            res.end();
-                        }
-                    });
-                    return; // CRITICAL: Exit after starting cache stream
-                }
-
-                // No range - serve entire file
-                logger.debug(`    Serving full file: ${fileSize} bytes`);
-                res.writeHead(200, {
-                    "Content-Type": episode.mimeType || "audio/mpeg",
-                    "Content-Length": fileSize,
-                    "Accept-Ranges": "bytes",
-                    "Cache-Control": "public, max-age=3600",
-                });
-
-                const fileStream = fs.createReadStream(cachedPath);
-                // Clean up file stream when client disconnects
-                res.on("close", () => {
-                    if (!fileStream.destroyed) {
-                        fileStream.destroy();
-                    }
-                });
-                fileStream.pipe(res);
-                fileStream.on("error", (err) => {
-                    logger.error("    Cache stream error:", err);
-                    if (!res.headersSent) {
-                        res.status(500).json({
-                            error: "Failed to stream episode",
-                        });
-                    } else {
-                        res.end();
-                    }
-                });
-                return; // CRITICAL: Exit after starting cache stream
-            } catch (err: any) {
-                logger.error(
-                    "    Failed to stream from cache, falling back to RSS:",
-                    err.message,
-                );
-                // Fall through to RSS streaming only if cache fails
-            }
-        }
-
-        // Not cached yet - trigger background download while streaming from RSS
-        if (userId && !isDownloading(episodeId)) {
-            logger.debug(`   Triggering background download for caching`);
-            downloadInBackground(episodeId, episode.audioUrl, userId);
-        }
-
-        // Stream from RSS URL
-        logger.debug(`   Streaming from RSS: ${episode.audioUrl}`);
-
-        // Get file size first for proper range handling
-        let fileSize = episode.fileSize;
-        if (!fileSize) {
-            try {
-                const safeHeadUrl = await resolveSafeOutboundUrl(
-                    episode.audioUrl,
-                );
-                if (!safeHeadUrl) {
-                    throw new PodcastEgressBlockedError(episode.audioUrl);
-                }
-                const headResponse = await axios.head(safeHeadUrl, {
-                    maxRedirects: 0,
-                    timeout: 30000,
-                });
-                // axios >=1.18 types indexed header access as a union; coerce to string.
-                fileSize = parseInt(
-                    String(headResponse.headers["content-length"] ?? "0"),
-                );
-                if (Number.isFinite(fileSize) && fileSize > 0) {
-                    await prisma.podcastEpisode.update({
-                        where: { id: episode.id },
-                        data: { fileSize },
-                    });
-                }
-            } catch (err) {
-                logger.warn("    Could not get file size via HEAD request");
-            }
-        }
-
-        if (range && fileSize) {
-            const parsed = parseRangeHeader(range, fileSize);
-            if (!parsed.ok) {
-                res.status(416).set({
-                    "Content-Range": `bytes */${fileSize}`,
-                });
-                res.end();
-                return;
-            }
-            const { start, end } = parsed;
-            const chunkSize = end - start + 1;
-
-            logger.debug(
-                `    Range request: bytes=${start}-${end}/${fileSize}`,
-            );
-
-            const controller = new AbortController();
-
-            // Handle client disconnect BEFORE starting the request
-            res.on("close", () => {
-                controller.abort();
-            });
-
-            try {
-                // Try range request first
-                const response = await openSafeAudioStream(episode.audioUrl, {
-                    headers: { Range: `bytes=${start}-${end}` },
-                    validateStatus: (status) =>
-                        status === 206 || status === 200,
-                    timeoutMs: 30000,
-                    signal: controller.signal,
-                });
-
-                // If upstream returned 200 OK instead of 206 Partial Content, it ignored our Range header.
-                // In this case, we must stream the whole response as 200 OK, or the browser will be confused
-                // if we try to wrap it in a 206.
-                if (response.status === 200) {
-                    logger.debug(
-                        `    Upstream returned 200 OK (ignored Range), streaming full response`,
-                    );
-                    res.writeHead(200, {
-                        "Content-Type": episode.mimeType || "audio/mpeg",
-                        "Accept-Ranges": "bytes",
-                        "Content-Length": String(
-                            response.headers["content-length"] || fileSize,
-                        ),
-                        "Cache-Control": "public, max-age=3600",
-                    });
-                } else {
-                    // Send 206 Partial Content with proper range
-                    res.writeHead(206, {
-                        "Content-Range": `bytes ${start}-${end}/${fileSize}`,
-                        "Accept-Ranges": "bytes",
-                        "Content-Length": chunkSize,
-                        "Content-Type": episode.mimeType || "audio/mpeg",
-                        "Cache-Control": "public, max-age=3600",
-                    });
-                }
-
-                // Handle stream errors to prevent process crash
-                response.data.on("error", (err: Error) => {
-                    // Client disconnect errors are expected during seeking
-                    if ((err as any).code !== "ERR_STREAM_PREMATURE_CLOSE") {
-                        logger.debug(`    RSS stream error: ${err.message}`);
-                    }
-                    if (!res.writableEnded) {
-                        res.end();
-                    }
-                });
-
-                // Clean up axios stream when client disconnects
-                res.on("close", () => {
-                    if (response.data && !response.data.destroyed) {
-                        response.data.destroy();
-                    }
-                });
-                response.data.pipe(res);
-                return;
-            } catch (rangeError: any) {
-                if (rangeError instanceof PodcastEgressBlockedError) {
-                    throw rangeError;
-                }
-                if (axios.isCancel(rangeError)) {
-                    logger.debug("    Request aborted by client");
-                    return;
-                }
-                // 416 = Range Not Satisfiable - many podcast CDNs don't support range requests
-                // Fall back to streaming the full file and let the browser handle seeking
-                logger.debug(
-                    `    Range request failed (${
-                        rangeError.response?.status || rangeError.message
-                    }), falling back to full stream`,
-                );
-
-                // Stream full file instead - browser will handle seeking locally
-                const response = await openSafeAudioStream(episode.audioUrl, {
-                    timeoutMs: 60000,
-                    signal: controller.signal,
-                    validateStatus: (status) => status >= 200 && status < 300,
-                });
-
-                const contentLength = response.headers["content-length"];
-
-                res.writeHead(200, {
-                    "Content-Type": episode.mimeType || "audio/mpeg",
-                    "Accept-Ranges": "bytes",
-                    ...(contentLength && {
-                        "Content-Length": String(contentLength),
-                    }),
-                    "Cache-Control": "public, max-age=3600",
-                });
-
-                // Handle stream errors to prevent process crash
-                response.data.on("error", (err: Error) => {
-                    // Client disconnect errors are expected during seeking
-                    if ((err as any).code !== "ERR_STREAM_PREMATURE_CLOSE") {
-                        logger.debug(
-                            `    RSS fallback stream error: ${err.message}`,
-                        );
-                    }
-                    if (!res.writableEnded) {
-                        res.end();
-                    }
-                });
-
-                // Clean up axios stream when client disconnects
-                res.on("close", () => {
-                    if (response.data && !response.data.destroyed) {
-                        response.data.destroy();
-                    }
-                });
-                response.data.pipe(res);
-                return;
-            }
-        } else {
-            // No range request - stream entire file
-            logger.debug(`    Streaming full file`);
-
-            const controller = new AbortController();
-            res.on("close", () => {
-                controller.abort();
-            });
-
-            try {
-                const response = await openSafeAudioStream(episode.audioUrl, {
-                    timeoutMs: 60000,
-                    signal: controller.signal,
-                    validateStatus: (status) => status >= 200 && status < 300,
-                });
-
-                const contentLength = response.headers["content-length"];
-
-                res.writeHead(200, {
-                    "Content-Type": episode.mimeType || "audio/mpeg",
-                    "Accept-Ranges": "bytes",
-                    ...(contentLength && {
-                        "Content-Length": String(contentLength),
-                    }),
-                    "Cache-Control": "public, max-age=3600",
-                });
-
-                // Handle stream errors to prevent process crash
-                response.data.on("error", (err: Error) => {
-                    // Client disconnect errors are expected during seeking
-                    if ((err as any).code !== "ERR_STREAM_PREMATURE_CLOSE") {
-                        logger.debug(
-                            `    RSS full stream error: ${err.message}`,
-                        );
-                    }
-                    if (!res.writableEnded) {
-                        res.end();
-                    }
-                });
-
-                // Clean up axios stream when client disconnects
-                res.on("close", () => {
-                    if (response.data && !response.data.destroyed) {
-                        response.data.destroy();
-                    }
-                });
-                response.data.pipe(res);
-            } catch (error: any) {
-                if (axios.isCancel(error)) {
-                    logger.debug("    Request aborted by client");
-                    return;
-                }
-                throw error;
-            }
-        }
-    } catch (error: any) {
-        logger.error("\n [PODCAST STREAM] Error:", error.message);
-        if (error instanceof PodcastEgressBlockedError && !res.headersSent) {
-            res.status(502).json({
-                error: "Upstream audio source not allowed",
-            });
-            return;
-        }
-        if (!res.headersSent) {
-            res.status(500).json({
-                error: "Failed to stream episode",
-            });
-        }
-    }
-});
+router.get("/:podcastId/episodes/:episodeId/stream", streamEpisode);
 
 /**
  * @openapi
