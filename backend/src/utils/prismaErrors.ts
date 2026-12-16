@@ -6,6 +6,27 @@ function asRecord(value: unknown): ErrorRecord | null {
         : null;
 }
 
+const databaseErrorNames = new Set([
+    "PrismaClientKnownRequestError",
+    "PrismaClientUnknownRequestError",
+    "PrismaClientValidationError",
+    "PrismaClientInitializationError",
+    "PrismaClientRustPanicError",
+]);
+
+/** Keep only Prisma class names and stable codes. Messages and stacks may contain input. */
+export function prismaErrorSummary(
+    error: unknown,
+): { name: string; code?: string } | null {
+    const record = asRecord(error);
+    const name = record?.name;
+    if (typeof name !== "string" || !databaseErrorNames.has(name)) return null;
+    const code = record?.code ?? record?.errorCode;
+    return typeof code === "string" && /^P[0-9]{4}$/.test(code)
+        ? { name, code }
+        : { name };
+}
+
 function stringNames(value: unknown): string[] {
     if (typeof value === "string") return [value];
     if (!Array.isArray(value)) return [];

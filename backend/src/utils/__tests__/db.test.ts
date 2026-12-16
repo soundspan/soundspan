@@ -41,10 +41,12 @@ describe("db connection pool config", () => {
     }
 
     function mockDatabase() {
+        const on = jest.fn();
         const prismaClientCtor = jest
             .fn()
             .mockImplementation((opts: unknown) => ({
                 __opts: opts,
+                $on: on,
             }));
         const prismaPgCtor = jest
             .fn()
@@ -54,6 +56,8 @@ describe("db connection pool config", () => {
         const logger = {
             info: jest.fn(),
             warn: jest.fn(),
+            debug: jest.fn(),
+            error: jest.fn(),
             child: jest.fn().mockReturnThis(),
         };
 
@@ -65,7 +69,7 @@ describe("db connection pool config", () => {
             PrismaPg: prismaPgCtor,
         }));
         jest.doMock("../logger", () => ({ logger }));
-        return { prismaClientCtor, prismaPgCtor, logger };
+        return { prismaClientCtor, prismaPgCtor, logger, on };
     }
 
     function loadDbModule(options: Settings) {
@@ -193,10 +197,39 @@ describe("db connection pool config", () => {
     ] as const)(
         "limits query logs to explicit development opt-in (%s, %s)",
         (nodeEnv, logQueries, enabled) => {
-            const { prismaClientCtor } = loadDbModule({ nodeEnv, logQueries });
+            const { prismaClientCtor, on } = loadDbModule({
+                nodeEnv,
+                logQueries,
+            });
+            const levels = enabled
+                ? ["error", "warn", "query"]
+                : ["error", "warn"];
             expect(prismaClientCtor.mock.calls[0][0].log).toEqual(
-                enabled ? ["query", "error", "warn"] : ["error", "warn"],
+                levels.map((level) => ({ emit: "event", level })),
             );
+            expect(on.mock.calls.map(([level]) => level)).toEqual(levels);
+        },
+    );
+
+    it.each(["api", "worker", "all"])(
+        "keeps %s database warnings and errors free of query data",
+        (role) => {
+            const { on, logger } = loadDbModule({ role });
+            const payload = {
+                message: "private-marker",
+                target: "private-target",
+            };
+            const events = new Map(
+                on.mock.calls.map(([name, handler]) => [name, handler]),
+            );
+            events.get("error")(payload);
+            events.get("warn")(payload);
+            expect(logger.error.mock.calls).toEqual([
+                ["Database operation failed"],
+            ]);
+            expect(logger.warn.mock.calls).toEqual([
+                ["Database client warning"],
+            ]);
         },
     );
 

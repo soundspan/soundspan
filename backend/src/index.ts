@@ -7,6 +7,8 @@ import { processRuntime } from "./config/processRuntime";
 import { redisClient } from "./utils/redis";
 import { prisma } from "./utils/db";
 import { logger } from "./utils/logger";
+import { runtimeErrorContext, toErrorMessage } from "./utils/errors";
+import { prismaErrorSummary } from "./utils/prismaErrors";
 import { isOriginAllowed } from "./utils/cors";
 import {
     getRuntimeDrainState,
@@ -453,10 +455,10 @@ async function checkPostgresConnection() {
         await prisma.$queryRaw`SELECT 1`;
         logger.debug("✓ PostgreSQL connection verified");
     } catch (error) {
-        logger.error("✗ PostgreSQL connection failed:", {
-            error: toErrorMessage(error),
-            databaseUrl: config.databaseUrl?.replace(/:[^:@]+@/, ":***@"), // Hide password
-        });
+        logger.error(
+            "✗ PostgreSQL connection failed:",
+            prismaErrorSummary(error) ?? { error: "Connection unavailable" },
+        );
         logger.error("Unable to connect to PostgreSQL. Please ensure:");
         logger.error(
             "  1. PostgreSQL is running on the correct port (default: 5433)",
@@ -561,7 +563,7 @@ if (runApiRole) {
     setupListenTogetherSocket(httpServer);
 }
 
-httpServer.listen(config.port, "0.0.0.0", async () => {
+async function checkRuntimeDependencies(): Promise<void> {
     // Verify database connections before proceeding
     await checkPostgresConnection();
     await backfillFederationOutboundTokens().catch(() => {
@@ -587,6 +589,38 @@ httpServer.listen(config.port, "0.0.0.0", async () => {
         });
     }
     await dependencyReadiness.probe(true);
+}
+
+async function mountQueueDashboard(): Promise<void> {
+    // Set up Bull Board dashboard
+    const { createBullBoard } = await import("@bull-board/api");
+    const { BullAdapter } = await import("@bull-board/api/bullAdapter");
+    const { ExpressAdapter } = await import("@bull-board/express");
+    const { queues } = await import("./workers/queues");
+
+    registerQueueMetrics(metricsRegistry, queues);
+
+    const serverAdapter = new ExpressAdapter();
+    serverAdapter.setBasePath("/api/admin/queues");
+
+    createBullBoard({
+        queues: queues.map((queue) => new BullAdapter(queue)),
+        serverAdapter,
+    });
+
+    app.use(
+        "/api/admin/queues",
+        adminSurfaceLimiter,
+        requireQueueDashboardAccess,
+        serverAdapter.getRouter(),
+    );
+    logger.debug(
+        "Bull Board dashboard available at /api/admin/queues (admin-only)",
+    );
+}
+
+httpServer.listen(config.port, "0.0.0.0", async () => {
+    await checkRuntimeDependencies();
 
     // Check for admin password reset
     await checkPasswordReset();
@@ -603,13 +637,6 @@ httpServer.listen(config.port, "0.0.0.0", async () => {
     logger.debug(
         `${BRAND_NAME} API running on port ${config.port} (accessible on all network interfaces)`,
     );
-
-    // Enable slow query monitoring in development
-    if (config.nodeEnv === "development") {
-        const { enableSlowQueryMonitoring } =
-            await import("./utils/queryMonitor");
-        enableSlowQueryMonitoring();
-    }
 
     // Initialize music configuration (reads from SystemSettings)
     const { initializeMusicConfig } = await import("./config");
@@ -641,31 +668,7 @@ httpServer.listen(config.port, "0.0.0.0", async () => {
     }
 
     if (runApiRole) {
-        // Set up Bull Board dashboard
-        const { createBullBoard } = await import("@bull-board/api");
-        const { BullAdapter } = await import("@bull-board/api/bullAdapter");
-        const { ExpressAdapter } = await import("@bull-board/express");
-        const { queues } = await import("./workers/queues");
-
-        registerQueueMetrics(metricsRegistry, queues);
-
-        const serverAdapter = new ExpressAdapter();
-        serverAdapter.setBasePath("/api/admin/queues");
-
-        createBullBoard({
-            queues: queues.map((queue) => new BullAdapter(queue)),
-            serverAdapter,
-        });
-
-        app.use(
-            "/api/admin/queues",
-            adminSurfaceLimiter,
-            requireQueueDashboardAccess,
-            serverAdapter.getRouter(),
-        );
-        logger.debug(
-            "Bull Board dashboard available at /api/admin/queues (admin-only)",
-        );
+        await mountQueueDashboard();
     }
 
     isStartupComplete = true;
@@ -809,20 +812,20 @@ process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
 process.on("SIGINT", () => gracefulShutdown("SIGINT"));
 
 // Global error handlers to prevent silent crashes
-process.on("unhandledRejection", (reason, promise) => {
-    logger.error("Unhandled Promise Rejection:", {
-        reason: toErrorMessage(reason),
-        stack: reason instanceof Error ? reason.stack : undefined,
-    });
+process.on("unhandledRejection", (reason) => {
+    logger.error(
+        "Unhandled Promise Rejection:",
+        runtimeErrorContext(reason, "reason"),
+    );
     // Don't exit - log and continue running
     // This prevents silent crashes from unhandled promises
 });
 
 process.on("uncaughtException", (error) => {
-    logger.error("Uncaught Exception - initiating graceful shutdown:", {
-        message: error.message,
-        stack: error.stack,
-    });
+    logger.error(
+        "Uncaught Exception - initiating graceful shutdown:",
+        runtimeErrorContext(error, "message"),
+    );
     // Attempt graceful shutdown for uncaught exceptions
     gracefulShutdown("uncaughtException").catch(() => {
         process.exit(1);
@@ -857,9 +860,11 @@ healthCheckInterval = setInterval(async () => {
             }
         }
     } catch (error) {
-        logger.error("Health check failed - connections may be stale:", {
-            error: toErrorMessage(error),
-        });
+        logger.error(
+            "Health check failed - connections may be stale:",
+            prismaErrorSummary(error) ?? {
+                error: toErrorMessage(error),
+            },
+        );
     }
 }, HEALTH_CHECK_INTERVAL);
-import { toErrorMessage } from "./utils/errors";

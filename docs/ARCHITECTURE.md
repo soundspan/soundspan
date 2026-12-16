@@ -545,6 +545,6 @@ The worker process runs an event-loop stall watchdog (`services/workerEventLoopM
 
 - **Frontend API boundary:** `frontend/lib/api.ts` — all HTTP calls go through here. The `ApiClient` is composed from an abstract `ApiClientCore` (`frontend/lib/api/core.ts`, holding the token/URL/`request` plumbing) plus per-domain mixin modules under `frontend/lib/api/` (library, playlists, media, discover, downloads, podcasts, audiobooks, vibe, ytmusic, youtube, tidal, etc.); `api.ts` re-exports the shared response types and the `api` singleton, so consumers keep calling `api.<method>()` unchanged
 - **Backend config:** `backend/src/config.ts` — Zod-validated env vars
-- **Database access:** Prisma; raw SQL is limited to the pgvector, full-text-search, and row-locking exceptions defined in `AGENTS.md`
-- **Logging:** Shared helpers (`frontend/lib/logger.ts`, `backend/src/utils/logger.ts`, `services/common/logging_utils.py`)
+- Use Prisma for database access. [AGENTS.md](../AGENTS.md#repository-specific-rules) defines the permitted SQL exceptions and verification requirements.
+- Use shared logging helpers (`frontend/lib/logger.ts`, `backend/src/utils/logger.ts`, `services/common/logging_utils.py`). The API and workers register Prisma event handlers when constructing the shared client. Database warnings and errors use fixed messages. Optional development query timing excludes SQL, targets and argument values.
 - **DCLAP provider boundary:** `services/vibe-provider-dclap/http_server.py` — authenticated HTTP-only embedding and space-identity contract

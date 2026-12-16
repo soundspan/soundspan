@@ -60,7 +60,7 @@ function validatePoolSettings({
  */
 export function createPrismaClient(
     options: CreatePrismaClientOptions = {},
-): PrismaClient {
+): PrismaClient<Prisma.PrismaClientOptions, Prisma.LogLevel> {
     validatePoolSettings(options);
     const { connectionLimit, poolTimeoutSeconds } = options;
     const databaseUrl = options.databaseUrl ?? readDatabaseUrl();
@@ -84,6 +84,6 @@ export function createPrismaClient(
 
     return new PrismaClient({
         adapter,
-        ...(options.log !== undefined ? { log: options.log } : {}),
+        log: options.log ?? [],
     });
 }

@@ -1,6 +1,11 @@
+import { prismaErrorSummary } from "./prismaErrors";
+
+/** Minimum severity for a log destination. */
 export type LogLevel = "debug" | "info" | "warn" | "error" | "silent";
+/** Named fields attached to a log entry. */
 export type LogContext = Record<string, unknown>;
 
+/** Structured logger with scoped children. */
 export interface Logger {
     debug: (message: string, ...args: unknown[]) => void;
     info: (message: string, ...args: unknown[]) => void;
@@ -43,55 +48,33 @@ function shouldLog(level: LogLevel): boolean {
     return LOG_LEVELS[level] >= LOG_LEVELS[currentLevel];
 }
 
-function isLogContextCandidate(value: unknown): value is LogContext {
-    return (
-        typeof value === "object" &&
-        value !== null &&
-        !Array.isArray(value) &&
-        !(value instanceof Error)
-    );
+function normalizeError(value: unknown): unknown {
+    const summary = prismaErrorSummary(value);
+    if (summary) return summary;
+    if (!(value instanceof Error)) return value;
+    return { name: value.name, message: value.message, stack: value.stack };
 }
 
-function normalizeError(error: unknown): unknown {
-    if (!(error instanceof Error)) {
-        return error;
+function normalizeArgument(value: unknown): unknown {
+    if (
+        !value ||
+        typeof value !== "object" ||
+        value instanceof Error ||
+        Array.isArray(value)
+    ) {
+        return normalizeError(value);
     }
+    const summary = prismaErrorSummary(value);
+    if (summary) return summary;
 
-    return {
-        name: error.name,
-        message: error.message,
-        stack: error.stack,
-    };
-}
-
-function normalizeContext(context: LogContext): LogContext {
+    // Only traverse the immediate fields of a log context, never arbitrary object graphs.
+    const prototype = Object.getPrototypeOf(value);
+    if (prototype !== Object.prototype && prototype !== null) return value;
     const output: LogContext = {};
-    for (const [key, value] of Object.entries(context)) {
-        output[key] = normalizeError(value);
+    for (const [key, field] of Object.entries(value)) {
+        output[key] = normalizeError(field);
     }
     return output;
-}
-
-function splitArgs(args: unknown[]): {
-    context: LogContext | null;
-    passthrough: unknown[];
-} {
-    if (args.length === 0) {
-        return { context: null, passthrough: [] };
-    }
-
-    const [first, ...rest] = args;
-    if (!isLogContextCandidate(first)) {
-        return {
-            context: null,
-            passthrough: args.map(normalizeError),
-        };
-    }
-
-    return {
-        context: normalizeContext(first),
-        passthrough: rest.map(normalizeError),
-    };
 }
 
 function emit(
@@ -104,7 +87,6 @@ function emit(
         return;
     }
 
-    const { context, passthrough } = splitArgs(args);
     const prefix = scope
         ? `[${level.toUpperCase()}] [${scope}] ${message}`
         : `[${level.toUpperCase()}] ${message}`;
@@ -118,16 +100,11 @@ function emit(
                 ? console.warn
                 : console.error;
 
-    if (context) {
-        method("%s", prefix, context, ...passthrough);
-        return;
-    }
-
-    method("%s", prefix, ...passthrough);
+    method("%s", prefix, ...args.map(normalizeArgument));
 }
 
 /**
- * Executes createLogger.
+ * Create a logger that prefixes messages with a hierarchical scope.
  */
 export function createLogger(scope?: string): Logger {
     const scoped = scope?.trim() || null;
@@ -149,6 +126,7 @@ export function createLogger(scope?: string): Logger {
     };
 }
 
+/** Time an operation and propagate its result or failure. */
 export async function withLogTiming<T>(
     loggerInstance: Logger,
     operation: string,
@@ -176,7 +154,7 @@ export async function withLogTiming<T>(
 }
 
 /**
- * Executes logErrorWithContext.
+ * Attach a caught failure to the operation context.
  */
 export function logErrorWithContext(
     loggerInstance: Logger,
@@ -190,4 +168,5 @@ export function logErrorWithContext(
     });
 }
 
+/** Shared backend logger. */
 export const logger = createLogger();

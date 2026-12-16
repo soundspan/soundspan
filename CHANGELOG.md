@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The shared database client and error logger omit Prisma invocation details and query parameters. Development query logging reports durations through the shared log level.
 - Podcast playback and cache status check the listener’s subscription and the episode’s podcast. Playback responses stay private, and seeking falls back to full playback on conflicting provider ranges.
 - Subscribing to a podcast saves the feed, episodes and first subscription together. Simultaneous requests for the same URL share one feed.
 - Scheduler retries share one replacement connection, check ownership after a lost reply and stop accepting work during shutdown. A lost response cannot count the same reconciliation failure three times.

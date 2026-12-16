@@ -1,86 +1,50 @@
-const mockOn = jest.fn();
-const mockMetricsJson = jest.fn();
-const mockLoggerWarn = jest.fn();
-const mockLoggerDebug = jest.fn();
+import { monitorDatabase } from "../queryMonitor";
 
-const mockPrisma: any = {
-    $on: (...args: unknown[]) => mockOn(...args),
-    $metrics: {
-        json: (...args: unknown[]) => mockMetricsJson(...args),
-    },
-};
+function capture(enabled: boolean) {
+    const on = jest.fn();
+    const log = { debug: jest.fn(), warn: jest.fn(), error: jest.fn() };
+    monitorDatabase({ $on: on }, log, enabled);
+    const handlers = new Map(
+        on.mock.calls.map(([level, handler]) => [level, handler]),
+    );
+    return { handlers, log };
+}
 
-jest.mock("../db", () => ({
-    prisma: mockPrisma,
-}));
+describe("database query diagnostics", () => {
+    it("does not listen for query payloads without explicit opt-in", () => {
+        const { handlers } = capture(false);
+        expect(handlers.has("query")).toBe(false);
+        expect(handlers.size).toBe(2);
+    });
 
-jest.mock("../logger", () => ({
-    logger: {
-        warn: (...args: unknown[]) => mockLoggerWarn(...args),
-        debug: (...args: unknown[]) => mockLoggerDebug(...args),
-    },
-}));
-
-import { enableSlowQueryMonitoring, logQueryStats } from "../queryMonitor";
-
-describe("queryMonitor", () => {
-    beforeEach(() => {
-        jest.clearAllMocks();
-        mockPrisma.$metrics = {
-            json: (...args: unknown[]) => mockMetricsJson(...args),
+    it("emits one duration per query, warning only above 100 ms", () => {
+        const { handlers, log } = capture(true);
+        const query = handlers.get("query");
+        const data = {
+            query: "private-query",
+            params: "private-params",
+            target: "private-target",
         };
+        query({ ...data, duration: 100 });
+        query({ ...data, duration: 101 });
+        expect(log.debug.mock.calls).toEqual([
+            ["Database query completed", { durationMs: 100 }],
+        ]);
+        expect(log.warn.mock.calls).toEqual([
+            ["Slow database query", { durationMs: 101 }],
+        ]);
+        expect(log.error).not.toHaveBeenCalled();
     });
 
-    it("registers slow query logging and warns only above threshold", async () => {
-        enableSlowQueryMonitoring();
-
-        expect(mockOn).toHaveBeenCalledTimes(1);
-        expect(mockOn).toHaveBeenCalledWith("query", expect.any(Function));
-        expect(mockLoggerDebug).toHaveBeenCalledWith(
-            "Slow query monitoring enabled (threshold: 100ms)",
-        );
-
-        const handler = mockOn.mock.calls[0][1];
-        await handler({
-            duration: 150,
-            query: "SELECT * FROM artists",
-            params: "[]",
-        });
-        await handler({
-            duration: 75,
-            query: "SELECT 1",
-            params: "[]",
-        });
-
-        expect(mockLoggerWarn).toHaveBeenCalledTimes(1);
-        expect(mockLoggerWarn).toHaveBeenCalledWith(
-            expect.stringContaining("Slow query detected (150ms)"),
-        );
-        expect(mockLoggerWarn).toHaveBeenCalledWith(
-            expect.stringContaining("Query: SELECT * FROM artists"),
-        );
-    });
-
-    it("logs query stats from prisma metrics", async () => {
-        const stats = { counters: { queries: 42 } };
-        mockMetricsJson.mockResolvedValueOnce(stats);
-
-        await logQueryStats();
-
-        expect(mockLoggerDebug).toHaveBeenCalledWith(
-            "Database Query Stats:",
-            JSON.stringify(stats, null, 2),
-        );
-    });
-
-    it("handles missing prisma metrics gracefully", async () => {
-        mockPrisma.$metrics = undefined;
-
-        await logQueryStats();
-
-        expect(mockLoggerDebug).toHaveBeenCalledWith(
-            "Database Query Stats:",
-            undefined,
-        );
-    });
+    it.each([NaN, Infinity, -1, "private-duration", null, undefined])(
+        "drops invalid timing %p",
+        (duration) => {
+            const { handlers, log } = capture(true);
+            handlers.get("query")({ duration });
+            expect(log.debug).not.toHaveBeenCalled();
+            expect(log.warn.mock.calls).toEqual([
+                ["Invalid database query timing"],
+            ]);
+        },
+    );
 });

@@ -4,6 +4,8 @@ import { processRuntime } from "./config/processRuntime";
 import { redisClient } from "./utils/redis";
 import { prisma } from "./utils/db";
 import { logger } from "./utils/logger";
+import { runtimeErrorContext, toErrorMessage } from "./utils/errors";
+import { prismaErrorSummary } from "./utils/prismaErrors";
 import { createDependencyReadinessTracker } from "./utils/dependencyReadiness";
 import {
     getRuntimeDrainState,
@@ -149,10 +151,10 @@ async function checkPostgresConnection() {
         await prisma.$queryRaw`SELECT 1`;
         log.debug("✓ PostgreSQL connection verified");
     } catch (error) {
-        log.error("✗ PostgreSQL connection failed:", {
-            error: toErrorMessage(error),
-            databaseUrl: config.databaseUrl?.replace(/:[^:@]+@/, ":***@"),
-        });
+        log.error(
+            "✗ PostgreSQL connection failed:",
+            prismaErrorSummary(error) ?? { error: "Connection unavailable" },
+        );
         log.error("Unable to connect to PostgreSQL. Please ensure:");
         log.error(
             "  1. PostgreSQL is running on the correct port (default: 5433)",
@@ -295,17 +297,17 @@ process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
 process.on("SIGINT", () => gracefulShutdown("SIGINT"));
 
 process.on("unhandledRejection", (reason) => {
-    log.error("Unhandled Promise Rejection:", {
-        reason: toErrorMessage(reason),
-        stack: reason instanceof Error ? reason.stack : undefined,
-    });
+    log.error(
+        "Unhandled Promise Rejection:",
+        runtimeErrorContext(reason, "reason"),
+    );
 });
 
 process.on("uncaughtException", (error) => {
-    log.error("Uncaught Exception - initiating graceful worker shutdown:", {
-        message: error.message,
-        stack: error.stack,
-    });
+    log.error(
+        "Uncaught Exception - initiating graceful worker shutdown:",
+        runtimeErrorContext(error, "message"),
+    );
     gracefulShutdown("uncaughtException").catch(() => {
         process.exit(1);
     });
@@ -336,9 +338,12 @@ healthCheckInterval = setInterval(async () => {
             }
         }
     } catch (error) {
-        log.error("Worker health check failed - connections may be stale:", {
-            error: toErrorMessage(error),
-        });
+        log.error(
+            "Worker health check failed - connections may be stale:",
+            prismaErrorSummary(error) ?? {
+                error: toErrorMessage(error),
+            },
+        );
     }
 }, HEALTH_CHECK_INTERVAL);
 healthCheckInterval.unref();
@@ -351,4 +356,3 @@ startWorkerRuntime().catch(async (error) => {
     await stopHealthServer();
     process.exit(1);
 });
-import { toErrorMessage } from "./utils/errors";

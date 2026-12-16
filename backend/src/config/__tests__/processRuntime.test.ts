@@ -6,7 +6,10 @@ const adapterOptions = jest.fn();
 jest.mock("@prisma/adapter-pg", () => ({
     PrismaPg: jest.fn((options) => adapterOptions(options)),
 }));
-jest.mock("@prisma/client", () => ({ PrismaClient: jest.fn(), Prisma: {} }));
+jest.mock("@prisma/client", () => ({
+    PrismaClient: jest.fn(() => ({ $on: jest.fn() })),
+    Prisma: {},
+}));
 
 function prepareStartup(entry: string, role?: string): void {
     const env: NodeJS.ProcessEnv = {

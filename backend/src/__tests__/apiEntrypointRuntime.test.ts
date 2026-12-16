@@ -1371,6 +1371,68 @@ describe("api entrypoint runtime behavior", () => {
         expect(process.exit).toHaveBeenCalledWith(1);
     });
 
+    it("omits connection strings and invocation details on PostgreSQL startup failure", async () => {
+        const metadata = {
+            name: "PrismaClientInitializationError",
+            errorCode: "P1001",
+        };
+        process.env = { ...originalEnv, BACKEND_PROCESS_ROLE: "api" };
+        process.exit = jest.fn() as unknown as typeof process.exit;
+        jest.spyOn(global, "setInterval").mockImplementation(
+            () => 1 as unknown as NodeJS.Timeout,
+        );
+        const { logger } = setupApiEntrypointMocks({
+            prismaQueryRawImpl: async () => {
+                throw Object.assign(new Error("private-invocation"), metadata);
+            },
+        });
+
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        require("../index");
+        await flushPromises();
+
+        const connection = logger.error.mock.calls.find(
+            ([message]: unknown[]) =>
+                message === "✗ PostgreSQL connection failed:",
+        );
+        expect(connection?.[1] && Object.keys(connection[1]).sort()).toEqual([
+            "code",
+            "name",
+        ]);
+        expect(connection?.[1]?.code).toBe("P1001");
+        expect(process.exit).toHaveBeenCalledWith(1);
+    });
+
+    it("restricts unhandled database failures to safe metadata", async () => {
+        process.env = { ...originalEnv, BACKEND_PROCESS_ROLE: "api" };
+        jest.spyOn(global, "setInterval").mockImplementation(
+            () => 1 as unknown as NodeJS.Timeout,
+        );
+        process.exit = jest.fn() as unknown as typeof process.exit;
+        const { logger } = setupApiEntrypointMocks();
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        require("../index");
+        await flushPromises();
+        const metadata = {
+            name: "PrismaClientKnownRequestError",
+            code: "P2002",
+        };
+        const error = Object.assign(new Error("private-invocation"), metadata);
+
+        getProcessHandler("unhandledRejection")(error, Promise.resolve());
+        getProcessHandler("uncaughtException")(error);
+        await flushPromises();
+
+        expect(logger.error).toHaveBeenCalledWith(
+            "Unhandled Promise Rejection:",
+            metadata,
+        );
+        expect(logger.error).toHaveBeenCalledWith(
+            "Uncaught Exception - initiating graceful shutdown:",
+            metadata,
+        );
+    });
+
     it("logs global unhandled rejection and uncaught exception handlers", async () => {
         process.env = {
             ...originalEnv,
@@ -1554,9 +1616,7 @@ describe("api entrypoint runtime behavior", () => {
 
         expect(mocks.logger.error).toHaveBeenCalledWith(
             "✗ PostgreSQL connection failed:",
-            expect.objectContaining({
-                error: "postgres-down",
-            }),
+            { error: "Connection unavailable" },
         );
         expect(mocks.logger.error).toHaveBeenCalledWith(
             "Unable to connect to PostgreSQL. Please ensure:",
