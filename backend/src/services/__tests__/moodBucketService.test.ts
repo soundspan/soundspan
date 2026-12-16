@@ -596,6 +596,29 @@ describe("MoodBucketService", () => {
             expect(mockPrisma.moodBucket.upsert).toHaveBeenCalledTimes(1);
         });
 
+        it("recovers a P2037 read before submitting one assignment transaction", async () => {
+            jest.useFakeTimers();
+            try {
+                const busy = new prismaTypes.PrismaClientKnownRequestError(
+                    "busy",
+                    { code: "P2037" },
+                );
+                mockPrisma.track.findUnique
+                    .mockRejectedValueOnce(busy)
+                    .mockResolvedValueOnce(makeTrack());
+                const assigned = service.assignTrackToMoods("track-1");
+                await jest.advanceTimersByTimeAsync(249);
+                expect(mockPrisma.track.findUnique).toHaveBeenCalledTimes(1);
+                expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+                await jest.advanceTimersByTimeAsync(1);
+                expect((await assigned).length).toBeGreaterThan(0);
+                expect(mockPrisma.$connect).toHaveBeenCalledTimes(1);
+                expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
+            } finally {
+                jest.useRealTimers();
+            }
+        });
+
         it("assignTrackToMoods returns empty when track not found or analysis not complete", async () => {
             mockPrisma.track.findUnique.mockResolvedValueOnce(null);
             await expect(
