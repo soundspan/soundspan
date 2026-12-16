@@ -27,9 +27,9 @@ Start-here guide for `frontend/features/artist`.
 | `hooks/useArtistAlbumRequests.ts` | hooks |
 | `hooks/useArtistData.ts` | hooks |
 | `hooks/useDownloadActions.ts` | hooks |
-| `hooks/useTidalTopTracks.ts` | [Listener-scoped matching](../album/README.md#tidal-track-matching) for tracks without a known album. Discovery artists can use an MBID. |
+| `hooks/useTidalTopTracks.ts` | [Listener-scoped matching](../album/README.md#provider-track-matching) for gaps without a known album. Discovery artists can use an MBID. |
 | `hooks/useTrackAlbumResolutions.ts` | hooks |
-| `hooks/useYtMusicTopTracks.ts` | hooks |
+| `hooks/useYtMusicTopTracks.ts` | YouTube Music fallback for positions without a TIDAL match |
 | `artistAlbumVisibility.ts` | root |
 | `types.ts` | root |
 

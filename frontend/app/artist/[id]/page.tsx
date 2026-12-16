@@ -143,18 +143,11 @@ export default function ArtistPage() {
         isMatching: isTidalMatching,
         isStatusResolved: isTidalStatusResolved,
     } = useTidalTopTracks(artistWithTopTracks);
-    const tidalArtist = artistWithTopTracks
-        ? {
-              ...artistWithTopTracks,
-              topTracks:
-                  tidalEnrichedTopTracks || artistWithTopTracks.topTracks,
-          }
-        : null;
     const {
         enrichedTopTracks,
         isMatching: isYtMatching,
         isStatusResolved: isYtStatusResolved,
-    } = useYtMusicTopTracks(tidalArtist);
+    } = useYtMusicTopTracks(artistWithTopTracks, tidalEnrichedTopTracks);
     const isProviderMatching =
         !isTidalStatusResolved ||
         !isYtStatusResolved ||
