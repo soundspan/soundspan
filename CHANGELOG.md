@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - A podcast seek stops when you switch episodes or leave the player. Late cache replies cannot change the next track’s controls. Seeking again during a reload uses the latest position and preserves a pause.
+- The player uses the same route and format rules for playback and preloading. Clearing the player discards pending seeks. Leaving the player cancels delayed retries. Podcast diagnostics omit the stream URL.
 - YouTube Music album, artist and song lookups discard replies from a disconnected account or for a different item. A busy or timed-out song lookup leaves existing library metadata in place.
 - Closing the player cancels pending YouTube Music quality lookups. Disconnecting or replacing a YouTube Music account stops pending lookups from that connection. Audio already playing can finish.
 - YouTube Music stops retrying when a provider pause exceeds the remaining time. Album matching keeps successful results and limits individual fallback searches to three at a time per album. Search retries omit track names from backend logs. The player receives metadata only for the requested video.

@@ -4,7 +4,6 @@ import type { Track } from "@/lib/audio-state-context";
 import type { PlaybackStreamProfile } from "@/lib/audio-playback-context";
 import { toAddToPlaylistRef } from "@/lib/trackRef";
 import { frontendLogger as sharedFrontendLogger } from "@/lib/logger";
-import { resolveDirectTrackSourceType } from "@/lib/audio-engine/audioPlaybackTrackPolicy";
 import type { PlaybackOrchestratorRefs } from "./usePlaybackOrchestratorRefs";
 import type { usePlaybackRecoveryHelpers } from "./usePlaybackRecoveryHelpers";
 
@@ -54,14 +53,8 @@ export function usePlaybackStateSync({
         if (currentTrack?.id !== transientTrackRecoveryTrackIdRef.current) {
             clearTransientTrackRecovery(true);
         }
-        if (currentTrack) {
-            setStreamProfile({
-                mode: "direct",
-                sourceType: resolveDirectTrackSourceType(currentTrack),
-                codec: null,
-                bitrateKbps: null,
-            });
-        } else {
+        // Only the load effect knows which route the engine selected.
+        if (!currentTrack) {
             setStreamProfile(null);
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps -- Preserve the relocated ref access and original hook scheduling.

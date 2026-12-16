@@ -22,6 +22,7 @@ import {
 import { PLAYBACK_PROGRESS_SAVE_INTERVAL_MS } from "@/lib/playback-state-cadence";
 import { resolveMachinePlaybackIntent } from "@/lib/playback-intent";
 import { usePlaybackStorage } from "./playbackStorage";
+import type { YouTubeMusicRoute } from "./audio-engine/audioPlaybackTrackPolicy";
 import {
     readPersistedTrackPosition,
     saveTrackPosition,
@@ -40,11 +41,13 @@ import {
     shouldPublishClockTime,
 } from "@/lib/audio-clock-policy";
 
+/** Direct stream hints for the active load. The engine keeps the URL private. */
 export interface PlaybackStreamProfile {
     mode: "direct";
     sourceType: "local" | "peer" | "tidal" | "ytmusic" | "unknown";
     codec: string | null;
     bitrateKbps: number | null;
+    youtube?: YouTubeMusicRoute;
 }
 
 /** Composite playback state retained for backward-compatible consumers. */

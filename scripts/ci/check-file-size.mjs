@@ -62,7 +62,6 @@ const BASELINE = Object.freeze({
     "backend/src/services/spotify.ts": 1623,
     "backend/src/workers/unifiedEnrichment.ts": 1825,
     "frontend/app/playlist/[id]/page.tsx": 1506,
-    "frontend/components/player/AudioPlaybackOrchestrator.tsx": 1573,
     "frontend/components/player/OverlayPlayer.tsx": 1352,
     "frontend/lib/audio-controls-context.tsx": 2246,
     "frontend/lib/listen-together-context.tsx": 1948,

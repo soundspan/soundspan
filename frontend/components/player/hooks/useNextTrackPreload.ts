@@ -2,22 +2,68 @@ import { useEffect, type MutableRefObject } from "react";
 import type { Podcast, Track } from "@/lib/audio-state-context";
 import type { QueueItem } from "@/lib/queue-item";
 import { api } from "@/lib/api";
-import { getNextTrackInfo } from "@/lib/audio-engine/audioPlaybackTrackPolicy";
-import { resolveRemoteStreamFormat } from "../audioPlaybackOrchestratorPolicy";
+import {
+    getNextTrackInfo,
+    selectTrackStream,
+} from "@/lib/audio-engine/audioPlaybackTrackPolicy";
+import {
+    resolveNextTrackPreloadDecision,
+    type NextTrackPreloadInput,
+} from "@/lib/audio-engine/nextTrackPreloadPolicy";
+import { resolveTrackFormatHint } from "../audioPlaybackOrchestratorPolicy";
 import { audioEngine } from "@/lib/audio-engine/audioPlaybackOrchestratorRuntime";
 
-interface UseNextTrackPreloadOptions {
-    playbackType: "track" | "audiobook" | "podcast" | null;
-    currentTrack: Track | null;
-    currentPodcast: Podcast | null;
-    isPlaying: boolean;
+interface QueueSelection {
     queue: QueueItem[];
     currentIndex: number;
     isShuffle: boolean;
     shuffleIndices: number[];
     repeatMode: "off" | "one" | "all";
+}
+
+interface UseNextTrackPreloadOptions extends QueueSelection {
+    playbackType: "track" | "audiobook" | "podcast" | null;
+    currentTrack: Track | null;
+    currentPodcast: Podcast | null;
+    isPlaying: boolean;
     lastPreloadedTrackIdRef: MutableRefObject<string | null>;
     ytMusicAuthenticatedRef: MutableRefObject<boolean>;
+}
+
+type PreloadSelection = QueueSelection & { youtubeLinked: boolean };
+
+function preloadNextTrack(
+    selection: PreloadSelection,
+    previousId?: string | null,
+): string | null {
+    const {
+        queue,
+        currentIndex,
+        isShuffle,
+        shuffleIndices,
+        repeatMode,
+        youtubeLinked,
+    } = selection;
+    const track = getNextTrackInfo(
+        queue,
+        currentIndex,
+        isShuffle,
+        shuffleIndices,
+        repeatMode,
+    );
+    if (!track || track.id === previousId) return null;
+    const { url } = selectTrackStream(track, youtubeLinked, api);
+    audioEngine.preload(url, resolveTrackFormatHint(track));
+    return track.id;
+}
+
+/** Retains the iOS audio session by preloading before React advances the queue. */
+export function preloadAtTrackEnd(
+    selection: PreloadSelection & NextTrackPreloadInput,
+): void {
+    if (resolveNextTrackPreloadDecision(selection).shouldPreload) {
+        preloadNextTrack(selection);
+    }
 }
 
 /** Preloads the next music queue item without changing playback state. */
@@ -49,57 +95,18 @@ export function useNextTrackPreload({
             return;
         }
 
-        const nextTrack = getNextTrackInfo(
-            queue,
-            currentIndex,
-            isShuffle,
-            shuffleIndices,
-            repeatMode,
+        const id = preloadNextTrack(
+            {
+                queue,
+                currentIndex,
+                isShuffle,
+                shuffleIndices,
+                repeatMode,
+                youtubeLinked: ytMusicAuthenticatedRef.current,
+            },
+            lastPreloadedTrackIdRef.current,
         );
-
-        // Don't preload if no next track or already preloaded this one
-        if (!nextTrack || nextTrack.id === lastPreloadedTrackIdRef.current) {
-            return;
-        }
-
-        let streamUrl: string;
-        let format: string | undefined = "mp3";
-
-        if (nextTrack.streamSource === "tidal" && nextTrack.tidalTrackId) {
-            streamUrl = api.getTidalStreamUrl(nextTrack.tidalTrackId);
-            format = resolveRemoteStreamFormat("tidal");
-        } else if (
-            nextTrack.streamSource === "youtube" &&
-            nextTrack.youtubeVideoId
-        ) {
-            streamUrl = api.getYtMusicStreamUrl(
-                nextTrack.youtubeVideoId,
-                undefined,
-                !ytMusicAuthenticatedRef.current,
-            );
-            format = resolveRemoteStreamFormat("youtube");
-        } else if (
-            nextTrack.streamSource === "youtube-direct" &&
-            nextTrack.youtubeVideoId
-        ) {
-            streamUrl = api.getYouTubeStreamUrl(nextTrack.youtubeVideoId);
-            format = nextTrack.youtubeAudioFormat === "webm" ? "webm" : "mp4";
-        } else {
-            streamUrl = api.getStreamUrl(nextTrack.id);
-            // Determine format from file path
-            const filePath = nextTrack.filePath || "";
-            if (filePath) {
-                const ext = filePath.split(".").pop()?.toLowerCase();
-                if (ext === "flac") format = "flac";
-                else if (ext === "m4a" || ext === "aac") format = "mp4";
-                else if (ext === "ogg" || ext === "opus") format = "webm";
-                else if (ext === "wav") format = "wav";
-            }
-        }
-
-        audioEngine.preload(streamUrl, format);
-        lastPreloadedTrackIdRef.current = nextTrack.id;
-        // eslint-disable-next-line react-hooks/exhaustive-deps -- Preserve the relocated ref access and original hook scheduling.
+        if (id) lastPreloadedTrackIdRef.current = id;
     }, [
         playbackType,
         currentTrack,
@@ -110,5 +117,7 @@ export function useNextTrackPreload({
         isShuffle,
         shuffleIndices,
         repeatMode,
+        ytMusicAuthenticatedRef,
+        lastPreloadedTrackIdRef,
     ]);
 }

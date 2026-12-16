@@ -1,3 +1,4 @@
+import type { api } from "@/lib/api";
 import {
     normalizeCanonicalMediaProviderIdentity,
     toAudioEngineSourceType,
@@ -16,35 +17,58 @@ export interface RuntimeProviderTrack {
     youtubeAudioFormat?: "mp4" | "webm";
 }
 
+interface QueueMedia extends RuntimeProviderTrack {
+    id: string;
+    itemType?: string;
+    filePath?: string;
+}
+
+type StreamUrls = Pick<
+    typeof api,
+    | "getStreamUrl"
+    | "getTidalStreamUrl"
+    | "getYtMusicStreamUrl"
+    | "getYouTubeStreamUrl"
+>;
+
+/** Route used by an active YouTube Music load, without the stream URL or access token. */
+export interface YouTubeMusicRoute {
+    videoId: string;
+    usePublic: boolean;
+}
+
+/** Selects the same route for playback, gapless preload and track-end preload. */
+export function selectTrackStream(
+    track: RuntimeProviderTrack & { id: string },
+    youtubeLinked: boolean,
+    urls: StreamUrls,
+): { url: string; youtube?: YouTubeMusicRoute } {
+    const { streamSource, tidalTrackId, youtubeVideoId } = track;
+    if (streamSource === "tidal" && tidalTrackId) {
+        return { url: urls.getTidalStreamUrl(tidalTrackId) };
+    }
+    if (streamSource === "youtube" && youtubeVideoId) {
+        const usePublic = !youtubeLinked;
+        return {
+            url: urls.getYtMusicStreamUrl(youtubeVideoId, undefined, usePublic),
+            youtube: { videoId: youtubeVideoId, usePublic },
+        };
+    }
+    if (streamSource === "youtube-direct" && youtubeVideoId) {
+        return { url: urls.getYouTubeStreamUrl(youtubeVideoId) };
+    }
+    // Peers use the library endpoint for stream-time fallback.
+    return { url: urls.getStreamUrl(track.id) };
+}
+
 /** Resolves the next music item eligible for gapless preload. */
 export function getNextTrackInfo(
-    queue: {
-        id: string;
-        itemType?: string;
-        filePath?: string;
-        mediaSource?: CanonicalMediaSource;
-        provider?: CanonicalMediaProviderIdentity;
-        streamSource?:
-            "local" | "peer" | "tidal" | "youtube" | "youtube-direct";
-        tidalTrackId?: number;
-        youtubeVideoId?: string;
-        youtubeAudioFormat?: "mp4" | "webm";
-    }[],
+    queue: QueueMedia[],
     currentIndex: number,
     isShuffle: boolean,
     shuffleIndices: number[],
     repeatMode: "off" | "one" | "all",
-): {
-    id: string;
-    itemType?: string;
-    filePath?: string;
-    mediaSource?: CanonicalMediaSource;
-    provider?: CanonicalMediaProviderIdentity;
-    streamSource?: "local" | "peer" | "tidal" | "youtube" | "youtube-direct";
-    tidalTrackId?: number;
-    youtubeVideoId?: string;
-    youtubeAudioFormat?: "mp4" | "webm";
-} | null {
+): QueueMedia | null {
     if (queue.length === 0) return null;
 
     let nextIndex: number;
