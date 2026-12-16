@@ -11,6 +11,7 @@ import {
     type PlaylistPreview,
     type ResolvedTrack,
 } from "./playlistImportPreview";
+import { importJobStore, type ImportPreviewRevision } from "./importJobStore";
 import { importErrorSummary } from "./playlistImportErrors";
 import { chunkArray } from "../utils/async";
 import { prisma } from "../utils/db";
@@ -135,6 +136,7 @@ async function createImportedPlaylist(
     userId: string,
     name: string,
     tracks: ResolvedTrack[],
+    revision?: ImportPreviewRevision,
 ): Promise<string> {
     return prisma.$transaction(async (tx) => {
         const playlist = await tx.playlist.create({ data: { userId, name } });
@@ -150,6 +152,14 @@ async function createImportedPlaylist(
                 data: items,
                 skipDuplicates: true,
             });
+        }
+        if (revision) {
+            await importJobStore.completePlaylist(
+                tx,
+                revision,
+                userId,
+                playlist.id,
+            );
         }
         return playlist.id;
     });
@@ -470,11 +480,13 @@ class PlaylistImportService {
     /**
      * Execute import — creates Playlist + PlaylistItems from preview data.
      * Accepts pre-resolved preview data directly to avoid re-fetching.
+     * A queued import commits its job result alongside the playlist and items.
      */
     async importPlaylist(
         userId: string,
         previewData: PlaylistPreview,
         overrideName?: string,
+        revision?: ImportPreviewRevision,
     ): Promise<{ playlistId: string; summary: PlaylistPreview["summary"] }> {
         const name = overrideName || previewData.playlistName;
         const { importableTracks, skippedDuplicateLocalTracks } =
@@ -484,6 +496,7 @@ class PlaylistImportService {
             userId,
             name,
             importableTracks,
+            revision,
         );
         await mapWithConcurrency(
             importableTracks,

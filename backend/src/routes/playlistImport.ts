@@ -63,12 +63,6 @@ function previewFailure(res: Response, error: unknown) {
     return importFailure(res, "preview import", error);
 }
 
-const TERMINAL_JOB_STATUSES = new Set(["completed", "failed", "cancelled"]);
-
-function buildNormalizedSource(sourceType: string, sourceId: string): string {
-    return `${sourceType.trim().toLowerCase()}:${sourceId.trim()}`;
-}
-
 function toDefaultPlaylistName(sourceType: string): string {
     const normalized = sourceType.trim().toLowerCase();
     return `${normalized.charAt(0).toUpperCase()}${normalized.slice(1)} import`;
@@ -129,13 +123,10 @@ router.post("/jobs", requireAuth, async (req: Request, res: Response) => {
         }
 
         const userId = req.user!.id;
-        const normalizedSource = buildNormalizedSource(
-            parsedSource.source,
-            parsedSource.id,
-        );
         const existingJob = await importJobStore.findActiveJobForSource(
             userId,
-            normalizedSource,
+            parsedSource.source,
+            parsedSource.id,
         );
 
         if (existingJob) {
@@ -262,13 +253,10 @@ router.post(
                     .json({ error: "Unsupported playlist URL" });
             }
 
-            const normalizedSource = buildNormalizedSource(
-                parsedSource.source,
-                parsedSource.id,
-            );
             const job = await importJobStore.findActiveJobForSource(
                 req.user!.id,
-                normalizedSource,
+                parsedSource.source,
+                parsedSource.id,
             );
 
             if (!job) {
@@ -298,33 +286,37 @@ router.post(
  *       404:
  *         description: Import job not found
  *       409:
- *         description: Job already terminal
+ *         description: Job already terminal or changed during cancellation
  */
 router.post(
     "/jobs/:jobId/cancel",
     requireAuth,
     async (req: Request<{ jobId: string }>, res: Response) => {
         try {
-            const job = await importJobStore.getJob(req.params.jobId);
-            if (!job) {
+            const { jobId } = req.params;
+            const userId = req.user!.id;
+            const cancelled = await importJobStore.requestCancellation(
+                jobId,
+                userId,
+            );
+            if (cancelled) return res.json({ job: cancelled });
+
+            const job = await importJobStore.getJob(jobId);
+            if (!job)
                 return res.status(404).json({ error: "Import job not found" });
-            }
-            if (job.userId !== req.user!.id) {
+            if (job.userId !== userId) {
                 return res.status(403).json({
                     error: "Not authorized to cancel this import job",
                 });
             }
-            if (TERMINAL_JOB_STATUSES.has(job.status)) {
-                return res.status(409).json({
-                    error: `Import job already ${job.status}`,
-                });
-            }
-
-            const cancelledJob = await importJobStore.updateJob(job.id, {
-                status: "cancelling",
-                error: "Cancelled by user",
+            const terminal = ["completed", "failed", "cancelled"].includes(
+                job.status,
+            );
+            return res.status(409).json({
+                error: terminal
+                    ? `Import job already ${job.status}`
+                    : "Import job changed during cancellation",
             });
-            res.json({ job: cancelledJob });
         } catch (error) {
             importFailure(res, "cancel import job", error);
         }

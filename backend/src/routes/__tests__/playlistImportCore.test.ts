@@ -43,7 +43,7 @@ jest.mock("../../services/importJobStore", () => ({
         getJob: jest.fn(),
         listJobsForUser: jest.fn(),
         findActiveJobForSource: jest.fn(),
-        updateJob: jest.fn(),
+        requestCancellation: jest.fn(),
     },
 }));
 
@@ -75,7 +75,6 @@ const mockGetJob = importJobStore.getJob as jest.Mock;
 const mockListJobsForUser = importJobStore.listJobsForUser as jest.Mock;
 const mockFindActiveJobForSource =
     importJobStore.findActiveJobForSource as jest.Mock;
-const mockUpdateJob = importJobStore.updateJob as jest.Mock;
 const mockEnqueueImportJob = genericImportJobRunner.enqueue as jest.Mock;
 
 const spotifyUrl = "https://open.spotify.com/playlist/37i9dQZF1DX4JAvHpjipBk";
@@ -177,7 +176,8 @@ describe("playlistImport route core coverage", () => {
             expect(res.body).toEqual({ deduped: false, job: createdJob });
             expect(mockFindActiveJobForSource).toHaveBeenCalledWith(
                 "user-1",
-                "spotify:37i9dQZF1DX4JAvHpjipBk",
+                "spotify",
+                "37i9dQZF1DX4JAvHpjipBk",
             );
             expect(mockCreateJob).toHaveBeenCalledWith({
                 userId: "user-1",
@@ -380,7 +380,8 @@ describe("playlistImport route core coverage", () => {
             expect(res.body).toEqual({ job });
             expect(mockFindActiveJobForSource).toHaveBeenCalledWith(
                 "user-1",
-                "tidal:a1b2c3d4-e5f6-0000-0000-000000000001",
+                "tidal",
+                "a1b2c3d4-e5f6-0000-0000-000000000001",
             );
         });
 
@@ -441,30 +442,18 @@ describe("playlistImport route core coverage", () => {
     });
 
     describe("POST /api/import/jobs/:jobId/cancel", () => {
-        it("updates the job status to cancelling", async () => {
-            const currentJob = {
+        it("reports a conflict when cancellation repeatedly races worker progress", async () => {
+            mockGetJob.mockResolvedValueOnce({
                 id: "job-1",
                 userId: "user-1",
                 status: "resolving",
-            };
-            const cancelledJob = {
-                id: "job-1",
-                userId: "user-1",
-                status: "cancelling",
-                error: "Cancelled by user",
-            };
-            mockGetJob.mockResolvedValueOnce(currentJob);
-            mockUpdateJob.mockResolvedValueOnce(cancelledJob);
-
-            const res = await request(app)
+            });
+            const response = await request(app)
                 .post("/api/import/jobs/job-1/cancel")
                 .set(AUTH_HEADER, AUTH_VALUE);
-
-            expect(res.status).toBe(200);
-            expect(res.body).toEqual({ job: cancelledJob });
-            expect(mockUpdateJob).toHaveBeenCalledWith("job-1", {
-                status: "cancelling",
-                error: "Cancelled by user",
+            expect(response.status).toBe(409);
+            expect(response.body).toEqual({
+                error: "Import job changed during cancellation",
             });
         });
 

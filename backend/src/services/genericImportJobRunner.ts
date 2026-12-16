@@ -1,8 +1,11 @@
-import { Prisma } from "@prisma/client";
 import { prisma } from "../utils/db";
 import { logger } from "../utils/logger";
 import { genericImportQueue } from "../workers/queues";
-import { importJobStore, type StoredImportJob } from "./importJobStore";
+import {
+    importJobStore,
+    ImportSupersededError,
+    ACTIVE_IMPORT_JOBS,
+} from "./importJobStore";
 import { importErrorSummary } from "./playlistImportErrors";
 import { playlistImportService } from "./playlistImportService";
 
@@ -15,31 +18,10 @@ const RECOVERY_BATCH_SIZE = 100;
 const RECOVERY_INTERVAL_MS = 60_000;
 /** Safe to retain in both the import store and Bull retry history. */
 export const SAFE_FAILURE_MESSAGE = "Generic import job failed";
-const ACTIVE_IMPORT_JOB_STATUSES = [
-    "pending",
-    "resolving",
-    "creating_playlist",
-    "cancelling",
-] as const;
-
-type ImportPreview = Awaited<
-    ReturnType<typeof playlistImportService.previewImport>
->;
-type ImportExecution = Awaited<
-    ReturnType<typeof playlistImportService.importPlaylist>
->;
 
 interface RunJobOptions {
     retryFailures?: boolean;
     finalAttempt?: boolean;
-}
-
-class ImportJobCancelledError extends Error {}
-
-function isTerminalStatus(status: string): boolean {
-    return (
-        status === "completed" || status === "failed" || status === "cancelled"
-    );
 }
 
 /**
@@ -90,7 +72,7 @@ export class GenericImportJobRunner {
      */
     async recoverActiveJobs(): Promise<number> {
         const jobs = await prisma.importJob.findMany({
-            where: { status: { in: [...ACTIVE_IMPORT_JOB_STATUSES] } },
+            where: ACTIVE_IMPORT_JOBS,
             orderBy: [{ updatedAt: "asc" }, { id: "asc" }],
             select: { id: true },
             take: RECOVERY_BATCH_SIZE,
@@ -121,18 +103,34 @@ export class GenericImportJobRunner {
      * Executes an import job and exposes failures to Bull while retries remain.
      */
     async runJob(jobId: string, options: RunJobOptions = {}): Promise<void> {
+        let updatedAt: Date | undefined;
         try {
-            await this.executeJob(jobId);
+            const job = await importJobStore.startResolution(jobId);
+            if (!job) return;
+            updatedAt = job.updatedAt;
+            const preview = await playlistImportService.previewImport(
+                job.userId,
+                job.sourceUrl,
+            );
+            const revision = await importJobStore.stagePlaylist(job, preview);
+            if (!revision) return;
+            updatedAt = revision.updatedAt;
+            await playlistImportService.importPlaylist(
+                job.userId,
+                preview,
+                job.requestedPlaylistName ?? undefined,
+                revision,
+            );
         } catch (error) {
-            if (error instanceof ImportJobCancelledError) {
-                await this.finishCancellation(jobId);
-                return;
-            }
-
-            await this.handleExecutionFailure(jobId, error, options);
-            if (options.retryFailures) {
+            if (error instanceof ImportSupersededError) return;
+            if (!updatedAt) {
+                log.error("Failed to start import", {
+                    jobId,
+                    error: importErrorSummary(error),
+                });
                 throw error;
             }
+            await this.handleExecutionFailure(jobId, updatedAt, error, options);
         }
     }
 
@@ -140,12 +138,11 @@ export class GenericImportJobRunner {
      * Marks a persisted job failed when Bull exhausts lease or processor recovery.
      */
     async finalizeQueueFailure(jobId: string, error: unknown): Promise<void> {
-        const latestJob = await importJobStore.getJob(jobId);
-        if (!latestJob || isTerminalStatus(latestJob.status)) {
-            return;
-        }
-
-        await this.persistSafeFailure(jobId);
+        const failed = await importJobStore.failJob(
+            jobId,
+            SAFE_FAILURE_MESSAGE,
+        );
+        if (!failed) return;
         log.error("Import queue exhausted recovery", {
             jobId,
             error: importErrorSummary(error),
@@ -170,123 +167,28 @@ export class GenericImportJobRunner {
         await genericImportQueue.add(RUN_JOB_NAME, { jobId }, { jobId });
     }
 
-    private async executeJob(jobId: string): Promise<void> {
-        const initialJob = await importJobStore.getJob(jobId);
-        if (!initialJob || isTerminalStatus(initialJob.status)) {
-            return;
-        }
-
-        const runnableJob = await this.ensureRunnable(jobId);
-        const preview = await this.resolvePreview(jobId, runnableJob);
-        const execution = await this.createPlaylist(
-            jobId,
-            runnableJob,
-            preview,
-        );
-        await this.completeJob(jobId, execution);
-    }
-
-    private async resolvePreview(
-        jobId: string,
-        job: StoredImportJob,
-    ): Promise<ImportPreview> {
-        await importJobStore.updateJob(jobId, {
-            status: "resolving",
-            progress: 20,
-        });
-        return playlistImportService.previewImport(job.userId, job.sourceUrl);
-    }
-
-    private async createPlaylist(
-        jobId: string,
-        job: StoredImportJob,
-        preview: ImportPreview,
-    ): Promise<ImportExecution> {
-        await this.ensureRunnable(jobId);
-        await importJobStore.updateJob(jobId, {
-            status: "creating_playlist",
-            progress: 70,
-            summary: preview.summary,
-            resolvedTracks:
-                preview.resolved as unknown as Prisma.InputJsonValue,
-        });
-        return playlistImportService.importPlaylist(
-            job.userId,
-            preview,
-            job.requestedPlaylistName ?? undefined,
-        );
-    }
-
-    private async completeJob(
-        jobId: string,
-        execution: ImportExecution,
-    ): Promise<void> {
-        const latestJob = await importJobStore.getJob(jobId);
-        const cancelledDuringImport =
-            latestJob?.status === "cancelled" ||
-            latestJob?.status === "cancelling";
-        await importJobStore.updateJob(jobId, {
-            status: "completed",
-            progress: 100,
-            summary: execution.summary,
-            createdPlaylistId: execution.playlistId,
-            error: cancelledDuringImport
-                ? "Cancellation requested after playlist creation completed"
-                : null,
-        });
-    }
-
     private async handleExecutionFailure(
         jobId: string,
+        updatedAt: Date,
         error: unknown,
         options: RunJobOptions,
     ): Promise<void> {
+        const details = { jobId, error: importErrorSummary(error) };
         if (options.retryFailures && options.finalAttempt === false) {
-            log.warn("Import job attempt failed; queue retry remains", {
-                jobId,
-                error: importErrorSummary(error),
-            });
+            log.warn("Import job attempt failed; queue retry remains", details);
+            throw error;
+        }
+        const failed = await importJobStore.failJob(
+            jobId,
+            SAFE_FAILURE_MESSAGE,
+            updatedAt,
+        );
+        if (!failed) {
+            log.warn("Import attempt failed after the job changed", details);
             return;
         }
-
-        const latestJob = await importJobStore.getJob(jobId);
-        if (latestJob && !isTerminalStatus(latestJob.status)) {
-            await this.persistSafeFailure(jobId);
-        }
-        log.error("Import job failed", {
-            jobId,
-            error: importErrorSummary(error),
-        });
-    }
-
-    private async persistSafeFailure(jobId: string): Promise<void> {
-        await importJobStore.updateJob(jobId, {
-            status: "failed",
-            progress: 100,
-            error: SAFE_FAILURE_MESSAGE,
-        });
-    }
-
-    private async finishCancellation(jobId: string): Promise<void> {
-        const latestJob = await importJobStore.getJob(jobId);
-        if (latestJob?.status === "cancelling") {
-            await importJobStore.updateJob(jobId, {
-                status: "cancelled",
-                progress: 100,
-                error: latestJob.error ?? "Cancelled by user",
-            });
-        }
-    }
-
-    private async ensureRunnable(jobId: string): Promise<StoredImportJob> {
-        const job = await importJobStore.getJob(jobId);
-        if (!job || job.status === "cancelled" || job.status === "cancelling") {
-            throw new ImportJobCancelledError("Import job is cancelled");
-        }
-        if (isTerminalStatus(job.status)) {
-            throw new ImportJobCancelledError("Import job is already terminal");
-        }
-        return job;
+        log.error("Import job failed", details);
+        if (options.retryFailures) throw error;
     }
 }
 

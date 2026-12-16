@@ -43,7 +43,7 @@ jest.mock("../../services/importJobStore", () => ({
         getJob: jest.fn(),
         listJobsForUser: jest.fn(),
         findActiveJobForSource: jest.fn(),
-        updateJob: jest.fn(),
+        requestCancellation: jest.fn(),
     },
 }));
 
@@ -74,7 +74,8 @@ describe("import routes integration", () => {
     const mockListJobsForUser = importJobStore.listJobsForUser as jest.Mock;
     const mockFindActiveJobForSource =
         importJobStore.findActiveJobForSource as jest.Mock;
-    const mockUpdateJob = importJobStore.updateJob as jest.Mock;
+    const mockRequestCancellation =
+        importJobStore.requestCancellation as jest.Mock;
     const mockEnqueueImportJob = genericImportJobRunner.enqueue as jest.Mock;
 
     beforeEach(() => {
@@ -179,7 +180,8 @@ describe("import routes integration", () => {
         });
         expect(mockFindActiveJobForSource).toHaveBeenCalledWith(
             "user-1",
-            "spotify:37i9dQZF1DX4JAvHpjipBk",
+            "spotify",
+            "37i9dQZF1DX4JAvHpjipBk",
         );
         expect(mockCreateJob).toHaveBeenCalledWith({
             userId: "user-1",
@@ -303,12 +305,7 @@ describe("import routes integration", () => {
     });
 
     it("cancels an active generic import job for the owning user", async () => {
-        mockGetJob.mockResolvedValueOnce({
-            id: "job-1",
-            userId: "user-1",
-            status: "resolving",
-        });
-        mockUpdateJob.mockResolvedValueOnce({
+        mockRequestCancellation.mockResolvedValueOnce({
             id: "job-1",
             userId: "user-1",
             status: "cancelling",
@@ -322,10 +319,8 @@ describe("import routes integration", () => {
         expect(res.body).toEqual({
             job: { id: "job-1", userId: "user-1", status: "cancelling" },
         });
-        expect(mockUpdateJob).toHaveBeenCalledWith("job-1", {
-            status: "cancelling",
-            error: "Cancelled by user",
-        });
+        expect(mockRequestCancellation).toHaveBeenCalledWith("job-1", "user-1");
+        expect(mockGetJob).not.toHaveBeenCalled();
     });
 
     it("rejects execute when previewData is missing", async () => {
