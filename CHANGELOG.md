@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Audio and vibe analysis stop submitting a batch when Redis loses a write reply. Enrichment waits for a confirmed empty vibe queue before reporting completion when embeddings are enabled.
 - Library scans, transcodes, seeking and peer sync preserve recording sizes above 2 GiB. Schedule downtime for the [database upgrade](docs/UPGRADING.md#recording-size-migration) and upgrade receiving peers before syncing large recordings.
 - Track recommendations exclude catalog-only albums and honor the 20-track limit when Last.fm returns extra entries.
 - Library shuffle limits database reads to the requested page size. A zero or negative limit uses the default of 100 tracks.

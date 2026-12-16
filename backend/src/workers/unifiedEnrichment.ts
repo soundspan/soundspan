@@ -15,7 +15,13 @@ import { logger } from "../utils/logger";
 import { prisma } from "../utils/db";
 import { enrichSimilarArtist } from "./artistEnrichment";
 import { lastFmService } from "../services/lastfm";
-import Redis from "ioredis";
+import type Redis from "ioredis";
+import { toErrorMessage } from "../utils/errors";
+import {
+    redisCommandFailure,
+    REDIS_COMMAND_OPTIONS,
+} from "../utils/ioredisCommand";
+import { discardIORedis } from "../utils/ioredisShutdown";
 import { createIORedisClient } from "../utils/ioredis";
 import { config } from "../config";
 import { enrichmentStateService } from "../services/enrichmentState";
@@ -70,6 +76,7 @@ const enrichmentPrismaRetryOptions = {
 let isRunning = false;
 let enrichmentInterval: NodeJS.Timeout | null = null;
 let redis: Redis | null = null;
+let queueClosed = false;
 let controlSubscriber: Redis | null = null;
 const cycleControl = new EnrichmentCycleControl(enrichmentStateService);
 let isStopping = false;
@@ -103,65 +110,50 @@ let currentBatchFailures: BatchFailures = {
 // Session-level failure counter (accumulates across cycles, reset on enrichment start)
 let sessionFailureCount = { artists: 0, tracks: 0, audio: 0 };
 
-/**
- * Initialize Redis connection for audio analysis queue
- */
-function getRedis(): Redis {
+function getRedis(): Redis | null {
+    if (queueClosed) return null;
     if (!redis) {
-        redis = createIORedisClient("enrichment-queue");
+        redis = createIORedisClient("enrichment-queue", REDIS_COMMAND_OPTIONS);
     }
     return redis;
 }
 
-function isRetryableEnrichmentRedisError(error: unknown): boolean {
-    const message =
-        error instanceof Error ? error.message : String(error ?? "");
-    return (
-        message.includes("Connection is closed") ||
-        message.includes("Connection is in closing state") ||
-        message.includes("ECONNRESET") ||
-        message.includes("ETIMEDOUT") ||
-        message.includes("EPIPE")
-    );
-}
-
-function recreateEnrichmentQueueRedisClient(): void {
-    try {
-        redis?.disconnect();
-    } catch {
-        // no-op
-    }
-    redis = createIORedisClient("enrichment-queue");
-}
-
-async function withEnrichmentQueueRedisRetry<T>(
-    operationName: string,
-    operation: () => Promise<T>,
-): Promise<T> {
-    try {
-        return await operation();
-    } catch (error) {
-        if (!isRetryableEnrichmentRedisError(error)) {
-            throw error;
+/** Retry only reads while this worker still owns the failed connection. */
+async function readQueue<T>(
+    failure: string,
+    read: (client: Redis) => Promise<T>,
+): Promise<T | null> {
+    for (let attempt = 0; attempt < 2; attempt++) {
+        const client = getRedis();
+        if (!client) return null;
+        try {
+            return await read(client);
+        } catch (error) {
+            if (queueClosed) return null;
+            const reason = redisCommandFailure(error);
+            const ownedFailure = reason && redis === client;
+            if (ownedFailure) retireQueue(client);
+            if (ownedFailure && attempt === 0) {
+                log.warn("Retrying queue read", { reason });
+                continue;
+            }
+            log.warn(failure, { reason: reason ?? "unknown" });
+            break;
         }
-
-        log.warn(
-            `${operationName} failed due to Redis connection closure; recreating queue client and retrying once`,
-            error,
-        );
-        recreateEnrichmentQueueRedisClient();
-        return await operation();
     }
+    return null;
+}
+
+function retireQueue(client: Redis) {
+    if (redis !== client) return;
+    redis = null;
+    discardIORedis(client, log);
 }
 
 async function runEnrichmentCycleClaimed(
     fullMode: boolean,
     operationName: string,
-): Promise<{
-    artists: number;
-    tracks: number;
-    audioQueued: number;
-}> {
+): Promise<CycleResult> {
     lastCycleProcessedWork = false;
     const emptyResult = { artists: 0, tracks: 0, audioQueued: 0 };
     const claim = await runWithSchedulerClaim(
@@ -225,7 +217,8 @@ export async function startUnifiedEnrichmentWorker() {
         );
     }
 
-    // Ensure startup begins from a clean local runtime state.
+    // Only worker startup reopens the queue after shutdown.
+    queueClosed = false;
     cycleControl.resume();
     isStopping = false;
 
@@ -256,9 +249,6 @@ export async function startUnifiedEnrichmentWorker() {
     enrichmentInterval.unref();
 }
 
-/**
- * Stop the enrichment worker
- */
 async function waitForActiveCycleToStop(
     maxWaitMs = ENRICHMENT_STOP_MAX_WAIT_MS,
 ): Promise<void> {
@@ -276,10 +266,9 @@ async function waitForActiveCycleToStop(
     }
 }
 
-/**
- * Executes stopUnifiedEnrichmentWorker.
- */
+/** Stop queue admission before draining the active cycle and retiring Redis. */
 export async function stopUnifiedEnrichmentWorker() {
+    queueClosed = true;
     cycleControl.pause();
     isStopping = true;
     immediateEnrichmentRequested = false;
@@ -300,10 +289,7 @@ export async function stopUnifiedEnrichmentWorker() {
         isStopping = false;
     }
 
-    if (redis) {
-        redis.disconnect();
-        redis = null;
-    }
+    if (redis) retireQueue(redis);
     if (controlSubscriber) {
         controlSubscriber.disconnect();
         controlSubscriber = null;
@@ -317,11 +303,7 @@ export async function stopUnifiedEnrichmentWorker() {
 export async function runFullEnrichment(options?: {
     forceVibeRebuild?: boolean;
     forceMoodBucketBackfill?: boolean;
-}): Promise<{
-    artists: number;
-    tracks: number;
-    audioQueued: number;
-}> {
+}): Promise<CycleResult> {
     log.debug("\n=== FULL ENRICHMENT: Re-enriching everything ===\n");
     enrichmentIdleBackoff.reset();
     enrichmentProgressMemo.invalidate();
@@ -506,11 +488,11 @@ async function runAnalysisPhases(run: CycleRun): Promise<boolean> {
 
 // Each phase can report zero items or halt the cycle. A halt must bypass all remaining phases and follow-up work.
 async function runCyclePhases(run: CycleRun): Promise<boolean> {
-    const artists = await runPhase("artists", executeArtistsPhase);
+    const artists = await runPhase("artists", enrichArtistsBatch);
     if (artists === null) return false;
     run.counts.artists = artists;
     run.processed ||= artists > 0;
-    const tracks = await runPhase("tracks", executeMoodTagsPhase);
+    const tracks = await runPhase("tracks", enrichTrackTagsBatch);
     if (tracks === null) return false;
     run.counts.tracks = tracks;
     run.processed ||= tracks > 0;
@@ -927,72 +909,64 @@ async function enrichTrackTagsBatch(): Promise<number> {
     return processed;
 }
 
-/**
- * Step 3: Queue pending tracks for audio analysis (Essentia)
- */
-async function queueAudioAnalysis(): Promise<number> {
-    // Find tracks that need audio analysis
-    // All tracks should have filePath, so no null check needed
-    const tracks = await prisma.track.findMany({
-        where: {
-            analysisStatus: "pending",
-            removedAt: null,
-            ...LOCAL_TRACK_WHERE,
-        },
-        select: {
-            id: true,
-            filePath: true,
-            title: true,
-            duration: true,
-        },
-        take: config.analysisQueues.audioMaxDepth,
-        orderBy: { fileModified: "desc" },
-    });
+type AnalysisTrack = { id: string; filePath: string | null; duration?: number };
 
-    if (tracks.length === 0) return 0;
-
-    log.debug(
-        `[Audio Analysis] Queueing ${tracks.length} tracks for Essentia...`,
-    );
-
+async function queueAnalysisTracks(
+    queueKey: "audio:analysis:queue" | "audio:clap:queue",
+    tracks: readonly AnalysisTrack[],
+): Promise<number> {
+    if (!tracks.length) return 0;
+    const audio = queueKey === "audio:analysis:queue";
+    const { audioMaxDepth, vibeMaxDepth, reservationTtlSeconds } =
+        config.analysisQueues;
+    const maxDepth = audio ? audioMaxDepth : vibeMaxDepth;
+    const client = getRedis();
+    if (!client) return 0;
     let queued = 0;
-
-    for (const track of tracks) {
+    for (const { id: trackId, filePath, duration } of tracks) {
+        if (queueClosed || redis !== client) break;
         try {
-            const admission = await withEnrichmentQueueRedisRetry(
-                `queueAudioAnalysis.admit(${track.id})`,
-                () =>
-                    enqueueReservedWork(getRedis(), {
-                        queueKey: "audio:analysis:queue",
-                        trackId: track.id,
-                        payload: JSON.stringify({
-                            trackId: track.id,
-                            filePath: track.filePath,
-                            duration: track.duration,
-                        }),
-                        maxDepth: config.analysisQueues.audioMaxDepth,
-                        reservationTtlSeconds:
-                            config.analysisQueues.reservationTtlSeconds,
-                    }),
-            );
+            const admission = await enqueueReservedWork(client, {
+                queueKey,
+                trackId,
+                maxDepth,
+                reservationTtlSeconds,
+                payload: JSON.stringify({
+                    trackId,
+                    filePath,
+                    duration: audio ? duration : undefined,
+                }),
+            });
             if (admission === "full") break;
-            if (admission === "queued") queued += 1;
+            if (admission === "queued") queued++;
         } catch (error) {
-            log.error(`   Failed to queue ${track.title}:`, error);
+            const reason = redisCommandFailure(error);
+            log.error("Queue admission failed", {
+                queueKey,
+                reason: reason ?? "unknown",
+            });
+            // A consumer can release the reservation before a lost reply is detected.
+            if (reason) {
+                retireQueue(client);
+                break;
+            }
         }
     }
-
-    if (queued > 0) {
-        log.debug(` Queued ${queued} tracks for audio analysis`);
-    }
-
     return queued;
 }
 
-/**
- * Step 4: Queue tracks for provider-backed vibe embeddings.
- * Feature detection keeps this idle when no provider is available.
- */
+async function queueAudioAnalysis(): Promise<number> {
+    const tracks = await prisma.track.findMany({
+        where: { analysisStatus: "pending", ...ENRICHABLE_TRACK_WHERE },
+        select: { id: true, filePath: true, duration: true },
+        take: config.analysisQueues.audioMaxDepth,
+        orderBy: { fileModified: "desc" },
+    });
+    const queued = await queueAnalysisTracks("audio:analysis:queue", tracks);
+    if (queued > 0) log.debug(`Queued ${queued} tracks for audio analysis`);
+    return queued;
+}
+
 async function queueVibeEmbeddings(): Promise<number> {
     const tracks = await withPrismaRetry(
         "queueVibeEmbeddings.track.select",
@@ -1002,49 +976,23 @@ async function queueVibeEmbeddings(): Promise<number> {
             ),
         enrichmentPrismaRetryOptions,
     );
-
-    if (tracks.length === 0) {
-        return 0;
+    try {
+        const eligible = await filterVibeRetryEligibleCandidates(
+            tracks,
+            async (keys) => {
+                const failure = "Unable to read vibe retry state";
+                const states = await readQueue(failure, (client) =>
+                    client.mget(...keys),
+                );
+                if (states === null) throw new Error(failure);
+                return states;
+            },
+        );
+        return queueAnalysisTracks("audio:clap:queue", eligible);
+    } catch (error) {
+        if (queueClosed) return 0;
+        throw error;
     }
-
-    const eligibleTracks = await withEnrichmentQueueRedisRetry(
-        "queueVibeEmbeddings.retryState",
-        () =>
-            filterVibeRetryEligibleCandidates(tracks, (keys) =>
-                getRedis().mget(...keys),
-            ),
-    );
-
-    let queued = 0;
-
-    for (const track of eligibleTracks) {
-        try {
-            const admission = await withEnrichmentQueueRedisRetry(
-                `queueVibeEmbeddings.admit(${track.id})`,
-                () =>
-                    enqueueReservedWork(getRedis(), {
-                        queueKey: "audio:clap:queue",
-                        trackId: track.id,
-                        payload: JSON.stringify({
-                            trackId: track.id,
-                            filePath: track.filePath,
-                        }),
-                        maxDepth: config.analysisQueues.vibeMaxDepth,
-                        reservationTtlSeconds:
-                            config.analysisQueues.reservationTtlSeconds,
-                    }),
-            );
-            if (admission === "full") break;
-            if (admission === "queued") queued += 1;
-        } catch (error) {
-            log.error(
-                `   Failed to queue vibe embedding for ${track.id}:`,
-                error,
-            );
-        }
-    }
-
-    return queued;
 }
 
 /**
@@ -1071,14 +1019,6 @@ async function runPhase(
     if (await shouldHaltCycle()) return null;
     const result = await executor();
     return (await shouldHaltCycle()) ? null : result;
-}
-
-async function executeArtistsPhase(): Promise<number> {
-    return enrichArtistsBatch();
-}
-
-async function executeMoodTagsPhase(): Promise<number> {
-    return enrichTrackTagsBatch();
 }
 
 async function executeAudioPhase(): Promise<number> {
@@ -1190,19 +1130,11 @@ async function executeVibePhase(): Promise<number> {
         log.debug(`Cleaned up ${reset} stale vibe processing entries`);
     }
 
-    let audioQueue = 0;
-    try {
-        audioQueue = await withEnrichmentQueueRedisRetry(
-            "executeVibePhase.audioQueue.llen",
-            () => getRedis().llen("audio:analysis:queue"),
-        );
-    } catch (error) {
-        log.warn(
-            "Unable to read audio analysis queue length; skipping vibe phase this cycle",
-            error,
-        );
-        return 0;
-    }
+    const audioQueue = await readQueue(
+        "Unable to read audio analysis queue length, skipping vibe phase this cycle",
+        (client) => client.llen("audio:analysis:queue"),
+    );
+    if (audioQueue === null) return 0;
     if (audioQueue > AUDIO_QUEUE_VIBE_HIGH_WATER_MARK) {
         log.debug(
             `Skipping vibe phase - audio queue high-water mark exceeded (${audioQueue} queued, limit ${AUDIO_QUEUE_VIBE_HIGH_WATER_MARK})`,
@@ -1326,19 +1258,6 @@ async function loadEnrichmentProgress() {
     const artistPending =
         artistCounts.find((s) => s.enrichmentStatus === "pending")?._count || 0;
 
-    let clapQueueLength = 0;
-    try {
-        clapQueueLength = await withEnrichmentQueueRedisRetry(
-            "getEnrichmentProgress.clapQueueLength.llen",
-            () => getRedis().llen("audio:clap:queue"),
-        );
-    } catch (error) {
-        log.warn(
-            "Failed to read CLAP queue length while computing progress; assuming 0 for this sample",
-            error,
-        );
-    }
-
     const features = await featureDetection.getFeatures();
     const clapCompleted = Number(clapEmbeddingCount[0]?.count || 0);
     const clapFailed = clapFailedByStatus;
@@ -1350,6 +1269,11 @@ async function loadEnrichmentProgress() {
     const audioRequiredForFullCompletion = config.features.audioAnalysis;
     const clapRequiredForFullCompletion =
         audioRequiredForFullCompletion && features.vibeEmbeddings;
+    const clapQueueLength = clapRequiredForFullCompletion
+        ? await readQueue("Unable to read CLAP queue length", (client) =>
+              client.llen("audio:clap:queue"),
+          )
+        : 0;
     const artistProgress =
         artistTotal > 0 ? Math.round((artistCompleted / artistTotal) * 100) : 0;
     const trackTagsPending = Math.max(0, trackTotal - trackTagsEnriched);
@@ -1410,7 +1334,7 @@ async function loadEnrichmentProgress() {
             processing: clapProcessing,
             failed: clapFailed,
             progress:
-                clapPending > 0 || clapProcessing > 0 || clapQueueLength > 0
+                clapPending > 0 || clapProcessing > 0 || clapQueueLength !== 0
                     ? Math.min(clapProgress, 99)
                     : clapProgress,
             isBackground: true,
@@ -1429,16 +1353,8 @@ async function loadEnrichmentProgress() {
     };
 }
 
-/**
- * Trigger an immediate enrichment cycle (non-blocking)
- * Used when new tracks are added and we want to collect mood tags right away
- * instead of waiting for the 30s background interval
- */
-export async function triggerEnrichmentNow(): Promise<{
-    artists: number;
-    tracks: number;
-    audioQueued: number;
-}> {
+/** Request a cycle without waiting for the background interval. */
+export async function triggerEnrichmentNow(): Promise<CycleResult> {
     log.debug("Triggering immediate enrichment cycle...");
     enrichmentIdleBackoff.reset();
     enrichmentProgressMemo.invalidate();
@@ -1446,7 +1362,6 @@ export async function triggerEnrichmentNow(): Promise<{
     // Reset pause state when triggering enrichment
     cycleControl.resume();
 
-    // Set flag to bypass isRunning check (prevents race conditions)
     immediateEnrichmentRequested = true;
 
     return runEnrichmentCycleClaimed(false, "immediate enrichment cycle");
@@ -1467,10 +1382,7 @@ export async function reRunArtistsOnly(): Promise<{ count: number }> {
     immediateEnrichmentRequested = true;
 
     // Run full cycle but it will stop after artists phase if paused/stopped
-    const cycleResult = await runEnrichmentCycleClaimed(
-        false,
-        "artist-only enrichment cycle",
-    );
+    await runEnrichmentCycleClaimed(false, "artist-only enrichment cycle");
 
     return { count: result.count };
 }
@@ -1489,42 +1401,22 @@ export async function reRunMoodTagsOnly(): Promise<{ count: number }> {
     cycleControl.resume();
     immediateEnrichmentRequested = true;
 
-    const cycleResult = await runEnrichmentCycleClaimed(
-        false,
-        "mood-tag enrichment cycle",
-    );
+    await runEnrichmentCycleClaimed(false, "mood-tag enrichment cycle");
 
     return { count: result.count };
 }
 
-/**
- * Re-run audio analysis only
- * Cleans up stale jobs and queues for audio analysis
- */
+/** Clean up stale jobs and enqueue pending audio analysis. */
 export async function reRunAudioAnalysisOnly(): Promise<number> {
     log.debug("Re-running audio analysis only...");
     enrichmentProgressMemo.invalidate();
 
     await audioAnalysisCleanupService.cleanupStaleProcessing();
 
-    const tracks = await prisma.track.findMany({
-        where: { analysisStatus: "pending", ...ENRICHABLE_TRACK_WHERE },
-        select: { id: true },
-    });
-
-    log.debug(`Found ${tracks.length} tracks pending audio analysis`);
-
-    const queued = await queueAudioAnalysis();
-
-    log.debug(`Queued ${queued} tracks for audio analysis`);
-
-    return queued;
+    return queueAudioAnalysis();
 }
 
-/**
- * Re-run vibe embeddings only
- * Cleans up stale jobs and queues for vibe embeddings
- */
+/** Clean up stale jobs and enqueue missing embeddings. */
 export async function reRunVibeEmbeddingsOnly(): Promise<number> {
     log.debug("Re-running vibe embeddings only...");
     enrichmentProgressMemo.invalidate();
@@ -1605,4 +1497,3 @@ export const __unifiedEnrichmentTestables = {
         sessionFailureCount,
     }),
 };
-import { toErrorMessage } from "../utils/errors";

@@ -3,9 +3,12 @@ import { moodBucketService } from "../services/moodBucketService";
 import { enrichmentStateService } from "../services/enrichmentState";
 import { prisma } from "../utils/db";
 import { logger } from "../utils/logger";
+import { redisCommandFailure } from "../utils/ioredisCommand";
 import { scanRedisKeys } from "./enrichmentMixCache";
 
 const log = logger.child("Enrichment");
+
+type GetRedis = () => Redis | null;
 
 interface SessionFailures {
     artists: number;
@@ -24,13 +27,14 @@ interface Completion {
 /** Invalidate mixes once for each completed stage, leaving the marker unset on failure. */
 export async function clearCompletedMixes(
     stage: "core" | "full",
-    getRedis: () => Redis,
+    getRedis: GetRedis,
 ): Promise<void> {
     const marker = stage === "core" ? "coreCacheCleared" : "fullCacheCleared";
     const state = await enrichmentStateService.getState();
     if (state?.[marker]) return;
     try {
         const redis = getRedis();
+        if (!redis) return;
         const keys = await scanRedisKeys(redis, "mixes:*");
         if (keys.length > 0) {
             await redis.del(...keys);
@@ -40,7 +44,10 @@ export async function clearCompletedMixes(
         }
         await enrichmentStateService.updateState({ [marker]: true });
     } catch (error) {
-        log.error(`Failed to clear mix cache on ${stage} complete:`, error);
+        log.error("Failed to clear mix cache", {
+            stage,
+            reason: redisCommandFailure(error) ?? "unknown",
+        });
     }
 }
 
@@ -142,7 +149,7 @@ async function recordCompletion(summary: Completion): Promise<void> {
 /** Run the full-completion follow-ups only after all phases finished without a halt. */
 export async function completeEnrichment(
     summary: Completion,
-    getRedis: () => Redis,
+    getRedis: GetRedis,
 ): Promise<void> {
     await backfillPendingMoods();
     await clearCompletedMixes("full", getRedis);
