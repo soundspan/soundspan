@@ -31,19 +31,7 @@ const MIN_CONFIDENCE_THRESHOLD = 70;
 const TIDAL_UPGRADE_CONFIDENCE = 0.85;
 const TIDAL_UPGRADE_MATCH_BATCH_SIZE = 25;
 const TIDAL_USER_SCAN_BATCH_SIZE = 100;
-
-function tryDecryptOAuthJson(value: string): string {
-    try {
-        // Defer loading encryption module so tests without encryption env can still run.
-        // eslint-disable-next-line @typescript-eslint/no-require-imports
-        const { decrypt } = require("../utils/encryption") as {
-            decrypt: (text: string) => string;
-        };
-        return decrypt(value);
-    } catch {
-        return value;
-    }
-}
+const TIDAL_USER_SCAN_MAX_PAGES = 1_000;
 
 /** Counts produced by one bounded remote-to-local reconciliation run. */
 export interface ReconciliationResult {
@@ -258,8 +246,10 @@ class TrackReconciliationService {
     }
 
     private async getRestoredTidalUserId(): Promise<string | null> {
+        const signal = createReconciliationSignal();
         let cursorUserId: string | null = null;
-        while (true) {
+        for (let page = 0; page < TIDAL_USER_SCAN_MAX_PAGES; page++) {
+            signal.throwIfAborted();
             const usersWithTidal: Array<{
                 userId: string;
                 tidalOAuthJson: string | null;
@@ -278,35 +268,31 @@ class TrackReconciliationService {
                       }
                     : {}),
             });
-            if (usersWithTidal.length === 0) {
-                break;
+            signal.throwIfAborted();
+            const last = usersWithTidal.at(-1)?.userId;
+            if (!last) return null;
+            if (last === cursorUserId) {
+                log.warn("Stopped a repeated TIDAL credential page");
+                return null;
             }
 
-            for (const userWithTidal of usersWithTidal) {
-                if (!userWithTidal.tidalOAuthJson) {
-                    continue;
-                }
-
-                const oauthJson = tryDecryptOAuthJson(
-                    userWithTidal.tidalOAuthJson,
-                );
+            for (
+                let i = 0;
+                i < TIDAL_USER_SCAN_BATCH_SIZE && i < usersWithTidal.length;
+                i++
+            ) {
+                const { userId, tidalOAuthJson } = usersWithTidal[i];
+                if (!tidalOAuthJson) continue;
                 const restored = await tidalStreamingService.restoreOAuth(
-                    userWithTidal.userId,
-                    oauthJson,
+                    userId,
+                    tidalOAuthJson,
                 );
-                if (restored) {
-                    return userWithTidal.userId;
-                }
-
-                log.warn(
-                    `[YT->TIDAL] TIDAL credentials exist for ${userWithTidal.userId}, but session restore failed`,
-                );
+                signal.throwIfAborted();
+                if (restored) return userId;
             }
-
-            cursorUserId =
-                usersWithTidal[usersWithTidal.length - 1]?.userId ?? null;
+            cursorUserId = last;
         }
-
+        log.warn("Reached the TIDAL credential scan limit");
         return null;
     }
 

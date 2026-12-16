@@ -12,11 +12,44 @@
 import axios, { AxiosInstance } from "axios";
 import http from "node:http";
 import https from "node:https";
+import type { z } from "zod";
 import { config } from "../config";
 import { logger } from "../utils/logger";
 import { prisma } from "../utils/db";
-import { encrypt } from "../utils/encryption";
+import { decrypt, encrypt } from "../utils/encryption";
 import { cachedSingleflight } from "../utils/singleflight";
+import {
+    tidalAuthResponses,
+    tidalStoredCredentials,
+} from "./tidalAuthResponses";
+
+const authLog = logger.child("TidalStreaming");
+
+async function saveRefreshedCredential(
+    userId: string,
+    observed: string,
+    credentials: z.infer<typeof tidalStoredCredentials>,
+    reply: z.infer<typeof tidalAuthResponses.refresh>,
+): Promise<boolean> {
+    const updated = {
+        ...credentials,
+        access_token: reply.access_token,
+        tidal_user_id: reply.user_id,
+        user_id: reply.user_id,
+        country_code: reply.country_code,
+    };
+    // A new login can have the same tokens but a different encrypted envelope.
+    const result = await prisma.userSettings.updateMany({
+        where: { userId, tidalOAuthJson: observed },
+        data: { tidalOAuthJson: encrypt(JSON.stringify(updated)) },
+    });
+    if (result.count !== 1) {
+        authLog.warn("Skipped a superseded TIDAL credential update");
+        return false;
+    }
+    authLog.info("Saved refreshed TIDAL credentials");
+    return true;
+}
 
 /** Upper bound on match text fed to sanitizeQuery (CodeQL js/polynomial-redos). */
 const MAX_MATCH_QUERY_INPUT_LENGTH = 1024;
@@ -220,6 +253,7 @@ class TidalStreamingService {
         try {
             const userSettings = await prisma.userSettings.findUnique({
                 where: { userId },
+                select: { tidalOAuthJson: true },
             });
             const hasCredentials = !!userSettings?.tidalOAuthJson;
             return {
@@ -246,14 +280,15 @@ class TidalStreamingService {
     }
 
     /**
-     * Restore a user's OAuth credentials from the DB to the sidecar.
-     * Called lazily on the first streaming request for a session.
-     * If the sidecar refreshes an expired token, we update the DB.
+     * Restore the exact stored value. Only this service decrypts it and
+     * only a matching database row can accept a refreshed token.
      */
-    async restoreOAuth(userId: string, oauthJson: string): Promise<boolean> {
+    async restoreOAuth(userId: string, observed: string): Promise<boolean> {
         try {
-            const creds = JSON.parse(oauthJson);
-            const res = await this.client.post(
+            const creds = tidalStoredCredentials.parse(
+                JSON.parse(decrypt(observed)) as unknown,
+            );
+            const res = await this.client.post<unknown>(
                 `/user/auth/restore?user_id=${encodeURIComponent(userId)}`,
                 {
                     access_token: creds.access_token,
@@ -263,31 +298,26 @@ class TidalStreamingService {
                 },
             );
 
-            // If the sidecar refreshed the token, persist the new one
-            if (res.data?.refreshed && res.data?.access_token) {
-                const updatedCreds = {
-                    ...creds,
-                    access_token: res.data.access_token,
-                    tidal_user_id: res.data.user_id || creds.tidal_user_id,
-                    user_id: res.data.user_id || creds.user_id,
-                    country_code: res.data.country_code || creds.country_code,
-                };
-                const updatedJson = JSON.stringify(updatedCreds);
-                await prisma.userSettings.update({
-                    where: { userId },
-                    data: { tidalOAuthJson: encrypt(updatedJson) },
-                });
-                logger.info(
-                    `[TIDAL-STREAM] Refreshed and persisted new token for user ${userId}`,
+            const reply = tidalAuthResponses.restore.parse(res.data);
+            if (
+                creds.tidal_user_id &&
+                reply.user_id !== undefined &&
+                reply.user_id !== creds.tidal_user_id
+            ) {
+                authLog.warn(
+                    "TIDAL credential restore returned a different account",
                 );
+                return false;
             }
-
-            return res.data?.success === true;
-        } catch (err: any) {
-            logger.error(
-                `[TIDAL-STREAM] Failed to restore OAuth for user ${userId}:`,
-                err.response?.data || err.message,
+            if (!reply.refreshed) return true;
+            return await saveRefreshedCredential(
+                userId,
+                observed,
+                creds,
+                reply,
             );
+        } catch {
+            authLog.error("TIDAL credential restore failed");
             return false;
         }
     }
@@ -300,11 +330,8 @@ class TidalStreamingService {
             await this.client.post(
                 `/user/auth/clear?user_id=${encodeURIComponent(userId)}`,
             );
-        } catch (err: any) {
-            logger.warn(
-                `[TIDAL-STREAM] Failed to clear auth for user ${userId}:`,
-                err.response?.data || err.message,
-            );
+        } catch {
+            authLog.warn("TIDAL session clear failed");
         }
     }
 

@@ -24,7 +24,7 @@ import { z } from "zod";
 import { requireAuth, requireAuthOrToken } from "../middleware/auth";
 import { tidalStreamingService } from "../services/tidalStreaming";
 import { prisma } from "../utils/db";
-import { encrypt, decrypt } from "../utils/encryption";
+import { encrypt } from "../utils/encryption";
 import { logger } from "../utils/logger";
 import { trackMappingService } from "../services/trackMappingService";
 import { coalesceInFlightByKey } from "../utils/singleflight";
@@ -216,16 +216,9 @@ async function restoreTidalUserOAuth(
         return finishTidalOAuthRestore(userId, generation, false);
     }
 
-    let oauthJson: string;
-    try {
-        oauthJson = decrypt(userSettings.tidalOAuthJson);
-    } catch {
-        oauthJson = userSettings.tidalOAuthJson;
-    }
-
     const restored = await tidalStreamingService.restoreOAuth(
         userId,
-        oauthJson,
+        userSettings.tidalOAuthJson,
     );
     return finishTidalOAuthRestore(userId, generation, restored);
 }
@@ -295,7 +288,7 @@ async function persistTidalOAuthCredential(
         return false;
     }
 
-    await tidalStreamingService.restoreOAuth(userId, oauthJson);
+    await tidalStreamingService.restoreOAuth(userId, encryptedOAuth);
     if (!isCurrentTidalOAuthGeneration(userId, generation)) {
         await rollbackTidalOAuthCredential(userId);
         return false;

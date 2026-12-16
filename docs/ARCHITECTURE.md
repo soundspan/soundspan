@@ -116,6 +116,14 @@ Browser → GET /api/tidal-streaming/stream/:trackId
 
 Each user authenticates their own TIDAL account via device-code OAuth flow. Stream quality is per-user configurable. The backend looks up the user's encrypted OAuth credentials from `UserSettings.tidalOAuthJson`.
 
+Streaming, playlist imports and track reconciliation pass the stored value to
+one restore service. It applies the configured decryption policy and validates
+the credential and sidecar reply. A refreshed token replaces the stored value
+only if the listener and the original value still match. A disconnect,
+replacement or concurrent update prevents the write. The search for a usable
+TIDAL connection during track upgrades scans at most 1,000 pages of 100
+listeners under the reconciliation timeout.
+
 The sidecar keeps up to 50 authenticated browse sessions and 1,000 stream
 manifests. Stream entries expire after ten minutes. Restoring, refreshing or
 clearing a connection retires both sets of entries for that listener.

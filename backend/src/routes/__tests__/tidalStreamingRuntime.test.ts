@@ -227,7 +227,7 @@ describe("tidal streaming route runtime", () => {
         });
         expect(tidalStreamingService.restoreOAuth).toHaveBeenCalledWith(
             "u1",
-            '{"access_token":"abc"}',
+            'enc:{"access_token":"abc"}',
         );
     });
 
@@ -815,7 +815,7 @@ describe("tidal streaming route runtime", () => {
         expect(res.body).toEqual({ tracks: [] });
         expect(tidalStreamingService.restoreOAuth).toHaveBeenCalledWith(
             "u1",
-            '{"access_token":"abc"}',
+            'enc:{"access_token":"abc"}',
         );
     });
 

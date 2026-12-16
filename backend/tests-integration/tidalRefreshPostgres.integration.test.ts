@@ -1,6 +1,6 @@
 import type { Client } from "pg";
 import { prisma } from "../src/utils/db";
-import { decrypt } from "../src/utils/encryption";
+import { decrypt, encrypt } from "../src/utils/encryption";
 import { isV2Envelope } from "../src/utils/encryptedColumns";
 import {
     applyScaleMigrations,
@@ -24,6 +24,7 @@ jest.mock("../src/utils/systemSettings", () => ({
 }));
 
 import { tidalService } from "../src/services/tidal";
+import { tidalStreamingService } from "../src/services/tidalStreaming";
 
 const integrationUrl = process.env.INTEGRATION_DATABASE_URL;
 const databaseName = process.env.VIBE_INTEGRATION_DATABASE;
@@ -236,7 +237,129 @@ function testConcurrentSearches() {
     });
 }
 
-describeWithPostgres("TIDAL admin refresh", () => {
+const userId = "listener";
+const savedSession = JSON.stringify({
+    access_token: "original",
+    refresh_token: "saved",
+    tidal_user_id: "42",
+    country_code: "US",
+    username: "listener",
+});
+const restored = {
+    data: {
+        success: true,
+        refreshed: true,
+        access_token: "renewed",
+        user_id: "42",
+        country_code: "CA",
+    },
+};
+
+async function setSession(tidalOAuthJson: string | null) {
+    await prisma.userSettings.upsert({
+        where: { userId },
+        create: { userId, tidalOAuthJson },
+        update: { tidalOAuthJson },
+    });
+}
+
+async function getSession() {
+    const row = await prisma.userSettings.findUniqueOrThrow({
+        where: { userId },
+        select: { tidalOAuthJson: true },
+    });
+    return row.tidalOAuthJson;
+}
+
+function testListenerWrites() {
+    it.each(["clear", "replacement", "identical sign-in"])(
+        "a late listener refresh cannot undo the %s",
+        async (change) => {
+            const before = encrypt(savedSession);
+            await setSession(before);
+            const next =
+                change === "clear"
+                    ? null
+                    : encrypt(
+                          change === "replacement"
+                              ? savedSession.replace("42", "77")
+                              : savedSession,
+                      );
+            mockPost.mockImplementationOnce(async () => {
+                await setSession(next);
+                return restored;
+            });
+            const result = await tidalStreamingService.restoreOAuth(
+                userId,
+                before,
+            );
+            expect(mockPost).toHaveBeenCalledTimes(1);
+            expect(result).toBe(false);
+            expect(await getSession()).toBe(next);
+        },
+    );
+
+    it("only one renewal can update the same listener credentials", async () => {
+        const before = encrypt(savedSession);
+        await setSession(before);
+        mockPost.mockResolvedValue(restored);
+        const renew = () => tidalStreamingService.restoreOAuth(userId, before);
+        expect((await Promise.all([renew(), renew()])).sort()).toEqual([
+            false,
+            true,
+        ]);
+        expect(JSON.parse(decrypt((await getSession()) ?? ""))).toMatchObject({
+            access_token: "renewed",
+            username: "listener",
+            country_code: "CA",
+        });
+    });
+}
+
+function testLegacyListenerCredentials() {
+    it("cannot recreate a disconnected session on a delayed legacy upgrade", async () => {
+        await setSession(savedSession);
+        mockPost.mockImplementationOnce(async () => {
+            await setSession(null);
+            return restored;
+        });
+        const result = await tidalStreamingService.restoreOAuth(
+            userId,
+            savedSession,
+        );
+        expect(await getSession()).toBeNull();
+        expect(result).toBe(false);
+    });
+
+    it("rewrites accepted legacy JSON with authenticated encryption", async () => {
+        await setSession(savedSession);
+        mockPost.mockResolvedValueOnce(restored);
+        expect(
+            await tidalStreamingService.restoreOAuth(userId, savedSession),
+        ).toBe(true);
+        expect(isV2Envelope(await getSession())).toBe(true);
+    });
+
+    it("respects the fail-closed setting for plaintext rows", async () => {
+        const previous = process.env.SETTINGS_DECRYPT_FAIL_CLOSED;
+        process.env.SETTINGS_DECRYPT_FAIL_CLOSED = "true";
+        try {
+            await setSession(savedSession);
+            mockPost.mockResolvedValueOnce(restored);
+            expect(
+                await tidalStreamingService.restoreOAuth(userId, savedSession),
+            ).toBe(false);
+            expect(mockPost).not.toHaveBeenCalled();
+            expect(await getSession()).toBe(savedSession);
+        } finally {
+            if (previous === undefined)
+                delete process.env.SETTINGS_DECRYPT_FAIL_CLOSED;
+            else process.env.SETTINGS_DECRYPT_FAIL_CLOSED = previous;
+        }
+    });
+}
+
+describeWithPostgres("TIDAL refresh", () => {
     let admin: Client | undefined;
     beforeAll(async () => {
         const url = process.env.DATABASE_URL;
@@ -245,6 +368,7 @@ describeWithPostgres("TIDAL admin refresh", () => {
         }
         admin = await createScaleDatabase(integrationUrl, databaseName);
         await applyScaleMigrations(url);
+        await prisma.user.create({ data: { id: userId, username: userId } });
         await prisma.systemSettings.upsert({
             where: { id: "default" },
             create: { id: "default" },
@@ -262,4 +386,6 @@ describeWithPostgres("TIDAL admin refresh", () => {
     describe("credential changes", testRefreshOrdering);
     describe("refresh contention", testRefreshContention);
     describe("concurrent searches", testConcurrentSearches);
+    describe("listener credential writes", testListenerWrites);
+    describe("legacy listener credentials", testLegacyListenerCredentials);
 });

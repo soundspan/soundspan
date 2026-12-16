@@ -14,10 +14,12 @@ const mockPrisma = {
     userSettings: {
         findUnique: jest.fn(),
         update: jest.fn(),
+        updateMany: jest.fn(),
     },
 };
 
 const mockEncrypt = jest.fn((value: string) => `enc:${value}`);
+const mockDecrypt = jest.fn((value: string) => value.replace(/^enc:/, ""));
 
 const mockLogger = {
     debug: jest.fn(),
@@ -80,10 +82,11 @@ jest.mock("../../utils/db", () => ({
 
 jest.mock("../../utils/encryption", () => ({
     encrypt: mockEncrypt,
+    decrypt: mockDecrypt,
 }));
 
 jest.mock("../../utils/logger", () => ({
-    logger: mockLogger,
+    logger: { ...mockLogger, child: () => mockLogger },
 }));
 
 import { tidalStreamingService } from "../tidalStreaming";
@@ -172,6 +175,9 @@ describe("tidal streaming service", () => {
         mockPrisma.systemSettings.findUnique.mockReset();
         mockPrisma.userSettings.findUnique.mockReset();
         mockPrisma.userSettings.update.mockReset();
+        mockPrisma.userSettings.updateMany
+            .mockReset()
+            .mockResolvedValue({ count: 1 });
         mockConfig.internalApiSecret = undefined;
         mockConfig.tidal = { sidecarUrl: "http://127.0.0.1:8585" };
         mockConfig.nodeEnv = "test";
@@ -353,6 +359,7 @@ describe("tidal streaming service", () => {
                 },
             );
             expect(mockPrisma.userSettings.update).not.toHaveBeenCalled();
+            expect(mockPrisma.userSettings.updateMany).not.toHaveBeenCalled();
             expect(mockEncrypt).not.toHaveBeenCalled();
         });
 
@@ -375,7 +382,10 @@ describe("tidal streaming service", () => {
             });
 
             await expect(
-                tidalStreamingService.restoreOAuth("user-1", oauthJson),
+                tidalStreamingService.restoreOAuth(
+                    "user-1",
+                    `enc:${oauthJson}`,
+                ),
             ).resolves.toBe(true);
 
             expect(mockEncrypt).toHaveBeenCalledTimes(1);
@@ -389,15 +399,100 @@ describe("tidal streaming service", () => {
                     country_code: "CA",
                 }),
             );
-            expect(mockPrisma.userSettings.update).toHaveBeenCalledWith({
-                where: { userId: "user-1" },
+            expect(mockPrisma.userSettings.updateMany).toHaveBeenCalledWith({
+                where: { userId: "user-1", tidalOAuthJson: `enc:${oauthJson}` },
                 data: { tidalOAuthJson: `enc:${persistedJson}` },
             });
             expect(mockLogger.info).toHaveBeenCalledWith(
-                expect.stringContaining(
-                    "[TIDAL-STREAM] Refreshed and persisted new token for user user-1",
-                ),
+                "Saved refreshed TIDAL credentials",
             );
+        });
+
+        it.each([
+            {},
+            { access_token: "a" },
+            { access_token: "  ", refresh_token: "r" },
+            { access_token: "a", refresh_token: [] },
+            { access_token: "a", refresh_token: "r", tidal_user_id: {} },
+        ])(
+            "rejects malformed saved credentials %# before posting",
+            async (value) => {
+                mockClient.post.mockResolvedValueOnce({
+                    data: { success: true },
+                });
+                expect(
+                    await tidalStreamingService.restoreOAuth(
+                        "u1",
+                        JSON.stringify(value),
+                    ),
+                ).toBe(false);
+                expect(mockClient.post).not.toHaveBeenCalled();
+                expect(
+                    mockPrisma.userSettings.updateMany,
+                ).not.toHaveBeenCalled();
+            },
+        );
+
+        const original = JSON.stringify({
+            access_token: "old",
+            refresh_token: "fixture",
+            tidal_user_id: "42",
+        });
+        const refreshed = {
+            success: true,
+            refreshed: true,
+            user_id: "42",
+            country_code: "CA",
+            access_token: "fresh",
+        };
+        it.each([
+            { ...refreshed, success: false },
+            { ...refreshed, refreshed: "true" },
+            { ...refreshed, access_token: "  " },
+            { ...refreshed, country_code: {} },
+            { ...refreshed, user_id: "different" },
+            { success: true, refreshed: true },
+            { success: true, user_id: "different" },
+        ])(
+            "rejects an inconsistent restore reply %# without writing",
+            async (data) => {
+                mockClient.post.mockResolvedValueOnce({ data });
+                expect(
+                    await tidalStreamingService.restoreOAuth("u1", original),
+                ).toBe(false);
+                expect(mockEncrypt).not.toHaveBeenCalled();
+                expect(mockPrisma.userSettings.update).not.toHaveBeenCalled();
+                expect(
+                    mockPrisma.userSettings.updateMany,
+                ).not.toHaveBeenCalled();
+            },
+        );
+
+        it("does not fall back to plaintext when decryption rejects it", async () => {
+            mockDecrypt.mockImplementationOnce(() => {
+                throw new Error("cipher-marker");
+            });
+            mockClient.post.mockResolvedValueOnce({ data: refreshed });
+            expect(
+                await tidalStreamingService.restoreOAuth("u1", original),
+            ).toBe(false);
+            expect(mockClient.post).not.toHaveBeenCalled();
+            expect(mockLogger.error).toHaveBeenCalledWith(
+                "TIDAL credential restore failed",
+            );
+        });
+
+        it("reports a lost credential update without retrying the write", async () => {
+            mockPrisma.userSettings.updateMany.mockResolvedValueOnce({
+                count: 0,
+            });
+            mockClient.post.mockResolvedValueOnce({ data: refreshed });
+            expect(
+                await tidalStreamingService.restoreOAuth("u1", original),
+            ).toBe(false);
+            expect(mockPrisma.userSettings.updateMany).toHaveBeenCalledTimes(1);
+            expect(mockPrisma.userSettings.update).not.toHaveBeenCalled();
+            expect(mockLogger.info).not.toHaveBeenCalled();
         });
 
         it("returns false and logs when OAuth restoration fails", async () => {
@@ -414,10 +509,7 @@ describe("tidal streaming service", () => {
             ).resolves.toBe(false);
 
             expect(mockLogger.error).toHaveBeenCalledWith(
-                expect.stringContaining(
-                    "[TIDAL-STREAM] Failed to restore OAuth for user user-err:",
-                ),
-                { error: "invalid token" },
+                "TIDAL credential restore failed",
             );
         });
 
@@ -438,10 +530,7 @@ describe("tidal streaming service", () => {
                 tidalStreamingService.clearAuth("clear-user"),
             ).resolves.toBeUndefined();
             expect(mockLogger.warn).toHaveBeenCalledWith(
-                expect.stringContaining(
-                    "[TIDAL-STREAM] Failed to clear auth for user clear-user:",
-                ),
-                "clear failed",
+                "TIDAL session clear failed",
             );
         });
     });
