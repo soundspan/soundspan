@@ -134,6 +134,29 @@ describe("vibe embedding coverage refresh", () => {
         });
     });
 
+    it("retains a prior sample on the Prisma 7 adapter cancellation", async () => {
+        const previous = { embedded: 4, pending: 2, failed: 0 };
+        mockTransaction.mockRejectedValueOnce({
+            code: "P2010",
+            meta: { driverAdapterError: { cause: { code: "57014" } } },
+        });
+        await expect(
+            refreshVibeEmbeddingCoverage("target-space", previous),
+        ).resolves.toBe(previous);
+        expect(mockCollectionErrorInc).toHaveBeenCalledTimes(1);
+        expect(mockSetCoverage).not.toHaveBeenCalled();
+    });
+
+    it("propagates a shutdown without masking it as a stale sample", async () => {
+        const error = { code: "P2010", meta: { code: "57P01" } };
+        mockTransaction.mockRejectedValueOnce(error);
+        await expect(refreshVibeEmbeddingCoverage("target-space")).rejects.toBe(
+            error,
+        );
+        expect(mockCollectionErrorInc).not.toHaveBeenCalled();
+        expect(mockSetCoverage).not.toHaveBeenCalled();
+    });
+
     it("retains the previous sample when the bounded query times out", async () => {
         const previous = { embedded: 10, pending: 5, failed: 1 };
         mockTrackCount.mockResolvedValueOnce(12);

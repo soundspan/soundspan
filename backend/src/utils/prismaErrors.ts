@@ -23,9 +23,13 @@ function constraintNames(value: unknown): string[] {
     ];
 }
 
+function adapterCause(meta: ErrorRecord | null): ErrorRecord | null {
+    const adapter = asRecord(meta?.driverAdapterError);
+    return asRecord(adapter?.cause);
+}
+
 function foreignKeyNames(meta: ErrorRecord): string[] {
-    const driverAdapterError = asRecord(meta.driverAdapterError);
-    const cause = asRecord(driverAdapterError?.cause);
+    const cause = adapterCause(meta);
     // The adapter nests the constraint under driverAdapterError.cause; the classic engine used flat keys.
     return [
         ...constraintNames(meta.constraint),
@@ -40,6 +44,18 @@ function foreignKeyNames(meta: ErrorRecord): string[] {
 export function hasErrorCode(error: unknown, code: string): boolean {
     const record = asRecord(error);
     return record?.code === code;
+}
+
+/**
+ * Recognize query_canceled (57014) from pg, classic Prisma and adapter-pg.
+ * ANN and coverage callers own timeout policy. The code alone cannot tell
+ * a statement timeout from an explicit cancellation.
+ */
+export function isPostgresQueryCanceled(error: unknown): boolean {
+    const code = "57014";
+    if (hasErrorCode(error, code)) return true;
+    const meta = asRecord(asRecord(error)?.meta);
+    return hasErrorCode(meta, code) || hasErrorCode(adapterCause(meta), code);
 }
 
 /** Return whether a P2003 identifies the requested foreign-key constraint. */

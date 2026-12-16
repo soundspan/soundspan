@@ -1,6 +1,7 @@
 import { metricsRegistry, setVibeEmbeddingCoverage } from "../metrics";
 import type { VibeEmbeddingCoverage } from "../metrics/vibeEmbedMetrics";
 import { prisma } from "../utils/db";
+import { isPostgresQueryCanceled } from "../utils/prismaErrors";
 import { logger } from "../utils/logger";
 import { getVibeEmbeddingTargetSpaceId } from "./embeddingSpaces";
 import { vibeEmbeddingEligibleTrackWhere } from "./vibeEmbeddingEligibility";
@@ -11,7 +12,6 @@ interface CoverageRefresherDependencies {
 }
 
 const COVERAGE_STATEMENT_TIMEOUT_MS = 10_000;
-const STATEMENT_TIMEOUT_SQLSTATE = "57014";
 const COLLECTION_ERRORS_METRIC = "soundspan_metrics_collection_errors_total";
 const log =
     typeof (logger as { child?: unknown }).child === "function"
@@ -23,26 +23,6 @@ class VibeEmbeddingCoverageTimeoutError extends Error {
         super("Vibe embedding coverage sampling timed out", { cause });
         this.name = "VibeEmbeddingCoverageTimeoutError";
     }
-}
-
-function nestedErrorCode(candidate: unknown): string | undefined {
-    if (typeof candidate !== "object" || candidate === null) return undefined;
-    const code = (candidate as Record<string, unknown>).code;
-    return typeof code === "string" ? code : undefined;
-}
-
-function isStatementTimeout(error: unknown): boolean {
-    if (nestedErrorCode(error) === STATEMENT_TIMEOUT_SQLSTATE) return true;
-    if (typeof error !== "object" || error === null) return false;
-    const meta = (error as Record<string, unknown>).meta;
-    if (nestedErrorCode(meta) === STATEMENT_TIMEOUT_SQLSTATE) return true;
-    if (typeof meta !== "object" || meta === null) return false;
-    const adapter = (meta as Record<string, unknown>).driverAdapterError;
-    if (typeof adapter !== "object" || adapter === null) return false;
-    return (
-        nestedErrorCode((adapter as Record<string, unknown>).cause) ===
-        STATEMENT_TIMEOUT_SQLSTATE
-    );
 }
 
 function recordCoverageCollectionError(): void {
@@ -107,7 +87,7 @@ export async function loadVibeEmbeddingCoverage(
         );
         return { embedded, failed, pending };
     } catch (error) {
-        if (!isStatementTimeout(error)) throw error;
+        if (!isPostgresQueryCanceled(error)) throw error;
         recordCoverageCollectionError();
         log.warn("Vibe embedding coverage sampling timed out", {
             targetSpaceId: resolvedTargetSpaceId,

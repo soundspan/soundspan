@@ -1,6 +1,35 @@
-import { hasErrorCode, isForeignKeyViolationOn } from "../prismaErrors";
+import {
+    hasErrorCode,
+    isForeignKeyViolationOn,
+    isPostgresQueryCanceled,
+} from "../prismaErrors";
 
 const AUDIOBOOK_PROGRESS_FK = "AudiobookProgress_audiobookshelfId_fkey";
+
+describe("PostgreSQL query cancellation", () => {
+    it.each([
+        { code: "57014" },
+        { code: "P2010", meta: { code: "57014" } },
+        { meta: { driverAdapterError: { cause: { code: "57014" } } } },
+    ])("accepts the driver or Prisma cancellation envelope", (error) => {
+        expect(isPostgresQueryCanceled(error)).toBe(true);
+    });
+    it.each([
+        null,
+        "57014",
+        new Error("SQLSTATE 57014"),
+        { code: 57014 },
+        { code: "P2010", meta: { code: "57P01" } },
+        { meta: { driverAdapterError: { cause: { code: 57014 } } } },
+        { meta: { driverAdapterError: { cause: null } } },
+        { cause: { code: "57014" } },
+    ])(
+        "leaves unrelated codes and malformed metadata to the caller",
+        (error) => {
+            expect(isPostgresQueryCanceled(error)).toBe(false);
+        },
+    );
+});
 
 describe("prisma error helpers", () => {
     it("matches a Prisma error code without assuming an Error instance", () => {
