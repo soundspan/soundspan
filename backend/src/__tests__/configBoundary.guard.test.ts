@@ -16,7 +16,6 @@ const ALLOWLIST = [
     "workers/index.ts",
     "workers/organizeSingles.ts",
     "workers/processors/discoverProcessor.ts",
-    "workers/trackMappingStaleness.ts",
 ] as const;
 
 const SOURCE_ROOT = path.resolve(__dirname, "..");

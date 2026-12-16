@@ -1071,6 +1071,13 @@ export const config = {
                 15 * 60 * 1000,
             );
         },
+        get trackMappingStalenessIntervalMs(): number {
+            return boundedPositiveIntEnvOr(
+                process.env.TRACK_MAPPING_STALENESS_INTERVAL_MS,
+                6 * 60 * 60 * 1000,
+                2_147_483_647,
+            );
+        },
         get trackReconciliationMaxRows(): number {
             return boundedPositiveIntEnvOr(
                 process.env.TRACK_RECONCILIATION_MAX_ROWS,

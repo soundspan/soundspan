@@ -1,333 +1,234 @@
-describe("trackMappingStaleness worker", () => {
-    const originalEnv = process.env;
+import type { Prisma } from "@prisma/client";
 
-    afterEach(() => {
-        process.env = originalEnv;
-        jest.useRealTimers();
-        jest.resetModules();
-        jest.clearAllMocks();
+function candidate(id: string, provider: "tidal" | "youtube" = "tidal") {
+    return {
+        id,
+        trackId: "local-" + id,
+        trackTidalId: provider === "tidal" ? "tidal-" + id : null,
+        trackYtMusicId: provider === "youtube" ? "video-" + id : null,
+    };
+}
+
+function loadWorker(trackMappingStalenessIntervalMs = 1000) {
+    const logger = {
+        info: jest.fn(),
+        warn: jest.fn(),
+        error: jest.fn(),
+        child: jest.fn(),
+        debug: jest.fn(),
+    };
+    logger.child.mockReturnValue(logger);
+    const findMany = jest.fn().mockResolvedValue([]);
+    const updateMany = jest.fn().mockResolvedValue({ count: 1 });
+    jest.doMock("../../utils/logger", () => ({ logger }));
+    jest.doMock("../../utils/db", () => ({
+        prisma: { trackMapping: { findMany, updateMany } },
+    }));
+    jest.doMock("../../config", () => ({
+        config: { workers: { trackMappingStalenessIntervalMs } },
+    }));
+    const {
+        startTrackMappingStalenessWorker: start,
+        stopTrackMappingStalenessWorker: stop,
+    } = jest.requireActual<typeof import("../trackMappingStaleness")>(
+        "../trackMappingStaleness",
+    );
+    const timer = jest.spyOn(global, "setInterval");
+    return { logger, findMany, updateMany, start, stop, timer };
+}
+
+const missing = {
+    stale: false,
+    OR: [
+        { trackTidalId: { not: null }, trackTidal: { isNot: {} } },
+        { trackYtMusicId: { not: null }, trackYtMusic: { isNot: {} } },
+    ],
+} satisfies Prisma.TrackMappingWhereInput;
+
+beforeEach(() => {
+    jest.useFakeTimers();
+});
+afterEach(() => {
+    jest.restoreAllMocks();
+    jest.useRealTimers();
+    jest.resetModules();
+});
+
+it("starts once, uses the configured interval and stops the timer", async () => {
+    const worker = loadWorker(1500);
+    worker.start();
+    worker.start();
+    expect(worker.timer).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(1499);
+    expect(worker.findMany).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(worker.findMany).toHaveBeenCalledTimes(2);
+    worker.stop();
+    worker.stop();
+    expect(jest.getTimerCount()).toBe(0);
+});
+
+it("filters missing targets before the page limit and rechecks each exact link", async () => {
+    const worker = loadWorker();
+    const first = candidate("a");
+    const second = candidate("b", "youtube");
+    worker.findMany.mockResolvedValueOnce([first, second]);
+    worker.updateMany.mockResolvedValueOnce({ count: 0 });
+    worker.start();
+    await jest.advanceTimersByTimeAsync(0);
+    expect(worker.findMany).toHaveBeenCalledWith({
+        where: missing,
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        take: 100,
+        select: {
+            id: true,
+            createdAt: true,
+            trackId: true,
+            trackTidalId: true,
+            trackYtMusicId: true,
+        },
     });
-
-    async function flushMicrotasks(): Promise<void> {
-        await Promise.resolve();
-        await Promise.resolve();
-    }
-
-    function loadWorker(options?: { env?: Record<string, string> }) {
-        process.env = {
-            ...originalEnv,
-            ...options?.env,
-        };
-
-        const logger = {
-            info: jest.fn(),
-            warn: jest.fn(),
-            error: jest.fn(),
-            child: jest.fn(),
-        };
-        logger.child.mockReturnValue(logger);
-        const findMany = jest.fn();
-        const markStale = jest.fn();
-
-        jest.doMock("../../utils/logger", () => ({ logger }));
-        jest.doMock("../../utils/db", () => ({
-            prisma: {
-                trackMapping: {
-                    findMany,
-                },
-            },
-        }));
-        jest.doMock("../../services/trackMappingService", () => ({
-            trackMappingService: {
-                markStale,
-            },
-        }));
-
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const module = require("../trackMappingStaleness");
-
-        return {
-            module: module as {
-                startTrackMappingStalenessWorker: () => void;
-                stopTrackMappingStalenessWorker: () => void;
-            },
-            logger,
-            findMany,
-            markStale,
-        };
-    }
-
-    it("starts once, parses interval, and marks stale mappings with missing targets", async () => {
-        jest.useFakeTimers();
-        const setIntervalSpy = jest.spyOn(global, "setInterval");
-        const { module, logger, findMany, markStale } = loadWorker({
-            env: { TRACK_MAPPING_STALENESS_INTERVAL_MS: "1500" },
-        });
-
-        findMany.mockResolvedValueOnce([
+    expect(worker.updateMany.mock.calls).toEqual(
+        [first, second].map((row) => [
             {
-                id: "mapping-stale",
-                trackTidalId: "tidal-1",
-                trackYtMusicId: null,
-                trackTidal: null,
-                trackYtMusic: null,
+                where: { ...missing, ...row },
+                data: { stale: true, staleAt: expect.any(Date) },
             },
+        ]),
+    );
+    expect(worker.logger.info).toHaveBeenCalledWith(
+        "Track mapping check complete",
+        { marked: 1, failed: 0 },
+    );
+    worker.stop();
+});
+
+it("does not repeat healthy rows or carry an offset when pending records drain", async () => {
+    const worker = loadWorker();
+    const healthy = Array.from({ length: 100 }, (_, i) => candidate(String(i)));
+    const pending = Array.from({ length: 101 }, (_, i) =>
+        candidate("missing-" + i),
+    );
+    worker.findMany.mockImplementation(async ({ where, take }) => {
+        const rows = where.OR ? pending : [...healthy, ...pending];
+        return rows.slice(0, take);
+    });
+    worker.updateMany.mockImplementation(async ({ where }) => {
+        const idx = pending.findIndex((r) => r.id === where.id);
+        if (idx < 0) throw new Error("unexpected healthy row");
+        pending.splice(idx, 1);
+        return { count: 1 };
+    });
+    worker.start();
+    await jest.advanceTimersByTimeAsync(0);
+    expect(pending).toHaveLength(1);
+    worker.stop();
+    worker.start();
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(pending).toHaveLength(0);
+    expect(worker.updateMany).toHaveBeenCalledTimes(101);
+    worker.stop();
+});
+
+it("advances past a failed page with tied creation times and wraps", async () => {
+    const worker = loadWorker();
+    const createdAt = new Date("2026-01-01T00:00:00.000Z");
+    const blocked = Array.from({ length: 100 }, (_, i) => ({
+        ...candidate("first-" + String(i).padStart(2, "0")),
+        createdAt,
+    }));
+    const last = { ...candidate("last"), createdAt };
+    worker.findMany.mockImplementation(async ({ where }) =>
+        where.AND ? [last] : blocked,
+    );
+    worker.updateMany.mockImplementation(async ({ where }) => {
+        if (where.id !== last.id) throw new Error("row unavailable");
+        return { count: 1 };
+    });
+    worker.start();
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(worker.findMany.mock.calls[1][0].where).toEqual({
+        ...missing,
+        AND: [
             {
-                id: "mapping-valid",
-                trackTidalId: null,
-                trackYtMusicId: null,
-                trackTidal: null,
-                trackYtMusic: null,
+                OR: [
+                    { createdAt: { gt: createdAt } },
+                    { createdAt, id: { gt: "first-99" } },
+                ],
             },
-        ]);
-        markStale.mockResolvedValue(undefined);
-
-        module.startTrackMappingStalenessWorker();
-        await flushMicrotasks();
-        module.startTrackMappingStalenessWorker();
-
-        expect(setIntervalSpy).toHaveBeenCalledTimes(1);
-        expect(setIntervalSpy).toHaveBeenCalledWith(expect.any(Function), 1500);
-        expect(findMany).toHaveBeenCalledWith({
-            where: { stale: false },
-            select: {
-                id: true,
-                trackTidalId: true,
-                trackYtMusicId: true,
-                trackTidal: {
-                    select: { id: true },
-                },
-                trackYtMusic: {
-                    select: { id: true },
-                },
-            },
-            orderBy: { createdAt: "asc" },
-            take: 100,
-        });
-        expect(markStale).toHaveBeenCalledTimes(1);
-        expect(markStale).toHaveBeenCalledWith("mapping-stale");
-        expect(logger.info).toHaveBeenCalledWith(
-            "Marked 1 stale track mappings",
-        );
-        expect(logger.info).toHaveBeenCalledWith(
-            "Worker started (intervalMs=1500)",
-        );
-
-        module.stopTrackMappingStalenessWorker();
+        ],
     });
+    expect(worker.updateMany.mock.calls[100][0].where.id).toBe(last.id);
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(worker.findMany.mock.calls[2][0].where).toEqual(missing);
+    expect(worker.updateMany).toHaveBeenCalledTimes(201);
+    worker.stop();
+});
 
-    it("falls back to default interval when env is invalid", async () => {
-        jest.useFakeTimers();
-        const setIntervalSpy = jest.spyOn(global, "setInterval");
-        const { module, findMany } = loadWorker({
-            env: { TRACK_MAPPING_STALENESS_INTERVAL_MS: "invalid" },
-        });
-        findMany.mockResolvedValueOnce([]);
+it("does not widen an update for a malformed candidate", async () => {
+    const worker = loadWorker();
+    worker.findMany.mockResolvedValueOnce([
+        { ...candidate("a"), id: undefined },
+        { ...candidate("b"), trackTidalId: null },
+        { ...candidate("c"), trackId: undefined },
+        candidate("d"),
+    ]);
+    worker.start();
+    await jest.advanceTimersByTimeAsync(0);
+    expect(worker.updateMany).toHaveBeenCalledTimes(1);
+    expect(worker.updateMany.mock.calls[0][0].where.id).toBe("d");
+    expect(worker.logger.warn).toHaveBeenCalledWith(
+        "Track mapping check incomplete",
+        { marked: 1, failed: 3 },
+    );
+    worker.stop();
+});
 
-        module.startTrackMappingStalenessWorker();
-        await flushMicrotasks();
+it("continues after one update fails and counts only successful updates", async () => {
+    const worker = loadWorker();
+    worker.findMany.mockResolvedValueOnce([
+        candidate("a"),
+        candidate("b", "youtube"),
+    ]);
+    worker.updateMany.mockRejectedValueOnce(new Error("private row details"));
+    worker.start();
+    await jest.advanceTimersByTimeAsync(0);
+    expect(worker.updateMany).toHaveBeenCalledTimes(2);
+    expect(worker.logger.warn).toHaveBeenCalledWith(
+        "Track mapping check incomplete",
+        { marked: 1, failed: 1 },
+    );
+    worker.stop();
+});
 
-        expect(setIntervalSpy).toHaveBeenCalledWith(
-            expect.any(Function),
-            6 * 60 * 60 * 1000,
-        );
+it("retries a failed read next time without logging its details", async () => {
+    const worker = loadWorker();
+    worker.findMany.mockRejectedValueOnce(new Error("private query details"));
+    worker.start();
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(worker.logger.error).toHaveBeenCalledWith(
+        "Track mapping check failed",
+    );
+    expect(worker.findMany).toHaveBeenCalledTimes(2);
+    expect(worker.updateMany).not.toHaveBeenCalled();
+    worker.stop();
+});
 
-        module.stopTrackMappingStalenessWorker();
-    });
-
-    it("always queries from the first page on each interval run", async () => {
-        jest.useFakeTimers();
-        const { module, findMany } = loadWorker({
-            env: { TRACK_MAPPING_STALENESS_INTERVAL_MS: "1000" },
-        });
-
-        findMany
-            .mockResolvedValueOnce([
-                {
-                    id: "first-page",
-                    trackTidalId: null,
-                    trackYtMusicId: null,
-                    trackTidal: null,
-                    trackYtMusic: null,
-                },
-            ])
-            .mockResolvedValueOnce([])
-            .mockResolvedValueOnce([]);
-
-        module.startTrackMappingStalenessWorker();
-        await flushMicrotasks();
-
-        await jest.advanceTimersByTimeAsync(1000);
-        await flushMicrotasks();
-
-        await jest.advanceTimersByTimeAsync(1000);
-        await flushMicrotasks();
-
-        expect(findMany).toHaveBeenCalledTimes(3);
-        for (const call of findMany.mock.calls) {
-            expect(call[0]).toEqual(
-                expect.objectContaining({
-                    take: 100,
-                    orderBy: { createdAt: "asc" },
-                }),
-            );
-            expect(Object.prototype.hasOwnProperty.call(call[0], "skip")).toBe(
-                false,
-            );
-        }
-
-        module.stopTrackMappingStalenessWorker();
-    });
-
-    it("warns and continues when marking stale mappings fails", async () => {
-        jest.useFakeTimers();
-        const { module, logger, findMany, markStale } = loadWorker({
-            env: { TRACK_MAPPING_STALENESS_INTERVAL_MS: "1000" },
-        });
-
-        const staleError = new Error("mark-stale-failed");
-        findMany.mockResolvedValueOnce([
-            {
-                id: "mapping-1",
-                trackTidalId: "tidal-1",
-                trackYtMusicId: null,
-                trackTidal: null,
-                trackYtMusic: null,
-            },
-            {
-                id: "mapping-2",
-                trackTidalId: null,
-                trackYtMusicId: "yt-1",
-                trackTidal: null,
-                trackYtMusic: null,
-            },
-        ]);
-        markStale
-            .mockRejectedValueOnce(staleError)
-            .mockResolvedValueOnce(undefined);
-
-        module.startTrackMappingStalenessWorker();
-        await flushMicrotasks();
-
-        expect(markStale).toHaveBeenCalledTimes(2);
-        expect(logger.warn).toHaveBeenCalledWith(
-            "Failed to mark stale mapping mapping-1",
-            staleError,
-        );
-        expect(logger.info).toHaveBeenCalledWith(
-            "Marked 1 stale track mappings",
-        );
-
-        module.stopTrackMappingStalenessWorker();
-    });
-
-    it("skips overlapping runs while an earlier check is still in flight", async () => {
-        jest.useFakeTimers();
-        const { module, findMany } = loadWorker({
-            env: { TRACK_MAPPING_STALENESS_INTERVAL_MS: "1000" },
-        });
-
-        let resolveFindMany: ((value: unknown) => void) | undefined;
-        const firstRun = new Promise((resolve) => {
-            resolveFindMany = resolve;
-        });
-        findMany.mockReturnValueOnce(firstRun).mockResolvedValueOnce([]);
-
-        module.startTrackMappingStalenessWorker();
-        await flushMicrotasks();
-        expect(findMany).toHaveBeenCalledTimes(1);
-
-        await jest.advanceTimersByTimeAsync(1000);
-        await flushMicrotasks();
-        expect(findMany).toHaveBeenCalledTimes(1);
-
-        resolveFindMany?.([]);
-        await flushMicrotasks();
-
-        await jest.advanceTimersByTimeAsync(1000);
-        await flushMicrotasks();
-        expect(findMany).toHaveBeenCalledTimes(2);
-
-        module.stopTrackMappingStalenessWorker();
-    });
-
-    it("can be stopped and restarted without carrying pagination state", async () => {
-        jest.useFakeTimers();
-        const { module, findMany } = loadWorker({
-            env: { TRACK_MAPPING_STALENESS_INTERVAL_MS: "1000" },
-        });
-
-        findMany
-            .mockResolvedValueOnce([
-                {
-                    id: "mapping-1",
-                    trackTidalId: null,
-                    trackYtMusicId: null,
-                    trackTidal: null,
-                    trackYtMusic: null,
-                },
-            ])
-            .mockResolvedValueOnce([]);
-
-        module.startTrackMappingStalenessWorker();
-        await flushMicrotasks();
-        module.stopTrackMappingStalenessWorker();
-
-        module.startTrackMappingStalenessWorker();
-        await flushMicrotasks();
-
-        expect(findMany).toHaveBeenCalledTimes(2);
-        expect(
-            Object.prototype.hasOwnProperty.call(
-                findMany.mock.calls[0][0],
-                "skip",
-            ),
-        ).toBe(false);
-        expect(
-            Object.prototype.hasOwnProperty.call(
-                findMany.mock.calls[1][0],
-                "skip",
-            ),
-        ).toBe(false);
-
-        module.stopTrackMappingStalenessWorker();
-    });
-
-    it("can be stopped and restarted while a prior run is in flight", async () => {
-        jest.useFakeTimers();
-        const { module, findMany } = loadWorker({
-            env: { TRACK_MAPPING_STALENESS_INTERVAL_MS: "1000" },
-        });
-
-        let resolveFirstRun: ((value: unknown) => void) | undefined;
-        const firstRun = new Promise((resolve) => {
-            resolveFirstRun = resolve;
-        });
-
-        findMany.mockReturnValueOnce(firstRun).mockResolvedValueOnce([]);
-
-        module.startTrackMappingStalenessWorker();
-        await flushMicrotasks();
-        expect(findMany).toHaveBeenCalledTimes(1);
-
-        module.stopTrackMappingStalenessWorker();
-        module.startTrackMappingStalenessWorker();
-        await flushMicrotasks();
-        expect(findMany).toHaveBeenCalledTimes(1);
-
-        resolveFirstRun?.([]);
-        await flushMicrotasks();
-
-        await jest.advanceTimersByTimeAsync(1000);
-        await flushMicrotasks();
-        expect(findMany).toHaveBeenCalledTimes(2);
-        expect(
-            Object.prototype.hasOwnProperty.call(
-                findMany.mock.calls[1][0],
-                "skip",
-            ),
-        ).toBe(false);
-
-        module.stopTrackMappingStalenessWorker();
-    });
+it("skips concurrent checks across ticks and restarts", async () => {
+    const worker = loadWorker();
+    let resolveRead: (rows: unknown[]) => void = () => {};
+    worker.findMany.mockReturnValueOnce(
+        new Promise((resolve) => {
+            resolveRead = resolve;
+        }),
+    );
+    worker.start();
+    await jest.advanceTimersByTimeAsync(1000);
+    worker.stop();
+    worker.start();
+    expect(worker.findMany).toHaveBeenCalledTimes(1);
+    resolveRead([]);
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(worker.findMany).toHaveBeenCalledTimes(2);
+    worker.stop();
 });

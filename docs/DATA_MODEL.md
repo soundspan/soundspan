@@ -119,10 +119,20 @@ identities are never compared as one set.
 TrackMapping is **advisory, not authoritative**:
 
 - Does not own data — connects independent records
-- No uniqueness on FKs — same track can appear in multiple mapping rows (same song on multiple albums)
+- Each active combination of local, TIDAL and YouTube Music keys is unique. A track can participate in several distinct combinations.
 - `confidence` field indicates match certainty
 - `source` indicates how the mapping was created: `gap-fill`, `isrc`, `import-match`, `manual`, or `federation`
-- `stale` flag marks dead mappings (provider content removed) without deleting
+- `stale` retires a mapping. `staleAt` starts its retention period.
+
+At least one key must remain on each mapping. A provider deletion can clear
+one key with `SetNull` while the remaining links stay valid. Each periodic
+check selects up to 100 active mappings with a non-null provider key and
+no corresponding provider row. Foreign keys prevent that mismatch in a
+healthy database. The worker checks the keys and the missing target again
+before marking a mapping stale. A repair or a prior retirement takes precedence.
+After a full page with failures, the worker continues past the last examined
+creation time and ID. It retries skipped rows on a later sweep. The position
+stays in memory. A process restart checks the oldest unresolved links first.
 
 ### Universal Entities (cross-provider)
 
