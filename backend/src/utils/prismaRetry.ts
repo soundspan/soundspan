@@ -112,9 +112,10 @@ async function connectionStep(step: "disconnect" | "connect"): Promise<void> {
     }
 }
 
-async function reconnectForRetry(
+/** Reopen Prisma for a retry the caller has already established is safe. */
+export async function reconnectForRetry(
     error: unknown,
-    options: PrismaRetryOptions,
+    options: PrismaRetryOptions = {},
 ): Promise<void> {
     options.signal?.throwIfAborted();
     if (isP2037(error) && options.disconnectOnP2037) {

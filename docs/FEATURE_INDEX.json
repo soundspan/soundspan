@@ -682,6 +682,7 @@
                     "podcastFeedRefreshPostgres.integration.test.ts",
                     "podcastSubscriptionPostgres.integration.test.ts",
                     "podcastDownloadRuntime.test.ts",
+                    "podcastDownloadPostgres.integration.test.ts",
                     "podcastListenerStatePostgres.integration.test.ts",
                     "podcastPlaybackPostgres.integration.test.ts"
                 ]

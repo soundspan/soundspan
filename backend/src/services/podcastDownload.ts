@@ -13,6 +13,7 @@ import {
     PodcastMediaBlockedError,
 } from "./podcastMedia";
 import { safeResolvePath } from "../utils/safeResolvePath";
+import { saveEpisodeDownload, subscribedEpisode } from "./podcastListenerState";
 
 /**
  * PodcastDownloadService - Background download and caching of podcast episodes
@@ -56,6 +57,8 @@ class PodcastDownloadLimitError extends Error {
         this.name = "PodcastDownloadLimitError";
     }
 }
+
+class PodcastDownloadMetadataError extends Error {}
 
 class PodcastDownloadAuthorizationError extends Error {
     constructor() {
@@ -224,6 +227,10 @@ export async function getCachedFilePath(
         return null;
     }
 
+    return readCachedFile(episodeId, cachedPath);
+}
+
+async function readCachedFile(episodeId: string, cachedPath: string) {
     try {
         const metadata = await findAuthorizedCacheMetadata(episodeId);
         if (!metadata) return null;
@@ -374,7 +381,7 @@ async function authorizePodcastDownload(episodeId: string, userId: string) {
                 select: { fileSize: true, podcastId: true },
             }),
     );
-    if (!episode) throw new PodcastDownloadAuthorizationError();
+    if (!episode?.podcastId) throw new PodcastDownloadAuthorizationError();
 
     const subscription = await withPrismaRetry(
         "performDownload.podcastSubscription.findUnique.authorization",
@@ -387,7 +394,12 @@ async function authorizePodcastDownload(episodeId: string, userId: string) {
             }),
     );
     if (!subscription) throw new PodcastDownloadAuthorizationError();
-    return episode;
+    const access = subscribedEpisode(userId, {
+        episodeId,
+        podcastId: episode.podcastId,
+    });
+    if (!access) throw new PodcastDownloadAuthorizationError();
+    return { fileSize: episode.fileSize, access };
 }
 
 function getDeclaredDownloadBytes(response: AxiosResponse): number {
@@ -566,8 +578,7 @@ async function streamDownloadToFile(
 }
 
 async function finalizePodcastDownload(
-    episodeId: string,
-    userId: string,
+    access: Parameters<typeof saveEpisodeDownload>[0],
     paths: PodcastDownloadPaths,
     expectedBytes: number,
 ): Promise<void> {
@@ -584,25 +595,13 @@ async function finalizePodcastDownload(
 
     await fs.rename(paths.tempPath, paths.finalPath);
     const fileSizeMb = stats.size / 1024 / 1024;
-    await withPrismaRetry("performDownload.podcastDownload.upsert", () =>
-        prisma.podcastDownload.upsert({
-            where: { userId_episodeId: { userId, episodeId } },
-            create: {
-                userId,
-                episodeId,
-                localPath: paths.finalPath,
-                fileSizeMb,
-                downloadedAt: new Date(),
-                lastAccessedAt: new Date(),
-            },
-            update: {
-                localPath: paths.finalPath,
-                fileSizeMb,
-                downloadedAt: new Date(),
-                lastAccessedAt: new Date(),
-            },
-        }),
-    );
+    const saved = await saveEpisodeDownload(access, {
+        localPath: paths.finalPath,
+        fileSizeMb,
+    }).catch(() => {
+        throw new PodcastDownloadMetadataError();
+    });
+    if (!saved) throw new PodcastDownloadAuthorizationError();
     podcastDownloadLogger.debug("Cached episode", { bytes: stats.size });
 }
 
@@ -621,12 +620,7 @@ async function performDownloadAttempt(
     }
     await fs.mkdir(paths.cacheDir, { recursive: true });
 
-    downloadingEpisodes.delete(episodeId);
-    try {
-        if (await getCachedFilePath(episodeId)) return;
-    } finally {
-        downloadingEpisodes.add(episodeId);
-    }
+    if (await readCachedFile(episodeId, paths.finalPath)) return;
     await fs.unlink(paths.tempPath).catch(() => {});
 
     const controller = new AbortController();
@@ -649,10 +643,12 @@ async function performDownloadAttempt(
         response,
         controller,
     );
-    await finalizePodcastDownload(episodeId, userId, paths, expectedBytes);
+    await finalizePodcastDownload(episode.access, paths, expectedBytes);
 }
 
 function classifyDownloadFailure(error: unknown) {
+    if (error instanceof PodcastDownloadMetadataError)
+        return { reason: "metadata", retry: false };
     if (error instanceof PodcastMediaBlockedError)
         return { reason: "blocked", retry: false };
     if (error instanceof PodcastDownloadLimitError)

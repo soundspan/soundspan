@@ -16,7 +16,14 @@ describe("podcast download runtime behavior", () => {
             PrismaClientRustPanicError: class PrismaClientRustPanicError extends Error {},
             PrismaClientUnknownRequestError: class PrismaClientUnknownRequestError extends Error {},
         };
-        const prisma = {
+        const txEpisode = jest.fn(
+            async ({
+                where,
+            }: {
+                where: { id: string };
+            }): Promise<{ id: string } | null> => ({ id: where.id }),
+        );
+        const storage = {
             $connect: jest.fn(async () => undefined),
             podcastEpisode: {
                 findUnique: jest.fn(async () => ({
@@ -45,6 +52,18 @@ describe("podcast download runtime behavior", () => {
             },
         };
 
+        const transaction = {
+            podcastEpisode: { findUnique: txEpisode },
+            podcastDownload: storage.podcastDownload,
+        };
+        const prisma = {
+            ...storage,
+            $transaction: jest.fn(
+                async (
+                    operation: (tx: typeof transaction) => Promise<unknown>,
+                ) => operation(transaction),
+            ),
+        };
         const logger = {
             debug: jest.fn(),
             warn: jest.fn(),
@@ -120,6 +139,8 @@ describe("podcast download runtime behavior", () => {
         return {
             Prisma,
             prisma,
+            txEpisode,
+            transaction,
             logger,
             fsPromises,
             fsModule,
@@ -536,6 +557,115 @@ describe("podcast download runtime behavior", () => {
         setTimeoutSpy.mockRestore();
     });
 
+    function cachedDownload() {
+        const mocks = setupPodcastDownloadMocks();
+        mockUncachedThreeByteEpisodes(mocks);
+        mocks.axiosGet.mockImplementation(async () =>
+            createSuccessfulDownloadResponse(() => {}),
+        );
+        const service =
+            jest.requireActual<typeof import("../podcastDownload")>(
+                "../podcastDownload",
+            );
+        const start = () =>
+            service.downloadInBackground(
+                "owned",
+                "https://example.com/audio",
+                "user-1",
+            );
+        return { ...mocks, service, start };
+    }
+
+    it("keeps its reservation while the worker checks cached metadata", async () => {
+        const { service, start, prisma, axiosGet } = cachedDownload();
+        let duplicate: boolean | undefined;
+        let active: boolean | undefined;
+        prisma.podcastDownload.findFirst.mockImplementationOnce(async () => {
+            active = service.isDownloading("owned");
+            duplicate = start();
+            return { id: "cached", userId: "user-1", fileSizeMb: 1 };
+        });
+        expect(start()).toBe(true);
+        await service.drainAutoCacheDownloadQueue();
+        expect({ active, duplicate }).toEqual({
+            active: true,
+            duplicate: false,
+        });
+        expect(axiosGet).toHaveBeenCalledTimes(1);
+        expect(service.isDownloading("owned")).toBe(false);
+    });
+
+    it("uses the same subscribed episode at publication without repeating the transfer", async () => {
+        const { service, start, prisma, txEpisode, axiosGet } =
+            cachedDownload();
+        txEpisode.mockResolvedValueOnce(null);
+        expect(start()).toBe(true);
+        await service.drainAutoCacheDownloadQueue();
+        expect(txEpisode).toHaveBeenCalledWith({
+            where: {
+                id: "owned",
+                podcastId: "podcast-1",
+                podcast: { subscriptions: { some: { userId: "user-1" } } },
+            },
+            select: { id: true },
+        });
+        expect(prisma.podcastDownload.upsert).not.toHaveBeenCalled();
+        expect(axiosGet).toHaveBeenCalledTimes(1);
+        expect(service.getDownloadProgress("owned")).toBeNull();
+    });
+
+    it("never replays an uncertain metadata commit or the file transfer", async () => {
+        const {
+            service,
+            start,
+            prisma,
+            transaction,
+            axiosGet,
+            fsPromises,
+            logger,
+        } = cachedDownload();
+        prisma.$transaction.mockImplementationOnce(async (operation) => {
+            await operation(transaction);
+            throw new Error("Connection reset private-fixture");
+        });
+        expect(start()).toBe(true);
+        await service.drainAutoCacheDownloadQueue();
+        expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+        expect(prisma.podcastDownload.upsert).toHaveBeenCalledTimes(1);
+        expect(prisma.$connect).not.toHaveBeenCalled();
+        expect(axiosGet).toHaveBeenCalledTimes(1);
+        expect(fsPromises.rename).toHaveBeenCalledTimes(1);
+        expect(logger.error).toHaveBeenCalledWith(
+            "Background download failed",
+            { reason: "metadata" },
+        );
+        expect(JSON.stringify(logger.error.mock.calls)).not.toContain(
+            "private-fixture",
+        );
+    });
+
+    it("shares one retry budget across serialization aborts and lost query connections", async () => {
+        const { service, start, prisma, axiosGet, fsPromises } =
+            cachedDownload();
+        prisma.podcastDownload.upsert
+            .mockRejectedValueOnce({ code: "P2034" })
+            .mockRejectedValueOnce(new Error("Connection reset"))
+            .mockRejectedValueOnce({ code: "40001" });
+        const timers = mockImmediateTimers();
+        try {
+            expect(start()).toBe(true);
+            await service.drainAutoCacheDownloadQueue();
+            expect(prisma.$transaction).toHaveBeenCalledTimes(3);
+            expect(prisma.$connect).toHaveBeenCalledTimes(1);
+            expect(prisma.podcastDownload.upsert).toHaveBeenCalledTimes(3);
+            expect(axiosGet).toHaveBeenCalledTimes(1);
+            expect(fsPromises.rename).toHaveBeenCalledTimes(1);
+            expect(service.isDownloading("owned")).toBe(false);
+        } finally {
+            timers.mockRestore();
+        }
+    });
+
     it("starts a single in-flight background download per episode", async () => {
         const mocks = setupPodcastDownloadMocks();
         mocks.fsPromises.access.mockRejectedValue(new Error("not found"));
@@ -778,7 +908,7 @@ describe("podcast download runtime behavior", () => {
 
         mocks.fsPromises.access.mockRejectedValue(new Error("not found"));
         (mocks.prisma.podcastEpisode.findUnique as jest.Mock).mockResolvedValue(
-            { fileSize: 0 },
+            { fileSize: 0, podcastId: "podcast-1" },
         );
         (mocks.fsPromises.stat as jest.Mock).mockImplementation(
             async (targetPath: string) => {
@@ -902,6 +1032,7 @@ describe("podcast download runtime behavior", () => {
         (mocks.prisma.podcastEpisode.findUnique as jest.Mock).mockResolvedValue(
             {
                 fileSize: 3,
+                podcastId: "podcast-1",
             },
         );
         (mocks.prisma.podcastDownload.upsert as jest.Mock)
@@ -946,10 +1077,7 @@ describe("podcast download runtime behavior", () => {
             "https://example.com/episode-complete.mp3",
             "user-1",
         );
-
-        for (let i = 0; i < 5; i += 1) {
-            await new Promise<void>((resolve) => setImmediate(resolve));
-        }
+        await podcastDownload.drainAutoCacheDownloadQueue();
 
         expect(mocks.prisma.podcastDownload.upsert).toHaveBeenCalledWith(
             expect.objectContaining({
@@ -1148,6 +1276,7 @@ describe("podcast download runtime behavior", () => {
         (mocks.prisma.podcastEpisode.findUnique as jest.Mock).mockResolvedValue(
             {
                 fileSize: 0,
+                podcastId: "podcast-1",
             },
         );
 
@@ -1199,6 +1328,7 @@ describe("podcast download runtime behavior", () => {
         (mocks.prisma.podcastEpisode.findUnique as jest.Mock).mockResolvedValue(
             {
                 fileSize: 30,
+                podcastId: "podcast-1",
             },
         );
         (mocks.axiosGet as jest.Mock).mockResolvedValue({
@@ -1249,6 +1379,7 @@ describe("podcast download runtime behavior", () => {
         (mocks.prisma.podcastEpisode.findUnique as jest.Mock).mockResolvedValue(
             {
                 fileSize: 3,
+                podcastId: "podcast-1",
             },
         );
         (mocks.axiosGet as jest.Mock).mockResolvedValue({
@@ -1573,7 +1704,7 @@ describe("podcast download runtime behavior", () => {
                 targetPath.endsWith(".tmp") ? { size: 3 } : { size: 1_048_576 },
         );
         (mocks.prisma.podcastEpisode.findUnique as jest.Mock).mockResolvedValue(
-            { fileSize: 3 },
+            { fileSize: 3, podcastId: "podcast-1" },
         );
 
         // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -1878,6 +2009,7 @@ describe("podcast download runtime behavior", () => {
         (mocks.prisma.podcastEpisode.findUnique as jest.Mock).mockResolvedValue(
             {
                 fileSize: 0,
+                podcastId: "podcast-1",
             },
         );
         (mocks.prisma.podcastEpisode.update as jest.Mock).mockRejectedValue(

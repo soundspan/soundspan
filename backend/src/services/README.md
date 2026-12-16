@@ -21,6 +21,8 @@ The subscription service looks up the normalized feed URL before parsing. It sav
 
 Podcast playback and progress saves check the episode, podcast and listener subscription together. A progress save and an unsubscribe each use a short serializable transaction. The service tries a transaction up to three times on a confirmed serialization failure or deadlock. A connection failure with an unknown commit outcome stops the operation. Unsubscribing removes that listener’s progress and download records in the same commit. Shared files have a separate lifecycle.
 
+The background downloader reserves one slot per episode in each server process through cache lookup and transfer. It writes the shared file outside PostgreSQL and checks the subscription again in the transaction that saves a listener’s download record. The three-attempt limit covers both confirmed transaction aborts and transient query failures before the callback returns. A metadata failure cannot restart the transfer. An unreferenced file does not qualify for a cache hit.
+
 The feed parser runs outside a database transaction. The refresh service retries only the initial read. It checks the stored URL, validators and refresh timestamp when updating a podcast. Feed metadata and episode inserts commit together. A concurrent change rejects the response. Fetch the current state before retrying an interrupted refresh.
 
 ## Mood assignments
