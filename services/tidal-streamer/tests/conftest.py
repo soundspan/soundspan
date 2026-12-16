@@ -97,6 +97,7 @@ APP_MODULES = (
     "tidal_search",
     "tidal_serializers",
     "tidal_stream",
+    "tidal_transport",
 )
 
 

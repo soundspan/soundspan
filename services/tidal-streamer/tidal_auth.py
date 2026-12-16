@@ -4,14 +4,14 @@ import asyncio
 import threading
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
-from contextvars import ContextVar
 from dataclasses import dataclass, field
 from functools import partial
-from time import monotonic
 from typing import Any, TypeVar
 from urllib.parse import urljoin
 
+import httpx
 from fastapi import Header, HTTPException, Query
+from requests.exceptions import RequestException
 from tidal_cache import _clear_stream_cache, _normalize_stream_quality
 from tidal_models import (
     AdminCredentials,
@@ -24,14 +24,24 @@ from tidal_runtime import (
     JsonObject,
     TidalAPIProtocol,
     _build_api,
-    _sanitized_http_error,
     app,
     log,
+)
+from tidal_transport import (
+    DevicePollError,
+    OAuthTransport,
+    expired_token,
+    provider_budget,
+    remaining_time,
+    send_with_timeout,
 )
 from tidalapi.media import Quality
 from tidalapi.session import Config, Session
 from tiddl.core.api import ApiError
-from tiddl.core.auth import AuthAPI, AuthClientError
+from tiddl.core.auth import AuthAPI as ProviderAuthAPI
+from tiddl.core.auth import AuthClientError
+
+AuthAPI = partial(ProviderAuthAPI, client=OAuthTransport())
 
 _user_apis: dict[str, TidalAPIProtocol] = {}
 _user_auth_state: dict[str, dict[str, str]] = {}
@@ -91,32 +101,17 @@ _public_browse_sessions: dict[str, Session] = {}
 _public_browse_sessions_lock = threading.Lock()
 _PUBLIC_BROWSE_SESSION_MAX = 8
 _BROWSE_TIMEOUT_SECONDS = 15.0
-_browse_deadline: ContextVar[float | None] = ContextVar("browse_deadline", default=None)
 
 
 @asynccontextmanager
 async def _browse_budget(seconds: float) -> AsyncIterator[None]:
     """Share the backend browse deadline across worker threads and retries."""
-    token = _browse_deadline.set(monotonic() + seconds)
     try:
-        async with asyncio.timeout(seconds):
+        async with provider_budget(seconds):
             yield
     except TimeoutError:
         log.warning("TIDAL browse timed out")
         raise HTTPException(status_code=504, detail="TIDAL browse timed out") from None
-    finally:
-        _browse_deadline.reset(token)
-
-
-def _remaining_browse_time() -> float:
-    """A worker can outlive its caller. Do not start more work after expiry."""
-    deadline = _browse_deadline.get()
-    if deadline is None:
-        return _BROWSE_TIMEOUT_SECONDS
-    remaining = deadline - monotonic()
-    if remaining <= 0:
-        raise TimeoutError("TIDAL browse timed out")
-    return remaining
 
 
 def _browse_request(
@@ -128,8 +123,7 @@ def _browse_request(
     **kwargs: Any,
 ) -> Any:
     """Bound socket waits and check the session before the SDK loads a profile."""
-    kwargs["timeout"] = _remaining_browse_time()
-    response = send(method, url, **kwargs)
+    response = send_with_timeout(send, method, url, _BROWSE_TIMEOUT_SECONDS, kwargs)
     if account and url == session_url and response.ok:
         # tidalapi follows userId, then replaces it with the fetched profile id.
         try:
@@ -198,7 +192,7 @@ def _build_browse_session(user_id: str, quality: str | None = None) -> Session:
         captured_api = _user_apis.get(user_id)
 
     session = _load_browse_session(api_quality, snapshot)
-    _remaining_browse_time()
+    remaining_time(_BROWSE_TIMEOUT_SECONDS)
     with _user_auth_state_lock:
         current = _user_auth_state.get(user_id)
         if not current:
@@ -307,10 +301,7 @@ def _is_token_expired_error(error: Exception) -> bool:
     sub_status = getattr(error, "sub_status", None)
     if sub_status is None:
         sub_status = getattr(error, "subStatus", None)
-    message = str(error).lower()
-    return status == 401 and (
-        str(sub_status) == "11003" or "token has expired" in message or "expired on time" in message
-    )
+    return expired_token(status, sub_status, str(error).lower())
 
 
 def _replace_user_session_locked(
@@ -404,17 +395,37 @@ def _verified_account(value: object, expected: str | None = None) -> str:
     return value
 
 
+def _provider_session(api: TidalAPIProtocol) -> Any:
+    """Only an explicit unauthorized response can justify exchanging credentials."""
+    try:
+        return api.get_session()
+    except (ApiError, RequestException) as error:
+        if isinstance(error, ApiError) and getattr(error, "status", None) == 401:
+            raise
+        raise _auth_failure("TIDAL session check unavailable", 502) from None
+
+
+def _renew_grant(refresh_token: str) -> Any:
+    """Keep a transport failure distinct from a rejected refresh credential."""
+    try:
+        return AuthAPI().refresh_token(refresh_token)
+    except httpx.HTTPError as error:
+        if isinstance(error, httpx.HTTPStatusError) and error.response.status_code in (400, 401):
+            raise
+        raise _auth_failure("TIDAL token refresh unavailable", 502) from None
+
+
 def _exchange_access(work: _AuthWork) -> _VerifiedAccess:
     """Exchange a token, then verify the client only while the request still owns it."""
     try:
-        response = AuthAPI().refresh_token(work.refresh_token)
+        response = _renew_grant(work.refresh_token)
         with _user_auth_state_lock:
             _check_auth_work(work)
         expected = work.connection.get("tidal_user_id") if work.connection else None
         user_id = _verified_account(response.user.userId, expected)
         country = response.user.countryCode
         api = _build_api(response.access_token, user_id, country)
-        _verified_account(getattr(api.get_session(), "userId", None), user_id)
+        _verified_account(getattr(_provider_session(api), "userId", None), user_id)
         return _VerifiedAccess(api, response.access_token, user_id, country)
     except (TimeoutError, HTTPException):
         raise
@@ -433,7 +444,7 @@ async def _exchange(work: _AuthWork) -> _VerifiedAccess:
 async def _still_valid(work: _AuthWork, api: TidalAPIProtocol) -> bool:
     """Avoid an unnecessary token exchange if another request already refreshed it."""
     try:
-        session = await asyncio.to_thread(_refresh_step, work, api.get_session)
+        session = await asyncio.to_thread(_refresh_step, work, lambda: _provider_session(api))
     except ApiError as error:
         _require_current_api(work.user_id, api)
         if _is_token_expired_error(error):
@@ -493,7 +504,7 @@ async def _refresh_user_api(user_id: str) -> TidalAPIProtocol:
     if not credentials or not credentials.get("refresh_token"):
         raise HTTPException(status_code=401, detail="No TIDAL refresh token available")
     try:
-        async with asyncio.timeout(_AUTH_TIMEOUT_SECONDS):
+        async with provider_budget(_AUTH_TIMEOUT_SECONDS):
             pending = _pending_refreshes.get(user_id)
             if pending is not None and pending.credentials is credentials:
                 return await _wait_for_refresh(user_id, pending)
@@ -579,7 +590,9 @@ def _verify_saved_access(req: UserAuthRestoreRequest, work: _AuthWork) -> _Verif
     with _user_auth_state_lock:
         _check_auth_work(work)
     api = _build_api(req.access_token, req.user_id, req.country_code)
-    verified = _verified_account(getattr(api.get_session(), "userId", None), req.expected_user_id)
+    verified = _verified_account(
+        getattr(_provider_session(api), "userId", None), req.expected_user_id
+    )
     if verified != req.user_id:
         # Legacy credentials may carry only a hint. Bind the client to the verified owner.
         api = _build_api(req.access_token, verified, req.country_code)
@@ -624,12 +637,23 @@ def _finish_restore(work: _AuthWork, access: _VerifiedAccess, refreshed: bool) -
     return result
 
 
+async def _auth_call(operation: Callable[[], _ProviderResult]) -> _ProviderResult:
+    """Run a blocking admin credential check or grant inside the provider deadline."""
+    async with provider_budget(_AUTH_TIMEOUT_SECONDS):
+        return await asyncio.to_thread(operation)
+
+
+def _auth_failure(detail: str, status: int = 500) -> HTTPException:
+    """Expose only a code-owned failure detail in the log and reply."""
+    log.error("%s", detail)
+    return HTTPException(status_code=status, detail=detail)
+
+
 @app.post("/auth/device")
 async def auth_device() -> JsonObject:
     """Initiate device-code OAuth authorization."""
     try:
-        auth_api = AuthAPI()
-        device_auth = await asyncio.to_thread(auth_api.get_device_auth)
+        device_auth = await _auth_call(lambda: AuthAPI().get_device_auth())
         return {
             "device_code": device_auth.deviceCode,
             "user_code": device_auth.userCode,
@@ -638,21 +662,15 @@ async def auth_device() -> JsonObject:
             "expires_in": device_auth.expiresIn,
             "interval": device_auth.interval,
         }
-    except Exception as error:
-        raise _sanitized_http_error(
-            "device auth",
-            error,
-            500,
-            "Failed to initiate TIDAL device authorization",
-        ) from error
+    except Exception:
+        raise _auth_failure("Failed to initiate TIDAL device authorization") from None
 
 
 @app.post("/auth/token")
 async def auth_token(req: AuthTokenRequest) -> JsonObject:
     """Poll for a token after device authorization."""
     try:
-        auth_api = AuthAPI()
-        auth_response = await asyncio.to_thread(auth_api.get_auth, req.device_code)
+        auth_response = await _auth_call(lambda: AuthAPI().get_auth(req.device_code))
         return {
             "access_token": auth_response.access_token,
             "refresh_token": auth_response.refresh_token,
@@ -662,27 +680,17 @@ async def auth_token(req: AuthTokenRequest) -> JsonObject:
             "country_code": auth_response.user.countryCode,
             "username": auth_response.user.username,
         }
-    except AuthClientError as error:
-        raise HTTPException(
-            status_code=428,
-            detail={
-                "error": error.error,
-                "sub_status": error.sub_status,
-                "error_description": error.error_description,
-            },
-        ) from error
-    except Exception as error:
-        raise _sanitized_http_error(
-            "TIDAL token exchange", error, 500, "TIDAL token exchange failed"
-        ) from error
+    except DevicePollError as error:
+        raise HTTPException(status_code=428 if error.pending else 400, detail=error.code) from None
+    except Exception:
+        raise _auth_failure("TIDAL token exchange failed") from None
 
 
 @app.post("/auth/refresh")
 async def auth_refresh(req: RefreshRequest) -> JsonObject:
     """Refresh an expired access token."""
     try:
-        auth_api = AuthAPI()
-        auth_response = await asyncio.to_thread(auth_api.refresh_token, req.refresh_token)
+        auth_response = await _auth_call(lambda: AuthAPI().refresh_token(req.refresh_token))
         return {
             "access_token": auth_response.access_token,
             "token_type": auth_response.token_type,
@@ -690,41 +698,33 @@ async def auth_refresh(req: RefreshRequest) -> JsonObject:
             "user_id": str(auth_response.user.userId),
             "country_code": auth_response.user.countryCode,
         }
-    except AuthClientError as error:
-        raise HTTPException(
-            status_code=401,
-            detail={
-                "error": error.error,
-                "sub_status": error.sub_status,
-                "error_description": error.error_description,
-            },
-        ) from error
-    except Exception as error:
-        raise _sanitized_http_error(
-            "TIDAL token refresh", error, 500, "TIDAL token refresh failed"
-        ) from error
+    except AuthClientError:
+        raise _auth_failure("TIDAL token refresh failed", 401) from None
+    except Exception:
+        raise _auth_failure("TIDAL token refresh failed") from None
 
 
 @app.post("/auth/session")
 async def auth_session(tokens: SessionCheckPayload) -> JsonObject:
     """Verify that stored tokens remain valid."""
     try:
-        api = _build_api(tokens.access_token, tokens.user_id, tokens.country_code)
-        session = await asyncio.to_thread(api.get_session)
+        session = await _auth_call(
+            lambda: _provider_session(
+                _build_api(tokens.access_token, tokens.user_id, tokens.country_code)
+            )
+        )
         return {
             "valid": True,
             "session_id": session.sessionId,
             "user_id": session.userId,
             "country_code": session.countryCode,
         }
-    except ApiError as error:
-        raise _sanitized_http_error(
-            "TIDAL session validation", error, 401, "TIDAL session invalid"
-        ) from error
-    except Exception as error:
-        raise _sanitized_http_error(
-            "TIDAL session check", error, 500, "TIDAL session check failed"
-        ) from error
+    except HTTPException:
+        raise
+    except ApiError:
+        raise _auth_failure("TIDAL session invalid", 401) from None
+    except Exception:
+        raise _auth_failure("TIDAL session check failed") from None
 
 
 @app.get("/user/auth/status")
@@ -745,12 +745,14 @@ async def user_auth_restore(req: UserAuthRestoreRequest, user_id: str = Query(..
     ticket = _AuthWork(user_id, req.refresh_token)
     _pending_restores[user_id] = ticket
     try:
-        async with asyncio.timeout(_AUTH_TIMEOUT_SECONDS):
+        async with provider_budget(_AUTH_TIMEOUT_SECONDS, superseded=ticket.retired):
             access, refreshed = await _verify_restore(req, ticket)
             return _finish_restore(ticket, access, refreshed)
     except HTTPException:
         raise
     except TimeoutError:
+        if ticket.retired.is_set():
+            raise _reject_changed_session() from None
         log.warning("TIDAL credential restore timed out")
         raise HTTPException(status_code=504, detail="TIDAL restore timed out") from None
     except Exception:

@@ -157,9 +157,24 @@ A provider 401 with a token expiry indicator permits one retry through
 the same verified renewal as streaming. Personal reads check the captured
 connection again after receiving the result. Each browse request has one
 15-second deadline for session setup, provider reads and any retry.
-The `tidalapi` HTTP client uses the remaining time for each socket timeout.
-A running worker can finish after the caller times out. A primary `tiddl`
-renewal has its own transport and can retry after that deadline.
+The `tidalapi` and `tiddl` clients use the remaining time for each socket
+timeout. An inner renewal inherits the earlier deadline. A running worker
+can finish after the caller times out. The transport checks the deadline
+again before each SDK retry.
+
+The sidecar supplies `tiddl` with a bounded HTTPX client for the device,
+poll and refresh grants. The SDK provides the client identity and validates
+the response models. Grant requests use the same form fields as the SDK,
+do not follow redirects and never retry an exchange. The poll endpoint
+returns HTTP 428 with `authorization_pending` or `slow_down` for the two
+retry signals in [RFC 8628](https://www.rfc-editor.org/rfc/rfc8628.html#section-3.5).
+Other OAuth rejections return HTTP 400 with `authorization_failed`.
+
+The primary API uses the SDK's Requests session. Only an HTTP 401 during
+saved-session verification permits a refresh. A socket timeout or provider
+outage during verification keeps the listener's session available for a later
+attempt. Signing out stops further HTTP retries from a pending restore. Provider
+error bodies and token validation details stay out of sign-in replies and logs.
 
 The sidecar keeps up to 50 authenticated browse sessions and 1,000 stream
 manifests. Stream entries expire after ten minutes. Restoring, refreshing or

@@ -7,6 +7,7 @@ from typing import Any, Protocol, cast
 
 from fastapi import Depends, FastAPI
 from tidal_downloads import AlbumAPIProtocol, TrackDownloadAPIProtocol
+from tidal_transport import primary_request
 from tiddl.core.api import TidalAPI, TidalClient
 
 from services.common.logging_utils import configure_service_logger
@@ -54,4 +55,7 @@ def _build_api(access_token: str, user_id: str, country_code: str) -> TidalAPIPr
         cache_name=str(cache_path),
         omit_cache=True,
     )
+    # tiddl creates the session internally and offers no timeout argument.
+    session = client.session
+    session.request = partial(primary_request, session.request)
     return cast(TidalAPIProtocol, TidalAPI(client, user_id=user_id, country_code=country_code))

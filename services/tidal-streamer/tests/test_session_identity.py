@@ -16,7 +16,9 @@ def _install_provider(
     def build(access: str, account: str, _country: str) -> Any:
         def session() -> Any:
             if access == "initial" and saved == "expired":
-                raise app.ApiError("expired")
+                error = app.ApiError("expired")
+                error.status = 401
+                raise error
             return SimpleNamespace(userId=saved if access == "initial" else renewed)
 
         return SimpleNamespace(get_session=session, owner=account)
