@@ -54,6 +54,15 @@ export function hasYoutubeAlbumAttempt(value: unknown): boolean {
     );
 }
 
+/** A saved transfer ID lets the queue resume polling after a local failure. */
+export function hasYoutubeAlbumReceipt(value: unknown): boolean {
+    const metadata = asPlainObject(value);
+    return (
+        metadata.currentSource === "youtube" &&
+        jobIdSchema.safeParse(metadata.youtubeAlbumJobId).success
+    );
+}
+
 /** Resume an exact saved job or fail closed when submission is unconfirmed. */
 export function resumeYoutubeAlbum(
     metadata: Record<string, unknown>,

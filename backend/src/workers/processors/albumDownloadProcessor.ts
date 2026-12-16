@@ -1,3 +1,4 @@
+import type { DownloadJob } from "@prisma/client";
 import type { Job } from "bull";
 import { z } from "zod";
 import {
@@ -9,10 +10,15 @@ import {
     ALBUM_DOWNLOAD_CLAIM_TTL_MS,
     awaitingAlbumReceipt,
 } from "../../services/download/albumSubmission";
-import { albumDownloadQueueJobId } from "../../services/albumDownloadQueueOwnership";
+import { hasYoutubeAlbumReceipt } from "../../services/download/youtubeAlbumTransfer";
+import {
+    albumDownloadQueueJobId,
+    isAlbumDownloadQueueOwned,
+} from "../../services/albumDownloadQueueOwnership";
 import {
     ACTIVE_DOWNLOAD_JOB_STATUSES,
     markDownloadAttemptStarted,
+    updateActiveDownload,
 } from "../../services/downloadJobStatus";
 import { prisma } from "../../utils/db";
 import { logger } from "../../utils/logger";
@@ -291,6 +297,19 @@ export const __albumDownloadProcessorTestables = {
     processAlbumDownloadWithPolicy,
 };
 
+function canRecoverSubmission(
+    job: Pick<DownloadJob, "type" | "status" | "metadata">,
+    now: number,
+): boolean {
+    return (
+        job.type === "album" &&
+        job.status === "processing" &&
+        isAlbumDownloadQueueOwned(job.metadata) &&
+        (hasYoutubeAlbumReceipt(job.metadata) ||
+            awaitingAlbumReceipt(job.metadata, now))
+    );
+}
+
 /** Finalize persisted state after Bull exhausts album-download recovery. */
 export async function finalizeAlbumDownloadQueueFailure(
     job: Job<unknown>,
@@ -302,17 +321,34 @@ export async function finalizeAlbumDownloadQueueFailure(
     if (!parsed.success || state !== "failed") return;
 
     try {
-        await prisma.downloadJob.updateMany({
+        const current = await prisma.downloadJob.findUnique({
             where: {
                 id: parsed.data.jobId,
                 status: { in: ACTIVE_DOWNLOAD_JOB_STATUSES },
             },
-            data: {
+            select: {
+                id: true,
+                userId: true,
+                targetMbid: true,
+                type: true,
+                status: true,
+                metadata: true,
+            },
+        });
+        if (!current || canRecoverSubmission(current, Date.now())) return;
+        const failed = await updateActiveDownload(
+            current,
+            {
                 status: "failed",
                 error: "Download failed",
                 completedAt: new Date(),
             },
-        });
+            current.metadata,
+        );
+        if (!failed)
+            log.debug("Queue failure raced a job transition", {
+                jobId: current.id,
+            });
     } catch (error) {
         log.error("Failed to persist exhausted album download queue failure", {
             jobId: parsed.data.jobId,
