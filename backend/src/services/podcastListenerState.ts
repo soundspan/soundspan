@@ -3,6 +3,10 @@ import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import { prisma } from "../utils/db";
 import { isRetryableTransactionAbort } from "../utils/prismaErrors";
+import {
+    isRetryablePrismaError,
+    reconnectForRetry,
+} from "../utils/prismaRetry";
 
 type EpisodeIds = { podcastId: string; episodeId: string };
 const MAX_ATTEMPTS = 3;
@@ -33,18 +37,33 @@ export function subscribedEpisode(
 
 type EpisodeAccess = NonNullable<ReturnType<typeof subscribedEpisode>>;
 
-// Re-read the subscription after a confirmed rollback. Never replay an ambiguous commit.
+// A rejected callback cannot request a commit. A returned callback needs proof of rollback.
 async function commitListenerState<T>(
     operation: (tx: Prisma.TransactionClient) => Promise<T>,
+    policy: "aborts" | "download" = "aborts",
 ): Promise<T> {
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
+        let commitRequested = false;
         try {
-            return await prisma.$transaction(operation, {
-                isolationLevel: "Serializable",
-            });
+            return await prisma.$transaction(
+                async (tx) => {
+                    const value = await operation(tx);
+                    commitRequested = true;
+                    return value;
+                },
+                { isolationLevel: "Serializable" },
+            );
         } catch (error) {
-            if (attempt === MAX_ATTEMPTS || !isRetryableTransactionAbort(error))
-                throw error;
+            if (attempt === MAX_ATTEMPTS) throw error;
+            if (!isRetryableTransactionAbort(error)) {
+                if (
+                    policy !== "download" ||
+                    commitRequested ||
+                    !isRetryablePrismaError(error, "engine-only")
+                )
+                    throw error;
+                await reconnectForRetry(error);
+            }
             await delay(RETRY_DELAY_MS * attempt);
         }
     }
@@ -74,18 +93,51 @@ function progressResponse(row: unknown) {
     return { currentTime, progress, isFinished };
 }
 
-/** Commit a position only if the subscription check and save can both precede any removal. */
-export function saveEpisodeProgress(
-    { userId, where }: EpisodeAccess,
-    input: ProgressInput,
+async function hasAccess(
+    tx: Prisma.TransactionClient,
+    { where }: EpisodeAccess,
 ) {
-    const episodeId = where.id;
+    const episode = await tx.podcastEpisode.findUnique({
+        where,
+        select: { id: true },
+    });
+    return episode?.id === where.id;
+}
+
+/** Publish a validated local file only for a current subscription. Keep disk I/O outside the transaction. */
+export function saveEpisodeDownload(
+    access: EpisodeAccess,
+    file: { localPath: string; fileSizeMb: number },
+) {
+    const {
+        userId,
+        where: { id: episodeId },
+    } = access;
+    const now = new Date();
+    const data = { ...file, downloadedAt: now, lastAccessedAt: now };
     return commitListenerState(async (tx) => {
-        const episode = await tx.podcastEpisode.findUnique({
-            where,
+        if (!(await hasAccess(tx, access))) return false;
+        await tx.podcastDownload.upsert({
+            where: { userId_episodeId: { userId, episodeId } },
+            create: { userId, episodeId, ...data },
+            update: data,
             select: { id: true },
         });
-        if (episode?.id !== episodeId) return null;
+        return true;
+    }, "download");
+}
+
+/** Commit a position only if the subscription check and save can both precede any removal. */
+export function saveEpisodeProgress(
+    access: EpisodeAccess,
+    input: ProgressInput,
+) {
+    const {
+        userId,
+        where: { id: episodeId },
+    } = access;
+    return commitListenerState(async (tx) => {
+        if (!(await hasAccess(tx, access))) return null;
         const row = await tx.podcastProgress.upsert({
             where: { userId_episodeId: { userId, episodeId } },
             create: { userId, episodeId, ...input },
