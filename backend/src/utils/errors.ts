@@ -1,3 +1,5 @@
+import { prismaErrorSummary } from "./prismaErrors";
+
 /**
  * Error categories for classification
  */
@@ -45,6 +47,19 @@ export enum ErrorCode {
 /** Return an Error message or the standard string conversion of a caught value. */
 export function toErrorMessage(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
+}
+
+/** Describe an uncaught process failure without stringifying Prisma invocations. */
+export function runtimeErrorContext(
+    error: unknown,
+    field: "message" | "reason",
+): Record<string, unknown> {
+    return (
+        prismaErrorSummary(error) ?? {
+            [field]: toErrorMessage(error),
+            stack: error instanceof Error ? error.stack : undefined,
+        }
+    );
 }
 
 /**

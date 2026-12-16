@@ -336,6 +336,67 @@ describe("logger", () => {
         });
     });
 
+    it("drops invocation fields from a serialized initialization error", () => {
+        const { logger, consoleError } = loadLoggerModule();
+        const name = "PrismaClientInitializationError";
+        const failure = {
+            name,
+            errorCode: "P1001",
+            message: "private-invocation",
+        };
+        logger.error("Connection failed", failure, { failure });
+        logger.error("Connection failed", { failure });
+        expect(consoleError.mock.calls[0]?.[2]).toEqual({
+            name,
+            code: "P1001",
+        });
+        expect(
+            JSON.stringify(consoleError.mock.calls).includes(
+                "private-invocation",
+            ),
+        ).toBe(false);
+        expect(consoleError.mock.calls[1]?.[2]).toEqual({
+            failure: { name, code: "P1001" },
+        });
+    });
+
+    it.each([
+        "PrismaClientValidationError",
+        "PrismaClientKnownRequestError",
+        "PrismaClientUnknownRequestError",
+        "PrismaClientInitializationError",
+        "PrismaClientRustPanicError",
+    ])("keeps %s argument dumps out of shared error logs", (name) => {
+        const { logger, consoleError } = loadLoggerModule({
+            logLevel: "debug",
+        });
+        const failure = Object.assign(new Error("private-argument"), {
+            name,
+            code: "P2002",
+            meta: { query: "private-query" },
+        });
+        logger.error("Query failed", failure);
+        logger.child("Worker").error("Write failed", { error: failure });
+        const output = JSON.stringify(consoleError.mock.calls);
+        expect(output.includes("private-")).toBe(false);
+        expect(output).toContain("P2002");
+        expect(output).toContain(name);
+    });
+
+    it("rejects arbitrary text in a database error code", () => {
+        const { logger, consoleError } = loadLoggerModule();
+        logger.error(
+            "Query failed",
+            Object.assign(new Error("private-message"), {
+                name: "PrismaClientKnownRequestError",
+                code: "P2002-private-code",
+            }),
+        );
+        expect(
+            JSON.stringify(consoleError.mock.calls).includes("private-"),
+        ).toBe(false);
+    });
+
     it("logErrorWithContext merges explicit context with error payload", () => {
         const { logger, logErrorWithContext, consoleError } = loadLoggerModule({
             logLevel: "error",

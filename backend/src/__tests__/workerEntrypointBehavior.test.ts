@@ -598,6 +598,58 @@ describe("worker entrypoint behavior", () => {
         );
     });
 
+    it("omits connection strings and invocation details on PostgreSQL startup failure", async () => {
+        const metadata = {
+            name: "PrismaClientInitializationError",
+            errorCode: "P1001",
+        };
+        const { logger } = setupWorkerRuntime({
+            prismaQueryRawImpl: async () => {
+                throw Object.assign(new Error("private-invocation"), metadata);
+            },
+        });
+
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        require("../worker");
+        await flushWorkerTicks();
+
+        const connection = logger.error.mock.calls.find(
+            ([message]: unknown[]) =>
+                message === "✗ PostgreSQL connection failed:",
+        );
+        expect(connection?.[1] && Object.keys(connection[1]).sort()).toEqual([
+            "code",
+            "name",
+        ]);
+        expect(connection?.[1]?.code).toBe("P1001");
+        expect(process.exit).toHaveBeenCalledWith(1);
+    });
+
+    it("restricts unhandled database failures to safe metadata", async () => {
+        const { logger } = setupWorkerRuntime();
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        require("../worker");
+        await flushWorkerTicks();
+        const metadata = {
+            name: "PrismaClientKnownRequestError",
+            code: "P2002",
+        };
+        const error = Object.assign(new Error("private-invocation"), metadata);
+
+        getProcessHandler("unhandledRejection")(error, Promise.resolve());
+        getProcessHandler("uncaughtException")(error);
+        await flushWorkerTicks();
+
+        expect(logger.error).toHaveBeenCalledWith(
+            "Unhandled Promise Rejection:",
+            metadata,
+        );
+        expect(logger.error).toHaveBeenCalledWith(
+            "Uncaught Exception - initiating graceful worker shutdown:",
+            metadata,
+        );
+    });
+
     it("logs unhandled promise rejections", async () => {
         const { logger } = setupWorkerRuntime();
 

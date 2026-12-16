@@ -151,6 +151,11 @@ Programmatic playlist service behavior is covered by
 - `npm --prefix backend test -- --runInBand moodBucketService.test.ts moodBucketWorker.test.ts` covers retry budgets, shutdown and individual and bulk assignments.
 - Use the [disposable PostgreSQL procedure](TESTING.md#backend-postgresql-integration) for `tests-integration/moodBucketWritesPostgres.integration.test.ts`. The tests cover competing writes, missing rows, score cleanup and page boundaries.
 
+### Database logging
+
+- `npm --prefix backend test -- --runInBand db.test.ts queryMonitor.test.ts logger.test.ts processRuntime.test.ts` checks startup logging and the development-only timing opt-in.
+- Run `tests-integration/runtimeDatabaseLoggingPostgres.integration.test.ts` with [disposable PostgreSQL](TESTING.md#backend-postgresql-integration). It checks the Prisma client and the shared logger with a rejected synthetic query.
+
 ### Scheduler claims and shutdown
 
 - `npm --prefix backend test -- --runInBand schedulerClaimRecovery.test.ts indexRuntime.test.ts` covers shared connection recovery, lost replies, shutdown and reconciliation writes. The Redis integration suite checks owner changes during acquisition and shutdown.

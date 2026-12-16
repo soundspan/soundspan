@@ -1,9 +1,18 @@
 import { Request, Response, NextFunction } from "express";
 import { logger } from "../utils/logger";
 import { AppError, ErrorCategory } from "../utils/errors";
+import { prismaErrorSummary } from "../utils/prismaErrors";
+import { sendInternalRouteError } from "../utils/routeErrorResponse";
 import { config } from "../config";
 
 const log = logger.child("ErrorHandler");
+
+function appErrorStatus(error: AppError): number {
+    if (error.httpStatus !== undefined) return error.httpStatus;
+    if (error.category === ErrorCategory.RECOVERABLE) return 400;
+    if (error.category === ErrorCategory.TRANSIENT) return 503;
+    return 500;
+}
 
 /** Maps application/runtime errors to consistent HTTP responses and logging. */
 export function errorHandler(
@@ -12,32 +21,16 @@ export function errorHandler(
     res: Response,
     next: NextFunction,
 ) {
-    // Handle AppError with proper categorization
-    if (err instanceof AppError) {
-        // An explicit httpStatus (e.g. 401/404/409) wins over the
-        // category->status map below, which can only express 400/503/500.
-        // No explicit status set => identical behavior to before.
-        let statusCode: number;
-        if (err.httpStatus !== undefined) {
-            statusCode = err.httpStatus;
-        } else {
-            statusCode = 500;
-            switch (err.category) {
-                case ErrorCategory.RECOVERABLE:
-                    statusCode = 400; // Bad Request - client can retry with changes
-                    break;
-                case ErrorCategory.TRANSIENT:
-                    statusCode = 503; // Service Unavailable - client can retry later
-                    break;
-                case ErrorCategory.FATAL:
-                    statusCode = 500; // Internal Server Error - cannot recover
-                    break;
-            }
-        }
+    const databaseFailure = prismaErrorSummary(err);
+    if (databaseFailure) {
+        log.error("Database request failed", databaseFailure);
+        return sendInternalRouteError(res, "Internal server error");
+    }
 
+    if (err instanceof AppError) {
         log.error(`AppError ${err.code}: ${err.message}`, err.details);
 
-        return res.status(statusCode).json({
+        return res.status(appErrorStatus(err)).json({
             error: err.message,
             code: err.code,
             category: err.category,
@@ -52,7 +45,7 @@ export function errorHandler(
 
     // In production, hide stack traces and internal details
     if (config.nodeEnv === "production") {
-        return res.status(500).json({ error: "Internal server error" });
+        return sendInternalRouteError(res, "Internal server error");
     }
 
     // In development, provide more details

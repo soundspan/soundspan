@@ -109,6 +109,29 @@ describe("errorHandler middleware", () => {
         });
     });
 
+    it.each(["development", "production"] as const)(
+        "hides database invocations from responses and logs in %s",
+        async (env) => {
+            const { errorHandler } = await loadHandler(env);
+            const res = createResponse();
+            const metadata = { name: "PrismaClientValidationError" };
+            const error = Object.assign(
+                new Error("private-invocation"),
+                metadata,
+            );
+
+            errorHandler(error, createRequest(), res, jest.fn());
+
+            expect(res.status).toHaveBeenCalledWith(500);
+            expect(res.json).toHaveBeenCalledWith({
+                error: "Internal server error",
+            });
+            expect(mockLoggerError.mock.calls).toEqual([
+                ["Database request failed", metadata],
+            ]);
+        },
+    );
+
     it("returns generic 500 for untyped errors in production", async () => {
         const prod = await loadHandler("production");
         const prodRes = createResponse();
