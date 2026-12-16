@@ -425,6 +425,242 @@ test("double-play regression: rapid track spam leaves one element and at most on
 // Pause / stop / volume
 // ---------------------------------------------------------------------------
 
+function loadedNative(autoplay = true) {
+    const fixture = createHarness();
+    const src = "https://audio.test/sample.mp3";
+    fixture.engine.load(src, { autoplay });
+    const element = fixture.mainElement();
+    element.fireLoadedMetadata(20);
+    fixture.events.length = 0;
+    return { fixture, engine: fixture.engine, element, src };
+}
+
+test("immediate resume beats the pending native pause event", () => {
+    const { fixture, engine, element } = loadedNative();
+    element.pause = () => {
+        element.paused = true;
+    };
+    engine.pause();
+    engine.play();
+    element.fire("pause");
+    assert.equal(element.playCalls, 2);
+    assert.equal(engine.isPlaying(), true);
+    assert.equal(eventTypes(fixture).includes("pause"), false);
+    assert.equal(fixture.scheduler.activeTickerCount(), 1);
+});
+
+test("same-source autoplay can resume before the queued pause", () => {
+    const { fixture, engine, element, src } = loadedNative();
+    element.pause = () => {
+        element.paused = true;
+    };
+    engine.pause();
+    engine.load(src, { autoplay: true, startTimeSec: 4 });
+    element.fire("pause");
+    assert.equal(element.srcAssignments, 1);
+    assert.equal(element.currentTime, 4);
+    assert.equal(engine.isPlaying(), true);
+    assert.equal(eventTypes(fixture).includes("pause"), false);
+});
+
+test("recovery while a user pause is pending preserves the paused position", () => {
+    const { engine, element } = loadedNative();
+    element.currentTime = 7;
+    element.pause = () => {
+        element.paused = true;
+    };
+    engine.pause();
+    element.fireError(2, "network");
+    element.fireLoadedMetadata(20);
+    assert.equal(element.srcAssignments, 2);
+    assert.equal(element.currentTime, 7);
+    assert.equal(element.paused, true);
+    assert.equal(element.playCalls, 1);
+});
+
+test("user playback after a platform pause can resume before the event", () => {
+    for (const action of ["play", "load"]) {
+        const { engine, element, src } = loadedNative();
+        element.paused = true;
+        if (action === "play") engine.play();
+        else engine.load(src, { autoplay: true });
+        element.fire("pause");
+        assert.equal(engine.isPlaying(), true, action);
+        assert.equal(element.playCalls, 2, action);
+        assert.equal(element.srcAssignments, 1);
+    }
+});
+
+test("a new pause can stop a platform resume before its playing event", () => {
+    const { fixture, engine, element } = loadedNative();
+    engine.pause();
+    element.paused = false;
+    engine.pause();
+    element.fire("playing");
+    assert.equal(element.pauseCalls, 2);
+    assert.equal(element.paused, true);
+    assert.equal(eventTypes(fixture).includes("play"), false);
+});
+
+test("recovery honors a pending manual resume after a settled pause", () => {
+    for (const action of ["play", "load"]) {
+        for (const code of [2, 4]) {
+            const { fixture, engine, element, src } = loadedNative();
+            element.currentTime = 7;
+            engine.pause();
+            fixture.setNow(code === 2 ? 2000 : 64000);
+            const play = element.play.bind(element);
+            element.play = async () => {
+                element.paused = false;
+            };
+            if (action === "play") engine.play();
+            else engine.load(src, { autoplay: true });
+            element.fireError(code);
+            element.play = play;
+            element.fireLoadedMetadata(20);
+            assert.equal(element.srcAssignments, 2);
+            assert.equal(element.currentTime, 7);
+            assert.equal(engine.isPlaying(), true, action);
+        }
+    }
+});
+
+test("recovery without a fresh resume respects both user and platform pauses", () => {
+    for (const pause of ["user", "platform"]) {
+        const { fixture, engine, element } = loadedNative();
+        if (pause === "user") engine.pause();
+        else element.pause();
+        fixture.setNow(64000);
+        element.fireError(4);
+        element.fireLoadedMetadata(20);
+        assert.equal(element.srcAssignments, 2);
+        assert.equal(element.playCalls, 1);
+        assert.equal(engine.isPlaying(), false, pause);
+    }
+});
+
+test("a load retry cannot replace recovered audio after metadata arrives", () => {
+    const fixture = createHarness();
+    fixture.engine.load("https://audio.test/audio", { autoplay: true });
+    const element = fixture.mainElement();
+    element.play = async () => {
+        element.paused = false;
+    };
+    element.fireError(2);
+    element.fireLoadedMetadata(20);
+    const pending = fixture.scheduler.timers.find((timer) => !timer.cleared);
+    pending?.callback();
+    assert.equal(element.srcAssignments, 1);
+    assert.equal(element.paused, false);
+});
+
+test("pause before the queued playing event stops a resumed element", () => {
+    const { fixture, engine, element } = loadedNative(false);
+    element.play = async () => {
+        element.paused = false;
+    };
+    engine.play();
+    engine.pause();
+    element.fire("playing");
+    assert.equal(element.paused, true);
+    assert.equal(eventTypes(fixture).includes("play"), false);
+    assert.equal(fixture.scheduler.activeTickerCount(), 0);
+});
+
+test("a delayed pause after a platform resume cannot turn playback off", () => {
+    const { fixture, element } = loadedNative();
+    element.fire("pause");
+    assert.equal(eventTypes(fixture).includes("pause"), false);
+    assert.equal(fixture.scheduler.activeTickerCount(), 1);
+});
+
+async function beginBlockedRetry(
+    via: "timer" | "pointerdown" | "focus" | "visibilitychange",
+) {
+    const { fixture, element, engine } = loadedNative(false);
+    element.playBehavior = {
+        kind: "reject",
+        name: "NotAllowedError",
+        message: "blocked",
+    };
+    engine.play();
+    await flushMicrotasks();
+    const retry = Promise.withResolvers<void>();
+    const play = element.play.bind(element);
+    element.play = () => retry.promise;
+    if (via === "timer") fixture.scheduler.firePendingTimer();
+    else {
+        const binding = fixture.bindings.find(
+            (b) => !b.removed && b.type === via,
+        );
+        assert.ok(binding);
+        binding.handler({});
+    }
+    element.play = play;
+    element.playBehavior = { kind: "resolve" };
+    fixture.events.length = 0;
+    return { engine, element, fixture, retry };
+}
+
+test("pausing during a pending retry disarms even a delayed rejection", async () => {
+    for (const trigger of [
+        "timer",
+        "pointerdown",
+        "focus",
+        "visibilitychange",
+    ] as const) {
+        const { engine, retry, fixture } = await beginBlockedRetry(trigger);
+        engine.pause();
+        retry.reject(new DOMException("blocked", "NotAllowedError"));
+        await flushMicrotasks();
+        assert.equal(eventTypes(fixture).includes("playerror"), false, trigger);
+        assert.equal(
+            fixture.bindings.some((b) => !b.removed && b.type !== "pageshow"),
+            false,
+        );
+        assert.equal(
+            fixture.scheduler.timers.some((timer) => !timer.cleared),
+            false,
+        );
+    }
+});
+
+test("network recovery keeps a pending browser retry playing", async () => {
+    const { engine, element, retry } = await beginBlockedRetry("timer");
+    element.currentTime = 8;
+    element.fireError(2);
+    element.fireLoadedMetadata(20);
+    retry.resolve();
+    await flushMicrotasks();
+    assert.equal(engine.isPlaying(), true);
+    assert.equal(element.currentTime, 8);
+    assert.equal(element.srcAssignments, 2);
+});
+
+test("late play failures cannot override pause, stop or another start", async () => {
+    for (const action of ["pause", "stop", "play"] as const) {
+        const { fixture, engine, element } = loadedNative(false);
+        const pending = Promise.withResolvers<void>();
+        const play = element.play.bind(element);
+        element.play = () => pending.promise;
+        engine.play();
+        element.play = play;
+        engine[action]();
+        pending.reject(new DOMException("blocked", "NotAllowedError"));
+        await Promise.resolve();
+        assert.equal(eventTypes(fixture).includes("playerror"), false, action);
+        assert.equal(
+            fixture.bindings.some((b) => !b.removed && b.target === "document"),
+            false,
+        );
+        assert.equal(
+            fixture.scheduler.timers.some((timer) => !timer.cleared),
+            false,
+        );
+        assert.equal(engine.isPlaying(), action === "play");
+    }
+});
+
 test("pause during load suppresses the captured autoplay", () => {
     const harness = createHarness();
     harness.engine.load("https://stream.example/track.flac", {

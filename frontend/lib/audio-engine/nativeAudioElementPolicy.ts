@@ -100,12 +100,19 @@ export type NativeEnginePolicyEvent =
            * for the current track and must not restart playback).
            */
           sameLoadedSource?: boolean;
+          /** The current element can pause before the platform sends its event. */
+          elementPaused?: boolean;
           /** Engine-initiated recovery: bypass the same-source dedupe. */
           force?: boolean;
       }
     | { type: "LOADED_METADATA"; durationSec: number; nowMs: number }
-    | { type: "PLAY_REQUESTED"; currentTimeSec: number; nowMs: number }
-    | { type: "PAUSE_REQUESTED"; nowMs: number }
+    | {
+          type: "PLAY_REQUESTED";
+          currentTimeSec: number;
+          nowMs: number;
+          elementPaused?: boolean;
+      }
+    | { type: "PAUSE_REQUESTED"; nowMs: number; elementPaused?: boolean }
     | { type: "STOP_REQUESTED"; nowMs: number }
     | { type: "SEEK_REQUESTED"; timeSec: number; nowMs: number }
     | { type: "ELEMENT_PLAYING"; nowMs: number }
@@ -288,6 +295,33 @@ type State = NativeEnginePolicyState;
 
 const noChange = (state: State): Transition => ({ state, effects: [] });
 
+// pause() updates the browser element before its queued pause event arrives.
+function hasActivePlay(state: State, elementPaused = false): boolean {
+    return (
+        state.status === "playing" &&
+        state.pauseClassification !== "user" &&
+        !elementPaused
+    );
+}
+
+function startPlayback(state: State): State {
+    return {
+        ...state,
+        // Await the playing event in the same state as a fresh autoplay.
+        status: "loading",
+        autoplay: true,
+        playStartRetriesUsed: 0,
+        gestureRetryUsed: false,
+        pauseClassification: null,
+    };
+}
+
+function resumeAfterRecovery(state: State): boolean {
+    return (
+        hasActivePlay(state) || (state.status === "loading" && state.autoplay)
+    );
+}
+
 const handleSameSourceLoad = (
     state: State,
     event: Extract<NativeEnginePolicyEvent, { type: "LOAD_REQUESTED" }>,
@@ -322,7 +356,8 @@ const handleSameSourceLoad = (
         };
         effects.push({ kind: "applySeek", timeSec: startSeekSec });
     }
-    if (event.autoplay && state.status !== "playing") {
+    if (event.autoplay && !hasActivePlay(state, event.elementPaused)) {
+        nextState = startPlayback(nextState);
         effects.push({ kind: "callPlay" });
     }
     return { state: nextState, effects };
@@ -387,6 +422,7 @@ const handleLoadedMetadata = (
     }
 
     const effects: NativeEnginePolicyEffect[] = [
+        { kind: "cancelRetry" },
         { kind: "emitLoad", durationSec: event.durationSec },
     ];
     const pendingSeekSec = state.pendingSeekSec;
@@ -418,7 +454,7 @@ const handlePlayRequested = (
     state: State,
     event: Extract<NativeEnginePolicyEvent, { type: "PLAY_REQUESTED" }>,
 ): Transition => {
-    if (!state.hasSource || state.status === "playing") {
+    if (!state.hasSource || hasActivePlay(state, event.elementPaused)) {
         return noChange(state);
     }
     if (state.status === "error") {
@@ -442,18 +478,15 @@ const handlePlayRequested = (
         return { state: { ...state, autoplay: true }, effects: [] };
     }
     return {
-        state: {
-            ...state,
-            autoplay: true,
-            playStartRetriesUsed: 0,
-            gestureRetryUsed: false,
-            pauseClassification: null,
-        },
+        state: startPlayback(state),
         effects: [{ kind: "callPlay" }],
     };
 };
 
-const handlePauseRequested = (state: State): Transition => {
+const handlePauseRequested = (
+    state: State,
+    elementPaused?: boolean,
+): Transition => {
     if (
         state.status !== "playing" &&
         state.status !== "loading" &&
@@ -478,7 +511,8 @@ const handlePauseRequested = (state: State): Transition => {
             effects: cleanupEffects,
         };
     }
-    if (state.status !== "playing" && state.status !== "loading") {
+    // A resumed element can be active before its queued playing event.
+    if (state.status === "paused" && elementPaused !== false) {
         return { state: nextState, effects: cleanupEffects };
     }
     return {
@@ -712,7 +746,7 @@ const handleElementError = (
                 {
                     kind: "reloadFromSource",
                     resumeAtSec: event.currentTimeSec,
-                    resumePlaying: state.status === "playing",
+                    resumePlaying: resumeAfterRecovery(state),
                 },
                 {
                     kind: "telemetry",
@@ -755,9 +789,7 @@ const handleElementError = (
                 {
                     kind: "reloadFromSource",
                     resumeAtSec: event.currentTimeSec,
-                    resumePlaying:
-                        state.status === "playing" ||
-                        (state.status === "loading" && state.autoplay),
+                    resumePlaying: resumeAfterRecovery(state),
                     carryRetryBudget: true,
                 },
                 {
@@ -886,49 +918,33 @@ const handlePlayPromiseRejected = (
     };
 };
 
-const handleGestureRetryFired = (state: State): Transition => {
-    if (
-        state.status !== "paused" ||
-        !state.hasSource ||
-        !state.autoplay ||
-        state.pauseClassification === "user"
-    ) {
-        return { state, effects: [{ kind: "disarmGestureRetry" }] };
-    }
-    return {
-        state,
-        effects: [
-            { kind: "callPlay" },
-            { kind: "disarmGestureRetry" },
-            {
-                kind: "telemetry",
-                event: "playback_retry_fired",
-                fields: { via: "gesture" },
-            },
-        ],
-    };
-};
+type RetryTrigger = "timer" | "gesture" | "visibility" | "focus";
 
-const handleVisibilityRetryFired = (
-    state: State,
-    via: "visibility" | "focus",
-): Transition => {
-    // One-shot: whatever happens, the arm is spent. A user pause between
-    // the rejection and retry signal must stay a pause, so only a source
-    // that still carries play intent is retried.
+function retryCleanup(via: RetryTrigger): NativeEnginePolicyEffect[] {
+    if (via === "timer") return [];
+    return via === "gesture"
+        ? [{ kind: "disarmGestureRetry" }]
+        : [{ kind: "disarmVisibilityRetry" }];
+}
+
+// Consume each one-shot trigger, even if a newer pause cancelled playback.
+// An automatic retry must not replenish the manual play budget.
+function retryBlockedPlay(state: State, via: RetryTrigger): Transition {
+    const cleanup = retryCleanup(via);
     if (
         state.status !== "paused" ||
         !state.hasSource ||
         !state.autoplay ||
-        state.pauseClassification === "user"
-    ) {
-        return { state, effects: [{ kind: "disarmVisibilityRetry" }] };
-    }
+        state.pauseClassification === "user" ||
+        (via === "timer" && state.playStartRetriesUsed === 0)
+    )
+        return { state, effects: cleanup };
+
     return {
-        state,
+        state: { ...state, status: "loading", pauseClassification: null },
         effects: [
+            ...cleanup,
             { kind: "callPlay" },
-            { kind: "disarmVisibilityRetry" },
             {
                 kind: "telemetry",
                 event: "playback_retry_fired",
@@ -936,39 +952,15 @@ const handleVisibilityRetryFired = (
             },
         ],
     };
-};
+}
 
 const handleRetryTimerFired = (state: State): Transition => {
-    if (state.status === "loading") {
-        return {
-            state,
-            effects: [
-                {
-                    kind: "applyLoad",
-                    autoplay: state.autoplay,
-                    isRetry: true,
-                },
-            ],
-        };
-    }
-    if (
-        state.status !== "paused" ||
-        !state.hasSource ||
-        !state.autoplay ||
-        state.pauseClassification === "user" ||
-        state.playStartRetriesUsed === 0
-    ) {
-        return noChange(state);
-    }
+    if (state.status !== "loading" || state.metadataReady)
+        return retryBlockedPlay(state, "timer");
     return {
         state,
         effects: [
-            { kind: "callPlay" },
-            {
-                kind: "telemetry",
-                event: "playback_retry_fired",
-                fields: { via: "timer" },
-            },
+            { kind: "applyLoad", autoplay: state.autoplay, isRetry: true },
         ],
     };
 };
@@ -1045,7 +1037,7 @@ export function transitionNativeEngine(
         case "PLAY_REQUESTED":
             return handlePlayRequested(state, event);
         case "PAUSE_REQUESTED":
-            return handlePauseRequested(state);
+            return handlePauseRequested(state, event.elementPaused);
         case "STOP_REQUESTED":
             return handleStopRequested(state);
         case "SEEK_REQUESTED":
@@ -1065,9 +1057,9 @@ export function transitionNativeEngine(
         case "PLAY_PROMISE_REJECTED":
             return handlePlayPromiseRejected(state, event);
         case "GESTURE_RETRY_FIRED":
-            return handleGestureRetryFired(state);
+            return retryBlockedPlay(state, "gesture");
         case "VISIBILITY_RETRY_FIRED":
-            return handleVisibilityRetryFired(state, event.via);
+            return retryBlockedPlay(state, event.via);
         case "RETRY_TIMER_FIRED":
             return handleRetryTimerFired(state);
         case "RELOAD_REQUESTED":
