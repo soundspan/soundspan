@@ -1,9 +1,20 @@
 import type { Job } from "bull";
 import { z } from "zod";
-import { genericImportJobRunner } from "../../services/genericImportJobRunner";
+import {
+    genericImportJobRunner,
+    RECOVERY_JOB_NAME,
+    RUN_JOB_NAME,
+    SAFE_FAILURE_MESSAGE,
+} from "../../services/genericImportJobRunner";
+import { importErrorSummary } from "../../services/playlistImportErrors";
+import { logger } from "../../utils/logger";
 
-const RUN_JOB_NAME = "generic-import-run";
-const RECOVERY_JOB_NAME = "generic-import-recover";
+const log = logger.child("GenericImportProcessor");
+
+type ImportJob = Pick<
+    Job<unknown>,
+    "name" | "data" | "attemptsMade" | "opts" | "progress"
+>;
 const runPayloadSchema = z
     .object({
         jobId: z.string().trim().min(1).max(128),
@@ -18,41 +29,53 @@ const recoveryPayloadSchema = z
 /** Maximum number of generic imports claimed concurrently by one worker. */
 export const GENERIC_IMPORT_WORKER_CONCURRENCY = 2;
 
-function isFinalAttempt(job: Job<unknown>): boolean {
+function isFinalAttempt(job: ImportJob): boolean {
     const configuredAttempts = Math.max(1, job.opts.attempts ?? 1);
     return job.attemptsMade + 1 >= configuredAttempts;
 }
 
-async function processRunJob(job: Job<unknown>): Promise<void> {
+async function processRunJob(job: ImportJob): Promise<void> {
     const parsed = runPayloadSchema.safeParse(job.data);
     if (!parsed.success) {
         throw new Error("Invalid generic import queue payload");
     }
-    await genericImportJobRunner.runJob(parsed.data.jobId, {
-        retryFailures: true,
-        finalAttempt: isFinalAttempt(job),
-    });
+    try {
+        await genericImportJobRunner.runJob(parsed.data.jobId, {
+            retryFailures: true,
+            finalAttempt: isFinalAttempt(job),
+        });
+    } catch {
+        // Bull persists both the message and stack of a thrown error.
+        throw new Error(SAFE_FAILURE_MESSAGE);
+    }
 }
 
-async function processRecoveryJob(job: Job<unknown>): Promise<void> {
+async function processRecoveryJob(job: ImportJob): Promise<void> {
     const parsed = recoveryPayloadSchema.safeParse(job.data);
     if (!parsed.success) {
         throw new Error("Invalid generic import recovery payload");
     }
-    await genericImportJobRunner.recoverActiveJobs();
+    try {
+        await genericImportJobRunner.recoverActiveJobs();
+    } catch (error) {
+        log.error("Generic import recovery failed", {
+            error: importErrorSummary(error),
+        });
+        throw new Error(SAFE_FAILURE_MESSAGE);
+    }
 }
 
 /**
  * Validates and executes one generic-import queue operation.
  */
-export async function processGenericImport(job: Job<unknown>): Promise<void> {
+export async function processGenericImport(job: ImportJob): Promise<void> {
     await job.progress(0);
     if (job.name === RUN_JOB_NAME) {
         await processRunJob(job);
     } else if (job.name === RECOVERY_JOB_NAME) {
         await processRecoveryJob(job);
     } else {
-        throw new Error(`Unsupported generic import queue job "${job.name}"`);
+        throw new Error("Unsupported generic import queue job");
     }
     await job.progress(100);
 }
@@ -61,7 +84,7 @@ export async function processGenericImport(job: Job<unknown>): Promise<void> {
  * Finalizes persisted state after Bull exhausts retry and stalled-job recovery.
  */
 export async function finalizeGenericImportQueueFailure(
-    job: Job<unknown>,
+    job: Pick<Job<unknown>, "name" | "data" | "getState">,
     error: unknown,
 ): Promise<void> {
     if (job.name !== RUN_JOB_NAME) {

@@ -1,8 +1,16 @@
+const mockError = jest.fn();
+jest.mock("../../../utils/logger", () => ({
+    logger: { child: () => ({ error: mockError }) },
+}));
+
 const mockRunJob = jest.fn();
 const mockRecoverActiveJobs = jest.fn();
 const mockFinalizeQueueFailure = jest.fn();
 
 jest.mock("../../../services/genericImportJobRunner", () => ({
+    RUN_JOB_NAME: "generic-import-run",
+    RECOVERY_JOB_NAME: "generic-import-recover",
+    SAFE_FAILURE_MESSAGE: "Generic import job failed",
     genericImportJobRunner: {
         runJob: mockRunJob,
         recoverActiveJobs: mockRecoverActiveJobs,
@@ -15,6 +23,17 @@ import {
     processGenericImport,
 } from "../genericImportProcessor";
 
+function queueJob(name: string, data: unknown, attemptsMade = 0) {
+    return {
+        name,
+        data,
+        attemptsMade,
+        opts: { attempts: 3 },
+        progress: jest.fn().mockResolvedValue(undefined),
+        getState: jest.fn(),
+    };
+}
+
 describe("generic import queue processor", () => {
     beforeEach(() => {
         jest.clearAllMocks();
@@ -24,14 +43,9 @@ describe("generic import queue processor", () => {
     });
 
     it("executes a queued import and exposes whether Bull has retries left", async () => {
-        const job = {
-            id: "bull-job-1",
-            name: "generic-import-run",
-            data: { jobId: "persisted-job-1" },
-            attemptsMade: 0,
-            opts: { attempts: 3 },
-            progress: jest.fn().mockResolvedValue(undefined),
-        } as any;
+        const job = queueJob("generic-import-run", {
+            jobId: "persisted-job-1",
+        });
 
         await processGenericImport(job);
 
@@ -44,14 +58,11 @@ describe("generic import queue processor", () => {
     });
 
     it("marks the last configured Bull attempt as final", async () => {
-        const job = {
-            id: "bull-job-final",
-            name: "generic-import-run",
-            data: { jobId: "persisted-job-final" },
-            attemptsMade: 2,
-            opts: { attempts: 3 },
-            progress: jest.fn().mockResolvedValue(undefined),
-        } as any;
+        const job = queueJob(
+            "generic-import-run",
+            { jobId: "persisted-job-final" },
+            2,
+        );
 
         await processGenericImport(job);
 
@@ -61,32 +72,49 @@ describe("generic import queue processor", () => {
         });
     });
 
+    it.each([
+        ["generic-import-run", { jobId: "persisted-job-1" }, mockRunJob],
+        [
+            "generic-import-recover",
+            { trigger: "repeat" },
+            mockRecoverActiveJobs,
+        ],
+    ] as const)(
+        "keeps %s diagnostics out of queue failures",
+        async (name, data, operation) => {
+            operation.mockRejectedValueOnce(new Error("private-fixture"));
+            const job = queueJob(name, data);
+            await expect(processGenericImport(job)).rejects.toThrow(
+                /^Generic import job failed$/,
+            );
+            expect(job.progress.mock.calls).toEqual([[0]]);
+            if (operation === mockRecoverActiveJobs) {
+                expect(mockError.mock.calls).toEqual([
+                    [
+                        "Generic import recovery failed",
+                        { error: { name: "unknown" } },
+                    ],
+                ]);
+            }
+        },
+    );
+
     it("rejects poison import payloads without invoking business logic", async () => {
-        const job = {
-            id: "bull-job-poison",
-            name: "generic-import-run",
-            data: { jobId: "", unexpected: "value" },
-            attemptsMade: 0,
-            opts: { attempts: 3 },
-            progress: jest.fn().mockResolvedValue(undefined),
-        } as any;
+        const job = queueJob("generic-import-run", {
+            jobId: "",
+            unexpected: "value",
+        });
 
         await expect(processGenericImport(job)).rejects.toThrow(
             "Invalid generic import queue payload",
         );
         expect(mockRunJob).not.toHaveBeenCalled();
+        expect(job.progress.mock.calls).toEqual([[0]]);
     });
 
     it("runs the bounded persisted-job recovery sweep", async () => {
         mockRecoverActiveJobs.mockResolvedValueOnce(12);
-        const job = {
-            id: "recovery-job",
-            name: "generic-import-recover",
-            data: { trigger: "repeat" },
-            attemptsMade: 0,
-            opts: { attempts: 1 },
-            progress: jest.fn().mockResolvedValue(undefined),
-        } as any;
+        const job = queueJob("generic-import-recover", { trigger: "repeat" });
 
         await processGenericImport(job);
 
@@ -97,17 +125,10 @@ describe("generic import queue processor", () => {
     });
 
     it("rejects unknown queue job names", async () => {
-        const job = {
-            id: "unknown-job",
-            name: "unexpected-import-operation",
-            data: {},
-            attemptsMade: 0,
-            opts: { attempts: 1 },
-            progress: jest.fn().mockResolvedValue(undefined),
-        } as any;
+        const job = queueJob("unexpected-import-operation", {});
 
         await expect(processGenericImport(job)).rejects.toThrow(
-            'Unsupported generic import queue job "unexpected-import-operation"',
+            /^Unsupported generic import queue job$/,
         );
         expect(mockRunJob).not.toHaveBeenCalled();
         expect(mockRecoverActiveJobs).not.toHaveBeenCalled();
@@ -115,16 +136,14 @@ describe("generic import queue processor", () => {
 
     it("finalizes the persisted job only after Bull exhausts queue recovery", async () => {
         const error = new Error("job stalled more than allowable limit");
-        const failedJob = {
-            name: "generic-import-run",
-            data: { jobId: "persisted-stalled-job" },
-            getState: jest.fn().mockResolvedValue("failed"),
-        } as any;
-        const delayedJob = {
-            name: "generic-import-run",
-            data: { jobId: "persisted-retrying-job" },
-            getState: jest.fn().mockResolvedValue("delayed"),
-        } as any;
+        const failedJob = queueJob("generic-import-run", {
+            jobId: "persisted-stalled-job",
+        });
+        const delayedJob = queueJob("generic-import-run", {
+            jobId: "persisted-retrying-job",
+        });
+        failedJob.getState.mockResolvedValue("failed");
+        delayedJob.getState.mockResolvedValue("delayed");
 
         await finalizeGenericImportQueueFailure(delayedJob, error);
         await finalizeGenericImportQueueFailure(failedJob, error);

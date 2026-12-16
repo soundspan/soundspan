@@ -211,6 +211,8 @@ function mockMaintenanceProcessors() {
         processCatalogRetention,
     }));
     jest.doMock("../../services/genericImportJobRunner", () => ({
+        RUN_JOB_NAME: "generic-import-run",
+        RECOVERY_JOB_NAME: "generic-import-recover",
         genericImportJobRunner: {
             registerRecoveryJobs,
         },
@@ -2300,6 +2302,11 @@ describe("worker events and recovery", () => {
             job,
             genericImportError,
         );
+        expect(mocks.logger.info).toHaveBeenCalledWith(
+            expect.stringMatching(
+                /event=failed queue=generic-import .* jobId=job-1 jobName=unknown$/,
+            ),
+        );
         expect(mocks.finalizeAlbumDownloadQueueFailure).toHaveBeenCalledWith(
             finalAlbumJob,
             albumDownloadError,
@@ -2462,7 +2469,7 @@ describe("worker events and recovery", () => {
         );
         expect(mocks.logger.error).toHaveBeenCalledWith(
             "Failed to register generic import recovery jobs",
-            expect.objectContaining({ error: expect.any(Error) }),
+            { error: { name: "unknown" } },
         );
     });
 

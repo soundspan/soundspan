@@ -72,7 +72,12 @@ import { runDataIntegrityCheck } from "./dataIntegrity";
 import { simpleDownloadManager } from "../services/simpleDownloadManager";
 import { enrichmentStateService } from "../services/enrichmentState";
 import { dataCacheService } from "../services/dataCache";
-import { genericImportJobRunner } from "../services/genericImportJobRunner";
+import {
+    genericImportJobRunner,
+    RUN_JOB_NAME,
+    RECOVERY_JOB_NAME,
+} from "../services/genericImportJobRunner";
+import { importErrorSummary } from "../services/playlistImportErrors";
 import type { ReconciliationCursor } from "../services/trackReconciliation";
 import { processAudioHashBackfill } from "./processors/audioHashBackfillProcessor";
 import { processLoudnessBackfill } from "./processors/loudnessBackfillProcessor";
@@ -215,7 +220,13 @@ function recordQueueProcessorEvent(
 
     // Feed the event-loop stall watchdog's attribution registry (issue #43)
     const jobId = String(job?.id ?? "unknown");
-    const jobName = String(job?.name ?? "unknown");
+    const name = job?.name;
+    const jobName =
+        queueName === "generic-import" &&
+        name !== RUN_JOB_NAME &&
+        name !== RECOVERY_JOB_NAME
+            ? "unknown"
+            : String(name ?? "unknown");
     if (event === "active") {
         trackJobStart(queueName, jobId, jobName);
         // Unconditional start breadcrumb for the heavy queues: a job that
@@ -242,7 +253,7 @@ function recordQueueProcessorEvent(
         queueProcessorCounters[event] % OBSERVABILITY_LOG_EVERY === 0
     ) {
         queueProcessorLog.info(
-            `workerId=${WORKER_PROCESSOR_ID} event=${event} queue=${queueName} count=${queueProcessorCounters[event]} jobId=${job?.id ?? "unknown"} jobName=${job?.name ?? "unknown"}`,
+            `workerId=${WORKER_PROCESSOR_ID} event=${event} queue=${queueName} count=${queueProcessorCounters[event]} jobId=${jobId} jobName=${jobName}`,
         );
     }
 }
@@ -1162,9 +1173,7 @@ function registerImportQueueEvents(): void {
             if (!job) {
                 queueProcessorLog.error(
                     "Generic import queue failure had no job",
-                    {
-                        error,
-                    },
+                    { error: importErrorSummary(error) },
                 );
                 return;
             }
@@ -1172,7 +1181,10 @@ function registerImportQueueEvents(): void {
                 (finalizationError) => {
                     queueProcessorLog.error(
                         "Failed to finalize exhausted generic import job",
-                        { jobId: job.id, error: finalizationError },
+                        {
+                            jobId: job.id,
+                            error: importErrorSummary(finalizationError),
+                        },
                     );
                 },
             );
@@ -1316,7 +1328,9 @@ function startWorkerSchedules(): void {
     }
 
     genericImportJobRunner.registerRecoveryJobs().catch((error) => {
-        log.error("Failed to register generic import recovery jobs", { error });
+        log.error("Failed to register generic import recovery jobs", {
+            error: importErrorSummary(error),
+        });
     });
 }
 
