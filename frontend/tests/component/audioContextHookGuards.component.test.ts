@@ -80,90 +80,11 @@ test("useAudioControls resolves within provider stack", async () => {
     assert.equal(typeof capturedRef.current.seek, "function");
 });
 
-test("audio-controls helper exports cover queue and listen-together session branches", async () => {
+test("audio controls resolve active group sessions and separate shuffled artists", async () => {
     const {
-        resolveQueueNavigationIndex,
         resolveActiveListenTogetherSession,
         generateSeparatedShuffleIndices,
     } = await import("../../lib/audio-controls-context");
-
-    assert.equal(
-        resolveQueueNavigationIndex({
-            action: "next",
-            queueLength: 3,
-            currentIndex: 1,
-            isShuffle: false,
-            shuffleIndices: [],
-            repeatMode: "off",
-        }),
-        2,
-    );
-    assert.equal(
-        resolveQueueNavigationIndex({
-            action: "next",
-            queueLength: 3,
-            currentIndex: 2,
-            isShuffle: false,
-            shuffleIndices: [],
-            repeatMode: "all",
-        }),
-        0,
-    );
-    assert.equal(
-        resolveQueueNavigationIndex({
-            action: "previous",
-            queueLength: 3,
-            currentIndex: 0,
-            isShuffle: false,
-            shuffleIndices: [],
-            repeatMode: "all",
-        }),
-        null,
-    );
-    assert.equal(
-        resolveQueueNavigationIndex({
-            action: "next",
-            queueLength: 3,
-            currentIndex: 2,
-            isShuffle: true,
-            shuffleIndices: [2, 0, 1],
-            repeatMode: "off",
-        }),
-        0,
-    );
-    assert.equal(
-        resolveQueueNavigationIndex({
-            action: "next",
-            queueLength: 3,
-            currentIndex: 1,
-            isShuffle: true,
-            shuffleIndices: [2, 0, 1],
-            repeatMode: "all",
-        }),
-        2,
-    );
-    assert.equal(
-        resolveQueueNavigationIndex({
-            action: "previous",
-            queueLength: 3,
-            currentIndex: 0,
-            isShuffle: true,
-            shuffleIndices: [2, 0, 1],
-            repeatMode: "off",
-        }),
-        2,
-    );
-    assert.equal(
-        resolveQueueNavigationIndex({
-            action: "next",
-            queueLength: 3,
-            currentIndex: 1,
-            isShuffle: true,
-            shuffleIndices: [0, 2],
-            repeatMode: "off",
-        }),
-        null,
-    );
 
     assert.equal(
         resolveActiveListenTogetherSession({

@@ -17,12 +17,6 @@ export interface RuntimeProviderTrack {
     youtubeAudioFormat?: "mp4" | "webm";
 }
 
-interface QueueMedia extends RuntimeProviderTrack {
-    id: string;
-    itemType?: string;
-    filePath?: string | null;
-}
-
 type StreamUrls = Pick<
     typeof api,
     | "getStreamUrl"
@@ -59,42 +53,6 @@ export function selectTrackStream(
     }
     // Peers use the library endpoint for stream-time fallback.
     return { url: urls.getStreamUrl(track.id) };
-}
-
-/** Resolves the next music item eligible for gapless preload. */
-export function getNextTrackInfo(
-    queue: QueueMedia[],
-    currentIndex: number,
-    isShuffle: boolean,
-    shuffleIndices: number[],
-    repeatMode: "off" | "one" | "all",
-): QueueMedia | null {
-    if (queue.length === 0) return null;
-
-    let nextIndex: number;
-    if (isShuffle) {
-        const currentShufflePos = shuffleIndices.indexOf(currentIndex);
-        if (currentShufflePos < shuffleIndices.length - 1) {
-            nextIndex = shuffleIndices[currentShufflePos + 1];
-        } else if (repeatMode === "all") {
-            nextIndex = shuffleIndices[0];
-        } else {
-            return null;
-        }
-    } else {
-        if (currentIndex < queue.length - 1) {
-            nextIndex = currentIndex + 1;
-        } else if (repeatMode === "all") {
-            nextIndex = 0;
-        } else {
-            return null;
-        }
-    }
-
-    const nextItem = queue[nextIndex] || null;
-    // Mixed-media queue: only music tracks can be preloaded gaplessly.
-    if (!nextItem || nextItem.itemType === "episode") return null;
-    return nextItem;
 }
 
 /** Resolves the direct engine source type from canonical provider metadata. */

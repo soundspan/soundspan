@@ -1,11 +1,12 @@
 import { useEffect, type MutableRefObject } from "react";
 import type { Podcast, Track } from "@/lib/audio-state-context";
-import type { QueueItem } from "@/lib/queue-item";
+import { isEpisodeQueueItem, type QueueItem } from "@/lib/queue-item";
 import { api } from "@/lib/api";
 import {
-    getNextTrackInfo,
-    selectTrackStream,
-} from "@/lib/audio-engine/audioPlaybackTrackPolicy";
+    resolveQueueAdvance,
+    type ResolveQueueAdvanceInput,
+} from "@/lib/audio/queue-advance-policy";
+import { selectTrackStream } from "@/lib/audio-engine/audioPlaybackTrackPolicy";
 import {
     resolveNextTrackPreloadDecision,
     type NextTrackPreloadInput,
@@ -13,12 +14,8 @@ import {
 import { resolveTrackFormatHint } from "../audioPlaybackOrchestratorPolicy";
 import { audioEngine } from "@/lib/audio-engine/audioPlaybackOrchestratorRuntime";
 
-interface QueueSelection {
-    queue: QueueItem[];
-    currentIndex: number;
-    isShuffle: boolean;
-    shuffleIndices: number[];
-    repeatMode: "off" | "one" | "all";
+interface QueueSelection extends Omit<ResolveQueueAdvanceInput, "action"> {
+    queue: readonly QueueItem[];
 }
 
 interface UseNextTrackPreloadOptions extends QueueSelection {
@@ -36,23 +33,12 @@ function preloadNextTrack(
     selection: PreloadSelection,
     previousId?: string | null,
 ): string | null {
-    const {
-        queue,
-        currentIndex,
-        isShuffle,
-        shuffleIndices,
-        repeatMode,
-        youtubeLinked,
-    } = selection;
-    const track = getNextTrackInfo(
-        queue,
-        currentIndex,
-        isShuffle,
-        shuffleIndices,
-        repeatMode,
-    );
-    if (!track || track.id === previousId) return null;
-    const { url } = selectTrackStream(track, youtubeLinked, api);
+    const next = resolveQueueAdvance({ ...selection, action: "next" });
+    if (next.kind === "stop") return null;
+    const track = selection.queue[next.index];
+    if (!track || isEpisodeQueueItem(track) || track.id === previousId)
+        return null;
+    const { url } = selectTrackStream(track, selection.youtubeLinked, api);
     audioEngine.preload(url, resolveTrackFormatHint(track));
     return track.id;
 }
@@ -80,11 +66,8 @@ export function useNextTrackPreload({
     lastPreloadedTrackIdRef,
     ytMusicAuthenticatedRef,
 }: UseNextTrackPreloadOptions): void {
-    // Preload next track for gapless playback (music only)
+    // Music can preload during a track or podcast episode. Audiobooks have no queue.
     useEffect(() => {
-        // Preload while a track or podcast episode plays — but only when the
-        // NEXT queue item is a music track (getNextTrackInfo returns null for
-        // episode items). Audiobooks have no queue and never preload.
         const hasActiveQueueMedia =
             playbackType === "track"
                 ? Boolean(currentTrack)
