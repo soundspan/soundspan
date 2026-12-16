@@ -180,6 +180,10 @@ Programmatic playlist service behavior is covered by
 
 ### Local recording scans
 
+- Run `npm --prefix backend test -- --runInBand audioStreaming.test.ts audioStreamingService.test.ts podcastsStreamingRuntime.test.ts` to check file lengths, seek positions, suffix reads, empty streams and unsupported sizes.
+- With [throwaway PostgreSQL](TESTING.md#backend-postgresql-integration), run `npm --prefix backend run test:integration -- --runTestsByPath tests-integration/recordingBytesPostgres.integration.test.ts tests-integration/largeRecordingPostgres.integration.test.ts tests-integration/backupRestorePostgres.integration.test.ts`. These tests check a lock timeout, rollback, Prisma recovery, populated columns, indexes, a sparse stereo WAV, seeking past 2 GiB, rescans and exact values in a backup. The scanner fixture controls tags and hashing. Use a filesystem with sparse file support.
+- Use the same PostgreSQL setup for `localTranscodePostgres.integration.test.ts` and `federationCatalogApplyPostgres.integration.test.ts` to check exact cache totals, eviction order and numeric peer sizes.
+
 - `npm --prefix backend test -- --runInBand musicScannerService.scanIdentity.test.ts musicScannerService.processing.test.ts musicScannerService.scanConcurrency.test.ts` covers insert, rescan, size-only changes, concurrent file changes, backfill, moved tracks, discovery ownership, bounded queue admission and optional cover lookup.
 - `npm --prefix backend test -- --runInBand coverArtExtractor.test.ts` covers cached and embedded artwork.
 

@@ -275,6 +275,40 @@ describe("federation catalog exports", () => {
         );
     });
 
+    it.each([
+        2_147_483_647n,
+        2_147_483_648n,
+        4_294_967_297n,
+        9_007_199_254_740_991n,
+    ])("keeps peer byte counts numeric for %s bytes", async (fileSize) => {
+        prisma.track.findFirst.mockResolvedValue({
+            ...track("large"),
+            fileSize,
+        });
+        const result = await getFederationCatalogItem({
+            mediaType: "track",
+            id: "large",
+            includeEmbeddings: false,
+        });
+        expect(
+            JSON.parse(JSON.stringify(result?.body)).attributes.fileSize,
+        ).toBe(Number(fileSize));
+    });
+
+    it("refuses unsafe peer byte counts", async () => {
+        prisma.track.findFirst.mockResolvedValue({
+            ...track("unsafe"),
+            fileSize: 9_007_199_254_740_993n,
+        });
+        await expect(
+            getFederationCatalogItem({
+                mediaType: "track",
+                id: "unsafe",
+                includeEmbeddings: false,
+            }),
+        ).rejects.toThrow(RangeError);
+    });
+
     it("tags a single exported track response when it carries an embedding", async () => {
         prisma.track.findFirst.mockResolvedValue(track("track-1"));
         (fetchEmbeddingsByTrackIds as jest.Mock).mockResolvedValue([

@@ -1,3 +1,4 @@
+import { numericBytes } from "../utils/recordingBytes";
 import type {
     FederationCatalogTombstone,
     FederationAudiobookAttributes,
@@ -325,7 +326,7 @@ function trackEnvelope(
             trackNo: row.trackNo,
             duration: row.duration,
             mime: row.mime,
-            fileSize: row.fileSize,
+            fileSize: numericBytes(row.fileSize),
             recordingMbid: row.recordingMbid,
             isrc: row.isrc,
             audioHash: row.audioHash,

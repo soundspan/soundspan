@@ -4,10 +4,8 @@ import {
     type LibraryHealthPagination,
 } from "./pagination";
 import { VISIBLE_LOCAL_TRACK_WHERE } from "./predicates";
-import {
-    deriveBitrateKbps,
-    LIBRARY_HEALTH_TRACK_SAMPLE_LIMIT,
-} from "./storageAnalytics";
+import { deriveBitrateKbps } from "../../utils/recordingBytes";
+import { LIBRARY_HEALTH_TRACK_SAMPLE_LIMIT } from "./storageAnalytics";
 
 const LOSSLESS_CODEC_TOKENS = new Set([
     "flac",
@@ -128,7 +126,7 @@ export interface LossyAlbumQualityStats {
 function reduceAlbumQuality(
     rows: Array<{
         mime: string | null;
-        fileSize: number;
+        fileSize: bigint;
         duration: number | null;
         album: {
             id: string;

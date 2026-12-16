@@ -1,10 +1,26 @@
 import {
+    deriveBitrateKbps,
     exactBytes,
     numericBytes,
     withNumericFileSize,
 } from "../recordingBytes";
 
 describe("recording byte counts", () => {
+    it("retains fractional kbps until the caller rounds for display", () => {
+        expect(deriveBitrateKbps(4_294_967_297n, 3600)).toBeCloseTo(
+            9544.371771,
+            6,
+        );
+        expect(deriveBitrateKbps(0n, 3600)).toBe(0);
+    });
+
+    it.each([0, null])(
+        "omits bitrate without a positive duration (%s)",
+        (duration) => {
+            expect(deriveBitrateKbps(8_000_000n, duration)).toBeNull();
+        },
+    );
+
     it.each([
         0,
         2_147_483_647,

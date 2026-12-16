@@ -212,6 +212,11 @@ async function seedTypeFamilies(
                    'NaN'::double precision, 9223372036854775806, $3, $3, $3)`,
         [userId, JSON.stringify([{ id: "queued-track" }]), timestamp],
     );
+    await seedBackupLibrary(client, timestamp);
+    await seedBackupEmbeddings(client, timestamp);
+}
+
+async function seedBackupLibrary(client: Client, timestamp: string) {
     await client.query(
         `INSERT INTO "Artist" ("id", "mbid", "name", "genres", "lastSynced", "updatedAt")
          VALUES ('backup-artist', 'backup-artist-mbid', 'Backup Artist',
@@ -232,10 +237,19 @@ async function seedTypeFamilies(
              "fileModified", "fileSize", "origin", "bpm", "moodTags",
              "essentiaGenres", "lastfmTags", "updatedAt"
          ) VALUES ('backup-track', 'backup-album', 'Backup Track', 1, 180,
-                   '/music/backup.flac', $1, 123456, 'LOCAL', 123.456,
+                   '/music/backup.flac', $1, $2, 'LOCAL', 123.456,
                    ARRAY['calm','focus'], ARRAY['ambient'], ARRAY['electronic'], $1)`,
-        [timestamp],
+        [timestamp, "4294967297"],
     );
+    // The digest after restore must retain even a byte count outside the JSON safe range.
+    await client.query(
+        `INSERT INTO "TranscodedFile" ("id", "trackId", "quality", "cachePath", "cacheSize", "sourceModified")
+         VALUES ('backup-cache', 'backup-track', 'medium', 'cached.mp3', $1, $2)`,
+        ["9007199254740993", timestamp],
+    );
+}
+
+async function seedBackupEmbeddings(client: Client, timestamp: string) {
     await client.query(
         `INSERT INTO embedding_spaces (
              "id", "family", "checkpoint_hash", "dim", "preprocessing",

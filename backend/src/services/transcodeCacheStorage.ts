@@ -13,12 +13,12 @@ import { logger } from "../utils/logger";
 const log = logger.child("TranscodeCache");
 const PAGE_SIZE = 100;
 const MAX_PAGES = 100;
-const storedBytes = z.int().nonnegative().nullable();
 /** File identity used to conditionally touch or retire a generation. */
 export const transcodeEntry = z.object({
     id: z.string().min(1),
     cachePath: z.string(),
-    cacheSize: z.int(),
+    // Keep negative legacy sizes only to retire the exact stale generation.
+    cacheSize: z.bigint(),
     lastAccessed: z.date(),
 });
 type Entry = z.infer<typeof transcodeEntry>;
@@ -27,7 +27,7 @@ type NewTranscode = {
     trackId: string;
     quality: string;
     cachePath: string;
-    cacheSize: number;
+    cacheSize: bigint;
     sourceModified: Date;
 };
 
@@ -62,8 +62,7 @@ export async function retireTranscode(
     root: string,
     snapshot: Entry,
 ): Promise<boolean> {
-    const { id, cachePath, lastAccessed, cacheSize } =
-        transcodeEntry.parse(snapshot);
+    const { id, cachePath, lastAccessed, cacheSize } = snapshot;
     const removed = await prisma.transcodedFile.deleteMany({
         where: { id, cachePath, lastAccessed, cacheSize },
     });
@@ -149,14 +148,15 @@ export async function publishTranscode(
 }
 
 /** Compute encoded size in the database without loading the entire cache index. */
-export async function transcodeCacheBytes(): Promise<number> {
+export async function transcodeCacheBytes(): Promise<bigint> {
     const { _sum } = await prisma.transcodedFile.aggregate({
+        where: { cacheSize: { gt: 0n } },
         _sum: { cacheSize: true },
     });
-    return storedBytes.parse(_sum.cacheSize) ?? 0;
+    return _sum.cacheSize ?? 0n;
 }
 
-async function evictPage(root: string, targetBytes: number): Promise<boolean> {
+async function evictPage(root: string, targetBytes: bigint): Promise<boolean> {
     const rows = await prisma.transcodedFile.findMany({
         orderBy: [{ lastAccessed: "asc" }, { id: "asc" }],
         select: {
@@ -173,8 +173,9 @@ async function evictPage(root: string, targetBytes: number): Promise<boolean> {
     let excess = (await transcodeCacheBytes()) - targetBytes;
     for (const row of rows) {
         if (excess <= 0) return false;
-        if (!(await retireTranscode(root, row))) return false;
-        excess -= row.cacheSize;
+        const entry = transcodeEntry.parse(row);
+        if (!(await retireTranscode(root, entry))) return false;
+        if (entry.cacheSize > 0n) excess -= entry.cacheSize;
     }
     return excess > 0;
 }
@@ -182,10 +183,9 @@ async function evictPage(root: string, targetBytes: number): Promise<boolean> {
 /** Bound work per eviction pass. Recheck outstanding capacity on the next admission. */
 export async function evictTranscodesToTarget(
     root: string,
-    targetBytes: number,
+    targetBytes: bigint,
 ): Promise<void> {
-    if (!Number.isFinite(targetBytes) || targetBytes < 0)
-        throw new RangeError("Invalid cache target");
+    if (targetBytes < 0n) throw new RangeError("Invalid cache target");
     for (let page = 0; page < MAX_PAGES; page++) {
         if (!(await evictPage(root, targetBytes))) return;
     }

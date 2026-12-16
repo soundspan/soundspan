@@ -22,7 +22,6 @@ import {
 import type { Quality } from "./audioStreaming";
 
 const log = logger.child("LocalTranscode");
-const MAX_OUTPUT_BYTES = 2_147_483_647; // TranscodedFile.cacheSize is a PostgreSQL integer.
 const localEntry = transcodeEntry.extend({
     sourceModified: z.date(),
     track: z.object({ filePath: z.string().nullable() }),
@@ -115,11 +114,13 @@ async function validOutput(
         !/^[a-f0-9-]{36}\.mp3$/.test(
             row.cachePath.slice(input.prefix.length),
         ) ||
-        row.cacheSize <= 0
+        row.cacheSize <= 0n
     )
         return false;
     try {
-        const stats = await fs.lstat(join(input.root, row.cachePath));
+        const stats = await fs.lstat(join(input.root, row.cachePath), {
+            bigint: true,
+        });
         return stats.isFile() && stats.size === row.cacheSize;
     } catch (error) {
         if (missingCacheFile(error)) return false;
@@ -184,7 +185,7 @@ async function encodeCurrent(
     input: LocalTranscode,
     temporary: string,
     encode: (file: string) => Promise<void>,
-): Promise<number> {
+): Promise<bigint> {
     await requireCurrentSource(input);
     try {
         await encode(temporary);
@@ -194,9 +195,8 @@ async function encodeCurrent(
         await readLocalSource(input.sourcePath);
         throw error;
     }
-    const stats = await fs.lstat(temporary);
-    if (!stats.isFile() || stats.size <= 0 || stats.size > MAX_OUTPUT_BYTES)
-        throw invalidOutput();
+    const stats = await fs.lstat(temporary, { bigint: true });
+    if (!stats.isFile() || stats.size <= 0n) throw invalidOutput();
     await requireCurrentSource(input);
     return stats.size;
 }

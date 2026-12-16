@@ -136,7 +136,7 @@ describe("library health quality outliers", () => {
         findMany.mockResolvedValueOnce([
             {
                 mime: "MPEG 1 Layer 3",
-                fileSize: 4_000_000,
+                fileSize: 4_000_000n,
                 duration: 200,
                 album: {
                     id: "al1",

@@ -183,7 +183,7 @@ const TRACK_UPSERT = Prisma.sql`
         SELECT value->>'id', value->>'peerId', value->>'remoteId',
                value->>'albumId', value->>'title', (value->>'discNo')::integer,
                (value->>'trackNo')::integer, (value->>'duration')::integer,
-               value->>'mime', (value->>'fileSize')::integer,
+               value->>'mime', (value->>'fileSize')::bigint,
                (value->>'fileModified')::timestamp(3), 'FEDERATED', NULL, NULL,
                value->>'recordingMbid', value->>'isrc', value->>'audioHash',
                (value->>'bpm')::double precision, (value->>'beatsCount')::integer,

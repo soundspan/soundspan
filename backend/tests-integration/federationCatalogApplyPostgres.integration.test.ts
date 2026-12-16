@@ -374,9 +374,14 @@ function poisonPageFixture() {
         "poison-track-2",
         "poison-parent-album",
         "poison-hash-2",
-        2_147_483_648,
+        4_294_967_297,
     );
-    return { pageArtist, validTrack, poisonTrack };
+    // Deliberately bypass HTTP validation to force an integer column failure.
+    const invalid = {
+        ...poisonTrack,
+        attributes: { ...poisonTrack.attributes, duration: 2 ** 31 },
+    };
+    return { pageArtist, validTrack, poisonTrack: invalid };
 }
 
 async function expectPeerCursor(
@@ -535,6 +540,7 @@ function measuredRows(id: string, version: number) {
             attributes: {
                 ...track.attributes,
                 ...measuredFeatures(index, version),
+                fileSize: version === 1 ? 2 ** 31 - 1 : 4_294_967_297 + index,
                 title,
                 audioHash: "hash-" + title,
             },
@@ -780,6 +786,7 @@ describeWithPostgres(
                 where: { peerId: id },
                 select: {
                     remoteId: true,
+                    fileSize: true,
                     bpm: true,
                     beatsCount: true,
                     key: true,
@@ -790,6 +797,7 @@ describeWithPostgres(
             expect(songs).toHaveLength(500);
             for (const row of songs) {
                 const index = Number(row.remoteId?.split("-").at(-1));
+                expect(row.fileSize).toBe(4_294_967_297n + BigInt(index));
                 expect(row).toMatchObject(
                     index % 2 === 0
                         ? {
@@ -1242,6 +1250,7 @@ describeWithPostgres(
                 poisonTrack.id,
                 poisonTrack.parentRef,
                 poisonTrack.attributes.audioHash ?? "poison-hash-2",
+                poisonTrack.attributes.fileSize,
             );
             client.getCatalogDelta.mockResolvedValue(
                 deltaPage([pageArtist, validTrack, correctedTrack]),

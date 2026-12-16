@@ -1,4 +1,5 @@
 import { prisma } from "../../utils/db";
+import { numericBytes } from "../../utils/recordingBytes";
 import type { TrackIdentityTier } from "../trackIdentityMatcher";
 import { DUPLICATE_CLUSTER_MEMBER_PREVIEW_LIMIT } from "./constants";
 import {
@@ -22,7 +23,7 @@ interface DuplicateTrackRow {
     id: string;
     title: string;
     filePath: string | null;
-    fileSize: number;
+    fileSize: bigint;
     mime: string | null;
     audioHash: string | null;
     recordingMbid: string | null;
@@ -60,7 +61,7 @@ function clusterMember(row: DuplicateTrackRow) {
         albumTitle: row.album.title,
         artistName: row.album.artist.name,
         filePath: row.filePath,
-        fileSize: row.fileSize,
+        fileSize: numericBytes(row.fileSize),
         mime: row.mime,
     };
 }
@@ -87,9 +88,8 @@ function addTierClusters(
             tier,
             identity,
             memberCount: members.length,
-            totalFileSize: members.reduce(
-                (sum, member) => sum + member.fileSize,
-                0,
+            totalFileSize: numericBytes(
+                members.reduce((sum, member) => sum + member.fileSize, 0n),
             ),
             members: members
                 .slice(0, DUPLICATE_CLUSTER_MEMBER_PREVIEW_LIMIT)

@@ -17,6 +17,9 @@ here for anything newer.
 
 ## The short version for most installs
 
+**Check for the [recording size migration](#recording-size-migration)
+before starting an upgrade.** It requires a maintenance window.
+
 Most people run the **All-in-One (AIO) image** with docker compose. For almost
 every release, the whole upgrade is:
 
@@ -32,10 +35,67 @@ data volume while the container is stopped. On any install, `Admin → Backup`
 downloads a backup that a fresh install of the same or a newer version can
 restore; see [`BACKUP_AND_RESTORE.md`](BACKUP_AND_RESTORE.md).
 
+## Recording size migration
+
+**Schedule downtime before applying
+`20261216143000_widen_recording_byte_counts`.** A rolling restart can
+leave older workers writing 32-bit sizes. Upgrade any peer that receives
+recordings above 2,147,483,647 bytes before syncing those recordings.
+The federation payload keeps numeric byte counts. Older receivers can
+reject a whole page containing a large recording.
+
+PostgreSQL takes exclusive locks on `Track` and `TranscodedFile` in one
+transaction. Reads and writes to either table can block. The migration
+rewrites both tables and rebuilds their indexes. The five-second
+[lock timeout](https://www.postgresql.org/docs/16/runtime-config-client.html#GUC-LOCK-TIMEOUT)
+applies to each lock attempt. The rewrite can run much longer.
+
+1. Rehearse the upgrade on an isolated copy of the database. Use the
+   measured duration to set the maintenance window and startup timeouts.
+2. Reserve space for both the old and rebuilt tables and indexes.
+   [PostgreSQL](https://www.postgresql.org/docs/16/sql-altertable.html#SQL-ALTERTABLE-NOTES)
+   can temporarily need twice their space. Allow extra capacity for
+   write-ahead logs, backups and replication lag.
+3. Pause imports, scans and peer sync. Take a
+   [verified backup](BACKUP_AND_RESTORE.md) before upgrading.
+4. Stop all application instances, workers and analyzers. Close long
+   database sessions. For AIO, stop the container and keep a copy of
+   its data volume.
+5. Start one upgraded AIO or backend instance with startup migrations
+   enabled. If you manage migrations separately, use the upgraded
+   backend's usual `npm run db:migrate` procedure first.
+6. Verify that the migration completed. Start the remaining upgraded
+   services. Check library counts, a scan, playback and peer sync.
+
+### Recovery
+
+**Keep writers stopped after a failed migration.** Check the Prisma
+migration status and the actual column types before retrying. If the
+transaction rolled back, both `Track.fileSize` and
+`TranscodedFile.cacheSize` remain `integer`. Clear the lock contention
+or storage problem. Only if Prisma records a failed attempt and both
+columns are unchanged, follow the
+[Prisma recovery procedure](https://www.prisma.io/docs/orm/prisma-migrate/workflows/patching-and-hotfixing)
+from the upgraded backend directory.
+
+```sh
+./node_modules/.bin/prisma migrate resolve --rolled-back 20261216143000_widen_recording_byte_counts
+npm run db:migrate
+```
+
+**After commit, keep the `bigint` columns.** Rolling back only the
+images can break scans, transcodes and peer sync. Values above
+2,147,483,647 cannot fit the previous schema. Prefer a forward fix.
+If a downgrade is essential, restore the pre-upgrade snapshot with the
+matching application version on a fresh installation. Changes after
+the snapshot will be lost. Keep later backups separate. The previous
+version cannot restore a backup that includes this migration.
+
 ## Which versions need action?
 
 | Upgrading across | Action needed? |
 | ---------------- | -------------- |
+| [Recording size migration](#recording-size-migration) | Back up first. Stop older instances and allow time and disk space for both table rewrites. |
 | **2.7.5** | From 2.7.3 or the withdrawn 2.7.4, update the chart or all image pins to 2.7.5. Restart and reload open player tabs. No database migration or settings change is required. |
 | **2.7.4** | **Withdrawn.** Skip this version. If you installed it, replace all 2.7.4 pins with a supported release. You can return to 2.7.3 without reverting a database migration or changing settings. |
 | **2.7.3** | None — plain rolling update; no database migrations and no new settings. Security release: fixes a way for a signed-in user to stall the server with an oversized track-match request, and moves the images to patched dependencies and current Debian security updates. |

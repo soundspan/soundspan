@@ -10,7 +10,7 @@ function track(
     return {
         id,
         filePath: `${id}.flac`,
-        fileSize: 1_000,
+        fileSize: 1_000n,
         duration: 180,
         title: `Title ${id}`,
         discNo: 1,
@@ -24,6 +24,20 @@ function track(
 }
 
 describe("matchTrackIdentities", () => {
+    it("does not collapse distinct bigint sizes into one identity", () => {
+        const missing = track("old", {
+            fileSize: 9_007_199_254_740_992n,
+            title: "Concert",
+        });
+        const candidate = track("new", {
+            fileSize: 9_007_199_254_740_993n,
+            title: "Concert",
+        });
+        expect(matchTrackIdentities([missing], [candidate])).toEqual([]);
+        const exact = { ...candidate, fileSize: missing.fileSize };
+        expect(matchTrackIdentities([missing], [exact])).toHaveLength(1);
+    });
+
     it("uses audio hash before conflicting lower-tier identity keys", () => {
         const missing = track("missing", {
             audioHash: "sha256:audio",
@@ -74,12 +88,12 @@ describe("matchTrackIdentities", () => {
             duration: 210,
         });
         const missingFile = track("missing-file", {
-            fileSize: 9_999,
+            fileSize: 9_999n,
             title: "Final Song",
             duration: 300,
         });
         const candidateFile = track("candidate-file", {
-            fileSize: 9_999,
+            fileSize: 9_999n,
             title: " final song ",
             duration: 302,
         });
@@ -118,12 +132,12 @@ describe("matchTrackIdentities", () => {
 
     it("matches title identity across accents and punctuation", () => {
         const missing = track("missing-canonical", {
-            fileSize: 4_200,
+            fileSize: 4_200n,
             title: "Beyoncé – R.E.M.",
             duration: 200,
         });
         const candidate = track("candidate-canonical", {
-            fileSize: 4_200,
+            fileSize: 4_200n,
             title: "Beyonce REM",
             duration: 201,
         });
@@ -182,7 +196,7 @@ describe("matchTrackIdentities", () => {
             trackNo: 1,
             title: "Duplicate",
             duration: 180,
-            fileSize: 5_000,
+            fileSize: 5_000n,
         };
 
         const matches = matchTrackIdentities(
@@ -216,12 +230,12 @@ describe("matchTrackIdentities", () => {
             duration: 111,
         });
         const missingFile = track("missing-file", {
-            fileSize: 4_000,
+            fileSize: 4_000n,
             title: "File Song",
             duration: 200,
         });
         const candidateFile = track("candidate-file", {
-            fileSize: 4_000,
+            fileSize: 4_000n,
             title: "Different Song",
             duration: 201,
         });

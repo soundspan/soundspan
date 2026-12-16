@@ -23,6 +23,7 @@ import {
     AudioStreamingService,
     waitForOffsetSweepForTests,
 } from "../src/services/audioStreaming";
+import { transcodeCacheBytes } from "../src/services/transcodeCacheStorage";
 import { prisma } from "../src/utils/db";
 import {
     applyScaleMigrations,
@@ -291,6 +292,98 @@ suite("local transcode freshness", () => {
         expect(await outputs()).toEqual([]);
     });
 
+    it.each([2 ** 31 - 1, 2 ** 31, 2 ** 32 + 1])(
+        "stores, reuses and retires a %s byte encoded result",
+        async (size) => {
+            encode.mockImplementation(async (_input, output) => {
+                await writeFile(output, "sample");
+                await truncate(output, size);
+            });
+            const { filePath } = await load();
+            expect((await load()).filePath).toBe(filePath);
+            expect(encode).toHaveBeenCalledTimes(1);
+            const row = await prisma.transcodedFile.findUniqueOrThrow({
+                where,
+            });
+            expect(row.cacheSize).toBe(BigInt(size));
+            expect(await transcodeCacheBytes()).toBe(BigInt(size));
+            expect(await service.getCacheSize()).toBe(size / 1024 ** 3);
+            await service.evictCache(size / 1024 ** 3);
+            expect(await outputs()).toEqual([basename(filePath)]);
+            await service.evictCache((size - 1) / 1024 ** 3);
+            expect(await outputs()).toEqual([]);
+            expect(await transcodeCacheBytes()).toBe(0n);
+        },
+    );
+
+    it("retires a negative legacy size and refills the recording", async () => {
+        const first = await load();
+        await prisma.transcodedFile.update({ where, data: { cacheSize: -1n } });
+        const retry = await load();
+        expect(retry.filePath).not.toBe(first.filePath);
+        expect(encode).toHaveBeenCalledTimes(2);
+        expect(await outputs()).toEqual([basename(retry.filePath)]);
+        expect(await transcodeCacheBytes()).toBe(9n);
+    });
+
+    it("excludes negative sizes from totals without over-evicting valid files", async () => {
+        const latest = await load();
+        await prisma.transcodedFile.createMany({
+            data: [
+                {
+                    trackId,
+                    quality: "low",
+                    cachePath: "damaged.mp3",
+                    cacheSize: -500n,
+                    sourceModified: date,
+                    lastAccessed: catalogTime,
+                },
+                {
+                    trackId,
+                    quality: "high",
+                    cachePath: "older.mp3",
+                    cacheSize: 3n,
+                    sourceModified: date,
+                    lastAccessed: date,
+                },
+            ],
+        });
+        expect(await transcodeCacheBytes()).toBe(12n);
+        await service.evictCache(9 / 1024 ** 3);
+        expect(await transcodeCacheBytes()).toBe(9n);
+        expect(await outputs()).toEqual([basename(latest.filePath)]);
+        expect(await prisma.transcodedFile.count({ where: { trackId } })).toBe(
+            1,
+        );
+    });
+
+    it("evicts with exact totals above the safe integer range", async () => {
+        await prisma.transcodedFile.createMany({
+            data: [
+                {
+                    trackId,
+                    quality,
+                    cachePath: "long.mp3",
+                    cacheSize: 9_007_199_254_740_991n,
+                    sourceModified: date,
+                    lastAccessed: date,
+                },
+                {
+                    trackId,
+                    quality: "low",
+                    cachePath: "small.mp3",
+                    cacheSize: 2n,
+                    sourceModified: date,
+                    lastAccessed: catalogTime,
+                },
+            ],
+        });
+        expect(await transcodeCacheBytes()).toBe(9_007_199_254_740_993n);
+        await expect(service.getCacheSize()).rejects.toThrow(RangeError);
+        await service.evictCache(Number.MAX_SAFE_INTEGER / 1024 ** 3);
+        expect(await transcodeCacheBytes()).toBe(9_007_199_254_740_991n);
+    });
+
     it("evicts in stable pages and aggregates more than 2 GiB of output lengths", async () => {
         const ids = Array.from(
             { length: 104 },
@@ -450,7 +543,7 @@ suite("local transcode freshness", () => {
         async (change) => {
             if (change === "time") await revisePeer(null);
             const path = await fillPeer();
-            const file = await fs.lstat(path);
+            const file = await fs.lstat(path, { bigint: true });
             const row = await prisma.transcodedFile.findFirstOrThrow({
                 where: { trackId: peerTrack.trackId },
             });
@@ -537,7 +630,7 @@ suite("local transcode freshness", () => {
         expect(await readEncoded()).toBe("sample");
         expect(encode).toHaveBeenCalledTimes(1);
         expect(await prisma.transcodedFile.findUnique({ where })).toMatchObject(
-            { cacheSize: 6 },
+            { cacheSize: 6n },
         );
     });
 
@@ -550,7 +643,7 @@ suite("local transcode freshness", () => {
         expect(encode).toHaveBeenCalledTimes(1);
         const row = await prisma.transcodedFile.findUniqueOrThrow({ where });
         expect(row.sourceModified).toEqual(date);
-        expect(row.cacheSize).toBe(9);
+        expect(row.cacheSize).toBe(9n);
         expect(await outputs()).toEqual([row.cachePath]);
         expect(encode.mock.calls[0][1]).not.toBe(join(cache, row.cachePath));
     });
@@ -687,7 +780,6 @@ suite("local transcode freshness", () => {
             where,
             data: { cachePath: freshPath, cacheSize: 3 },
         });
-        jest.spyOn(service, "getCacheSize").mockResolvedValueOnce(1);
         jest.spyOn(prisma.transcodedFile, "findMany").mockResolvedValueOnce([
             old,
         ]);

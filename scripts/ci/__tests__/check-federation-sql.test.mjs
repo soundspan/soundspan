@@ -85,6 +85,8 @@ test("recognizes a direct fragment through common Prisma imports", () => {
         "import * as ORM from '@prisma/client'; ORM.Prisma.raw(value)",
         "import * as ORM from '@prisma/client'; ORM['Prisma'].raw(value)",
         "(Prisma).raw(value)",
+        "(Prisma satisfies typeof Prisma).raw(value)",
+        "(<typeof Prisma>Prisma).raw(value)",
         "const {raw} = (Prisma)",
     ];
     for (const code of cases)
@@ -105,6 +107,10 @@ test("requires the writer transaction as the template receiver", () => {
 });
 
 test("rejects statement access moved to other federation modules", () => {
+    assert.throws(
+        () => run(undefined, "const q = transaction.$queryRaw<Row[]>; q(sql)"),
+        /Unexpected/,
+    );
     for (const file of [
         other,
         "backend/src/services/federation/artist.ts",

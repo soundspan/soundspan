@@ -1,4 +1,5 @@
 import { prisma } from "../../utils/db";
+import { deriveBitrateKbps, numericBytes } from "../../utils/recordingBytes";
 import { VISIBLE_LOCAL_TRACK_WHERE } from "./predicates";
 
 /** Maximum tracks reduced in memory for ratios Prisma cannot aggregate. */
@@ -6,21 +7,9 @@ export const LIBRARY_HEALTH_TRACK_SAMPLE_LIMIT = 100_000;
 
 interface StorageTrackRow {
     mime: string | null;
-    fileSize: number;
+    fileSize: bigint;
     duration: number | null;
     album: { artist: { id: string; name: string } };
-}
-
-/** Derives decimal kilobits per second, rejecting missing or invalid duration. */
-export function deriveBitrateKbps(
-    fileSize: number,
-    duration: number | null,
-): number | null {
-    if (!Number.isFinite(fileSize) || fileSize < 0) return null;
-    if (duration === null || !Number.isFinite(duration) || duration <= 0) {
-        return null;
-    }
-    return (fileSize * 8) / duration / 1_000;
 }
 
 function formatBitrateSamples(rows: readonly StorageTrackRow[]) {
@@ -43,7 +32,7 @@ function topStorageArtists(rows: readonly StorageTrackRow[]) {
             artistId: string;
             artistName: string;
             trackCount: number;
-            totalFileSize: number;
+            totalFileSize: bigint;
         }
     >();
     for (const row of rows) {
@@ -52,19 +41,23 @@ function topStorageArtists(rows: readonly StorageTrackRow[]) {
             artistId: artist.id,
             artistName: artist.name,
             trackCount: 0,
-            totalFileSize: 0,
+            totalFileSize: 0n,
         };
         current.trackCount += 1;
         current.totalFileSize += row.fileSize;
         artists.set(artist.id, current);
     }
     return [...artists.values()]
-        .sort(
-            (left, right) =>
-                right.totalFileSize - left.totalFileSize ||
-                left.artistName.localeCompare(right.artistName),
-        )
-        .slice(0, 25);
+        .sort((left, right) => {
+            if (left.totalFileSize === right.totalFileSize)
+                return left.artistName.localeCompare(right.artistName);
+            return left.totalFileSize > right.totalFileSize ? -1 : 1;
+        })
+        .slice(0, 25)
+        .map((row) => ({
+            ...row,
+            totalFileSize: numericBytes(row.totalFileSize),
+        }));
 }
 
 /** Loads MIME totals and bounded derived storage analytics. */
@@ -99,7 +92,7 @@ export async function loadStorageAnalytics() {
         return {
             mime: group.mime,
             trackCount: group._count._all,
-            totalFileSize: group._sum.fileSize ?? 0,
+            totalFileSize: numericBytes(group._sum.fileSize ?? 0n),
             averageBitrateKbps: sample
                 ? Math.round((sample.sum / sample.count) * 10) / 10
                 : null,

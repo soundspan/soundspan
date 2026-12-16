@@ -50,7 +50,7 @@ type BackfillTrack = {
     filePath: string | null;
     duration: number;
     fileModified: Date;
-    fileSize: number;
+    fileSize: bigint;
 };
 
 type LoudnessSweepData = {

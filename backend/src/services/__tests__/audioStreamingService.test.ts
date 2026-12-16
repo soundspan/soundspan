@@ -391,7 +391,7 @@ describe("AudioStreamingService", () => {
                           }
                         : { size: 1024 },
             );
-        mockFsLstat.mockResolvedValue({ size: 1024, isFile: () => true });
+        mockFsLstat.mockResolvedValue({ size: 1024n, isFile: () => true });
         mockPrisma.transcodedFile.createMany
             .mockReset()
             .mockResolvedValue({ count: 1 });
@@ -771,7 +771,7 @@ describe("AudioStreamingService", () => {
                 id: "cache-stale",
                 track: { filePath: "source.flac" },
                 cachePath: "a".repeat(32) + ".mp3",
-                cacheSize: 1024,
+                cacheSize: 1024n,
                 trackId: "track-2",
                 quality: "high",
                 sourceModified: new Date(0),
@@ -873,23 +873,6 @@ describe("AudioStreamingService", () => {
             );
         });
 
-        it("does not pass an oversized encoded output to the integer cache column", async () => {
-            mockFsLstat.mockResolvedValueOnce({
-                size: 2 ** 31,
-                isFile: () => true,
-            });
-            await expect(
-                createService().getStreamFilePath(
-                    "track",
-                    "high",
-                    sourceTime,
-                    "/music/source.flac",
-                ),
-            ).rejects.toMatchObject({ code: ErrorCode.TRANSCODE_FAILED });
-            expect(mockPrisma.transcodedFile.createMany).not.toHaveBeenCalled();
-            expect(mockFsUnlink).toHaveBeenCalledWith(ffmpegControl.outputPath);
-        });
-
         it("falls back to transcoding when metadata parsing fails", async () => {
             const service = createService();
             const evictSpy = jest
@@ -901,7 +884,7 @@ describe("AudioStreamingService", () => {
             );
             const oneGb = 1024 * 1024 * 1024;
             mockPrisma.transcodedFile.aggregate.mockResolvedValueOnce({
-                _sum: { cacheSize: Math.floor(oneGb * 1.95) },
+                _sum: { cacheSize: BigInt(Math.floor(oneGb * 1.95)) },
             });
 
             const result = await service.getStreamFilePath(
@@ -958,7 +941,7 @@ describe("AudioStreamingService", () => {
                 data: expect.objectContaining({
                     trackId: "fed-track-1",
                     quality: "original",
-                    cacheSize: 1024,
+                    cacheSize: 1024n,
                 }),
                 skipDuplicates: true,
             });
@@ -974,7 +957,7 @@ describe("AudioStreamingService", () => {
                     mockPrisma.transcodedFile.findFirst.mockResolvedValueOnce({
                         id: "winner",
                         cachePath: winner,
-                        cacheSize: 1024,
+                        cacheSize: 1024n,
                         lastAccessed: sourceTime,
                     });
                     return { count: 0 };
@@ -1030,7 +1013,7 @@ describe("AudioStreamingService", () => {
             mockPrisma.transcodedFile.findFirst.mockResolvedValueOnce({
                 id: "bad",
                 cachePath: "../private.audio",
-                cacheSize: 1024,
+                cacheSize: 1024n,
                 lastAccessed: sourceTime,
             });
             await expect(
@@ -1053,7 +1036,7 @@ describe("AudioStreamingService", () => {
             mockPrisma.transcodedFile.findFirst.mockResolvedValueOnce({
                 id: "fed-cache-1",
                 cachePath: name,
-                cacheSize: 1024,
+                cacheSize: 1024n,
                 lastAccessed: sourceTime,
             });
             const loadStream = jest.fn();
@@ -1317,7 +1300,7 @@ describe("AudioStreamingService", () => {
                 data: expect.objectContaining({
                     trackId: "track-success",
                     quality: "high",
-                    cacheSize: 1024,
+                    cacheSize: 1024n,
                     cachePath: path.basename(result.filePath),
                     sourceModified: sourceTime,
                 }),
@@ -1617,15 +1600,16 @@ describe("AudioStreamingService", () => {
     });
 
     describe("getCacheSize", () => {
-        it("returns total cache size in GB", async () => {
+        it("returns total cache size in GiB", async () => {
             const service = createService();
             const oneGb = 1024 * 1024 * 1024;
 
             mockPrisma.transcodedFile.aggregate.mockResolvedValueOnce({
-                _sum: { cacheSize: oneGb * 1.5 },
+                _sum: { cacheSize: BigInt(oneGb * 1.5) },
             });
             const size = await service.getCacheSize();
             expect(mockPrisma.transcodedFile.aggregate).toHaveBeenCalledWith({
+                where: { cacheSize: { gt: 0n } },
                 _sum: { cacheSize: true },
             });
             expect(size).toBeCloseTo(1.5, 10);
@@ -1638,13 +1622,13 @@ describe("AudioStreamingService", () => {
             const rows = Array.from({ length: 10 }, (_, n) => ({
                 id: String(n),
                 cachePath: n + ".mp3",
-                cacheSize: 1,
+                cacheSize: 1n,
                 lastAccessed: sourceTime,
             }));
             const retired = new Set<string>();
             const table = mockPrisma.transcodedFile;
             table.aggregate.mockImplementation(async () => ({
-                _sum: { cacheSize: rows.length - retired.size },
+                _sum: { cacheSize: BigInt(rows.length - retired.size) },
             }));
             table.findMany.mockResolvedValue(rows);
             table.deleteMany.mockImplementation(async ({ where }) => {
@@ -1662,12 +1646,12 @@ describe("AudioStreamingService", () => {
         it("stops at a contested row instead of evicting a newer candidate", async () => {
             const service = createService();
             const table = mockPrisma.transcodedFile;
-            table.aggregate.mockResolvedValue({ _sum: { cacheSize: 2 } });
+            table.aggregate.mockResolvedValue({ _sum: { cacheSize: 2n } });
             table.findMany.mockResolvedValueOnce(
                 ["first", "next"].map((id) => ({
                     id,
                     cachePath: id + ".mp3",
-                    cacheSize: 1,
+                    cacheSize: 1n,
                     lastAccessed: sourceTime,
                 })),
             );
@@ -1679,7 +1663,9 @@ describe("AudioStreamingService", () => {
 
         it("does nothing when current size is already below target", async () => {
             const service = createService();
-            jest.spyOn(service, "getCacheSize").mockResolvedValueOnce(0.4);
+            mockPrisma.transcodedFile.aggregate.mockResolvedValueOnce({
+                _sum: { cacheSize: 400_000_000n },
+            });
 
             await service.evictCache(1);
 
@@ -1690,28 +1676,27 @@ describe("AudioStreamingService", () => {
         it("evicts least-recently-used files until target is reached", async () => {
             const service = createService();
             const oneGb = 1024 * 1024 * 1024;
-            jest.spyOn(service, "getCacheSize").mockResolvedValueOnce(2.0);
-            mockPrisma.transcodedFile.aggregate.mockResolvedValueOnce({
-                _sum: { cacheSize: 2 * oneGb },
+            mockPrisma.transcodedFile.aggregate.mockResolvedValue({
+                _sum: { cacheSize: BigInt(2 * oneGb) },
             });
 
             mockPrisma.transcodedFile.findMany.mockResolvedValueOnce([
                 {
                     id: "oldest",
                     cachePath: "oldest.mp3",
-                    cacheSize: oneGb / 2,
+                    cacheSize: BigInt(oneGb / 2),
                     lastAccessed: new Date("2024-01-01T00:00:00.000Z"),
                 },
                 {
                     id: "older",
                     cachePath: "older.mp3",
-                    cacheSize: Math.floor(oneGb * 0.75),
+                    cacheSize: BigInt(Math.floor(oneGb * 0.75)),
                     lastAccessed: new Date("2024-01-02T00:00:00.000Z"),
                 },
                 {
                     id: "newest",
                     cachePath: "newest.mp3",
-                    cacheSize: Math.floor(oneGb * 0.75),
+                    cacheSize: BigInt(Math.floor(oneGb * 0.75)),
                     lastAccessed: new Date("2024-01-03T00:00:00.000Z"),
                 },
             ]);
@@ -1766,6 +1751,41 @@ describe("AudioStreamingService", () => {
     });
 
     describe("streamFileWithRangeSupport", () => {
+        it("refuses inexact source sizes before sending headers", async () => {
+            const size = Number.MAX_SAFE_INTEGER + 1;
+            const res = createMockResponse();
+            mockFsStat.mockResolvedValueOnce({ size });
+            await createService().streamFileWithRangeSupport(
+                { headers: {} } as any,
+                res as any,
+                "/private/concert.wav",
+                "audio/wav",
+            );
+            expect(res.statusCode).toBe(500);
+            expect(res.set).not.toHaveBeenCalled();
+            expect(res.end).toHaveBeenCalledTimes(1);
+            expect(mockFsCreateReadStream).not.toHaveBeenCalled();
+            expect(JSON.stringify(mockLogger.error.mock.calls)).not.toContain(
+                "/private/",
+            );
+        });
+
+        it("finishes a zero-length response without opening a negative range", async () => {
+            const res = createMockResponse();
+            mockFsStat.mockResolvedValueOnce({ size: 0 });
+            await createService().streamFileWithRangeSupport(
+                { headers: {} } as any,
+                res as any,
+                "/music/empty.wav",
+                "audio/wav",
+            );
+            expect(res.statusCode).toBe(200);
+            expect(res.set).toHaveBeenCalledWith(
+                expect.objectContaining({ "Content-Length": "0" }),
+            );
+            expect(res.end).toHaveBeenCalledTimes(1);
+            expect(mockFsCreateReadStream).not.toHaveBeenCalled();
+        });
         it("streams full file with 200 when no range header is provided", async () => {
             const service = createService();
             const stream = createMockReadStream();
@@ -1951,7 +1971,11 @@ describe("AudioStreamingService", () => {
 
             mockFsStat.mockResolvedValueOnce({ size: 1000 });
             mockFsCreateReadStream.mockReturnValueOnce(stream);
-            mockPipeline.mockRejectedValueOnce(new Error("read failure"));
+            mockPipeline.mockRejectedValueOnce(
+                Object.assign(new Error("cannot read /music/song.flac"), {
+                    code: "EACCES",
+                }),
+            );
 
             const req: any = { headers: {} };
             const res = createMockResponse(false);
@@ -1967,8 +1991,8 @@ describe("AudioStreamingService", () => {
             expect(res.status).toHaveBeenNthCalledWith(2, 500);
             expect(res.end).toHaveBeenCalledTimes(1);
             expect(mockLogger.error).toHaveBeenCalledWith(
-                "[AudioStreaming] Stream error for /music/song.flac:",
-                expect.any(Error),
+                "Recording stream failed",
+                { code: "EACCES" },
             );
         });
 

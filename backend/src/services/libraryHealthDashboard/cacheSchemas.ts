@@ -41,7 +41,7 @@ const summarySchema = z.strictObject({
     }),
     storage: z.strictObject({
         tracks: nonnegativeInteger,
-        totalFileSize: nonnegativeNumber,
+        totalFileSize: nonnegativeInteger,
         mimeTypes: nonnegativeInteger,
         artists: nonnegativeInteger,
         isTruncated: z.boolean(),
@@ -63,7 +63,7 @@ const storageSchema = z.strictObject({
         z.strictObject({
             mime: nullableString,
             trackCount: nonnegativeInteger,
-            totalFileSize: nonnegativeNumber,
+            totalFileSize: nonnegativeInteger,
             averageBitrateKbps: nonnegativeNumber.nullable(),
             bitrateSampleSize: nonnegativeInteger,
         }),
@@ -73,7 +73,7 @@ const storageSchema = z.strictObject({
             artistId: z.string(),
             artistName: z.string(),
             trackCount: nonnegativeInteger,
-            totalFileSize: nonnegativeNumber,
+            totalFileSize: nonnegativeInteger,
         }),
     ),
     sampledTracks: nonnegativeInteger,
@@ -101,7 +101,7 @@ const duplicateClusterSchema = z
         tier: z.enum(["audioHash", "recordingMbid", "isrc"]),
         identity: z.string(),
         memberCount: z.number().int().min(2),
-        totalFileSize: nonnegativeNumber,
+        totalFileSize: nonnegativeInteger,
         members: z
             .array(
                 z.strictObject({
@@ -110,7 +110,7 @@ const duplicateClusterSchema = z
                     albumTitle: z.string(),
                     artistName: z.string(),
                     filePath: nullableString,
-                    fileSize: nonnegativeNumber,
+                    fileSize: nonnegativeInteger,
                     mime: nullableString,
                 }),
             )

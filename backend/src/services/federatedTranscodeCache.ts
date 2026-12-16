@@ -152,16 +152,16 @@ async function checkSource(input: PeerTranscode): Promise<void> {
 async function completeFile(
     input: PeerTranscode,
     name: string,
-    size: number,
+    size: bigint,
 ): Promise<boolean> {
     if (
         !name.startsWith(input.prefix) ||
         !/^[a-f0-9-]{36}\.audio$/.test(name.slice(input.prefix.length)) ||
-        size <= 0
+        size <= 0n
     )
         return false;
     try {
-        const file = await fs.lstat(join(input.root, name));
+        const file = await fs.lstat(join(input.root, name), { bigint: true });
         return file.isFile() && file.size === size;
     } catch (error) {
         if (missingCacheFile(error)) return false;
@@ -205,10 +205,16 @@ export async function publishPeerTranscode(
     sourceModified: Date,
 ): Promise<string> {
     const { trackId, quality, root } = input;
-    const file = await fs.lstat(join(root, cachePath));
-    if (!file.isFile() || file.size <= 0) throw changedRecording();
+    const file = await fs.lstat(join(root, cachePath), { bigint: true });
+    if (!file.isFile() || file.size <= 0n) throw changedRecording();
     return publishTranscode(
-        { trackId, quality, sourceModified, cachePath, cacheSize: file.size },
+        {
+            trackId,
+            quality,
+            sourceModified,
+            cachePath,
+            cacheSize: file.size,
+        },
         {
             root,
             checkSource: () => checkSource(input),

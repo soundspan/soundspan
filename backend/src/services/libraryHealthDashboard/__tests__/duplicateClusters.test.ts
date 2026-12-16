@@ -29,7 +29,7 @@ describe("library health duplicate clusters", () => {
                 id: "t1",
                 title: "Song",
                 filePath: "/a",
-                fileSize: 1,
+                fileSize: 4_294_967_297n,
                 mime: "audio/mpeg",
                 audioHash: "hash",
                 recordingMbid: "mbid",
@@ -40,7 +40,7 @@ describe("library health duplicate clusters", () => {
                 id: "t2",
                 title: "Song",
                 filePath: "/b",
-                fileSize: 1,
+                fileSize: 2_147_483_648n,
                 mime: "audio/mpeg",
                 audioHash: "hash",
                 recordingMbid: "mbid",
@@ -51,7 +51,7 @@ describe("library health duplicate clusters", () => {
                 id: "t3",
                 title: "Song",
                 filePath: "/c",
-                fileSize: 1,
+                fileSize: 1n,
                 mime: "audio/mpeg",
                 audioHash: null,
                 recordingMbid: "mbid",
@@ -64,6 +64,9 @@ describe("library health duplicate clusters", () => {
 
         expect(catalog.clusters).toHaveLength(1);
         expect(catalog.clusters[0].tier).toBe("audioHash");
+        expect(catalog.clusters[0].totalFileSize).toBe(6_442_450_945);
+        expect(catalog.clusters[0].members[0].fileSize).toBe(4_294_967_297);
+        expect(() => JSON.stringify(catalog)).not.toThrow();
         expect(catalog.clusters[0].members.map((row) => row.id)).toEqual([
             "t1",
             "t2",
@@ -86,7 +89,7 @@ describe("library health duplicate clusters", () => {
                 id: `track-${String(index).padStart(2, "0")}`,
                 title: `Track ${index}`,
                 filePath: `/music/${index}.mp3`,
-                fileSize: index + 1,
+                fileSize: BigInt(index + 1),
                 mime: "MPEG 1 Layer 3",
                 audioHash: "large-hash",
                 recordingMbid: null,
