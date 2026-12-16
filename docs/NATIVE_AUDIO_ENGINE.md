@@ -63,6 +63,19 @@ Key behaviors:
 - **BFCache**: `pageshow` with `persisted=true` revalidates engine state against the element so a restored page cannot desync from React state.
 - **No silent-audio keepalive loops and no Web Locks** — a persistent silent element steals audio focus from Bluetooth/CarPlay, and `navigator.locks` is insufficient on iOS.
 
+## Howler playback
+
+The fallback player uses the same event handlers for a fresh load and a
+buffered track. Stop unloads the active sound and cancels its retries. A
+separately buffered next track stays available. Play after Stop starts a
+fresh attempt. Pause keeps the current sound and cancels pending autoplay.
+
+Each callback checks which sound owns the current attempt, even when the
+listener selects the same URL again. Android WebView retries a failed load
+up to three times with delays of 500, 1000 and 1500 ms. Playback errors
+report media codes and recovery categories without forwarding raw transport
+messages to listeners.
+
 ## The iOS Standalone PWA AudioContext Bridge
 
 In standalone (installed) PWAs, iOS suspends background audio behavior of a bare `HTMLAudioElement` — the next track fails to auto-play at track end and MediaSession controls go dead while the UI still claims "playing" ([WebKit bug 261858](https://bugs.webkit.org/show_bug.cgi?id=261858); Safari-tab playback is unaffected). Routing the element through an `AudioContext` (`createMediaElementSource` → `destination`) holds the audio session durably.
