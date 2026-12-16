@@ -1,124 +1,18 @@
 import { Router } from "express";
-import * as fuzz from "fuzzball";
+import { loadTrackRecommendations } from "../services/trackRecommendations";
 import { logger } from "../utils/logger";
+import { prismaErrorSummary } from "../utils/prismaErrors";
 import { requireAuthOrToken } from "../middleware/auth";
 import { prisma } from "../utils/db";
 import {
     TRACK_BROWSE_WHERE,
     TRACK_VISIBLE_WHERE,
 } from "../utils/librarySorting";
-import { lastFmService } from "../services/lastfm";
-import { normalizeForMatching, calculateSimilarity } from "../utils/fuzzyMatch";
-import {
-    extractPrimaryArtist,
-    normalizeArtistName,
-} from "../utils/artistNormalization";
 
 const router = Router();
+const trackLog = logger.child("Recommendations.Tracks");
 
 router.use(requireAuthOrToken);
-
-type LastFmTrackLike = {
-    name?: string;
-    artist?: string | { name?: string };
-    match?: number | string;
-    url?: string;
-};
-
-type PreparedTrackCandidate = {
-    track: any;
-    normalizedTitle: string;
-    normalizedArtist: string;
-};
-
-function parseLastFmArtistName(artist: LastFmTrackLike["artist"]): string {
-    if (typeof artist === "string") return artist.trim();
-    if (
-        artist &&
-        typeof artist === "object" &&
-        typeof artist.name === "string"
-    ) {
-        return artist.name.trim();
-    }
-    return "Unknown artist";
-}
-
-function stripTrackVersionSuffix(input: string): string {
-    return input
-        .replace(/['`′ʼ]/g, "'")
-        .replace(
-            /\s*-\s*(\d{4}\s+)?(remaster(ed)?|deluxe|bonus|single|radio edit|remix|acoustic|live|mono|stereo|version|edition|mix)(\s+\d{4})?.*$/i,
-            "",
-        )
-        .replace(
-            /\s*\([^)]*(remaster|version|edition|mix|live)[^)]*\)\s*/gi,
-            " ",
-        )
-        .replace(
-            /\s*\[[^\]]*(remaster|version|edition|mix|live)[^\]]*\]\s*/gi,
-            " ",
-        )
-        .replace(/\s+/g, " ")
-        .trim();
-}
-
-function normalizeTrackTitleForMatch(title: string): string {
-    return normalizeForMatching(stripTrackVersionSuffix(title || ""));
-}
-
-function parseSimilarityValue(value: number | string | undefined): number {
-    if (typeof value === "number") {
-        if (Number.isFinite(value)) return Math.max(0, Math.min(1, value));
-        return 0;
-    }
-    if (typeof value === "string") {
-        const parsed = Number.parseFloat(value);
-        if (Number.isFinite(parsed)) return Math.max(0, Math.min(1, parsed));
-    }
-    return 0;
-}
-
-function scoreTrackCandidate(
-    lfmTitle: string,
-    lfmArtist: string,
-    candidate: PreparedTrackCandidate,
-) {
-    const normalizedLfmTitle = normalizeTrackTitleForMatch(lfmTitle);
-    const normalizedLfmArtist = normalizeArtistName(
-        extractPrimaryArtist(lfmArtist),
-    );
-
-    const titleFuzz =
-        fuzz.token_set_ratio(normalizedLfmTitle, candidate.normalizedTitle) /
-        100;
-    const titleSimple = calculateSimilarity(
-        normalizedLfmTitle,
-        candidate.normalizedTitle,
-    );
-    const titleScore = Math.max(titleFuzz, titleSimple);
-
-    const artistFuzz =
-        fuzz.ratio(normalizedLfmArtist, candidate.normalizedArtist) / 100;
-    const artistSimple = calculateSimilarity(
-        normalizedLfmArtist,
-        candidate.normalizedArtist,
-    );
-    const artistScore = Math.max(artistFuzz, artistSimple);
-
-    let finalScore = titleScore * 0.72 + artistScore * 0.28;
-
-    // Penalize weak matches to avoid wrong in-library mapping.
-    if (titleScore < 0.6) finalScore -= 0.15;
-    if (artistScore < 0.5) finalScore -= 0.2;
-
-    finalScore = Math.max(0, Math.min(1, finalScore));
-
-    return {
-        finalScore,
-        titleScore,
-        artistScore,
-    };
-}
 
 /**
  * @openapi
@@ -615,300 +509,30 @@ router.get("/albums", async (req, res) => {
  */
 router.get("/tracks", async (req, res) => {
     try {
-        const {
-            seedTrackId,
-            artist: artistParam,
-            title: titleParam,
-        } = req.query;
-
-        if (!seedTrackId && !artistParam) {
+        const { seedTrackId, artist, title } = req.query;
+        if (!seedTrackId && !artist) {
             return res
                 .status(400)
                 .json({ error: "seedTrackId or artist+title required" });
         }
-
-        // Get seed track
-        const seedTrack = seedTrackId
-            ? await prisma.track.findUnique({
-                  where: {
-                      id: seedTrackId as string,
-                      ...TRACK_VISIBLE_WHERE,
-                      AND: [TRACK_BROWSE_WHERE],
-                  },
-                  include: {
-                      album: {
-                          include: {
-                              artist: true,
-                          },
-                      },
-                  },
-              })
-            : null;
-
-        const seedArtistName =
-            seedTrack?.album.artist.name ||
-            (typeof artistParam === "string" ? artistParam.trim() : "");
-        const seedTitle =
-            seedTrack?.title ||
-            (typeof titleParam === "string" ? titleParam.trim() : "");
-
-        if (!seedArtistName || !seedTitle) {
+        const result = await loadTrackRecommendations({
+            seedTrackId:
+                typeof seedTrackId === "string" ? seedTrackId : undefined,
+            artist: typeof artist === "string" ? artist : undefined,
+            title: typeof title === "string" ? title : undefined,
+        });
+        if (!result)
             return res
                 .status(400)
                 .json({ error: "Could not resolve seed artist and title" });
-        }
-
-        // Use Last.fm to get similar tracks
-        const similarTracksFromLastFm = await lastFmService.getSimilarTracks(
-            seedArtistName,
-            seedTitle,
-            20,
-        );
-        const lfmTracks = (similarTracksFromLastFm as LastFmTrackLike[])
-            .map((track) => ({
-                title: (track.name || "").trim(),
-                artist: parseLastFmArtistName(track.artist),
-                similarity: parseSimilarityValue(track.match),
-                lastFmUrl: typeof track.url === "string" ? track.url : null,
-            }))
-            .filter((track) => track.title.length > 0);
-
-        // Fallback for tracks/artists with sparse Last.fm similarity data.
-        if (lfmTracks.length === 0) {
-            let sameArtistTracks: any[] = [];
-            if (seedTrack) {
-                sameArtistTracks = await prisma.track.findMany({
-                    where: {
-                        ...TRACK_VISIBLE_WHERE,
-                        ...TRACK_BROWSE_WHERE,
-                        id: { not: seedTrack.id },
-                        album: {
-                            artistId: seedTrack.album.artist.id,
-                        },
-                    },
-                    include: {
-                        album: { include: { artist: true } },
-                    },
-                    take: 20,
-                });
-            } else if (seedArtistName) {
-                sameArtistTracks = await prisma.track.findMany({
-                    where: {
-                        ...TRACK_VISIBLE_WHERE,
-                        ...TRACK_BROWSE_WHERE,
-                        album: {
-                            artist: {
-                                OR: [
-                                    {
-                                        name: {
-                                            equals: seedArtistName,
-                                            mode: "insensitive",
-                                        },
-                                    },
-                                    {
-                                        normalizedName:
-                                            normalizeArtistName(seedArtistName),
-                                    },
-                                ],
-                            },
-                        },
-                    },
-                    include: {
-                        album: { include: { artist: true } },
-                    },
-                    take: 20,
-                });
-            }
-
-            const fallbackRecommendations = sameArtistTracks.map((track) => ({
-                ...track,
-                inLibrary: true,
-                similarity: 0,
-                matchConfidence: 100,
-                recommendationSource: "same-artist-fallback",
-            }));
-
-            return res.json({
-                seedTrack: {
-                    id: seedTrack?.id || null,
-                    title: seedTitle,
-                    artist: seedArtistName,
-                    album: seedTrack?.album.title || null,
-                },
-                recommendations: fallbackRecommendations,
-            });
-        }
-
-        const normalizedArtistNames = Array.from(
-            new Set(
-                lfmTracks
-                    .map((track) =>
-                        normalizeArtistName(extractPrimaryArtist(track.artist)),
-                    )
-                    .filter((name) => name.length > 0),
-            ),
-        );
-
-        const artistNameClauses = Array.from(
-            new Set(
-                lfmTracks
-                    .map((track) => extractPrimaryArtist(track.artist))
-                    .filter((name) => name.length > 0),
-            ),
-        ).map((name) => ({
-            name: {
-                equals: name,
-                mode: "insensitive" as const,
-            },
-        }));
-
-        const artistOrClauses = [
-            ...(normalizedArtistNames.length > 0
-                ? [{ normalizedName: { in: normalizedArtistNames } }]
-                : []),
-            ...artistNameClauses,
-        ];
-
-        let candidateTracks: any[] = [];
-
-        if (artistOrClauses.length > 0) {
-            candidateTracks = await prisma.track.findMany({
-                where: {
-                    ...TRACK_VISIBLE_WHERE,
-                    ...TRACK_BROWSE_WHERE,
-                    album: {
-                        artist: {
-                            OR: artistOrClauses,
-                        },
-                    },
-                },
-                include: {
-                    album: { include: { artist: true } },
-                },
-                take: 4000,
-            });
-        }
-
-        // Fallback for sparse metadata libraries.
-        if (candidateTracks.length === 0 && lfmTracks.length > 0) {
-            candidateTracks = await prisma.track.findMany({
-                where: {
-                    ...TRACK_VISIBLE_WHERE,
-                    ...TRACK_BROWSE_WHERE,
-                    title: {
-                        in: lfmTracks.map((track) => track.title),
-                        mode: "insensitive",
-                    },
-                },
-                include: {
-                    album: { include: { artist: true } },
-                },
-                take: 500,
-            });
-        }
-
-        const preparedCandidates: PreparedTrackCandidate[] =
-            candidateTracks.map((track) => ({
-                track,
-                normalizedTitle: normalizeTrackTitleForMatch(track.title || ""),
-                normalizedArtist: normalizeArtistName(
-                    track.album?.artist?.name || "",
-                ),
-            }));
-
-        const usedTrackIds = new Set<string>();
-
-        const recommendations = lfmTracks.map((lfmTrack) => {
-            const normalizedLfmTitle = normalizeTrackTitleForMatch(
-                lfmTrack.title,
-            );
-            const normalizedLfmArtist = normalizeArtistName(
-                extractPrimaryArtist(lfmTrack.artist),
-            );
-
-            const bestCandidate = preparedCandidates
-                .filter((candidate) => !usedTrackIds.has(candidate.track.id))
-                .map((candidate) => {
-                    const { finalScore, titleScore, artistScore } =
-                        scoreTrackCandidate(
-                            lfmTrack.title,
-                            lfmTrack.artist,
-                            candidate,
-                        );
-
-                    return {
-                        candidate,
-                        finalScore,
-                        titleScore,
-                        artistScore,
-                        quickTitleRatio:
-                            fuzz.token_set_ratio(
-                                normalizedLfmTitle,
-                                candidate.normalizedTitle,
-                            ) / 100,
-                        quickArtistRatio:
-                            fuzz.ratio(
-                                normalizedLfmArtist,
-                                candidate.normalizedArtist,
-                            ) / 100,
-                    };
-                })
-                .filter(
-                    (result) =>
-                        result.quickTitleRatio >= 0.45 &&
-                        result.quickArtistRatio >= 0.35 &&
-                        result.titleScore >= 0.45 &&
-                        result.artistScore >= 0.35,
-                )
-                .sort((a, b) => b.finalScore - a.finalScore)[0];
-
-            const confidentMatch =
-                bestCandidate &&
-                bestCandidate.finalScore >= 0.72 &&
-                bestCandidate.titleScore >= 0.62 &&
-                bestCandidate.artistScore >= 0.55;
-
-            if (confidentMatch) {
-                usedTrackIds.add(bestCandidate.candidate.track.id);
-
-                return {
-                    ...bestCandidate.candidate.track,
-                    inLibrary: true,
-                    similarity: lfmTrack.similarity,
-                    matchConfidence: Math.round(bestCandidate.finalScore * 100),
-                    titleSimilarity: Number(
-                        bestCandidate.titleScore.toFixed(2),
-                    ),
-                    artistSimilarity: Number(
-                        bestCandidate.artistScore.toFixed(2),
-                    ),
-                };
-            }
-
-            return {
-                title: lfmTrack.title,
-                artist: lfmTrack.artist || "Unknown",
-                inLibrary: false,
-                similarity: lfmTrack.similarity,
-                matchConfidence: 0,
-                lastFmUrl: lfmTrack.lastFmUrl,
-            };
-        });
-
-        res.json({
-            seedTrack: {
-                id: seedTrack?.id || null,
-                title: seedTitle,
-                artist: seedArtistName,
-                album: seedTrack?.album.title || null,
-            },
-            recommendations,
-        });
+        res.json(result);
     } catch (error) {
-        logger.error("Get track recommendations error:", error);
-        res.status(500).json({
-            error: "Failed to get track recommendations",
-        });
+        const cause =
+            error instanceof RangeError
+                ? { name: "RangeError" }
+                : (prismaErrorSummary(error) ?? { name: "unknown" });
+        trackLog.error("Failed to get track recommendations", cause);
+        res.status(500).json({ error: "Failed to get track recommendations" });
     }
 });
 

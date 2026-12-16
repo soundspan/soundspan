@@ -4,6 +4,7 @@ jest.mock("../../middleware/auth", () => ({
 
 jest.mock("../../utils/logger", () => ({
     logger: {
+        child: jest.fn().mockReturnThis(),
         debug: jest.fn(),
         info: jest.fn(),
         warn: jest.fn(),
@@ -52,6 +53,11 @@ jest.mock("../../utils/redis", () => ({
 
 import router from "../recommendations";
 import { prisma } from "../../utils/db";
+import { logger } from "../../utils/logger";
+import {
+    TRACK_BROWSE_WHERE,
+    TRACK_VISIBLE_WHERE,
+} from "../../utils/librarySorting";
 import { lastFmService } from "../../services/lastfm";
 import { redisClient } from "../../utils/redis";
 import { createMockJsonResponse } from "./helpers/mockJsonResponse";
@@ -487,6 +493,7 @@ describe("recommendations routes runtime", () => {
             {
                 id: "track-1",
                 title: "Exact Match Song",
+                fileSize: 4_294_967_297n,
                 album: {
                     title: "Album One",
                     artist: { name: "Exact Match Artist" },
@@ -499,6 +506,11 @@ describe("recommendations routes runtime", () => {
         await getTrackRecommendations(req, res);
 
         expect(res.statusCode).toBe(200);
+        expect(mockTrackFindUnique.mock.calls[0][0].where).toMatchObject({
+            id: "seed-track",
+            ...TRACK_VISIBLE_WHERE,
+            AND: [TRACK_BROWSE_WHERE],
+        });
         expect(res.body.seedTrack).toEqual({
             id: "seed-track",
             title: "Seed Song",
@@ -506,9 +518,10 @@ describe("recommendations routes runtime", () => {
             album: "Seed Album",
         });
         expect(res.body.recommendations).toHaveLength(2);
-        expect(res.body.recommendations[0]).toEqual(
+        expect(JSON.parse(JSON.stringify(res.body)).recommendations[0]).toEqual(
             expect.objectContaining({
                 id: "track-1",
+                fileSize: 4_294_967_297,
                 inLibrary: true,
                 similarity: 0.91,
             }),
@@ -539,6 +552,7 @@ describe("recommendations routes runtime", () => {
         mockTrackFindMany.mockResolvedValue([
             {
                 id: "fallback-track-1",
+                fileSize: 2_147_483_648n,
                 title: "Another Seed Artist Song",
                 album: {
                     title: "Another Album",
@@ -558,21 +572,143 @@ describe("recommendations routes runtime", () => {
         expect(mockTrackFindMany).toHaveBeenCalledWith(
             expect.objectContaining({
                 where: expect.objectContaining({
-                    id: { not: "seed-track" },
-                    album: expect.objectContaining({
-                        artistId: "seed-artist-id",
-                    }),
+                    AND: expect.arrayContaining([
+                        {
+                            id: { not: "seed-track" },
+                            album: { artistId: "seed-artist-id" },
+                        },
+                    ]),
                 }),
                 take: 20,
             }),
         );
-        expect(res.body.recommendations).toEqual([
+        expect(JSON.parse(JSON.stringify(res.body)).recommendations).toEqual([
             expect.objectContaining({
                 id: "fallback-track-1",
+                fileSize: 2_147_483_648,
                 inLibrary: true,
                 recommendationSource: "same-artist-fallback",
                 matchConfidence: 100,
             }),
+        ]);
+    });
+
+    it("uses the first equally ranked unused recording and keeps unmatched suggestions", async () => {
+        const seed = { artist: "Signal", title: "First" };
+        const match = {
+            name: "Signal Two",
+            artist: { name: "Signal" },
+            match: 0.97,
+        };
+        mockLastfmSimilarTracks.mockResolvedValue([match, match, match]);
+        const row = {
+            title: "Signal Two - 2020 Remaster",
+            album: { artist: { name: "Signal" } },
+            fileSize: 2_147_483_647n,
+        };
+        mockTrackFindMany.mockResolvedValue([
+            { ...row, id: "z" },
+            { ...row, id: "a" },
+        ]);
+        const res = createRes();
+        await getTrackRecommendations({ query: seed }, res);
+        expect(mockTrackFindMany).toHaveBeenCalledTimes(1);
+        expect(res.body.recommendations).toMatchObject([
+            { id: "z", matchConfidence: 100 },
+            { id: "a", matchConfidence: 100 },
+            { title: "Signal Two", artist: "Signal", inLibrary: false },
+        ]);
+    });
+
+    it.each([false, true])(
+        "keeps album visibility and peer deduplication on each lookup (provider suggestions %s)",
+        async (similar) => {
+            mockLastfmSimilarTracks.mockResolvedValue(
+                similar ? [{ name: "Song", artist: "Signal" }] : [],
+            );
+            const res = createRes();
+            await getTrackRecommendations(
+                { query: { artist: "Signal", title: "First" } },
+                res,
+            );
+            expect(res.statusCode).toBe(200);
+            expect(mockTrackFindMany).toHaveBeenCalledTimes(similar ? 2 : 1);
+            for (const [{ where }] of mockTrackFindMany.mock.calls) {
+                expect(where).toMatchObject(TRACK_VISIBLE_WHERE);
+                expect(where.AND).toContainEqual(TRACK_BROWSE_WHERE);
+            }
+        },
+    );
+
+    it("rejects unsafe stored sizes without sending a rounded suggestion", async () => {
+        mockTrackFindMany.mockResolvedValue([
+            { id: "invalid-size", fileSize: 9_007_199_254_740_993n },
+        ]);
+        const res = createRes();
+        await getTrackRecommendations(
+            { query: { artist: "Signal", title: "First" } },
+            res,
+        );
+        expect(logger.error).toHaveBeenCalledWith(
+            "Failed to get track recommendations",
+            { name: "RangeError" },
+        );
+        expect(res.statusCode).toBe(500);
+        expect(res.body).toEqual({
+            error: "Failed to get track recommendations",
+        });
+    });
+
+    it("honors the requested twenty results when a provider cache returns more", async () => {
+        mockLastfmSimilarTracks.mockResolvedValue(
+            Array.from({ length: 21 }, (_, i) => ({
+                name: "Title " + i,
+                artist: "Signal",
+            })),
+        );
+        const res = createRes();
+        await getTrackRecommendations(
+            { query: { artist: "Signal", title: "First" } },
+            res,
+        );
+        expect(mockLastfmSimilarTracks).toHaveBeenCalledWith(
+            "Signal",
+            "First",
+            20,
+        );
+        expect(res.body.recommendations).toHaveLength(20);
+        expect(res.body.recommendations[19]).toMatchObject({
+            title: "Title 19",
+        });
+    });
+
+    it("filters malformed suggestions and checks title matches before rounding confidence", async () => {
+        mockLastfmSimilarTracks.mockResolvedValue([
+            null,
+            { name: 7 },
+            // Both scores round to 72%. Only the second clears the raw cutoff.
+            { name: "Sound Places", artist: "Echo Art" },
+            { name: "Sound Places", artist: "Echo Summer" },
+            { name: "Sound Waves", artist: "Signal" },
+        ]);
+        mockTrackFindMany.mockResolvedValueOnce([]).mockResolvedValueOnce([
+            {
+                id: "recording",
+                title: "Sound Waves",
+                fileSize: 2048n,
+                album: { artist: { name: "Echo Lines" } },
+            },
+        ]);
+        const res = createRes();
+        await getTrackRecommendations(
+            { query: { artist: "Signal", title: "First" } },
+            res,
+        );
+        expect(res.statusCode).toBe(200);
+        expect(res.body.recommendations).toMatchObject([
+            { artist: "Echo Art", inLibrary: false },
+            { id: "recording", inLibrary: true, matchConfidence: 72 },
+            { artist: "Signal", inLibrary: false },
         ]);
     });
 
