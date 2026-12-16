@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The player preloads the song that playback will select when the shuffle order omits the current track.
 - Match Vibe uses the selected song, asks before adding to a shared queue and ignores late results after the listener, group or song changes. Turning Vibe off also stops a pending match from turning it back on.
 - Radio skips unusable tracks before playback. Playlist radio keeps loudness measurements and discards late results after the listener changes.
 - Listen Together retires pending commands, readiness reports and reconnect playback when leaving or switching groups. A route check can finish in the lobby after a group ends.

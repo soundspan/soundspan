@@ -60,7 +60,7 @@ const BASELINE = Object.freeze({
     "backend/src/routes/podcasts.ts": 1681,
     "backend/src/services/lidarr.ts": 1685,
     "backend/src/services/spotify.ts": 1623,
-    "frontend/lib/audio-controls-context.tsx": 2060,
+    "frontend/lib/audio-controls-context.tsx": 2000,
     "frontend/lib/listen-together-context.tsx": 1770,
     "services/audio-analyzer/analyzer.py": 2248,
 });

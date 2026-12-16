@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-    getNextTrackInfo,
     isLikelyTransientStreamError,
     resolveDirectTrackSourceType,
     selectTrackStream,
@@ -61,37 +60,6 @@ test("selects one library or provider route for both preloads and playback", () 
             },
         );
     }
-});
-
-test("selects the next music track in queue order", () => {
-    const nextTrack = getNextTrackInfo(
-        [{ id: "first" }, { id: "second" }],
-        0,
-        false,
-        [],
-        "off",
-    );
-
-    assert.equal(nextTrack?.id, "second");
-});
-
-test("does not preload a podcast episode from a mixed-media queue", () => {
-    const nextTrack = getNextTrackInfo(
-        [{ id: "track" }, { id: "episode", itemType: "episode" }],
-        0,
-        false,
-        [],
-        "off",
-    );
-
-    assert.equal(nextTrack, null);
-});
-
-test("wraps a shuffled queue only for repeat-all playback", () => {
-    const queue = [{ id: "first" }, { id: "second" }];
-
-    assert.equal(getNextTrackInfo(queue, 0, true, [1, 0], "off"), null);
-    assert.equal(getNextTrackInfo(queue, 0, true, [1, 0], "all")?.id, "second");
 });
 
 test("classifies bounded transport failures as transient", () => {

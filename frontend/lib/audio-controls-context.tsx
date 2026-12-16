@@ -55,7 +55,10 @@ import {
     type EpisodeQueueItem,
     type QueueItem,
 } from "./queue-item";
-import { resolveQueueAdvance } from "./audio/queue-advance-policy";
+import {
+    resolveQueueAdvance,
+    type QueueAdvanceAction,
+} from "./audio/queue-advance-policy";
 import type { Episode } from "@/features/podcast/types";
 import { useLatestRef } from "@/hooks/useLatestRef";
 import { separateArtists } from "./separate-artists";
@@ -242,69 +245,6 @@ function withSeekProgress<T extends Audiobook | Podcast>(
     };
 }
 
-export type QueueNavigationAction = "next" | "previous";
-
-export interface ResolveQueueNavigationIndexInput {
-    action: QueueNavigationAction;
-    queueLength: number;
-    currentIndex: number;
-    isShuffle: boolean;
-    shuffleIndices: number[];
-    repeatMode: "off" | "one" | "all";
-}
-
-/**
- * Executes resolveQueueNavigationIndex.
- */
-export function resolveQueueNavigationIndex(
-    input: ResolveQueueNavigationIndexInput,
-): number | null {
-    const {
-        action,
-        queueLength,
-        currentIndex,
-        isShuffle,
-        shuffleIndices,
-        repeatMode,
-    } = input;
-    if (queueLength === 0) return null;
-
-    if (action === "next") {
-        if (isShuffle) {
-            const currentShufflePos = shuffleIndices.indexOf(currentIndex);
-            if (currentShufflePos < 0) return null;
-            if (currentShufflePos < shuffleIndices.length - 1) {
-                return shuffleIndices[currentShufflePos + 1];
-            }
-            if (repeatMode === "all") {
-                return shuffleIndices[0] ?? null;
-            }
-            return null;
-        }
-
-        if (currentIndex < queueLength - 1) {
-            return currentIndex + 1;
-        }
-        if (repeatMode === "all") {
-            return 0;
-        }
-        return null;
-    }
-
-    if (isShuffle) {
-        const currentShufflePos = shuffleIndices.indexOf(currentIndex);
-        if (currentShufflePos > 0) {
-            return shuffleIndices[currentShufflePos - 1];
-        }
-        return null;
-    }
-
-    if (currentIndex > 0) {
-        return currentIndex - 1;
-    }
-    return null;
-}
-
 export interface ResolveActiveListenTogetherSessionInput {
     hasActiveGroup: boolean;
     activeGroupId: string | null;
@@ -453,7 +393,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
     }, []);
 
     const emitListenTogetherHostTrackOperation = useCallback(
-        (action: QueueNavigationAction): void => {
+        (action: QueueAdvanceAction): void => {
             enqueueLatestListenTogetherHostTrackOperation({ action });
         },
         [],

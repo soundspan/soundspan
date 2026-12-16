@@ -1,4 +1,8 @@
 import assert from "node:assert/strict";
+import {
+    buildEpisodeQueueItem,
+    type EpisodeQueueItem,
+} from "../../lib/queue-item";
 import * as realPlaybackRecoveryPolicy from "../../lib/audio-engine/playbackRecoveryPolicy";
 import {
     isPlaybackAutoRestartSuppressed,
@@ -380,7 +384,7 @@ const audioState = {
     volume: 0.8,
     isMuted: false,
     repeatMode: "off" as "off" | "one" | "all",
-    queue: [] as Track[],
+    queue: [] as (Track | EpisodeQueueItem)[],
     currentIndex: 0,
     isShuffle: false,
     shuffleIndices: [] as number[],
@@ -2302,6 +2306,37 @@ test("keeps the chosen music route when sign-in resolves during a track", async 
         bitrateKbps: null,
         youtube: { videoId: "video-23456", usePublic: false },
     });
+});
+
+test("preloads the sequential track when shuffle omits the current index", async () => {
+    playbackState.isPlaying = true;
+    const current = makeTrack("current");
+    audioState.queue = [makeTrack("first"), current, makeTrack("next")];
+    audioState.currentTrack = current;
+    audioState.currentIndex = 1;
+    audioState.isShuffle = true;
+    audioState.shuffleIndices = [0, 2];
+    renderOrchestrator();
+    await flushAsync();
+    assert.equal(
+        engine.preloadCalls[0]?.url,
+        "https://stream.test/direct/next",
+    );
+});
+
+test("skips music preload when the next item is a podcast episode", async () => {
+    playbackState.isPlaying = true;
+    audioState.queue[1] = buildEpisodeQueueItem({
+        podcastId: "podcast",
+        episodeId: "episode",
+        title: "Episode",
+        podcastTitle: "Podcast",
+        coverUrl: null,
+        duration: 300,
+    });
+    renderOrchestrator();
+    await flushAsync();
+    assert.equal(engine.preloadCalls.length, 0);
 });
 
 test("lets the engine detect the format of preloaded peer audio", async () => {
