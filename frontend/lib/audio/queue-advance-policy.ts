@@ -63,16 +63,9 @@ function resolveSequentialIndex(
 function resolveShuffleIndex(
     action: QueueAdvanceAction,
     shuffleIndices: readonly number[],
-    currentIndex: number,
+    currentShufflePos: number,
     repeatMode: QueueAdvanceRepeatMode,
 ): number | null {
-    const currentShufflePos = shuffleIndices.indexOf(currentIndex);
-    if (currentShufflePos < 0) {
-        // Stale shuffle order (e.g. an item was inserted without refreshing
-        // the order). Callers fall back to sequential resolution.
-        return null;
-    }
-
     if (action === "next") {
         if (currentShufflePos < shuffleIndices.length - 1) {
             return shuffleIndices[currentShufflePos + 1];
@@ -108,22 +101,16 @@ export function resolveQueueAdvance(
     } = input;
     if (queue.length === 0) return { kind: "stop" };
 
-    let targetIndex: number | null = null;
-    if (isShuffle && shuffleIndices.includes(currentIndex)) {
-        targetIndex = resolveShuffleIndex(
-            action,
-            shuffleIndices,
-            currentIndex,
-            repeatMode,
-        );
-    } else {
-        targetIndex = resolveSequentialIndex(
-            action,
-            queue.length,
-            currentIndex,
-            repeatMode,
-        );
-    }
+    const position = isShuffle ? shuffleIndices.indexOf(currentIndex) : -1;
+    const targetIndex =
+        position >= 0
+            ? resolveShuffleIndex(action, shuffleIndices, position, repeatMode)
+            : resolveSequentialIndex(
+                  action,
+                  queue.length,
+                  currentIndex,
+                  repeatMode,
+              );
 
     if (
         targetIndex === null ||

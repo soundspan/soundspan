@@ -172,7 +172,10 @@ async function captureResumeTarget(options: {
 }
 
 async function prepareFollowerSession(serverTimeMs: number): Promise<void> {
-    await listenTogetherSocket.joinGroup("group-clock-test").catch(() => {});
+    await assert.rejects(
+        listenTogetherSocket.joinGroup("group-clock-test"),
+        /Not connected/,
+    );
     setListenTogetherSessionSnapshot({
         groupId: "group-clock-test",
         isHost: false,
@@ -194,7 +197,7 @@ function renderAudioControls(): ReturnType<typeof useAudioControls> {
     const html = renderToStaticMarkup(
         React.createElement(
             AudioStateProvider,
-            null,
+            { userId: "listener" },
             React.createElement(
                 AudioPlaybackProvider,
                 null,
@@ -250,29 +253,17 @@ test("clock samples converge on a client clock that is 3000ms ahead", async () =
     socket.disconnect();
 });
 
-test("follower resume removes fast-client skew from the seek target", async () => {
-    const { socket } = await sampleClockOffset({ clientOffsetMs: 3_000 });
-
-    const targetSec = await captureResumeTarget({
-        clientNowMs: 13_000,
-        serverTimeMs: 9_000,
+for (const clientOffsetMs of [0, 3_000]) {
+    test(`follower resume compensates for ${clientOffsetMs}ms of clock skew`, async (t) => {
+        const { socket } = await sampleClockOffset({ clientOffsetMs });
+        t.after(() => socket.disconnect());
+        const targetSec = await captureResumeTarget({
+            clientNowMs: 10_000 + clientOffsetMs,
+            serverTimeMs: 9_000,
+        });
+        assert.ok(Math.abs(targetSec - 3) <= 0.001);
     });
-
-    assert.ok(Math.abs(targetSec - 3) <= 0.001);
-    socket.disconnect();
-});
-
-test("follower resume preserves zero-skew timing", async () => {
-    const { socket } = await sampleClockOffset({ clientOffsetMs: 0 });
-
-    const targetSec = await captureResumeTarget({
-        clientNowMs: 10_000,
-        serverTimeMs: 9_000,
-    });
-
-    assert.ok(Math.abs(targetSec - 3) <= 0.001);
-    socket.disconnect();
-});
+}
 
 test("reconnect discards clock samples from the previous connection", async () => {
     const sampler = createClockSampler({

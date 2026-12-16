@@ -3,6 +3,10 @@ import { afterEach, mock, test } from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Episode } from "../../features/podcast/types";
+import {
+    PlaybackStorageContext,
+    createPlaybackStorageKeys,
+} from "../../lib/playbackStorage";
 import { createConsecutiveErrorBreaker } from "../../lib/audio-engine/consecutiveErrorBreaker";
 import {
     consumePlaybackAdvanceOrigin,
@@ -196,6 +200,20 @@ function createPlaybackStub(
     };
 }
 
+function asListener(children: React.ReactNode) {
+    return React.createElement(
+        PlaybackStorageContext.Provider,
+        {
+            value: {
+                keys: createPlaybackStorageKeys("listener"),
+                isCurrent: () => true,
+                clearRemote: async () => false,
+            },
+        },
+        children,
+    );
+}
+
 async function renderControls(options: {
     state: DeferredAudioState;
     playback: Record<string, unknown>;
@@ -215,10 +233,12 @@ async function renderControls(options: {
         return React.createElement("div", null, "controls-ready");
     };
     const html = renderToStaticMarkup(
-        React.createElement(
-            AudioControlsProvider,
-            null,
-            React.createElement(Probe),
+        asListener(
+            React.createElement(
+                AudioControlsProvider,
+                null,
+                React.createElement(Probe),
+            ),
         ),
     );
     assert.ok(html.includes("controls-ready"));
@@ -645,10 +665,12 @@ test("a delayed radio callback pins the latest committed track", async (t) => {
         stateHolder.current = state;
         React.act(() =>
             root.render(
-                React.createElement(
-                    AudioControlsProvider,
-                    null,
-                    React.createElement(Probe),
+                asListener(
+                    React.createElement(
+                        AudioControlsProvider,
+                        null,
+                        React.createElement(Probe),
+                    ),
                 ),
             ),
         );
