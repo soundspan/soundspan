@@ -32,94 +32,93 @@ jest.mock("../utils/encryption", () => ({
         mockValidateEncryptionKey(...args),
 }));
 
-describe("config module", () => {
-    const originalEnv = process.env;
+const originalEnv = process.env;
 
-    function requiredEnv(): Record<string, string> {
-        return {
-            DATABASE_URL: "postgresql://db/soundspan",
-            REDIS_URL: "redis://127.0.0.1:6379",
-            SESSION_SECRET: "12345678901234567890123456789012",
-            SETTINGS_ENCRYPTION_KEY: "23456789012345678901234567890123",
-            INTERNAL_API_SECRET: "34567890123456789012345678901234",
-            MUSIC_PATH: "/music",
-            LOCAL_LOGIN_ENABLED: "true",
-            OIDC_ENABLED: "false",
-            OIDC_MANAGE_ROLES: "false",
-        };
-    }
+function requiredEnv(): Record<string, string> {
+    return {
+        DATABASE_URL: "postgresql://db/soundspan",
+        REDIS_URL: "redis://127.0.0.1:6379",
+        SESSION_SECRET: "12345678901234567890123456789012",
+        SETTINGS_ENCRYPTION_KEY: "23456789012345678901234567890123",
+        INTERNAL_API_SECRET: "34567890123456789012345678901234",
+        MUSIC_PATH: "/music",
+        LOCAL_LOGIN_ENABLED: "true",
+        OIDC_ENABLED: "false",
+        OIDC_MANAGE_ROLES: "false",
+    };
+}
 
-    function validOidcEnv(): Record<string, string> {
-        return {
-            OIDC_ENABLED: "true",
-            OIDC_ISSUER_URL: "https://idp.example/application/o/soundspan/",
-            OIDC_CLIENT_ID: "soundspan-client",
-            OIDC_CLIENT_SECRET: "client-secret-fixture",
-            OIDC_REDIRECT_URI:
-                "https://soundspan.example/api/auth/oidc/callback",
-        };
-    }
+function validOidcEnv(): Record<string, string> {
+    return {
+        OIDC_ENABLED: "true",
+        OIDC_ISSUER_URL: "https://idp.example/application/o/soundspan/",
+        OIDC_CLIENT_ID: "soundspan-client",
+        OIDC_CLIENT_SECRET: "client-secret-fixture",
+        OIDC_REDIRECT_URI: "https://soundspan.example/api/auth/oidc/callback",
+    };
+}
 
-    async function loadConfigModule(
-        overrides: Record<string, string | undefined> = {},
-    ) {
-        jest.resetModules();
-        jest.clearAllMocks();
+async function loadConfigModule(
+    overrides: Record<string, string | undefined> = {},
+) {
+    jest.resetModules();
+    jest.clearAllMocks();
 
-        const nextEnv: Record<string, string> = {
-            ...requiredEnv(),
-            ...Object.fromEntries(
-                Object.entries(overrides).filter(
-                    ([, value]) => value !== undefined,
-                ) as Array<[string, string]>,
-            ),
-        };
+    const nextEnv: Record<string, string> = {
+        ...requiredEnv(),
+        ...Object.fromEntries(
+            Object.entries(overrides).filter(
+                ([, value]) => value !== undefined,
+            ) as Array<[string, string]>,
+        ),
+    };
 
-        Object.entries(overrides).forEach(([key, value]) => {
-            if (value === undefined) {
-                delete nextEnv[key];
-            }
-        });
-
-        process.env = { ...originalEnv, ...nextEnv };
-        Object.entries(overrides).forEach(([key, value]) => {
-            if (value === undefined) {
-                delete process.env[key];
-            }
-        });
-        return import("../config");
-    }
-
-    afterEach(() => {
-        process.env = originalEnv;
+    Object.entries(overrides).forEach(([key, value]) => {
+        if (value === undefined) {
+            delete nextEnv[key];
+        }
     });
 
-    async function expectStartupValidationFailure(
-        overrides: Record<string, string | undefined>,
-        expectedMessage: string,
-    ): Promise<void> {
-        const exitSpy = jest.spyOn(process, "exit").mockImplementation(((
-            code?: number,
-        ) => {
-            throw new Error(`process.exit:${code}`);
-        }) as never);
-
-        try {
-            await expect(loadConfigModule(overrides)).rejects.toThrow(
-                "process.exit:1",
-            );
-            expect(
-                mockLoggerError.mock.calls.some(
-                    (call) =>
-                        typeof call[0] === "string" &&
-                        call[0].includes(expectedMessage),
-                ),
-            ).toBe(true);
-        } finally {
-            exitSpy.mockRestore();
+    process.env = { ...originalEnv, ...nextEnv };
+    Object.entries(overrides).forEach(([key, value]) => {
+        if (value === undefined) {
+            delete process.env[key];
         }
-    }
+    });
+    return import("../config");
+}
 
+afterEach(() => {
+    process.env = originalEnv;
+});
+
+async function expectStartupValidationFailure(
+    overrides: Record<string, string | undefined>,
+    expectedMessage: string,
+): Promise<void> {
+    const exitSpy = jest.spyOn(process, "exit").mockImplementation(((
+        code?: number,
+    ) => {
+        throw new Error(`process.exit:${code}`);
+    }) as never);
+
+    try {
+        await expect(loadConfigModule(overrides)).rejects.toThrow(
+            "process.exit:1",
+        );
+        expect(
+            mockLoggerError.mock.calls.some(
+                (call) =>
+                    typeof call[0] === "string" &&
+                    call[0].includes(expectedMessage),
+            ),
+        ).toBe(true);
+    } finally {
+        exitSpy.mockRestore();
+    }
+}
+
+describe("config module integrations and audio", () => {
     it("builds config from validated env with explicit integrations", async () => {
         const { config } = await loadConfigModule({
             PORT: "4010",
@@ -479,7 +478,9 @@ describe("config module", () => {
             "OIDC_WEB_BASE_URL must be a valid HTTP(S) origin with no path, query, or fragment",
         );
     });
+});
 
+describe("config module access and server defaults", () => {
     it("rejects OIDC_WEB_BASE_URL when OIDC is disabled", async () => {
         await expectStartupValidationFailure(
             {
@@ -795,7 +796,9 @@ describe("config module", () => {
 
         expect(config.allowedOrigins).toEqual([""]);
     });
+});
 
+describe("config module credentials and integrations", () => {
     it("falls back to SESSION_SECRET when JWT_SECRET is absent", async () => {
         const fallback = await loadConfigModule({ JWT_SECRET: undefined });
         expect(fallback.config.jwtSecret).toBe(requiredEnv().SESSION_SECRET);
@@ -1014,7 +1017,9 @@ describe("config module", () => {
         });
         expect(configured.config.adminResetPassword).toBe("new-admin-password");
     });
+});
 
+describe("config module coordination and worker settings", () => {
     it("uses Listen Together defaults", async () => {
         const { config } = await loadConfigModule({
             LISTEN_TOGETHER_RECONNECT_SLO_MS: undefined,
@@ -1125,6 +1130,18 @@ describe("config module", () => {
         );
     });
 
+    it.each(["invalid", "0", "-1", "1000oops", "2147483648"])(
+        "falls back to six hours for an invalid mapping check interval %s",
+        async (value) => {
+            const { config } = await loadConfigModule({
+                TRACK_MAPPING_STALENESS_INTERVAL_MS: value,
+            });
+            expect(config.workers.trackMappingStalenessIntervalMs).toBe(
+                6 * 60 * 60 * 1000,
+            );
+        },
+    );
+
     it("exposes migrated route, integration, logging, and worker values", async () => {
         const { config } = await loadConfigModule({
             npm_package_version: "2.0.0-test",
@@ -1138,6 +1155,7 @@ describe("config module", () => {
             PLAYLIST_LOG_DIR: "/tmp/playlist-logs",
             MOOD_BUCKET_CLAIM_TTL_MS: "120001",
             ENRICHMENT_CLAIM_TTL_MS: "900001",
+            TRACK_MAPPING_STALENESS_INTERVAL_MS: "2147483647",
             TRACK_RECONCILIATION_MAX_ROWS: "10001",
             TRACK_RECONCILIATION_TIMEOUT_MS: "600001",
             PROVIDER_TRACK_RETENTION_DAYS: "45",
@@ -1163,6 +1181,7 @@ describe("config module", () => {
             moodBucketClaimTtlMs: 120_001,
             schedulerClaimSkipWarnThreshold: 3,
             enrichmentClaimTtlMs: 900_001,
+            trackMappingStalenessIntervalMs: 2_147_483_647,
             trackReconciliationMaxRows: 10_001,
             trackReconciliationTimeoutMs: 600_001,
             providerTrackRetentionDays: 45,
@@ -1195,6 +1214,7 @@ describe("config module", () => {
             PLAYLIST_LOG_DIR: "",
             MOOD_BUCKET_CLAIM_TTL_MS: "invalid",
             ENRICHMENT_CLAIM_TTL_MS: "0",
+            TRACK_MAPPING_STALENESS_INTERVAL_MS: undefined,
             TRACK_RECONCILIATION_MAX_ROWS: "100001",
             TRACK_RECONCILIATION_TIMEOUT_MS: "3600001",
         });
@@ -1211,6 +1231,7 @@ describe("config module", () => {
             moodBucketClaimTtlMs: 120_000,
             schedulerClaimSkipWarnThreshold: 3,
             enrichmentClaimTtlMs: 900_000,
+            trackMappingStalenessIntervalMs: 6 * 60 * 60 * 1000,
             trackReconciliationMaxRows: 10_000,
             trackReconciliationTimeoutMs: 10 * 60 * 1000,
             providerTrackRetentionDays: 30,
@@ -1219,7 +1240,9 @@ describe("config module", () => {
             federationSyncIntervalMinutes: 15,
         });
     });
+});
 
+describe("config module runtime and validation", () => {
     it("keeps request-time config accessors lazy", async () => {
         const { config } = await loadConfigModule({
             DEBUG_WEBHOOKS: "false",

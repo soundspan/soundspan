@@ -1,70 +1,32 @@
+import { config } from "../config";
+import {
+    type MappingPosition,
+    retireOrphanedMappings,
+} from "../services/trackMappingHealth";
 import { prisma } from "../utils/db";
 import { logger } from "../utils/logger";
-import { trackMappingService } from "../services/trackMappingService";
 
 const log = logger.child("TrackMappingStaleness");
 
-const DEFAULT_INTERVAL_MS = 6 * 60 * 60 * 1000;
-const DEFAULT_SAMPLE_SIZE = 100;
-
 let stalenessInterval: ReturnType<typeof setInterval> | null = null;
 let stalenessRunInFlight = false;
-
-function resolveIntervalMs(): number {
-    const parsed = Number.parseInt(
-        process.env.TRACK_MAPPING_STALENESS_INTERVAL_MS ??
-            `${DEFAULT_INTERVAL_MS}`,
-        10,
-    );
-    return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_INTERVAL_MS;
-}
+let position: MappingPosition | undefined;
 
 async function runTrackMappingStalenessCheck(): Promise<void> {
-    if (stalenessRunInFlight) {
-        return;
-    }
+    if (stalenessRunInFlight) return;
     stalenessRunInFlight = true;
-
     try {
-        const candidates = await prisma.trackMapping.findMany({
-            where: { stale: false },
-            select: {
-                id: true,
-                trackTidalId: true,
-                trackYtMusicId: true,
-                trackTidal: {
-                    select: { id: true },
-                },
-                trackYtMusic: {
-                    select: { id: true },
-                },
-            },
-            orderBy: { createdAt: "asc" },
-            take: DEFAULT_SAMPLE_SIZE,
-        });
-
-        let markedStale = 0;
-        for (const mapping of candidates) {
-            const missingTidalTarget =
-                Boolean(mapping.trackTidalId) && !mapping.trackTidal;
-            const missingYtTarget =
-                Boolean(mapping.trackYtMusicId) && !mapping.trackYtMusic;
-            if (!missingTidalTarget && !missingYtTarget) {
-                continue;
-            }
-            try {
-                await trackMappingService.markStale(mapping.id);
-                markedStale += 1;
-            } catch (error) {
-                log.warn(`Failed to mark stale mapping ${mapping.id}`, error);
-            }
-        }
-
-        if (markedStale > 0) {
-            log.info(`Marked ${markedStale} stale track mappings`);
-        }
-    } catch (error) {
-        log.error("Staleness check failed", error);
+        const { next, ...result } = await retireOrphanedMappings(
+            prisma,
+            new Date(),
+            position,
+        );
+        position = next;
+        if (result.failed) log.warn("Track mapping check incomplete", result);
+        else if (result.marked)
+            log.info("Track mapping check complete", result);
+    } catch {
+        log.error("Track mapping check failed");
     } finally {
         stalenessRunInFlight = false;
     }
@@ -76,7 +38,7 @@ async function runTrackMappingStalenessCheck(): Promise<void> {
 export function startTrackMappingStalenessWorker(): void {
     if (stalenessInterval) return;
 
-    const intervalMs = resolveIntervalMs();
+    const intervalMs = config.workers.trackMappingStalenessIntervalMs;
     stalenessInterval = setInterval(() => {
         void runTrackMappingStalenessCheck();
     }, intervalMs);
@@ -84,7 +46,7 @@ export function startTrackMappingStalenessWorker(): void {
         stalenessInterval.unref();
     }
     void runTrackMappingStalenessCheck();
-    log.info(`Worker started (intervalMs=${intervalMs})`);
+    log.info("Worker started", { intervalMs });
 }
 
 /**
