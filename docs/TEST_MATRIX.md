@@ -174,6 +174,11 @@ Programmatic playlist service behavior is covered by
 - Run `tests-integration/podcastListenerStatePostgres.integration.test.ts` against disposable PostgreSQL to verify rollback, listener isolation, partial saves and removal during an in-flight save.
 - Run `tests-integration/podcastDownloadPostgres.integration.test.ts` against disposable PostgreSQL to check cache hits, partial file removal before retry and unsubscribe during a transfer or metadata save. The test uses temporary files and local streams.
 
+### Peer playback
+
+- Run `npm --prefix backend test -- --runInBand audioStreamingService.test.ts federationStreamProxy.test.ts` for cache hits, competing publications, Range misses and streaming limits.
+- With [throwaway PostgreSQL](TESTING.md#backend-postgresql-integration), run `npm --prefix backend run test:integration -- --runTestsByPath tests-integration/localTranscodePostgres.integration.test.ts`. Verify that interrupted cleanup, peer rebinds and overlapping requests cannot return a previous recording.
+
 ### Federation sync
 
 - `npm --prefix backend test -- --runInBand federationSyncProcessor.test.ts federationJobs.test.ts` checks peer identity lookups, local deduplication and queue retries.

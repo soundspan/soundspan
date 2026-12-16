@@ -317,6 +317,15 @@ describe("federated stream proxy", () => {
             expect.objectContaining({ range: undefined }),
         );
         expect(cacheFederatedStream).toHaveBeenCalledTimes(1);
+        const binding = {
+            trackId: "fed-track-1",
+            peerId: peer.id,
+            remoteId: "remote-track-1",
+        };
+        expect(getCachedFederatedStreamFilePath.mock.calls[0][0]).toEqual(
+            binding,
+        );
+        expect(cacheFederatedStream.mock.calls[0][0]).toEqual(binding);
         expect(streamFileWithRangeSupport).toHaveBeenCalledWith(
             req,
             res,

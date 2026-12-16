@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Peer playback checks the recording before using or saving cached audio. A replacement cannot reuse a previous download after an interrupted sync. Older peer files without a recording revision refill on demand.
 - Podcast downloads retry when an audio stream or temporary file closes early. The cache waits for the file to close before publishing it.
 - Podcast auto-cache keeps a single download per episode within the server process, including during cache checks. A finished transfer cannot restore download records after unsubscribe.
 - Stream Info stays visible above the mini-player on narrow screens. Its quality badge supports keyboard, touch and hover. Escape closes the details before the expanded player without changing playback.

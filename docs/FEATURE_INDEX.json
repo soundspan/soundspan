@@ -611,6 +611,7 @@
                     "federationCatalog.ts",
                     "federationClient.ts",
                     "federationStreamProxy.ts",
+                    "federatedTranscodeCache.ts",
                     "federationCoverProxy.ts",
                     "federationAudiobookProxy.ts"
                 ],

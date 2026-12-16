@@ -6,7 +6,6 @@ import { Request, Response } from "express";
 import { logger } from "../utils/logger";
 import * as path from "path";
 import * as crypto from "crypto";
-import { prisma } from "../utils/db";
 import ffmpeg from "fluent-ffmpeg";
 import PQueue from "p-queue";
 import { AppError, ErrorCode, ErrorCategory } from "../utils/errors";
@@ -23,12 +22,14 @@ import {
     type LocalTranscode,
 } from "./localTranscodeCache";
 import {
+    getCachedPeerTranscode,
+    identifyPeerTranscode,
+    publishPeerTranscode,
+    type PeerTrack,
+    type PeerTranscode,
+} from "./federatedTranscodeCache";
+import {
     evictTranscodesToTarget,
-    missingCacheFile,
-    publishTranscode,
-    retireTranscode,
-    touchTranscode,
-    transcodeEntry,
     transcodeCacheBytes,
     unlinkCacheFile,
 } from "./transcodeCacheStorage";
@@ -405,98 +406,52 @@ export class AudioStreamingService {
         );
     }
 
-    /** Returns a complete peer stream cache hit without source staleness checks. */
+    /** Return a complete file for the current peer recording and quality. */
     async getCachedFederatedStreamFilePath(
-        trackId: string,
+        track: PeerTrack,
         quality: Quality,
         mimeType: string,
     ): Promise<StreamFileInfo | null> {
-        const cached = await prisma.transcodedFile.findFirst({
-            where: { trackId, quality },
-            select: {
-                id: true,
-                cachePath: true,
-                cacheSize: true,
-                lastAccessed: true,
-            },
+        const filePath = await getCachedPeerTranscode({
+            ...track,
+            quality,
+            root: this.transcodeCachePath,
         });
-        if (!cached) return null;
-        const row = transcodeEntry.parse(cached);
-        const root = this.transcodeCachePath;
-        if (!(await this.hasCompletePeerFile(row.cachePath, row.cacheSize))) {
-            await retireTranscode(root, row);
-            return null;
-        }
-        const filePath = await touchTranscode(root, row);
         return filePath ? { filePath, mimeType } : null;
-    }
-
-    private async hasCompletePeerFile(
-        name: string,
-        size: number,
-    ): Promise<boolean> {
-        // Read legacy MD5 filenames and private generations. Peer validity
-        // comes from the remote catalog, never from a local source timestamp.
-        if (!/^(?:[a-f0-9]{32}|peer-[a-f0-9-]{36})\.audio$/.test(name))
-            return false;
-        try {
-            const file = await fsPromises.lstat(
-                path.join(this.transcodeCachePath, name),
-            );
-            return file.isFile() && file.size === size;
-        } catch (error) {
-            if (missingCacheFile(error)) return false;
-            throw error;
-        }
     }
 
     /** Caches one complete status-200 peer stream or returns it for passthrough. */
     async cacheFederatedStream(
-        trackId: string,
+        track: PeerTrack,
         quality: Quality,
         sourceModified: Date,
         fallbackMimeType: string,
         loadStream: () => Promise<FederatedStreamSource>,
     ): Promise<StreamFileInfo | FederatedStreamSource> {
         const cached = await this.getCachedFederatedStreamFilePath(
-            trackId,
+            track,
             quality,
             fallbackMimeType,
         );
         if (cached) return cached;
-        const key = `${trackId}-${quality}`;
-        const existingFill = inflightFederatedStreams.get(key);
-        if (existingFill) {
-            logger.debug(
-                `[STREAM] Joining in-flight federated cache fill for ${key}`,
-            );
-            return existingFill.then(async (result) => {
-                if (!("stream" in result)) return result;
-                return loadStream();
-            });
+        const input = await identifyPeerTranscode({
+            ...track,
+            quality,
+            root: this.transcodeCachePath,
+        });
+        const key = path.join(input.root, input.prefix);
+        const pending = inflightFederatedStreams.get(key);
+        if (pending) {
+            const result = await pending;
+            return "stream" in result ? loadStream() : result;
         }
-        return coalesceInFlightByKey(
-            inflightFederatedStreams,
-            key,
-            () =>
-                this.doCacheFederatedStream(
-                    trackId,
-                    quality,
-                    sourceModified,
-                    loadStream,
-                ),
-            {
-                onCoalescedWait: () =>
-                    logger.debug(
-                        `[STREAM] Joining in-flight federated cache fill for ${key}`,
-                    ),
-            },
+        return coalesceInFlightByKey(inflightFederatedStreams, key, () =>
+            this.doCacheFederatedStream(input, sourceModified, loadStream),
         );
     }
 
     private async doCacheFederatedStream(
-        trackId: string,
-        quality: Quality,
+        input: PeerTranscode,
         sourceModified: Date,
         loadStream: () => Promise<FederatedStreamSource>,
     ): Promise<StreamFileInfo | FederatedStreamSource> {
@@ -509,7 +464,7 @@ export class AudioStreamingService {
         )
             return source;
 
-        const name = "peer-" + crypto.randomUUID() + ".audio";
+        const name = input.prefix + crypto.randomUUID() + ".audio";
         const cachePath = path.join(this.transcodeCachePath, name);
         const tempPath = cachePath + ".tmp-" + crypto.randomUUID();
         try {
@@ -519,12 +474,10 @@ export class AudioStreamingService {
                 fs.createWriteStream(tempPath),
             );
             await fs.promises.rename(tempPath, cachePath);
-            const winner = await this.persistPeerTranscode(
-                trackId,
-                quality,
-                sourceModified,
+            const winner = await publishPeerTranscode(
+                input,
                 name,
-                source.mimeType,
+                sourceModified,
             );
             if (winner !== cachePath) await unlinkCacheFile(cachePath);
             return { filePath: winner, mimeType: source.mimeType };
@@ -546,31 +499,6 @@ export class AudioStreamingService {
         );
         const currentBytes = Math.ceil(currentSizeGb * BYTES_PER_GIBIBYTE);
         return Math.max(0, maxBytes - currentBytes);
-    }
-
-    private async persistPeerTranscode(
-        trackId: string,
-        quality: Quality,
-        sourceModified: Date,
-        cachePath: string,
-        mime: string,
-    ): Promise<string> {
-        const root = this.transcodeCachePath;
-        const { size } = await fsPromises.stat(path.join(root, cachePath));
-        return publishTranscode(
-            { trackId, quality, sourceModified, cachePath, cacheSize: size },
-            {
-                root,
-                existing: async () => {
-                    const winner = await this.getCachedFederatedStreamFilePath(
-                        trackId,
-                        quality,
-                        mime,
-                    );
-                    return winner?.filePath ?? null;
-                },
-            },
-        );
     }
 
     /** Execute one encode under the shared transcode queue and deadline. */
