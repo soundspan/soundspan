@@ -230,6 +230,20 @@ def _read_embedded_video_id(path: Path) -> str | None:
     return None
 
 
+class _DownloadDiagnostics:
+    """Keep raw yt-dlp messages out of process streams.
+
+    The worker reports the outcome through the sidecar logger and job status.
+    """
+
+    def debug(self, _message: str) -> None:
+        """Drop provider text, which can contain private URLs or local paths."""
+
+    info = debug
+    warning = debug
+    error = debug
+
+
 def build_audio_download_opts(
     outtmpl: str,
     audio_format: str,
@@ -252,6 +266,7 @@ def build_audio_download_opts(
             {"key": "EmbedThumbnail"},
         ],
         "writethumbnail": True,
+        "logger": _DownloadDiagnostics(),
         "quiet": True,
         "no_warnings": True,
         "socket_timeout": socket_timeout,
@@ -267,13 +282,14 @@ def build_audio_download_opts(
     return options
 
 
-def _safe_remove(path: str) -> None:
-    """Remove a file if it exists, swallowing cleanup-only OS errors."""
+def _remove_tag_temp(path: str, logger: _WarningLogger) -> None:
+    """Remove a failed tag rewrite without exposing local paths."""
     try:
-        if os.path.exists(path):
-            os.remove(path)
+        os.remove(path)
+    except FileNotFoundError:
+        return
     except OSError:
-        pass
+        logger.warning("Could not remove temporary YouTube audio tags")
 
 
 def _stamp_audio_tags(filepath: str, tags: dict[str, str], logger: _WarningLogger) -> None:
@@ -285,15 +301,15 @@ def _stamp_audio_tags(filepath: str, tags: dict[str, str], logger: _WarningLogge
     command = build_tag_rewrite_command(filepath, tags, tmp_path)
     try:
         result = subprocess.run(  # noqa: S603 -- argv is built from code-owned ffmpeg options
-            command, capture_output=True, text=True, timeout=120
+            command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120
         )
         if result.returncode == 0:
             os.replace(tmp_path, filepath)
             return
-        logger.warning(f"ffmpeg tag stamp failed for {filepath}: {(result.stderr or '')[:300]}")
-    except Exception as error:
-        logger.warning(f"Failed to stamp audio tags on {filepath}: {error}")
-    _safe_remove(tmp_path)
+        logger.warning("FFmpeg could not write YouTube audio tags")
+    except (OSError, subprocess.SubprocessError, ValueError):
+        logger.warning("Failed to write YouTube audio tags")
+    _remove_tag_temp(tmp_path, logger)
 
 
 _VIDEO_ID_PATTERNS = [

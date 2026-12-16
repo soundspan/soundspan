@@ -1,5 +1,8 @@
 """Health and process lifecycle routes for the assembled sidecar."""
 
+import asyncio
+
+from ytmusic_album_downloads import _album_tasks
 from ytmusic_auth import CREDENTIAL_MUTATION_SETTLEMENT_TIMEOUT_SECONDS
 from ytmusic_browse import YTMUSIC_HOME_FILTERED_SHELVES
 from ytmusic_client import (
@@ -8,6 +11,7 @@ from ytmusic_client import (
     _ytmusic_auto_tv_fallback_users,
     shutdown_credential_writers,
 )
+from ytmusic_downloads import _video_tasks
 from ytmusic_js_fallback import JS_CLIENT_FALLBACK_ENABLED
 from ytmusic_library import shutdown_library_playlist_provider
 from ytmusic_runtime import DATA_PATH, JsonObject, app, log
@@ -19,6 +23,8 @@ from ytmusic_search import (
     _clean_search_cache,
 )
 from ytmusic_stream import EXTRACT_DELAY_MAX, EXTRACT_DELAY_MIN, _clean_stream_cache
+
+DOWNLOAD_DRAIN_SECONDS = 20.0
 
 
 @app.get("/health")
@@ -76,7 +82,12 @@ async def startup() -> None:
 
 @app.on_event("shutdown")
 async def shutdown() -> None:
-    await shutdown_library_playlist_provider()
+    _video_tasks.close()
+    _album_tasks.close()
+    async with asyncio.TaskGroup() as drains:
+        drains.create_task(shutdown_library_playlist_provider())
+        drains.create_task(_video_tasks.drain(DOWNLOAD_DRAIN_SECONDS))
+        drains.create_task(_album_tasks.drain(DOWNLOAD_DRAIN_SECONDS))
     _clean_stream_cache()
     _clean_search_cache()
     await shutdown_credential_writers(CREDENTIAL_MUTATION_SETTLEMENT_TIMEOUT_SECONDS)

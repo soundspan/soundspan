@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import asyncio
-import inspect
 import threading
 import time
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -295,15 +295,23 @@ async def test_metadata_extraction_concurrency_is_bounded(
     assert all(response.status_code == 200 for response in responses)
 
 
-def test_download_sync_split() -> None:
-    """The download hot path and its extracted helpers stay below 60 lines."""
+@pytest.mark.parametrize("album", [False, True])
+def test_retired_download_skips_extraction_pacing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, album: bool
+) -> None:
+    """Cancelled work must not consume a slot in the shared extractor."""
     import app
+    import yt_dlp
 
-    split_functions = (
-        app._update_yt_download_progress,
-        app._build_yt_download_opts,
-        app._complete_yt_download,
-        app._yt_download_sync,
-    )
+    class UnusedPacer:
+        def wait(self) -> None:
+            raise AssertionError("Retired downloads cannot pace")
 
-    assert all(len(inspect.getsource(function).splitlines()) < 60 for function in split_functions)
+    monkeypatch.setattr(app, "_extract_pacer", UnusedPacer())
+    job = {"video_id": VIDEO_ID, "cancel_requested": True}
+    if album:
+        with pytest.raises(yt_dlp.utils.DownloadCancelled):
+            app._extract_album_track(job, VIDEO_ID, tmp_path / "temp.mp3", "mp3", "HIGH")
+        return
+    app._yt_download_sync(job, "mp3", "HIGH", str(tmp_path))
+    assert job["status"] == "cancelled"

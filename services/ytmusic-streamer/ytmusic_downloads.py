@@ -3,6 +3,7 @@
 import asyncio
 import os
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 
 from fastapi import HTTPException
 from yt_download import (
@@ -13,6 +14,7 @@ from yt_download import (
     find_existing_download,
     resolve_download_filepath,
 )
+from ytmusic_download_queue import TERMINAL_DOWNLOAD_STATUSES, DownloadTasks, request_cancel
 from ytmusic_models import YtDownloadRequest
 from ytmusic_runtime import _USER_AGENT, JsonObject, app, log
 from ytmusic_stream import YTDLP_SOCKET_TIMEOUT, _extract_pacer
@@ -24,14 +26,13 @@ from services.common.sidecar_runtime_utils import env_int
 YT_DOWNLOAD_DIR = os.getenv("YT_DOWNLOAD_DIR", "/music/YouTube Downloads")
 
 # Download job store (in-memory). Jobs are lost on restart.
-_yt_download_tasks: set[asyncio.Task[None]] = set()
 YT_DOWNLOAD_JOB_TTL = 6 * 60 * 60
 YT_DOWNLOAD_CONCURRENCY = max(1, env_int("YT_DOWNLOAD_CONCURRENCY", "2"))
 _yt_download_executor = ThreadPoolExecutor(
     max_workers=YT_DOWNLOAD_CONCURRENCY,
     thread_name_prefix="yt-download",
 )
-TERMINAL_DOWNLOAD_STATUSES = ("completed", "failed", "cancelled")
+_video_tasks = DownloadTasks(_yt_download_executor)
 _yt_download_registry = JobRegistry(
     ttl_seconds=YT_DOWNLOAD_JOB_TTL,
     terminal_statuses=TERMINAL_DOWNLOAD_STATUSES,
@@ -90,7 +91,7 @@ def _update_yt_download_progress(
     job: JsonObject, update: JsonObject, download_cancelled: type[Exception]
 ) -> None:
     """Apply one yt-dlp progress update to a download job."""
-    if job.get("cancel_requested"):
+    if _video_tasks.cancelled(job):
         raise download_cancelled("cancelled by user")
     status = update.get("status")
     if status == "downloading":
@@ -142,11 +143,14 @@ def _complete_yt_download(
     if bulk_tags:
         _stamp_audio_tags(filepath, bulk_tags, log)
 
+    if _video_tasks.cancelled(job):
+        job["status"] = "cancelled"
+        return
     job["file_path"] = filepath
     job["title"] = info.get("title", "")
     job["progress_pct"] = 100.0
     job["status"] = "completed"
-    log.info(f"YT download completed for {video_id}: {filepath}")
+    log.info("YouTube download completed")
 
 
 def _yt_download_sync(job: JsonObject, audio_format: str, quality: str, output_dir: str) -> None:
@@ -154,18 +158,24 @@ def _yt_download_sync(job: JsonObject, audio_format: str, quality: str, output_d
     import yt_dlp
 
     video_id = job["video_id"]
+    if _video_tasks.cancelled(job):
+        job["status"] = "cancelled"
+        return
     _extract_pacer.wait()
     ydl_opts = _build_yt_download_opts(
         job, audio_format, quality, output_dir, yt_dlp.utils.DownloadCancelled
     )
     url = f"https://www.youtube.com/watch?v={video_id}"
 
-    if job.get("cancel_requested"):
+    if _video_tasks.cancelled(job):
         job["status"] = "cancelled"
         return
 
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
         info = ydl.extract_info(url, download=True)
+    if _video_tasks.cancelled(job):
+        job["status"] = "cancelled"
+        return
     if not info:
         raise ValueError("Download failed — no info returned")
     _complete_yt_download(job, info, audio_format, output_dir)
@@ -187,73 +197,54 @@ async def _run_yt_download_job(
             quality,
             output_dir,
         )
-    except Exception as e:
-        if job.get("cancel_requested"):
+    except Exception:
+        if _video_tasks.cancelled(job):
             job["status"] = "cancelled"
             job["error"] = None
-            log.info(f"YT download cancelled for {job['video_id']}")
-        else:
-            log.error(f"YT download failed for {job['video_id']}: {e}")
-            job["status"] = "failed"
-            job["error"] = str(e)
+            return
+        log.error("YouTube download failed")
+        job["status"] = "failed"
+        job["error"] = "YouTube download failed"
+
+
+def _existing_video(req: YtDownloadRequest, output_dir: str) -> JsonObject | None:
+    """Reuse active work before looking for postprocessed output on disk."""
+    active = find_active_download_job(_yt_download_jobs, req.video_id)
+    if active:
+        return active
+    existing = find_existing_download(output_dir, req.video_id)
+    if not existing:
+        return None
+    job = _new_yt_download_job(
+        req.video_id,
+        status="completed",
+        source=req.source,
+        source_kind=req.source_kind,
+    )
+    job["progress_pct"] = 100.0
+    job["file_path"] = existing
+    job["title"] = os.path.basename(existing)
+    job["already_existed"] = True
+    return job
 
 
 @app.post("/yt/download")
 async def yt_download(req: YtDownloadRequest) -> JsonObject:
-    """
-    Start a background audio download for a regular YouTube video.
-    Returns {job_id, status} immediately; poll GET /yt/download/{job_id}
-    for progress. Uses yt-dlp with FFmpeg postprocessors for format
-    conversion, metadata embedding, and thumbnail embedding.
-    No OAuth required.
-    """
-    video_id = req.video_id
-    output_dir = YT_DOWNLOAD_DIR
+    """Start or reuse a regular YouTube job for polling via GET /yt/download/{job_id}."""
+    _video_tasks.ensure_open()
     audio_format = req.format.lower()
-
     if audio_format not in ("mp3", "opus", "flac", "m4a"):
         raise HTTPException(status_code=400, detail=f"Unsupported format: {audio_format}")
 
-    # Ensure output directory exists
+    output_dir = YT_DOWNLOAD_DIR
     os.makedirs(output_dir, exist_ok=True)
-
-    # Reuse a non-terminal job for the same video: a second concurrent
-    # yt-dlp run would clash on the same output path, and during the
-    # postprocessing window the raw container file would falsely satisfy
-    # the on-disk idempotency check below. No awaits between this check
-    # and job registration, so it is atomic on the event loop.
-    active = find_active_download_job(_yt_download_jobs, video_id)
-    if active:
-        log.info(
-            f"YT download already in flight for {video_id} "
-            f"(job={active['job_id']}, status={active['status']})"
-        )
-        return {"job_id": active["job_id"], "status": active["status"]}
-
-    # Check for existing download (idempotent)
-    existing = find_existing_download(output_dir, video_id)
-    if existing:
-        log.info(f"YT download already exists: {existing}")
-        job = _new_yt_download_job(
-            video_id,
-            status="completed",
-            source=req.source,
-            source_kind=req.source_kind,
-        )
-        job["progress_pct"] = 100.0
-        job["file_path"] = existing
-        job["title"] = os.path.basename(existing)
-        job["already_existed"] = True
-        return {"job_id": job["job_id"], "status": job["status"]}
-
-    job = _new_yt_download_job(video_id, source=req.source, source_kind=req.source_kind)
-    task = asyncio.create_task(_run_yt_download_job(job, audio_format, req.quality, output_dir))
-    _yt_download_tasks.add(task)
-    task.add_done_callback(_yt_download_tasks.discard)
-    log.info(
-        f"YT download queued for {video_id} "
-        f"(job={job['job_id']}, format={audio_format}, quality={req.quality})"
-    )
+    # No await between the active check and registration. A duplicate must
+    # never see the raw intermediate file or start another writer for it.
+    job = _existing_video(req, output_dir)
+    if job is None:
+        job = _new_yt_download_job(req.video_id, source=req.source, source_kind=req.source_kind)
+        work = partial(_run_yt_download_job, job, audio_format, req.quality, output_dir)
+        _video_tasks.start(job, work)
     return {"job_id": job["job_id"], "status": job["status"]}
 
 
@@ -295,12 +286,5 @@ async def yt_download_cancel(job_id: str) -> JsonObject:
     job = _yt_download_jobs.get(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Download job not found")
-    if job["status"] in TERMINAL_DOWNLOAD_STATUSES:
-        return _yt_download_job_payload(job)
-    job["cancel_requested"] = True
-    if job["status"] == "queued":
-        # Not yet picked up by a worker — settle it terminally now; the
-        # worker's pre-download check also bails if it starts in the meantime.
-        job["status"] = "cancelled"
-    log.info(f"YT download cancel requested for {job['video_id']} (job={job_id})")
+    request_cancel(job)
     return _yt_download_job_payload(job)
