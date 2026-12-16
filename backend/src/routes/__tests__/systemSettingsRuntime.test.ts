@@ -2,6 +2,7 @@ import axios from "axios";
 import type { LookupAddress } from "node:dns";
 import { isIP } from "node:net";
 import { Request, Response } from "express";
+import { InvalidTidalTokenResponse } from "../../services/tidalDeviceAuth";
 
 type AuthFailureMode = "ok" | "unauthorized" | "forbidden";
 const authFailureState = { mode: "ok" as AuthFailureMode };
@@ -242,6 +243,63 @@ async function runWithAuth(req: any, res: any, handler: () => Promise<void>) {
         });
     });
 }
+
+describe("admin TIDAL device polling", () => {
+    const tidalTokenHandler = getRouteHandler("/tidal-auth/token", "post");
+    beforeEach(() => {
+        mockConnectionLog.mockClear();
+        mockTidalService.pollDeviceAuth.mockReset().mockResolvedValue({
+            user_id: "42",
+            country_code: "US",
+            access_token: "fixture",
+            refresh_token: "fixture",
+            token_type: "Bearer",
+            expires_in: 3_600,
+        });
+        mockTidalService.saveTokens.mockReset();
+    });
+
+    it("slows a pending admin exchange without saving credentials", async () => {
+        mockTidalService.pollDeviceAuth.mockResolvedValueOnce("slow_down");
+        const res = createRes();
+        await tidalTokenHandler({ body: { device_code: "code" } }, res);
+        expect(res.statusCode).toBe(202);
+        expect(res.body).toEqual({ status: "pending", slowDown: true });
+        expect(mockTidalService.saveTokens).not.toHaveBeenCalled();
+    });
+
+    it.each(["exchange", "save"])(
+        "stops admin polling when the code cannot be reused after %s",
+        async (step) => {
+            if (step === "exchange") {
+                mockTidalService.pollDeviceAuth.mockRejectedValueOnce(
+                    new InvalidTidalTokenResponse(),
+                );
+            } else {
+                mockTidalService.saveTokens.mockRejectedValueOnce(
+                    new Error("private-marker"),
+                );
+            }
+            const res = createRes();
+            await tidalTokenHandler(
+                { body: { device_code: "private-code" } },
+                res,
+            );
+            expect(res.statusCode).toBe(200);
+            expect(res.body).toEqual({
+                success: false,
+                status: "error",
+                error: "TIDAL connection failed",
+            });
+            expect(mockTidalService.saveTokens).toHaveBeenCalledTimes(
+                step === "save" ? 1 : 0,
+            );
+            expect(JSON.stringify(mockConnectionLog.mock.calls)).not.toContain(
+                "private-",
+            );
+        },
+    );
+});
 
 describe("systemSettings runtime routes", () => {
     const getSettingsHandler = getRouteHandler("/", "get");

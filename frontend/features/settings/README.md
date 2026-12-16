@@ -45,7 +45,8 @@ Start-here guide for `frontend/features/settings`.
 | `components/sections/SignInSecuritySection.tsx` | components |
 | `components/sections/SoulseekSection.tsx` | components |
 | `components/sections/StoragePathsSection.tsx` | components |
-| `components/sections/TidalSection.tsx` | components |
+| `components/sections/TidalSection.tsx` | Admin download connection, audio quality and file naming preferences |
+| `components/sections/tidalQuality.ts` | Audio quality choices for both TIDAL accounts |
 | `components/sections/TidalStreamingSection.tsx` | Listener-specific device linking. Successful provider changes retire cached TIDAL matches and Explore data in this browser and refresh active status reads. |
 | `components/sections/UserManagementSection.tsx` | components |
 | `components/sections/usePurgeProgress.ts` | components |
@@ -69,6 +70,7 @@ Start-here guide for `frontend/features/settings`.
 | `hooks/useConnectionTest.ts` | hooks |
 | `hooks/useSettingsData.ts` | hooks |
 | `hooks/useSystemSettings.ts` | hooks |
+| `hooks/useTidalDeviceAuth.ts` | Device link and timer checks, web session ownership and poll outcomes for TIDAL sign-in |
 | `hooks/useTwoFactor.ts` | hooks |
 | `lastFmScrobblingCopy.ts` | root |
 | `types.ts` | root |

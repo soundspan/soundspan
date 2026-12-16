@@ -60,7 +60,7 @@ const batches: Call[] = [];
 const warnings: unknown[][] = [];
 let account: string | null;
 let sessionVersion = 0;
-let verification = "https://example.test";
+let verification = "https://link.tidal.com";
 let deviceOverrides: Record<string, unknown> = {};
 let disconnect: () => Promise<{ success: boolean }>;
 let poll: () => Promise<{ status: string; username?: string }>;
@@ -74,7 +74,7 @@ let currentArtist: Artist | null;
 function reset() {
     statuses.length = mappings.length = batches.length = warnings.length = 0;
     account = "listener-a";
-    verification = "https://example.test";
+    verification = "https://link.tidal.com";
     deviceOverrides = {};
     homeSignals.length = 0;
     loadHome = async () => ({ shelves: [] });

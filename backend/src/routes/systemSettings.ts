@@ -11,6 +11,10 @@ import { ENCRYPTED_SETTINGS_COLUMNS } from "../utils/encryptedColumns";
 import { BRAND_NAME, BRAND_SLUG } from "../config/brand";
 import { getAdminConnectionReply } from "../services/adminConnectionTest";
 import {
+    InvalidTidalTokenResponse,
+    tidalPollWait,
+} from "../services/tidalDeviceAuth";
+import {
     sendInternalRouteError,
     sendRouteError,
 } from "../utils/routeErrorResponse";
@@ -1183,9 +1187,9 @@ router.post("/tidal-auth/device", async (req, res) => {
  *                 type: string
  *     responses:
  *       200:
- *         description: TIDAL authentication completed successfully
+ *         description: TIDAL sign-in result with success true, or success false and status error for a terminal failure
  *       202:
- *         description: Authorization pending, user has not yet approved
+ *         description: Authorization pending. A slowDown value of true adds five seconds to each subsequent interval.
  *       400:
  *         description: device_code is required
  *       401:
@@ -1197,6 +1201,7 @@ router.post("/tidal-auth/device", async (req, res) => {
  */
 // TIDAL device auth — Step 2: poll for token
 router.post("/tidal-auth/token", async (req, res) => {
+    let exchanged = false;
     try {
         const input = connectionTests.tidal.safeParse(req.body);
         if (!input.success)
@@ -1206,12 +1211,12 @@ router.post("/tidal-auth/token", async (req, res) => {
         const { tidalService } = await import("../services/tidal");
         const tokens = await tidalService.pollDeviceAuth(device_code);
 
-        if (!tokens) {
-            // User hasn't authorised yet
-            return res.status(202).json({ status: "pending" });
+        if (tokens === null || tokens === "slow_down") {
+            return res.status(202).json(tidalPollWait(tokens));
         }
 
-        // Save tokens to database
+        // A failed write cannot reuse the code the provider just consumed.
+        exchanged = true;
         await tidalService.saveTokens({
             accessToken: tokens.access_token,
             refreshToken: tokens.refresh_token,
@@ -1225,8 +1230,15 @@ router.post("/tidal-auth/token", async (req, res) => {
             country_code: tokens.country_code,
             username: tokens.username,
         });
-    } catch {
+    } catch (error) {
         settingsLog.error("TIDAL authentication failed", { step: "token" });
+        if (exchanged || error instanceof InvalidTidalTokenResponse) {
+            return res.json({
+                success: false,
+                status: "error",
+                error: "TIDAL connection failed",
+            });
+        }
         sendInternalRouteError(res, "Failed to complete TIDAL auth");
     }
 });

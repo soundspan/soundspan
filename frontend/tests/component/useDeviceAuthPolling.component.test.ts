@@ -149,6 +149,80 @@ test("a successful poll stops all future polling and calls onSuccess", async (t)
     await harness.unmount();
 });
 
+test("each slow_down adds five seconds until the next sign-in", async (t) => {
+    t.mock.timers.enable({
+        apis: ["setTimeout", "setInterval", "Date"],
+        now: 0,
+    });
+    const calls: number[] = [];
+    const harness = await mountHook({
+        initiate: async () => session("test", 60_000),
+        poll: async () => {
+            calls.push(Date.now());
+            return {
+                status: "pending",
+                slowDown: calls.length === 1 || calls.length === 3,
+            };
+        },
+    });
+    t.after(harness.unmount);
+    const tick = t.mock.timers.tick.bind(t.mock.timers);
+    await harness.act(() => harness.latest().start());
+    for (const delay of [1_000, 6_000, 6_000, 11_000]) {
+        const before = calls.length;
+        await advance(harness, tick, delay - 1);
+        assert.equal(calls.length, before);
+        await advance(harness, tick, 1);
+        assert.equal(calls.length, before + 1);
+    }
+    assert.deepEqual(calls, [1_000, 7_000, 13_000, 24_000]);
+    await harness.act(() => harness.latest().start());
+    await advance(harness, tick, 1_000);
+    assert.equal(calls.at(-1), 25_000);
+});
+
+test("timeout replies double the next delay without cancelling the code", async (t) => {
+    t.mock.timers.enable({
+        apis: ["setTimeout", "setInterval", "Date"],
+        now: 0,
+    });
+    const calls: number[] = [];
+    const harness = await mountHook({
+        initiate: async () => session("timeout"),
+        poll: async () => {
+            calls.push(Date.now());
+            if (calls.length === 1)
+                throw Object.assign(new Error("timed out"), { status: 408 });
+            if (calls.length === 2) throw { status: 504 };
+            return { status: "success" };
+        },
+    });
+    t.after(harness.unmount);
+    const tick = t.mock.timers.tick.bind(t.mock.timers);
+    await harness.act(() => harness.latest().start());
+    for (const ms of [1_000, 1_000, 1_000, 3_999, 1])
+        await advance(harness, tick, ms);
+    assert.deepEqual(calls, [1_000, 3_000, 7_000]);
+    assert.equal(harness.latest().phase, "success");
+});
+
+test("a delayed timer cannot poll a code at its expiry", async (t) => {
+    t.mock.timers.enable({
+        apis: ["setTimeout", "setInterval", "Date"],
+        now: 0,
+    });
+    const poll = t.mock.fn(async () => ({ status: "pending" }) as const);
+    const harness = await mountHook({
+        initiate: async () => session("expired", 1_000),
+        poll,
+    });
+    t.after(harness.unmount);
+    await harness.act(() => harness.latest().start());
+    await advance(harness, t.mock.timers.tick.bind(t.mock.timers), 1_000);
+    assert.equal(poll.mock.callCount(), 0);
+    assert.equal(harness.latest().phase, "error");
+});
+
 test("a re-entrant start cancels the first polling chain", async (t) => {
     t.mock.timers.enable({
         apis: ["setTimeout", "setInterval", "Date"],
