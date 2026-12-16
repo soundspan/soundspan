@@ -20,7 +20,6 @@ import {
 } from "../services/youtubeMusic";
 import {
     clearYtUserOAuth,
-    getUserIdOrPublic,
     isYtMusicEnabled,
     getYtOAuthStatus,
     invalidateYtOAuth,
@@ -33,6 +32,7 @@ import {
     closeStream,
     getHttpErrorStatus,
 } from "../services/remoteProviders/response";
+import { youtubeCatalogId } from "../services/remoteProviders/youtubeDetail";
 import { youtubeVideoIdSchema } from "../services/remoteProviders/streamInput";
 import { forwardYoutubeAudio } from "../services/remoteProviders/streamResponse";
 import { bindStreamAbort } from "../utils/streamAbort";
@@ -477,6 +477,97 @@ router.post(
 
 // ── Browse ─────────────────────────────────────────────────────────
 
+type PendingRead<P, T> = {
+    load: (
+        req: Request<P>,
+        res: Response,
+        signal: AbortSignal,
+    ) => Promise<T | null>;
+    send: (res: Response, value: T) => void;
+    discard?: (value: T) => void;
+    fail: (res: Response, error: unknown) => void;
+};
+
+function pendingRead<P extends Request["params"], T>(
+    operation: PendingRead<P, T>,
+) {
+    return asyncHandler(async (req: Request<P>, res: Response) => {
+        const { signal, dispose } = bindStreamAbort(req, res);
+        const closed = () =>
+            signal.aborted ||
+            req.aborted ||
+            res.headersSent ||
+            res.destroyed ||
+            res.writableEnded;
+        try {
+            if (closed()) return;
+            const reply = await operation.load(req, res, signal);
+            if (closed()) {
+                if (reply !== null) operation.discard?.(reply);
+                return;
+            }
+            if (reply === null) return sendMissingConnection(res);
+            operation.send(res, reply);
+        } catch (error) {
+            if (!closed()) operation.fail(res, error);
+        } finally {
+            dispose();
+        }
+    });
+}
+
+const catalogLog = logger.child("YouTubeMusicCatalog");
+const catalogErrors = new Map([
+    [404, "Catalog item not found"],
+    [429, "Too many YouTube Music requests"],
+    [503, "YouTube Music catalog is busy"],
+    [504, "YouTube Music catalog timed out"],
+]);
+
+function catalogError(res: Response, error: unknown) {
+    const status = getHttpErrorStatus(error);
+    if (status === 401) return sendExpiredConnection(res);
+    const message = status && catalogErrors.get(status);
+    if (status && message) return sendRouteError(res, status, message);
+    catalogLog.error("Catalog lookup failed", { status });
+    return sendInternalRouteError(res, "Internal server error");
+}
+
+type CatalogParam = "browseId" | "channelId" | "videoId";
+type CatalogRead = (
+    identity: string,
+    id: string,
+    signal: AbortSignal,
+) => Promise<unknown>;
+
+function catalogDetail(param: CatalogParam, read: CatalogRead) {
+    const schema =
+        param === "videoId" ? youtubeVideoIdSchema : youtubeCatalogId;
+    return pendingRead<Record<string, string>, unknown>({
+        async load(req, res, signal) {
+            const id = schema.safeParse(req.params[param]);
+            if (!id.success) {
+                sendRouteError(res, 400, `Invalid ${param}`);
+                return null;
+            }
+            return readYtPlayback(
+                req.user!.id,
+                contentAccess(res, signal),
+                async (identity, _current, retired) => {
+                    if (signal.aborted) return null;
+                    return read(
+                        identity,
+                        id.data,
+                        AbortSignal.any([signal, retired]),
+                    );
+                },
+            );
+        },
+        send: (res, value) => res.json(value),
+        fail: catalogError,
+    });
+}
+
 /**
  * @openapi
  * /api/ytmusic/album/{browseId}:
@@ -489,32 +580,31 @@ router.post(
  *         required: true
  *         schema:
  *           type: string
+ *         description: One album or artist identifier in a single path segment
  *     responses:
  *       200:
  *         description: Album details from YouTube Music
+ *       400:
+ *         description: Invalid catalog identifier
  *       401:
  *         description: Not authenticated or YouTube Music auth expired
  *       403:
  *         description: YouTube Music integration is not enabled
+ *       404:
+ *         description: Catalog item not found
+ *       429:
+ *         description: Too many YouTube Music requests
+ *       503:
+ *         description: YouTube Music catalog is busy
+ *       504:
+ *         description: YouTube Music catalog timed out
  */
 router.get(
     "/album/:browseId",
     requireAuth,
-    requireYtMusicEnabled,
-    asyncHandler(async (req: Request<{ browseId: string }>, res: Response) => {
-        try {
-            const effectiveUserId = await getUserIdOrPublic(req.user!.id);
-            const album = await ytMusicService.getAlbum(
-                effectiveUserId,
-                req.params.browseId,
-            );
-            res.json(album);
-        } catch (err: unknown) {
-            if (handleYtMusicAuthError(res, err, req.user!.id)) return;
-            logger.error("[YTMusic Route] Get album failed:", err);
-            sendInternalRouteError(res, "Internal server error");
-        }
-    }),
+    catalogDetail("browseId", (identity, id, signal) =>
+        ytMusicService.getAlbum(identity, id, signal),
+    ),
 );
 
 /**
@@ -529,32 +619,31 @@ router.get(
  *         required: true
  *         schema:
  *           type: string
+ *         description: One album or artist identifier in a single path segment
  *     responses:
  *       200:
  *         description: Artist details from YouTube Music
+ *       400:
+ *         description: Invalid catalog identifier
  *       401:
  *         description: Not authenticated or YouTube Music auth expired
  *       403:
  *         description: YouTube Music integration is not enabled
+ *       404:
+ *         description: Catalog item not found
+ *       429:
+ *         description: Too many YouTube Music requests
+ *       503:
+ *         description: YouTube Music catalog is busy
+ *       504:
+ *         description: YouTube Music catalog timed out
  */
 router.get(
     "/artist/:channelId",
     requireAuth,
-    requireYtMusicEnabled,
-    asyncHandler(async (req: Request<{ channelId: string }>, res: Response) => {
-        try {
-            const effectiveUserId = await getUserIdOrPublic(req.user!.id);
-            const artist = await ytMusicService.getArtist(
-                effectiveUserId,
-                req.params.channelId,
-            );
-            res.json(artist);
-        } catch (err: unknown) {
-            if (handleYtMusicAuthError(res, err, req.user!.id)) return;
-            logger.error("[YTMusic Route] Get artist failed:", err);
-            sendInternalRouteError(res, "Internal server error");
-        }
-    }),
+    catalogDetail("channelId", (identity, id, signal) =>
+        ytMusicService.getArtist(identity, id, signal),
+    ),
 );
 
 /**
@@ -569,32 +658,31 @@ router.get(
  *         required: true
  *         schema:
  *           type: string
+ *           pattern: "^[A-Za-z0-9_-]{11}$"
  *     responses:
  *       200:
  *         description: Song details from YouTube Music
+ *       400:
+ *         description: Invalid catalog identifier
  *       401:
  *         description: Not authenticated or YouTube Music auth expired
  *       403:
  *         description: YouTube Music integration is not enabled
+ *       404:
+ *         description: Catalog item not found
+ *       429:
+ *         description: Too many YouTube Music requests
+ *       503:
+ *         description: YouTube Music catalog is busy
+ *       504:
+ *         description: YouTube Music catalog timed out
  */
 router.get(
     "/song/:videoId",
     requireAuth,
-    requireYtMusicEnabled,
-    asyncHandler(async (req: Request<{ videoId: string }>, res: Response) => {
-        try {
-            const effectiveUserId = await getUserIdOrPublic(req.user!.id);
-            const song = await ytMusicService.getSong(
-                effectiveUserId,
-                req.params.videoId,
-            );
-            res.json(song);
-        } catch (err: unknown) {
-            if (handleYtMusicAuthError(res, err, req.user!.id)) return;
-            logger.error("[YTMusic Route] Get song failed:", err);
-            sendInternalRouteError(res, "Internal server error");
-        }
-    }),
+    catalogDetail("videoId", (identity, id, signal) =>
+        ytMusicService.getSong(identity, id, signal),
+    ),
 );
 
 type StreamRequest = Request<{ videoId: string }>;
@@ -610,7 +698,7 @@ const streamQuality = z
     .refine((value) => !value || !!normalizeYtMusicStreamQuality(value));
 type QualityParser = z.ZodType<string | undefined>;
 
-function streamAccess(res: Response, signal: AbortSignal) {
+function contentAccess(res: Response, signal: AbortSignal) {
     return async () => {
         if (signal.aborted) return false;
         const enabled = await isYtMusicEnabled();
@@ -646,7 +734,7 @@ function readStreamRequest(
         quality: quality.data,
         range: req.headers?.range,
         signal,
-        ready: streamAccess(res, signal),
+        ready: contentAccess(res, signal),
     };
 }
 
@@ -741,31 +829,16 @@ function playback<T>(
     output: PlaybackOutput<T>,
     parser: QualityParser = streamQuality,
 ) {
-    return asyncHandler(async (req: StreamRequest, res: Response) => {
-        const { signal, dispose } = bindStreamAbort(req, res);
-        const closed = () =>
-            signal.aborted ||
-            req.aborted ||
-            res.headersSent ||
-            res.destroyed ||
-            res.writableEnded;
-        try {
-            if (closed()) return;
+    return pendingRead<{ videoId: string }, T>({
+        async load(req, res, signal) {
             const input = readStreamRequest(req, res, signal, parser);
-            if (!input) return;
+            if (!input) return null;
             const listener = access === "public" ? null : req.user!.id;
-            const reply = await loadPlayback(input, listener, output);
-            if (closed()) {
-                if (reply !== null) output.discard?.(reply);
-                return;
-            }
-            if (reply === null) return sendMissingConnection(res);
-            output.send(res, reply);
-        } catch (error) {
-            if (!closed()) playbackError(res, access, error, output.failure);
-        } finally {
-            dispose();
-        }
+            return loadPlayback(input, listener, output);
+        },
+        send: output.send,
+        discard: output.discard,
+        fail: (res, error) => playbackError(res, access, error, output.failure),
     });
 }
 

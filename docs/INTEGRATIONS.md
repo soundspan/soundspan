@@ -129,6 +129,10 @@ The player can use public YouTube Music audio without a linked account. Audio an
 
 The backend allows up to four attempts per YouTube Music catalog search or stream metadata request. Each attempt has up to 30 seconds, or 60 seconds for a batch. The total time limit includes 8.75 seconds for ordinary retry delays. A shorter caller deadline can end the request first. A provider pause that exceeds the remaining time stops the lookup.
 
+Album, artist and song detail requests to the YouTube Music sidecar use a single 30-second attempt and accept up to 8 MiB of JSON. The backend checks the returned identifier. The three catalog routes discard pending results when the linked account changes. Album and artist IDs each occupy one URL path segment. A song ID is an 11-character video ID.
+
+Library metadata repair can try the public client if the linked account cannot read a song. A rate limit, busy response or timeout (HTTP 429, 503 or 504) stops the lookup and preserves the supplied metadata.
+
 Album matching searches up to 50 tracks at once. If the sidecar rejects a batch query or lacks the batch endpoint (HTTP 400, 404 or 405), the backend tries up to three individual tracks at a time for that album. An invalid reply, timeout or overload that stops the search leaves unresolved positions empty. Completed matches stay in their original positions.
 
 ### Quality settings

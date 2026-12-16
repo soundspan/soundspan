@@ -224,6 +224,7 @@ Start-here guide for business logic modules in `backend/src/services`.
 | `backend/src/services/remoteProviders/streamInput.ts` | Provider media identifiers and quality selections |
 | `backend/src/services/remoteProviders/streamResponse.ts` | Shared audio headers and transport cleanup |
 | `backend/src/services/remoteProviders/types.ts` | Canonical remote-provider identities and mapping/streaming translators |
+| `backend/src/services/remoteProviders/youtubeDetail.ts` | YouTube Music catalog identifiers and album, artist and song response validation |
 | `backend/src/services/remoteProviders/youtubeRetry.ts` | Deadlines and backoff for YouTube Music metadata and catalog reads |
 | `backend/src/services/remoteProviders/youtubeSearchResponse.ts` | Catalog result checks and positional batch validation |
 | `backend/src/services/remoteProviders/youtubeStreamInfo.ts` | Player fields for a requested YouTube Music recording |

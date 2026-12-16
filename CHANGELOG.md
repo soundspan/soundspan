@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- YouTube Music album, artist and song lookups discard replies from a disconnected account or for a different item. A busy or timed-out song lookup leaves existing library metadata in place.
 - Closing the player cancels pending YouTube Music quality lookups. Disconnecting or replacing a YouTube Music account stops pending lookups from that connection. Audio already playing can finish.
 - YouTube Music stops retrying when a provider pause exceeds the remaining time. Album matching keeps successful results and limits individual fallback searches to three at a time per album. Search retries omit track names from backend logs. The player receives metadata only for the requested video.
 - YouTube Music playback discards pending audio after a disconnect or account change. Closing the player cancels pending stream setup. Invalid quality settings in a playback URL return a request error. Direct play and peer fallback reject unexpected response types. An interrupted transfer closes the connection so the player can retry.

@@ -81,7 +81,7 @@ beforeEach(() => {
     mockPost.mockResolvedValue({ data: { status: "ok" } });
 });
 
-it.each(["stream-info-public", "stream-public"])(
+it.each(["stream-info-public", "stream-public", "album", "artist", "song"])(
     "requires a Soundspan session before opening %s",
     async (route) => {
         const res = await request(app).get(path(route));
@@ -91,7 +91,7 @@ it.each(["stream-info-public", "stream-public"])(
     },
 );
 
-it.each(["stream-info-public", "stream-public"])(
+it.each(["stream-info-public", "stream-public", "album", "artist", "song"])(
     "checks the admin setting before opening %s",
     async (route) => {
         mockEnabled.mockResolvedValueOnce({ ytMusicEnabled: false });
@@ -195,4 +195,43 @@ it("stops the active metadata retry when the linked account disconnects", async 
         "/stream/" + videoId,
     ]);
     expect(mockPost).toHaveBeenCalledTimes(1);
+});
+
+it("round trips an album ID containing encoded punctuation as a single path segment", async () => {
+    const browseId = "MPREb=+%?#";
+    const data = { browseId, tracks: [], thumbnails: [] };
+    mockRead.mockResolvedValueOnce(null);
+    mockGet.mockResolvedValueOnce({ data: { ...data, debug: "private" } });
+    const url = "/album/" + encodeURIComponent(browseId);
+    const res = await request(app)
+        .get("/api/ytmusic" + url)
+        .set("x-test-session", "yes");
+    expect(res.status).toBe(200);
+    expect(res.body).toStrictEqual(data);
+    expect(mockGet).toHaveBeenCalledWith(
+        url,
+        expect.objectContaining({
+            params: { user_id: "__public__" },
+            maxRedirects: 0,
+        }),
+    );
+});
+
+it("rejects another recording before returning catalog fields", async () => {
+    const data = {
+        videoId: "video-54321",
+        duration: 70,
+        thumbnails: [],
+        title: "private",
+    };
+    mockGet.mockImplementation(async (url: string) =>
+        url === "/auth/status" ? status : { data },
+    );
+    const res = await get("song");
+    expect(res.status).toBe(500);
+    expect(res.body).toStrictEqual({ error: "Internal server error" });
+    expect(mockGet).toHaveBeenCalledWith(
+        "/song/" + videoId,
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
 });

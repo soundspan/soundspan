@@ -407,8 +407,8 @@ describe("remoteTrackMetadataResolver", () => {
                 explicit: undefined,
             });
             expect(mockedLogger.__childLogger.warn).toHaveBeenCalledWith(
-                "Failed to resolve inline metadata for tidal track",
-                providerError,
+                "Failed to resolve inline metadata",
+                { provider: "tidal", status: undefined },
             );
         });
 
@@ -480,6 +480,55 @@ describe("remoteTrackMetadataResolver", () => {
             });
         });
 
+        it.each([429, 503, 504])(
+            "does not resubmit a %i as public work",
+            async (status) => {
+                const marker = "private-fixture";
+                mockYtGetSong.mockRejectedValueOnce({
+                    config: { params: marker },
+                    response: { status, data: marker },
+                });
+                const resolved = await resolveRemoteTrackMetadataForRequest({
+                    provider: "youtube",
+                    userId: "listener",
+                    videoId: "video-12345",
+                    metadata: { title: "Keep" },
+                });
+                expect(resolved.title).toBe("Keep");
+                expect(mockYtGetSong).toHaveBeenCalledTimes(1);
+                expect(mockedLogger.__childLogger.warn).toHaveBeenCalledWith(
+                    "Failed to resolve inline metadata",
+                    { provider: "youtube", status },
+                );
+                expect(
+                    JSON.stringify(mockedLogger.__childLogger.warn.mock.calls),
+                ).not.toContain(marker);
+                expect(mockedLogger.__childLogger.debug).not.toHaveBeenCalled();
+            },
+        );
+
+        it("preserves public fallback for an expired account without logging the video ID", async () => {
+            mockYtGetSong
+                .mockRejectedValueOnce({ response: { status: 401 } })
+                .mockResolvedValueOnce({ title: "Found" });
+            const resolved = await resolveRemoteTrackMetadataForRequest({
+                provider: "youtube",
+                userId: "listener",
+                videoId: "video-12345",
+                metadata: {},
+            });
+            expect(resolved.title).toBe("Found");
+            expect(mockYtGetSong).toHaveBeenNthCalledWith(
+                2,
+                "__public__",
+                "video-12345",
+            );
+            expect(mockedLogger.__childLogger.debug).toHaveBeenCalledWith(
+                "Trying public YouTube Music metadata",
+                { status: 401 },
+            );
+        });
+
         it("falls back to __public__ when primary youtube lookup throws", async () => {
             const lookupError = new Error("auth token expired");
             mockYtGetSong
@@ -511,8 +560,8 @@ describe("remoteTrackMetadataResolver", () => {
             });
 
             expect(mockedLogger.__childLogger.debug).toHaveBeenCalledWith(
-                "Falling back to __public__ YT metadata lookup for videoId=video-8",
-                lookupError,
+                "Trying public YouTube Music metadata",
+                { status: undefined },
             );
             expect(mockYtGetSong).toHaveBeenNthCalledWith(
                 1,
@@ -589,8 +638,8 @@ describe("remoteTrackMetadataResolver", () => {
             });
 
             expect(mockedLogger.__childLogger.warn).toHaveBeenCalledWith(
-                "Failed to resolve inline metadata for youtube track",
-                fallbackError,
+                "Failed to resolve inline metadata",
+                { provider: "youtube", status: undefined },
             );
             expect(resolved).toEqual({
                 title: "Unknown",
@@ -659,8 +708,8 @@ describe("remoteTrackMetadataResolver", () => {
                 explicit: undefined,
             });
             expect(fallbackWarn).toHaveBeenCalledWith(
-                "Failed to resolve inline metadata for youtube track",
-                expect.any(Error),
+                "Failed to resolve inline metadata",
+                { provider: "youtube", status: undefined },
             );
             expect(fallbackDebug).not.toHaveBeenCalled();
         });

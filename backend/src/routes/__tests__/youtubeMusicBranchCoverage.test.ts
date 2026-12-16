@@ -173,6 +173,7 @@ describe("youtubeMusic routes branch coverage", () => {
         expect(ytMusicService.getAlbum).toHaveBeenCalledWith(
             "__public__",
             "alb-1",
+            expect.any(AbortSignal),
         );
     });
 
@@ -328,11 +329,12 @@ describe("youtubeMusic routes branch coverage", () => {
     });
 
     it("returns song details for authenticated browse path", async () => {
-        const res = await request(app).get("/api/ytmusic/song/video-1");
+        const res = await request(app).get("/api/ytmusic/song/video-12345");
         expect(res.status).toBe(200);
         expect(ytMusicService.getSong).toHaveBeenCalledWith(
             "user-1",
-            "video-1",
+            "video-12345",
+            expect.any(AbortSignal),
         );
     });
 

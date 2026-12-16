@@ -397,24 +397,28 @@ describe("youtubeMusic service", () => {
     });
 
     it("handles browse request shapes", async () => {
-        mockClient.get
-            .mockResolvedValueOnce({ data: { browseId: "album-1" } })
-            .mockResolvedValueOnce({ data: { channelId: "artist-1" } })
-            .mockResolvedValueOnce({ data: { videoId: "song-1" } });
-
-        await expect(ytMusicService.getAlbum("u1", "album-1")).resolves.toEqual(
-            {
-                browseId: "album-1",
-            },
-        );
-        await expect(
-            ytMusicService.getArtist("u1", "artist-1"),
-        ).resolves.toEqual({
+        const album = { browseId: "album-1", thumbnails: [], tracks: [] };
+        const artist = {
             channelId: "artist-1",
-        });
-        await expect(ytMusicService.getSong("u1", "song-1")).resolves.toEqual({
-            videoId: "song-1",
-        });
+            thumbnails: [],
+            songs: [],
+            albums: [],
+        };
+        const song = { videoId: "video-12345", thumbnails: [], duration: 60 };
+        mockClient.get
+            .mockResolvedValueOnce({ data: album })
+            .mockResolvedValueOnce({ data: artist })
+            .mockResolvedValueOnce({ data: song });
+
+        await expect(
+            ytMusicService.getAlbum("u1", album.browseId),
+        ).resolves.toEqual(album);
+        await expect(
+            ytMusicService.getArtist("u1", artist.channelId),
+        ).resolves.toEqual(artist);
+        await expect(
+            ytMusicService.getSong("u1", song.videoId),
+        ).resolves.toEqual(song);
     });
 
     it("retries stream info with quality", async () => {

@@ -1230,102 +1230,78 @@ describe("youtube music route runtime behavior", () => {
         expect(errorRes.body).toEqual({ error: "Internal server error" });
     });
 
-    it("covers album/artist/song auth and detail fallback branches", async () => {
-        const reqBase = { user: { id: "user-1" } } as any;
+    const catalogRoutes = [
+        {
+            kind: "album",
+            handler: albumHandler,
+            read: ytMusicService.getAlbum,
+            key: "browseId",
+            id: "alb-1",
+        },
+        {
+            kind: "artist",
+            handler: artistHandler,
+            read: ytMusicService.getArtist,
+            key: "channelId",
+            id: "artist-1",
+        },
+        {
+            kind: "song",
+            handler: songHandler,
+            read: ytMusicService.getSong,
+            key: "videoId",
+            id: "video-12345",
+        },
+    ];
 
-        const albumRes = createRes();
-        await albumHandler(
-            { ...reqBase, params: { browseId: "alb-1" } } as any,
-            albumRes,
-        );
-        expect(albumRes.statusCode).toBe(200);
-        expect(ytMusicService.getAlbum).toHaveBeenCalledWith("user-1", "alb-1");
+    it.each(catalogRoutes)(
+        "binds the $kind lookup to the listener",
+        async ({ handler, read, key, id }) => {
+            const res = createRes();
+            await handler(
+                { user: { id: "user-1" }, params: { [key]: id } },
+                res,
+            );
+            expect(res.statusCode).toBe(200);
+            expect(read).toHaveBeenCalledWith(
+                "user-1",
+                id,
+                expect.any(AbortSignal),
+            );
+        },
+    );
 
-        const artistRes = createRes();
-        await artistHandler(
-            { ...reqBase, params: { channelId: "artist-1" } } as any,
-            artistRes,
-        );
-        expect(artistRes.statusCode).toBe(200);
-        expect(ytMusicService.getArtist).toHaveBeenCalledWith(
-            "user-1",
-            "artist-1",
-        );
+    it.each(catalogRoutes)(
+        "reports an expired $kind connection",
+        async ({ handler, read, key, id }) => {
+            read.mockRejectedValueOnce({ response: { status: 401 } });
+            const res = createRes();
+            await handler(
+                { user: { id: "user-1" }, params: { [key]: id } },
+                res,
+            );
+            expect(res.statusCode).toBe(401);
+            expect(res.body).toEqual({
+                error: "YouTube Music authentication expired or invalid. Please reconnect your account.",
+            });
+        },
+    );
 
-        ytMusicService.getAlbum.mockRejectedValueOnce({
-            response: { status: 401 },
-        });
-        const albumAuthErrorRes = createRes();
-        await albumHandler(
-            { ...reqBase, params: { browseId: "alb-1" } } as any,
-            albumAuthErrorRes,
-        );
-        expect(albumAuthErrorRes.statusCode).toBe(401);
-        expect(albumAuthErrorRes.body).toEqual({
-            error: "YouTube Music authentication expired or invalid. Please reconnect your account.",
-        });
-
-        ytMusicService.getAlbum.mockRejectedValueOnce({
-            response: { data: { detail: "album failed to load" } },
-        });
-        const albumDetailRes = createRes();
-        await albumHandler(
-            { ...reqBase, params: { browseId: "alb-1" } } as any,
-            albumDetailRes,
-        );
-        expect(albumDetailRes.statusCode).toBe(500);
-        expect(albumDetailRes.body).toEqual({ error: "Internal server error" });
-
-        ytMusicService.getArtist.mockRejectedValueOnce({
-            response: { status: 401 },
-        });
-        const artistAuthErrorRes = createRes();
-        await artistHandler(
-            { ...reqBase, params: { channelId: "artist-1" } } as any,
-            artistAuthErrorRes,
-        );
-        expect(artistAuthErrorRes.statusCode).toBe(401);
-        expect(artistAuthErrorRes.body).toEqual({
-            error: "YouTube Music authentication expired or invalid. Please reconnect your account.",
-        });
-
-        ytMusicService.getArtist.mockRejectedValueOnce({
-            response: { data: { detail: "artist lookup failed" } },
-        });
-        const artistDetailRes = createRes();
-        await artistHandler(
-            { ...reqBase, params: { channelId: "artist-1" } } as any,
-            artistDetailRes,
-        );
-        expect(artistDetailRes.statusCode).toBe(500);
-        expect(artistDetailRes.body).toEqual({
-            error: "Internal server error",
-        });
-
-        ytMusicService.getSong.mockRejectedValueOnce({
-            response: { status: 401 },
-        });
-        const songAuthErrorRes = createRes();
-        await songHandler(
-            { ...reqBase, params: { videoId: "song-1" } } as any,
-            songAuthErrorRes,
-        );
-        expect(songAuthErrorRes.statusCode).toBe(401);
-        expect(songAuthErrorRes.body).toEqual({
-            error: "YouTube Music authentication expired or invalid. Please reconnect your account.",
-        });
-
-        ytMusicService.getSong.mockRejectedValueOnce({
-            response: { data: { detail: "song failed to load" } },
-        });
-        const songDetailRes = createRes();
-        await songHandler(
-            { ...reqBase, params: { videoId: "song-1" } } as any,
-            songDetailRes,
-        );
-        expect(songDetailRes.statusCode).toBe(500);
-        expect(songDetailRes.body).toEqual({ error: "Internal server error" });
-    });
+    it.each(catalogRoutes)(
+        "hides $kind failure details",
+        async ({ handler, read, key, id }) => {
+            read.mockRejectedValueOnce({
+                response: { data: { detail: "private" } },
+            });
+            const res = createRes();
+            await handler(
+                { user: { id: "user-1" }, params: { [key]: id } },
+                res,
+            );
+            expect(res.statusCode).toBe(500);
+            expect(res.body).toEqual({ error: "Internal server error" });
+        },
+    );
 
     it("covers library albums auth and detail fallback branches", async () => {
         const reqBase = { user: { id: "user-1" } } as any;
