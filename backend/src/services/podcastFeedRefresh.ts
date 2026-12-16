@@ -2,6 +2,11 @@ import { z } from "zod";
 import { prisma } from "../utils/db";
 import { withPrismaRetry } from "../utils/prismaRetry";
 import { getRuntimeDrainSignal } from "../utils/runtimeLifecycle";
+import {
+    episodeFields,
+    feedFields,
+    type ParsedFeed,
+} from "./podcastFeedFields";
 import { rssParserService, RSSFeedNotModifiedError } from "./rssParser";
 
 const storedFeed = z.object({
@@ -13,7 +18,6 @@ const storedFeed = z.object({
     episodeCount: z.int().nonnegative(),
 });
 type StoredFeed = z.infer<typeof storedFeed>;
-type ParsedFeed = Awaited<ReturnType<typeof rssParserService.parseFeed>>;
 type Validators = ParsedFeed["feedMetadata"];
 
 /** A missing local podcast is distinct from an error at the feed provider. */
@@ -22,18 +26,6 @@ export class MissingPodcastError extends Error {
         super("Podcast not found");
         this.name = "MissingPodcastError";
     }
-}
-
-/** Resolve conditional request validators from nested and legacy parser results. */
-export function resolveParsedFeedMetadata(
-    feed: Validators & { feedMetadata?: Validators },
-): Validators {
-    return (
-        feed.feedMetadata ?? {
-            etag: feed.etag,
-            lastModified: feed.lastModified,
-        }
-    );
 }
 
 async function loadFeed(id: string, signal: AbortSignal): Promise<StoredFeed> {
@@ -97,38 +89,6 @@ async function confirmUnchanged(
         select: { id: true },
     });
     return { newEpisodesCount: 0, totalEpisodes: feed.episodeCount };
-}
-
-function feedFields(parsed: ParsedFeed) {
-    const { podcast, episodes } = parsed;
-    const metadata = resolveParsedFeedMetadata(parsed);
-    return {
-        title: podcast.title,
-        author: podcast.author,
-        description: podcast.description,
-        imageUrl: podcast.imageUrl,
-        language: podcast.language,
-        explicit: podcast.explicit ?? false,
-        episodeCount: episodes.length,
-        feedEtag: metadata.etag ?? null,
-        feedLastModified: metadata.lastModified ?? null,
-    };
-}
-
-function episodeFields(ep: ParsedFeed["episodes"][number]) {
-    return {
-        guid: ep.guid,
-        title: ep.title,
-        description: ep.description,
-        audioUrl: ep.audioUrl,
-        duration: ep.duration,
-        publishedAt: ep.publishedAt,
-        episodeNumber: ep.episodeNumber,
-        season: ep.season,
-        imageUrl: ep.imageUrl,
-        fileSize: ep.fileSize,
-        mimeType: ep.mimeType,
-    };
 }
 
 async function saveFeed(feed: StoredFeed, parsed: ParsedFeed, stamp: Date) {

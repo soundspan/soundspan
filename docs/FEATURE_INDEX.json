@@ -656,7 +656,9 @@
                 "services": [
                     "podcastCache.ts",
                     "podcastDownload.ts",
+                    "podcastFeedFields.ts",
                     "podcastFeedRefresh.ts",
+                    "podcastSubscription.ts",
                     "rssParser.ts",
                     "itunes.ts"
                 ]
@@ -670,7 +672,8 @@
                     "podcastsBranchCoverage.test.ts"
                 ],
                 "backend_contract": [
-                    "podcastFeedRefreshPostgres.integration.test.ts"
+                    "podcastFeedRefreshPostgres.integration.test.ts",
+                    "podcastSubscriptionPostgres.integration.test.ts"
                 ]
             }
         },
