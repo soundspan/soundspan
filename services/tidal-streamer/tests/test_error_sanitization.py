@@ -159,7 +159,9 @@ async def test_user_auth_restore_failure_sanitized(
     assert resp.status_code == 401
     assert MARKER not in resp.text
     assert "refresh-marker-xyz" not in resp.text
-    assert MARKER in caplog.text
+    assert MARKER not in caplog.text
+    assert "refresh-marker-xyz" not in caplog.text
+    assert "TIDAL credential refresh failed" in caplog.text
 
 
 @pytest.mark.anyio

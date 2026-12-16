@@ -126,6 +126,15 @@ Provider calls run outside those locks. The sidecar rejects late results with
 handlers mark a listener as signed out only on 401 from the sidecar.
 An open audio stream can finish.
 
+The sidecar gives a listener's restore or token refresh one 30-second
+deadline. Concurrent requests can share a refresh of the same connection.
+A late token-expiry response can retry once with that connection's renewed
+client. A clear or replacement retires pending restores, including work that
+is waiting for a thread. A timed-out SDK call can keep its thread until
+the provider responds. During that time, a duplicate exchange for the same
+listener and refresh token returns 503. A timeout returns 504. Neither a
+late result nor a failed refresh can overwrite a replacement sign-in.
+
 TIDAL has **two separate auth identities**: the per-user OAuth above (streaming only) and a single admin-owned download connection whose encrypted tokens live in `SystemSettings.tidalAccessToken`/`tidalRefreshToken`. Album and single-song downloads always use the admin connection (`backend/src/services/tidal.ts`), never per-user credentials. The admin connection is established exclusively through the `/api/system-settings/tidal-auth` device-code endpoints; the general settings API neither returns the token material (`GET` reports a `tidalConnected` boolean instead) nor accepts it on save, so a settings round-trip cannot overwrite the stored tokens.
 
 The TIDAL sidecar keeps `app.py` as a compatibility entrypoint and composition

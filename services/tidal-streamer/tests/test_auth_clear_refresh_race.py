@@ -17,13 +17,11 @@ def clear_user_auth_state(local_app_module: Any) -> Any:
     import app
 
     app._user_apis.clear()
-    app._user_api_locks.clear()
     app._user_auth_state.clear()
     try:
         yield
     finally:
         app._user_apis.clear()
-        app._user_api_locks.clear()
         app._user_auth_state.clear()
 
 
@@ -68,24 +66,20 @@ async def test_auth_clear_waits_for_refresh_and_remains_authoritative(
 
     refreshed_api = _seed_refresh(monkeypatch, app)
     entered, release = _park_refresh_in_to_thread(monkeypatch, app)
-    original_get_user_lock = app._get_user_lock
-    lock_requests = 0
-    clear_requested_lock = asyncio.Event()
+    drain_started = asyncio.Event()
+    original_drain = app._drain_refresh
 
-    def observe_user_lock_request(user_id: Any) -> Any:
-        nonlocal lock_requests
-        lock_requests += 1
-        if lock_requests == 2:
-            clear_requested_lock.set()
-        return original_get_user_lock(user_id)
+    async def observe_drain(user_id: str, pending: Any) -> None:
+        drain_started.set()
+        await original_drain(user_id, pending)
 
-    monkeypatch.setattr(app, "_get_user_lock", observe_user_lock_request)
+    monkeypatch.setattr(app, "_drain_refresh", observe_drain)
 
     refresh_task = asyncio.create_task(app._refresh_user_api("u1"))
     await entered.wait()
     clear_task = asyncio.create_task(client.post("/user/auth/clear?user_id=u1"))
     async with asyncio.timeout(1):
-        await clear_requested_lock.wait()
+        await drain_started.wait()
     await asyncio.sleep(0)
 
     assert not clear_task.done()
