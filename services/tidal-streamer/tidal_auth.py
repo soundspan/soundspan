@@ -48,37 +48,57 @@ _public_browse_sessions_lock = threading.Lock()
 _PUBLIC_BROWSE_SESSION_MAX = 8
 
 
+def _load_browse_session(quality: Quality, credentials: dict[str, str]) -> Session:
+    """Run blocking OAuth validation with a snapshot, outside the cache locks."""
+    session = Session(Config(quality=quality))
+    accepted = session.load_oauth_session(
+        token_type="Bearer",  # noqa: S106 -- OAuth token scheme, not a credential
+        access_token=credentials["access_token"],
+        refresh_token=credentials.get("refresh_token"),
+        expiry_time=None,
+    )
+    if not accepted:
+        raise HTTPException(status_code=401, detail="TIDAL session rejected")
+    return session
+
+
+def _publish_browse_session(cache_key: str, session: Session) -> Session:
+    """Keep the earliest successful load while the caller holds the auth lock."""
+    with _browse_sessions_lock:
+        cached = _browse_sessions.get(cache_key)
+        if cached is not None:
+            return cached
+        if len(_browse_sessions) >= _BROWSE_SESSION_MAX:
+            _browse_sessions.pop(next(iter(_browse_sessions)), None)
+        _browse_sessions[cache_key] = session
+        return session
+
+
 def _build_browse_session(user_id: str, quality: str | None = None) -> Session:
-    """Get or create an authenticated tidalapi browse session."""
+    """Return a browse session only while the captured connection is current."""
     normalized = _normalize_stream_quality(quality) if quality else None
     api_quality = TIDDL_TO_TIDALAPI_QUALITY.get(normalized or "", TIDALAPI_DEFAULT_QUALITY)
     cache_key = f"{user_id}:{api_quality.value}"
-    with _browse_sessions_lock:
-        cached = _browse_sessions.get(cache_key)
-    if cached is not None:
-        return cached
-
     with _user_auth_state_lock:
-        creds = _user_auth_state.get(user_id)
-        creds_snapshot = dict(creds) if creds else None
-    if not creds_snapshot:
-        raise HTTPException(
-            status_code=401,
-            detail=f"No TIDAL session for user {user_id}. Restore credentials first.",
-        )
+        credentials = _user_auth_state.get(user_id)
+        if not credentials or not credentials.get("access_token"):
+            raise HTTPException(
+                status_code=401, detail="No TIDAL session. Restore credentials first."
+            )
+        with _browse_sessions_lock:
+            cached = _browse_sessions.get(cache_key)
+        if cached is not None:
+            return cached
+        snapshot = dict(credentials)
 
-    session = Session(Config(quality=api_quality))
-    session.load_oauth_session(
-        token_type="Bearer",  # noqa: S106 -- OAuth token scheme, not a credential
-        access_token=creds_snapshot["access_token"],
-        refresh_token=creds_snapshot.get("refresh_token"),
-        expiry_time=None,
-    )
-    with _browse_sessions_lock:
-        while len(_browse_sessions) >= _BROWSE_SESSION_MAX:
-            _browse_sessions.pop(next(iter(_browse_sessions)), None)
-        _browse_sessions[cache_key] = session
-    return session
+    session = _load_browse_session(api_quality, snapshot)
+    with _user_auth_state_lock:
+        current = _user_auth_state.get(user_id)
+        if not current:
+            raise HTTPException(status_code=401, detail="TIDAL session cleared")
+        if current is not credentials or credentials != snapshot:
+            raise HTTPException(status_code=409, detail="TIDAL session changed")
+        return _publish_browse_session(cache_key, session)
 
 
 def _build_public_browse_session(quality: str | None = None) -> Session:
@@ -148,16 +168,16 @@ def _get_user_api(user_id: str) -> TidalAPIProtocol:
 def _invalidate_browse_sessions(user_id: str) -> None:
     """Remove browse sessions tied to one soundspan user."""
     with _browse_sessions_lock:
-        for key in [key for key in _browse_sessions if key.startswith(f"{user_id}:")]:
+        for key in [key for key in _browse_sessions if key.rpartition(":")[0] == user_id]:
             _browse_sessions.pop(key, None)
 
 
 def _invalidate_user_api(user_id: str) -> None:
     """Remove a user's API instance and all credential-bound caches."""
-    _user_apis.pop(user_id, None)
     with _user_auth_state_lock:
+        _user_apis.pop(user_id, None)
         _user_auth_state.pop(user_id, None)
-    _invalidate_browse_sessions(user_id)
+        _invalidate_browse_sessions(user_id)
     _clear_stream_cache(user_id)
 
 
@@ -184,6 +204,16 @@ def _is_token_expired_error(error: Exception) -> bool:
     )
 
 
+def _replace_user_session_locked(
+    user_id: str, api: TidalAPIProtocol, credentials: dict[str, str]
+) -> None:
+    """Hold the auth lock before either cache lock. Do no provider I/O here."""
+    _invalidate_browse_sessions(user_id)
+    _clear_stream_cache(user_id)
+    _user_auth_state[user_id] = credentials
+    _user_apis[user_id] = api
+
+
 def _commit_refreshed_session(
     user_id: str,
     creds: dict[str, str],
@@ -196,10 +226,13 @@ def _commit_refreshed_session(
     with _user_auth_state_lock:
         if _user_auth_state.get(user_id) is not creds:
             return _user_apis.get(user_id)
-        creds["access_token"] = access_token
-        creds["tidal_user_id"] = tidal_user_id
-        creds["country_code"] = country_code
-        _user_apis[user_id] = refreshed_api
+        updated = {
+            **creds,
+            "access_token": access_token,
+            "tidal_user_id": tidal_user_id,
+            "country_code": country_code,
+        }
+        _replace_user_session_locked(user_id, refreshed_api, updated)
         return refreshed_api
 
 
@@ -255,8 +288,6 @@ async def _refresh_user_api(user_id: str) -> TidalAPIProtocol:
             )
         if committed_api is not refreshed_api:
             return committed_api
-        _clear_stream_cache(user_id)
-        _invalidate_browse_sessions(user_id)
         log.info(f"Refreshed TIDAL session for user {user_id}")
         return refreshed_api
 
@@ -288,16 +319,15 @@ def _store_user_session(
     tidal_user_id: str,
     country_code: str,
 ) -> None:
-    """Store a verified per-user API and invalidate stale browse sessions."""
-    _user_apis[soundspan_user_id] = api
+    """Store a verified per-user API and retire both credential-bound caches."""
+    credentials = {
+        "access_token": access_token,
+        "refresh_token": refresh_token,
+        "tidal_user_id": tidal_user_id,
+        "country_code": country_code,
+    }
     with _user_auth_state_lock:
-        _user_auth_state[soundspan_user_id] = {
-            "access_token": access_token,
-            "refresh_token": refresh_token,
-            "tidal_user_id": tidal_user_id,
-            "country_code": country_code,
-        }
-    _invalidate_browse_sessions(soundspan_user_id)
+        _replace_user_session_locked(soundspan_user_id, api, credentials)
 
 
 async def _refresh_and_restore_user(
