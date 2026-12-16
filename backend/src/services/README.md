@@ -290,7 +290,6 @@ Individual assignments and backfills use the same score writer. Each transaction
 | `backend/src/services/tidalAuthResponses.ts` | TIDAL admin device, token, refresh and session response validation |
 | `backend/src/services/tidalLibraryDownload.ts` | TIDAL album matching and submission through the shared library processor |
 | `backend/src/services/tidalStreaming.ts` | Core |
-| `backend/src/services/trackMappingHealth.ts` | Core |
 | `backend/src/services/trackMappingService.ts` | Core |
 | `backend/src/services/trackAlbumResolution.ts` | Bounded external-track to MusicBrainz release-group resolution |
 | `backend/src/services/trackBatch.ts` | Fixed worker pool for ordered playlist import and Soulseek track batches |

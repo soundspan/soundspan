@@ -659,7 +659,6 @@ describe("worker entrypoint behavior", () => {
 
         const unhandledRejectionHandler =
             getProcessHandler("unhandledRejection");
-        expect(unhandledRejectionHandler).toBeDefined();
 
         unhandledRejectionHandler(
             new Error("unhandled-rejection"),
@@ -682,7 +681,6 @@ describe("worker entrypoint behavior", () => {
         await flushWorkerTicks();
 
         const uncaughtExceptionHandler = getProcessHandler("uncaughtException");
-        expect(uncaughtExceptionHandler).toBeDefined();
 
         uncaughtExceptionHandler(new Error("uncaught-boom"));
         await flushWorkerTicks();
@@ -949,7 +947,6 @@ describe("worker entrypoint behavior", () => {
 
         const sigtermHandler = getProcessHandler("SIGTERM");
 
-        expect(sigtermHandler).toBeDefined();
         await sigtermHandler();
         await flushWorkerTicks();
         const probeCallCountAfterShutdown =
@@ -973,7 +970,6 @@ describe("worker entrypoint behavior", () => {
 
         const sigtermHandler = getProcessHandler("SIGTERM");
 
-        expect(sigtermHandler).toBeDefined();
         await sigtermHandler();
         await sigtermHandler();
         await flushWorkerTicks();
@@ -995,7 +991,6 @@ describe("worker entrypoint behavior", () => {
 
         const sigintHandler = getProcessHandler("SIGINT");
 
-        expect(sigintHandler).toBeDefined();
         await sigintHandler();
         await flushWorkerTicks();
 
@@ -1016,7 +1011,6 @@ describe("worker entrypoint behavior", () => {
 
         const sigtermHandler = getProcessHandler("SIGTERM");
 
-        expect(sigtermHandler).toBeDefined();
         await sigtermHandler();
         await flushWorkerTicks();
 
@@ -1043,7 +1037,6 @@ describe("worker entrypoint behavior", () => {
         await flushWorkerTicks();
 
         const uncaughtExceptionHandler = getProcessHandler("uncaughtException");
-        expect(uncaughtExceptionHandler).toBeDefined();
 
         uncaughtExceptionHandler(new Error("force-fallback"));
         await flushWorkerTicks();
@@ -1066,7 +1059,6 @@ describe("worker entrypoint behavior", () => {
         await flushWorkerTicks();
 
         const sigtermHandler = getProcessHandler("SIGTERM");
-        expect(sigtermHandler).toBeDefined();
 
         await sigtermHandler();
         await flushWorkerTicks();

@@ -88,6 +88,24 @@ async def test_late_restore_loses_to_subsequent_connection_change(
         assert app._get_user_api("listener").label == "next"
 
 
+async def _replace_during_refresh(
+    app: Any, monkeypatch: pytest.MonkeyPatch, client: AsyncClient
+) -> None:
+    pause = _Verification()
+    monkeypatch.setattr(app.asyncio, "to_thread", pause.run)
+    async with asyncio.timeout(4):
+        refresh = asyncio.create_task(app._refresh_user_api("listener"))
+        await pause.started.wait()
+        result = await _restore(client, "next")
+        pause.resume.set()
+        with pytest.raises(HTTPException) as caught:
+            await refresh
+
+    assert caught.value.status_code == 409
+    assert result.status_code == 200
+    assert app._get_user_api("listener").label == "next"
+
+
 @pytest.mark.parametrize("success", [False, True])
 async def test_old_refresh_cannot_clear_or_claim_replacement(
     success: bool,
@@ -105,19 +123,7 @@ async def test_old_refresh_cannot_clear_or_claim_replacement(
 
         monkeypatch.setattr(app, "AuthAPI", lambda: SimpleNamespace(refresh_token=reject))
     app._user_auth_state["listener"] = {"refresh_token": "fixture"}
-    pause = _Verification()
-    monkeypatch.setattr(app.asyncio, "to_thread", pause.run)
-    async with asyncio.timeout(4):
-        refresh = asyncio.create_task(app._refresh_user_api("listener"))
-        await pause.started.wait()
-        result = await _restore(client, "next")
-        pause.resume.set()
-        with pytest.raises(HTTPException) as caught:
-            await refresh
-
-    assert caught.value.status_code == 409
-    assert result.status_code == 200
-    assert app._get_user_api("listener").label == "next"
+    await _replace_during_refresh(app, monkeypatch, client)
     assert "private-provider-marker" not in caplog.text
 
 
@@ -128,19 +134,7 @@ async def test_active_api_verification_cannot_return_after_replacement(
 
     _provider(monkeypatch, app)
     assert (await _restore(client, "first")).status_code == 200
-    pause = _Verification()
-    monkeypatch.setattr(app.asyncio, "to_thread", pause.run)
-    async with asyncio.timeout(4):
-        refresh = asyncio.create_task(app._refresh_user_api("listener"))
-        await pause.started.wait()
-        result = await _restore(client, "next")
-        pause.resume.set()
-        with pytest.raises(HTTPException) as caught:
-            await refresh
-
-    assert caught.value.status_code == 409
-    assert result.status_code == 200
-    assert app._get_user_api("listener").label == "next"
+    await _replace_during_refresh(app, monkeypatch, client)
 
 
 @pytest.mark.parametrize("expired", [False, True])
