@@ -846,6 +846,70 @@ describe("TrackReconciliationService", () => {
     });
 
     describe("reconcileYoutubeToTidal", () => {
+        it("stops the credential scan if a cursor repeats", async () => {
+            const page = [{ userId: "a", tidalOAuthJson: "stored" }];
+            mockPrisma.trackMapping.findMany.mockResolvedValueOnce([
+                { id: "mapping" },
+            ]);
+            mockPrisma.userSettings.findMany
+                .mockResolvedValueOnce(page)
+                .mockResolvedValueOnce(page);
+
+            const result =
+                await trackReconciliationService.reconcileYoutubeToTidal();
+
+            expect(result.skipped).toBe(1);
+            expect(mockPrisma.userSettings.findMany).toHaveBeenCalledTimes(2);
+            expect(tidalStreamingService.restoreOAuth).toHaveBeenCalledTimes(1);
+            expect(tidalStreamingService.restoreOAuth).toHaveBeenCalledWith(
+                "a",
+                "stored",
+            );
+        });
+
+        it("stops looking for TIDAL credentials after the reconciliation deadline", async () => {
+            const controller = new AbortController();
+            const timeout = jest
+                .spyOn(AbortSignal, "timeout")
+                .mockReturnValueOnce(controller.signal);
+            mockPrisma.trackMapping.findMany.mockResolvedValueOnce([
+                { id: "mapping" },
+            ]);
+            mockPrisma.userSettings.findMany.mockImplementationOnce(() => {
+                controller.abort(new Error("deadline"));
+                return [{ userId: "a", tidalOAuthJson: "stored" }];
+            });
+            try {
+                await expect(
+                    trackReconciliationService.reconcileYoutubeToTidal(),
+                ).rejects.toThrow("deadline");
+                expect(
+                    tidalStreamingService.restoreOAuth,
+                ).not.toHaveBeenCalled();
+            } finally {
+                timeout.mockRestore();
+            }
+        });
+
+        it("finishes a bounded scan even if each page has a different unusable account", async () => {
+            let calls = 0;
+            mockPrisma.trackMapping.findMany.mockResolvedValueOnce([
+                { id: "mapping" },
+            ]);
+            mockPrisma.userSettings.findMany.mockImplementation(async () => {
+                calls++;
+                if (calls > 1_000) throw new Error("exceeded the scan limit");
+                return [{ userId: String(calls), tidalOAuthJson: "stored" }];
+            });
+            const result =
+                await trackReconciliationService.reconcileYoutubeToTidal();
+            expect(result.skipped).toBe(1);
+            expect(calls).toBe(1_000);
+            expect(mockLogger.warn).toHaveBeenCalledWith(
+                "Reached the TIDAL credential scan limit",
+            );
+        });
+
         it("returns early when no YT-only mappings exist", async () => {
             mockPrisma.trackMapping.findMany.mockResolvedValueOnce([]);
 

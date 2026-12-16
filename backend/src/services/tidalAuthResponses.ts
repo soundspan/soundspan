@@ -29,7 +29,16 @@ const deviceLink = nonempty.refine(isDeviceLink);
 const account = z.object({ user_id: userId, country_code: nonempty });
 const refresh = account.extend({ access_token: nonempty });
 
-/** Read only the sidecar fields used for TIDAL administrator authorization. */
+/** Retain existing OAuth metadata when replacing a listener's access token. */
+export const tidalStoredCredentials = z.looseObject({
+    access_token: nonempty,
+    refresh_token: z.string(),
+    tidal_user_id: userId.or(z.literal("")).nullish(),
+    user_id: userId.or(z.literal("")).nullish(),
+    country_code: z.string().nullish(),
+});
+
+/** Validate sidecar replies before reporting a connection or saving a token. */
 export const tidalAuthResponses = {
     device: z.object({
         device_code: nonempty,
@@ -49,5 +58,17 @@ export const tidalAuthResponses = {
             .transform((name) => name ?? undefined),
     }),
     refresh,
+    restore: z.union([
+        refresh.extend({
+            success: z.literal(true),
+            refreshed: z.literal(true),
+        }),
+        z.object({
+            success: z.literal(true),
+            refreshed: z.literal(false).optional(),
+            user_id: userId.or(z.literal("")).optional(),
+            country_code: nonempty.optional(),
+        }),
+    ]),
     session: account.extend({ valid: z.literal(true).optional() }),
 };

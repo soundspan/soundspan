@@ -984,20 +984,13 @@ class PlaylistImportService {
                 return false;
             }
 
-            let oauthJson = settings.tidalOAuthJson;
-            try {
-                oauthJson = decrypt(settings.tidalOAuthJson);
-            } catch {
-                // keep plaintext legacy payloads compatible
-            }
-
             const restored = await tidalStreamingService.restoreOAuth(
                 userId,
-                oauthJson,
+                settings.tidalOAuthJson,
             );
             if (!restored) {
                 log.warn(
-                    `[PlaylistImport] TIDAL credentials exist for ${userId}, but session restore failed; skipping TIDAL matching`,
+                    "TIDAL credential restore failed, skipping TIDAL matching",
                 );
             }
             return restored;
