@@ -145,7 +145,11 @@ def test_build_browse_session_locks_dict_ops_and_constructs_unlocked(
 
     browse_lock = threading.Lock()
     auth_lock = threading.Lock()
-    credentials = {"access_token": "old-access", "refresh_token": "old-refresh"}
+    credentials = {
+        "access_token": "old-access",
+        "refresh_token": "old-refresh",
+        "tidal_user_id": "42",
+    }
     browse_sessions = _AccessLockCheckingDict({"oldest": object()}, browse_lock)
     auth_state = _AccessLockCheckingDict({"target": credentials}, auth_lock)
     loaded_tokens = {}
@@ -157,7 +161,8 @@ def test_build_browse_session_locks_dict_ops_and_constructs_unlocked(
         loaded_tokens.update(kwargs)
         return True
 
-    def build_session(_config: Any) -> Any:
+    def build_session(_config: Any, account: str) -> Any:
+        assert account == "42"
         _assert_lock_available(browse_lock, "session construction")
         _assert_lock_available(auth_lock, "session construction")
         with auth_lock:
@@ -172,14 +177,14 @@ def test_build_browse_session_locks_dict_ops_and_constructs_unlocked(
     monkeypatch.setattr(app, "_user_auth_state", auth_state)
     monkeypatch.setattr(app, "_BROWSE_SESSION_MAX", 1)
     monkeypatch.setattr(app, "Config", lambda **kwargs: kwargs)
-    monkeypatch.setattr(app, "Session", build_session)
+    monkeypatch.setattr(app, "_new_browse_session", build_session)
 
     with pytest.raises(HTTPException) as rejected:
         app._build_browse_session("target")
 
     assert rejected.value.status_code == 409
     assert loaded_tokens["access_token"] == "old-access"
-    assert loaded_tokens["refresh_token"] == "old-refresh"
+    assert loaded_tokens["refresh_token"] is None
     assert set(dict.copy(browse_sessions)) == {"oldest"}
 
 
@@ -200,7 +205,7 @@ def test_build_public_browse_session_locks_dict_ops_and_constructs_unlocked(
     monkeypatch.setattr(app, "_public_browse_sessions", sessions)
     monkeypatch.setattr(app, "_PUBLIC_BROWSE_SESSION_MAX", 1)
     monkeypatch.setattr(app, "Config", lambda **kwargs: kwargs)
-    monkeypatch.setattr(app, "Session", build_session)
+    monkeypatch.setattr(app, "_new_browse_session", build_session)
 
     result = app._build_public_browse_session()
 
@@ -220,13 +225,15 @@ def test_browse_session_eviction_preserves_size_cap_and_removes_oldest(
     monkeypatch.setattr(
         app,
         "_user_auth_state",
-        {"target": {"access_token": "access", "refresh_token": "refresh"}},
+        {"target": {"access_token": "access", "refresh_token": "refresh", "tidal_user_id": "42"}},
     )
     monkeypatch.setattr(app, "Config", lambda **kwargs: kwargs)
     monkeypatch.setattr(
         app,
-        "Session",
-        lambda _config: types.SimpleNamespace(load_oauth_session=lambda **_kwargs: True),
+        "_new_browse_session",
+        lambda _quality, _account: types.SimpleNamespace(
+            load_oauth_session=lambda **_kwargs: True, user=types.SimpleNamespace(id=42)
+        ),
     )
 
     app._build_browse_session("target")

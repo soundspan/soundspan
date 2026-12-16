@@ -2,10 +2,18 @@
 
 import asyncio
 import re
+from collections.abc import Callable
 
 from fastapi import HTTPException, Query
-from tidal_auth import _build_browse_session, _build_public_browse_session
-from tidal_runtime import JsonObject, _sanitized_http_error, app, log
+from tidal_auth import (
+    _BROWSE_TIMEOUT_SECONDS,
+    _browse_budget,
+    _build_browse_session,
+    _build_public_browse_session,
+    _require_current_api,
+    _run_user_api_call,
+)
+from tidal_runtime import JsonObject, TidalAPIProtocol, app, log
 from tidal_serializers import (
     _extract_page_links,
     _serialize_mix,
@@ -13,6 +21,7 @@ from tidal_serializers import (
     _serialize_playlist_detail,
     _serialize_track,
 )
+from tidalapi.session import Session
 
 
 def _is_playlist_not_found_error(error: Exception) -> bool:
@@ -27,25 +36,69 @@ def _is_playlist_not_found_error(error: Exception) -> bool:
     return "not found" in message or "404" in message
 
 
+def _browse_token_expired(error: Exception) -> bool:
+    """Only a provider 401 with the expiry marker permits an exchange."""
+    response = getattr(error, "response", None)
+    if getattr(response, "status_code", None) != 401:
+        return False
+    decode = getattr(response, "json", None)
+    if not callable(decode):
+        return False
+    try:
+        body = decode()
+    except ValueError:
+        return False
+    if not isinstance(body, dict):
+        return False
+    message = body.get("userMessage")
+    return body.get("subStatus") in (11003, "11003") or (
+        isinstance(message, str) and message.startswith("The token has expired.")
+    )
+
+
+def _browse_error(kind: str, error: Exception) -> HTTPException:
+    """Preserve route-specific errors without logging provider data or IDs."""
+    log.error("TIDAL browse %s failed", kind)
+    if kind == "mix":
+        return HTTPException(status_code=404, detail="Mix not found")
+    if kind == "playlist":
+        if _is_playlist_not_found_error(error):
+            return HTTPException(status_code=404, detail="Playlist not found")
+        return HTTPException(status_code=502, detail="Failed to load playlist")
+    return HTTPException(status_code=500, detail=f"Failed to load TIDAL {kind}")
+
+
+async def _personal_browse(
+    user_id: str, quality: str | None, kind: str, read: Callable[[Session], JsonObject]
+) -> JsonObject:
+    """Run all SDK calls for one read under a single listener and deadline."""
+
+    def load(api: TidalAPIProtocol) -> JsonObject:
+        _require_current_api(user_id, api)
+        session = _build_browse_session(user_id, quality)
+        _require_current_api(user_id, api)
+        return read(session)
+
+    try:
+        async with _browse_budget(_BROWSE_TIMEOUT_SECONDS):
+            return await _run_user_api_call(user_id, load, "browse", expired=_browse_token_expired)
+    except HTTPException:
+        raise
+    except Exception as error:
+        raise _browse_error(kind, error) from None
+
+
 @app.get("/user/browse/home")
 async def user_browse_home(
     user_id: str = Query(...), limit: int = Query(6), quality: str | None = Query(None)
 ) -> JsonObject:
     """Get personalized TIDAL home page shelves."""
-    try:
-        session = await asyncio.to_thread(_build_browse_session, user_id, quality)
-        page = await asyncio.to_thread(session.home)
-        shelves = _serialize_page(page)
-        return {"shelves": shelves[:limit]}
-    except HTTPException:
-        raise
-    except Exception as error:
-        raise _sanitized_http_error(
-            f"TIDAL browse home for user {user_id}",
-            error,
-            500,
-            "Failed to load TIDAL home",
-        ) from error
+    return await _personal_browse(
+        user_id,
+        quality,
+        "home",
+        lambda session: {"shelves": _serialize_page(session.home())[:limit]},
+    )
 
 
 @app.get("/user/browse/explore")
@@ -53,27 +106,12 @@ async def user_browse_explore(
     user_id: str = Query(...), limit: int = Query(6), quality: str | None = Query(None)
 ) -> JsonObject:
     """Get TIDAL editorial and new-release shelves."""
-    try:
-        session = await asyncio.to_thread(_build_browse_session, user_id, quality)
-        page = await asyncio.to_thread(session.explore)
-        shelves = _serialize_page(page)
-        return {"shelves": shelves[:limit]}
-    except HTTPException:
-        raise
-    except Exception as error:
-        raise _sanitized_http_error(
-            f"TIDAL browse explore for user {user_id}",
-            error,
-            500,
-            "Failed to load TIDAL explore",
-        ) from error
-
-
-async def _load_page_links(user_id: str, quality: str | None, method: str) -> list[JsonObject]:
-    """Load one authenticated PageLink collection off the event loop."""
-    session = await asyncio.to_thread(_build_browse_session, user_id, quality)
-    page = await asyncio.to_thread(getattr(session, method))
-    return _extract_page_links(page)
+    return await _personal_browse(
+        user_id,
+        quality,
+        "explore",
+        lambda session: {"shelves": _serialize_page(session.explore())[:limit]},
+    )
 
 
 @app.get("/user/browse/genres")
@@ -81,17 +119,12 @@ async def user_browse_genres(
     user_id: str = Query(...), quality: str | None = Query(None)
 ) -> JsonObject:
     """Get TIDAL genre categories."""
-    try:
-        return {"genres": await _load_page_links(user_id, quality, "genres")}
-    except HTTPException:
-        raise
-    except Exception as error:
-        raise _sanitized_http_error(
-            f"TIDAL browse genres for user {user_id}",
-            error,
-            500,
-            "Failed to load TIDAL genres",
-        ) from error
+    return await _personal_browse(
+        user_id,
+        quality,
+        "genres",
+        lambda session: {"genres": _extract_page_links(session.genres())},
+    )
 
 
 @app.get("/user/browse/moods")
@@ -99,17 +132,20 @@ async def user_browse_moods(
     user_id: str = Query(...), quality: str | None = Query(None)
 ) -> JsonObject:
     """Get TIDAL mood categories."""
-    try:
-        return {"moods": await _load_page_links(user_id, quality, "moods")}
-    except HTTPException:
-        raise
-    except Exception as error:
-        raise _sanitized_http_error(
-            f"TIDAL browse moods for user {user_id}",
-            error,
-            500,
-            "Failed to load TIDAL moods",
-        ) from error
+    return await _personal_browse(
+        user_id, quality, "moods", lambda session: {"moods": _extract_page_links(session.moods())}
+    )
+
+
+def _personal_mixes(session: Session) -> JsonObject:
+    """Flatten the listener's mix shelves."""
+    page = session.mixes()
+    mixes = [
+        _serialize_mix(item)
+        for category in page.categories or []
+        for item in getattr(category, "items", None) or []
+    ]
+    return {"mixes": mixes}
 
 
 @app.get("/user/browse/mixes")
@@ -117,23 +153,7 @@ async def user_browse_mixes(
     user_id: str = Query(...), quality: str | None = Query(None)
 ) -> JsonObject:
     """Get personal TIDAL mixes."""
-    try:
-        session = await asyncio.to_thread(_build_browse_session, user_id, quality)
-        page = await asyncio.to_thread(session.mixes)
-        mixes = []
-        for category in page.categories or []:
-            for item in getattr(category, "items", None) or []:
-                mixes.append(_serialize_mix(item))
-        return {"mixes": mixes}
-    except HTTPException:
-        raise
-    except Exception as error:
-        raise _sanitized_http_error(
-            f"TIDAL browse mixes for user {user_id}",
-            error,
-            500,
-            "Failed to load TIDAL mixes",
-        ) from error
+    return await _personal_browse(user_id, quality, "mixes", _personal_mixes)
 
 
 def _flatten_playlist_shelves(shelves: list[JsonObject]) -> list[JsonObject]:
@@ -162,23 +182,17 @@ async def user_browse_genre_playlists(
     """Get playlists for a specific genre or mood path."""
     if not re.match(r"^[a-zA-Z0-9_\-/]+$", path) or ".." in path:
         raise HTTPException(status_code=400, detail="Invalid genre path")
-    try:
-        session = await asyncio.to_thread(_build_browse_session, user_id, quality)
-        page = await asyncio.to_thread(lambda: session.page.get(f"pages/{path}"))
+
+    def playlists(session: Session) -> JsonObject:
+        page = session.page.get(f"pages/{path}")
         return {"playlists": _flatten_playlist_shelves(_serialize_page(page))}
-    except HTTPException:
-        raise
-    except Exception as error:
-        raise _sanitized_http_error(
-            f"TIDAL browse genre playlists for user {user_id}",
-            error,
-            500,
-            "Failed to load TIDAL genre playlists",
-        ) from error
+
+    return await _personal_browse(user_id, quality, "genre playlists", playlists)
 
 
-def _limit_playlist_tracks(result: JsonObject, limit: int) -> JsonObject:
-    """Apply the existing optional track limit to a playlist response."""
+def _browse_playlist(session: Session, playlist_uuid: str, limit: int) -> JsonObject:
+    """Load the tracks before returning a limited playlist response."""
+    result = _serialize_playlist_detail(session.playlist(playlist_uuid))
     if limit and len(result.get("tracks", [])) > limit:
         result["tracks"] = result["tracks"][:limit]
     return result
@@ -192,17 +206,13 @@ async def browse_playlist(
 ) -> JsonObject:
     """Get public TIDAL playlist details with tracks."""
     try:
-        session = _build_public_browse_session(quality)
-        playlist = await asyncio.to_thread(session.playlist, playlist_uuid)
-        result = await asyncio.to_thread(_serialize_playlist_detail, playlist)
-        return _limit_playlist_tracks(result, limit)
+        async with _browse_budget(_BROWSE_TIMEOUT_SECONDS):
+            session = _build_public_browse_session(quality)
+            return await asyncio.to_thread(_browse_playlist, session, playlist_uuid, limit)
     except HTTPException:
         raise
     except Exception as error:
-        log.error(f"TIDAL public browse playlist {playlist_uuid} failed: {error}")
-        if _is_playlist_not_found_error(error):
-            raise HTTPException(status_code=404, detail="Playlist not found") from error
-        raise HTTPException(status_code=502, detail="Failed to load playlist") from error
+        raise _browse_error("playlist", error) from None
 
 
 @app.get("/user/browse/playlist/{playlist_uuid}")
@@ -213,18 +223,26 @@ async def user_browse_playlist(
     quality: str | None = Query(None),
 ) -> JsonObject:
     """Get authenticated TIDAL playlist details with tracks."""
-    try:
-        session = await asyncio.to_thread(_build_browse_session, user_id, quality)
-        playlist = await asyncio.to_thread(session.playlist, playlist_uuid)
-        result = await asyncio.to_thread(_serialize_playlist_detail, playlist)
-        return _limit_playlist_tracks(result, limit)
-    except HTTPException:
-        raise
-    except Exception as error:
-        log.error(f"TIDAL browse playlist {playlist_uuid} failed for user {user_id}: {error}")
-        if _is_playlist_not_found_error(error):
-            raise HTTPException(status_code=404, detail="Playlist not found") from error
-        raise HTTPException(status_code=502, detail="Failed to load playlist") from error
+    return await _personal_browse(
+        user_id,
+        quality,
+        "playlist",
+        lambda session: _browse_playlist(session, playlist_uuid, limit),
+    )
+
+
+def _mix_detail(session: Session, mix_id: str) -> JsonObject:
+    """Read the mix and its tracks on the same session."""
+    mix = session.mix(mix_id)
+    tracks = mix.items()
+    return {
+        "id": str(mix.id),
+        "title": getattr(mix, "title", "") or "",
+        "subTitle": getattr(mix, "sub_title", "") or "",
+        "thumbnailUrl": mix.image(320) if callable(getattr(mix, "image", None)) else None,
+        "trackCount": len(tracks) if tracks else 0,
+        "tracks": [_serialize_track(track) for track in (tracks or [])],
+    }
 
 
 @app.get("/user/browse/mix/{mix_id}")
@@ -234,20 +252,6 @@ async def user_browse_mix(
     quality: str | None = Query(None),
 ) -> JsonObject:
     """Get TIDAL mix details with tracks."""
-    try:
-        session = await asyncio.to_thread(_build_browse_session, user_id, quality)
-        mix = await asyncio.to_thread(session.mix, mix_id)
-        tracks = await asyncio.to_thread(mix.items)
-        return {
-            "id": str(mix.id),
-            "title": getattr(mix, "title", "") or "",
-            "subTitle": getattr(mix, "sub_title", "") or "",
-            "thumbnailUrl": mix.image(320) if callable(getattr(mix, "image", None)) else None,
-            "trackCount": len(tracks) if tracks else 0,
-            "tracks": [_serialize_track(track) for track in (tracks or [])],
-        }
-    except HTTPException:
-        raise
-    except Exception as error:
-        log.error(f"TIDAL browse mix {mix_id} failed for user {user_id}: {error}")
-        raise HTTPException(status_code=404, detail="Mix not found") from error
+    return await _personal_browse(
+        user_id, quality, "mix", lambda session: _mix_detail(session, mix_id)
+    )

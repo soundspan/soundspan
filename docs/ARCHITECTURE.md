@@ -148,8 +148,18 @@ The backend sends the saved `tidal_user_id` to the sidecar as
 the provider session before installing a client. Legacy credentials can
 supply a `user_id` hint. The verified session determines their account.
 A `tiddl` renewal must match both the active account and the provider session.
-The separate `tidalapi` browse client manages its own token renewal.
 The internal status response includes `tidal_user_id` for active sessions.
+
+The `tidalapi` browse client receives only the access token. The session
+ID for the provider account and the profile ID must both match the primary
+account before the client can serve a personal request.
+A provider 401 with a token expiry indicator permits one retry through
+the same verified renewal as streaming. Personal reads check the captured
+connection again after receiving the result. Each browse request has one
+15-second deadline for session setup, provider reads and any retry.
+The `tidalapi` HTTP client uses the remaining time for each socket timeout.
+A running worker can finish after the caller times out. A primary `tiddl`
+renewal has its own transport and can retry after that deadline.
 
 The sidecar keeps up to 50 authenticated browse sessions and 1,000 stream
 manifests. Stream entries expire after ten minutes. Restoring, refreshing or

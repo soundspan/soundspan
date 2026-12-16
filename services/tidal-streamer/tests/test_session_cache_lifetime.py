@@ -67,7 +67,11 @@ def test_late_browse_session_cannot_return_or_publish(
 
     _install(app, object())
     pause = _Pause()
-    monkeypatch.setattr(app, "Session", lambda _: SimpleNamespace(load_oauth_session=pause.wait))
+    monkeypatch.setattr(
+        app,
+        "_new_browse_session",
+        lambda _, _account: SimpleNamespace(load_oauth_session=pause.wait),
+    )
 
     with pause.during(lambda: app._build_browse_session("listener")) as pending:
         _change_connection(app, change)
@@ -85,9 +89,13 @@ def test_concurrent_browse_completion_preserves_cached_session_and_other_users(
     pause = _Pause()
     other = object()
     app._browse_sessions["other:HIGH"] = other
-    winning = SimpleNamespace(load_oauth_session=lambda **_kwargs: True)
-    sessions = iter([SimpleNamespace(load_oauth_session=pause.wait), winning])
-    monkeypatch.setattr(app, "Session", lambda _: next(sessions))
+    winning = SimpleNamespace(
+        load_oauth_session=lambda **_kwargs: True, user=SimpleNamespace(id=42)
+    )
+    sessions = iter(
+        [SimpleNamespace(load_oauth_session=pause.wait, user=SimpleNamespace(id=42)), winning]
+    )
+    monkeypatch.setattr(app, "_new_browse_session", lambda _, _account: next(sessions))
     monkeypatch.setattr(app, "_BROWSE_SESSION_MAX", 2)
 
     with pause.during(lambda: app._build_browse_session("listener")) as pending:
@@ -109,7 +117,7 @@ async def test_rejected_oauth_load_does_not_publish_or_read_home(
         load_oauth_session=lambda **_kwargs: False,
         home=lambda: pytest.fail("read home with rejected credentials"),
     )
-    monkeypatch.setattr(app, "Session", lambda _: session)
+    monkeypatch.setattr(app, "_new_browse_session", lambda _, _account: session)
     response = await client.get("/user/browse/home?user_id=listener")
 
     assert response.status_code == 401
