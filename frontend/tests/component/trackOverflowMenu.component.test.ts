@@ -1,227 +1,187 @@
 import assert from "node:assert/strict";
-import { beforeEach, mock, test } from "node:test";
+import { after, beforeEach, mock, test, type TestContext } from "node:test";
 import React from "react";
-import { renderToStaticMarkup } from "react-dom/server";
+import type { TrackOverflowMenu } from "../../components/ui/TrackOverflowMenu";
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import {
     installTrackOverflowHarness,
     trackOverflowIcon,
 } from "../trackOverflowHarness";
 
-/**
- * Component tests for TrackOverflowMenu.
- *
- * Uses SSR rendering with mock.module() to verify the component renders
- * correct menu items based on props and track data.
- */
+GlobalRegistrator.register();
+(
+    globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
 
-// Shared mutable state
-const state = {
-    playbackType: "track" as "track" | "audiobook" | "podcast" | null,
-    lastPlayNextTrack: null as { id: string; title: string } | null,
-    lastAddToQueueTrack: null as { id: string; title: string } | null,
-    routerPushPath: null as string | null,
-};
+const copied: string[] = [];
+const playTrack = mock.fn();
+const startVibeMode = mock.fn(async (_options: unknown) => ({
+    success: true,
+    trackCount: 10,
+}));
 
-// Mock lucide-react icons
 mock.module("lucide-react", {
     namedExports: {
         EllipsisVertical: trackOverflowIcon,
+        Link: trackOverflowIcon,
         ListEnd: trackOverflowIcon,
         ListPlus: trackOverflowIcon,
+        Map: trackOverflowIcon,
         Plus: trackOverflowIcon,
         Share2: trackOverflowIcon,
         User: trackOverflowIcon,
         Disc3: trackOverflowIcon,
         AudioWaveform: trackOverflowIcon,
-        Link: trackOverflowIcon,
+        Radio: trackOverflowIcon,
     },
 });
 
 installTrackOverflowHarness(mock, {
     useAudioControls: () => ({
-        playNext: (track: { id: string; title: string }) => {
-            state.lastPlayNextTrack = track;
-        },
-        addToQueue: (track: { id: string; title: string }) => {
-            state.lastAddToQueueTrack = track;
-        },
-        playTrack: () => undefined,
-        startVibeMode: async () => ({ success: true, trackCount: 10 }),
+        playNext: () => undefined,
+        addToQueue: () => undefined,
+        playTrack,
+        startVibeMode,
     }),
-    useAudioState: () => ({
-        playbackType: state.playbackType,
-    }),
+    useAudioState: () => ({ playbackType: "track", currentTrack: null }),
 });
 
-// Mock next/navigation
 mock.module("next/navigation", {
-    namedExports: {
-        useRouter: () => ({
-            push: (path: string) => {
-                state.routerPushPath = path;
-            },
-        }),
-    },
+    namedExports: { useRouter: () => ({ push: () => undefined }) },
 });
 
-// Mock api
 mock.module("@/lib/api", {
     namedExports: {
-        api: {
-            addTrackToPlaylist: async () => undefined,
-        },
+        api: { addTrackToPlaylist: async () => undefined },
     },
 });
 
-mock.module("@/components/ui/ShareLinkModal", {
-    namedExports: {
-        ShareLinkModal: () => null,
-    },
-});
+after(() => GlobalRegistrator.unregister());
 
 beforeEach(() => {
-    state.playbackType = "track";
-    state.lastPlayNextTrack = null;
-    state.lastAddToQueueTrack = null;
-    state.routerPushPath = null;
+    copied.length = 0;
+    playTrack.mock.resetCalls();
+    startVibeMode.mock.resetCalls();
+    Object.defineProperty(window.navigator, "clipboard", {
+        configurable: true,
+        value: {
+            writeText: (text: string) => {
+                copied.push(text);
+                return Promise.resolve();
+            },
+        },
+    });
+    window.location.href = "http://localhost/search";
 });
 
-test("renders trigger button with EllipsisVertical icon", async () => {
+const localTrack = {
+    id: "track-1",
+    title: "Test Track",
+    artist: { name: "Test Artist", id: "artist-1" },
+    album: { title: "Test Album", id: "album-1" },
+    duration: 240,
+};
+
+type MenuProps = React.ComponentProps<typeof TrackOverflowMenu>;
+
+async function openMenu(t: TestContext, props: Partial<MenuProps> = {}) {
     const { TrackOverflowMenu } =
         await import("../../components/ui/TrackOverflowMenu");
-
-    const html = renderToStaticMarkup(
-        React.createElement(TrackOverflowMenu, {
-            track: {
-                id: "track-1",
-                title: "Test Track",
-                artist: { name: "Test Artist", id: "artist-1" },
-                album: { title: "Test Album", id: "album-1" },
-                duration: 240,
-            },
-        }),
+    const { createRoot } = await import("react-dom/client");
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    t.after(async () => {
+        await React.act(async () => root.unmount());
+        container.remove();
+    });
+    await React.act(async () => {
+        root.render(
+            React.createElement(TrackOverflowMenu, {
+                track: localTrack,
+                ...props,
+            }),
+        );
+    });
+    const trigger = container.querySelector<HTMLButtonElement>(
+        '[aria-haspopup="menu"][aria-label="Track actions"]',
     );
+    assert.ok(trigger);
+    assert.equal(trigger.getAttribute("aria-expanded"), "false");
+    assert.ok(!container.querySelector('[data-testid="playlist-selector"]'));
+    await React.act(async () => trigger.click());
+    assert.equal(trigger.getAttribute("aria-expanded"), "true");
+    return container;
+}
 
-    // Should have a button with aria-label
-    assert.match(html, /Track actions/);
-    assert.match(html, /aria-haspopup="menu"/);
+function menuItem(container: HTMLElement, title: string) {
+    return container.querySelector<HTMLButtonElement>(
+        `[role="menuitem"][title="${title}"]`,
+    );
+}
+
+test("Match Vibe passes the menu track once without queuing it separately", async (t) => {
+    const container = await openMenu(t);
+    assert.ok(menuItem(container, "Play next"));
+    const action = menuItem(container, "Match Vibe");
+    assert.ok(action);
+    await React.act(async () => action.click());
+    assert.equal(playTrack.mock.callCount(), 0);
+    assert.deepEqual(
+        startVibeMode.mock.calls.map((call) => call.arguments),
+        [[{ track: localTrack }]],
+    );
+    assert.ok(!container.querySelector('[role="menu"]'));
 });
 
-test("renders all standard menu items when track has full metadata", async () => {
-    // NOTE: SSR renders the initial state (menu closed), so we can't
-    // test the open menu via renderToStaticMarkup. Instead, we verify
-    // the component mounts without error and has the trigger button.
-    const { TrackOverflowMenu } =
+test("the open menu respects disabled actions, styles and ordered slots", async (t) => {
+    const { TrackMenuButton } =
         await import("../../components/ui/TrackOverflowMenu");
-
-    const html = renderToStaticMarkup(
-        React.createElement(TrackOverflowMenu, {
-            track: {
-                id: "track-1",
-                title: "Test Track",
-                artist: { name: "Test Artist", id: "artist-1" },
-                album: { title: "Test Album", id: "album-1" },
-                duration: 240,
-            },
-        }),
+    const extra = (label: string) =>
+        React.createElement(TrackMenuButton, {
+            label,
+            icon: null,
+            onClick: () => {},
+        });
+    const container = await openMenu(t, {
+        showPlayNext: false,
+        showMatchVibe: false,
+        className: "custom-container",
+        triggerClassName: "custom-trigger",
+        extraItemsBefore: extra("Before"),
+        extraItemsAfter: extra("After"),
+    });
+    assert.ok(container.querySelector(".custom-container .custom-trigger"));
+    const labels = Array.from(
+        container.querySelectorAll('[role="menuitem"]'),
+        (item) => item.textContent,
     );
-
-    // Component should render without crashing and have the trigger
-    assert.match(html, /button/);
-    assert.match(html, /Track actions/);
+    assert.equal(labels[0], "Before");
+    assert.equal(labels.at(-1), "After");
+    assert.ok(labels.includes("Add to queue"));
+    assert.ok(!labels.includes("Play next"));
+    assert.ok(!labels.includes("Match Vibe"));
 });
 
-test("does not render PlaylistSelector when menu is closed", async () => {
-    const { TrackOverflowMenu } =
-        await import("../../components/ui/TrackOverflowMenu");
-
-    const html = renderToStaticMarkup(
-        React.createElement(TrackOverflowMenu, {
-            track: {
-                id: "track-1",
-                title: "Test Track",
-                artist: { name: "Test Artist", id: "artist-1" },
-                album: { title: "Test Album", id: "album-1" },
-                duration: 240,
-            },
-        }),
-    );
-
-    // PlaylistSelector should not be visible in initial state
-    assert.doesNotMatch(html, /PlaylistSelector/);
+test("copies an album link for a local track", async (t) => {
+    const container = await openMenu(t);
+    const item = menuItem(container, "Copy link to song");
+    assert.ok(item);
+    await React.act(async () => item.click());
+    assert.deepEqual(copied, ["http://localhost/album/album-1?track=track-1"]);
 });
 
-test("respects showPlayNext=false to hide Play Next item", async () => {
-    const { TrackOverflowMenu } =
-        await import("../../components/ui/TrackOverflowMenu");
-
-    // Rendering with menu closed - we verify props are accepted without error
-    const html = renderToStaticMarkup(
-        React.createElement(TrackOverflowMenu, {
-            track: {
-                id: "track-1",
-                title: "Test Track",
-                artist: { name: "Test Artist", id: "artist-1" },
-                album: { title: "Test Album", id: "album-1" },
-                duration: 240,
-            },
-            showPlayNext: false,
-            showMatchVibe: false,
-        }),
-    );
-
-    // Should render without error
-    assert.match(html, /Track actions/);
+test("remote tracks offer neither copy nor local vibe actions", async (t) => {
+    const container = await openMenu(t, {
+        track: { ...localTrack, streamSource: "youtube" },
+    });
+    assert.ok(!menuItem(container, "Copy link to song"));
+    assert.ok(!menuItem(container, "Match Vibe"));
 });
 
-test("renders extraItemsBefore and extraItemsAfter slots", async () => {
-    const { TrackOverflowMenu } =
-        await import("../../components/ui/TrackOverflowMenu");
-
-    // Note: extraItems are only visible when menu is open (stateful).
-    // Since we use SSR with initial state (closed), they won't appear.
-    // This test verifies the component accepts these props without error.
-    const html = renderToStaticMarkup(
-        React.createElement(TrackOverflowMenu, {
-            track: {
-                id: "track-1",
-                title: "Test Track",
-                artist: { name: "Test Artist", id: "artist-1" },
-                album: { title: "Test Album", id: "album-1" },
-                duration: 240,
-            },
-            extraItemsBefore: React.createElement("div", null, "BEFORE"),
-            extraItemsAfter: React.createElement("div", null, "AFTER"),
-        }),
-    );
-
-    assert.match(html, /Track actions/);
-});
-
-test("accepts custom className and triggerClassName", async () => {
-    const { TrackOverflowMenu } =
-        await import("../../components/ui/TrackOverflowMenu");
-
-    const html = renderToStaticMarkup(
-        React.createElement(TrackOverflowMenu, {
-            track: {
-                id: "track-1",
-                title: "Test Track",
-                artist: { name: "Test Artist", id: "artist-1" },
-                album: { title: "Test Album", id: "album-1" },
-                duration: 240,
-            },
-            className: "custom-container",
-            triggerClassName: "custom-trigger",
-        }),
-    );
-
-    assert.match(html, /custom-container/);
-    assert.match(html, /custom-trigger/);
-});
-
-test("TrackMenuButton is exported for slot usage", async () => {
-    const mod = await import("../../components/ui/TrackOverflowMenu");
-    assert.ok(mod.TrackMenuButton, "TrackMenuButton should be exported");
-    assert.equal(typeof mod.TrackMenuButton, "function");
+test("tracks without an album id hide the copy action", async (t) => {
+    const container = await openMenu(t, {
+        track: { ...localTrack, album: { title: "Test Album" } },
+    });
+    assert.ok(!menuItem(container, "Copy link to song"));
 });

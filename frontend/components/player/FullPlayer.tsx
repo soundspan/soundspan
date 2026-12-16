@@ -41,8 +41,8 @@ import { PlaybackQualityBadgeWithStats } from "./PlaybackQualityBadgeWithStats";
 import { TrackOverflowMenu } from "@/components/ui/TrackOverflowMenu";
 import { useFeatures } from "@/lib/features-context";
 import { api } from "@/lib/api";
+import { useVibeToggle } from "./hooks/useVibeToggle";
 import { toast } from "sonner";
-import { frontendLogger as sharedFrontendLogger } from "@/lib/logger";
 import { APP_VERSION } from "@/lib/version";
 import { PeerBadge } from "@/components/ui/PeerBadge";
 
@@ -214,36 +214,12 @@ export function FullPlayer() {
         showVersion,
         loading: featuresLoading,
     } = useFeatures();
-    const [isVibeLoading, setIsVibeLoading] = useState(false);
+    const { isVibeLoading, handleVibeToggle } = useVibeToggle(
+        vibeMode,
+        startVibeMode,
+        stopVibeMode,
+    );
     const [isRadioLoading, setIsRadioLoading] = useState(false);
-
-    const handleVibeToggle = async () => {
-        if (!currentTrack?.id) return;
-        if (vibeMode) {
-            stopVibeMode();
-            toast.success("Vibe mode off");
-            return;
-        }
-        setIsVibeLoading(true);
-        try {
-            const result = await startVibeMode();
-            if (result.success && result.trackCount > 0) {
-                toast.success("Vibe mode on", {
-                    description: `${result.trackCount} similar tracks queued`,
-                    icon: (
-                        <AudioWaveform className="w-4 h-4 text-brand-hover" />
-                    ),
-                });
-            } else {
-                toast.error("Couldn't find matching tracks");
-            }
-        } catch (error) {
-            sharedFrontendLogger.error("Failed to start vibe match:", error);
-            toast.error("Failed to match vibe");
-        } finally {
-            setIsVibeLoading(false);
-        }
-    };
 
     const handleStartRadio = async () => {
         if (!currentTrack?.artist?.id) return;

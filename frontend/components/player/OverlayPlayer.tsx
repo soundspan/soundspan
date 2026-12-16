@@ -38,6 +38,7 @@ import { toast } from "sonner";
 import { SeekSlider } from "./SeekSlider";
 import { useFeatures } from "@/lib/features-context";
 import { api } from "@/lib/api";
+import { useVibeToggle } from "./hooks/useVibeToggle";
 import { TidalBadge } from "@/components/ui/TidalBadge";
 import { YouTubeBadge } from "@/components/ui/YouTubeBadge";
 import { SyncBadge } from "@/components/player/SyncBadge";
@@ -50,7 +51,6 @@ import { PlaylistSelector } from "@/components/ui/PlaylistSelector";
 import { OverlayQueueTab } from "./overlay-tabs/OverlayQueueTab";
 import { OverlayLyricsTab } from "./overlay-tabs/OverlayLyricsTab";
 import { OverlayRelatedTab } from "./overlay-tabs/OverlayRelatedTab";
-import { frontendLogger as sharedFrontendLogger } from "@/lib/logger";
 import { toAddToPlaylistRef } from "@/lib/trackRef";
 
 /**
@@ -103,7 +103,11 @@ export function OverlayPlayer() {
 
     // Swipe state for track skipping
     const overlayRef = useRef<HTMLDivElement | null>(null);
-    const [isVibeLoading, setIsVibeLoading] = useState(false);
+    const { isVibeLoading, handleVibeToggle } = useVibeToggle(
+        vibeMode,
+        startVibeMode,
+        stopVibeMode,
+    );
     const [isRadioLoading, setIsRadioLoading] = useState(false);
     const [isPlaylistSelectorOpen, setIsPlaylistSelectorOpen] = useState(false);
 
@@ -265,38 +269,6 @@ export function OverlayPlayer() {
         clearQueue();
         toast.success("Queue cleared");
     }, [clearQueue]);
-
-    // Handle Vibe toggle
-    const handleVibeToggle = async () => {
-        if (!currentTrack?.id) return;
-
-        if (vibeMode) {
-            stopVibeMode();
-            toast.success("Vibe mode off");
-            return;
-        }
-
-        setIsVibeLoading(true);
-        try {
-            const result = await startVibeMode();
-
-            if (result.success && result.trackCount > 0) {
-                toast.success(`Vibe mode on`, {
-                    description: `${result.trackCount} similar tracks queued`,
-                    icon: (
-                        <AudioWaveform className="w-4 h-4 text-brand-hover" />
-                    ),
-                });
-            } else {
-                toast.error("Couldn't find matching tracks");
-            }
-        } catch (error) {
-            sharedFrontendLogger.error("Failed to start vibe match:", error);
-            toast.error("Failed to match vibe");
-        } finally {
-            setIsVibeLoading(false);
-        }
-    };
 
     const handleStartRadio = async () => {
         if (!currentTrack?.artist) return;
