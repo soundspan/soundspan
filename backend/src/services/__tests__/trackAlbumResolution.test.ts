@@ -1,3 +1,4 @@
+const mockDebug = jest.fn();
 const mockSearchAlbum = jest.fn();
 const mockSearchRecording = jest.fn();
 const mockGetTrackInfo = jest.fn();
@@ -30,7 +31,7 @@ jest.mock("../../utils/redis", () => ({
 jest.mock("../../utils/logger", () => ({
     logger: {
         child: jest.fn().mockReturnValue({
-            debug: jest.fn(),
+            debug: mockDebug,
             warn: jest.fn(),
         }),
     },
@@ -52,6 +53,21 @@ describe("resolveAlbumForExternalTrack", () => {
         mockSearchRecording.mockResolvedValue(null);
         mockGetTrackInfo.mockResolvedValue(null);
         mockGetTrackAlbum.mockResolvedValue(null);
+    });
+
+    it("keeps cache and provider failure data out of debug logs", async () => {
+        const problem = new Error("private-test-marker");
+        mockRedisGet.mockRejectedValueOnce(problem);
+        mockSearchRecording.mockRejectedValueOnce(problem);
+        await resolveAlbumForExternalTrack(input);
+        mockRedisSetEx.mockRejectedValueOnce(problem);
+        await resolveAlbumForExternalTrack(input);
+        expect(mockDebug).toHaveBeenCalledTimes(3);
+        expect(
+            mockDebug.mock.calls
+                .flat()
+                .some((arg) => String(arg).includes("private-test-marker")),
+        ).toBe(false);
     });
 
     it("resolves a supplied non-generic album title first", async () => {

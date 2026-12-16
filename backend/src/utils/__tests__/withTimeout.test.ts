@@ -1,6 +1,141 @@
-import { withTimeout } from "../withTimeout";
+import { withTimeout, withinBudget, BudgetExpiredError } from "../withTimeout";
+
+describe("withinBudget", () => {
+    beforeEach(() => {
+        jest.useFakeTimers();
+    });
+    afterEach(() => {
+        jest.useRealTimers();
+    });
+
+    it.each([0, -1, NaN, Infinity, 2_147_483_648])(
+        "skips work when the remaining budget is %p ms",
+        async (remaining) => {
+            const load = jest.fn(async () => 1);
+            await expect(
+                withinBudget(load, Date.now() + remaining),
+            ).rejects.toBeInstanceOf(BudgetExpiredError);
+            expect(load).not.toHaveBeenCalled();
+            expect(jest.getTimerCount()).toBe(0);
+        },
+    );
+
+    it("preserves empty results and distinct provider failures without retaining timers", async () => {
+        const deadline = Date.now() + 100;
+        await expect(
+            withinBudget(async () => undefined, deadline),
+        ).resolves.toBeUndefined();
+        const failure = new Error("offline");
+        await expect(
+            withinBudget(async () => {
+                throw failure;
+            }, deadline),
+        ).rejects.toBe(failure);
+        await expect(
+            withinBudget(() => {
+                throw failure;
+            }, deadline),
+        ).rejects.toBe(failure);
+        expect(jest.getTimerCount()).toBe(0);
+    });
+
+    it.each(["resolve", "reject"])(
+        "observes a late %s after the smaller cache allowance",
+        async (kind) => {
+            let finish!: () => void;
+            const task = new Promise<number>((resolve, reject) => {
+                finish = () =>
+                    kind === "resolve"
+                        ? resolve(42)
+                        : reject(new Error("late"));
+            });
+            const pending = withinBudget(() => task, Date.now() + 1_000, 250);
+            let ended = false;
+            const result = pending.catch((error: unknown) => {
+                ended = true;
+                return error;
+            });
+            await jest.advanceTimersByTimeAsync(249);
+            expect(ended).toBe(false);
+            await jest.advanceTimersByTimeAsync(1);
+            expect(ended).toBe(true);
+            await expect(result).resolves.toBeInstanceOf(BudgetExpiredError);
+            finish();
+            await jest.advanceTimersByTimeAsync(0);
+            expect(jest.getTimerCount()).toBe(0);
+        },
+    );
+
+    it("charges synchronous startup against the deadline before the task yields", async () => {
+        let finished = false;
+        const task = withinBudget(() => {
+            jest.advanceTimersByTime(80);
+            return new Promise<never>(() => {});
+        }, Date.now() + 100);
+        const checked = task.catch((error: unknown) => {
+            finished = true;
+            return error;
+        });
+        await jest.advanceTimersByTimeAsync(20);
+        expect(finished).toBe(true);
+        await expect(checked).resolves.toBeInstanceOf(BudgetExpiredError);
+        expect(jest.getTimerCount()).toBe(0);
+    });
+
+    it.each([100, 250])(
+        "discards a late successful reply before the event loop runs the %p ms timer",
+        async (budget) => {
+            const now = Date.now();
+            const task = withinBudget(
+                async () => {
+                    jest.setSystemTime(now + budget + 10);
+                    return true;
+                },
+                now + 500,
+                budget,
+            );
+            await expect(task).rejects.toBeInstanceOf(BudgetExpiredError);
+            expect(jest.getTimerCount()).toBe(0);
+        },
+    );
+
+    it("limits a cache operation to the remaining provider budget", async () => {
+        const pending = withinBudget(
+            () => new Promise<never>(() => {}),
+            Date.now() + 8,
+            250,
+        );
+        const checked = expect(pending).rejects.toThrow("Budget expired");
+        await jest.advanceTimersByTimeAsync(8);
+        await checked;
+        expect(jest.getTimerCount()).toBe(0);
+    });
+});
 
 describe("withTimeout", () => {
+    it("keeps a synchronous abort rejection separate from a dependency error", async () => {
+        jest.useFakeTimers();
+        const pending = withTimeout(
+            (signal) =>
+                new Promise<never>((_, reject) => {
+                    signal.addEventListener(
+                        "abort",
+                        () => reject(signal.reason),
+                        { once: true },
+                    );
+                }),
+            20,
+            "sync-abort",
+            { result: true, logger: { warn: jest.fn() } },
+        );
+        const checked = expect(pending).resolves.toEqual({
+            ok: false,
+            timedOut: true,
+        });
+        await jest.advanceTimersByTimeAsync(20);
+        await checked;
+        expect(jest.getTimerCount()).toBe(0);
+    });
     afterEach(() => {
         jest.useRealTimers();
     });

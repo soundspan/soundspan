@@ -1,3 +1,4 @@
+const mockDebug = jest.fn();
 const mockWikidataArtistInfo = jest.fn();
 const mockFanartArtistImage = jest.fn();
 const mockDeezerArtistImage = jest.fn();
@@ -31,7 +32,7 @@ jest.mock("../../../utils/redis", () => ({
 jest.mock("../../../utils/logger", () => ({
     logger: {
         child: jest.fn().mockReturnValue({
-            debug: jest.fn(),
+            debug: mockDebug,
             warn: jest.fn(),
         }),
     },
@@ -51,6 +52,21 @@ describe("resolveArtistImage", () => {
         mockFanartArtistImage.mockResolvedValue(null);
         mockDeezerArtistImage.mockResolvedValue(null);
         mockLastFmArtistInfo.mockResolvedValue(null);
+    });
+
+    it("keeps cache and provider failure data out of debug logs", async () => {
+        const problem = new Error("private-test-marker");
+        mockRedisGet.mockRejectedValueOnce(problem);
+        mockWikidataArtistInfo.mockRejectedValueOnce(problem);
+        await resolveArtistImage(INPUT);
+        mockRedisSetEx.mockRejectedValueOnce(problem);
+        await resolveArtistImage(INPUT);
+        expect(mockDebug).toHaveBeenCalledTimes(3);
+        expect(
+            mockDebug.mock.calls
+                .flat()
+                .some((arg) => String(arg).includes("private-test-marker")),
+        ).toBe(false);
     });
 
     it("runs the canonical ladder in order and short-circuits on Deezer", async () => {

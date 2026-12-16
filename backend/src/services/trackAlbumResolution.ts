@@ -1,5 +1,6 @@
 import { createHash } from "crypto";
 import { logger } from "../utils/logger";
+import { BudgetExpiredError, withinBudget } from "../utils/withTimeout";
 import { redisClient } from "../utils/redis";
 import { isGenericAlbumTitle } from "./albumTitleGuards";
 import { deezerService } from "./deezer";
@@ -58,8 +59,6 @@ type RungResult =
     | { status: "resolved"; resolution: ExternalTrackAlbumResolution }
     | { status: "miss"; transient: boolean };
 
-class BudgetExpiredError extends Error {}
-
 function normalizeCachePart(value?: string): string {
     return (value ?? "")
         .normalize("NFKC")
@@ -89,48 +88,16 @@ function isResolution(value: unknown): value is ExternalTrackAlbumResolution {
     );
 }
 
-async function withTimeout<T>(operation: () => Promise<T>, timeoutMs: number) {
-    if (timeoutMs <= 0) throw new BudgetExpiredError("Budget expired");
-    let timer: NodeJS.Timeout | undefined;
-    try {
-        // The shared MusicBrainz limiter has no abort plumbing. This race bounds
-        // caller wait time, but timed-out provider work may settle afterward.
-        return await Promise.race([
-            operation(),
-            new Promise<never>((_resolve, reject) => {
-                timer = setTimeout(
-                    () => reject(new BudgetExpiredError("Budget expired")),
-                    timeoutMs,
-                );
-                timer.unref?.();
-            }),
-        ]);
-    } finally {
-        if (timer) clearTimeout(timer);
-    }
-}
-
-function remainingBudget(deadlineMs: number): number {
-    return Math.max(0, deadlineMs - Date.now());
-}
-
-async function callWithinBudget<T>(
-    operation: () => Promise<T>,
-    deadlineMs: number,
-): Promise<T> {
-    return withTimeout(operation, remainingBudget(deadlineMs));
-}
-
 async function readCache(
     key: string,
     deadlineMs: number,
 ): Promise<CacheLookup> {
     try {
-        const timeout = Math.min(
+        const raw = await withinBudget(
+            () => redisClient.get(key),
+            deadlineMs,
             CACHE_OPERATION_BUDGET_MS,
-            remainingBudget(deadlineMs),
         );
-        const raw = await withTimeout(() => redisClient.get(key), timeout);
         if (!raw) return { found: false };
         const parsed: unknown = JSON.parse(raw);
         if (
@@ -147,8 +114,8 @@ async function readCache(
                   outcome: { status: "resolved", resolution: value },
               }
             : { found: false };
-    } catch (error) {
-        log.debug("Track album cache read failed", error);
+    } catch {
+        log.debug("Track album cache read failed");
         return { found: false };
     }
 }
@@ -163,13 +130,13 @@ async function writeCache(
         ? JSON.stringify({ status: "hit", value })
         : JSON.stringify({ status: "miss" });
     try {
-        const timeout = Math.min(
+        await withinBudget(
+            () => redisClient.setEx(key, ttl, payload),
+            deadlineMs,
             CACHE_OPERATION_BUDGET_MS,
-            remainingBudget(deadlineMs),
         );
-        await withTimeout(() => redisClient.setEx(key, ttl, payload), timeout);
-    } catch (error) {
-        log.debug("Track album cache write failed", error);
+    } catch {
+        log.debug("Track album cache write failed");
     }
 }
 
@@ -202,7 +169,7 @@ async function searchAlbumTitle(
     deadlineMs: number,
 ): Promise<RungResult> {
     try {
-        const album = await callWithinBudget(
+        const album = await withinBudget(
             () =>
                 musicBrainzService.searchAlbum(
                     albumTitle.trim(),
@@ -214,7 +181,7 @@ async function searchAlbumTitle(
         return resolution ? resolvedRung(resolution) : missedRung();
     } catch (error) {
         if (error instanceof BudgetExpiredError) throw error;
-        log.debug(`Album lookup failed at ${source}`, error);
+        log.debug(`Album lookup failed at ${source}`);
         return missedRung(true);
     }
 }
@@ -237,7 +204,7 @@ async function tryRecording(
     deadlineMs: number,
 ): Promise<RungResult> {
     try {
-        const recording = await callWithinBudget(
+        const recording = await withinBudget(
             () =>
                 musicBrainzService.searchRecording(
                     input.trackTitle,
@@ -254,7 +221,7 @@ async function tryRecording(
         });
     } catch (error) {
         if (error instanceof BudgetExpiredError) throw error;
-        log.debug("Recording lookup failed", error);
+        log.debug("Recording lookup failed");
         return missedRung(true);
     }
 }
@@ -264,7 +231,7 @@ async function tryLastFm(
     deadlineMs: number,
 ): Promise<RungResult> {
     try {
-        const track = await callWithinBudget(
+        const track = await withinBudget(
             () =>
                 lastFmService.getTrackInfo(input.artistName, input.trackTitle),
             deadlineMs,
@@ -275,7 +242,7 @@ async function tryLastFm(
         return searchAlbumTitle(title, input, "lastfm", deadlineMs);
     } catch (error) {
         if (error instanceof BudgetExpiredError) throw error;
-        log.debug("Last.fm track lookup failed", error);
+        log.debug("Last.fm track lookup failed");
         return missedRung(true);
     }
 }
@@ -285,7 +252,7 @@ async function tryDeezer(
     deadlineMs: number,
 ): Promise<RungResult> {
     try {
-        const trackAlbum = await callWithinBudget(
+        const trackAlbum = await withinBudget(
             () =>
                 deezerService.getTrackAlbum(input.artistName, input.trackTitle),
             deadlineMs,
@@ -296,7 +263,7 @@ async function tryDeezer(
         return searchAlbumTitle(title, input, "deezer", deadlineMs);
     } catch (error) {
         if (error instanceof BudgetExpiredError) throw error;
-        log.debug("Deezer track lookup failed", error);
+        log.debug("Deezer track lookup failed");
         return missedRung(true);
     }
 }
