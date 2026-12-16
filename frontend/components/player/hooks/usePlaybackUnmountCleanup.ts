@@ -24,7 +24,6 @@ export function usePlaybackUnmountCleanup({
         loadTimeoutRef,
         loadListenerRef,
         loadErrorListenerRef,
-        cachePollingLoadListenerRef,
         lastPreloadedTrackIdRef,
     } = refs;
 
@@ -55,10 +54,6 @@ export function usePlaybackUnmountCleanup({
             if (loadErrorListenerRef.current) {
                 audioEngine.off("loaderror", loadErrorListenerRef.current);
                 loadErrorListenerRef.current = null;
-            }
-            if (cachePollingLoadListenerRef.current) {
-                audioEngine.off("load", cachePollingLoadListenerRef.current);
-                cachePollingLoadListenerRef.current = null;
             }
             // Clean up preload refs
             lastPreloadedTrackIdRef.current = null;

@@ -23,16 +23,14 @@ interface UsePlaybackOrchestratorRefsOptions {
     isMuted: boolean;
 }
 
-/** Owns the orchestrator's existing mutable refs in their original call order. */
-export function usePlaybackOrchestratorRefs({
-    currentTrack,
-    playbackType,
-    queueLength,
+function useLoadRefs({
     isPlaying,
     volume,
     isMuted,
-}: UsePlaybackOrchestratorRefsOptions) {
-    // Refs
+}: Pick<
+    UsePlaybackOrchestratorRefsOptions,
+    "isPlaying" | "volume" | "isMuted"
+>) {
     const lastTrackIdRef = useRef<string | null>(null);
     const hasSeenTrackLoadRef = useRef<boolean>(false);
     const lastPlayingStateRef = useRef<boolean>(isPlaying);
@@ -54,9 +52,6 @@ export function usePlaybackOrchestratorRefs({
     const loadIdRef = useRef<number>(0);
     const desiredLoadPlayRef = useRef<DesiredLoadPlayIntent | null>(null);
     const cancelledLoadPlayIdRef = useRef<number | null>(null);
-    const cachePollingRef = useRef<NodeJS.Timeout | null>(null);
-    const seekCheckTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-    const cacheStatusPollingRef = useRef<NodeJS.Timeout | null>(null);
     const loadTimeoutRef = useRef<NodeJS.Timeout | null>(null);
     const loadTimeoutRetryCountRef = useRef<number>(0);
     const seekReloadListenerRef = useRef<(() => void) | null>(null);
@@ -66,14 +61,76 @@ export function usePlaybackOrchestratorRefs({
     // Track load listeners for cleanup to prevent memory leaks
     const loadListenerRef = useRef<(() => void) | null>(null);
     const loadErrorListenerRef = useRef<(() => void) | null>(null);
-    const cachePollingLoadListenerRef = useRef<(() => void) | null>(null);
-    // Counter to track seek operations and abort stale ones
-    const seekOperationIdRef = useRef<number>(0);
-    // Debounce timer for rapid podcast seeks
-    const seekDebounceRef = useRef<NodeJS.Timeout | null>(null);
-    const pendingSeekTimeRef = useRef<number | null>(null);
     // Preload management
     const lastPreloadedTrackIdRef = useRef<string | null>(null);
+    return {
+        lastTrackIdRef,
+        hasSeenTrackLoadRef,
+        lastPlayingStateRef,
+        advancePlayIntentAtMsRef,
+        progressSaveIntervalRef,
+        isUserInitiatedRef,
+        isLoadingRef,
+        outputStateRef,
+        loudnessGainFactorRef,
+        loadIdRef,
+        desiredLoadPlayRef,
+        cancelledLoadPlayIdRef,
+        loadTimeoutRef,
+        loadTimeoutRetryCountRef,
+        seekReloadListenerRef,
+        seekReloadInProgressRef,
+        isSeekingRef,
+        loadListenerRef,
+        loadErrorListenerRef,
+        lastPreloadedTrackIdRef,
+    };
+}
+
+function useRecoveryRefs() {
+    const recoverablePlayErrorPendingRef = useRef<boolean>(false);
+    const startupRecoveryTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+    const startupRecoveryLoadListenerRef = useRef<(() => void) | null>(null);
+    const startupRecoveryAttemptedTrackIdRef = useRef<string | null>(null);
+    const unexpectedPauseRecoveryTimeoutRef = useRef<NodeJS.Timeout | null>(
+        null,
+    );
+    // eslint-disable-next-line react-hooks/purity -- Preserve the relocated timestamp ref initialization.
+    const lastTrackTimeUpdateAtMsRef = useRef<number>(Date.now());
+    const transientTrackRecoveryTimeoutRef = useRef<NodeJS.Timeout | null>(
+        null,
+    );
+    const transientTrackRecoveryLoadListenerRef = useRef<(() => void) | null>(
+        null,
+    );
+    const transientTrackRecoveryTrackIdRef = useRef<string | null>(null);
+    const transientTrackRecoveryAttemptRef = useRef<number>(0);
+    const transientTrackRecoveryWindowStartedAtRef = useRef<number>(0);
+    return {
+        recoverablePlayErrorPendingRef,
+        startupRecoveryTimeoutRef,
+        startupRecoveryLoadListenerRef,
+        startupRecoveryAttemptedTrackIdRef,
+        unexpectedPauseRecoveryTimeoutRef,
+        lastTrackTimeUpdateAtMsRef,
+        transientTrackRecoveryTimeoutRef,
+        transientTrackRecoveryLoadListenerRef,
+        transientTrackRecoveryTrackIdRef,
+        transientTrackRecoveryAttemptRef,
+        transientTrackRecoveryWindowStartedAtRef,
+    };
+}
+
+/** Owns the playback refs shared across orchestrator hooks. */
+export function usePlaybackOrchestratorRefs({
+    currentTrack,
+    playbackType,
+    queueLength,
+    isPlaying,
+    volume,
+    isMuted,
+}: UsePlaybackOrchestratorRefsOptions) {
+    const loadRefs = useLoadRefs({ isPlaying, volume, isMuted });
     const pendingTrackErrorSkipRef = useRef<NodeJS.Timeout | null>(null);
     const pendingTrackErrorTrackIdRef = useRef<string | null>(null);
     const consecutiveErrorBreakerRef = useRef(createConsecutiveErrorBreaker());
@@ -98,24 +155,7 @@ export function usePlaybackOrchestratorRefs({
     const activeEngineLoadIdRef = useRef<number>(-1);
     const engineEventHandlersRef =
         useRef<OrchestratorEngineEventHandlers | null>(null);
-    const recoverablePlayErrorPendingRef = useRef<boolean>(false);
-    const startupRecoveryTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-    const startupRecoveryLoadListenerRef = useRef<(() => void) | null>(null);
-    const startupRecoveryAttemptedTrackIdRef = useRef<string | null>(null);
-    const unexpectedPauseRecoveryTimeoutRef = useRef<NodeJS.Timeout | null>(
-        null,
-    );
-    // eslint-disable-next-line react-hooks/purity -- Preserve the relocated timestamp ref initialization.
-    const lastTrackTimeUpdateAtMsRef = useRef<number>(Date.now());
-    const transientTrackRecoveryTimeoutRef = useRef<NodeJS.Timeout | null>(
-        null,
-    );
-    const transientTrackRecoveryLoadListenerRef = useRef<(() => void) | null>(
-        null,
-    );
-    const transientTrackRecoveryTrackIdRef = useRef<string | null>(null);
-    const transientTrackRecoveryAttemptRef = useRef<number>(0);
-    const transientTrackRecoveryWindowStartedAtRef = useRef<number>(0);
+    const recoveryRefs = useRecoveryRefs();
     const autoMatchVibePromiseRef = useRef<Promise<boolean> | null>(null);
     const autoMatchVibeTrackIdRef = useRef<string | null>(null);
     const autoMatchVibeLastAttemptAtRef = useRef<number>(0);
@@ -162,13 +202,13 @@ export function usePlaybackOrchestratorRefs({
                     lastHandled.loadId === snapshot.loadId;
                 const sourceStillMatches =
                     currentTrackRef.current?.id === snapshot.trackId &&
-                    loadIdRef.current === snapshot.loadId &&
+                    loadRefs.loadIdRef.current === snapshot.loadId &&
                     activeEngineTrackIdRef.current === snapshot.trackId &&
                     activeEngineLoadIdRef.current === snapshot.loadId;
                 return (
                     snapshot.statusWasPlaying &&
                     playbackTypeRef.current === "track" &&
-                    !isLoadingRef.current &&
+                    !loadRefs.isLoadingRef.current &&
                     !endWasAlreadyHandled &&
                     sourceStillMatches &&
                     audioEngine.hasTrackEnded()
@@ -194,33 +234,7 @@ export function usePlaybackOrchestratorRefs({
     });
 
     return {
-        lastTrackIdRef,
-        hasSeenTrackLoadRef,
-        lastPlayingStateRef,
-        advancePlayIntentAtMsRef,
-        progressSaveIntervalRef,
-        isUserInitiatedRef,
-        isLoadingRef,
-        outputStateRef,
-        loudnessGainFactorRef,
-        loadIdRef,
-        desiredLoadPlayRef,
-        cancelledLoadPlayIdRef,
-        cachePollingRef,
-        seekCheckTimeoutRef,
-        cacheStatusPollingRef,
-        loadTimeoutRef,
-        loadTimeoutRetryCountRef,
-        seekReloadListenerRef,
-        seekReloadInProgressRef,
-        isSeekingRef,
-        loadListenerRef,
-        loadErrorListenerRef,
-        cachePollingLoadListenerRef,
-        seekOperationIdRef,
-        seekDebounceRef,
-        pendingSeekTimeRef,
-        lastPreloadedTrackIdRef,
+        ...loadRefs,
         pendingTrackErrorSkipRef,
         pendingTrackErrorTrackIdRef,
         consecutiveErrorBreakerRef,
@@ -235,17 +249,7 @@ export function usePlaybackOrchestratorRefs({
         activeEngineTrackIdRef,
         activeEngineLoadIdRef,
         engineEventHandlersRef,
-        recoverablePlayErrorPendingRef,
-        startupRecoveryTimeoutRef,
-        startupRecoveryLoadListenerRef,
-        startupRecoveryAttemptedTrackIdRef,
-        unexpectedPauseRecoveryTimeoutRef,
-        lastTrackTimeUpdateAtMsRef,
-        transientTrackRecoveryTimeoutRef,
-        transientTrackRecoveryLoadListenerRef,
-        transientTrackRecoveryTrackIdRef,
-        transientTrackRecoveryAttemptRef,
-        transientTrackRecoveryWindowStartedAtRef,
+        ...recoveryRefs,
         autoMatchVibePromiseRef,
         autoMatchVibeTrackIdRef,
         autoMatchVibeLastAttemptAtRef,
@@ -260,6 +264,7 @@ export function usePlaybackOrchestratorRefs({
     };
 }
 
+/** Stable ref handles shared by the player hooks. */
 export type PlaybackOrchestratorRefs = ReturnType<
     typeof usePlaybackOrchestratorRefs
 >;

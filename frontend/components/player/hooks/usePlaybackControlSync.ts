@@ -5,8 +5,8 @@ import { AUTOPLAY_INTENT_CONFLICT_WINDOW_MS } from "@/lib/audio-engine/audioPlay
 import {
     audioEngine,
     logPlaybackClientMetric,
+    orchestratorLogger,
 } from "@/lib/audio-engine/audioPlaybackOrchestratorRuntime";
-import { frontendLogger as sharedFrontendLogger } from "@/lib/logger";
 import type { PlaybackOrchestratorRefs } from "./usePlaybackOrchestratorRefs";
 import { useLoudnessNormalization } from "./useLoudnessNormalization";
 import {
@@ -33,6 +33,51 @@ interface UsePlaybackControlSyncOptions {
     clearStartupPlaybackRecovery: () => void;
 }
 
+type CacheControls = Pick<
+    UsePlaybackControlSyncOptions,
+    "setCanSeek" | "setDownloadProgress"
+>;
+
+function watchEpisodeCache(key: string, controls: CacheControls) {
+    const [podcastId, episodeId] = key.split(":");
+    const { setCanSeek, setDownloadProgress } = controls;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let pending = false;
+    const check = async (initial: boolean) => {
+        if (signal.aborted || pending) return;
+        pending = true;
+        try {
+            const status = await api.getPodcastEpisodeCacheStatus(
+                podcastId,
+                episodeId,
+                signal,
+            );
+            if (signal.aborted) return;
+            setCanSeek(status.cached);
+            const progress =
+                status.downloadProgress ?? (status.downloading ? 0 : null);
+            setDownloadProgress(status.cached ? null : progress);
+            if (status.cached) clearInterval(timer);
+        } catch {
+            if (signal.aborted) return;
+            orchestratorLogger.warn("Podcast cache status unavailable");
+            setCanSeek(true);
+            setDownloadProgress(null);
+            // Preserve one scheduled retry when the initial check failed.
+            if (!initial) clearInterval(timer);
+        } finally {
+            pending = false;
+        }
+    };
+    const timer = setInterval(() => void check(false), 5000);
+    void check(true);
+    return () => {
+        clearInterval(timer);
+        controller.abort();
+    };
+}
+
 /** Synchronizes cache, intent, and output controls with the audio engine. */
 export function usePlaybackControlSync({
     refs,
@@ -50,7 +95,6 @@ export function usePlaybackControlSync({
     clearStartupPlaybackRecovery,
 }: UsePlaybackControlSyncOptions): void {
     const {
-        cacheStatusPollingRef,
         lastPlayingStateRef,
         desiredLoadPlayRef,
         isLoadingRef,
@@ -69,76 +113,16 @@ export function usePlaybackControlSync({
         applyCurrentOutputState,
     });
 
-    // Check podcast cache status and control canSeek
+    const episode = playbackType === "podcast" ? currentPodcast?.id : null;
     useEffect(() => {
-        if (playbackType !== "podcast") {
-            setCanSeek(true);
-            setDownloadProgress(null);
-            if (cacheStatusPollingRef.current) {
-                clearInterval(cacheStatusPollingRef.current);
-                cacheStatusPollingRef.current = null;
-            }
-            return;
-        }
-
-        if (!currentPodcast) {
-            setCanSeek(true);
-            return;
-        }
-
-        const [podcastId, episodeId] = currentPodcast.id.split(":");
-
-        const checkCacheStatus = async () => {
-            try {
-                const status = await api.getPodcastEpisodeCacheStatus(
-                    podcastId,
-                    episodeId,
-                );
-
-                if (status.cached) {
-                    setCanSeek(true);
-                    setDownloadProgress(null);
-                    if (cacheStatusPollingRef.current) {
-                        clearInterval(cacheStatusPollingRef.current);
-                        cacheStatusPollingRef.current = null;
-                    }
-                } else {
-                    setCanSeek(false);
-                    setDownloadProgress(
-                        status.downloadProgress ??
-                            (status.downloading ? 0 : null),
-                    );
-                }
-
-                return status.cached;
-            } catch (err) {
-                sharedFrontendLogger.error(
-                    "[AudioPlaybackOrchestrator] Failed to check cache status:",
-                    err,
-                );
-                setCanSeek(true);
-                return true;
-            }
-        };
-
-        checkCacheStatus();
-
-        cacheStatusPollingRef.current = setInterval(async () => {
-            const isCached = await checkCacheStatus();
-            if (isCached && cacheStatusPollingRef.current) {
-                clearInterval(cacheStatusPollingRef.current);
-                cacheStatusPollingRef.current = null;
-            }
-        }, 5000);
-
-        return () => {
-            if (cacheStatusPollingRef.current) {
-                clearInterval(cacheStatusPollingRef.current);
-                cacheStatusPollingRef.current = null;
-            }
-        };
-        // eslint-disable-next-line react-hooks/exhaustive-deps -- Preserve the relocated ref access and original hook scheduling.
-    }, [currentPodcast, playbackType, setCanSeek, setDownloadProgress]);
+        if (episode)
+            return watchEpisodeCache(episode, {
+                setCanSeek,
+                setDownloadProgress,
+            });
+        setCanSeek(true);
+        setDownloadProgress(null);
+    }, [episode, setCanSeek, setDownloadProgress]);
 
     // Keep lastPlayingStateRef always in sync
     useLayoutEffect(() => {
