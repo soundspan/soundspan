@@ -3,7 +3,10 @@ import { withPrismaRetry } from "../utils/prismaRetry";
 import { logger } from "../utils/logger";
 import { config } from "../config";
 import fs from "fs/promises";
-import type { WriteStream } from "node:fs";
+import { createWriteStream } from "fs";
+import { type Readable, Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { closeStream } from "./remoteProviders/response";
 import path from "path";
 import type { AxiosResponse } from "axios";
 import pLimit from "p-limit";
@@ -402,7 +405,7 @@ async function authorizePodcastDownload(episodeId: string, userId: string) {
     return { fileSize: episode.fileSize, access };
 }
 
-function getDeclaredDownloadBytes(response: AxiosResponse): number {
+function getDeclaredDownloadBytes(response: AxiosResponse<Readable>): number {
     const rawDeclared = response.headers["content-length"];
     if (
         rawDeclared === undefined ||
@@ -413,29 +416,15 @@ function getDeclaredDownloadBytes(response: AxiosResponse): number {
     return episodeLength(rawDeclared) ?? MAX_PODCAST_DOWNLOAD_BYTES + 1;
 }
 
-function rejectOversizedDownload(
-    response: AxiosResponse,
-    controller: AbortController,
-): never {
-    controller.abort();
-    response.data.destroy();
-    throw new PodcastDownloadLimitError();
-}
-
 async function determineExpectedDownloadBytes(
     episodeId: string,
     storedBytes: number | null,
-    response: AxiosResponse,
-    controller: AbortController,
+    response: AxiosResponse<Readable>,
 ): Promise<number> {
     const declaredBytes = getDeclaredDownloadBytes(response);
-    if (declaredBytes > MAX_PODCAST_DOWNLOAD_BYTES) {
-        rejectOversizedDownload(response, controller);
-    }
     const expectedBytes = declaredBytes || storedBytes || 0;
-    if (expectedBytes > MAX_PODCAST_DOWNLOAD_BYTES) {
-        rejectOversizedDownload(response, controller);
-    }
+    if (expectedBytes > MAX_PODCAST_DOWNLOAD_BYTES)
+        throw new PodcastDownloadLimitError();
     if (declaredBytes === 0) return expectedBytes;
 
     try {
@@ -464,12 +453,6 @@ interface DownloadStreamState {
     bytesDownloaded: number;
     idleTimer?: ReturnType<typeof setTimeout>;
     lastLogTime: number;
-    settled: boolean;
-}
-
-function clearDownloadIdleTimer(state: DownloadStreamState): void {
-    if (state.idleTimer) clearTimeout(state.idleTimer);
-    state.idleTimer = undefined;
 }
 
 function recordDownloadedChunk(
@@ -497,84 +480,101 @@ function recordDownloadedChunk(
     return true;
 }
 
-function resetDownloadIdleTimer(
+function downloadMeter(
+    episodeId: string,
+    expectedBytes: number,
     state: DownloadStreamState,
-    abort: (error: Error) => void,
-): void {
-    clearDownloadIdleTimer(state);
-    state.idleTimer = setTimeout(
-        () => abort(new PodcastDownloadIdleError()),
-        PODCAST_DOWNLOAD_IDLE_TIMEOUT_MS,
-    );
-    state.idleTimer.unref?.();
-}
-
-function destroyDownloadStreams(
-    response: AxiosResponse,
-    writeStream: WriteStream,
-): void {
-    response.data.destroy();
-    writeStream.destroy();
+    controller: AbortController,
+): Transform {
+    return new Transform({
+        transform(chunk: Buffer, _encoding, done) {
+            const accepted = recordDownloadedChunk(
+                state,
+                episodeId,
+                expectedBytes,
+                chunk.length,
+            );
+            if (!accepted) {
+                controller.abort(new PodcastDownloadLimitError());
+                return done();
+            }
+            state.idleTimer?.refresh();
+            done(null, chunk);
+        },
+    });
 }
 
 async function streamDownloadToFile(
     episodeId: string,
     tempPath: string,
     expectedBytes: number,
-    response: AxiosResponse,
+    body: Readable,
     controller: AbortController,
 ): Promise<void> {
-    const writeStream = (await import("fs")).createWriteStream(tempPath);
     const state: DownloadStreamState = {
         bytesDownloaded: 0,
         lastLogTime: Date.now(),
-        settled: false,
     };
-
-    await new Promise<void>((resolve, reject) => {
-        const settle = (error?: Error) => {
-            if (state.settled) return;
-            state.settled = true;
-            clearDownloadIdleTimer(state);
-            if (error) reject(error);
-            else resolve();
-        };
-        const abort = (error: Error) => {
-            controller.abort();
-            destroyDownloadStreams(response, writeStream);
-            settle(error);
-        };
-
-        resetDownloadIdleTimer(state, abort);
-        response.data.on("data", (chunk: Buffer) => {
-            if (state.settled) return;
-            resetDownloadIdleTimer(state, abort);
-            if (
-                !recordDownloadedChunk(
-                    state,
-                    episodeId,
-                    expectedBytes,
-                    chunk.length,
-                )
-            ) {
-                abort(new PodcastDownloadLimitError());
-            }
-        });
-        response.data.on("end", () => writeStream.end(() => settle()));
-        writeStream.on("error", (error) => {
-            settle(error);
-            response.data.destroy();
-        });
-        response.data.on("error", (error: Error) => {
-            settle(error);
-            writeStream.destroy();
-        });
-        response.data.on("aborted", () => {
-            settle(new Error("Download aborted by server"));
-            writeStream.destroy();
-        });
-        if (!state.settled) response.data.pipe(writeStream, { end: false });
+    podcastDownloadLogger.debug("Downloading episode", { expectedBytes });
+    downloadProgress.set(episodeId, {
+        bytesDownloaded: 0,
+        totalBytes: expectedBytes,
     });
+    const meter = downloadMeter(episodeId, expectedBytes, state, controller);
+    state.idleTimer = setTimeout(
+        () => controller.abort(new PodcastDownloadIdleError()),
+        PODCAST_DOWNLOAD_IDLE_TIMEOUT_MS,
+    );
+    state.idleTimer.unref();
+    try {
+        await pipeline(body, meter, createWriteStream(tempPath), {
+            signal: controller.signal,
+        });
+    } catch (error) {
+        controller.signal.throwIfAborted();
+        throw error;
+    } finally {
+        clearTimeout(state.idleTimer);
+    }
+}
+
+async function receiveEpisode(
+    episodeId: string,
+    audioUrl: string,
+    tempPath: string,
+    storedBytes: number | null,
+): Promise<number> {
+    const controller = new AbortController();
+    const response = await openEpisodeDownload(audioUrl, controller.signal);
+    // The response can fail while the size update is still awaiting PostgreSQL.
+    const fail = (error: Error) => controller.abort(error);
+    const aborted = () => fail(new Error("Download aborted by server"));
+    const body = response.data;
+    body.on("error", fail);
+    body.once("aborted", aborted);
+    try {
+        const expectedBytes = await determineExpectedDownloadBytes(
+            episodeId,
+            storedBytes,
+            response,
+        );
+        controller.signal.throwIfAborted();
+        await streamDownloadToFile(
+            episodeId,
+            tempPath,
+            expectedBytes,
+            body,
+            controller,
+        );
+        return expectedBytes;
+    } catch (error) {
+        closeStream(response);
+        controller.abort();
+        throw error;
+    } finally {
+        body.off("error", fail);
+        body.off("aborted", aborted);
+    }
 }
 
 async function finalizePodcastDownload(
@@ -623,25 +623,11 @@ async function performDownloadAttempt(
     if (await readCachedFile(episodeId, paths.finalPath)) return;
     await fs.unlink(paths.tempPath).catch(() => {});
 
-    const controller = new AbortController();
-    const response = await openEpisodeDownload(audioUrl, controller.signal);
-    const expectedBytes = await determineExpectedDownloadBytes(
+    const expectedBytes = await receiveEpisode(
         episodeId,
-        episode.fileSize,
-        response,
-        controller,
-    );
-    podcastDownloadLogger.debug("Downloading episode", { expectedBytes });
-    downloadProgress.set(episodeId, {
-        bytesDownloaded: 0,
-        totalBytes: expectedBytes,
-    });
-    await streamDownloadToFile(
-        episodeId,
+        audioUrl,
         paths.tempPath,
-        expectedBytes,
-        response,
-        controller,
+        episode.fileSize,
     );
     await finalizePodcastDownload(episode.access, paths, expectedBytes);
 }

@@ -1,252 +1,379 @@
-describe("podcast download runtime behavior", () => {
-    const originalEnv = process.env;
+import { PassThrough, Readable, Writable } from "node:stream";
 
-    afterEach(() => {
-        process.env = originalEnv;
-        jest.resetModules();
-        jest.clearAllMocks();
-        jest.useRealTimers();
+const originalEnv = process.env;
+
+afterEach(() => {
+    process.env = originalEnv;
+    jest.resetModules();
+    jest.clearAllMocks();
+    jest.useRealTimers();
+});
+
+function storageMocks() {
+    const storage = {
+        $connect: jest.fn(async () => undefined),
+        podcastEpisode: {
+            findUnique: jest.fn(async () => ({
+                fileSize: 1_048_576,
+                podcastId: "podcast-1",
+            })),
+            update: jest.fn(async () => undefined),
+        },
+        podcastSubscription: {
+            findUnique: jest.fn(async () => ({
+                userId: "user-1",
+                podcastId: "podcast-1",
+            })),
+        },
+        podcastDownload: {
+            findFirst: jest.fn(async () => ({
+                id: "dl-1",
+                userId: "user-1",
+                fileSizeMb: 1,
+            })),
+            deleteMany: jest.fn(async () => ({ count: 1 })),
+            updateMany: jest.fn(async () => ({ count: 1 })),
+            findMany: jest.fn(async () => []),
+            delete: jest.fn(async () => undefined),
+            upsert: jest.fn(async () => undefined),
+        },
+    };
+
+    return storage;
+}
+
+function databaseMocks() {
+    const Prisma = {
+        PrismaClientKnownRequestError: class PrismaClientKnownRequestError extends Error {
+            code = "P0000";
+        },
+        PrismaClientRustPanicError: class PrismaClientRustPanicError extends Error {},
+        PrismaClientUnknownRequestError: class PrismaClientUnknownRequestError extends Error {},
+    };
+    const txEpisode = jest.fn(
+        async ({
+            where,
+        }: {
+            where: { id: string };
+        }): Promise<{ id: string } | null> => ({ id: where.id }),
+    );
+    const storage = storageMocks();
+    const transaction = {
+        podcastEpisode: { findUnique: txEpisode },
+        podcastDownload: storage.podcastDownload,
+    };
+    const prisma = {
+        ...storage,
+        $transaction: jest.fn(
+            async (operation: (tx: typeof transaction) => Promise<unknown>) =>
+                operation(transaction),
+        ),
+    };
+    jest.doMock("../../utils/db", () => ({ prisma, Prisma }));
+    jest.doMock("@prisma/client", () => ({ Prisma }));
+    return { Prisma, txEpisode, transaction, prisma };
+}
+
+function fileMocks() {
+    const fsPromises = {
+        access: jest.fn(async () => undefined),
+        stat: jest.fn(async () => ({ size: 1_048_576 })),
+        unlink: jest.fn(async () => undefined),
+        mkdir: jest.fn(async () => undefined),
+        rename: jest.fn(async () => undefined),
+        constants: { F_OK: 0 },
+    };
+    const fsModule = { createWriteStream: jest.fn(writableFile) };
+    jest.doMock("fs/promises", () => fsPromises);
+    jest.doMock("fs", () => fsModule);
+    return { fsPromises, fsModule };
+}
+
+function networkMocks() {
+    const axiosGet = jest.fn(async () => mediaResponse(new PassThrough(), "0"));
+    const lookup = jest.fn(async () => [
+        { address: "93.184.216.34", family: 4 },
+    ]);
+    jest.doMock("axios", () => ({
+        __esModule: true,
+        default: { get: axiosGet },
+        get: axiosGet,
+    }));
+    jest.doMock("dns/promises", () => ({ lookup }));
+    return { axiosGet, lookup };
+}
+
+function setupPodcastDownloadMocks() {
+    const logger = {
+        debug: jest.fn(),
+        warn: jest.fn(),
+        error: jest.fn(),
+        child: jest.fn(),
+    };
+    logger.child.mockReturnValue(logger);
+
+    jest.doMock("../../utils/logger", () => ({ logger }));
+    jest.doMock("../../config", () => ({
+        config: {
+            music: {
+                transcodeCachePath: "/music/.soundspan/transcodes",
+            },
+        },
+    }));
+    return {
+        ...databaseMocks(),
+        ...fileMocks(),
+        ...networkMocks(),
+        logger,
+    };
+}
+
+function mockImmediateTimers() {
+    return jest.spyOn(global, "setTimeout").mockImplementation(((
+        handler: () => void,
+        timeout?: number,
+    ) => {
+        if (typeof handler === "function" && (timeout ?? 0) < 120_000) {
+            handler();
+        }
+        return {
+            unref: jest.fn(),
+            refresh: jest.fn(),
+        } as unknown as ReturnType<typeof setTimeout>;
+    }) as typeof setTimeout);
+}
+
+function mediaResponse(data: Readable, length = "3") {
+    return { status: 200, headers: { "content-length": length }, data };
+}
+
+function createSuccessfulDownloadResponse(onComplete?: () => void) {
+    const body = Readable.from([Buffer.from("abc")]);
+    if (onComplete) body.once("end", onComplete);
+    return mediaResponse(body);
+}
+
+function mockUncachedThreeByteEpisodes(
+    mocks: ReturnType<typeof setupPodcastDownloadMocks>,
+): void {
+    mocks.fsPromises.access.mockRejectedValue(new Error("not found"));
+    (mocks.fsPromises.stat as jest.Mock).mockImplementation(
+        async (targetPath: string) =>
+            targetPath.endsWith(".tmp") ? { size: 3 } : { size: 1_048_576 },
+    );
+    (mocks.prisma.podcastEpisode.findUnique as jest.Mock).mockResolvedValue({
+        fileSize: 3,
+        podcastId: "podcast-1",
+    });
+}
+
+function mockControlledSuccessfulDownloads(
+    mocks: ReturnType<typeof setupPodcastDownloadMocks>,
+) {
+    let active = 0;
+    let completed = 0;
+    let peak = 0;
+    let releaseDownloads = () => {};
+    const releaseGate = new Promise<void>((resolve) => {
+        releaseDownloads = resolve;
     });
 
-    function setupPodcastDownloadMocks() {
-        const Prisma = {
-            PrismaClientKnownRequestError: class PrismaClientKnownRequestError extends Error {
-                code = "P0000";
-            },
-            PrismaClientRustPanicError: class PrismaClientRustPanicError extends Error {},
-            PrismaClientUnknownRequestError: class PrismaClientUnknownRequestError extends Error {},
-        };
-        const txEpisode = jest.fn(
-            async ({
-                where,
-            }: {
-                where: { id: string };
-            }): Promise<{ id: string } | null> => ({ id: where.id }),
-        );
-        const storage = {
-            $connect: jest.fn(async () => undefined),
-            podcastEpisode: {
-                findUnique: jest.fn(async () => ({
-                    fileSize: 1_048_576,
-                    podcastId: "podcast-1",
-                })),
-                update: jest.fn(async () => undefined),
-            },
-            podcastSubscription: {
-                findUnique: jest.fn(async () => ({
-                    userId: "user-1",
-                    podcastId: "podcast-1",
-                })),
-            },
-            podcastDownload: {
-                findFirst: jest.fn(async () => ({
-                    id: "dl-1",
-                    userId: "user-1",
-                    fileSizeMb: 1,
-                })),
-                deleteMany: jest.fn(async () => ({ count: 1 })),
-                updateMany: jest.fn(async () => ({ count: 1 })),
-                findMany: jest.fn(async () => []),
-                delete: jest.fn(async () => undefined),
-                upsert: jest.fn(async () => undefined),
-            },
-        };
+    mockUncachedThreeByteEpisodes(mocks);
+    (mocks.axiosGet as jest.Mock).mockImplementation(async () => {
+        active += 1;
+        peak = Math.max(peak, active);
+        await releaseGate;
+        return createSuccessfulDownloadResponse(() => {
+            active -= 1;
+            completed += 1;
+        });
+    });
 
-        const transaction = {
-            podcastEpisode: { findUnique: txEpisode },
-            podcastDownload: storage.podcastDownload,
-        };
-        const prisma = {
-            ...storage,
-            $transaction: jest.fn(
-                async (
-                    operation: (tx: typeof transaction) => Promise<unknown>,
-                ) => operation(transaction),
-            ),
-        };
-        const logger = {
-            debug: jest.fn(),
-            warn: jest.fn(),
-            error: jest.fn(),
-            child: jest.fn(),
-        };
-        logger.child.mockReturnValue(logger);
+    return {
+        getCompleted: () => completed,
+        getPeak: () => peak,
+        releaseDownloads,
+    };
+}
 
-        const fsPromises = {
-            access: jest.fn(async () => undefined),
-            stat: jest.fn(async () => ({ size: 1_048_576 })),
-            unlink: jest.fn(async () => undefined),
-            mkdir: jest.fn(async () => undefined),
-            rename: jest.fn(async () => undefined),
-            constants: { F_OK: 0 },
-        };
-        const fsModule = {
-            createWriteStream: jest.fn(() => {
-                const listeners = new Map<
-                    string,
-                    Array<(...args: any[]) => void>
-                >();
-                return {
-                    on: jest.fn(
-                        (event: string, cb: (...args: any[]) => void) => {
-                            const current = listeners.get(event) ?? [];
-                            listeners.set(event, [...current, cb]);
-                        },
-                    ),
-                    end: jest.fn((cb?: () => void) => cb?.()),
-                    destroy: jest.fn(),
-                    __emit: (event: string, ...args: any[]) => {
-                        for (const listener of listeners.get(event) ?? []) {
-                            listener(...args);
-                        }
-                    },
-                };
-            }),
-        };
-
-        const axiosGet = jest.fn(async () => ({
-            status: 200,
-            headers: { "content-length": "0" },
-            data: {
-                on: jest.fn(),
-                destroy: jest.fn(),
-                pipe: jest.fn(),
-            },
-        }));
-        const lookup = jest.fn(async () => [
-            { address: "93.184.216.34", family: 4 },
-        ]);
-
-        jest.doMock("../../utils/db", () => ({ prisma, Prisma }));
-        jest.doMock("@prisma/client", () => ({ Prisma }));
-        jest.doMock("../../utils/logger", () => ({ logger }));
-        jest.doMock("../../config", () => ({
-            config: {
-                music: {
-                    transcodeCachePath: "/music/.soundspan/transcodes",
-                },
-            },
-        }));
-        jest.doMock("fs/promises", () => fsPromises);
-        jest.doMock("fs", () => fsModule);
-        jest.doMock("axios", () => ({
-            __esModule: true,
-            default: { get: axiosGet },
-            get: axiosGet,
-        }));
-        jest.doMock("dns/promises", () => ({ lookup }));
-
-        return {
-            Prisma,
-            prisma,
-            txEpisode,
-            transaction,
-            logger,
-            fsPromises,
-            fsModule,
-            axiosGet,
-            lookup,
-        };
+async function waitForCount(
+    readCount: () => number,
+    expected: number,
+): Promise<void> {
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+        if (readCount() === expected) return;
+        await new Promise<void>((resolve) => setImmediate(resolve));
     }
+    throw new Error(`Timed out waiting for count ${expected}`);
+}
 
-    function mockImmediateTimers() {
-        return jest.spyOn(global, "setTimeout").mockImplementation(((
-            handler: (...args: any[]) => void,
-            timeout?: number,
-        ) => {
-            if (typeof handler === "function" && (timeout ?? 0) < 120_000) {
-                handler();
+function privateInputsLogged(
+    mocks: ReturnType<typeof setupPodcastDownloadMocks>,
+) {
+    const { debug, warn, error } = mocks.logger;
+    return JSON.stringify([
+        debug.mock.calls,
+        warn.mock.calls,
+        error.mock.calls,
+    ]).includes("private-fixture");
+}
+
+function writableFile() {
+    return new Writable({
+        write(_chunk, _encoding, complete) {
+            complete();
+        },
+    });
+}
+
+function streamFixture(length = "3", writer = writableFile()) {
+    const mocks = setupPodcastDownloadMocks();
+    mockUncachedThreeByteEpisodes(mocks);
+    const body = new PassThrough();
+    mocks.axiosGet
+        .mockResolvedValueOnce(mediaResponse(body, length))
+        .mockResolvedValueOnce(createSuccessfulDownloadResponse());
+    mocks.fsModule.createWriteStream.mockReturnValueOnce(writer);
+    return { mocks, body, writer };
+}
+
+async function startTransfer() {
+    const downloads = await import("../podcastDownload");
+    expect(
+        downloads.downloadInBackground(
+            "episode-stream",
+            "https://example.com/stream.mp3",
+            "listener",
+        ),
+    ).toBe(true);
+    return downloads;
+}
+
+async function expectSuccessfulRetry(
+    mocks: ReturnType<typeof setupPodcastDownloadMocks>,
+    downloads: typeof import("../podcastDownload"),
+) {
+    await waitForCount(() => mocks.axiosGet.mock.calls.length, 2);
+    await downloads.drainAutoCacheDownloadQueue();
+    expect(mocks.axiosGet).toHaveBeenCalledTimes(2);
+    expect(mocks.fsPromises.rename).toHaveBeenCalledTimes(1);
+    expect(mocks.prisma.podcastDownload.upsert).toHaveBeenCalledTimes(1);
+    expect(downloads.isDownloading("episode-stream")).toBe(false);
+    expect(downloads.getDownloadProgress("episode-stream")).toBeNull();
+    expect(privateInputsLogged(mocks)).toBe(false);
+}
+
+describe("podcast download stream lifecycle", () => {
+    it.each(["source", "destination", "error", "aborted"] as const)(
+        "retries a premature stream failure (%s) without waiting for the idle timer",
+        async (side) => {
+            const { mocks, body, writer } = streamFixture();
+            const timers = mockImmediateTimers();
+            try {
+                const downloads = await startTransfer();
+                await waitForCount(
+                    () => Number(body.readableFlowing === true),
+                    1,
+                );
+                body.write("a");
+                if (side === "source") body.destroy();
+                if (side === "destination") writer.destroy();
+                if (side === "aborted") body.emit("aborted");
+                if (side === "error")
+                    body.destroy(new Error("private-fixture-stream"));
+                await expectSuccessfulRetry(mocks, downloads);
+                expect(body.destroyed).toBe(true);
+                expect(writer.destroyed).toBe(true);
+            } finally {
+                timers.mockRestore();
             }
-            return {
-                unref: jest.fn(),
-            } as unknown as ReturnType<typeof setTimeout>;
-        }) as typeof setTimeout);
-    }
+        },
+    );
 
-    function createSuccessfulDownloadResponse(onComplete: () => void) {
-        const listeners = new Map<string, (...args: any[]) => void>();
-        return {
-            status: 200,
-            headers: { "content-length": "3" },
-            data: {
-                on: jest.fn(
-                    (event: string, callback: (...args: any[]) => void) => {
-                        listeners.set(event, callback);
-                    },
-                ),
-                pipe: jest.fn(() => {
-                    listeners.get("data")?.(Buffer.from("abc"));
-                    onComplete();
-                    listeners.get("end")?.();
-                }),
-                destroy: jest.fn(),
-            },
-        };
-    }
-
-    function mockUncachedThreeByteEpisodes(
-        mocks: ReturnType<typeof setupPodcastDownloadMocks>,
-    ): void {
-        mocks.fsPromises.access.mockRejectedValue(new Error("not found"));
-        (mocks.fsPromises.stat as jest.Mock).mockImplementation(
-            async (targetPath: string) =>
-                targetPath.endsWith(".tmp") ? { size: 3 } : { size: 1_048_576 },
-        );
-        (mocks.prisma.podcastEpisode.findUnique as jest.Mock).mockResolvedValue(
-            { fileSize: 3, podcastId: "podcast-1" },
-        );
-    }
-
-    function mockControlledSuccessfulDownloads(
-        mocks: ReturnType<typeof setupPodcastDownloadMocks>,
-    ) {
-        let active = 0;
-        let completed = 0;
-        let peak = 0;
-        let releaseDownloads = () => {};
-        const releaseGate = new Promise<void>((resolve) => {
-            releaseDownloads = resolve;
-        });
-
-        mockUncachedThreeByteEpisodes(mocks);
-        (mocks.axiosGet as jest.Mock).mockImplementation(async () => {
-            active += 1;
-            peak = Math.max(peak, active);
-            await releaseGate;
-            return createSuccessfulDownloadResponse(() => {
-                active -= 1;
-                completed += 1;
+    it("releases the response if opening the temporary file throws", async () => {
+        const { mocks, body } = streamFixture();
+        const timers = mockImmediateTimers();
+        mocks.fsModule.createWriteStream
+            .mockReset()
+            .mockImplementationOnce(() => {
+                throw new Error("private-fixture-open");
             });
-        });
-
-        return {
-            getCompleted: () => completed,
-            getPeak: () => peak,
-            releaseDownloads,
-        };
-    }
-
-    async function waitForCount(
-        readCount: () => number,
-        expected: number,
-    ): Promise<void> {
-        for (let attempt = 0; attempt < 20; attempt += 1) {
-            if (readCount() === expected) return;
-            await new Promise<void>((resolve) => setImmediate(resolve));
+        mocks.fsModule.createWriteStream.mockImplementation(writableFile);
+        try {
+            const downloads = await startTransfer();
+            await expectSuccessfulRetry(mocks, downloads);
+            expect(body.destroyed).toBe(true);
+        } finally {
+            timers.mockRestore();
         }
-        throw new Error(`Timed out waiting for count ${expected}`);
-    }
+    });
 
-    function privateInputsLogged(
-        mocks: ReturnType<typeof setupPodcastDownloadMocks>,
-    ) {
-        const { debug, warn, error } = mocks.logger;
-        return JSON.stringify([
-            debug.mock.calls,
-            warn.mock.calls,
-            error.mock.calls,
-        ]).includes("private-fixture");
-    }
+    it("observes a failed response while persisting the episode size", async () => {
+        const { mocks, body } = streamFixture();
+        const timers = mockImmediateTimers();
+        mocks.prisma.podcastEpisode.findUnique.mockResolvedValue({
+            fileSize: 0,
+            podcastId: "podcast-1",
+        });
+        mocks.prisma.podcastEpisode.update.mockImplementationOnce(async () => {
+            body.destroy(new Error("private-fixture-early"));
+            await new Promise<void>((resolve) => setImmediate(resolve));
+            return undefined;
+        });
+        try {
+            const downloads = await startTransfer();
+            await expectSuccessfulRetry(mocks, downloads);
+            expect(body.destroyed).toBe(true);
+        } finally {
+            timers.mockRestore();
+        }
+    });
+
+    it("rejects a failed final write before publishing the file", async () => {
+        const timers = mockImmediateTimers();
+        const writer = new Writable({
+            write(_data, _encoding, done) {
+                done();
+            },
+            final(done) {
+                done(new Error("private-fixture-final"));
+            },
+        });
+        const { mocks, body } = streamFixture("3", writer);
+        try {
+            const downloads = await startTransfer();
+            body.end("abc");
+            await expectSuccessfulRetry(mocks, downloads);
+            expect(writer.writableFinished).toBe(false);
+        } finally {
+            timers.mockRestore();
+        }
+    });
+
+    it("waits for the file descriptor to close before publishing", async () => {
+        let close: (() => void) | undefined;
+        const writer = new Writable({
+            write(_data, _encoding, done) {
+                done();
+            },
+            destroy(error, done) {
+                close = () => done(error);
+            },
+        });
+        const { mocks, body } = streamFixture("3", writer);
+        const downloads = await startTransfer();
+        body.end("abc");
+        try {
+            await waitForCount(() => Number(!!close), 1);
+            expect(mocks.fsPromises.rename).not.toHaveBeenCalled();
+            expect(downloads.isDownloading("episode-stream")).toBe(true);
+        } finally {
+            close?.();
+        }
+        await downloads.drainAutoCacheDownloadQueue();
+        expect(mocks.fsPromises.rename).toHaveBeenCalledTimes(1);
+        expect(mocks.prisma.podcastDownload.upsert).toHaveBeenCalledTimes(1);
+    });
 
     it("releases failed response bodies and omits upstream details on every attempt", async () => {
         const mocks = setupPodcastDownloadMocks();
@@ -284,7 +411,7 @@ describe("podcast download runtime behavior", () => {
         expect(await downloads.getCachedFilePath(id)).toBeTruthy();
         mockUncachedThreeByteEpisodes(mocks);
         (mocks.axiosGet as jest.Mock).mockResolvedValue(
-            createSuccessfulDownloadResponse(() => undefined),
+            createSuccessfulDownloadResponse(),
         );
         expect(
             downloads.downloadInBackground(
@@ -309,9 +436,13 @@ describe("podcast download runtime behavior", () => {
         const mocks = setupPodcastDownloadMocks();
         const timers = mockImmediateTimers();
         mockUncachedThreeByteEpisodes(mocks);
-        const response = createSuccessfulDownloadResponse(() => undefined);
-        Object.assign(response.headers, headers);
-        (mocks.axiosGet as jest.Mock).mockResolvedValue(response);
+        const replies = Array.from({ length: 3 }, () =>
+            createSuccessfulDownloadResponse(),
+        );
+        for (const response of replies) {
+            Object.assign(response.headers, headers);
+            mocks.axiosGet.mockResolvedValueOnce(response);
+        }
         try {
             const downloads = await import("../podcastDownload");
             downloads.downloadInBackground(
@@ -320,8 +451,11 @@ describe("podcast download runtime behavior", () => {
                 "user",
             );
             await downloads.drainAutoCacheDownloadQueue();
-            expect(response.data.destroy).toHaveBeenCalledTimes(3);
-            expect(response.data.pipe).not.toHaveBeenCalled();
+            expect(mocks.axiosGet).toHaveBeenCalledTimes(3);
+            for (const { data } of replies) {
+                expect(data.destroyed).toBe(true);
+                expect(data.readableDidRead).toBe(false);
+            }
             expect(mocks.fsModule.createWriteStream).not.toHaveBeenCalled();
             expect(mocks.prisma.podcastEpisode.update).not.toHaveBeenCalled();
             expect(mocks.prisma.podcastDownload.upsert).not.toHaveBeenCalled();
@@ -333,7 +467,7 @@ describe("podcast download runtime behavior", () => {
     it("accepts an explicit identity reply covering the entire episode", async () => {
         const mocks = setupPodcastDownloadMocks();
         mockUncachedThreeByteEpisodes(mocks);
-        const response = createSuccessfulDownloadResponse(() => undefined);
+        const response = createSuccessfulDownloadResponse();
         Object.assign(response.headers, {
             "content-encoding": "Identity",
             "content-range": "bytes 0-2/3",
@@ -354,14 +488,12 @@ describe("podcast download runtime behavior", () => {
         const timers = mockImmediateTimers();
         mockUncachedThreeByteEpisodes(mocks);
         const partial = {
-            ...createSuccessfulDownloadResponse(() => undefined),
+            ...createSuccessfulDownloadResponse(),
             status: 206,
         };
         (mocks.axiosGet as jest.Mock)
             .mockResolvedValueOnce(partial)
-            .mockResolvedValueOnce(
-                createSuccessfulDownloadResponse(() => undefined),
-            );
+            .mockResolvedValueOnce(createSuccessfulDownloadResponse());
         try {
             const downloads = await import("../podcastDownload");
             downloads.downloadInBackground(
@@ -370,8 +502,8 @@ describe("podcast download runtime behavior", () => {
                 "listener",
             );
             await downloads.drainAutoCacheDownloadQueue();
-            expect(partial.data.destroy).toHaveBeenCalledTimes(1);
-            expect(partial.data.pipe).not.toHaveBeenCalled();
+            expect(partial.data.destroyed).toBe(true);
+            expect(partial.data.readableDidRead).toBe(false);
             expect(mocks.axiosGet).toHaveBeenCalledTimes(2);
             expect(mocks.fsPromises.rename).toHaveBeenCalledTimes(1);
         } finally {
@@ -384,7 +516,7 @@ describe("podcast download runtime behavior", () => {
         async (raw) => {
             const mocks = setupPodcastDownloadMocks();
             mockUncachedThreeByteEpisodes(mocks);
-            const response = createSuccessfulDownloadResponse(() => undefined);
+            const response = createSuccessfulDownloadResponse();
             response.headers["content-length"] = raw;
             (mocks.axiosGet as jest.Mock).mockResolvedValue(response);
 
@@ -396,12 +528,14 @@ describe("podcast download runtime behavior", () => {
             );
             await downloads.drainAutoCacheDownloadQueue();
             expect(mocks.axiosGet).toHaveBeenCalledTimes(1);
-            expect(response.data.destroy).toHaveBeenCalledTimes(1);
+            expect(response.data.destroyed).toBe(true);
             expect(mocks.fsModule.createWriteStream).not.toHaveBeenCalled();
             expect(mocks.prisma.podcastEpisode.update).not.toHaveBeenCalled();
         },
     );
+});
 
+describe("podcast download cache and queue", () => {
     it("validates a cached podcast file and updates access metadata", async () => {
         const mocks = setupPodcastDownloadMocks();
 
@@ -561,7 +695,7 @@ describe("podcast download runtime behavior", () => {
         const mocks = setupPodcastDownloadMocks();
         mockUncachedThreeByteEpisodes(mocks);
         mocks.axiosGet.mockImplementation(async () =>
-            createSuccessfulDownloadResponse(() => {}),
+            createSuccessfulDownloadResponse(),
         );
         const service =
             jest.requireActual<typeof import("../podcastDownload")>(
@@ -813,138 +947,39 @@ describe("podcast download runtime behavior", () => {
     });
 
     it("clamps runtime progress to 100% while still downloading", async () => {
-        const mocks = setupPodcastDownloadMocks();
-        const streamControls: Array<Record<string, (...args: any[]) => void>> =
-            [];
-        const writeStream = (mocks.fsModule.createWriteStream as jest.Mock)();
-
-        (mocks.fsModule.createWriteStream as jest.Mock).mockReturnValue(
-            writeStream,
-        );
-        (mocks.axiosGet as jest.Mock).mockImplementation(async () => {
-            const control: Record<string, (...args: any[]) => void> = {};
-            streamControls.push(control);
-            return {
-                status: 200,
-                headers: { "content-length": "3" },
-                data: {
-                    on: jest.fn(
-                        (event: string, cb: (...args: any[]) => void) => {
-                            control[event] = cb;
-                        },
-                    ),
-                    pipe: jest.fn(),
-                    destroy: jest.fn(),
-                },
-            };
-        });
-
-        mocks.fsPromises.access.mockRejectedValue(new Error("not found"));
-        mocks.prisma.podcastEpisode.findUnique = jest.fn(async () => ({
-            fileSize: 3,
-            podcastId: "podcast-1",
-        }));
-        (mocks.fsPromises.stat as jest.Mock).mockImplementation(
-            async (targetPath: string) => {
-                if (targetPath.endsWith(".tmp")) {
-                    return { size: 3 };
-                }
-                return { size: 1_048_576 };
-            },
-        );
-
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const podcastDownload = require("../podcastDownload");
-        podcastDownload.downloadInBackground(
-            "episode-clamp",
-            "https://example.com/episode-clamp.mp3",
-            "user-1",
-        );
-
-        await new Promise<void>((resolve) => setImmediate(resolve));
-        expect(streamControls).toHaveLength(1);
-        streamControls[0].data?.(Buffer.alloc(6));
-
-        await new Promise<void>((resolve) => setImmediate(resolve));
-        expect(podcastDownload.getDownloadProgress("episode-clamp")).toEqual({
+        const { body } = streamFixture();
+        const downloads = await startTransfer();
+        await waitForCount(() => Number(body.readableFlowing === true), 1);
+        body.write(Buffer.alloc(6));
+        expect(downloads.getDownloadProgress("episode-stream")).toEqual({
             progress: 100,
             downloading: true,
         });
-
-        streamControls[0].end?.();
-        for (let i = 0; i < 4; i += 1) {
-            await new Promise<void>((resolve) => setImmediate(resolve));
-        }
-
-        expect(podcastDownload.getDownloadProgress("episode-clamp")).toBeNull();
+        body.end();
+        await downloads.drainAutoCacheDownloadQueue();
+        expect(downloads.getDownloadProgress("episode-stream")).toBeNull();
     });
 
     it("shows in-progress state while total bytes are unknown", async () => {
-        const mocks = setupPodcastDownloadMocks();
-        const streamControls: Array<Record<string, (...args: any[]) => void>> =
-            [];
-        const writeStream = (mocks.fsModule.createWriteStream as jest.Mock)();
-
-        (mocks.fsModule.createWriteStream as jest.Mock).mockReturnValue(
-            writeStream,
-        );
-        (mocks.axiosGet as jest.Mock).mockImplementation(async () => {
-            const control: Record<string, (...args: any[]) => void> = {};
-            streamControls.push(control);
-            return {
-                status: 200,
-                headers: { "content-length": "0" },
-                data: {
-                    on: jest.fn(
-                        (event: string, cb: (...args: any[]) => void) => {
-                            control[event] = cb;
-                        },
-                    ),
-                    pipe: jest.fn(),
-                    destroy: jest.fn(),
-                },
-            };
+        const { mocks, body } = streamFixture("0");
+        mocks.prisma.podcastEpisode.findUnique.mockResolvedValue({
+            fileSize: 0,
+            podcastId: "podcast-1",
         });
-
-        mocks.fsPromises.access.mockRejectedValue(new Error("not found"));
-        (mocks.prisma.podcastEpisode.findUnique as jest.Mock).mockResolvedValue(
-            { fileSize: 0, podcastId: "podcast-1" },
-        );
-        (mocks.fsPromises.stat as jest.Mock).mockImplementation(
-            async (targetPath: string) => {
-                if (targetPath.endsWith(".tmp")) {
-                    return { size: 3 };
-                }
-                return { size: 1_048_576 };
-            },
-        );
-
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const podcastDownload = require("../podcastDownload");
-        podcastDownload.downloadInBackground(
-            "episode-unknown-bytes",
-            "https://example.com/episode-unknown-bytes.mp3",
-            "user-1",
-        );
-
-        await new Promise<void>((resolve) => setImmediate(resolve));
-        expect(
-            podcastDownload.getDownloadProgress("episode-unknown-bytes"),
-        ).toEqual({
+        const downloads = await startTransfer();
+        await waitForCount(() => Number(body.readableFlowing === true), 1);
+        body.write("abc");
+        expect(downloads.getDownloadProgress("episode-stream")).toEqual({
             progress: 0,
             downloading: true,
         });
-
-        streamControls[0].end?.();
-        for (let i = 0; i < 4; i += 1) {
-            await new Promise<void>((resolve) => setImmediate(resolve));
-        }
-
-        expect(
-            podcastDownload.getDownloadProgress("episode-unknown-bytes"),
-        ).toBeNull();
+        body.end();
+        await downloads.drainAutoCacheDownloadQueue();
+        expect(downloads.getDownloadProgress("episode-stream")).toBeNull();
     });
+});
 
+describe("podcast download persistence and retries", () => {
     it("retries transient Prisma failures while validating cache metadata", async () => {
         const mocks = setupPodcastDownloadMocks();
         const setTimeoutSpy = mockImmediateTimers();
@@ -1016,59 +1051,14 @@ describe("podcast download runtime behavior", () => {
     it("completes a background download and upserts podcast cache metadata", async () => {
         const mocks = setupPodcastDownloadMocks();
         const setTimeoutSpy = mockImmediateTimers();
-        const writeStream = (mocks.fsModule.createWriteStream as jest.Mock)();
-        (mocks.fsModule.createWriteStream as jest.Mock).mockReturnValue(
-            writeStream,
-        );
-        mocks.fsPromises.access.mockRejectedValueOnce(new Error("not found"));
-        (mocks.fsPromises.stat as jest.Mock).mockImplementation(
-            async (targetPath: string) => {
-                if (targetPath.endsWith(".tmp")) {
-                    return { size: 3 };
-                }
-                return { size: 1_048_576 };
-            },
-        );
-        (mocks.prisma.podcastEpisode.findUnique as jest.Mock).mockResolvedValue(
-            {
-                fileSize: 3,
-                podcastId: "podcast-1",
-            },
-        );
+        mockUncachedThreeByteEpisodes(mocks);
         (mocks.prisma.podcastDownload.upsert as jest.Mock)
             .mockRejectedValueOnce(new Error("Connection reset"))
             .mockResolvedValueOnce(undefined);
 
-        (mocks.axiosGet as jest.Mock).mockImplementation(async () => {
-            const listeners = new Map<
-                string,
-                Array<(...args: any[]) => void>
-            >();
-            const dataStream = {
-                on: jest.fn((event: string, cb: (...args: any[]) => void) => {
-                    const existing = listeners.get(event) ?? [];
-                    listeners.set(event, [...existing, cb]);
-                }),
-                pipe: jest.fn(() => {
-                    const dataHandlers = listeners.get("data") ?? [];
-                    for (const handler of dataHandlers) {
-                        handler(Buffer.from("abc"));
-                    }
-                    const endHandlers = listeners.get("end") ?? [];
-                    for (const handler of endHandlers) {
-                        handler();
-                    }
-                }),
-                destroy: jest.fn(),
-            };
-
-            return {
-                status: 200,
-                headers: { "content-length": "3" },
-                data: dataStream,
-            };
-        });
-
+        mocks.axiosGet.mockResolvedValueOnce(
+            createSuccessfulDownloadResponse(),
+        );
         // eslint-disable-next-line @typescript-eslint/no-var-requires
         const podcastDownload = require("../podcastDownload");
 
@@ -1150,83 +1140,40 @@ describe("podcast download runtime behavior", () => {
     });
 
     it("rejects declared media sizes above the download limit before opening a file", async () => {
-        const mocks = setupPodcastDownloadMocks();
-        const dataStream = {
-            on: jest.fn(),
-            pipe: jest.fn(),
-            destroy: jest.fn(),
-        };
-        mocks.fsPromises.access.mockRejectedValue(new Error("not found"));
-        (mocks.axiosGet as jest.Mock).mockResolvedValue({
-            status: 200,
-            headers: { "content-length": String(1024 * 1024 * 1024 + 1) },
-            data: dataStream,
-        });
-
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const podcastDownload = require("../podcastDownload");
-        podcastDownload.downloadInBackground(
-            "episode-declared-oversized",
-            "https://example.com/oversized.mp3",
-            "user-1",
-        );
-        for (let index = 0; index < 5; index += 1) {
-            await new Promise<void>((resolve) => setImmediate(resolve));
-        }
-
-        expect(dataStream.destroy).toHaveBeenCalled();
+        const { mocks, body } = streamFixture(String(1024 * 1024 * 1024 + 1));
+        const downloads = await startTransfer();
+        await downloads.drainAutoCacheDownloadQueue();
+        expect(body.destroyed).toBe(true);
         expect(mocks.fsModule.createWriteStream).not.toHaveBeenCalled();
         expect(mocks.fsPromises.rename).not.toHaveBeenCalled();
         expect(mocks.prisma.podcastDownload.upsert).not.toHaveBeenCalled();
     });
 
     it("aborts and cleans up when observed media bytes exceed the download limit", async () => {
-        const mocks = setupPodcastDownloadMocks();
-        const controls: Record<string, (...args: any[]) => void> = {};
-        const dataStream = {
-            on: jest.fn((event: string, callback: (...args: any[]) => void) => {
-                controls[event] = callback;
-            }),
-            pipe: jest.fn(),
-            destroy: jest.fn(),
-        };
-        const writeStream = (mocks.fsModule.createWriteStream as jest.Mock)();
-        (mocks.fsModule.createWriteStream as jest.Mock).mockReturnValue(
-            writeStream,
-        );
-        mocks.fsPromises.access.mockRejectedValue(new Error("not found"));
-        (mocks.prisma.podcastEpisode.findUnique as jest.Mock).mockResolvedValue(
-            {
-                fileSize: 0,
-                podcastId: "podcast-1",
-            },
-        );
-        (mocks.axiosGet as jest.Mock).mockResolvedValue({
-            status: 200,
-            headers: { "content-length": "0" },
-            data: dataStream,
+        const { mocks, body, writer } = streamFixture("0");
+        mocks.prisma.podcastEpisode.findUnique.mockResolvedValue({
+            fileSize: 0,
+            podcastId: "podcast-1",
         });
-
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const podcastDownload = require("../podcastDownload");
-        podcastDownload.downloadInBackground(
-            "episode-observed-oversized",
-            "https://example.com/streamed.mp3",
-            "user-1",
-        );
-        await new Promise<void>((resolve) => setImmediate(resolve));
-        controls.data?.({ length: 1024 * 1024 * 1024 + 1 });
-        for (let index = 0; index < 5; index += 1) {
-            await new Promise<void>((resolve) => setImmediate(resolve));
-        }
-
-        expect(dataStream.destroy).toHaveBeenCalled();
-        expect(writeStream.destroy).toHaveBeenCalled();
+        const downloads = await startTransfer();
+        await waitForCount(() => Number(body.readableFlowing === true), 1);
+        // Reuse a single chunk to exercise the real stream without a GiB allocation.
+        const chunk = Buffer.alloc(8 * 1024 * 1024);
+        for (let index = 0; index < 128; index += 1) body.write(chunk);
+        body.end("x");
+        await downloads.drainAutoCacheDownloadQueue();
+        expect(body.destroyed).toBe(true);
+        expect(writer.destroyed).toBe(true);
+        expect(mocks.axiosGet).toHaveBeenCalledTimes(1);
         expect(mocks.fsPromises.unlink).toHaveBeenCalledWith(
-            "/music/.soundspan/podcast-audio/episode-observed-oversized.tmp",
+            "/music/.soundspan/podcast-audio/episode-stream.tmp",
         );
         expect(mocks.fsPromises.rename).not.toHaveBeenCalled();
         expect(mocks.prisma.podcastDownload.upsert).not.toHaveBeenCalled();
+        expect(mocks.logger.error).toHaveBeenCalledWith(
+            "Background download failed",
+            { reason: "size" },
+        );
     });
 
     it("deletes cache and db record when db-recorded file size mismatches", async () => {
@@ -1258,417 +1205,82 @@ describe("podcast download runtime behavior", () => {
         });
     });
 
-    it("updates missing canonical file size from content-length during download", async () => {
-        const mocks = setupPodcastDownloadMocks();
-        const writeStream = (mocks.fsModule.createWriteStream as jest.Mock)();
-        (mocks.fsModule.createWriteStream as jest.Mock).mockReturnValue(
-            writeStream,
-        );
-        mocks.fsPromises.access.mockRejectedValueOnce(new Error("not found"));
-        (mocks.fsPromises.stat as jest.Mock).mockImplementation(
-            async (targetPath: string) => {
-                if (targetPath.endsWith(".tmp")) {
-                    return { size: 3 };
-                }
-                return { size: 1_048_576 };
-            },
-        );
-        (mocks.prisma.podcastEpisode.findUnique as jest.Mock).mockResolvedValue(
-            {
-                fileSize: 0,
+    it.each([0, 30])(
+        "corrects a missing or inaccurate size (%i) from Content-Length",
+        async (fileSize) => {
+            const { mocks, body } = streamFixture();
+            mocks.prisma.podcastEpisode.findUnique.mockResolvedValue({
+                fileSize,
                 podcastId: "podcast-1",
-            },
-        );
-
-        (mocks.axiosGet as jest.Mock).mockResolvedValue({
-            status: 200,
-            headers: { "content-length": "3" },
-            data: {
-                on: jest.fn((event: string, cb: (...args: any[]) => void) => {
-                    if (event === "data") cb(Buffer.from("abc"));
-                    if (event === "end") cb();
-                }),
-                pipe: jest.fn(),
-                destroy: jest.fn(),
-            },
-        });
-
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const podcastDownload = require("../podcastDownload");
-        podcastDownload.downloadInBackground(
-            "episode-file-size-init",
-            "https://example.com/episode-file-size-init.mp3",
-            "user-1",
-        );
-        for (let i = 0; i < 5; i += 1) {
-            await new Promise<void>((resolve) => setImmediate(resolve));
-        }
-
-        expect(mocks.prisma.podcastEpisode.update).toHaveBeenCalledWith({
-            where: { id: "episode-file-size-init" },
-            data: { fileSize: 3 },
-        });
-    });
-
-    it("corrects canonical file size when content-length variance is high", async () => {
-        const mocks = setupPodcastDownloadMocks();
-        const writeStream = (mocks.fsModule.createWriteStream as jest.Mock)();
-        (mocks.fsModule.createWriteStream as jest.Mock).mockReturnValue(
-            writeStream,
-        );
-        mocks.fsPromises.access.mockRejectedValueOnce(new Error("not found"));
-        (mocks.fsPromises.stat as jest.Mock).mockImplementation(
-            async (targetPath: string) => {
-                if (targetPath.endsWith(".tmp")) {
-                    return { size: 3 };
-                }
-                return { size: 1_048_576 };
-            },
-        );
-        (mocks.prisma.podcastEpisode.findUnique as jest.Mock).mockResolvedValue(
-            {
-                fileSize: 30,
-                podcastId: "podcast-1",
-            },
-        );
-        (mocks.axiosGet as jest.Mock).mockResolvedValue({
-            status: 200,
-            headers: { "content-length": "3" },
-            data: {
-                on: jest.fn((event: string, cb: (...args: any[]) => void) => {
-                    if (event === "data") cb(Buffer.from("abc"));
-                    if (event === "end") cb();
-                }),
-                pipe: jest.fn(),
-                destroy: jest.fn(),
-            },
-        });
-
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const podcastDownload = require("../podcastDownload");
-        podcastDownload.downloadInBackground(
-            "episode-file-size-correct",
-            "https://example.com/episode-file-size-correct.mp3",
-            "user-1",
-        );
-        for (let i = 0; i < 5; i += 1) {
-            await new Promise<void>((resolve) => setImmediate(resolve));
-        }
-
-        expect(mocks.prisma.podcastEpisode.update).toHaveBeenCalledWith({
-            where: { id: "episode-file-size-correct" },
-            data: { fileSize: 3 },
-        });
-    });
+            });
+            const downloads = await startTransfer();
+            body.end("abc");
+            await downloads.drainAutoCacheDownloadQueue();
+            expect(mocks.prisma.podcastEpisode.update).toHaveBeenCalledWith({
+                where: { id: "episode-stream" },
+                data: { fileSize: 3 },
+            });
+        },
+    );
 
     it("falls back to database file size when content-length is missing", async () => {
-        const mocks = setupPodcastDownloadMocks();
-        const writeStream = (mocks.fsModule.createWriteStream as jest.Mock)();
-        (mocks.fsModule.createWriteStream as jest.Mock).mockReturnValue(
-            writeStream,
-        );
-        mocks.fsPromises.access.mockRejectedValueOnce(new Error("not found"));
-        (mocks.fsPromises.stat as jest.Mock).mockImplementation(
-            async (targetPath: string) => {
-                if (targetPath.endsWith(".tmp")) {
-                    return { size: 3 };
-                }
-                return { size: 1_048_576 };
-            },
-        );
-        (mocks.prisma.podcastEpisode.findUnique as jest.Mock).mockResolvedValue(
-            {
-                fileSize: 3,
-                podcastId: "podcast-1",
-            },
-        );
-        (mocks.axiosGet as jest.Mock).mockResolvedValue({
-            status: 200,
-            headers: { "content-length": "0" },
-            data: {
-                on: jest.fn((event: string, cb: (...args: any[]) => void) => {
-                    if (event === "data") cb(Buffer.from("abc"));
-                    if (event === "end") cb();
-                }),
-                pipe: jest.fn(),
-                destroy: jest.fn(),
-            },
-        });
-
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const podcastDownload = require("../podcastDownload");
-        podcastDownload.downloadInBackground(
-            "episode-file-size-fallback",
-            "https://example.com/episode-file-size-fallback.mp3",
-            "user-1",
-        );
-        for (let i = 0; i < 5; i += 1) {
-            await new Promise<void>((resolve) => setImmediate(resolve));
-        }
-
+        const { mocks, body } = streamFixture("0");
+        const downloads = await startTransfer();
+        body.end("abc");
+        await downloads.drainAutoCacheDownloadQueue();
         expect(mocks.prisma.podcastEpisode.findUnique).toHaveBeenCalledWith({
-            where: { id: "episode-file-size-fallback" },
+            where: { id: "episode-stream" },
             select: { fileSize: true, podcastId: true },
         });
         expect(mocks.prisma.podcastDownload.upsert).toHaveBeenCalled();
+        expect(mocks.prisma.podcastEpisode.update).not.toHaveBeenCalled();
     });
 
     it("retries failed downloads and succeeds on a later attempt", async () => {
         const mocks = setupPodcastDownloadMocks();
-        const setTimeoutSpy = mockImmediateTimers();
-        const writeStream = (mocks.fsModule.createWriteStream as jest.Mock)();
-        (mocks.fsModule.createWriteStream as jest.Mock).mockReturnValue(
-            writeStream,
-        );
-        mocks.fsPromises.access.mockRejectedValue(new Error("not found"));
-        (mocks.fsPromises.stat as jest.Mock).mockImplementation(
-            async (targetPath: string) => {
-                if (targetPath.endsWith(".tmp")) {
-                    return { size: 3 };
-                }
-                return { size: 1_048_576 };
-            },
-        );
-
-        (mocks.axiosGet as jest.Mock)
+        const timers = mockImmediateTimers();
+        mockUncachedThreeByteEpisodes(mocks);
+        mocks.axiosGet
             .mockRejectedValueOnce(new Error("network flake"))
-            .mockResolvedValueOnce({
-                status: 200,
-                headers: { "content-length": "3" },
-                data: {
-                    on: jest.fn(
-                        (event: string, cb: (...args: any[]) => void) => {
-                            if (event === "data") cb(Buffer.from("abc"));
-                            if (event === "end") cb();
-                        },
-                    ),
-                    pipe: jest.fn(),
-                    destroy: jest.fn(),
-                },
-            });
-
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const podcastDownload = require("../podcastDownload");
-        podcastDownload.downloadInBackground(
-            "episode-retry-download",
-            "https://example.com/episode-retry-download.mp3",
-            "user-1",
-        );
-
-        for (let i = 0; i < 6; i += 1) {
-            await new Promise<void>((resolve) => setImmediate(resolve));
+            .mockResolvedValueOnce(createSuccessfulDownloadResponse());
+        try {
+            await expectSuccessfulRetry(mocks, await startTransfer());
+        } finally {
+            timers.mockRestore();
         }
-
-        expect(mocks.axiosGet).toHaveBeenCalledTimes(2);
-        expect(mocks.prisma.podcastDownload.upsert).toHaveBeenCalledTimes(1);
-        setTimeoutSpy.mockRestore();
-    });
-
-    it("retries a download when the stream emits an error", async () => {
-        const mocks = setupPodcastDownloadMocks();
-        const setTimeoutSpy = mockImmediateTimers();
-        const streamControls: Array<Record<string, (...args: any[]) => void>> =
-            [];
-
-        (mocks.axiosGet as jest.Mock).mockImplementation(async () => {
-            const control: Record<string, (...args: any[]) => void> = {};
-            streamControls.push(control);
-            return {
-                status: 200,
-                headers: { "content-length": "3" },
-                data: {
-                    on: jest.fn(
-                        (event: string, cb: (...args: any[]) => void) => {
-                            control[event] = cb;
-                        },
-                    ),
-                    pipe: jest.fn(),
-                    destroy: jest.fn(),
-                },
-            };
-        });
-
-        const writeStream = (mocks.fsModule.createWriteStream as jest.Mock)();
-        (mocks.fsModule.createWriteStream as jest.Mock).mockReturnValue(
-            writeStream,
-        );
-        mocks.fsPromises.access.mockRejectedValue(new Error("not found"));
-        (mocks.fsPromises.stat as jest.Mock).mockImplementation(
-            async (targetPath: string) => {
-                if (targetPath.endsWith(".tmp")) {
-                    return { size: 3 };
-                }
-                return { size: 1_048_576 };
-            },
-        );
-
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const podcastDownload = require("../podcastDownload");
-        podcastDownload.downloadInBackground(
-            "episode-stream-error",
-            "https://example.com/episode-stream-error.mp3",
-            "user-1",
-        );
-
-        await new Promise<void>((resolve) => setImmediate(resolve));
-        streamControls[0].error?.(new Error("stream error"));
-        await new Promise<void>((resolve) => setImmediate(resolve));
-        await new Promise<void>((resolve) => setImmediate(resolve));
-
-        streamControls[1].data?.(Buffer.from("abc"));
-        streamControls[1].end?.();
-
-        for (let i = 0; i < 4; i += 1) {
-            await new Promise<void>((resolve) => setImmediate(resolve));
-        }
-
-        expect(streamControls).toHaveLength(2);
-        expect(mocks.axiosGet).toHaveBeenCalledTimes(2);
-        expect(mocks.prisma.podcastDownload.upsert).toHaveBeenCalledTimes(1);
-        expect(writeStream.destroy).toHaveBeenCalledTimes(1);
-        setTimeoutSpy.mockRestore();
-    });
-
-    it("retries a download when the stream is aborted", async () => {
-        const mocks = setupPodcastDownloadMocks();
-        const setTimeoutSpy = mockImmediateTimers();
-        const streamControls: Array<Record<string, (...args: any[]) => void>> =
-            [];
-
-        (mocks.axiosGet as jest.Mock).mockImplementation(async () => {
-            const control: Record<string, (...args: any[]) => void> = {};
-            streamControls.push(control);
-            return {
-                status: 200,
-                headers: { "content-length": "3" },
-                data: {
-                    on: jest.fn(
-                        (event: string, cb: (...args: any[]) => void) => {
-                            control[event] = cb;
-                        },
-                    ),
-                    pipe: jest.fn(),
-                    destroy: jest.fn(),
-                },
-            };
-        });
-
-        const writeStream = (mocks.fsModule.createWriteStream as jest.Mock)();
-        (mocks.fsModule.createWriteStream as jest.Mock).mockReturnValue(
-            writeStream,
-        );
-        mocks.fsPromises.access.mockRejectedValue(new Error("not found"));
-        (mocks.fsPromises.stat as jest.Mock).mockImplementation(
-            async (targetPath: string) => {
-                if (targetPath.endsWith(".tmp")) {
-                    return { size: 3 };
-                }
-                return { size: 1_048_576 };
-            },
-        );
-
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const podcastDownload = require("../podcastDownload");
-        podcastDownload.downloadInBackground(
-            "episode-stream-aborted",
-            "https://example.com/episode-stream-aborted.mp3",
-            "user-1",
-        );
-
-        await new Promise<void>((resolve) => setImmediate(resolve));
-        streamControls[0].aborted?.();
-        await new Promise<void>((resolve) => setImmediate(resolve));
-        await new Promise<void>((resolve) => setImmediate(resolve));
-
-        streamControls[1].data?.(Buffer.from("abc"));
-        streamControls[1].end?.();
-        for (let i = 0; i < 4; i += 1) {
-            await new Promise<void>((resolve) => setImmediate(resolve));
-        }
-
-        expect(streamControls).toHaveLength(2);
-        expect(mocks.axiosGet).toHaveBeenCalledTimes(2);
-        expect(mocks.prisma.podcastDownload.upsert).toHaveBeenCalledTimes(1);
-        expect(writeStream.destroy).toHaveBeenCalledTimes(1);
-        setTimeoutSpy.mockRestore();
     });
 
     it("aborts stalled download streams after the idle timeout", async () => {
-        jest.useFakeTimers({ doNotFake: ["setImmediate"] });
+        jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate"] });
         const mocks = setupPodcastDownloadMocks();
-        const idleTimeoutMs = 120_000;
-        const streamControls: Array<Record<string, (...args: any[]) => void>> =
-            [];
-        const dataStreams: Array<{ destroy: jest.Mock }> = [];
-        const writeStreams = Array.from({ length: 3 }, () =>
-            (mocks.fsModule.createWriteStream as jest.Mock)(),
-        );
-
-        (mocks.fsModule.createWriteStream as jest.Mock).mockReset();
-        for (const writeStream of writeStreams) {
-            (mocks.fsModule.createWriteStream as jest.Mock).mockReturnValueOnce(
-                writeStream,
-            );
-        }
-        (mocks.axiosGet as jest.Mock).mockImplementation(async () => {
-            const control: Record<string, (...args: any[]) => void> = {};
-            const dataStream = {
-                on: jest.fn((event: string, cb: (...args: any[]) => void) => {
-                    control[event] = cb;
-                }),
-                pipe: jest.fn(),
-                destroy: jest.fn(),
-            };
-            streamControls.push(control);
-            dataStreams.push(dataStream);
-            return {
-                status: 200,
-                headers: { "content-length": "3" },
-                data: dataStream,
-            };
-        });
-        mocks.fsPromises.access.mockRejectedValue(new Error("not found"));
-
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const podcastDownload = require("../podcastDownload");
-        podcastDownload.downloadInBackground(
-            "episode-idle-timeout",
-            "https://example.com/episode-idle-timeout.mp3",
-            "user-1",
-        );
-
+        mockUncachedThreeByteEpisodes(mocks);
+        const streams = Array.from({ length: 3 }, () => new PassThrough());
+        for (const body of streams)
+            mocks.axiosGet.mockResolvedValueOnce(mediaResponse(body));
+        const downloads = await startTransfer();
         for (let attempt = 0; attempt < 3; attempt += 1) {
-            await new Promise<void>((resolve) => setImmediate(resolve));
-            expect(streamControls).toHaveLength(attempt + 1);
-            await jest.advanceTimersByTimeAsync(idleTimeoutMs);
-            await new Promise<void>((resolve) => setImmediate(resolve));
-            if (attempt < 2) {
-                await jest.advanceTimersByTimeAsync(5_000);
-            }
-        }
-        await new Promise<void>((resolve) => setImmediate(resolve));
-
-        expect(mocks.axiosGet).toHaveBeenCalledTimes(3);
-        for (const axiosCall of (mocks.axiosGet as jest.Mock).mock.calls) {
-            expect(axiosCall[1]).toEqual(
-                expect.objectContaining({ signal: expect.any(Object) }),
+            await waitForCount(
+                () => Number(streams[attempt].readableFlowing === true),
+                1,
             );
-            expect(axiosCall[1].signal.aborted).toBe(true);
+            expect(mocks.axiosGet).toHaveBeenCalledTimes(attempt + 1);
+            await jest.advanceTimersByTimeAsync(120_000);
+            await new Promise<void>((resolve) => setImmediate(resolve));
+            if (attempt < 2) await jest.advanceTimersByTimeAsync(5_000);
         }
-        for (const dataStream of dataStreams) {
-            expect(dataStream.destroy).toHaveBeenCalledTimes(1);
+        await downloads.drainAutoCacheDownloadQueue();
+        expect(mocks.axiosGet).toHaveBeenCalledTimes(3);
+        for (const [, options] of (mocks.axiosGet as jest.Mock).mock.calls) {
+            expect(options.signal.aborted).toBe(true);
         }
-        for (const writeStream of writeStreams) {
-            expect(writeStream.destroy).toHaveBeenCalledTimes(1);
-        }
-        expect(podcastDownload.isDownloading("episode-idle-timeout")).toBe(
-            false,
-        );
-        expect(
-            podcastDownload.getDownloadProgress("episode-idle-timeout"),
-        ).toBeNull();
+        expect(streams.every((body) => body.destroyed)).toBe(true);
+        expect(mocks.fsModule.createWriteStream).toHaveBeenCalledTimes(3);
+        for (const { value } of mocks.fsModule.createWriteStream.mock.results)
+            expect(value.destroyed).toBe(true);
+        expect(downloads.isDownloading("episode-stream")).toBe(false);
+        expect(downloads.getDownloadProgress("episode-stream")).toBeNull();
         expect(mocks.fsPromises.unlink).toHaveBeenCalledWith(
-            "/music/.soundspan/podcast-audio/episode-idle-timeout.tmp",
+            "/music/.soundspan/podcast-audio/episode-stream.tmp",
         );
         expect(mocks.logger.error).toHaveBeenCalledWith(
             "Background download failed",
@@ -1677,206 +1289,74 @@ describe("podcast download runtime behavior", () => {
     });
 
     it("resets the download idle timeout when data arrives", async () => {
-        jest.useFakeTimers({ doNotFake: ["setImmediate"] });
-        const mocks = setupPodcastDownloadMocks();
-        const idleTimeoutMs = 120_000;
-        const streamControls: Record<string, (...args: any[]) => void> = {};
-        const dataStream = {
-            on: jest.fn((event: string, cb: (...args: any[]) => void) => {
-                streamControls[event] = cb;
-            }),
-            pipe: jest.fn(),
-            destroy: jest.fn(),
-        };
-        const writeStream = (mocks.fsModule.createWriteStream as jest.Mock)();
-
-        (mocks.fsModule.createWriteStream as jest.Mock).mockReturnValue(
-            writeStream,
-        );
-        (mocks.axiosGet as jest.Mock).mockResolvedValue({
-            status: 200,
-            headers: { "content-length": "3" },
-            data: dataStream,
-        });
-        mocks.fsPromises.access.mockRejectedValue(new Error("not found"));
-        (mocks.fsPromises.stat as jest.Mock).mockImplementation(
-            async (targetPath: string) =>
-                targetPath.endsWith(".tmp") ? { size: 3 } : { size: 1_048_576 },
-        );
-        (mocks.prisma.podcastEpisode.findUnique as jest.Mock).mockResolvedValue(
-            { fileSize: 3, podcastId: "podcast-1" },
-        );
-
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const podcastDownload = require("../podcastDownload");
-        podcastDownload.downloadInBackground(
-            "episode-idle-reset",
-            "https://example.com/episode-idle-reset.mp3",
-            "user-1",
-        );
-
-        await new Promise<void>((resolve) => setImmediate(resolve));
-        await jest.advanceTimersByTimeAsync(idleTimeoutMs - 1);
-        streamControls.data?.(Buffer.from("abc"));
-        await jest.advanceTimersByTimeAsync(idleTimeoutMs - 1);
-
+        jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate"] });
+        const { mocks, body, writer } = streamFixture();
+        const downloads = await startTransfer();
+        await waitForCount(() => Number(body.readableFlowing === true), 1);
+        await jest.advanceTimersByTimeAsync(119_999);
+        body.write("abc");
+        await jest.advanceTimersByTimeAsync(119_999);
         const requestOptions = (mocks.axiosGet as jest.Mock).mock.calls[0][1];
-        expect(requestOptions).toEqual(
-            expect.objectContaining({ signal: expect.any(Object) }),
-        );
         expect(requestOptions.signal.aborted).toBe(false);
-        expect(dataStream.destroy).not.toHaveBeenCalled();
-        expect(writeStream.destroy).not.toHaveBeenCalled();
-
-        streamControls.end?.();
-        for (let i = 0; i < 4; i += 1) {
-            await new Promise<void>((resolve) => setImmediate(resolve));
-        }
-
+        expect(body.destroyed).toBe(false);
+        expect(writer.destroyed).toBe(false);
+        body.end();
+        await downloads.drainAutoCacheDownloadQueue();
         expect(mocks.prisma.podcastDownload.upsert).toHaveBeenCalledTimes(1);
-        expect(podcastDownload.isDownloading("episode-idle-reset")).toBe(false);
+        expect(downloads.isDownloading("episode-stream")).toBe(false);
+        expect(jest.getTimerCount()).toBe(0);
     });
 
     it("retries an incomplete download before succeeding", async () => {
-        const mocks = setupPodcastDownloadMocks();
-        const setTimeoutSpy = mockImmediateTimers();
-        const streamControls: Array<Record<string, (...args: any[]) => void>> =
-            [];
-        const tempSizes = [2, 3];
-
-        (mocks.axiosGet as jest.Mock).mockImplementation(async () => {
-            const control: Record<string, (...args: any[]) => void> = {};
-            streamControls.push(control);
-            return {
-                status: 200,
-                headers: { "content-length": "3" },
-                data: {
-                    on: jest.fn(
-                        (event: string, cb: (...args: any[]) => void) => {
-                            control[event] = cb;
-                        },
-                    ),
-                    pipe: jest.fn(),
-                    destroy: jest.fn(),
-                },
-            };
-        });
-
-        const writeStream = (mocks.fsModule.createWriteStream as jest.Mock)();
-        (mocks.fsModule.createWriteStream as jest.Mock).mockReturnValue(
-            writeStream,
-        );
-        mocks.fsPromises.access.mockRejectedValue(new Error("not found"));
-        (mocks.fsPromises.stat as jest.Mock).mockImplementation(
-            async (targetPath: string) => {
-                if (targetPath.endsWith(".tmp")) {
-                    return { size: tempSizes.shift() ?? 3 };
-                }
-                return { size: 1_048_576 };
-            },
-        );
-
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const podcastDownload = require("../podcastDownload");
-        podcastDownload.downloadInBackground(
-            "episode-incomplete-retry",
-            "https://example.com/episode-incomplete-retry.mp3",
-            "user-1",
-        );
-
-        await new Promise<void>((resolve) => setImmediate(resolve));
-        streamControls[0].data?.(Buffer.from("ab"));
-        streamControls[0].end?.();
-
-        await new Promise<void>((resolve) => setImmediate(resolve));
-        await new Promise<void>((resolve) => setImmediate(resolve));
-        streamControls[1].data?.(Buffer.from("abc"));
-        streamControls[1].end?.();
-
-        for (let i = 0; i < 4; i += 1) {
-            await new Promise<void>((resolve) => setImmediate(resolve));
+        const { mocks, body, writer } = streamFixture();
+        const timers = mockImmediateTimers();
+        mocks.fsPromises.stat.mockResolvedValueOnce({ size: 2 });
+        try {
+            const downloads = await startTransfer();
+            body.end("ab");
+            await expectSuccessfulRetry(mocks, downloads);
+            expect(mocks.fsPromises.unlink).toHaveBeenCalledWith(
+                "/music/.soundspan/podcast-audio/episode-stream.tmp",
+            );
+            expect(writer.writableFinished).toBe(true);
+        } finally {
+            timers.mockRestore();
         }
-
-        expect(streamControls).toHaveLength(2);
-        expect(mocks.axiosGet).toHaveBeenCalledTimes(2);
-        expect(mocks.fsPromises.unlink).toHaveBeenCalledWith(
-            "/music/.soundspan/podcast-audio/episode-incomplete-retry.tmp",
-        );
-        expect(mocks.prisma.podcastDownload.upsert).toHaveBeenCalledTimes(1);
-        expect(writeStream.destroy).toHaveBeenCalledTimes(0);
-        setTimeoutSpy.mockRestore();
     });
 
     it("gives up after download retry exhaustion", async () => {
         const mocks = setupPodcastDownloadMocks();
-        const setTimeoutSpy = mockImmediateTimers();
-        const streamControls: Array<Record<string, (...args: any[]) => void>> =
-            [];
-
-        (mocks.axiosGet as jest.Mock).mockImplementation(async () => {
-            const control: Record<string, (...args: any[]) => void> = {};
-            streamControls.push(control);
-            return {
-                status: 200,
-                headers: { "content-length": "3" },
-                data: {
-                    on: jest.fn(
-                        (event: string, cb: (...args: any[]) => void) => {
-                            control[event] = cb;
-                        },
-                    ),
-                    pipe: jest.fn(),
-                    destroy: jest.fn(),
-                },
-            };
-        });
-
-        const writeStream = (mocks.fsModule.createWriteStream as jest.Mock)();
-        (mocks.fsModule.createWriteStream as jest.Mock).mockReturnValue(
-            writeStream,
-        );
-        mocks.fsPromises.access.mockRejectedValue(new Error("not found"));
-
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const podcastDownload = require("../podcastDownload");
-        podcastDownload.downloadInBackground(
-            "episode-retry-exhausted",
-            "https://example.com/episode-retry-exhausted.mp3",
-            "user-1",
-        );
-
-        await new Promise<void>((resolve) => setImmediate(resolve));
-        streamControls[0].error?.(new Error("stream error"));
-        await new Promise<void>((resolve) => setImmediate(resolve));
-        await new Promise<void>((resolve) => setImmediate(resolve));
-
-        await new Promise<void>((resolve) => setImmediate(resolve));
-        streamControls[1].error?.(new Error("stream error"));
-        await new Promise<void>((resolve) => setImmediate(resolve));
-        await new Promise<void>((resolve) => setImmediate(resolve));
-
-        streamControls[2].error?.(new Error("stream error"));
-
-        for (let i = 0; i < 6; i += 1) {
-            await new Promise<void>((resolve) => setImmediate(resolve));
+        const timers = mockImmediateTimers();
+        mockUncachedThreeByteEpisodes(mocks);
+        const streams = Array.from({ length: 3 }, () => new PassThrough());
+        for (const body of streams)
+            mocks.axiosGet.mockResolvedValueOnce(mediaResponse(body));
+        try {
+            const downloads = await startTransfer();
+            for (const body of streams) {
+                await waitForCount(
+                    () => Number(body.readableFlowing === true),
+                    1,
+                );
+                body.destroy(new Error("private-fixture-stream"));
+            }
+            await downloads.drainAutoCacheDownloadQueue();
+            expect(mocks.axiosGet).toHaveBeenCalledTimes(3);
+            expect(mocks.prisma.podcastDownload.upsert).not.toHaveBeenCalled();
+            expect(downloads.getDownloadProgress("episode-stream")).toBeNull();
+            expect(downloads.isDownloading("episode-stream")).toBe(false);
+            expect(mocks.logger.error).toHaveBeenCalledWith(
+                "Background download failed",
+                { reason: "transfer" },
+            );
+            expect(privateInputsLogged(mocks)).toBe(false);
+        } finally {
+            timers.mockRestore();
         }
-
-        expect(streamControls).toHaveLength(3);
-        expect(mocks.axiosGet).toHaveBeenCalledTimes(3);
-        expect(mocks.prisma.podcastDownload.upsert).not.toHaveBeenCalled();
-        expect(
-            podcastDownload.getDownloadProgress("episode-retry-exhausted"),
-        ).toBeNull();
-        expect(podcastDownload.isDownloading("episode-retry-exhausted")).toBe(
-            false,
-        );
-        expect(mocks.logger.error).toHaveBeenCalledWith(
-            "Background download failed",
-            { reason: "transfer" },
-        );
-        setTimeoutSpy.mockRestore();
     });
+});
 
+describe("podcast download redirects and cleanup", () => {
     it("blocks private audio URLs without fetching or writing a final file", async () => {
         const mocks = setupPodcastDownloadMocks();
         mocks.fsPromises.access.mockRejectedValue(new Error("not found"));
@@ -1936,36 +1416,14 @@ describe("podcast download runtime behavior", () => {
         const mocks = setupPodcastDownloadMocks();
         const cdnUrl = "https://cdn.example/episode.mp3";
         const interimStream = { destroy: jest.fn() };
-        const writeStream = (mocks.fsModule.createWriteStream as jest.Mock)();
-        (mocks.fsModule.createWriteStream as jest.Mock).mockReturnValue(
-            writeStream,
-        );
-        mocks.fsPromises.access.mockRejectedValue(new Error("not found"));
-        (mocks.fsPromises.stat as jest.Mock).mockImplementation(
-            async (targetPath: string) =>
-                targetPath.endsWith(".tmp") ? { size: 3 } : { size: 1_048_576 },
-        );
+        mockUncachedThreeByteEpisodes(mocks);
         (mocks.axiosGet as jest.Mock)
             .mockResolvedValueOnce({
                 status: 302,
                 headers: { location: cdnUrl },
                 data: interimStream,
             })
-            .mockResolvedValueOnce({
-                status: 200,
-                headers: { "content-length": "3" },
-                data: {
-                    on: jest.fn(
-                        (event: string, cb: (...args: any[]) => void) => {
-                            if (event === "data") cb(Buffer.from("abc"));
-                            if (event === "end") cb();
-                        },
-                    ),
-                    pipe: jest.fn(),
-                    destroy: jest.fn(),
-                },
-            });
-
+            .mockResolvedValueOnce(createSuccessfulDownloadResponse());
         // eslint-disable-next-line @typescript-eslint/no-var-requires
         const podcastDownload = require("../podcastDownload");
         podcastDownload.downloadInBackground(
@@ -1973,10 +1431,7 @@ describe("podcast download runtime behavior", () => {
             "https://audio.example/episode.mp3",
             "user-1",
         );
-        for (let i = 0; i < 6; i += 1) {
-            await new Promise<void>((resolve) => setImmediate(resolve));
-        }
-
+        await podcastDownload.drainAutoCacheDownloadQueue();
         expect(mocks.axiosGet).toHaveBeenNthCalledWith(
             2,
             cdnUrl,
@@ -1996,49 +1451,17 @@ describe("podcast download runtime behavior", () => {
     });
 
     it("warns and continues when Content-Length persistence fails", async () => {
-        const mocks = setupPodcastDownloadMocks();
-        const writeStream = (mocks.fsModule.createWriteStream as jest.Mock)();
-        (mocks.fsModule.createWriteStream as jest.Mock).mockReturnValue(
-            writeStream,
-        );
-        mocks.fsPromises.access.mockRejectedValue(new Error("not found"));
-        (mocks.fsPromises.stat as jest.Mock).mockImplementation(
-            async (targetPath: string) =>
-                targetPath.endsWith(".tmp") ? { size: 3 } : { size: 1_048_576 },
-        );
-        (mocks.prisma.podcastEpisode.findUnique as jest.Mock).mockResolvedValue(
-            {
-                fileSize: 0,
-                podcastId: "podcast-1",
-            },
-        );
-        (mocks.prisma.podcastEpisode.update as jest.Mock).mockRejectedValue(
+        const { mocks, body } = streamFixture();
+        mocks.prisma.podcastEpisode.findUnique.mockResolvedValue({
+            fileSize: 0,
+            podcastId: "podcast-1",
+        });
+        mocks.prisma.podcastEpisode.update.mockRejectedValue(
             new Error("fileSize update failed"),
         );
-        (mocks.axiosGet as jest.Mock).mockResolvedValue({
-            status: 200,
-            headers: { "content-length": "3" },
-            data: {
-                on: jest.fn((event: string, cb: (...args: any[]) => void) => {
-                    if (event === "data") cb(Buffer.from("abc"));
-                    if (event === "end") cb();
-                }),
-                pipe: jest.fn(),
-                destroy: jest.fn(),
-            },
-        });
-
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const podcastDownload = require("../podcastDownload");
-        podcastDownload.downloadInBackground(
-            "episode-file-size-warning",
-            "https://audio.example/warn.mp3",
-            "user-1",
-        );
-        for (let i = 0; i < 6; i += 1) {
-            await new Promise<void>((resolve) => setImmediate(resolve));
-        }
-
+        const downloads = await startTransfer();
+        body.end("abc");
+        await downloads.drainAutoCacheDownloadQueue();
         expect(mocks.logger.warn).toHaveBeenCalledWith(
             "Failed to persist the podcast download size",
         );

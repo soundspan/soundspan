@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -48,10 +48,10 @@ jest.mock("../src/utils/db", () => {
     return { ...original, prisma };
 });
 
-function enclosure() {
+function enclosure(data: Readable = Readable.from([Buffer.from("abc")])) {
     return {
         headers: { "content-length": "3" },
-        data: Readable.from([Buffer.from("abc")]),
+        data,
     };
 }
 
@@ -104,7 +104,7 @@ suite("background podcast downloads", () => {
     });
     beforeEach(() => {
         mockBeforeSave = undefined;
-        mockOpen.mockReset().mockImplementation(enclosure);
+        mockOpen.mockReset().mockImplementation(() => enclosure());
     });
     afterAll(async () => {
         await drainAutoCacheDownloadQueue();
@@ -121,6 +121,33 @@ suite("background podcast downloads", () => {
         if (!path) throw new Error("No cached episode");
         expect(await readFile(path, "utf8")).toBe("abc");
     });
+
+    it("discards a closed stream even if it sent the declared bytes", async () => {
+        await seed("closed");
+        const partial = new Readable({
+            read() {
+                this.push(Buffer.from("bad"));
+                this.destroy();
+            },
+        });
+        mockOpen.mockResolvedValueOnce(enclosure(partial));
+        let filesAtRetry: string[] | undefined;
+        mockOpen.mockImplementationOnce(async () => {
+            if (!directory) throw new Error("Missing test cache");
+            filesAtRetry = await readdir(join(directory, "podcast-audio"));
+            return enclosure();
+        });
+        expect(downloadInBackground("closed", mediaUrl, "closed")).toBe(true);
+        await drainAutoCacheDownloadQueue();
+        expect(mockOpen).toHaveBeenCalledTimes(2);
+        expect(
+            filesAtRetry?.filter((file) => file.startsWith("closed.")),
+        ).toEqual([]);
+        expect(isDownloading("closed")).toBe(false);
+        const path = await getCachedFilePath("closed");
+        if (!path) throw new Error("No cached retry");
+        expect(await readFile(path, "utf8")).toBe("abc");
+    }, 20_000);
 
     it("does not restore a listener record after removal during transfer", async () => {
         await seed("left");
