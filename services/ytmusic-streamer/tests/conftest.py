@@ -24,6 +24,7 @@ APP_MODULES = (
     "ytmusic_album_downloads",
     "ytmusic_browse",
     "ytmusic_client",
+    "ytmusic_download_queue",
     "ytmusic_downloads",
     "ytmusic_library",
     "ytmusic_js_fallback",

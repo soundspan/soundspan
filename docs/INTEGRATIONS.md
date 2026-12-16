@@ -289,6 +289,12 @@ When a download job runs, soundspan searches YouTube Music for the album, then t
 
 If the album is not found on YouTube Music, the job follows your **When Primary Source Fails** setting — it can hand off to Soulseek, Lidarr, or TIDAL, or skip.
 
+### Stopping downloads
+
+The sidecar rejects new video and album downloads with HTTP 503 during shutdown. It cancels waiting work and asks active downloads to stop. Both queues share a 20-second shutdown window. After that, the sidecar cancels the remaining async tasks. A running extractor or FFmpeg process can continue until it reaches a cancellation check, finishes or the container stops.
+
+Cancelling an album keeps tracks already installed. The worker checks cancellation before installing each temporary track. Job history is local to the sidecar process and resets on restart.
+
 ### Sidecar environment values
 
 | Variable                        | Default  | Description                              |

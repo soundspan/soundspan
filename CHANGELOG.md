@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- YouTube video and album downloads stop accepting work during shutdown. Cancelling an album during tagging discards that temporary track. Download failures omit provider errors from Activity.
 - When a library peer is offline, web and Subsonic playback skip disabled providers and require a saved TIDAL connection. YouTube Music can use its public client. Disconnecting or replacing a linked account discards pending audio from that session.
 
 - A TIDAL disconnect or replacement retires pending searches, matches and stream requests for that connection. New streams require TIDAL to be enabled. Closing the player cancels pending stream setup. Already playing streams can finish.

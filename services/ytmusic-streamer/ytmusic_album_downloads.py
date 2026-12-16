@@ -4,7 +4,7 @@ import asyncio
 import glob
 import os
 import threading
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import CancelledError, ThreadPoolExecutor
 from functools import partial
 from itertools import islice
 from pathlib import Path
@@ -19,7 +19,7 @@ from yt_download import (
     build_audio_download_opts,
 )
 from ytmusic_client import _get_public_ytmusic
-from ytmusic_downloads import TERMINAL_DOWNLOAD_STATUSES
+from ytmusic_download_queue import TERMINAL_DOWNLOAD_STATUSES, DownloadTasks, request_cancel
 from ytmusic_library import get_public_album_metadata
 from ytmusic_models import YtAlbumDownloadRequest
 from ytmusic_runtime import _USER_AGENT, JsonObject, _sanitized_http_error, app, log
@@ -41,7 +41,7 @@ _yt_album_download_registry = JobRegistry(
     terminal_statuses=TERMINAL_DOWNLOAD_STATUSES,
 )
 _yt_album_download_jobs = _yt_album_download_registry.jobs
-_yt_album_download_tasks: set[asyncio.Task[None]] = set()
+_album_tasks = DownloadTasks(_yt_album_download_executor)
 _album_track_install_lock = threading.Lock()
 _MAX_OWNED_TEMP_ARTIFACTS = 64
 
@@ -203,6 +203,7 @@ def _resolve_album_track_path(
 
 
 def _install_album_track(
+    job: JsonObject,
     tmp_path: Path,
     planned_path: Path,
     destination_root: Path,
@@ -211,6 +212,8 @@ def _install_album_track(
     """Atomically install a tagged temp file into a race-safe resolved candidate."""
     with _album_track_install_lock:
         final_path = _resolve_album_track_path(planned_path, destination_root, video_id)
+        if _album_tasks.cancelled(job):
+            raise CancelledError
         if final_path.is_file():
             tmp_path.unlink()
             return final_path
@@ -221,6 +224,9 @@ def _install_album_track(
                 video_id,
                 final_path,
             )
+        # The destination lookup can block on the shared music volume.
+        if _album_tasks.cancelled(job):
+            raise CancelledError
         os.replace(tmp_path, final_path)
         return final_path
 
@@ -229,7 +235,7 @@ def _album_progress_hook(job: JsonObject, download_cancelled: type[Exception]) -
     """Create a progress hook that supports cancellation and processing state."""
 
     def update(progress: JsonObject) -> None:
-        if job.get("cancel_requested"):
+        if _album_tasks.cancelled(job):
             raise download_cancelled("cancelled by user")
         if progress.get("status") == "finished":
             job["status"] = "processing"
@@ -274,6 +280,8 @@ def _extract_album_track(
     """Run one bounded yt-dlp extraction into a unique temporary path."""
     import yt_dlp
 
+    if _album_tasks.cancelled(job):
+        raise yt_dlp.utils.DownloadCancelled("cancelled by user")
     _extract_pacer.wait()
     hook = _album_progress_hook(job, yt_dlp.utils.DownloadCancelled)
     options = build_audio_download_opts(
@@ -284,10 +292,12 @@ def _extract_album_track(
         YTDLP_SOCKET_TIMEOUT,
         hook,
     )
-    if job.get("cancel_requested"):
+    if _album_tasks.cancelled(job):
         raise yt_dlp.utils.DownloadCancelled("cancelled by user")
     with yt_dlp.YoutubeDL(options) as ydl:
         info = ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=True)
+    if _album_tasks.cancelled(job):
+        raise yt_dlp.utils.DownloadCancelled("cancelled by user")
     if not info or not tmp_path.is_file():
         raise ValueError("Track download completed without an output file")
 
@@ -320,10 +330,8 @@ def _cleanup_album_track_temp(tmp_path: Path) -> None:
         artifact = Path(artifact_name)
         try:
             artifact.unlink(missing_ok=True)
-        except OSError as error:
-            log.warning(
-                "Could not remove YouTube Music album temp artifact %s: %s", artifact, error
-            )
+        except OSError:
+            log.warning("Could not remove a temporary YouTube Music album file")
 
 
 def _download_album_track_sync(
@@ -364,6 +372,7 @@ def _download_album_track_sync(
             video_id,
         )
         installed_path = _install_album_track(
+            job,
             tmp_path,
             planned_path,
             music_path.resolve(),
@@ -376,11 +385,11 @@ def _download_album_track_sync(
             _cleanup_album_track_temp(tmp_path)
 
 
-def _record_track_failure(job: JsonObject, track: JsonObject, error: Exception) -> None:
-    """Log full track failure detail and store only a generic payload error."""
+def _record_track_failure(job: JsonObject, track: JsonObject) -> None:
+    """Store the track identity and a safe failure reason."""
     video_id = track.get("videoId") if isinstance(track.get("videoId"), str) else ""
     title = track.get("title") if isinstance(track.get("title"), str) else ""
-    log.error("YT album track failed for %s (%s): %s", title, video_id, error, exc_info=True)
+    log.error("YouTube Music album track download failed")
     errors = job.get("errors")
     if isinstance(errors, list):
         errors.append({"video_id": video_id, "title": title, "error": "Track download failed"})
@@ -404,7 +413,7 @@ async def _download_album_tracks(
     """Download album tracks sequentially within one job."""
     loop = asyncio.get_running_loop()
     for index, track in enumerate(tracks, start=1):
-        if job.get("cancel_requested"):
+        if _album_tasks.cancelled(job):
             job["status"] = "cancelled"
             return
         job["status"] = "downloading"
@@ -423,11 +432,11 @@ async def _download_album_tracks(
         try:
             await loop.run_in_executor(_yt_album_download_executor, work)
             job["downloaded"] = int(job.get("downloaded") or 0) + 1
-        except Exception as error:
-            if job.get("cancel_requested"):
+        except Exception:
+            if _album_tasks.cancelled(job):
                 job["status"] = "cancelled"
                 return
-            _record_track_failure(job, track, error)
+            _record_track_failure(job, track)
         _update_completed_track_progress(job)
 
 
@@ -448,11 +457,14 @@ async def _run_yt_album_download_job(
 ) -> None:
     """Fetch album metadata and own the complete background job lifecycle."""
     try:
-        if job.get("cancel_requested"):
+        if _album_tasks.cancelled(job):
             job["status"] = "cancelled"
             return
         job["status"] = "processing"
         album = await get_public_album_metadata(str(job["browse_id"]))
+        if _album_tasks.cancelled(job):
+            job["status"] = "cancelled"
+            return
         tracks = album.get("tracks")
         if not isinstance(tracks, list):
             raise ValueError("Album response has no track list")
@@ -462,19 +474,22 @@ async def _run_yt_album_download_job(
         job["total_tracks"] = len(tracks)
         await _download_album_tracks(job, tracks, audio_format, quality, music_path)
         _complete_album_job(job)
-    except Exception as error:
-        log.error("YT album download failed for %s: %s", job.get("browse_id"), error, exc_info=True)
-        job["status"] = "cancelled" if job.get("cancel_requested") else "failed"
-        job["error"] = None if job.get("cancel_requested") else "Album download failed"
+    except Exception:
+        if _album_tasks.cancelled(job):
+            job["status"] = "cancelled"
+            return
+        log.error("YouTube Music album download failed")
+        job["status"] = "failed"
+        job["error"] = "Album download failed"
 
 
 @app.post("/yt/download/album")
 async def yt_album_download(req: YtAlbumDownloadRequest) -> JsonObject:
     """Start an isolated background YouTube Music album download job."""
+    _album_tasks.ensure_open()
     job = _new_yt_album_download_job(req.browse_id)
-    task = asyncio.create_task(_run_yt_album_download_job(job, req.format, req.quality, MUSIC_PATH))
-    _yt_album_download_tasks.add(task)
-    task.add_done_callback(_yt_album_download_tasks.discard)
+    work = partial(_run_yt_album_download_job, job, req.format, req.quality, MUSIC_PATH)
+    _album_tasks.start(job, work)
     return {"job_id": job["job_id"], "status": job["status"]}
 
 
@@ -493,8 +508,5 @@ async def yt_album_download_cancel(job_id: str) -> JsonObject:
     job = _yt_album_download_jobs.get(job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="Album download job not found")
-    if job.get("status") not in TERMINAL_DOWNLOAD_STATUSES:
-        job["cancel_requested"] = True
-        if job.get("status") == "queued":
-            job["status"] = "cancelled"
+    request_cancel(job)
     return _yt_album_download_job_payload(job)
