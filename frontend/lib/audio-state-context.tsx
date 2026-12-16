@@ -73,7 +73,7 @@ export interface Track {
         albumTruePeakDb?: number | null;
     };
     duration: number;
-    filePath?: string;
+    filePath?: string | null;
     // Streaming source fields
     mediaSource?: CanonicalMediaSource;
     provider?: CanonicalMediaProviderIdentity;
@@ -96,24 +96,7 @@ export interface Track {
     albumLoudnessLufs?: number | null;
     albumTruePeakDb?: number | null;
     // Audio features for vibe mode visualization
-    audioFeatures?: {
-        bpm?: number | null;
-        energy?: number | null;
-        valence?: number | null;
-        arousal?: number | null;
-        danceability?: number | null;
-        keyScale?: string | null;
-        instrumentalness?: number | null;
-        analysisMode?: string | null;
-        // ML mood predictions
-        moodHappy?: number | null;
-        moodSad?: number | null;
-        moodRelaxed?: number | null;
-        moodAggressive?: number | null;
-        moodParty?: number | null;
-        moodAcoustic?: number | null;
-        moodElectronic?: number | null;
-    } | null;
+    audioFeatures?: AudioFeatures | null;
 }
 
 /** Minimal audiobook state retained by the shared playback context. */

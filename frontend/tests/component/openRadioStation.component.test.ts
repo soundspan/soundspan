@@ -4,7 +4,7 @@ import React from "react";
 
 const state = {
     createCalls: [] as Array<Record<string, unknown>>,
-    getCalls: [] as string[],
+    getCalls: [] as unknown[][],
     playCalls: [] as Array<{ count: number; startIndex: number }>,
     pushCalls: [] as string[],
     errorToasts: [] as string[],
@@ -38,8 +38,8 @@ mock.module("@/lib/api", {
                 state.createCalls.push(input);
                 return { playlistId: "generated-42", entries: [] };
             },
-            get: async (path: string) => {
-                state.getCalls.push(path);
+            getRadioTracks: async (...args: unknown[]) => {
+                state.getCalls.push(args);
                 return {
                     tracks: Array.from(
                         { length: state.trackCount },
@@ -80,26 +80,8 @@ beforeEach(() => {
 });
 
 async function loadHelper() {
-    const mod = await import("../../lib/radio/openRadioStation");
-    const named = mod as unknown as {
-        openRadioStation?: (
-            station: Record<string, unknown>,
-            handlers: Record<string, unknown>,
-        ) => Promise<void>;
-    };
-    const cjsDefault = (
-        mod as {
-            default?: {
-                openRadioStation?: (
-                    station: Record<string, unknown>,
-                    handlers: Record<string, unknown>,
-                ) => Promise<void>;
-            };
-        }
-    ).default;
-    const openRadioStation =
-        named.openRadioStation ?? cjsDefault?.openRadioStation;
-    assert.ok(openRadioStation, "openRadioStation export is available");
+    const { openRadioStation } =
+        await import("../../lib/radio/openRadioStation");
     return openRadioStation;
 }
 
@@ -145,7 +127,7 @@ test("Shuffle All fetches tracks and starts instant playback", async () => {
     assert.equal(state.createCalls.length, 0);
     assert.equal(state.pushCalls.length, 0);
     assert.deepEqual(state.playCalls, [{ count: 12, startIndex: 0 }]);
-    assert.match(state.getCalls[0] ?? "", /^\/library\/radio\?/);
+    assert.deepEqual(state.getCalls, [["all", undefined, 100]]);
     assert.equal(state.successToasts.length, 1);
 });
 

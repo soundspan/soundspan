@@ -46,23 +46,6 @@ interface TrackOverflowMenuProps {
     menuClassName?: string;
 }
 
-function isPlayableTrack(value: unknown): value is Track {
-    if (!value || typeof value !== "object") return false;
-    const candidate = value as Partial<Track> & {
-        artist?: { name?: unknown };
-        album?: { title?: unknown };
-    };
-    return (
-        typeof candidate.id === "string" &&
-        typeof candidate.title === "string" &&
-        typeof candidate.duration === "number" &&
-        Boolean(candidate.artist) &&
-        typeof candidate.artist?.name === "string" &&
-        Boolean(candidate.album) &&
-        typeof candidate.album?.title === "string"
-    );
-}
-
 /**
  * Renders the TrackOverflowMenu component.
  */
@@ -262,7 +245,7 @@ export function TrackOverflowMenu({
             e.stopPropagation();
             closeMenu();
             try {
-                let response: { tracks: unknown[] } | null = null;
+                let response;
 
                 if (isRemote && track.artist?.name) {
                     response = await api.getRadioTracks(
@@ -283,10 +266,9 @@ export function TrackOverflowMenu({
                     return;
                 }
 
-                if (response.tracks && response.tracks.length > 0) {
+                if (response.tracks.length > 0) {
                     const filtered = response.tracks.filter(
-                        (t): t is Track =>
-                            isPlayableTrack(t) && t.id !== track.id,
+                        (t) => t.id !== track.id,
                     );
                     controls.playTracks([track, ...filtered], 0);
                     toast.success(

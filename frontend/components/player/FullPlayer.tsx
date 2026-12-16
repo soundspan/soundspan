@@ -253,9 +253,9 @@ export function FullPlayer() {
                 "artist",
                 currentTrack.artist.id,
             );
-            if (response.tracks && response.tracks.length > 0) {
+            if (response.tracks.length > 0) {
                 const filtered = response.tracks.filter(
-                    (t: { id: string }) => t.id !== currentTrack.id,
+                    (t) => t.id !== currentTrack.id,
                 );
                 setUpcoming(filtered);
                 toast.success(

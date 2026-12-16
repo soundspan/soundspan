@@ -5,7 +5,6 @@ import { useQuery } from "@tanstack/react-query";
 import { queryKeys } from "@/lib/queryKeys";
 import { Music } from "lucide-react";
 import { api } from "@/lib/api";
-import type { Track } from "@/lib/audio-state-context";
 import { cn } from "@/utils/cn";
 import { frontendLogger as sharedFrontendLogger } from "@/lib/logger";
 import { CoverMosaic } from "@/components/ui/CoverMosaic";
@@ -58,9 +57,7 @@ export function RadioStationMosaic({
                     filter.value,
                     96,
                 );
-                const candidates = createRadioMosaicCandidates(
-                    (response.tracks || []) as Track[],
-                );
+                const candidates = createRadioMosaicCandidates(response.tracks);
                 return selectRadioMosaicTiles(candidates, tileCount);
             } catch (error) {
                 sharedFrontendLogger.error(

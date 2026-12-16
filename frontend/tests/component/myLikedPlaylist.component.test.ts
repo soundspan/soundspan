@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { beforeEach, mock, test } from "node:test";
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -34,6 +35,15 @@ type MockLikedPlaylistData = {
     total: number;
 };
 
+const radioTrack = {
+    ...makeTrack("radio", "Radio"),
+    loudnessLufs: -13,
+    truePeakDb: -1,
+};
+let played: unknown[] = [];
+let listenerIsCurrent = true;
+const radioNotice = mock.fn();
+const getRadioTracks = mock.fn(async () => ({ tracks: [radioTrack] }));
 const state = {
     likedData: null as MockLikedPlaylistData | null,
     isLoading: false,
@@ -126,7 +136,9 @@ mock.module("@/lib/audio-context", {
             isPlaying: state.isPlaying,
         }),
         useAudioControls: () => ({
-            playTracks: () => undefined,
+            playTracks: (tracks: unknown[]) => {
+                played = tracks;
+            },
             playNow: () => undefined,
             pause: () => undefined,
             resume: () => undefined,
@@ -170,6 +182,8 @@ mock.module("@/lib/logger", {
 mock.module("@/lib/api", {
     namedExports: {
         api: {
+            getRadioTracks,
+            captureSession: () => () => listenerIsCurrent,
             getCoverArtUrl: (url: string) => url,
             getBrowseImageUrl: (url: string) => url,
             getTidalBrowseImageUrl: (url: string) => `tidal:${url}`,
@@ -278,8 +292,9 @@ mock.module("@/lib/toast-context", {
     namedExports: {
         useToast: () => ({
             toast: {
-                success: () => undefined,
-                error: () => undefined,
+                info: () => undefined,
+                success: radioNotice,
+                error: radioNotice,
             },
         }),
     },
@@ -316,6 +331,8 @@ function renderWithQueryClient(Component: React.ComponentType) {
 }
 
 beforeEach(() => {
+    played = [];
+    listenerIsCurrent = true;
     state.likedData = {
         playlist: {
             id: "my-liked",
@@ -329,6 +346,64 @@ beforeEach(() => {
     state.isPlaying = false;
     state.unlikePending = false;
     state.currentTrack = null;
+});
+
+test("playlist radio keeps measurements and feedback with the requesting listener", async (t) => {
+    GlobalRegistrator.register();
+    const scope = globalThis as typeof globalThis & {
+        IS_REACT_ACT_ENVIRONMENT?: boolean;
+    };
+    scope.IS_REACT_ACT_ENVIRONMENT = true;
+    t.after(async () => {
+        delete scope.IS_REACT_ACT_ENVIRONMENT;
+        await GlobalRegistrator.unregister();
+    });
+    const { createRoot } = await import("react-dom/client");
+    const { default: MyLiked } =
+        await import("../../app/playlist/my-liked/page");
+    const song = makeTrack("seed", "Seed");
+    state.likedData = {
+        playlist: { id: "my-liked", name: "My Liked" },
+        tracks: [song],
+        total: 1,
+    };
+    const client = new QueryClient();
+    const element = document.createElement("div");
+    const root = createRoot(element);
+    try {
+        await React.act(async () =>
+            root.render(
+                React.createElement(
+                    QueryClientProvider,
+                    { client },
+                    React.createElement(MyLiked),
+                ),
+            ),
+        );
+        const button = element.querySelector<HTMLButtonElement>(
+            '[aria-label="Start playlist radio"]',
+        );
+        assert.ok(button);
+        getRadioTracks.mock.mockImplementationOnce(async () => {
+            throw new Error("Session changed");
+        });
+        for (const reply of ["rejected", "resolved"]) {
+            listenerIsCurrent = true;
+            await React.act(async () => {
+                button.click();
+                listenerIsCurrent = false;
+            });
+            assert.deepEqual(played, [], reply);
+            assert.equal(radioNotice.mock.callCount(), 0, reply);
+        }
+        listenerIsCurrent = true;
+        await React.act(async () => button.click());
+        assert.deepEqual(played, [radioTrack]);
+        assert.equal(radioNotice.mock.callCount(), 1);
+    } finally {
+        await React.act(async () => root.unmount());
+        client.clear();
+    }
 });
 
 test("renders empty-state copy and hides action buttons when there are no tracks", async () => {

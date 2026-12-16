@@ -45,6 +45,7 @@ import {
 } from "@/components/track";
 import { useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@/lib/toast-context";
+import { playPlaylistRadio } from "@/lib/radio/playPlaylistRadio";
 import {
     movePlaylistItemToIndexInCache,
     removePlaylistItemFromCache,
@@ -584,37 +585,8 @@ export default function PlaylistDetailPage() {
         playNow(toAudioTrack(item));
     };
 
-    const handleStartRadio = async () => {
-        try {
-            toast.info("Starting playlist radio...");
-            const response = await api.getRadioTracks("playlist", playlistId);
-            if (response.tracks && response.tracks.length > 0) {
-                const tracks = response.tracks.map(
-                    (t: Record<string, unknown>) => ({
-                        id: t.id as string,
-                        title: t.title as string,
-                        artist: t.artist as { name: string; id?: string },
-                        album: t.album as {
-                            title: string;
-                            coverArt?: string;
-                            id?: string;
-                        },
-                        duration: t.duration as number,
-                    }),
-                );
-                playTracks(tracks, 0);
-                toast.success(`Playing ${tracks.length} radio tracks`);
-            } else {
-                toast.error("No radio tracks found for this playlist");
-            }
-        } catch (error) {
-            sharedFrontendLogger.error(
-                "Failed to start playlist radio:",
-                error,
-            );
-            toast.error("Failed to start playlist radio");
-        }
-    };
+    const handleStartRadio = () =>
+        playPlaylistRadio(playlistId, playTracks, toast);
 
     if (isLoading) {
         return (
