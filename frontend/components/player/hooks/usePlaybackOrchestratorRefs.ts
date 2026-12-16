@@ -54,7 +54,6 @@ function useLoadRefs({
     const cancelledLoadPlayIdRef = useRef<number | null>(null);
     const loadTimeoutRef = useRef<NodeJS.Timeout | null>(null);
     const loadTimeoutRetryCountRef = useRef<number>(0);
-    const seekReloadListenerRef = useRef<(() => void) | null>(null);
     const seekReloadInProgressRef = useRef<boolean>(false);
     // Track when a seek operation is in progress to prevent load effect from interfering
     const isSeekingRef = useRef<boolean>(false);
@@ -78,7 +77,6 @@ function useLoadRefs({
         cancelledLoadPlayIdRef,
         loadTimeoutRef,
         loadTimeoutRetryCountRef,
-        seekReloadListenerRef,
         seekReloadInProgressRef,
         isSeekingRef,
         loadListenerRef,

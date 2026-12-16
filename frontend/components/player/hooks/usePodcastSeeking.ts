@@ -12,10 +12,7 @@ import type { PlaybackOrchestratorRefs } from "./usePlaybackOrchestratorRefs";
 
 type SeekRefs = Pick<
     PlaybackOrchestratorRefs,
-    | "isSeekingRef"
-    | "seekReloadListenerRef"
-    | "seekReloadInProgressRef"
-    | "lastPlayingStateRef"
+    "isSeekingRef" | "seekReloadInProgressRef" | "lastPlayingStateRef"
 >;
 
 interface UsePodcastSeekingOptions {
@@ -67,7 +64,6 @@ function reloadForSeek(seek: Seek) {
         signal.removeEventListener("abort", done);
         audioEngine.off("load", loaded);
         audioEngine.off("loaderror", failed);
-        refs.seekReloadListenerRef.current = null;
         refs.seekReloadInProgressRef.current = false;
         refs.isSeekingRef.current = false;
     };
@@ -81,7 +77,6 @@ function reloadForSeek(seek: Seek) {
     };
     const timeout = setTimeout(failed, AUDIO_LOAD_TIMEOUT_MS);
     signal.addEventListener("abort", done, { once: true });
-    refs.seekReloadListenerRef.current = loaded;
     // A progress refresh reruns the load effect. The seek owns playback
     // until this reload has settled, including across repeated scrubs.
     refs.isSeekingRef.current = true;
@@ -202,18 +197,12 @@ export function usePodcastSeeking({
     useLayoutEffect(() => {
         publish.current = setIsPlaying;
     }, [setIsPlaying]);
-    const {
-        isSeekingRef,
-        seekReloadListenerRef,
-        seekReloadInProgressRef,
-        lastPlayingStateRef,
-    } = refs;
+    const { isSeekingRef, seekReloadInProgressRef, lastPlayingStateRef } = refs;
     useLayoutEffect(() => {
         if (!mediaId || !playbackType) return;
         return watchSeeks(
             {
                 isSeekingRef,
-                seekReloadListenerRef,
                 seekReloadInProgressRef,
                 lastPlayingStateRef,
             },
@@ -224,7 +213,6 @@ export function usePodcastSeeking({
         mediaId,
         playbackType,
         isSeekingRef,
-        seekReloadListenerRef,
         seekReloadInProgressRef,
         lastPlayingStateRef,
     ]);

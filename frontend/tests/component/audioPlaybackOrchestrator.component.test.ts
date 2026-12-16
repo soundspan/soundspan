@@ -16,7 +16,7 @@ type Track = {
     title: string;
     duration?: number;
     filePath?: string;
-    streamSource?: "local" | "tidal" | "youtube";
+    streamSource?: "local" | "peer" | "tidal" | "youtube" | "youtube-direct";
     tidalTrackId?: number;
     youtubeVideoId?: string;
     artist?: { name?: string };
@@ -842,8 +842,12 @@ mock.module("@/lib/api", {
             },
             getTidalStreamUrl: (trackId: number) =>
                 `https://stream.test/tidal/${trackId}`,
-            getYtMusicStreamUrl: (videoId: string) =>
-                `https://stream.test/yt/${videoId}`,
+            getYtMusicStreamUrl: (
+                videoId: string,
+                _quality?: string,
+                usePublic?: boolean,
+            ) =>
+                `https://stream.test/${usePublic ? "public" : "linked"}/${videoId}`,
             getAudiobookStreamUrl: (bookId: string) =>
                 `https://stream.test/audiobook/${bookId}`,
             getPodcastEpisodeStreamUrl: (
@@ -1086,8 +1090,15 @@ mock.module("@/lib/audio", {
     },
 });
 
+let ytLinked = false;
 mock.module("@/hooks/useProviderStatus", {
-    exports: { useProviderStatus: () => ({ status: undefined }) },
+    exports: {
+        useProviderStatus: () => ({
+            status: ytLinked
+                ? { enabled: true, available: true, authenticated: true }
+                : undefined,
+        }),
+    },
 });
 
 mock.module("@tanstack/react-query", {
@@ -1175,6 +1186,7 @@ before(async () => {
 });
 
 beforeEach(() => {
+    ytLinked = false;
     resetHarnessState();
     playbackMachine.state = "IDLE";
 });
@@ -2116,6 +2128,82 @@ test("reports an autoplay intent conflict before sync-pausing a playing engine",
     assert.equal(engine.pauseCalls, 1);
 });
 
+test("keeps the chosen music route when sign-in resolves during a track", async () => {
+    const first = makeTrack("first", {
+        streamSource: "youtube",
+        youtubeVideoId: "video-12345",
+    });
+    const next = makeTrack("next", {
+        streamSource: "youtube",
+        youtubeVideoId: "video-23456",
+    });
+    audioState.queue = [first, next];
+    audioState.currentTrack = first;
+    playbackState.isPlaying = true;
+    renderOrchestrator();
+    await flushAsync();
+    assert.equal(
+        engine.loadCalls[0]?.args[0],
+        "https://stream.test/public/video-12345",
+    );
+    assert.equal(
+        engine.preloadCalls[0]?.url,
+        "https://stream.test/public/video-23456",
+    );
+    engine.emit("load", { durationSec: 210 });
+    ytLinked = true;
+    audioState.currentTrack = { ...first, title: "Refreshed" };
+    rerenderOrchestrator();
+    await flushAsync();
+    assert.equal(engine.loadCalls.length, 1);
+    assert.deepEqual(playbackCalls.setStreamProfile.at(-1), {
+        mode: "direct",
+        sourceType: "ytmusic",
+        codec: "AAC",
+        bitrateKbps: null,
+        youtube: { videoId: "video-12345", usePublic: true },
+    });
+    engine.emit("end");
+    assert.equal(
+        engine.preloadCalls.at(-1)?.url,
+        "https://stream.test/linked/video-23456",
+    );
+    selectTrack([first, next], 1);
+    await flushAsync();
+    assert.equal(
+        engine.loadCalls.at(-1)?.args[0],
+        "https://stream.test/linked/video-23456",
+    );
+    assert.deepEqual(playbackCalls.setStreamProfile.at(-1), {
+        mode: "direct",
+        sourceType: "ytmusic",
+        codec: "AAC",
+        bitrateKbps: null,
+        youtube: { videoId: "video-23456", usePublic: false },
+    });
+});
+
+test("lets the engine detect the format of preloaded peer audio", async () => {
+    playbackState.isPlaying = true;
+    audioState.queue[1] = makeTrack("other", {
+        streamSource: "peer",
+        filePath: "origin.flac",
+    });
+    renderOrchestrator();
+    await flushAsync();
+    assert.equal(
+        engine.preloadCalls[0]?.url,
+        "https://stream.test/direct/other",
+    );
+    assert.equal(engine.preloadCalls[0]?.format, undefined);
+    assert.deepEqual(playbackCalls.setStreamProfile.at(-1), {
+        mode: "direct",
+        sourceType: "local",
+        codec: "MP3",
+        bitrateKbps: null,
+    });
+});
+
 test("loads direct track, applies output state, and syncs play/pause transitions", async () => {
     playbackState.isPlaying = true;
     audioState.currentTrack = makeTrack("direct-track", {
@@ -2189,6 +2277,58 @@ test("native engine startup reaches the client-signal pipeline with neutral tele
         playbackType: "track",
     });
     assert.equal(getServerSignalEvents("player.howler_startup").length, 0);
+});
+
+test("clearing a pending audiobook detaches its resume listener", async () => {
+    audioState.playbackType = "audiobook";
+    audioState.currentTrack = null;
+    audioState.currentAudiobook = {
+        id: "pending",
+        duration: 100,
+        progress: { currentTime: 37 },
+    };
+    renderOrchestrator();
+    await flushAsync();
+    assert.equal(engine.loadCalls.length, 1);
+    audioState.playbackType = null;
+    audioState.currentAudiobook = null;
+    rerenderOrchestrator();
+    await flushAsync();
+    engine.emit("load", { durationSec: 100 });
+    assert.equal(engine.seekCalls.includes(37), false);
+    assert.equal(playbackCalls.setStreamProfile.at(-1), null);
+});
+
+test("unmount during retry delay cannot reopen the stream", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    renderOrchestrator();
+    await flushAsync();
+    t.mock.timers.tick(20_000);
+    assert.equal(engine.loadCalls.length, 1);
+    hookRuntime.unmount();
+    t.mock.timers.tick(350);
+    assert.equal(engine.loadCalls.length, 1);
+});
+
+test("opt-in podcast diagnostics omit the stream URL", async () => {
+    enableWindowMetrics();
+    migratingStorageItems.set("podcast_debug", "1");
+    audioState.playbackType = "podcast";
+    audioState.currentTrack = null;
+    audioState.currentPodcast = { id: "show:episode", duration: 100 };
+    renderOrchestrator();
+    await flushAsync();
+    const log = loggerCalls.info.find(
+        ([message]) => message === "[PodcastDebug] audioEngine.load()",
+    );
+    assert.deepEqual(log, [
+        "[PodcastDebug] audioEngine.load()",
+        { format: "mp3", startTime: 0, loadId: 1, attempt: 1 },
+    ]);
+    assert.equal(
+        JSON.stringify(loggerCalls.info).includes("show:episode"),
+        false,
+    );
 });
 
 test("preempts in-flight load when track switches before initial load settles", async () => {

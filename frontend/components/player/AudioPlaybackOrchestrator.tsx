@@ -5,15 +5,14 @@ import { useAudioVolumeMode } from "@/lib/audio-volume-mode-context";
 import { usePlaybackStatus } from "@/lib/audio-playback-context";
 import { useAudioControls } from "@/lib/audio-controls-context";
 import { PlaybackProgressSnapshot } from "@/components/player/PlaybackProgressSnapshot";
+import { shouldAllowInitialPersistedTrackResume } from "@/lib/audio-load-preemption";
 import {
-    shouldAllowInitialPersistedTrackResume,
-    shouldPreemptInFlightAudioLoad,
-} from "@/lib/audio-load-preemption";
+    beginPlaybackLoad,
+    clearLoadAttempt,
+} from "./hooks/playbackLoadTransition";
 import { api } from "@/lib/api";
 import type { AudioEngineErrorPayload } from "@/lib/audio-engine/types";
-import { resolveNextTrackPreloadDecision } from "@/lib/audio-engine/nextTrackPreloadPolicy";
 import { restartPlaybackProgressConfirmation } from "@/lib/audio-engine/playbackProgressConfirmation";
-import { consumePlaybackAdvanceOrigin } from "@/lib/audio-engine/playbackAdvanceOrigin";
 import { resolveQueueAdvance } from "@/lib/audio/queue-advance-policy";
 import {
     getListenTogetherSessionSnapshot,
@@ -21,10 +20,8 @@ import {
 } from "@/lib/listen-together-session";
 import { shouldAutoMatchVibeAtQueueEnd } from "./autoMatchVibePlayback";
 import {
-    isAdvancePlayIntentFresh,
     resolveLoadAutoplayDecision,
     resolvePlaybackDuration,
-    resolveTrackFormatHint,
     shouldAttemptRecoveryOnUnexpectedPause,
 } from "./audioPlaybackOrchestratorPolicy";
 import { usePlaybackStorage } from "@/lib/playbackStorage";
@@ -34,15 +31,12 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, memo } from "react";
 import { toast } from "sonner";
 import { frontendLogger as sharedFrontendLogger } from "@/lib/logger";
-import {
-    getNextTrackInfo,
-    resolveDirectTrackSourceType,
-} from "@/lib/audio-engine/audioPlaybackTrackPolicy";
+import { resolveDirectTrackSourceType } from "@/lib/audio-engine/audioPlaybackTrackPolicy";
+import { selectPlaybackLoadSource } from "./playbackLoadSource";
 import {
     AUDIO_LOAD_RETRY_DELAY_MS,
     AUDIO_LOAD_TIMEOUT_MS,
     AUDIO_LOAD_TIMEOUT_RETRIES,
-    FORMAT_TO_CODEC,
     STARTUP_AUDIBLE_THRESHOLD_SEC,
     TRACK_END_WATCHDOG_BOUNDARY_SEC,
     UNEXPECTED_PAUSE_RECOVERY_DEBOUNCE_MS,
@@ -95,8 +89,17 @@ export const AudioPlaybackOrchestrator = memo(
             setDownloadProgress,
             setStreamProfile,
         } = usePlaybackStatus();
-        const controls = useAudioControls();
-        const { pause, advanceQueue: next, startVibeMode } = controls;
+        const {
+            pause,
+            advanceQueue: next,
+            startVibeMode,
+            saveProgress,
+        } = useAudioControls();
+        const currentMediaId =
+            currentTrack?.id ||
+            currentAudiobook?.id ||
+            currentPodcast?.id ||
+            null;
         const queryClient = useQueryClient();
         const orchestratorRefs = H.usePlaybackOrchestratorRefs({
             currentTrack,
@@ -120,9 +123,7 @@ export const AudioPlaybackOrchestrator = memo(
             cancelledLoadPlayIdRef,
             loadTimeoutRef,
             loadTimeoutRetryCountRef,
-            seekReloadListenerRef,
             seekReloadInProgressRef,
-            isSeekingRef,
             loadListenerRef,
             loadErrorListenerRef,
             lastPreloadedTrackIdRef,
@@ -226,7 +227,7 @@ export const AudioPlaybackOrchestrator = memo(
                 currentAudiobook,
                 currentPodcast,
                 isBuffering,
-                saveProgress: controls.saveProgress,
+                saveProgress,
             });
         // Refresh event behavior after every render without detaching listeners.
         useLayoutEffect(() => {
@@ -501,63 +502,17 @@ export const AudioPlaybackOrchestrator = memo(
                         audioEngine.seek(0);
                         audioEngine.play();
                     } else {
-                        // Preload before React updates to retain the iOS audio session.
-                        // The track-change load promotes this instance instead of
-                        // creating a redundant stream.
-                        const preloadDecision = resolveNextTrackPreloadDecision(
-                            {
-                                playbackType,
-                                repeatMode,
-                                isListenTogether,
-                                isLoading: isLoadingRef.current,
-                            },
-                        );
-                        if (preloadDecision.shouldPreload) {
-                            const nextTrack = getNextTrackInfo(
-                                queue,
-                                currentIndex,
-                                isShuffle,
-                                shuffleIndices,
-                                repeatMode,
-                            );
-                            if (nextTrack) {
-                                let preloadUrl: string;
-                                if (
-                                    nextTrack.streamSource === "tidal" &&
-                                    nextTrack.tidalTrackId
-                                ) {
-                                    preloadUrl = api.getTidalStreamUrl(
-                                        nextTrack.tidalTrackId,
-                                    );
-                                } else if (
-                                    nextTrack.streamSource === "youtube" &&
-                                    nextTrack.youtubeVideoId
-                                ) {
-                                    preloadUrl = api.getYtMusicStreamUrl(
-                                        nextTrack.youtubeVideoId,
-                                        undefined,
-                                        !ytMusicAuthenticatedRef.current,
-                                    );
-                                } else if (
-                                    nextTrack.streamSource ===
-                                        "youtube-direct" &&
-                                    nextTrack.youtubeVideoId
-                                ) {
-                                    preloadUrl = api.getYouTubeStreamUrl(
-                                        nextTrack.youtubeVideoId,
-                                    );
-                                } else {
-                                    // Local and peer tracks share the
-                                    // library stream route.
-                                    preloadUrl = api.getStreamUrl(nextTrack.id);
-                                }
-                                const preloadFormat =
-                                    resolveTrackFormatHint(nextTrack);
-                                audioEngine.preload(preloadUrl, {
-                                    format: preloadFormat,
-                                });
-                            }
-                        }
+                        H.preloadAtTrackEnd({
+                            playbackType,
+                            repeatMode,
+                            isListenTogether,
+                            isLoading: isLoadingRef.current,
+                            queue,
+                            currentIndex,
+                            isShuffle,
+                            shuffleIndices,
+                            youtubeLinked: ytMusicAuthenticatedRef.current,
+                        });
 
                         const shouldAutoMatchVibe =
                             shouldAutoMatchVibeAtQueueEnd({
@@ -996,266 +951,70 @@ export const AudioPlaybackOrchestrator = memo(
             // even when track and volume updates are committed in the same render.
             outputStateRef.current = { volume, isMuted };
 
-            const currentMediaId =
-                currentTrack?.id ||
-                currentAudiobook?.id ||
-                currentPodcast?.id ||
-                null;
+            const load = beginPlaybackLoad({
+                refs: orchestratorRefs,
+                currentMediaId,
+                trackId:
+                    playbackType === "track"
+                        ? (currentTrack?.id ?? null)
+                        : null,
+                isPlaying,
+                applyCurrentOutputState,
+                markStartupStabilityWindow,
+                setStreamProfile,
+                clearPendingTrackErrorSkip,
+                clearStartupPlaybackRecovery,
+                clearTransientTrackRecovery,
+            });
+            if (!load) return;
+            const { thisLoadId, hasAdvancePlayIntent } = load;
 
-            if (!currentMediaId) {
-                trackEndWatchdogRef.current?.clear();
-                desiredLoadPlayRef.current = null;
-                cancelledLoadPlayIdRef.current = null;
-                wasPlayingWhenHiddenRef.current = false;
-                markStartupStabilityWindow(null, "media_cleared");
-                setStreamProfile(null);
-                clearPendingTrackErrorSkip();
-                clearStartupPlaybackRecovery();
-                clearTransientTrackRecovery(true);
-                if (loadTimeoutRef.current) {
-                    clearTimeout(loadTimeoutRef.current);
-                    loadTimeoutRef.current = null;
-                }
-                loadTimeoutRetryCountRef.current = 0;
-                activeEngineTrackIdRef.current = null;
-                audioEngine.stop();
-                lastTrackIdRef.current = null;
-                isLoadingRef.current = false;
-                playbackStateMachine.forceTransition("IDLE");
-                heartbeatRef.current?.stop();
-                return;
-            }
-
-            const previousMediaId = lastTrackIdRef.current;
-            if (currentMediaId !== previousMediaId) {
-                trackEndWatchdogRef.current?.clear();
-            }
-
-            if (currentMediaId === previousMediaId) {
-                // Skip if a seek operation is in progress - the seek handler will manage playback
-                if (isSeekingRef.current) {
-                    return;
-                }
-
-                // The load-complete handler starts playback; a second play click
-                // here could race it and produce overlapping streams.
-                if (isLoadingRef.current) {
-                    return;
-                }
-
-                const shouldPlay = lastPlayingStateRef.current || isPlaying;
-                const isCurrentlyPlaying = audioEngine.isPlaying();
-
-                if (shouldPlay && !isCurrentlyPlaying) {
-                    applyCurrentOutputState();
-                    audioEngine.play();
-                }
-                return;
-            }
-
-            if (previousMediaId !== null) {
-                // Stop the previous source while the next source resolves.
-                audioEngine.stop();
-                activeEngineTrackIdRef.current = null;
-            }
-
-            if (
-                shouldPreemptInFlightAudioLoad({
-                    currentMediaId,
-                    previousMediaId,
-                    isLoading: isLoadingRef.current,
-                })
-            ) {
-                // Preempt in-flight loads so the new selection is not dropped.
-                clearPendingTrackErrorSkip();
-                clearStartupPlaybackRecovery();
-                clearTransientTrackRecovery(true);
-                if (loadTimeoutRef.current) {
-                    clearTimeout(loadTimeoutRef.current);
-                    loadTimeoutRef.current = null;
-                }
-                if (loadListenerRef.current) {
-                    audioEngine.off("load", loadListenerRef.current);
-                    loadListenerRef.current = null;
-                }
-                if (loadErrorListenerRef.current) {
-                    audioEngine.off("loaderror", loadErrorListenerRef.current);
-                    loadErrorListenerRef.current = null;
-                }
-                if (seekReloadListenerRef.current) {
-                    audioEngine.off("load", seekReloadListenerRef.current);
-                    seekReloadListenerRef.current = null;
-                }
-                seekReloadInProgressRef.current = false;
-                activeEngineTrackIdRef.current = null;
-                audioEngine.stop();
-                isLoadingRef.current = false;
-            }
-
-            if (isLoadingRef.current) return;
-
-            isLoadingRef.current = true;
-            activeEngineTrackIdRef.current = null;
-            activeEngineLoadIdRef.current = -1;
-            lastTrackIdRef.current = currentMediaId;
-            loadIdRef.current += 1;
-            const thisLoadId = loadIdRef.current;
-            desiredLoadPlayRef.current = null;
-            cancelledLoadPlayIdRef.current = null;
-            const hasAdvancePlayIntent = isAdvancePlayIntentFresh(
-                advancePlayIntentAtMsRef.current,
-                Date.now(),
-            );
-            advancePlayIntentAtMsRef.current = null;
-            const advanceOrigin = consumePlaybackAdvanceOrigin();
-            if (advanceOrigin?.origin === "manual") {
-                consecutiveErrorBreakerRef.current.reset();
-            }
-            loadTimeoutRetryCountRef.current = 0;
-            markStartupStabilityWindow(
-                playbackType === "track" ? (currentTrack?.id ?? null) : null,
-                "track_load_started",
-            );
-
-            if (loadTimeoutRef.current) {
-                clearTimeout(loadTimeoutRef.current);
-                loadTimeoutRef.current = null;
-            }
-
-            // Transition state machine to LOADING
-            playbackStateMachine.forceTransition("LOADING");
-
-            let streamUrl: string | null = null;
-            let startTime = 0;
-
+            let trackStart = 0;
             if (playbackType === "track" && currentTrack) {
-                const isInitialTrackLoad = !hasSeenTrackLoadRef.current;
-                if (isInitialTrackLoad) {
-                    hasSeenTrackLoadRef.current = true;
-                }
-
-                // TIDAL streaming takes priority
-                if (
-                    currentTrack.streamSource === "tidal" &&
-                    currentTrack.tidalTrackId
-                ) {
-                    streamUrl = api.getTidalStreamUrl(
-                        currentTrack.tidalTrackId,
-                    );
-                } else if (
-                    currentTrack.streamSource === "youtube" &&
-                    currentTrack.youtubeVideoId
-                ) {
-                    // Prefer authenticated endpoint when user has YT Music OAuth, else public
-                    streamUrl = api.getYtMusicStreamUrl(
-                        currentTrack.youtubeVideoId,
-                        undefined,
-                        !ytMusicAuthenticatedRef.current,
-                    );
-                } else if (
-                    currentTrack.streamSource === "youtube-direct" &&
-                    currentTrack.youtubeVideoId
-                ) {
-                    streamUrl = api.getYouTubeStreamUrl(
-                        currentTrack.youtubeVideoId,
-                    );
-                } else if (currentTrack.streamSource === "peer") {
-                    // Peer tracks stream through the consumer's library
-                    // route; the backend resolves the owning peer and
-                    // applies the stream-time fallback ladder.
-                    streamUrl = api.getStreamUrl(currentTrack.id);
-                } else {
-                    streamUrl = api.getStreamUrl(currentTrack.id);
-                }
-                // Only restore persisted position on initial player boot when
-                // Listen Together playback is not active or pending.
-                const allowPersistedResume =
-                    shouldAllowInitialPersistedTrackResume({
-                        isInitialTrackLoad,
-                        listenTogetherActiveOrPending:
-                            isListenTogetherActiveOrPending(),
-                    });
-                if (allowPersistedResume) {
-                    startTime = readPersistedTrackPosition(
+                const resume = shouldAllowInitialPersistedTrackResume({
+                    isInitialTrackLoad: !hasSeenTrackLoadRef.current,
+                    listenTogetherActiveOrPending:
+                        isListenTogetherActiveOrPending(),
+                });
+                hasSeenTrackLoadRef.current = true;
+                if (resume)
+                    trackStart = readPersistedTrackPosition(
                         keys,
                         currentTrack.id,
                     );
-                }
-            } else if (playbackType === "audiobook" && currentAudiobook) {
-                streamUrl = api.getAudiobookStreamUrl(currentAudiobook.id);
-                startTime = currentAudiobook.progress?.currentTime || 0;
-            } else if (playbackType === "podcast" && currentPodcast) {
-                const [podcastId, episodeId] = currentPodcast.id.split(":");
-                streamUrl = api.getPodcastEpisodeStreamUrl(
-                    podcastId,
-                    episodeId,
-                );
-                startTime = currentPodcast.progress?.currentTime || 0;
-                podcastDebugLog("load podcast", {
-                    currentPodcastId: currentPodcast.id,
-                    podcastId,
-                    episodeId,
-                    title: currentPodcast.title,
-                    podcastTitle: currentPodcast.podcastTitle,
-                    startTime,
-                    loadId: thisLoadId,
-                });
             }
-
-            if (streamUrl) {
+            const source = selectPlaybackLoadSource(
+                {
+                    playbackType,
+                    currentTrack,
+                    currentAudiobook,
+                    currentPodcast,
+                },
+                api,
+                ytMusicAuthenticatedRef.current,
+                trackStart,
+            );
+            if (source?.url) {
+                const { url: streamUrl, startTime, format, profile } = source;
                 setCurrentTime(Math.max(0, startTime));
                 const wasEnginePlayingBeforeLoad = audioEngine.isPlaying();
-                const fallbackDuration =
+                setDuration(
                     currentTrack?.duration ||
-                    currentAudiobook?.duration ||
-                    currentPodcast?.duration ||
-                    0;
-                setDuration(fallbackDuration);
-
-                const format = resolveTrackFormatHint(currentTrack ?? null);
-
-                if (playbackType === "track" && currentTrack) {
-                    setStreamProfile({
-                        mode: "direct",
-                        sourceType: resolveDirectTrackSourceType(currentTrack),
-                        codec:
-                            (format ? FORMAT_TO_CODEC[format] : null) ?? null,
-                        bitrateKbps: null,
-                    });
-                } else {
-                    setStreamProfile(null);
-                }
-
-                const clearLoadListeners = () => {
-                    if (loadListenerRef.current) {
-                        audioEngine.off("load", loadListenerRef.current);
-                        loadListenerRef.current = null;
-                    }
-                    if (loadErrorListenerRef.current) {
-                        audioEngine.off(
-                            "loaderror",
-                            loadErrorListenerRef.current,
-                        );
-                        loadErrorListenerRef.current = null;
-                    }
-                };
+                        currentAudiobook?.duration ||
+                        currentPodcast?.duration ||
+                        0,
+                );
+                setStreamProfile(profile);
 
                 let capturedLoadPlayIntent: DesiredLoadPlayIntent | null = null;
 
                 const startLoadAttempt = () => {
-                    clearLoadListeners();
-
-                    if (loadTimeoutRef.current) {
-                        clearTimeout(loadTimeoutRef.current);
-                        loadTimeoutRef.current = null;
-                    }
-
                     if (
                         loadIdRef.current !== thisLoadId ||
                         !isLoadingRef.current
-                    ) {
+                    )
                         return;
-                    }
+                    clearLoadAttempt(orchestratorRefs);
 
                     const deferAutoplay = startTime > 0;
                     if (!capturedLoadPlayIntent) {
@@ -1318,8 +1077,8 @@ export const AudioPlaybackOrchestrator = memo(
 
                     if (playbackType === "podcast" && currentPodcast) {
                         podcastDebugLog("audioEngine.load()", {
-                            url: streamUrl,
                             format,
+                            startTime,
                             loadId: thisLoadId,
                             attempt: loadTimeoutRetryCountRef.current + 1,
                         });
@@ -1383,14 +1142,12 @@ export const AudioPlaybackOrchestrator = memo(
                             }
                         }
 
-                        clearLoadListeners();
+                        clearLoadAttempt(orchestratorRefs);
                     };
 
                     const handleLoadError = (loadError?: unknown) => {
-                        if (loadTimeoutRef.current) {
-                            clearTimeout(loadTimeoutRef.current);
-                            loadTimeoutRef.current = null;
-                        }
+                        if (loadIdRef.current !== thisLoadId) return;
+                        clearLoadAttempt(orchestratorRefs);
                         const loadErrorMessage =
                             loadError instanceof Error
                                 ? loadError.message
@@ -1423,8 +1180,6 @@ export const AudioPlaybackOrchestrator = memo(
                                 { duration: 5000 },
                             );
                         }
-
-                        clearLoadListeners();
                     };
 
                     loadListenerRef.current = handleLoaded;
@@ -1448,14 +1203,10 @@ export const AudioPlaybackOrchestrator = memo(
                             sharedFrontendLogger.warn(
                                 `[AudioPlaybackOrchestrator] Audio load timed out after ${AUDIO_LOAD_TIMEOUT_MS}ms; retrying (${retryAttempt}/${AUDIO_LOAD_TIMEOUT_RETRIES})`,
                             );
-                            clearLoadListeners();
-                            if (loadTimeoutRef.current) {
-                                clearTimeout(loadTimeoutRef.current);
-                                loadTimeoutRef.current = null;
-                            }
+                            clearLoadAttempt(orchestratorRefs);
                             audioEngine.stop();
                             playbackStateMachine.forceTransition("LOADING");
-                            setTimeout(() => {
+                            loadTimeoutRef.current = setTimeout(() => {
                                 if (
                                     loadIdRef.current !== thisLoadId ||
                                     !isLoadingRef.current
@@ -1480,17 +1231,13 @@ export const AudioPlaybackOrchestrator = memo(
                         });
                         setIsPlaying(false);
                         setIsBuffering(false);
-                        clearLoadListeners();
-                        loadTimeoutRef.current = null;
+                        clearLoadAttempt(orchestratorRefs);
                     }, AUDIO_LOAD_TIMEOUT_MS);
                 };
 
                 startLoadAttempt();
             } else {
-                if (loadTimeoutRef.current) {
-                    clearTimeout(loadTimeoutRef.current);
-                    loadTimeoutRef.current = null;
-                }
+                clearLoadAttempt(orchestratorRefs);
                 loadTimeoutRetryCountRef.current = 0;
                 isLoadingRef.current = false;
                 activeEngineTrackIdRef.current = null;
@@ -1541,11 +1288,7 @@ export const AudioPlaybackOrchestrator = memo(
         H.usePodcastSeeking({
             refs: orchestratorRefs,
             playbackType,
-            mediaId:
-                currentTrack?.id ||
-                currentAudiobook?.id ||
-                currentPodcast?.id ||
-                null,
+            mediaId: currentMediaId,
             setIsPlaying,
         });
         H.useProgressPersistence({
