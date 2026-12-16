@@ -2321,8 +2321,10 @@ test("opt-in podcast diagnostics omit the stream URL", async () => {
     const log = loggerCalls.info.find(
         ([message]) => message === "[PodcastDebug] audioEngine.load()",
     );
-    assert.ok(log);
-    assert.equal(JSON.stringify(log).includes("https://stream.test/"), false);
+    assert.deepEqual(log, [
+        "[PodcastDebug] audioEngine.load()",
+        { format: "mp3", startTime: 0, loadId: 1, attempt: 1 },
+    ]);
     assert.equal(
         JSON.stringify(loggerCalls.info).includes("show:episode"),
         false,
