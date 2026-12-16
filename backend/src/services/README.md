@@ -15,6 +15,10 @@ Standalone `findFirst`, `findUnique`, `findMany`, `count` and `aggregate` calls 
 
 Writes, transaction callbacks and other client operations run once. A connection failure can hide a successful commit. Check durable state before resubmitting a failed write. Only the workflow that can establish idempotency may decide to replay it.
 
+## Podcast refresh
+
+The feed parser runs outside a database transaction. The refresh service retries only the initial read. It checks the stored URL, validators and refresh timestamp when updating a podcast. Feed metadata and episode inserts commit together. A concurrent change rejects the response. Fetch the current state before retrying an interrupted refresh.
+
 ## Service Modules
 
 | Service File | Area |
@@ -201,6 +205,7 @@ Writes, transaction callbacks and other client operations run once. A connection
 | `backend/src/services/playbackTrace.ts` | Playback telemetry |
 | `backend/src/services/podcastCache.ts` | Core |
 | `backend/src/services/podcastDownload.ts` | Core |
+| `backend/src/services/podcastFeedRefresh.ts` | Conditional RSS refresh and episode insertion |
 | `backend/src/services/programmaticPlaylistArtistCap.ts` | Core |
 | `backend/src/services/programmaticPlaylists.ts` | Programmatic playlist compatibility façade |
 | `backend/src/services/programmaticPlaylists/activityMixes.ts` | Party, chill, workout, and focus mixes |

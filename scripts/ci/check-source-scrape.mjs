@@ -38,7 +38,6 @@ export const BASELINE = Object.freeze({
     "backend/src/__tests__/prismaBinaryTargetContract.test.ts": 10,
     "backend/src/__tests__/workerSchedulerClaimContract.test.ts": 9,
     "backend/src/__tests__/workerStartupMaintenanceQueueContract.test.ts": 20,
-    "backend/src/routes/__tests__/podcastsRefreshPrismaRetryCompat.test.ts": 7,
     "backend/tests-integration/vibeSearchPostgres.integration.test.ts": 3,
 });
 

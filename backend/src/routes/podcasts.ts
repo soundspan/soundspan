@@ -2,11 +2,13 @@ import { Router } from "express";
 import { z } from "zod";
 import { logger } from "../utils/logger";
 import { requireAuth, requireAuthOrToken } from "../middleware/auth";
-import { prisma, Prisma } from "../utils/db";
+import { prisma } from "../utils/db";
+import { rssParserService } from "../services/rssParser";
 import {
-    rssParserService,
-    RSSFeedNotModifiedError,
-} from "../services/rssParser";
+    refreshPodcastFeed,
+    resolveParsedFeedMetadata,
+    MissingPodcastError,
+} from "../services/podcastFeedRefresh";
 import { podcastCacheService } from "../services/podcastCache";
 import { parseRangeHeader } from "../utils/rangeParser";
 import {
@@ -17,7 +19,10 @@ import {
 import axios from "axios";
 import fs from "fs";
 import pLimit from "p-limit";
-import { sendRouteError } from "../utils/routeErrorResponse";
+import {
+    sendRouteError,
+    sendInternalRouteError,
+} from "../utils/routeErrorResponse";
 import { sendFileFromRoot } from "../utils/sendFileFromRoot";
 import { config } from "../config";
 import { asyncHandler } from "../middleware/asyncHandler";
@@ -25,7 +30,7 @@ import { sendFeatureDisabled } from "../utils/featureGate";
 
 const router = Router();
 const ITUNES_DISCOVER_TIMEOUT_MS = 10000;
-const PODCAST_PRISMA_RETRY_ATTEMPTS = 3;
+const podcastRefreshLog = logger.child("PodcastRefresh");
 const MAX_AUDIO_REDIRECTS = 5;
 const MAX_PODCAST_DISCOVERY_GENRES = 7;
 const MAX_PODCAST_GENRES_QUERY_LENGTH = 64;
@@ -255,60 +260,6 @@ async function openSafeAudioStream(
     }
 }
 
-function isRetryablePodcastPrismaError(error: unknown): boolean {
-    if (error instanceof Prisma.PrismaClientKnownRequestError) {
-        return ["P1001", "P1002", "P1017", "P2024", "P2037"].includes(
-            error.code,
-        );
-    }
-
-    if (error instanceof Prisma.PrismaClientRustPanicError) {
-        return true;
-    }
-
-    if (error instanceof Prisma.PrismaClientUnknownRequestError) {
-        const message = error.message || "";
-        return (
-            message.includes("Response from the Engine was empty") ||
-            message.includes("Engine has already exited")
-        );
-    }
-
-    const message =
-        error instanceof Error ? error.message : String(error ?? "");
-    return (
-        message.includes("Response from the Engine was empty") ||
-        message.includes("Engine has already exited") ||
-        message.includes("Can't reach database server") ||
-        message.includes("Connection reset")
-    );
-}
-
-async function withPodcastPrismaRetry<T>(
-    operationName: string,
-    operation: () => Promise<T>,
-): Promise<T> {
-    for (let attempt = 1; ; attempt += 1) {
-        try {
-            return await operation();
-        } catch (error) {
-            if (
-                !isRetryablePodcastPrismaError(error) ||
-                attempt === PODCAST_PRISMA_RETRY_ATTEMPTS
-            ) {
-                throw error;
-            }
-
-            logger.warn(
-                `[Podcast/Prisma] ${operationName} failed (attempt ${attempt}/${PODCAST_PRISMA_RETRY_ATTEMPTS}), retrying`,
-                error,
-            );
-            await prisma.$connect().catch(() => {});
-            await new Promise((resolve) => setTimeout(resolve, 250 * attempt));
-        }
-    }
-}
-
 function describeAxiosError(error: unknown): string {
     if (!axios.isAxiosError(error)) {
         if (error instanceof Error) return error.message;
@@ -322,19 +273,6 @@ function describeAxiosError(error: unknown): string {
     return status
         ? `${code} (HTTP ${status}): ${message}`
         : `${code}: ${message}`;
-}
-
-function resolveParsedFeedMetadata(feedData: {
-    feedMetadata?: { etag?: string; lastModified?: string };
-    etag?: string;
-    lastModified?: string;
-}): { etag?: string; lastModified?: string } {
-    return (
-        feedData.feedMetadata ?? {
-            etag: feedData.etag,
-            lastModified: feedData.lastModified,
-        }
-    );
 }
 
 /**
@@ -1301,35 +1239,26 @@ router.delete("/:id/unsubscribe", async (req, res) => {
  * GET /podcasts/:id/refresh
  * Manually refresh podcast feed to check for new episodes
  */
-router.get("/:id/refresh", async (req, res) => {
-    try {
-        const { id } = req.params;
-
-        logger.debug(`\n [PODCAST] Refresh request`);
-        logger.debug(`   Podcast ID: ${id}`);
-
-        const result = await refreshPodcastFeed(id);
-
-        logger.debug(
-            `   Refresh complete. ${result.newEpisodesCount} new episodes added.`,
-        );
-
-        res.json({
-            success: true,
-            newEpisodesCount: result.newEpisodesCount,
-            totalEpisodes: result.totalEpisodes,
-            message: `Found ${result.newEpisodesCount} new episodes`,
-        });
-    } catch (error: any) {
-        if (error.message?.includes("not found")) {
-            return res.status(404).json({ error: "Podcast not found" });
+router.get(
+    "/:id/refresh",
+    asyncHandler<{ id: string }>(async (req, res) => {
+        try {
+            const { newEpisodesCount, totalEpisodes } =
+                await refreshPodcastFeed(req.params.id);
+            return res.json({
+                success: true,
+                newEpisodesCount,
+                totalEpisodes,
+                message: `Found ${newEpisodesCount} new episodes`,
+            });
+        } catch (error) {
+            if (error instanceof MissingPodcastError)
+                return sendRouteError(res, 404, "Podcast not found");
+            podcastRefreshLog.error("Podcast refresh failed");
+            return sendInternalRouteError(res, "Failed to refresh podcast");
         }
-        logger.error("Error refreshing podcast:", error);
-        res.status(500).json({
-            error: "Failed to refresh podcast",
-        });
-    }
-});
+    }),
+);
 
 /**
  * @openapi
@@ -2323,129 +2252,8 @@ router.get("/episodes/:episodeId/cover", async (req, res) => {
     }
 });
 
-/**
- * Refresh a single podcast feed -- shared logic used by both the route handler
- * and the enrichment worker's automatic refresh phase.
- */
-export async function refreshPodcastFeed(
-    podcastId: string,
-): Promise<{ newEpisodesCount: number; totalEpisodes: number }> {
-    const podcast = await withPodcastPrismaRetry(
-        "refreshPodcastFeed.podcast.findUnique",
-        () => prisma.podcast.findUnique({ where: { id: podcastId } }),
-    );
-    if (!podcast) throw new Error(`Podcast ${podcastId} not found`);
-
-    const requestHeaders: Record<string, string> = {};
-    if (podcast.feedEtag) {
-        requestHeaders["if-none-match"] = podcast.feedEtag;
-    }
-    if (podcast.feedLastModified) {
-        requestHeaders["if-modified-since"] = podcast.feedLastModified;
-    }
-
-    let feedData;
-    try {
-        feedData = await rssParserService.parseFeed(
-            podcast.feedUrl,
-            Object.keys(requestHeaders).length > 0
-                ? { headers: requestHeaders }
-                : {},
-        );
-    } catch (error) {
-        if (error instanceof RSSFeedNotModifiedError) {
-            await withPodcastPrismaRetry(
-                "refreshPodcastFeed.podcast.update",
-                () =>
-                    prisma.podcast.update({
-                        where: { id: podcastId },
-                        data: {
-                            feedEtag: error.etag ?? podcast.feedEtag ?? null,
-                            feedLastModified:
-                                error.lastModified ??
-                                podcast.feedLastModified ??
-                                null,
-                            lastRefreshed: new Date(),
-                        },
-                    }),
-            );
-
-            return {
-                newEpisodesCount: 0,
-                totalEpisodes: podcast.episodeCount,
-            };
-        }
-        throw error;
-    }
-
-    if ("notModified" in feedData && feedData.notModified) {
-        await withPodcastPrismaRetry("refreshPodcastFeed.podcast.update", () =>
-            prisma.podcast.update({
-                where: { id: podcastId },
-                data: {
-                    lastRefreshed: new Date(),
-                },
-            }),
-        );
-
-        return {
-            newEpisodesCount: 0,
-            totalEpisodes: podcast.episodeCount,
-        };
-    }
-
-    const { podcast: podcastData, episodes } = feedData;
-    const feedMetadata = resolveParsedFeedMetadata(feedData);
-
-    await withPodcastPrismaRetry("refreshPodcastFeed.podcast.update", () =>
-        prisma.podcast.update({
-            where: { id: podcastId },
-            data: {
-                title: podcastData.title,
-                author: podcastData.author,
-                description: podcastData.description,
-                imageUrl: podcastData.imageUrl,
-                language: podcastData.language,
-                explicit: podcastData.explicit || false,
-                episodeCount: episodes.length,
-                feedEtag: feedMetadata.etag ?? null,
-                feedLastModified: feedMetadata.lastModified ?? null,
-                lastRefreshed: new Date(),
-            },
-        }),
-    );
-
-    if (episodes.length === 0) {
-        return { newEpisodesCount: 0, totalEpisodes: episodes.length };
-    }
-
-    const createResult = await withPodcastPrismaRetry(
-        "refreshPodcastFeed.podcastEpisode.createMany",
-        () =>
-            prisma.podcastEpisode.createMany({
-                data: episodes.map((ep) => ({
-                    podcastId,
-                    guid: ep.guid,
-                    title: ep.title,
-                    description: ep.description,
-                    audioUrl: ep.audioUrl,
-                    duration: ep.duration,
-                    publishedAt: ep.publishedAt,
-                    episodeNumber: ep.episodeNumber,
-                    season: ep.season,
-                    imageUrl: ep.imageUrl,
-                    fileSize: ep.fileSize,
-                    mimeType: ep.mimeType,
-                })),
-                skipDuplicates: true,
-            }),
-    );
-
-    return {
-        newEpisodesCount: createResult.count,
-        totalEpisodes: episodes.length,
-    };
-}
+/** Shared refresh entry point for the enrichment worker and route callers. */
+export { refreshPodcastFeed };
 
 interface RefreshAllResult {
     podcastId: string;

@@ -39,7 +39,7 @@ const BASELINE = Object.freeze({
     "backend/src/routes/playlistImport.ts": 8,
     "backend/src/routes/playlists.ts": 14,
     "backend/src/routes/plays.ts": 4,
-    "backend/src/routes/podcasts.ts": 17,
+    "backend/src/routes/podcasts.ts": 16,
     "backend/src/routes/recommendations.ts": 4,
     "backend/src/routes/releases.ts": 4,
     "backend/src/routes/search.ts": 4,
@@ -68,9 +68,8 @@ const LEAK_BASELINE = Object.freeze({
     "backend/src/routes/playlistImport.ts": 2,
     // playlists.ts remaining 1: prefix-guarded ensureRemoteTrack validation message (code-owned 400 detail).
     "backend/src/routes/playlists.ts": 1,
-    // podcasts.ts remaining 2: Prisma-retry classification helper (~L83) and logger-only describeAxiosError (~L133); neither reaches a response body.
-    // podcasts.ts +1: retry classification's ternary-consequent error.message (~L108); frozen under the ratchet-widening (slice-X1) scope guard.
-    "backend/src/routes/podcasts.ts": 3,
+    // podcasts.ts has one logger-only error.message use in describeAxiosError.
+    "backend/src/routes/podcasts.ts": 1,
     // soulseek.ts at zero for the property-value pattern; the admin-gated direct-download 404 still forwards result.error as the sendRouteError message (admin-only surface, slice-J follow-up).
     "backend/src/routes/soulseek.ts": 0,
     // subsonic/mediaRetrieval.ts +1: cover-fetch failure classification's ternary-consequent error.message; frozen under the ratchet-widening (slice-X1) scope guard.
