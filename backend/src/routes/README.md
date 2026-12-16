@@ -111,7 +111,7 @@ route file is intentionally incremental (per touched file), not a big-bang.
 | `backend/src/routes/routeParamName.ts`     | Shared route-parameter name helper; not a router                                                      |
 | `backend/src/routes/search.ts`             | `/api/search`                                                                                         |
 | `backend/src/routes/scrobbling.ts`         | `/api/scrobbling` (per-user Last.fm and ListenBrainz connection lifecycle)                            |
-| `backend/src/routes/settings.ts`           | `/api/settings`                                                                                       |
+| `backend/src/routes/settings.ts`           | `/api/settings` (listener preferences and profile metadata, excludes stored provider credentials)       |
 | `backend/src/routes/shareLinks.ts`         | `/api/share-links`                                                                                    |
 | `backend/src/routes/social.ts`             | `/api/social`                                                                                         |
 | `backend/src/routes/soulseek.ts`           | `/api/soulseek`                                                                                       |

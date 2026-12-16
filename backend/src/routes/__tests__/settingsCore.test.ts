@@ -38,6 +38,7 @@ jest.mock("../../middleware/auth", () => ({
 
 jest.mock("../../utils/logger", () => ({
     logger: {
+        child: jest.fn(() => jest.requireMock("../../utils/logger").logger),
         debug: jest.fn(),
         info: jest.fn(),
         warn: jest.fn(),
@@ -47,6 +48,10 @@ jest.mock("../../utils/logger", () => ({
 
 jest.mock("../../utils/db", () => ({
     prisma: {
+        $transaction: jest.fn(
+            async (operation: (tx: unknown) => Promise<unknown>) =>
+                operation(jest.requireMock("../../utils/db").prisma),
+        ),
         userSettings: {
             findUnique: jest.fn(),
             create: jest.fn(),
@@ -103,6 +108,14 @@ const mockMulterSingle = jest.fn(
                 );
             }
 
+            if (uploadError === "UNEXPECTED") {
+                return cb(
+                    new MockMulterError(
+                        "LIMIT_UNEXPECTED_FILE",
+                        "private-upload-marker",
+                    ),
+                );
+            }
             if (uploadError === "GENERIC") {
                 return cb(new Error("upload failed"));
             }
@@ -207,6 +220,8 @@ const processedImageBuffer = Buffer.from("processed-image");
 describe("settings routes integration", () => {
     beforeEach(() => {
         jest.clearAllMocks();
+        mockUserSettingsCreate.mockReset();
+        mockUserSettingsFindUnique.mockReset();
 
         mockUserSettingsFindUnique.mockResolvedValue(existingSettings);
         mockUserSettingsCreate.mockImplementation(async ({ data }) => ({
@@ -256,6 +271,125 @@ describe("settings routes integration", () => {
         });
     });
 
+    it.each(["read", "create", "update"])(
+        "returns only preference fields on %s",
+        async (operation) => {
+            const privateFields = {
+                tidalOAuthJson: "synthetic-tidal",
+                ytMusicOAuthJson: "synthetic-youtube",
+                futurePrivateValue: "other-marker",
+            };
+            const row = { ...existingSettings, ...privateFields };
+            const updating = operation === "update";
+            const creating = operation === "create";
+            mockUserSettingsFindUnique.mockResolvedValue(creating ? null : row);
+            mockUserSettingsCreate.mockResolvedValue(row);
+            mockUserSettingsUpsert.mockResolvedValue(row);
+            const endpoint = request(app);
+            const result = await (
+                updating
+                    ? endpoint
+                          .post("/api/settings")
+                          .send({ ...privateFields, shareOnlinePresence: true })
+                    : endpoint.get("/api/settings")
+            ).set(AUTH_HEADER, AUTH_VALUE);
+            expect(result.status).toBe(200);
+            expect(Object.keys(result.body).sort()).toEqual(
+                [
+                    ...Object.keys(existingSettings),
+                    "displayName",
+                    ...(updating ? [] : ["hasProfilePicture"]),
+                ].sort(),
+            );
+            expect(result.body).toMatchObject(existingSettings);
+            expect(result.headers["cache-control"]).toContain("no-store");
+            const reads = updating
+                ? [mockUserSettingsUpsert]
+                : creating
+                  ? [mockUserSettingsFindUnique, mockUserSettingsCreate]
+                  : [mockUserSettingsFindUnique];
+            for (const read of reads) {
+                expect(
+                    Object.keys(read.mock.calls[0][0].select).sort(),
+                ).toEqual(Object.keys(existingSettings).sort());
+            }
+            if (updating)
+                expect(mockUserSettingsUpsert.mock.calls[0][0].update).toEqual({
+                    shareOnlinePresence: true,
+                });
+        },
+    );
+
+    it.each(["read", "update"])(
+        "does not expose storage diagnostics on %s",
+        async (operation) => {
+            const diagnostic = new Error("private-database-marker");
+            const write = operation === "update";
+            (write
+                ? mockUserSettingsUpsert
+                : mockUserSettingsFindUnique
+            ).mockRejectedValueOnce(diagnostic);
+            const endpoint = request(app);
+            const res = await (
+                write
+                    ? endpoint.post("/api/settings").send({ wifiOnly: true })
+                    : endpoint.get("/api/settings")
+            ).set(AUTH_HEADER, AUTH_VALUE);
+            expect(res.status).toBe(500);
+            expect(JSON.stringify(res.body)).not.toContain(diagnostic.message);
+            const { logger } = jest.requireMock("../../utils/logger");
+            expect(logger.error).toHaveBeenCalledTimes(1);
+            expect(logger.error.mock.calls[0]).toEqual([expect.any(String)]);
+            expect(logger.error.mock.calls[0][0]).not.toContain(
+                diagnostic.message,
+            );
+        },
+    );
+
+    it("keeps missing preferences unmodified when the profile read fails", async () => {
+        mockUserSettingsFindUnique.mockResolvedValue(null);
+        mockUserCount.mockRejectedValueOnce(new Error("unavailable"));
+        const response = await request(app)
+            .get("/api/settings")
+            .set(AUTH_HEADER, AUTH_VALUE);
+        expect(response.status).toBe(500);
+        expect(mockUserSettingsCreate).not.toHaveBeenCalled();
+    });
+
+    it("reads the winning preferences once when two first visits race", async () => {
+        mockUserSettingsFindUnique
+            .mockResolvedValueOnce(null)
+            .mockResolvedValueOnce({
+                ...existingSettings,
+                tidalOAuthJson: "private-marker",
+            });
+        mockUserSettingsCreate.mockRejectedValueOnce(
+            Object.assign(new Error("conflict"), { code: "P2002" }),
+        );
+        const response = await request(app)
+            .get("/api/settings")
+            .set(AUTH_HEADER, AUTH_VALUE);
+        expect(response.status).toBe(200);
+        expect(response.body).toMatchObject(existingSettings);
+        expect(response.body).not.toHaveProperty("tidalOAuthJson");
+        expect(mockUserSettingsFindUnique).toHaveBeenCalledTimes(2);
+        expect(mockUserSettingsCreate).toHaveBeenCalledTimes(1);
+        expect(mockUserSettingsFindUnique.mock.calls[1][0]).toEqual(
+            mockUserSettingsFindUnique.mock.calls[0][0],
+        );
+    });
+
+    it("does not retry other default creation failures", async () => {
+        mockUserSettingsFindUnique.mockResolvedValueOnce(null);
+        mockUserSettingsCreate.mockRejectedValueOnce(new Error("unavailable"));
+        const response = await request(app)
+            .get("/api/settings")
+            .set(AUTH_HEADER, AUTH_VALUE);
+        expect(response.status).toBe(500);
+        expect(mockUserSettingsCreate).toHaveBeenCalledTimes(1);
+        expect(mockUserSettingsFindUnique).toHaveBeenCalledTimes(1);
+    });
+
     it("creates default settings when none exist", async () => {
         mockUserSettingsFindUnique.mockResolvedValueOnce(null);
         mockUserFindUnique.mockResolvedValueOnce({ displayName: null });
@@ -266,6 +400,7 @@ describe("settings routes integration", () => {
 
         expect(res.status).toBe(200);
         expect(mockUserSettingsCreate).toHaveBeenCalledWith({
+            select: expect.objectContaining({ userId: true }),
             data: {
                 userId: "user-1",
                 playbackQuality: "medium",
@@ -290,7 +425,7 @@ describe("settings routes integration", () => {
     });
 
     it("updates settings and normalizes displayName", async () => {
-        mockUserFindUnique.mockResolvedValueOnce({ displayName: "Mary Jane" });
+        mockUserUpdate.mockResolvedValueOnce({ displayName: "Mary Jane" });
 
         const res = await request(app)
             .post("/api/settings")
@@ -304,6 +439,7 @@ describe("settings routes integration", () => {
 
         expect(res.status).toBe(200);
         expect(mockUserSettingsUpsert).toHaveBeenCalledWith({
+            select: expect.objectContaining({ userId: true }),
             where: { userId: "user-1" },
             create: {
                 userId: "user-1",
@@ -317,7 +453,9 @@ describe("settings routes integration", () => {
                 showTidalExplore: true,
             },
         });
+        expect(mockUserFindUnique).not.toHaveBeenCalled();
         expect(mockUserUpdate).toHaveBeenCalledWith({
+            select: { displayName: true },
             where: { id: "user-1" },
             data: { displayName: "Mary Jane" },
         });
@@ -344,12 +482,24 @@ describe("settings routes integration", () => {
 
         expect(res.status).toBe(200);
         expect(mockUserSettingsUpsert).toHaveBeenCalledWith({
+            select: expect.objectContaining({ userId: true }),
             where: { userId: "user-1" },
             create: { userId: "user-1", wifiOnly: false },
             update: { wifiOnly: false },
         });
         expect(res.body).not.toHaveProperty("sharePresenceToPeers");
         expect(res.body).not.toHaveProperty("sharePlaylistsToPeers");
+    });
+
+    it("waits for both settings and the profile to commit before clearing the quality cache", async () => {
+        mockUserUpdate.mockRejectedValueOnce(new Error("failed profile write"));
+        const res = await request(app)
+            .post("/api/settings")
+            .set(AUTH_HEADER, AUTH_VALUE)
+            .send({ displayName: "Name", tidalStreamingQuality: "LOSSLESS" });
+        expect(res.status).toBe(500);
+        expect(mockClearUserQualityCache).not.toHaveBeenCalled();
+        expect(prisma.$transaction).toHaveBeenCalledTimes(1);
     });
 
     it("clears the TIDAL quality cache when tidalStreamingQuality is updated", async () => {
@@ -390,6 +540,65 @@ describe("settings routes integration", () => {
         expect(mockCleanupAll).toHaveBeenCalledTimes(1);
     });
 
+    it.each(["upload", "delete", "cleanup"])(
+        "keeps %s diagnostics out of settings logs",
+        async (action) => {
+            const error = new Error("private-operation-marker");
+            const cleanup = action === "cleanup";
+            if (cleanup) mockCleanupAll.mockRejectedValueOnce(error);
+            else mockUserUpdate.mockRejectedValueOnce(error);
+            const endpoint =
+                action === "delete"
+                    ? request(app).delete("/api/settings/profile-picture")
+                    : request(app).post(
+                          cleanup
+                              ? "/api/settings/cleanup-stale-jobs"
+                              : "/api/settings/profile-picture",
+                      );
+            const result = await endpoint
+                .set(AUTH_HEADER, AUTH_VALUE)
+                .set(ADMIN_HEADER, ADMIN_VALUE);
+            expect(result.status).toBe(500);
+            expect(JSON.stringify(result.body)).not.toContain(error.message);
+            const { logger } = jest.requireMock("../../utils/logger");
+            expect(logger.error.mock.calls).toEqual([[expect.any(String)]]);
+            expect(logger.error.mock.calls[0][0]).not.toContain(error.message);
+        },
+    );
+
+    it.each([
+        ["UNEXPECTED", "Upload failed"],
+        ["GENERIC", "Upload failed"],
+        ["LIMIT_FILE_SIZE", "File too large. Maximum 5MB."],
+    ])("returns a safe upload error for %s", async (code, message) => {
+        const res = await request(app)
+            .post("/api/settings/profile-picture")
+            .set(AUTH_HEADER, AUTH_VALUE)
+            .set("x-test-upload-error", code);
+        expect(res.status).toBe(400);
+        expect(res.body).toEqual({ error: message });
+        expect(mockUserUpdate).not.toHaveBeenCalled();
+    });
+
+    it.each(["read", "update"])(
+        "rejects an unrelated settings row on %s",
+        async (operation) => {
+            const row = { ...existingSettings, userId: "different-listener" };
+            mockUserSettingsFindUnique.mockResolvedValue(row);
+            mockUserSettingsUpsert.mockResolvedValue(row);
+            const endpoint = request(app);
+            const res = await (
+                operation === "read"
+                    ? endpoint.get("/api/settings")
+                    : endpoint
+                          .post("/api/settings")
+                          .send({ offlineEnabled: true })
+            ).set(AUTH_HEADER, AUTH_VALUE);
+            expect(res.status).toBe(500);
+            expect(JSON.stringify(res.body)).not.toContain(row.userId);
+        },
+    );
+
     it("rejects invalid profile picture file types", async () => {
         const res = await request(app)
             .post("/api/settings/profile-picture")
@@ -420,6 +629,7 @@ describe("settings routes integration", () => {
         expect(mockSharpPipeline.rotate).toHaveBeenCalled();
         expect(mockSharpPipeline.jpeg).toHaveBeenCalledWith({ quality: 85 });
         expect(mockUserUpdate).toHaveBeenCalledWith({
+            select: { id: true },
             where: { id: "user-1" },
             data: { profilePicture: new Uint8Array(processedImageBuffer) },
         });
@@ -433,6 +643,7 @@ describe("settings routes integration", () => {
         expect(res.status).toBe(200);
         expect(res.body).toEqual({ success: true });
         expect(mockUserUpdate).toHaveBeenCalledWith({
+            select: { id: true },
             where: { id: "user-1" },
             data: { profilePicture: null },
         });

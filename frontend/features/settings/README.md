@@ -74,7 +74,7 @@ Start-here guide for `frontend/features/settings`.
 | `hooks/useSystemSettings.ts` | hooks |
 | `hooks/useTwoFactor.ts` | hooks |
 | `lastFmScrobblingCopy.ts` | root |
-| `types.ts` | root |
+| `types.ts` | Listener preferences and profile metadata. The [settings API](../../lib/api/userSettings.ts) discards provider credentials and excludes read-only fields from updates. |
 
 ## Update Rule
 
