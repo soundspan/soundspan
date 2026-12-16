@@ -66,6 +66,112 @@ def configure_service_logger(
     return logger
 
 
+_REQUEST_LOGGERS = ("uvicorn.access", "uvicorn.error", "uvicorn.asgi", "httpx")
+_REQUEST_METHODS = frozenset(("GET", "HEAD", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"))
+
+
+def _method(value: object) -> str:
+    return value if isinstance(value, str) and value in _REQUEST_METHODS else "OTHER"
+
+
+def _status(value: object) -> int | None:
+    return value if type(value) is int and 100 <= value <= 599 else None
+
+
+def _access_summary(record: logging.LogRecord) -> bool:
+    args = record.args
+    if not isinstance(args, tuple) or len(args) != 5:
+        return False
+    code = _status(args[4])
+    if code is None:
+        return False
+    version = args[3] if args[3] in ("1.0", "1.1", "2", "3") else "-"
+    # Uvicorn's AccessFormatter unpacks all five fields, even with a custom format.
+    record.msg = '%s - "%s %s HTTP/%s" %d'
+    record.args = ("-", _method(args[1]), "-", version, code)
+    return True
+
+
+def _client_summary(record: logging.LogRecord) -> bool:
+    args = record.args
+    if not isinstance(args, tuple) or len(args) != 5:
+        return False
+    code = _status(args[3])
+    if code is None:
+        return False
+    record.msg = "HTTP %s status %d"
+    record.args = (_method(args[0]), code)
+    return True
+
+
+_SERVER_MESSAGES = frozenset(
+    (
+        "Server started",
+        "Waiting for application startup.",
+        "Application startup complete.",
+        "Application startup failed. Exiting.",
+        "Shutting down",
+        "Waiting for application shutdown.",
+        "Application shutdown complete.",
+        "Application shutdown failed. Exiting.",
+        "Invalid HTTP request received.",
+    )
+)
+
+
+def _server_summary(record: logging.LogRecord) -> bool:
+    # WebSocket events use this logger even on HTTP-only apps. Never pass
+    # unrecognized messages, request parameters or preformatted tracebacks.
+    message = record.msg if isinstance(record.msg, str) else ""
+    if message in _SERVER_MESSAGES:
+        record.args = ()
+        return True
+    if message in ("Started server process [%d]", "Finished server process [%d]"):
+        args = record.args
+        return isinstance(args, tuple) and len(args) == 1 and type(args[0]) is int
+    record.args = ()
+    if message.startswith("Uvicorn running on "):
+        record.msg = "Uvicorn listening"
+    elif record.levelno >= logging.ERROR:
+        record.msg = "ASGI server error"
+    elif record.levelno >= logging.WARNING:
+        record.msg = "ASGI server warning"
+    else:
+        return False
+    return True
+
+
+class _RequestLogFilter(logging.Filter):
+    """Keep transport outcomes without formatting request data or exception chains."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        """Sanitize records before server and application handlers receive them."""
+        if record.name == "uvicorn.asgi":
+            return False
+        record.exc_info = record.exc_text = record.stack_info = None
+        for key in ("message", "color_message", "request_line", "client_addr", "status_code"):
+            record.__dict__.pop(key, None)
+        if record.name == "uvicorn.error":
+            return _server_summary(record)
+        if record.name == "uvicorn.access":
+            return _access_summary(record)
+        if record.name == "httpx":
+            return _client_summary(record)
+        return True
+
+
+def install_request_log_filters() -> None:
+    """Apply request-safe logging to each emitting logger once per sidecar process."""
+    # HTTP Core children inherit their level and can include redirect headers in DEBUG.
+    transport = logging.getLogger("httpcore")
+    if transport.level < logging.WARNING:
+        transport.setLevel(logging.WARNING)
+    for name in _REQUEST_LOGGERS:
+        logger = logging.getLogger(name)
+        if not any(isinstance(item, _RequestLogFilter) for item in logger.filters):
+            logger.addFilter(_RequestLogFilter())
+
+
 def with_log_context(logger: logging.Logger, **context: Any) -> logging.LoggerAdapter[Any]:
     """Attach persistent context fields to all emitted records."""
     return logging.LoggerAdapter(logger, context)

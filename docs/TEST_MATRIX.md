@@ -184,6 +184,7 @@ Programmatic playlist service behavior is covered by
 | Provider | Test Path | Targeted Command |
 | --- | --- | --- |
 | YouTube Music search | `services/ytmusic-streamer/tests/test_search_parsing.py` | `pytest services/ytmusic-streamer/tests/test_search_parsing.py -q` |
+| Shared request and stream logs | `services/ytmusic-streamer/tests/test_request_logging.py` | `pytest services/ytmusic-streamer/tests/test_request_logging.py -q` |
 | DCLAP ONNX | `services/vibe-provider-dclap/tests/` | `pytest services/vibe-provider-dclap/tests -q` |
 
 ### Frontend Tests

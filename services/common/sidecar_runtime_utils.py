@@ -21,6 +21,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.requests import Request
 
 from . import environment as _environment
+from .logging_utils import install_request_log_filters
 
 DEFAULT_STREAM_CONNECT_TIMEOUT = 30.0
 DEFAULT_STREAM_READ_TIMEOUT = 300.0
@@ -129,6 +130,7 @@ class ThreadSafeRatePacer:
 
 def register_error_handlers(app: FastAPI, logger: logging.Logger) -> None:
     """Register consistent, sanitized JSON error responses for a sidecar app."""
+    install_request_log_filters()
 
     @app.exception_handler(StarletteHTTPException)
     async def handle_http_exception(
@@ -161,16 +163,10 @@ def register_error_handlers(app: FastAPI, logger: logging.Logger) -> None:
 
     @app.exception_handler(Exception)
     async def handle_unhandled_error(
-        request: Request,
-        exc: Exception,
+        _request: Request,
+        _exc: Exception,
     ) -> JSONResponse:
-        logger.error(
-            "Unhandled error on %s %s: %s",
-            request.method,
-            request.url.path,
-            exc,
-            exc_info=True,  # noqa: LOG014 -- registered handler always runs with an active exception
-        )
+        # Starlette re-raises after sending this response. Uvicorn logs it once.
         return JSONResponse(
             {"error": "Internal Server Error"},
             status_code=500,
@@ -288,12 +284,8 @@ async def build_range_proxy_response(
         try:
             async for chunk in upstream.aiter_bytes(chunk_size=65536):
                 yield chunk
-        except (httpx.HTTPError, httpx.StreamError, httpx.ReadError) as exc:
-            logger.warning(
-                "Upstream read error during range stream for %s: %s",
-                log_context,
-                exc,
-            )
+        except (httpx.HTTPError, httpx.StreamError):
+            logger.warning("Upstream range stream interrupted")
         finally:
             await upstream.aclose()
             await client.aclose()
@@ -325,8 +317,8 @@ def build_full_proxy_response(
                 async with client.stream("GET", stream_url, headers=request_headers) as response:
                     async for chunk in response.aiter_bytes(chunk_size=65536):
                         yield chunk
-            except (httpx.HTTPError, httpx.StreamError, httpx.ReadError) as exc:
-                logger.error("Upstream stream error for %s: %s", log_context, exc)
+            except (httpx.HTTPError, httpx.StreamError):
+                logger.error("Upstream audio stream interrupted")
                 return
 
     return StreamingResponse(

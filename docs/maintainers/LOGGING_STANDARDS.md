@@ -37,6 +37,8 @@ Shared logging guidance for runtime code in `soundspan`.
 - Shared logger module: `services/common/logging_utils.py`
 - Preferred setup: `configure_service_logger(service_name, ...)`
 - Preferred decorators: `log_exceptions(...)`, `log_timing(...)`
+- Sidecars that use `register_error_handlers` install request log filters for Uvicorn and HTTPX. Log only a recognized method, HTTP version and status from access records. Omit addresses, WebSocket paths, query strings and upstream URLs. Suppress ASGI traces and inherited HTTP Core debug output. Keep recognized server lifecycle events. Unknown server warning and error templates retain their severity with a generic message.
+- Starlette propagates unexpected exceptions to Uvicorn after sending the generic error response. Keep a single server error without exception text, stack, notes or chained failures. Use fixed failure categories for stream errors. Keep exception decorators away from request and provider data.
 
 ## Maintenance Rule
 
