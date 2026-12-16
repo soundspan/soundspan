@@ -653,6 +653,41 @@ test("an old clipboard completion cannot launch the device link after switching 
     assert.equal(opened.mock.callCount(), 0);
 });
 
+for (const changed of [ready, { ...disconnected, available: false }]) {
+    test(
+        "TIDAL retires a hidden device code when " +
+            (changed.available ? "linked elsewhere" : "unavailable"),
+        async (t) => {
+            status = async () => disconnected;
+            let polls = 0;
+            poll = async () => {
+                polls++;
+                return { status: "pending" };
+            };
+            const opened = t.mock.method(window, "open", () => null);
+            const late = Promise.withResolvers<void>();
+            t.mock.method(navigator.clipboard, "writeText", () => late.promise);
+            const { node, client, settled } = await mount(t, true);
+            await settled();
+            await press(node, "Connect");
+            await until(() => !!node.querySelector("code"));
+            await React.act(async () => {
+                client.setQueryData(
+                    queryKeys.tidalStreamingStatus("listener-a"),
+                    changed,
+                );
+            });
+            await until(() => !node.querySelector("code"));
+            await React.act(async () => late.resolve());
+            assert.equal(opened.mock.callCount(), 0);
+            await React.act(async () => {
+                await wait(1100);
+            });
+            assert.equal(polls, 0);
+        },
+    );
+}
+
 test("a consumed device code stops polling on a terminal connection failure", async (t) => {
     status = async () => disconnected;
     let requests = 0;

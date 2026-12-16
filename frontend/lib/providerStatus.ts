@@ -35,11 +35,26 @@ export function createProviderStatusCacheEntry(
     };
 }
 
+/** Keep unavailable results short-lived so a visit can recover after a failed check. */
+export function providerStatusTtl(
+    provider: StreamingProvider,
+    status: RemoteProviderStatus | null | undefined,
+) {
+    return isRemoteProviderConnected(status ?? undefined, provider === "tidal")
+        ? PROVIDER_STATUS_POSITIVE_TTL_MS
+        : PROVIDER_STATUS_NEGATIVE_TTL_MS;
+}
+
+/** Streaming services used to fill missing library tracks. */
+export type StreamingProvider = "tidal" | "youtube";
+
 /** Availability flags shared by both streaming providers. */
 export interface RemoteProviderStatus {
     enabled: boolean;
     available: boolean;
     authenticated: boolean;
+    credentialsConfigured?: boolean;
+    oauthConfigured?: boolean;
 }
 
 /** TIDAL requires a personal sign-in. YouTube Music also supports public matching. */

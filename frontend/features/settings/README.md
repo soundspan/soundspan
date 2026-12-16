@@ -50,7 +50,7 @@ Start-here guide for `frontend/features/settings`.
 | `components/sections/TidalStreamingSection.tsx` | Listener-specific device linking. Successful provider changes retire cached TIDAL matches and Explore data in this browser and refresh active status reads. |
 | `components/sections/UserManagementSection.tsx` | components |
 | `components/sections/usePurgeProgress.ts` | components |
-| `components/sections/YouTubeMusicSection.tsx` | components |
+| `components/sections/YouTubeMusicSection.tsx` | System OAuth settings and optional listener sign-in. Public playback stays available without a personal connection. |
 | `components/ui/ConnectionCard.tsx` | components |
 | `components/ui/DeviceAuthLinkPanel.tsx` | components |
 | `components/ui/index.ts` | components |
@@ -68,9 +68,10 @@ Start-here guide for `frontend/features/settings`.
 | `hooks/settingsHydration.ts` | hooks |
 | `hooks/useAPIKeys.ts` | hooks |
 | `hooks/useConnectionTest.ts` | hooks |
+| `hooks/useListenerProviderLink.ts` | Link and disconnect the current listener. Retire pending clipboard and timer work when the provider state changes. |
+| `hooks/useProviderDeviceAuth.ts` | Provider-specific link validation, browser session ownership and poll outcomes for TIDAL and YouTube Music |
 | `hooks/useSettingsData.ts` | hooks |
 | `hooks/useSystemSettings.ts` | hooks |
-| `hooks/useTidalDeviceAuth.ts` | Device link and timer checks, web session ownership and poll outcomes for TIDAL sign-in |
 | `hooks/useTwoFactor.ts` | hooks |
 | `lastFmScrobblingCopy.ts` | root |
 | `types.ts` | root |

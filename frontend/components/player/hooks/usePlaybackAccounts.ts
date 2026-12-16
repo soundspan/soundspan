@@ -1,5 +1,6 @@
 import { useCallback, useEffect, type MutableRefObject } from "react";
-import { api } from "@/lib/api";
+import { useProviderStatus } from "@/hooks/useProviderStatus";
+import { isRemoteProviderConnected } from "@/lib/providerStatus";
 import { getListenTogetherSessionSnapshot } from "@/lib/listen-together-session";
 import { AUTO_MATCH_VIBE_RETRY_COOLDOWN_MS } from "@/lib/audio-engine/audioPlaybackOrchestratorConstants";
 import { frontendLogger as sharedFrontendLogger } from "@/lib/logger";
@@ -9,33 +10,14 @@ import type { PlaybackOrchestratorRefs } from "./usePlaybackOrchestratorRefs";
 export function useYtMusicAuth(
     ytMusicAuthenticatedRef: MutableRefObject<boolean>,
 ): void {
-    // Fetch YouTube Music auth status on mount and whenever the user
-    // connects/disconnects their YT Music account via settings.
+    const { status } = useProviderStatus("youtube");
+    const connected = isRemoteProviderConnected(status, true);
     useEffect(() => {
-        const refreshYtAuth = () => {
-            api.getYtMusicStatus()
-                .then((status) => {
-                    ytMusicAuthenticatedRef.current =
-                        !!status.enabled &&
-                        !!status.available &&
-                        !!status.authenticated;
-                })
-                .catch(() => {
-                    ytMusicAuthenticatedRef.current = false;
-                });
+        ytMusicAuthenticatedRef.current = connected;
+        return () => {
+            ytMusicAuthenticatedRef.current = false;
         };
-        refreshYtAuth();
-        if (typeof window !== "undefined") {
-            window.addEventListener("ytmusic-auth-changed", refreshYtAuth);
-            return () => {
-                window.removeEventListener(
-                    "ytmusic-auth-changed",
-                    refreshYtAuth,
-                );
-            };
-        }
-        // eslint-disable-next-line react-hooks/exhaustive-deps -- Preserve the relocated ref access and original hook scheduling.
-    }, []);
+    }, [connected, ytMusicAuthenticatedRef]);
 }
 
 interface UseAutoMatchVibeOptions {

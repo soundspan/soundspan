@@ -18,13 +18,15 @@ export function WithYtMusic<TBase extends ApiClientConstructor>(Base: TBase) {
 
         // ── YouTube Music ──────────────────────────────────────────────
 
-        async getYtMusicStatus(): Promise<{
+        /** Read public playback availability and personal library connection state. */
+        async getYtMusicStatus(signal?: AbortSignal): Promise<{
             enabled: boolean;
             available: boolean;
             authenticated: boolean;
             credentialsConfigured: boolean;
+            oauthConfigured?: boolean;
         }> {
-            return this.request(`/ytmusic/status`);
+            return this.request("/ytmusic/status", { signal });
         }
 
         async initiateYtMusicAuth(): Promise<{

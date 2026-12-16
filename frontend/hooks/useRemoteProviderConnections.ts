@@ -1,9 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "@/lib/api";
-import { queryKeys } from "@/lib/queryKeys";
+import { useProviderStatus } from "./useProviderStatus";
 import {
     isRemoteProviderConnected,
     type RemoteProviderStatus,
@@ -20,9 +17,6 @@ export interface RemoteProviderConnections {
     any: boolean;
 }
 
-const STATUS_STALE_MS = 5 * 60 * 1000;
-const YT_AUTH_CHANGED_EVENT = "ytmusic-auth-changed";
-
 /** Combines both provider statuses into one connection summary. */
 export function deriveRemoteProviderConnections(
     tidal: RemoteProviderStatus | undefined,
@@ -37,33 +31,15 @@ export function deriveRemoteProviderConnections(
     };
 }
 
-function useRefreshYtMusicStatusOnAuthChange(): void {
-    const queryClient = useQueryClient();
-    useEffect(() => {
-        const refresh = () => {
-            void queryClient.invalidateQueries({
-                queryKey: queryKeys.ytMusicStatus(),
-            });
-        };
-        window.addEventListener(YT_AUTH_CHANGED_EVENT, refresh);
-        return () => window.removeEventListener(YT_AUTH_CHANGED_EVENT, refresh);
-    }, [queryClient]);
-}
-
 /**
  * Reports which streaming providers are connected for the current user.
  * Both report "not connected" while their status is loading.
  */
 export function useRemoteProviderConnections(): RemoteProviderConnections {
     const tidalStatus = useTidalStatus();
-    const ytMusicStatus = useQuery({
-        queryKey: queryKeys.ytMusicStatus(),
-        queryFn: () => api.getYtMusicStatus(),
-        staleTime: STATUS_STALE_MS,
-    });
-    useRefreshYtMusicStatusOnAuthChange();
+    const ytMusicStatus = useProviderStatus("youtube");
     return deriveRemoteProviderConnections(
         tidalStatus.status,
-        ytMusicStatus.data,
+        ytMusicStatus.status,
     );
 }

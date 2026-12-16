@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 import { InlineStatus } from "@/components/ui/InlineStatus";
 import { api } from "@/lib/api";
-import { useTidalDeviceAuth } from "../../hooks/useTidalDeviceAuth";
+import { useProviderDeviceAuth } from "../../hooks/useProviderDeviceAuth";
 import { tidalQualityOptions } from "./tidalQuality";
 import { useConnectionTest } from "@/features/settings/hooks/useConnectionTest";
 
@@ -54,7 +54,7 @@ function adminConnection(result: AdminResult) {
 function useDownloadAuth(onUpdate: TidalCardProps["onUpdate"]) {
     const [message, setMessage] = useState("");
     const confirmed = useRef<ReturnType<typeof adminConnection>>(null);
-    const flow = useTidalDeviceAuth({
+    const flow = useProviderDeviceAuth("tidal", {
         initiate: () => api.tidalDeviceAuth(),
         exchange: (code) => api.tidalPollAuth(code),
         confirm: (result) => {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState } from "react";
 import {
     DeviceAuthLinkPanel,
     SettingsSection,
@@ -11,9 +11,12 @@ import {
     IntegrationCard,
 } from "../ui";
 import { UserSettings, SystemSettings } from "../../types";
-import { api } from "@/lib/api";
-import { createFrontendLogger } from "@/lib/logger";
-import { useDeviceAuthPolling } from "@/hooks/useDeviceAuthPolling";
+import {
+    useProviderStatus,
+    useRefreshProviderStatus,
+} from "@/hooks/useProviderStatus";
+import { isRemoteProviderConnected } from "@/lib/providerStatus";
+import { useListenerProviderLink } from "../../hooks/useListenerProviderLink";
 // lucide-react 1.x removed brand icons (Youtube included); SquarePlay is the closest generic stand-in.
 import {
     CheckCircle,
@@ -23,8 +26,6 @@ import {
     ChevronDown,
     ChevronRight,
 } from "lucide-react";
-
-const logger = createFrontendLogger("Settings.YouTubeMusicSection");
 
 // ── Admin Section: enable/disable toggle (system-wide) ─────────────
 
@@ -147,200 +148,63 @@ interface YouTubeMusicCardProps {
     onUpdate: (updates: Partial<UserSettings>) => void;
 }
 
-/**
- * Renders the YouTubeMusicCard component.
- */
-export function YouTubeMusicCard({
-    settings,
-    onUpdate,
-}: YouTubeMusicCardProps) {
-    const [status, setStatus] = useState<{
-        enabled: boolean;
-        available: boolean;
-        authenticated: boolean;
-        credentialsConfigured: boolean;
-        oauthConfigured?: boolean;
-    } | null>(null);
-    const [statusLoading, setStatusLoading] = useState(true);
-    const [error, setError] = useState<string | null>(null);
-    const [success, setSuccess] = useState<string | null>(null);
-
-    const [copied, setCopied] = useState(false);
-
-    const checkStatus = useCallback(async () => {
-        setStatusLoading(true);
-        try {
-            const res = await api.getYtMusicStatus();
-            setStatus(res);
-        } catch {
-            setStatus({
-                enabled: false,
-                available: false,
-                authenticated: false,
-                credentialsConfigured: false,
-            });
-        } finally {
-            setStatusLoading(false);
-        }
-    }, []);
-
-    // Check status on mount
-    useEffect(() => {
-        void checkStatus();
-    }, [checkStatus]);
-
-    const initiateAuth = useCallback(async () => {
-        const r = await api.initiateYtMusicAuth();
-        return {
-            deviceCode: r.device_code,
-            verificationUri: r.verification_url,
-            userCode: r.user_code,
-            pollIntervalMs: (r.interval || 5) * 1000,
-            expiresAtMs: Date.now() + r.expires_in * 1000,
-        };
-    }, []);
-
-    const pollAuth = useCallback(async (deviceCode: string) => {
-        const r = await api.pollYtMusicAuth(deviceCode);
-        if (r.status === "success") return { status: "success" } as const;
-        if (r.status === "error") {
-            return {
-                status: "error",
-                message: r.error || "Authorization failed. Please try again.",
-            } as const;
-        }
-        return { status: "pending" } as const;
-    }, []);
-
-    const handleSessionStarted = useCallback(
-        async (session: { userCode?: string; verificationUri: string }) => {
-            try {
-                await navigator.clipboard.writeText(session.userCode || "");
-                setCopied(true);
-                setTimeout(() => setCopied(false), 3000);
-            } catch {
-                // Clipboard is optional.
-            }
-            window.open(
-                session.verificationUri,
-                "_blank",
-                "noopener,noreferrer",
-            );
-        },
-        [],
+/** Retire pending sign-in work when the active listener changes. */
+export function YouTubeMusicCard(props: YouTubeMusicCardProps) {
+    const connection = useProviderStatus("youtube");
+    return (
+        <ListenerCard
+            key={connection.userId}
+            {...props}
+            connection={connection}
+        />
     );
+}
 
-    const handleAuthSuccess = useCallback(() => {
-        setSuccess("YouTube Music account connected successfully!");
-        setError(null);
-        void checkStatus();
-        window.dispatchEvent(new Event("ytmusic-auth-changed"));
-    }, [checkStatus]);
+type Connection = ReturnType<typeof useProviderStatus>;
+type Link = ReturnType<typeof useListenerProviderLink>;
 
-    const {
-        phase: authState,
-        session: authSession,
-        error: authError,
-        timeLeftSeconds: timeLeft,
-        start: startAuthentication,
-        cancel: cancelAuthentication,
-    } = useDeviceAuthPolling({
-        initiate: initiateAuth,
-        poll: pollAuth,
-        onSessionStarted: handleSessionStarted,
-        onSuccess: handleAuthSuccess,
-        expiredMessage: "The sign-in code has expired. Please try again.",
-        startErrorMessage:
-            "Failed to start authentication. Check admin credentials.",
-    });
-    const userCode = authSession?.userCode || "";
-    const verificationUrl = authSession?.verificationUri || "";
-    const polling = authState === "polling";
-
-    const handleLinkAccount = useCallback(async () => {
-        setError(null);
-        setSuccess(null);
-        await startAuthentication();
-    }, [startAuthentication]);
-
-    const handleCancelLink = useCallback(() => {
-        cancelAuthentication();
-        setError(null);
-    }, [cancelAuthentication]);
-
-    const handleClearAuth = async () => {
-        try {
-            await api.clearYtMusicAuth();
-            setStatus((prev) =>
-                prev ? { ...prev, authenticated: false } : prev,
-            );
-            setSuccess(null);
-            setError(null);
-            window.dispatchEvent(new Event("ytmusic-auth-changed"));
-        } catch (err) {
-            logger.error("Failed to clear YouTube Music auth", { error: err });
-        }
-    };
-
-    const handleCopyCode = async () => {
-        if (!userCode) return;
-        try {
-            await navigator.clipboard.writeText(userCode);
-            setCopied(true);
-            setTimeout(() => setCopied(false), 2000);
-        } catch {
-            // Fallback for non-secure contexts
-            const textarea = document.createElement("textarea");
-            textarea.value = userCode;
-            document.body.appendChild(textarea);
-            textarea.select();
-            document.execCommand("copy");
-            document.body.removeChild(textarea);
-            setCopied(true);
-            setTimeout(() => setCopied(false), 2000);
-        }
-    };
-
-    const qualityOptions = [
-        { value: "LOW", label: "Low (64 kbps)" },
-        { value: "MEDIUM", label: "Medium (128 kbps)" },
-        { value: "HIGH", label: "High (256 kbps)" },
-        { value: "LOSSLESS", label: "Lossless (best available)" },
-    ];
-
-    // Derived card state
-    const isConnected = !!status?.authenticated;
-    const isActive = !!status?.enabled && !!status?.available;
-    const canLinkAccount = !!(
-        status?.oauthConfigured ?? status?.credentialsConfigured
+function canLink({ status, available }: Connection) {
+    return (
+        available &&
+        (status?.oauthConfigured ?? status?.credentialsConfigured) === true
     );
-    const isDisabled = !!status && (!status.enabled || !status.available);
-    const disabledReason =
-        status && !status.enabled
-            ? "Not enabled. Ask your administrator to enable it."
-            : status && !status.available
-              ? "YouTube Music service is not running"
-              : undefined;
-    // Always expanded so the Explore toggle remains accessible after disconnect
-    const isExpanded = true;
+}
 
-    const statusText = statusLoading
-        ? "Checking..."
-        : isConnected
-          ? "Connected"
-          : isActive
-            ? "Active"
-            : "Not connected";
+function cardState(connection: Connection, link: Link) {
+    const { status, available, isStatusResolved } = connection;
+    const connected = isRemoteProviderConnected(status, true);
+    const configured = canLink(connection);
+    const reason = !status
+        ? "Could not check YouTube Music availability"
+        : !status.enabled
+          ? "Not enabled. Ask your administrator to enable it."
+          : !status.available
+            ? "YouTube Music service is not running"
+            : undefined;
+    return {
+        connected,
+        disabled: isStatusResolved && !!reason,
+        disabledReason: reason,
+        statusText: !isStatusResolved
+            ? "Checking..."
+            : connected
+              ? "Connected"
+              : available
+                ? "Active"
+                : "Not connected",
+        statusColor: !isStatusResolved ? "gray" : available ? "green" : "red",
+        isLoading:
+            !isStatusResolved || link.busy || link.flow.phase === "loading",
+        onConnect:
+            configured && link.flow.phase !== "polling"
+                ? link.start
+                : undefined,
+        onDisconnect: link.disconnect,
+    } as const;
+}
 
-    const statusColor: "green" | "red" | "gray" = statusLoading
-        ? "gray"
-        : isDisabled
-          ? "red"
-          : isConnected || isActive
-            ? "green"
-            : "red";
-
-    const warningBanner = (
+function WarningBanner() {
+    return (
         <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2">
             <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
             <p className="text-xs text-amber-200/80">
@@ -350,114 +214,129 @@ export function YouTubeMusicCard({
             </p>
         </div>
     );
+}
 
+function GoogleDevicePanel({ link }: { link: Link }) {
+    const { session, phase } = link.flow;
+    const userCode = session?.userCode;
+    if (!userCode || phase !== "polling") {
+        if (link.error || phase === "loading") return null;
+        return (
+            <p className="text-sm text-gray-400">
+                Link your Google account for personal library access (optional).
+            </p>
+        );
+    }
     return (
-        <IntegrationCard
-            icon={<SquarePlay className="w-5 h-5 text-red-500" />}
-            title="YouTube Music"
-            statusText={statusText}
-            statusColor={statusColor}
-            connected={isConnected}
-            onConnect={canLinkAccount ? handleLinkAccount : undefined}
-            onDisconnect={handleClearAuth}
-            isLoading={statusLoading || authState === "loading"}
-            expanded={isExpanded}
-            disabled={isDisabled}
-            disabledReason={disabledReason}
-            warning={warningBanner}
-        >
-            {/* Account linking hint when OAuth is available but not linked */}
-            {!isConnected &&
-                canLinkAccount &&
-                status?.available &&
-                !polling &&
-                !authError &&
-                !error &&
-                !success && (
-                    <p className="text-sm text-gray-400">
-                        Link your Google account for personal library access
-                        (optional).
-                    </p>
-                )}
+        <DeviceAuthLinkPanel
+            userCode={userCode}
+            verificationUrl={session.verificationUri}
+            timeLeftSeconds={link.flow.timeLeftSeconds}
+            copied={link.copy.copied}
+            onCopyCode={() => void link.copy.copy(userCode)}
+            onCancel={link.cancel}
+            introText="Open the Google sign-in page if it didn't open automatically."
+            pasteInstruction="Paste this code on the Google page"
+            signInInstruction={
+                <>
+                    Sign in with your Google account and click{" "}
+                    <strong className="text-white">Allow</strong>
+                </>
+            }
+            openLinkLabel="Open Google Sign-In Page"
+        />
+    );
+}
 
-            {/* Device Code Auth Flow (not authenticated) */}
-            {!isConnected && status?.available && canLinkAccount && (
-                <div className="space-y-3">
-                    {/* In linking flow — show device code + verification URL */}
-                    {userCode && verificationUrl && polling && (
-                        <DeviceAuthLinkPanel
-                            userCode={userCode}
-                            verificationUrl={verificationUrl}
-                            timeLeftSeconds={timeLeft}
-                            copied={copied}
-                            onCopyCode={handleCopyCode}
-                            onCancel={handleCancelLink}
-                            introText="A Google sign-in page should have opened. If it didn't, click the link below."
-                            pasteInstruction="Paste this code on the Google page"
-                            signInInstruction={
-                                <>
-                                    Sign in with your Google account and click{" "}
-                                    <strong className="text-white">
-                                        Allow
-                                    </strong>
-                                </>
-                            }
-                            openLinkLabel="Open Google Sign-In Page"
-                        />
-                    )}
+const qualityOptions = [
+    { value: "LOW", label: "Low (64 kbps)" },
+    { value: "MEDIUM", label: "Medium (128 kbps)" },
+    { value: "HIGH", label: "High (256 kbps)" },
+    { value: "LOSSLESS", label: "Lossless (best available)" },
+];
 
-                    {(authError || error) && (
-                        <div className="flex items-start gap-2 text-sm text-red-400">
-                            <XCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
-                            <span>{authError || error}</span>
-                        </div>
-                    )}
-
-                    {success && (
-                        <div className="flex items-center gap-2 text-sm text-green-400">
-                            <CheckCircle className="w-4 h-4 flex-shrink-0" />
-                            <span>{success}</span>
-                        </div>
-                    )}
-                </div>
-            )}
-
-            {/* Success message (shown when already authenticated) */}
-            {isConnected && success && (
-                <div className="flex items-center gap-2 text-sm text-green-400 mb-2">
-                    <CheckCircle className="w-4 h-4 flex-shrink-0" />
-                    <span>{success}</span>
-                </div>
-            )}
-
-            {/* Explore Page Toggle */}
+function Preferences({
+    settings,
+    onUpdate,
+    connected,
+}: YouTubeMusicCardProps & { connected: boolean }) {
+    return (
+        <>
             <SettingsRow
                 label="Show on Explore Page"
                 description="Display YouTube Music shelves, charts, and moods on the Explore page"
             >
                 <SettingsToggle
                     checked={settings.showYtMusicExplore}
-                    onChange={(v) => onUpdate({ showYtMusicExplore: v })}
+                    onChange={(value) =>
+                        onUpdate({ showYtMusicExplore: value })
+                    }
                 />
             </SettingsRow>
-
-            {/* Quality Selection */}
-            {isConnected && (
+            {connected && (
                 <SettingsRow
                     label="Streaming Quality"
                     description="Audio quality for YouTube Music streams"
                 >
                     <SettingsSelect
                         value={settings.ytMusicQuality}
-                        onChange={(v) =>
+                        onChange={(value) =>
                             onUpdate({
                                 ytMusicQuality:
-                                    v as UserSettings["ytMusicQuality"],
+                                    value as UserSettings["ytMusicQuality"],
                             })
                         }
                         options={qualityOptions}
                     />
                 </SettingsRow>
+            )}
+        </>
+    );
+}
+
+function ListenerCard({
+    connection,
+    ...props
+}: YouTubeMusicCardProps & { connection: Connection }) {
+    const refresh = useRefreshProviderStatus("youtube");
+    const linked = isRemoteProviderConnected(connection.status, true);
+    const link = useListenerProviderLink(
+        "youtube",
+        refresh,
+        connection.isStatusResolved && (linked || !canLink(connection)),
+    );
+    const state = cardState(connection, link);
+    return (
+        <IntegrationCard
+            icon={<SquarePlay className="w-5 h-5 text-red-500" />}
+            title="YouTube Music"
+            {...state}
+            expanded
+            warning={<WarningBanner />}
+        >
+            {!state.connected && canLink(connection) && (
+                <GoogleDevicePanel link={link} />
+            )}
+            {link.error && (
+                <div
+                    role="alert"
+                    className="flex items-start gap-2 text-sm text-red-400"
+                >
+                    <XCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                    <span>{link.error}</span>
+                </div>
+            )}
+            {state.connected && link.success && (
+                <div
+                    role="status"
+                    className="flex items-center gap-2 text-sm text-green-400 mb-2"
+                >
+                    <CheckCircle className="w-4 h-4 flex-shrink-0" />
+                    <span>{link.success}</span>
+                </div>
+            )}
+            {connection.available && (
+                <Preferences {...props} connected={state.connected} />
             )}
         </IntegrationCard>
     );

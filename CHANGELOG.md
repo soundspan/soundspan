@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Settings, Library and the player share YouTube Music status for the signed-in listener. Signing out clears personal playback access. TIDAL and YouTube Music sign-in stop opening links and polling when the code expires, the listener changes or the connection finishes elsewhere.
 - TIDAL browse pages check the linked account before reusing saved results. Changing accounts or signing out prevents a previous account’s playlists and mixes from appearing. Simultaneous requests for the same page share one lookup.
 - TIDAL sign-in stops on rejected codes and account changes. Disabling TIDAL stops a pending admin sign-in. Both download and streaming settings honor requests from TIDAL to poll less frequently.
 - TIDAL sign-in and session checks use bounded network requests. A renewal timeout or provider outage keeps the saved session available. Sign-out stops pending restore retries. Sign-in errors omit provider messages and credential payloads.

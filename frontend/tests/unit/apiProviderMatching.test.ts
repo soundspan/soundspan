@@ -3,14 +3,15 @@ import { after, test } from "node:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { ApiClientCore } from "../../lib/api/core";
 import { WithTidal } from "../../lib/api/tidal";
+import { WithYtMusic } from "../../lib/api/ytmusic";
 import { WithLibrary } from "../../lib/api/library";
 
 GlobalRegistrator.register();
 after(() => GlobalRegistrator.unregister());
-class Client extends WithTidal(WithLibrary(ApiClientCore)) {}
+class Client extends WithYtMusic(WithTidal(WithLibrary(ApiClientCore))) {}
 const song = { artist: "Artist", title: "Title" };
 
-test("cancelled status, album and TIDAL matching reads never start a request", async (t) => {
+test("cancelled status, mapping and provider requests never reach the network", async (t) => {
     const client = new Client("http://soundspan.test");
     const stop = new AbortController();
     const fetch = t.mock.method(globalThis, "fetch", async () =>
@@ -24,6 +25,9 @@ test("cancelled status, album and TIDAL matching reads never start a request", a
         name: "AbortError",
     });
     await assert.rejects(client.matchTidalBatch([song], stop.signal), {
+        name: "AbortError",
+    });
+    await assert.rejects(client.getYtMusicStatus(stop.signal), {
         name: "AbortError",
     });
     assert.equal(fetch.mock.callCount(), 0);
