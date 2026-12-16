@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Provider link integrity relies on database constraints. The periodic repair scan and `TRACK_MAPPING_STALENESS_INTERVAL_MS` setting are retired. Track reconciliation and provider retention continue independently.
 - Federation sync groups track identity lookups by peer and disc. A host track ID change keeps the same local match across result pages during overlapping syncs.
 - Playlist imports and Soulseek downloads share bounded workers. Soulseek prepares each transfer when a worker is free. A batch can contain up to 100,000 entries.
 - Playlist import previews reuse one local matching index for the entire playlist.
@@ -53,7 +54,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Discover Weekly and Spotify imports retry standalone database reads without replaying writes or entire transactions after a lost reply.
 - Artist images, album covers and song-to-album searches count provider startup time against the deadline. Debug logs omit raw provider and cache errors.
 - Discover Weekly skips provider requests for local playlists and clears stale playback choices when the listener changes or disconnects. A different playlist can retry matching after a provider outage.
-- Track mapping checks skip healthy rows, advance past failed pages and keep repaired links and partial matches active. Invalid check intervals use the six-hour default.
 - Pause during buffering keeps the selected recording silent when it loads. Resume waits for the saved position. A pause during a network retry lets the player finish loading without starting playback.
 - The Howler player ignores late playback events and retries after a stop or track change. Pause cancels pending autoplay. Playback errors omit stream addresses and keep media codes and recovery hints.
 - Full-player shortcuts respect focused controls. On mobile, opening a panel moves focus to Back to player. Closing it returns focus to the selected panel button.

@@ -124,15 +124,10 @@ TrackMapping is **advisory, not authoritative**:
 - `source` indicates how the mapping was created: `gap-fill`, `isrc`, `import-match`, `manual`, or `federation`
 - `stale` retires a mapping. `staleAt` starts its retention period.
 
-At least one key must remain on each mapping. A provider deletion can clear
-one key with `SetNull` while the remaining links stay valid. Each periodic
-check selects up to 100 active mappings with a non-null provider key and
-no corresponding provider row. Foreign keys prevent that mismatch in a
-healthy database. The worker checks the keys and the missing target again
-before marking a mapping stale. A repair or a prior retirement takes precedence.
-After a full page with failures, the worker continues past the last examined
-creation time and ID. It retries skipped rows on a later sweep. The position
-stays in memory. A process restart checks the oldest unresolved links first.
+Each mapping must retain at least one link. Deleting a provider row from a
+mapping with multiple links clears that provider key. The remaining links and
+the retention timestamp stay intact. See
+[provider track garbage collection](designs/provider-track-garbage-collection.md).
 
 ### Universal Entities (cross-provider)
 

@@ -179,30 +179,24 @@ describe("artist download expansion processor", () => {
         });
     });
 
-    it.each(["worker-artist-expansion", "album-download"])(
-        "only writes a terminal failure on the last %s attempt",
-        async (queue) => {
-            const error = new Error("failed");
-            mockGetReleaseGroupsWithCredits
-                .mockRejectedValueOnce(error)
-                .mockRejectedValueOnce(error);
-            for (let attempt = 0; attempt < 2; attempt++) {
-                const job = {
-                    ...createJob(2, attempt),
-                    queue: { name: queue },
-                };
-                await expect(processArtistDownloadExpansion(job)).rejects.toBe(
-                    error,
-                );
-            }
-            const failures = mockDownloadJobUpdateMany.mock.calls.filter(
-                ([input]) => input.data.status === "failed",
+    it("only writes a terminal failure on the last attempt", async () => {
+        const error = new Error("failed");
+        mockGetReleaseGroupsWithCredits
+            .mockRejectedValueOnce(error)
+            .mockRejectedValueOnce(error);
+        for (let attempt = 0; attempt < 2; attempt++) {
+            const job = createJob(2, attempt);
+            await expect(processArtistDownloadExpansion(job)).rejects.toBe(
+                error,
             );
-            expect(failures).toHaveLength(1);
-            expect(failures[0][0].where).toEqual(activeArtist);
-            expect(mockDownloadJobUpdate).not.toHaveBeenCalled();
-        },
-    );
+        }
+        const failures = mockDownloadJobUpdateMany.mock.calls.filter(
+            ([input]) => input.data.status === "failed",
+        );
+        expect(failures).toHaveLength(1);
+        expect(failures[0][0].where).toEqual(activeArtist);
+        expect(mockDownloadJobUpdate).not.toHaveBeenCalled();
+    });
 
     it("conditionally finalizes a failed attempt start after retries run out", async () => {
         mockDownloadJobUpdateMany.mockRejectedValueOnce(

@@ -1130,18 +1130,6 @@ describe("config module coordination and worker settings", () => {
         );
     });
 
-    it.each(["invalid", "0", "-1", "1000oops", "2147483648"])(
-        "falls back to six hours for an invalid mapping check interval %s",
-        async (value) => {
-            const { config } = await loadConfigModule({
-                TRACK_MAPPING_STALENESS_INTERVAL_MS: value,
-            });
-            expect(config.workers.trackMappingStalenessIntervalMs).toBe(
-                6 * 60 * 60 * 1000,
-            );
-        },
-    );
-
     it("exposes migrated route, integration, logging, and worker values", async () => {
         const { config } = await loadConfigModule({
             npm_package_version: "2.0.0-test",
@@ -1155,7 +1143,6 @@ describe("config module coordination and worker settings", () => {
             PLAYLIST_LOG_DIR: "/tmp/playlist-logs",
             MOOD_BUCKET_CLAIM_TTL_MS: "120001",
             ENRICHMENT_CLAIM_TTL_MS: "900001",
-            TRACK_MAPPING_STALENESS_INTERVAL_MS: "2147483647",
             TRACK_RECONCILIATION_MAX_ROWS: "10001",
             TRACK_RECONCILIATION_TIMEOUT_MS: "600001",
             PROVIDER_TRACK_RETENTION_DAYS: "45",
@@ -1181,7 +1168,6 @@ describe("config module coordination and worker settings", () => {
             moodBucketClaimTtlMs: 120_001,
             schedulerClaimSkipWarnThreshold: 3,
             enrichmentClaimTtlMs: 900_001,
-            trackMappingStalenessIntervalMs: 2_147_483_647,
             trackReconciliationMaxRows: 10_001,
             trackReconciliationTimeoutMs: 600_001,
             providerTrackRetentionDays: 45,
@@ -1214,7 +1200,6 @@ describe("config module coordination and worker settings", () => {
             PLAYLIST_LOG_DIR: "",
             MOOD_BUCKET_CLAIM_TTL_MS: "invalid",
             ENRICHMENT_CLAIM_TTL_MS: "0",
-            TRACK_MAPPING_STALENESS_INTERVAL_MS: undefined,
             TRACK_RECONCILIATION_MAX_ROWS: "100001",
             TRACK_RECONCILIATION_TIMEOUT_MS: "3600001",
         });
@@ -1231,7 +1216,6 @@ describe("config module coordination and worker settings", () => {
             moodBucketClaimTtlMs: 120_000,
             schedulerClaimSkipWarnThreshold: 3,
             enrichmentClaimTtlMs: 900_000,
-            trackMappingStalenessIntervalMs: 6 * 60 * 60 * 1000,
             trackReconciliationMaxRows: 10_000,
             trackReconciliationTimeoutMs: 10 * 60 * 1000,
             providerTrackRetentionDays: 30,

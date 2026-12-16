@@ -339,6 +339,7 @@ function mockWorkerStorage() {
         unavailableAlbum: { create: jest.fn(async () => undefined) },
         audiobook: { count: jest.fn(async () => 0) },
         downloadJob: { findMany: findActiveDownloadJobs },
+        trackMapping: { findMany: jest.fn(async () => []) },
     };
     jest.doMock("../../utils/db", () => ({ prisma }));
     jest.doMock("../../services/enrichmentState", () => ({
@@ -516,6 +517,7 @@ describe("workers runtime behavior", () => {
         expect(mocks.startUnifiedEnrichmentWorker).not.toHaveBeenCalled();
         workers.startWorkers();
         await flushPromises();
+        expect(mocks.prisma.trackMapping.findMany).not.toHaveBeenCalled();
 
         expect(mocks.createIORedisClient).toHaveBeenCalledWith(
             "worker-scheduler-locks",

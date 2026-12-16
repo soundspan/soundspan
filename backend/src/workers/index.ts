@@ -58,10 +58,6 @@ import {
     stopMoodBucketWorker,
 } from "./moodBucketWorker";
 import { startVibeEmbedWorker, stopVibeEmbedWorker } from "./vibeEmbedWorker";
-import {
-    startTrackMappingStalenessWorker,
-    stopTrackMappingStalenessWorker,
-} from "./trackMappingStaleness";
 import { config } from "../config";
 import {
     startDiscoverWeeklyCron,
@@ -1052,7 +1048,6 @@ function startBackgroundWorkers(): void {
             "Audio analysis disabled (AUDIO_ANALYSIS_ENABLED=false); mood bucket worker not started",
         );
     }
-    startTrackMappingStalenessWorker();
 }
 
 function registerScanQueueEvents(): void {
@@ -1365,8 +1360,6 @@ export async function shutdownWorkers(): Promise<void> {
 
     // Stop mood bucket worker
     stopMoodBucketWorker();
-
-    stopTrackMappingStalenessWorker();
 
     // Drain expansion first because it can still admit new album jobs.
     await artistExpansionQueue.close();
