@@ -219,7 +219,13 @@ Start-here guide for business logic modules in `backend/src/services`.
 | `backend/src/services/scrobbleSubmission.ts` | Timeout-bounded Last.fm and ListenBrainz queue submission adapters |
 | `backend/src/services/remoteTrackMetadataResolver.ts` | Core |
 | `backend/src/services/remoteProviders/adapters.ts` | Shared remote playback, playlist-import, and playlist-row provider routing |
+| `backend/src/services/remoteProviders/response.ts` | Sidecar status extraction and cleanup of unclaimed audio |
+| `backend/src/services/remoteProviders/streamInput.ts` | Provider media identifiers and quality selections |
+| `backend/src/services/remoteProviders/streamResponse.ts` | Shared audio headers and transport cleanup |
 | `backend/src/services/remoteProviders/types.ts` | Canonical remote-provider identities and mapping/streaming translators |
+| `backend/src/services/remoteProviders/youtubeRetry.ts` | Deadlines and backoff for YouTube Music metadata and catalog reads |
+| `backend/src/services/remoteProviders/youtubeSearchResponse.ts` | Catalog result checks and positional batch validation |
+| `backend/src/services/remoteProviders/youtubeStreamInfo.ts` | Player fields for a requested YouTube Music recording |
 | `backend/src/services/rssParser.ts` | Core |
 | `backend/src/services/scannerAlbumDedup.ts` | Bounded normalized scanner-album duplicate merging before orphan cleanup |
 | `backend/src/services/scannerAlbumIdentityPolicy.ts` | Shared deterministic scanner-album keeper preference |
@@ -279,7 +285,7 @@ Start-here guide for business logic modules in `backend/src/services`.
 | `backend/src/services/workerEventLoopMonitor.ts` | Core |
 | `backend/src/services/youtubeDownload.ts` | YouTube sidecar client and bounded job status polling |
 | `backend/src/services/youtubeLibraryDownload.ts` | YouTube Music album matching, submission and recovery by transfer ID |
-| `backend/src/services/youtubeMusic.ts` | Core |
+| `backend/src/services/youtubeMusic.ts` | YouTube Music sidecar client, catalog matching and playback |
 
 ## Update Rule
 

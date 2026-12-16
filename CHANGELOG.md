@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- YouTube Music stops retrying when a provider pause exceeds the remaining time. Album matching keeps successful results and limits individual fallback searches to three at a time per album. Search retries omit track names from backend logs. The player receives metadata only for the requested video.
 - YouTube Music playback discards pending audio after a disconnect or account change. Closing the player cancels pending stream setup. Invalid quality settings in a playback URL return a request error. Direct play and peer fallback reject unexpected response types. An interrupted transfer closes the connection so the player can retry.
 - Personal YouTube Music mixes verify the listener and the saved connection on cache hits. The cache uses a separate identifier for each provider. An older connection can return a temporary busy response when all credential checks are occupied.
 - YouTube video and album downloads stop accepting work during shutdown. Cancelling an album during tagging discards that temporary track. Download failures omit provider errors from Activity.

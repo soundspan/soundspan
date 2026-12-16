@@ -127,6 +127,10 @@ Songs you like from YouTube Music appear in your Library with a YouTube badge. T
 
 The player can use public YouTube Music audio without a linked account. Both playback routes require a Soundspan session and an enabled integration. Disconnecting or replacing a linked account discards pending audio from that connection. Audio already playing can finish. Closing the player stops its pending audio request.
 
+The backend allows up to four attempts per YouTube Music catalog search or stream metadata request. Each attempt has up to 30 seconds, or 60 seconds for a batch. The total time limit includes 8.75 seconds for ordinary retry delays. A shorter caller deadline can end the request first. A provider pause that exceeds the remaining time stops the lookup.
+
+Album matching searches up to 50 tracks at once. If the sidecar rejects a batch query or lacks the batch endpoint (HTTP 400, 404 or 405), the backend tries up to three individual tracks at a time for that album. An invalid reply, timeout or overload that stops the search leaves unresolved positions empty. Completed matches stay in their original positions.
+
 ### Quality settings
 
 | Setting  | Approximate bitrate |

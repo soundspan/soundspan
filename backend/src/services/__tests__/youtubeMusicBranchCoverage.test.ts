@@ -23,6 +23,9 @@ jest.mock("axios", () => ({
 
 jest.mock("../../utils/logger", () => ({
     logger: {
+        child() {
+            return this;
+        },
         debug: jest.fn(),
         info: jest.fn(),
         warn: jest.fn(),
@@ -144,14 +147,30 @@ describe("youtubeMusic service branch coverage", () => {
 
     it("passes empty params/headers branches in stream and playlists calls", async () => {
         mockClient.get
-            .mockResolvedValueOnce({ data: { ok: true } })
+            .mockResolvedValueOnce({
+                data: {
+                    videoId: "video-12345",
+                    abr: 128,
+                    acodec: "opus",
+                    duration: 180,
+                    content_type: "webm",
+                },
+            })
             .mockResolvedValueOnce({ data: { pipe: jest.fn() } })
             .mockResolvedValueOnce({ data: {} });
 
-        await ytMusicService.getStreamInfo("u1", "video-id");
-        expect(mockClient.get).toHaveBeenNthCalledWith(1, "/stream/video-id", {
-            params: { user_id: "u1" },
-        });
+        await ytMusicService.getStreamInfo("u1", "video-12345");
+        expect(mockClient.get).toHaveBeenNthCalledWith(
+            1,
+            "/stream/video-12345",
+            {
+                params: { user_id: "u1" },
+                allowAbsoluteUrls: false,
+                maxRedirects: 0,
+                timeout: 30000,
+                signal: expect.any(AbortSignal),
+            },
+        );
 
         await ytMusicService.getStreamProxy("u1", "video-12345");
         expect(mockClient.get).toHaveBeenNthCalledWith(

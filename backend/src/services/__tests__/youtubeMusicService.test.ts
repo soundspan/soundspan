@@ -25,6 +25,9 @@ jest.mock("axios", () => ({
 
 jest.mock("../../utils/logger", () => ({
     logger: {
+        child() {
+            return this;
+        },
         debug: jest.fn(),
         info: jest.fn(),
         warn: jest.fn(),
@@ -41,6 +44,11 @@ describe("youtubeMusic service", () => {
         jest.useRealTimers();
         mockConfig.internalApiSecret = undefined;
         (ytMusicService as any).loadAvailability.clear();
+    });
+
+    afterEach(() => {
+        jest.restoreAllMocks();
+        jest.useRealTimers();
     });
 
     describe("internal-secret header (F31)", () => {
@@ -339,7 +347,7 @@ describe("youtubeMusic service", () => {
         mockClient.post.mockRejectedValueOnce({ response: { status: 400 } });
         await expect(
             ytMusicService.search("u1", "bad query", "songs"),
-        ).rejects.toEqual({ response: { status: 400 } });
+        ).rejects.toMatchObject({ response: { status: 400 } });
     });
 
     it("maps canonical search results for frontend contract usage", async () => {
@@ -417,7 +425,7 @@ describe("youtubeMusic service", () => {
             })
             .mockResolvedValueOnce({
                 data: {
-                    videoId: "vid-1",
+                    videoId: "video-12345",
                     url: "https://stream",
                     content_type: "audio/webm",
                     duration: 100,
@@ -428,15 +436,19 @@ describe("youtubeMusic service", () => {
             });
         const streamInfoPromise = ytMusicService.getStreamInfo(
             "u1",
-            "vid-1",
+            "video-12345",
             "high",
         );
         await jest.advanceTimersByTimeAsync(1000);
         await expect(streamInfoPromise).resolves.toEqual(
-            expect.objectContaining({ videoId: "vid-1", abr: 160 }),
+            expect.objectContaining({ videoId: "video-12345", abr: 160 }),
         );
-        expect(mockClient.get).toHaveBeenLastCalledWith("/stream/vid-1", {
+        expect(mockClient.get).toHaveBeenLastCalledWith("/stream/video-12345", {
             params: { user_id: "u1", quality: "high" },
+            allowAbsoluteUrls: false,
+            maxRedirects: 0,
+            timeout: 30000,
+            signal: expect.any(AbortSignal),
         });
     });
 
@@ -621,17 +633,22 @@ describe("youtubeMusic service", () => {
     });
 
     it("falls back to individual matching when batch search fails", async () => {
-        jest.spyOn(ytMusicService, "searchBatch").mockRejectedValueOnce(
-            new Error("batch failed"),
-        );
-        const findMatchSpy = jest
-            .spyOn(ytMusicService, "findMatchForTrack")
-            .mockResolvedValueOnce({
-                videoId: "m1",
-                title: "Song One",
-                duration: 210,
-            })
-            .mockResolvedValueOnce(null);
+        jest.spyOn(ytMusicService, "searchBatch").mockRejectedValueOnce({
+            response: { status: 400 },
+        });
+        const first = {
+            videoId: "m1",
+            artist: "A1",
+            title: "Song One",
+            duration: 210,
+        };
+        mockClient.post.mockResolvedValueOnce({
+            data: { results: [first], total: 1 },
+        });
+        for (let i = 0; i < 3; i++)
+            mockClient.post.mockResolvedValueOnce({
+                data: { results: [], total: 0 },
+            });
 
         const result = await ytMusicService.findMatchesForAlbum("u1", [
             { artist: "A1", title: "Song One", albumTitle: "ALB1" },
@@ -642,10 +659,17 @@ describe("youtubeMusic service", () => {
             { videoId: "m1", title: "Song One", duration: 210 },
             null,
         ]);
-        expect(findMatchSpy).toHaveBeenCalledTimes(2);
+        expect(
+            mockClient.post.mock.calls.map(([, payload]) => payload.query),
+        ).toEqual([
+            "A1 Song One",
+            "A2 Song Two",
+            "A2 Song Two",
+            "A2 Song Two ALB2",
+        ]);
     });
 
-    it("uses tiered matching logic for single-track fallback searches", async () => {
+    it("prefers the exact recording to a karaoke result", async () => {
         const searchSpy = jest.spyOn(ytMusicService, "search");
         searchSpy.mockResolvedValueOnce({
             results: [
@@ -680,9 +704,13 @@ describe("youtubeMusic service", () => {
             title: "Song Title",
             duration: 201,
         });
+        expect(searchSpy).toHaveBeenCalledTimes(1);
+    });
 
+    it("adds album context after a rejected filter and an unrelated hit", async () => {
+        const searchSpy = jest.spyOn(ytMusicService, "search");
         searchSpy
-            .mockRejectedValueOnce(new Error("filtered failed"))
+            .mockRejectedValueOnce({ response: { status: 400 } })
             .mockResolvedValueOnce({
                 results: [
                     { videoId: "wrong", title: "Not It", artist: "Other" },
@@ -716,7 +744,11 @@ describe("youtubeMusic service", () => {
             title: "Final Song",
             duration: 225,
         });
+        expect(searchSpy).toHaveBeenCalledTimes(3);
+    });
 
+    it("stops after two misses when no album is available", async () => {
+        const searchSpy = jest.spyOn(ytMusicService, "search");
         searchSpy
             .mockResolvedValueOnce({
                 results: [
@@ -759,6 +791,7 @@ describe("youtubeMusic service", () => {
                 200,
             ),
         ).resolves.toBeNull();
+        expect(searchSpy).toHaveBeenCalledTimes(2);
     });
 
     it("parses numeric candidate duration values when duration_seconds is absent", async () => {
@@ -809,9 +842,12 @@ describe("youtubeMusic service", () => {
         });
         expect(mockClient.post).toHaveBeenCalledTimes(2);
         expect(logger.warn).toHaveBeenCalled();
-        expect(logger.warn).toHaveBeenLastCalledWith(
-            "[YTMusic] search(timeoutless) failed (status=500, attempt=1/3), retrying in 750ms",
-        );
+        expect(logger.warn).toHaveBeenLastCalledWith("Retrying sidecar read", {
+            operation: "search",
+            status: 500,
+            attempt: 1,
+            delayMs: 750,
+        });
         randomSpy.mockRestore();
     });
 
@@ -871,8 +907,7 @@ describe("youtubeMusic service", () => {
         ]);
         expect(searchBatchSpy).toHaveBeenCalledTimes(2);
         expect(logger.warn).toHaveBeenCalledWith(
-            "[YTMusic] Batch fallback search failed:",
-            expect.any(Error),
+            "Batch fallback search failed",
         );
     });
 
@@ -910,14 +945,13 @@ describe("youtubeMusic service", () => {
         searchSpy
             .mockResolvedValueOnce({ results: [], total: 0 })
             .mockResolvedValueOnce({ results: [], total: 0 })
-            .mockRejectedValueOnce(new Error("all failed"));
+            .mockRejectedValueOnce({ response: { status: 400 } });
 
         await expect(
             ytMusicService.findMatchForTrack("u1", "Artist", "Song", "Album"),
         ).resolves.toBeNull();
         expect(logger.warn).toHaveBeenCalledWith(
-            '[YTMusic] All search attempts failed for "Artist - Song":',
-            expect.any(Error),
+            "All track search attempts failed",
         );
     });
 });
