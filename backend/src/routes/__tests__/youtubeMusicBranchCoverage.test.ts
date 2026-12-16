@@ -144,6 +144,7 @@ describe("youtubeMusic routes branch coverage", () => {
         ytMusicService.findMatchForTrack.mockResolvedValue({ videoId: "v1" });
 
         prisma.userSettings.findUnique.mockResolvedValue({
+            userId: "user-1",
             ytMusicOAuthJson: 'enc:{"token":"x"}',
             ytMusicQuality: "LOW",
         });
@@ -162,6 +163,7 @@ describe("youtubeMusic routes branch coverage", () => {
 
     it("uses __public__ for album when OAuth credentials are missing", async () => {
         prisma.userSettings.findUnique.mockResolvedValueOnce({
+            userId: "user-1",
             ytMusicOAuthJson: null,
         });
 
@@ -176,6 +178,7 @@ describe("youtubeMusic routes branch coverage", () => {
 
     it("rejects library when user OAuth is missing/expired", async () => {
         prisma.userSettings.findUnique.mockResolvedValueOnce({
+            userId: "user-1",
             ytMusicOAuthJson: null,
         });
 
@@ -188,6 +191,7 @@ describe("youtubeMusic routes branch coverage", () => {
 
     it("rejects library when encrypted OAuth cannot be decrypted", async () => {
         prisma.userSettings.findUnique.mockResolvedValueOnce({
+            userId: "user-1",
             ytMusicOAuthJson: "enc:broken",
         });
         decrypt.mockReturnValueOnce(null);
@@ -203,6 +207,7 @@ describe("youtubeMusic routes branch coverage", () => {
             authenticated: false,
         });
         prisma.userSettings.findUnique.mockResolvedValueOnce({
+            userId: "user-1",
             ytMusicOAuthJson: 'enc:{"refresh_token":"r"}',
         });
         ytMusicService.restoreOAuthWithCredentials.mockRejectedValueOnce(
@@ -217,6 +222,7 @@ describe("youtubeMusic routes branch coverage", () => {
 
     it("falls back to default stream quality when stored quality is invalid", async () => {
         prisma.userSettings.findUnique.mockResolvedValue({
+            userId: "user-1",
             ytMusicOAuthJson: 'enc:{"access_token":"fixture"}',
             ytMusicQuality: "ULTRA",
         });
@@ -237,7 +243,10 @@ describe("youtubeMusic routes branch coverage", () => {
         prisma.userSettings.findUnique.mockImplementation(
             async ({ select }) => {
                 if (select.ytMusicQuality) throw new Error("db unavailable");
-                return { ytMusicOAuthJson: 'enc:{"access_token":"fixture"}' };
+                return {
+                    userId: "user-1",
+                    ytMusicOAuthJson: 'enc:{"access_token":"fixture"}',
+                };
             },
         );
 
@@ -438,7 +447,9 @@ describe("youtubeMusic routes branch coverage", () => {
             ytMusicService.restoreOAuthWithCredentials,
         ).not.toHaveBeenCalled();
         expect(prisma.userSettings.findUnique).toHaveBeenCalledWith(
-            expect.objectContaining({ select: { ytMusicOAuthJson: true } }),
+            expect.objectContaining({
+                select: { userId: true, ytMusicOAuthJson: true },
+            }),
         );
     });
 });

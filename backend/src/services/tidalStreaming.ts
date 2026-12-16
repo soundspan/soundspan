@@ -10,11 +10,9 @@
  */
 
 import axios, { AxiosInstance } from "axios";
-import { scrypt } from "node:crypto";
 import type { Readable } from "node:stream";
 import { requireTidalTrackId } from "./remoteProviders/streamInput";
 import { streamError } from "./remoteProviders/response";
-import pLimit from "p-limit";
 import { BrowseCacheBusy } from "./browseResultCache";
 import { isV2Envelope } from "../utils/encryptedColumns";
 import http from "node:http";
@@ -30,7 +28,10 @@ import {
     tidalBrowseResponses as browse,
     TidalBrowseSessionError,
 } from "./tidalBrowseResponses";
-import { buildSha256CacheKey } from "./cacheHelpers";
+import {
+    encryptedGrantRevision,
+    legacyGrantRevision,
+} from "./providerCredentialRevision";
 import {
     tidalAuthResponses,
     tidalStoredCredentials,
@@ -58,26 +59,6 @@ function readStoredCredential(observed: string) {
 // credential snapshot that was current at the start of the request.
 type BrowseListener = string | { userId: string; scope: string };
 
-// Pre-migration rows may contain plaintext. Limit the OWASP 16 MiB scrypt
-// profile to two active derivations and six waiting per API process.
-const derive = pLimit(2);
-const MAX_DERIVATIONS = 8;
-
-function legacyRevision(userId: string, observed: string): Promise<string> {
-    return new Promise((resolve, reject) => {
-        scrypt(
-            observed,
-            "soundspan:tidal:legacy:" + userId,
-            32,
-            { N: 2 ** 14, r: 8, p: 5 },
-            (error, key) => {
-                if (error) reject(error);
-                else resolve(key.toString("hex"));
-            },
-        );
-    });
-}
-
 async function currentListener(userId: string, observed: string) {
     const row = await prisma.userSettings.findUnique({
         where: { userId },
@@ -89,23 +70,14 @@ async function currentListener(userId: string, observed: string) {
     return row.userId;
 }
 
-// Use only public metadata from an authenticated envelope. The random 16-byte
-// salt and 12-byte nonce change even for an identical sign-in.
 function envelopeRevision(userId: string, observed: string) {
-    const [, salt, iv] = observed.split(":", 3);
-    if (!/^[0-9a-f]{32}$/.test(salt) || !/^[0-9a-f]{24}$/.test(iv))
-        throw new TidalBrowseSessionError(403);
-    return buildSha256CacheKey({
-        identity: JSON.stringify(["tidal:envelope:v2", userId, salt, iv]),
-        length: 64,
-    });
+    const revision = encryptedGrantRevision("tidal", userId, observed);
+    if (!revision) throw new TidalBrowseSessionError(403);
+    return revision;
 }
 
 async function checkedLegacyRevision(userId: string, observed: string) {
-    if (derive.activeCount + derive.pendingCount >= MAX_DERIVATIONS)
-        throw new BrowseCacheBusy();
-    const revision = await derive(() => legacyRevision(userId, observed));
-    // Disconnect or a different sign-in can win while waiting for scrypt.
+    const revision = await legacyGrantRevision("tidal", userId, observed);
     await currentListener(userId, observed);
     return revision;
 }

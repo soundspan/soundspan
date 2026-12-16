@@ -167,8 +167,9 @@ browse routes. The saved listener connection in `UserSettings` determines
 access on every read. The key covers the listener, connection revision,
 stream quality, page, identifier and playlist limit. For authenticated v2
 envelopes the revision uses the listener ID and public random salt and nonce.
-Older rows use a listener-specific scrypt derivation. Each API process admits
-two derivations and queues up to six more. Further browse requests that
+Older rows use a listener-specific scrypt derivation. TIDAL and YouTube
+Music use separate identifiers and share the [derivation budget](../backend/src/services/providerCredentialRevision.ts).
+Each API process admits two derivations and queues up to six more. Further browse requests that
 need a derivation return 503. The backend rechecks the saved connection
 after derivation and before restoring a session. A replacement or disconnect
 makes the old key unreachable. A failed lookup denies access. Browser
@@ -277,7 +278,9 @@ Each API process orders sign-ins and disconnects per listener. Connection checks
 
 Device authorization treats missing or blank access tokens, invalid JSON values and failed storage as terminal errors. A transport failure before the provider replies can be retried. If storage outlives its deadline, the sidecar returns HTTP 503 and keeps the listener's playlist cache invalid until the operation settles.
 
-The backend checks the saved link before and after reading personal songs, albums, mixes and playlists for import. Concurrent lookups for a listener share one read. The mixes cache uses a digest of the listener and the saved credential. A link change discards unfinished private reads. An import without a usable connection tries the public playlist. Home, charts and moods use public data.
+The backend checks the saved link before and after reading personal songs, albums, mixes and playlists for import. Concurrent lookups for a listener share one read. A link change discards unfinished private reads. An import without a usable connection tries the public playlist. Home, charts and moods use public data.
+
+Only personal mixes need a cache identifier. The API checks the owner and decrypts the saved grant even on a cache hit. For authenticated v2 grants the identifier uses the provider, listener ID, random salt and nonce. For older grants the API rechecks the saved row after the shared scrypt operation. If all eight slots are occupied, a mixes request that needs this operation returns HTTP 503.
 
 Keep `DATA_PATH` private to the YouTube Music sidecar. Each listener's OAuth and client files must be regular files directly under that directory. The sidecar refuses symbolic links, multiple hard links and files over the backend's 1 MiB JSON limit. It opens the files without following links and passes parsed data to the SDK. Concurrent requests on one client share a token renewal. The sidecar checks both file versions again before saving a renewed token.
 

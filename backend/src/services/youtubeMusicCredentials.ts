@@ -4,7 +4,11 @@ import { decrypt, encrypt } from "../utils/encryption";
 import { logger } from "../utils/logger";
 import { getSystemSettings } from "../utils/systemSettings";
 import { coalesceInFlightByKey } from "../utils/singleflight";
-import { buildSha256CacheKey } from "./cacheHelpers";
+import { isV2Envelope } from "../utils/encryptedColumns";
+import {
+    encryptedGrantRevision,
+    legacyGrantRevision,
+} from "./providerCredentialRevision";
 import { getHttpErrorStatus } from "./remoteProviders/response";
 import { devicePollWait } from "./deviceAuth";
 import {
@@ -24,7 +28,8 @@ const credentials = new ListenerCredentials(
 // A committed grant can outlive a failed installation or cleanup. Do not
 // accept an older live session until the saved grant has been restored.
 const needsRestore = new Set<string>();
-const pendingLinks = new Map<string, Promise<string | null>>();
+type SavedLink = { userId: string; value: string };
+const pendingLinks = new Map<string, Promise<SavedLink | null>>();
 type Current = () => boolean;
 type ClientSettings = {
     ytMusicClientId?: string | null;
@@ -49,25 +54,29 @@ function savedLink(userId: string) {
     return coalesceInFlightByKey(pendingLinks, userId, async () => {
         const stored = await prisma.userSettings.findUnique({
             where: { userId },
-            select: { ytMusicOAuthJson: true },
+            select: { userId: true, ytMusicOAuthJson: true },
         });
-        const value = stored?.ytMusicOAuthJson;
-        return typeof value === "string" && value.trim() ? value : null;
+        if (!stored || stored.userId !== userId) return null;
+        const value = stored.ytMusicOAuthJson;
+        if (typeof value !== "string" || !value.trim()) return null;
+        return { userId: stored.userId, value };
     });
 }
 
 async function restore(
     userId: string,
     current: Current,
-    link?: string,
+    oauthJson?: string,
 ): Promise<boolean> {
-    const stored = link ?? (await savedLink(userId));
-    if (!current()) return false;
-    if (!stored) {
-        needsRestore.delete(userId);
-        return false;
+    if (oauthJson === undefined) {
+        const stored = await savedLink(userId);
+        if (!current()) return false;
+        if (!stored) {
+            needsRestore.delete(userId);
+            return false;
+        }
+        oauthJson = decrypt(stored.value);
     }
-    const oauthJson = decrypt(stored);
     if (!oauthJson) return false;
     if (!needsRestore.has(userId)) {
         const status = await ytMusicService.getAuthStatus(userId);
@@ -81,9 +90,9 @@ async function restore(
     return current();
 }
 
-function connected(userId: string, link?: string) {
+function connected(userId: string, oauthJson?: string) {
     return credentials.ensure(userId, (current) =>
-        restore(userId, current, link),
+        restore(userId, current, oauthJson),
     );
 }
 
@@ -91,28 +100,59 @@ async function libraryLink(userId: string, current: Current) {
     try {
         const link = await savedLink(userId);
         if (!link || !current()) return null;
-        return (await connected(userId, link)) && current() ? link : null;
+        // Authenticate the envelope even on a connection or mix cache hit.
+        const oauthJson = decrypt(link.value);
+        if (!oauthJson) return null;
+        return (await connected(userId, oauthJson)) && current() ? link : null;
     } catch {
         authLog.debug("Library credentials unavailable");
         return null;
     }
 }
 
-/** Bind private results to one saved grant. Recheck it even when reading a cache. */
-export function readYtLibrary<T>(
+function readLibrary<T>(
     userId: string,
-    load: (scope: string) => Promise<T>,
+    load: (link: SavedLink, current: Current) => Promise<T | null>,
 ): Promise<T | null> {
     return credentials.read(userId, async (current) => {
         const link = await libraryLink(userId, current);
         if (!link || !current()) return null;
-        const scope = buildSha256CacheKey({
-            identity: JSON.stringify([userId, link]),
-            length: 64,
-        });
-        const page = await load(scope);
-        if (!current()) return null;
-        return (await savedLink(userId)) === link ? page : null;
+        const page = await load(link, current);
+        if (page === null || !current()) return null;
+        return (await savedLink(userId))?.value === link.value ? page : null;
+    });
+}
+
+/** Check the saved grant around an uncached private read. */
+export function readYtLibrary<T>(
+    userId: string,
+    load: () => Promise<T>,
+): Promise<T | null> {
+    return readLibrary(userId, () => load());
+}
+
+/** Check the granting listener before using a private cache, including on hits. */
+export function readCachedYtLibrary<T>(
+    userId: string,
+    load: (scope: string) => Promise<T>,
+): Promise<T | null> {
+    return readLibrary(userId, async (link, current) => {
+        if (isV2Envelope(link.value)) {
+            const scope = encryptedGrantRevision(
+                "ytmusic",
+                link.userId,
+                link.value,
+            );
+            return scope ? load(scope) : null;
+        }
+        const scope = await legacyGrantRevision(
+            "ytmusic",
+            link.userId,
+            link.value,
+        );
+        if (!current() || (await savedLink(userId))?.value !== link.value)
+            return null;
+        return current() ? load(scope) : null;
     });
 }
 

@@ -142,6 +142,85 @@ function createRes() {
     return res;
 }
 
+function seedConnection() {
+    mockGetSystemSettings.mockResolvedValue({
+        ytMusicEnabled: true,
+        ytMusicClientId: "client-id",
+        ytMusicClientSecret: "client-secret",
+    });
+
+    ytMusicService.isAvailable.mockResolvedValue(true);
+    ytMusicService.getAuthStatus.mockResolvedValue({ authenticated: true });
+    ytMusicService.restoreOAuthWithCredentials.mockResolvedValue(undefined);
+    ytMusicService.initiateDeviceAuth.mockResolvedValue({
+        device_code: "device-code",
+        user_code: "ABCD-EFGH",
+    });
+    ytMusicService.pollDeviceAuth.mockResolvedValue({
+        status: "pending",
+        error: undefined,
+    });
+    ytMusicService.clearAuth.mockResolvedValue(undefined);
+}
+
+function seedCatalog() {
+    ytMusicService.searchCanonical.mockResolvedValue({
+        query: "nina simone",
+        filter: "songs",
+        total: 0,
+        results: [],
+    });
+    ytMusicService.getAlbum.mockResolvedValue({ id: "album-1" });
+    ytMusicService.getArtist.mockResolvedValue({ id: "artist-1" });
+    ytMusicService.getSong.mockResolvedValue({ id: "song-1" });
+    ytMusicService.getLibrarySongs.mockResolvedValue([{ id: "song-1" }]);
+    ytMusicService.getLibraryAlbums.mockResolvedValue([{ id: "album-1" }]);
+    ytMusicService.findMatchForTrack.mockResolvedValue({
+        videoId: "match-1",
+    });
+    ytMusicService.findMatchesForAlbum.mockResolvedValue([
+        { videoId: "m1" },
+        { videoId: "m2" },
+    ]);
+}
+
+function seedPlayback() {
+    ytMusicService.getStreamInfo.mockResolvedValue({
+        videoId: "vid-1",
+        abr: 192,
+        acodec: "mp4a.40.2",
+        duration: 200,
+        content_type: "audio/webm",
+    });
+    ytMusicService.getStreamProxy.mockResolvedValue({
+        status: 206,
+        headers: {
+            "content-type": "audio/webm",
+            "content-length": "1024",
+            "content-range": "bytes 0-1023/2048",
+            "accept-ranges": "bytes",
+        },
+        data: {
+            on: jest.fn(),
+            pipe: jest.fn(),
+        },
+    });
+}
+
+function seedStreamQuality() {
+    normalizeYtMusicStreamQuality.mockImplementation(
+        (quality: string | null | undefined) => {
+            const normalized = quality?.trim().toLowerCase();
+            return normalized === "low" ||
+                normalized === "medium" ||
+                normalized === "high" ||
+                normalized === "lossless"
+                ? normalized
+                : undefined;
+        },
+    );
+}
+
 describe("youtube music route runtime behavior", () => {
     const statusHandler = getLastHandler("/status", "get");
     const deviceCodeHandler = getLastHandler("/auth/device-code", "post");
@@ -169,77 +248,17 @@ describe("youtube music route runtime behavior", () => {
     beforeEach(() => {
         jest.clearAllMocks();
 
-        mockGetSystemSettings.mockResolvedValue({
-            ytMusicEnabled: true,
-            ytMusicClientId: "client-id",
-            ytMusicClientSecret: "client-secret",
-        });
+        seedConnection();
+        seedCatalog();
+        seedPlayback();
+        seedStreamQuality();
 
-        ytMusicService.isAvailable.mockResolvedValue(true);
-        ytMusicService.getAuthStatus.mockResolvedValue({ authenticated: true });
-        ytMusicService.restoreOAuthWithCredentials.mockResolvedValue(undefined);
-        ytMusicService.initiateDeviceAuth.mockResolvedValue({
-            device_code: "device-code",
-            user_code: "ABCD-EFGH",
-        });
-        ytMusicService.pollDeviceAuth.mockResolvedValue({
-            status: "pending",
-            error: undefined,
-        });
-        ytMusicService.clearAuth.mockResolvedValue(undefined);
-        ytMusicService.searchCanonical.mockResolvedValue({
-            query: "nina simone",
-            filter: "songs",
-            total: 0,
-            results: [],
-        });
-        ytMusicService.getAlbum.mockResolvedValue({ id: "album-1" });
-        ytMusicService.getArtist.mockResolvedValue({ id: "artist-1" });
-        ytMusicService.getSong.mockResolvedValue({ id: "song-1" });
-        ytMusicService.getStreamInfo.mockResolvedValue({
-            videoId: "vid-1",
-            abr: 192,
-            acodec: "mp4a.40.2",
-            duration: 200,
-            content_type: "audio/webm",
-        });
-        ytMusicService.getStreamProxy.mockResolvedValue({
-            status: 206,
-            headers: {
-                "content-type": "audio/webm",
-                "content-length": "1024",
-                "content-range": "bytes 0-1023/2048",
-                "accept-ranges": "bytes",
-            },
-            data: {
-                on: jest.fn(),
-                pipe: jest.fn(),
-            },
-        });
-        ytMusicService.getLibrarySongs.mockResolvedValue([{ id: "song-1" }]);
-        ytMusicService.getLibraryAlbums.mockResolvedValue([{ id: "album-1" }]);
-        ytMusicService.findMatchForTrack.mockResolvedValue({
-            videoId: "match-1",
-        });
-        ytMusicService.findMatchesForAlbum.mockResolvedValue([
-            { videoId: "m1" },
-            { videoId: "m2" },
-        ]);
-        normalizeYtMusicStreamQuality.mockImplementation(
-            (quality: string | null | undefined) => {
-                const normalized = quality?.trim().toLowerCase();
-                return normalized === "low" ||
-                    normalized === "medium" ||
-                    normalized === "high" ||
-                    normalized === "lossless"
-                    ? normalized
-                    : undefined;
-            },
+        prisma.userSettings.findUnique.mockImplementation(
+            async ({ where }) => ({
+                userId: where.userId,
+                ytMusicOAuthJson: 'enc:{"access_token":"abc"}',
+            }),
         );
-
-        prisma.userSettings.findUnique.mockResolvedValue({
-            ytMusicOAuthJson: 'enc:{"access_token":"abc"}',
-        });
         prisma.userSettings.upsert.mockResolvedValue({});
     });
 
@@ -289,6 +308,7 @@ describe("youtube music route runtime behavior", () => {
             .mockResolvedValueOnce({ authenticated: false })
             .mockResolvedValueOnce({ authenticated: true, tier: "premium" });
         prisma.userSettings.findUnique.mockResolvedValueOnce({
+            userId: "user-1",
             ytMusicOAuthJson: 'enc:{"refresh_token":"r1"}',
         });
 
@@ -628,7 +648,10 @@ describe("youtube music route runtime behavior", () => {
             );
             prisma.userSettings.upsert.mockImplementationOnce(
                 async ({ update }) => {
-                    prisma.userSettings.findUnique.mockResolvedValue(update);
+                    prisma.userSettings.findUnique.mockResolvedValue({
+                        userId: id,
+                        ...update,
+                    });
                     throw new Error("lost acknowledgement");
                 },
             );
@@ -753,6 +776,7 @@ describe("youtube music route runtime behavior", () => {
             );
             expect((await exchange(id)).body.status).toBe("error");
             prisma.userSettings.findUnique.mockResolvedValue({
+                userId: id,
                 ytMusicOAuthJson: "enc:" + token("replacement"),
             });
             const library = createRes();
@@ -1388,6 +1412,7 @@ describe("youtube music route runtime behavior", () => {
 
     it("falls back to user ytMusicQuality for stream-info and stream when request omits quality", async () => {
         prisma.userSettings.findUnique.mockResolvedValue({
+            userId: "user-1",
             ytMusicOAuthJson: 'enc:{"access_token":"fixture"}',
             ytMusicQuality: "LOW",
         });

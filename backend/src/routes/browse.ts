@@ -6,7 +6,7 @@ import { imageLimiter } from "../middleware/rateLimiter";
 import { spotifyService } from "../services/spotify";
 import { deezerService } from "../services/deezer";
 import { ytMusicService } from "../services/youtubeMusic";
-import { readYtLibrary } from "../services/youtubeMusicCredentials";
+import { readCachedYtLibrary } from "../services/youtubeMusicCredentials";
 import { BrowseResultCache } from "../services/browseResultCache";
 import { tidalBrowse } from "./browseTidal";
 import { getSystemSettings } from "../utils/systemSettings";
@@ -938,7 +938,7 @@ router.get("/ytmusic/mixes", async (req: Request, res: Response) => {
         }
 
         const userId = req.user!.id;
-        const mixes = await readYtLibrary(userId, (scope) =>
+        const mixes = await readCachedYtLibrary(userId, (scope) =>
             personalMixes.read(["ytmusic", "mixes", scope], mixPreviews, () =>
                 ytMusicService.getLibraryPlaylists(userId, 25, true),
             ),

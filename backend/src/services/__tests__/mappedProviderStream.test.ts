@@ -105,6 +105,7 @@ function mapped(fallback: typeof tidal | typeof youtube, res = responseSink()) {
 function readyProvider() {
     jest.clearAllMocks();
     mockListener.mockResolvedValue({
+        userId: "user-1",
         tidalOAuthJson: "fixture",
         ytMusicOAuthJson: "fixture",
     });

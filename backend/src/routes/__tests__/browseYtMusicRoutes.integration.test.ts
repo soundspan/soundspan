@@ -1,3 +1,5 @@
+import crypto from "node:crypto";
+import * as cacheHelpers from "../../services/cacheHelpers";
 import type { NextFunction, Request, Response } from "express";
 import request from "supertest";
 
@@ -85,11 +87,12 @@ jest.mock("../../utils/db", () => ({
     },
 }));
 jest.mock("../../utils/encryption", () => ({
-    decrypt: () => JSON.stringify({ access_token: "fixture" }),
+    decrypt: jest.fn(() => JSON.stringify({ access_token: "fixture" })),
 }));
 
 import { ytMusicService } from "../../services/youtubeMusic";
 import { logger } from "../../utils/logger";
+import { decrypt } from "../../utils/encryption";
 import router, { _resetYtBrowseCache } from "../browse";
 import { createRouteTestApp } from "./helpers/createRouteTestApp";
 
@@ -109,7 +112,10 @@ describe("browse ytmusic routes integration", () => {
         jest.clearAllMocks();
         _resetYtBrowseCache();
         mockGetSystemSettings.mockResolvedValue({ ytMusicEnabled: true });
-        mockFindLink.mockResolvedValue({ ytMusicOAuthJson: "first" });
+        mockFindLink.mockResolvedValue({
+            userId: "user-1",
+            ytMusicOAuthJson: "first",
+        });
     });
 
     it("requires auth for GET /api/browse/ytmusic/charts", async () => {
@@ -423,9 +429,15 @@ describe("browse ytmusic routes integration", () => {
             .mockResolvedValueOnce([mix("B")]);
         expect((await readMixes()).body.mixes).toEqual([mix("A")]);
         expect((await readMixes()).body.mixes).toEqual([mix("A")]);
-        mockFindLink.mockResolvedValue({ ytMusicOAuthJson: "second" });
+        mockFindLink.mockResolvedValue({
+            userId: "user-1",
+            ytMusicOAuthJson: "second",
+        });
         expect((await readMixes()).body.mixes).toEqual([mix("B")]);
-        mockFindLink.mockResolvedValue({ ytMusicOAuthJson: null });
+        mockFindLink.mockResolvedValue({
+            userId: "user-1",
+            ytMusicOAuthJson: null,
+        });
         expect((await readMixes()).body.mixes).toEqual([]);
         expect(mockGetLibraryPlaylists).toHaveBeenCalledTimes(2);
     });
@@ -433,7 +445,10 @@ describe("browse ytmusic routes integration", () => {
     it("drops a reply after a different grant replaces the saved link", async () => {
         mockGetLibraryPlaylists
             .mockImplementationOnce(async () => {
-                mockFindLink.mockResolvedValue({ ytMusicOAuthJson: "other" });
+                mockFindLink.mockResolvedValue({
+                    userId: "user-1",
+                    ytMusicOAuthJson: "other",
+                });
                 return [mix("retired")];
             })
             .mockResolvedValueOnce([mix("current")]);
@@ -523,5 +538,115 @@ describe("browse ytmusic routes integration", () => {
         expect(
             JSON.stringify(jest.mocked(logger.warn).mock.calls),
         ).not.toContain(SIDECAR_DETAIL);
+    });
+});
+
+const requestPrivateMixes = () =>
+    request(app).get("/api/browse/ytmusic/mixes").set(AUTH_HEADER, AUTH_VALUE);
+const mixPlaylists = jest.mocked(ytMusicService.getLibraryPlaylists);
+const grantingRow = (value: string) => ({
+    userId: "user-1",
+    ytMusicOAuthJson: value,
+});
+
+function beginMixCheck() {
+    jest.clearAllMocks();
+    _resetYtBrowseCache();
+    mockGetSystemSettings.mockResolvedValue({ ytMusicEnabled: true });
+    mixPlaylists.mockResolvedValue([]);
+}
+
+describe("mix listener checks", () => {
+    beforeEach(beginMixCheck);
+    afterEach(() => {
+        jest.restoreAllMocks();
+    });
+    it("refuses another listener's row before touching the sidecar", async () => {
+        mockFindLink.mockResolvedValue({
+            ...grantingRow("legacy"),
+            userId: "elsewhere",
+        });
+        const res = await requestPrivateMixes();
+        expect(res.status).toBe(200);
+        expect(res.body.mixes).toEqual([]);
+        expect(ytMusicService.getAuthStatus).not.toHaveBeenCalled();
+        expect(mixPlaylists).not.toHaveBeenCalled();
+    });
+
+    it("rejects an invalid v2 salt even if the status check passed", async () => {
+        mockFindLink.mockResolvedValue(
+            grantingRow("v2:short:invalid:tag:value"),
+        );
+        const res = await requestPrivateMixes();
+        expect(res.status).toBe(200);
+        expect(res.body.mixes).toEqual([]);
+        expect(mixPlaylists).not.toHaveBeenCalled();
+    });
+
+    it("rejects a link replaced while deriving an older revision", async () => {
+        mockFindLink.mockResolvedValue(grantingRow("legacy"));
+        const derive = jest
+            .spyOn(crypto, "scrypt")
+            .mockImplementation((_password, _salt, _length, _options, done) => {
+                mockFindLink.mockResolvedValue(grantingRow("replacement"));
+                done(null, Buffer.alloc(32));
+            });
+        const res = await requestPrivateMixes();
+        expect(res.status).toBe(200);
+        expect(derive).toHaveBeenCalledTimes(1);
+        expect(mixPlaylists).not.toHaveBeenCalled();
+        expect(res.body.mixes).toEqual([]);
+    });
+});
+
+describe("mix credential privacy", () => {
+    beforeEach(beginMixCheck);
+    afterEach(() => {
+        jest.restoreAllMocks();
+    });
+    const grant = [
+        "v2",
+        "a".repeat(32),
+        "b".repeat(24),
+        "c".repeat(32),
+        "deadbeef",
+    ].join(":");
+
+    it("denies a warm cache hit when the same envelope fails authentication", async () => {
+        mockFindLink.mockResolvedValue(grantingRow(grant));
+        mixPlaylists.mockResolvedValueOnce([
+            {
+                title: "Private",
+                playlistId: "mix-private",
+                description: "",
+                thumbnails: [],
+                count: null,
+            },
+        ]);
+        expect((await requestPrivateMixes()).body.mixes).toHaveLength(1);
+        jest.mocked(decrypt).mockImplementationOnce(() => {
+            throw new Error(SIDECAR_DETAIL);
+        });
+        expect((await requestPrivateMixes()).body.mixes).toEqual([]);
+        expect(mixPlaylists).toHaveBeenCalledTimes(1);
+        expect(
+            JSON.stringify(jest.mocked(logger.debug).mock.calls),
+        ).not.toContain(SIDECAR_DETAIL);
+    });
+
+    it("never uses a fast digest of a complete stored grant", async () => {
+        mockFindLink.mockResolvedValue(grantingRow(grant));
+        const digest = jest.spyOn(cacheHelpers, "buildSha256CacheKey");
+        const derive = jest.spyOn(crypto, "scrypt");
+        expect((await requestPrivateMixes()).status).toBe(200);
+        expect((await requestPrivateMixes()).status).toBe(200);
+        expect(mixPlaylists).toHaveBeenCalledTimes(1);
+        expect(derive).not.toHaveBeenCalled();
+        expect(
+            digest.mock.calls.some(([v]) => v.identity.includes(grant)),
+        ).toBe(false);
+        expect(
+            digest.mock.calls.some(([v]) => v.identity.includes("deadbeef")),
+        ).toBe(false);
     });
 });
