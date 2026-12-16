@@ -145,8 +145,18 @@ describe("mixes route runtime", () => {
         });
 
         prisma.track.findMany.mockResolvedValue([
-            { id: "t-1", title: "Track 1", album: { artist: { name: "A1" } } },
-            { id: "t-2", title: "Track 2", album: { artist: { name: "A2" } } },
+            {
+                id: "t-1",
+                title: "Track 1",
+                fileSize: 2_147_483_648n,
+                album: { artist: { name: "A1" } },
+            },
+            {
+                id: "t-2",
+                title: "Track 2",
+                fileSize: 4_294_967_297n,
+                album: { artist: { name: "A2" } },
+            },
         ]);
         prisma.user.update.mockResolvedValue({});
         prisma.playlist.findFirst.mockResolvedValue(null);
@@ -219,6 +229,28 @@ describe("mixes route runtime", () => {
         await generateMood(okReq, okRes);
         expect(okRes.statusCode).toBe(200);
         expect(okRes.body.tracks.map((t: any) => t.id)).toEqual(["t-2", "t-1"]);
+        expect(JSON.parse(JSON.stringify(okRes.body)).tracks[0].fileSize).toBe(
+            4_294_967_297,
+        );
+    });
+
+    it("preserves repeated mix slots and skips missing tracks in one read", async () => {
+        redisClient.get.mockResolvedValueOnce(
+            JSON.stringify([
+                { id: "mix-1", trackIds: ["t-2", "gone", "t-1", "t-2"] },
+            ]),
+        );
+        const res = createRes();
+        await getSingleMix(
+            { user: { id: "u1" }, params: { id: "mix-1" } } as any,
+            res,
+        );
+        expect(prisma.track.findMany).toHaveBeenCalledTimes(1);
+        expect(JSON.parse(JSON.stringify(res.body)).tracks).toMatchObject([
+            { id: "t-2", fileSize: 4_294_967_297 },
+            { id: "t-1", fileSize: 2_147_483_648 },
+            { id: "t-2", fileSize: 4_294_967_297 },
+        ]);
     });
 
     it("returns static mood presets", async () => {
@@ -281,6 +313,9 @@ describe("mixes route runtime", () => {
         await getMoodBucketMix(okReq, okRes);
         expect(okRes.statusCode).toBe(200);
         expect(okRes.body.tracks.map((t: any) => t.id)).toEqual(["t-1", "t-2"]);
+        expect(JSON.parse(JSON.stringify(okRes.body)).tracks[0].fileSize).toBe(
+            2_147_483_648,
+        );
     });
 
     it("saves mood bucket mixes and supports backfill", async () => {
@@ -314,6 +349,9 @@ describe("mixes route runtime", () => {
         await saveMoodBucketMix(okSaveReq, okSaveRes);
         expect(okSaveRes.statusCode).toBe(200);
         expect(okSaveRes.body.success).toBe(true);
+        expect(
+            JSON.parse(JSON.stringify(okSaveRes.body)).mix.tracks[0].fileSize,
+        ).toBe(4_294_967_297);
         expect(redisClient.del).toHaveBeenCalledWith("mixes:u1");
 
         const unauthorizedBackfillReq = {} as any;

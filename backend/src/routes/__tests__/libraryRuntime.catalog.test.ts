@@ -148,7 +148,6 @@ import {
     mockGetMergedGenres,
     mockDeezerGetAlbumCover,
     getHandler,
-    getFinalHandler,
     createRes,
     flushPromises,
     invokeWithErrorHandler,
@@ -324,27 +323,6 @@ describe("library catalog list runtime coverage", () => {
     const albumByIdHandler = getHandler("get", "/albums/:id");
     const tracksHandler = getHandler("get", "/tracks");
     const likedPlaylistHandler = getHandler("get", "/liked");
-    const shuffleHandler = getHandler("get", "/tracks/shuffle");
-    const coverArtHandler = getFinalHandler("get", "/cover-art{/:id}");
-    const albumCoverHandler = getFinalHandler("get", "/album-cover/:mbid");
-    const coverArtColorsHandler = getFinalHandler("get", "/cover-art-colors");
-    const trackPreferenceHandler = getHandler("get", "/tracks/:id/preference");
-    const setTrackPreferenceHandler = getHandler(
-        "post",
-        "/tracks/:id/preference",
-    );
-    const setAlbumPreferenceHandler = getHandler(
-        "post",
-        "/albums/:id/preference",
-    );
-    const trackByIdHandler = getHandler("get", "/tracks/:id");
-    const audioInfoHandler = getHandler("get", "/tracks/:id/audio-info", 1);
-    const deleteTrackHandler = getHandler("delete", "/tracks/:id", 1);
-    const deleteAlbumHandler = getHandler("delete", "/albums/:id", 1);
-    const deleteArtistHandler = getHandler("delete", "/artists/:id", 1);
-    const genresHandler = getHandler("get", "/genres");
-    const decadesHandler = getHandler("get", "/decades");
-    const radioHandler = getHandler("get", "/radio");
 
     beforeEach(() => {
         jest.clearAllMocks();
@@ -984,6 +962,7 @@ describe("library catalog list runtime coverage", () => {
                         {
                             id: "track-1",
                             title: "Song One",
+                            fileSize: 4_294_967_297n,
                             loudnessLufs: -16.7,
                             truePeakDb: -1.1,
                             album: {
@@ -1109,6 +1088,12 @@ describe("library catalog list runtime coverage", () => {
             "artist-real-mbid",
             ["album", "ep"],
             100,
+        );
+        expect(JSON.parse(JSON.stringify(res.body)).albums).toContainEqual(
+            expect.objectContaining({
+                id: "album-db-1",
+                tracks: [expect.objectContaining({ fileSize: 4_294_967_297 })],
+            }),
         );
         expect(mockPersistCatalogReleaseGroups).toHaveBeenCalledWith({
             artistId: "artist-1",
@@ -1246,6 +1231,7 @@ describe("library catalog list runtime coverage", () => {
                     tracks: [
                         {
                             id: "track-owned",
+                            fileSize: 180,
                             title: "Owned Song",
                             album: {
                                 id: "album-owned",
@@ -1341,6 +1327,7 @@ describe("library catalog list runtime coverage", () => {
                     tracks: [
                         {
                             id: "track-flags",
+                            fileSize: 181,
                             title: "Flagged Track",
                             album: {
                                 id: "album-flags",
@@ -2206,7 +2193,13 @@ describe("library catalog list runtime coverage", () => {
                     mbid: "mbid-3",
                     name: "Artist Three",
                 },
-                tracks: [{ id: "track-1", title: "Track One" }],
+                tracks: [
+                    {
+                        id: "track-1",
+                        title: "Track One",
+                        fileSize: 2_147_483_648n,
+                    },
+                ],
             });
         mockOwnedAlbumFindUnique
             .mockResolvedValueOnce(null)
@@ -2240,10 +2233,16 @@ describe("library catalog list runtime coverage", () => {
         const withTracksRes = createRes();
         await albumByIdHandler(withTracksReq, withTracksRes);
         expect(withTracksRes.statusCode).toBe(200);
-        expect(withTracksRes.body).toEqual(
+        expect(JSON.parse(JSON.stringify(withTracksRes.body))).toEqual(
             expect.objectContaining({
                 id: "album-3",
-                tracks: [{ id: "track-1", title: "Track One" }],
+                tracks: [
+                    {
+                        id: "track-1",
+                        title: "Track One",
+                        fileSize: 2_147_483_648,
+                    },
+                ],
                 owned: true,
             }),
         );
@@ -2346,7 +2345,9 @@ describe("library catalog list runtime coverage", () => {
                     mbid: "mbid-true",
                     name: "Artist True",
                 },
-                tracks: [{ id: "track-true", title: "Track True" }],
+                tracks: [
+                    { id: "track-true", title: "Track True", fileSize: 12 },
+                ],
             })
             .mockResolvedValueOnce({
                 id: "album-bool-true",
@@ -2358,7 +2359,9 @@ describe("library catalog list runtime coverage", () => {
                     mbid: "mbid-bool",
                     name: "Artist Bool",
                 },
-                tracks: [{ id: "track-bool", title: "Track Bool" }],
+                tracks: [
+                    { id: "track-bool", title: "Track Bool", fileSize: 12 },
+                ],
             });
         mockOwnedAlbumFindUnique
             .mockResolvedValueOnce(null)
@@ -2377,7 +2380,9 @@ describe("library catalog list runtime coverage", () => {
         expect(stringRes.body).toEqual(
             expect.objectContaining({
                 id: "album-string-true",
-                tracks: [{ id: "track-true", title: "Track True" }],
+                tracks: [
+                    { id: "track-true", title: "Track True", fileSize: 12 },
+                ],
                 owned: false,
             }),
         );
@@ -2392,7 +2397,9 @@ describe("library catalog list runtime coverage", () => {
         expect(boolRes.body).toEqual(
             expect.objectContaining({
                 id: "album-bool-true",
-                tracks: [{ id: "track-bool", title: "Track Bool" }],
+                tracks: [
+                    { id: "track-bool", title: "Track Bool", fileSize: 12 },
+                ],
                 owned: true,
             }),
         );
@@ -2403,6 +2410,7 @@ describe("library catalog list runtime coverage", () => {
             {
                 id: "track-10",
                 title: "Track 10",
+                fileSize: 4_294_967_297n,
                 albumId: "album-10",
                 album: {
                     id: "album-10",
@@ -2419,6 +2427,9 @@ describe("library catalog list runtime coverage", () => {
         } as any;
         const res = createRes();
         await tracksHandler(req, res);
+        expect(JSON.parse(JSON.stringify(res.body)).tracks[0].fileSize).toBe(
+            4_294_967_297,
+        );
 
         expect(mockTrackFindMany).toHaveBeenCalledWith(
             expect.objectContaining({
@@ -2658,6 +2669,7 @@ describe("library catalog list runtime coverage", () => {
         mockTrackFindMany.mockResolvedValueOnce([
             {
                 id: "local-zero-likes",
+                fileSize: 2_147_483_647n,
                 title: "Local zero likes",
                 origin: "LOCAL",
                 federationPeer: null,
@@ -2681,6 +2693,7 @@ describe("library catalog list runtime coverage", () => {
             tracks: [
                 expect.objectContaining({
                     id: "local-zero-likes",
+                    fileSize: 2_147_483_647,
                     source: "local",
                 }),
             ],
@@ -3126,6 +3139,7 @@ describe("library catalog list runtime coverage", () => {
         mockTrackFindMany.mockResolvedValueOnce([
             {
                 id: "local-all-row",
+                fileSize: 4_294_967_297n,
                 title: "Zulu local",
                 origin: "LOCAL",
                 federationPeer: null,

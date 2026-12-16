@@ -2,6 +2,8 @@ import { Router } from "express";
 import { logger } from "../utils/logger";
 import { requireAuth } from "../middleware/auth";
 import { prisma } from "../utils/db";
+import { PLAYBACK_TRACK_INCLUDE } from "../services/playbackTrackInclude";
+import { withNumericFileSize } from "../utils/recordingBytes";
 import { z } from "zod";
 import {
     LOCAL_TRACK_WHERE,
@@ -258,6 +260,54 @@ router.post("/tracks/:id/complete", async (req, res) => {
     }
 });
 
+function loadCachedTracks(userId: string) {
+    return prisma.cachedTrack.findMany({
+        where: { userId },
+        include: { track: { include: PLAYBACK_TRACK_INCLUDE } },
+    });
+}
+
+type CachedTrack = Awaited<ReturnType<typeof loadCachedTracks>>[number];
+
+function formatCachedTrack(cached: CachedTrack) {
+    return {
+        ...withNumericFileSize(cached.track),
+        cachedPath: cached.localPath,
+        cachedQuality: cached.quality,
+        cachedSizeMb: cached.fileSizeMb,
+    };
+}
+
+type CachedAlbum = {
+    album: CachedTrack["track"]["album"];
+    cachedTracks: ReturnType<typeof formatCachedTrack>[];
+    totalSizeMb: number;
+};
+
+function groupCachedAlbums(cachedTracks: readonly CachedTrack[]) {
+    const albums = new Map<string, CachedAlbum>();
+    for (const cached of cachedTracks) {
+        if (cached.track.removedAt !== null) continue;
+        const { album } = cached.track;
+        const entry: CachedAlbum = albums.get(album.id) ?? {
+            album,
+            cachedTracks: [],
+            totalSizeMb: 0,
+        };
+        entry.cachedTracks.push(formatCachedTrack(cached));
+        entry.totalSizeMb += cached.fileSizeMb;
+        albums.set(album.id, entry);
+    }
+    return Array.from(
+        albums.values(),
+        ({ album, cachedTracks, totalSizeMb }) => ({
+            ...album,
+            cachedTracks,
+            totalSizeMb,
+        }),
+    );
+}
+
 /**
  * @openapi
  * /api/offline/albums:
@@ -275,28 +325,7 @@ router.get("/albums", async (req, res) => {
     try {
         const userId = req.user!.id;
 
-        // Get all cached tracks grouped by album
-        const cachedTracks = await prisma.cachedTrack.findMany({
-            where: { userId },
-            include: {
-                track: {
-                    include: {
-                        album: {
-                            include: {
-                                artist: {
-                                    select: {
-                                        id: true,
-                                        name: true,
-                                        mbid: true,
-                                    },
-                                },
-                            },
-                        },
-                    },
-                },
-            },
-        });
-
+        const cachedTracks = await loadCachedTracks(userId);
         const removedCachedTracks = cachedTracks.filter(
             (cached) => cached.track.removedAt !== null,
         );
@@ -308,41 +337,7 @@ router.get("/albums", async (req, res) => {
                 },
             });
         }
-        const visibleCachedTracks = cachedTracks.filter(
-            (cached) => cached.track.removedAt === null,
-        );
-
-        // Group by album
-        const albumsMap = new Map();
-
-        for (const cached of visibleCachedTracks) {
-            const albumId = cached.track.album.id;
-
-            if (!albumsMap.has(albumId)) {
-                albumsMap.set(albumId, {
-                    album: cached.track.album,
-                    tracks: [],
-                    totalSizeMb: 0,
-                });
-            }
-
-            const albumData = albumsMap.get(albumId);
-            albumData.tracks.push({
-                ...cached.track,
-                cachedPath: cached.localPath,
-                cachedQuality: cached.quality,
-                cachedSizeMb: cached.fileSizeMb,
-            });
-            albumData.totalSizeMb += cached.fileSizeMb;
-        }
-
-        const albums = Array.from(albumsMap.values()).map((data) => ({
-            ...data.album,
-            cachedTracks: data.tracks,
-            totalSizeMb: data.totalSizeMb,
-        }));
-
-        res.json(albums);
+        res.json(groupCachedAlbums(cachedTracks));
     } catch (error) {
         logger.error("Get cached albums error:", error);
         res.status(500).json({ error: "Failed to get cached albums" });

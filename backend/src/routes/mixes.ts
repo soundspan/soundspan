@@ -8,12 +8,27 @@ import {
     MoodType,
 } from "../services/moodBucketService";
 import { prisma } from "../utils/db";
+import { PLAYBACK_TRACK_INCLUDE } from "../services/playbackTrackInclude";
+import { withNumericFileSize } from "../utils/recordingBytes";
 import { TRACK_VISIBLE_WHERE } from "../utils/librarySorting";
 import { redisClient } from "../utils/redis";
 
 const router = Router();
 
 router.use(requireAuthOrToken);
+
+async function loadOrderedMixTracks(trackIds: string[]) {
+    const tracks = await prisma.track.findMany({
+        where: { ...TRACK_VISIBLE_WHERE, id: { in: trackIds } },
+        include: PLAYBACK_TRACK_INCLUDE,
+    });
+    const byId = new Map(
+        tracks.map((track) => [track.id, withNumericFileSize(track)]),
+    );
+    return trackIds
+        .map((id) => byId.get(id))
+        .filter((track) => track !== undefined);
+}
 
 const getRequestUserId = (req: any): string | null => {
     return req.user?.id || null;
@@ -97,6 +112,28 @@ router.get("/", async (req, res) => {
         res.status(500).json({ error: "Failed to get mixes" });
     }
 });
+
+const moodParameterKeys = new Set([
+    // Basic audio features
+    "valence",
+    "energy",
+    "danceability",
+    "acousticness",
+    "instrumentalness",
+    "arousal",
+    "bpm",
+    "keyScale",
+    // ML mood predictions
+    "moodHappy",
+    "moodSad",
+    "moodRelaxed",
+    "moodAggressive",
+    "moodParty",
+    "moodAcoustic",
+    "moodElectronic",
+    // Other
+    "limit",
+]);
 
 /**
  * @openapi
@@ -184,29 +221,8 @@ router.post("/mood", async (req, res) => {
         const params = req.body;
 
         // Validate parameters
-        const validKeys = [
-            // Basic audio features
-            "valence",
-            "energy",
-            "danceability",
-            "acousticness",
-            "instrumentalness",
-            "arousal",
-            "bpm",
-            "keyScale",
-            // ML mood predictions
-            "moodHappy",
-            "moodSad",
-            "moodRelaxed",
-            "moodAggressive",
-            "moodParty",
-            "moodAcoustic",
-            "moodElectronic",
-            // Other
-            "limit",
-        ];
         for (const key of Object.keys(params)) {
-            if (!validKeys.includes(key)) {
+            if (!moodParameterKeys.has(key)) {
                 return res
                     .status(400)
                     .json({ error: `Invalid parameter: ${key}` });
@@ -226,31 +242,7 @@ router.post("/mood", async (req, res) => {
             });
         }
 
-        // Load full track details
-        const tracks = await prisma.track.findMany({
-            where: {
-                ...TRACK_VISIBLE_WHERE,
-                id: { in: mix.trackIds },
-            },
-            include: {
-                album: {
-                    include: {
-                        artist: {
-                            select: {
-                                id: true,
-                                name: true,
-                                mbid: true,
-                            },
-                        },
-                    },
-                },
-            },
-        });
-
-        // Preserve mix order
-        const orderedTracks = mix.trackIds
-            .map((id: string) => tracks.find((t) => t.id === id))
-            .filter((t: any) => t !== undefined);
+        const orderedTracks = await loadOrderedMixTracks(mix.trackIds);
 
         logger.debug(
             `[MIXES] Generated mood-on-demand mix with ${mix.trackCount} tracks`,
@@ -569,24 +561,7 @@ router.get("/mood/buckets/:mood", async (req, res) => {
             });
         }
 
-        // Load full track details
-        const tracks = await prisma.track.findMany({
-            where: { ...TRACK_VISIBLE_WHERE, id: { in: mix.trackIds } },
-            include: {
-                album: {
-                    include: {
-                        artist: {
-                            select: { id: true, name: true, mbid: true },
-                        },
-                    },
-                },
-            },
-        });
-
-        // Preserve mix order
-        const orderedTracks = mix.trackIds
-            .map((id: string) => tracks.find((t) => t.id === id))
-            .filter((t: any) => t !== undefined);
+        const orderedTracks = await loadOrderedMixTracks(mix.trackIds);
 
         res.json({
             ...mix,
@@ -649,27 +624,7 @@ router.post("/mood/buckets/:mood/save", async (req, res) => {
         const cacheKey = `mixes:${userId}`;
         await redisClient.del(cacheKey);
 
-        // Load full track details for immediate playback
-        const tracks = await prisma.track.findMany({
-            where: {
-                ...TRACK_VISIBLE_WHERE,
-                id: { in: savedMix.trackIds },
-            },
-            include: {
-                album: {
-                    include: {
-                        artist: {
-                            select: { id: true, name: true, mbid: true },
-                        },
-                    },
-                },
-            },
-        });
-
-        // Preserve mix order
-        const orderedTracks = savedMix.trackIds
-            .map((id: string) => tracks.find((t) => t.id === id))
-            .filter((t: any) => t !== undefined);
+        const orderedTracks = await loadOrderedMixTracks(savedMix.trackIds);
 
         logger.debug(
             `[MIXES] Saved mood bucket mix for user ${userId}: ${mood} (${savedMix.trackCount} tracks)`,
@@ -1005,33 +960,7 @@ router.get("/:id", async (req, res) => {
             return res.status(404).json({ error: "Mix not found" });
         }
 
-        // Load full track details
-        const tracks = await prisma.track.findMany({
-            where: {
-                ...TRACK_VISIBLE_WHERE,
-                id: {
-                    in: mix.trackIds,
-                },
-            },
-            include: {
-                album: {
-                    include: {
-                        artist: {
-                            select: {
-                                id: true,
-                                name: true,
-                                mbid: true,
-                            },
-                        },
-                    },
-                },
-            },
-        });
-
-        // Preserve mix order
-        const orderedTracks = mix.trackIds
-            .map((id: string) => tracks.find((t) => t.id === id))
-            .filter((t: any) => t !== undefined);
+        const orderedTracks = await loadOrderedMixTracks(mix.trackIds);
 
         res.json({
             ...mix,

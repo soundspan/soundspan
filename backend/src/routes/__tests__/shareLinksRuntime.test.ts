@@ -541,6 +541,54 @@ describe("shareLinks routes runtime", () => {
         });
     });
 
+    it.each(["track", "album"])(
+        "sends an exact numeric size in a shared %s",
+        async (resourceType) => {
+            const track = { id: "track-1", fileSize: 4_294_967_297n };
+            mockShareLinkFindUnique.mockResolvedValueOnce({
+                id: "share-1",
+                resourceType,
+                resourceId: resourceType + "-1",
+                expiresAt: null,
+                maxPlays: null,
+                lastStreamedAt: null,
+            });
+            if (resourceType === "album") {
+                mockAlbumFindUnique.mockResolvedValueOnce({
+                    id: "album-1",
+                    tracks: [track],
+                });
+            } else {
+                mockTrackFindUnique.mockResolvedValueOnce(track);
+            }
+            const res = createRes();
+            await getSharedResource(
+                createReq({ params: { token: "a".repeat(64) } }),
+                res,
+            );
+            expect(res.statusCode).toBe(200);
+            const { resource } = JSON.parse(JSON.stringify(res.body));
+            expect(
+                (resourceType === "album" ? resource.tracks[0] : resource)
+                    .fileSize,
+            ).toBe(4_294_967_297);
+        },
+    );
+
+    it("rejects an unsafe stored size before consuming a share session", async () => {
+        mockPlaylistFindUnique.mockResolvedValueOnce({
+            id: "playlist-1",
+            items: [{ track: { fileSize: 9_007_199_254_740_993n } }],
+        });
+        const res = createRes();
+        await getSharedResource(
+            createReq({ params: { token: "a".repeat(64) } }),
+            res,
+        );
+        expect(res.statusCode).toBe(500);
+        expect(mockShareLinkUpdateMany).not.toHaveBeenCalled();
+    });
+
     it("flags removed tracks in a shared playlist as unplayable", async () => {
         mockPlaylistFindUnique.mockResolvedValueOnce({
             id: "playlist-1",
@@ -551,9 +599,11 @@ describe("shareLinks routes runtime", () => {
                     id: "item-removed",
                     track: {
                         id: "track-removed",
+                        fileSize: 2_147_483_648n,
                         removedAt: new Date("2026-08-01T00:00:00.000Z"),
                     },
                 },
+                { id: "remote-slot", track: null },
             ],
             pendingTracks: [],
         });
@@ -568,6 +618,10 @@ describe("shareLinks routes runtime", () => {
         const body = res.body as {
             resource: { items: Array<{ playback: unknown }> };
         };
+        expect(JSON.parse(JSON.stringify(body)).resource.items).toMatchObject([
+            { track: { fileSize: 2_147_483_648 } },
+            { id: "remote-slot", track: null },
+        ]);
         expect(body.resource.items[0].playback).toEqual(
             expect.objectContaining({
                 isPlayable: false,
@@ -640,6 +694,7 @@ describe("shareLinks routes runtime", () => {
         });
         mockTrackFindUnique.mockResolvedValueOnce({
             id: "track-1",
+            fileSize: 1_200,
             title: "Track One",
             album: {
                 id: "album-1",
@@ -692,6 +747,7 @@ describe("shareLinks routes runtime", () => {
         });
         mockTrackFindUnique.mockResolvedValueOnce({
             id: "track-1",
+            fileSize: 1_200,
             title: "Track One",
             album: {
                 id: "album-1",

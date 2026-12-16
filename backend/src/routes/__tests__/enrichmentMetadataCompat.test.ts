@@ -205,6 +205,7 @@ describe("enrichment metadata compatibility", () => {
     it("stores track metadata as non-destructive user overrides", async () => {
         mockTrackUpdate.mockResolvedValue({
             id: "track-1",
+            fileSize: 4_294_967_297n,
             displayTitle: "Renamed Track",
             displayTrackNo: 7,
         });
@@ -231,6 +232,9 @@ describe("enrichment metadata compatibility", () => {
         expect(res.statusCode).toBe(200);
         expect(res.body).toEqual(
             expect.objectContaining({ id: "track-1", displayTrackNo: 7 }),
+        );
+        expect(JSON.parse(JSON.stringify(res.body)).fileSize).toBe(
+            4_294_967_297,
         );
     });
 

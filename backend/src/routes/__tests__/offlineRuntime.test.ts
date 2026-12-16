@@ -142,6 +142,7 @@ describe("offline routes runtime", () => {
                 fileSizeMb: 11.2,
                 track: {
                     id: "t1",
+                    fileSize: 2_147_483_648n,
                     title: "Track 1",
                     removedAt: null,
                     origin: "LOCAL",
@@ -163,6 +164,7 @@ describe("offline routes runtime", () => {
                 fileSizeMb: 9.8,
                 track: {
                     id: "t2",
+                    fileSize: 4_294_967_297n,
                     title: "Track 2",
                     removedAt: null,
                     origin: "LOCAL",
@@ -557,6 +559,12 @@ describe("offline routes runtime", () => {
         });
         expect(res.statusCode).toBe(200);
         expect(res.body).toHaveLength(1);
+        expect(
+            JSON.parse(JSON.stringify(res.body))[0].cachedTracks,
+        ).toMatchObject([
+            { id: "t1", fileSize: 2_147_483_648, cachedSizeMb: 11.2 },
+            { id: "t2", fileSize: 4_294_967_297, cachedSizeMb: 9.8 },
+        ]);
         expect(res.body[0]).toEqual(
             expect.objectContaining({
                 id: "album-1",

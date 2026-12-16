@@ -10,6 +10,8 @@ import { requireAuth } from "../middleware/auth";
 import { AudioStreamingService } from "../services/audioStreaming";
 import { fetchExternalImage } from "../services/imageProxy";
 import { prisma } from "../utils/db";
+import { PLAYBACK_TRACK_INCLUDE } from "../services/playbackTrackInclude";
+import { withNumericFileSize } from "../utils/recordingBytes";
 import { logger } from "../utils/logger";
 import { safeResolvePath } from "../utils/safeResolvePath";
 import {
@@ -28,21 +30,7 @@ const zipLogger = logger.child("ShareLinks.ZipArchive");
 const SHARE_SESSION_WINDOW_MS = 60 * 60 * 1000;
 
 const playlistItemInclude = {
-    track: {
-        include: {
-            album: {
-                include: {
-                    artist: {
-                        select: {
-                            id: true,
-                            name: true,
-                            mbid: true,
-                        },
-                    },
-                },
-            },
-        },
-    },
+    track: { include: PLAYBACK_TRACK_INCLUDE },
 } as const;
 
 const shareResourceTypeSchema = z.enum(["playlist", "album", "track"]);
@@ -428,94 +416,65 @@ async function resolveTrackOwnership(
     return null;
 }
 
+const sharedTrackInclude = {
+    album: { include: { artist: { select: { id: true, name: true } } } },
+} as const;
+
+const removedPlayback = {
+    isPlayable: false,
+    reason: "track_removed",
+    message:
+        "Playback is unavailable because this track was removed from the library.",
+} as const;
+
+async function loadSharedPlaylist(id: string) {
+    const playlist = await prisma.playlist.findUnique({
+        where: { id },
+        include: {
+            user: { select: { username: true } },
+            items: {
+                include: playlistItemInclude,
+                orderBy: { sort: "asc" },
+            },
+            pendingTracks: { orderBy: { sort: "asc" } },
+        },
+    });
+    if (!playlist) return null;
+    const items = playlist.items.map(({ track, ...item }) => ({
+        ...item,
+        track: track && withNumericFileSize(track),
+        ...(track?.removedAt ? { playback: removedPlayback } : {}),
+    }));
+    return { ...playlist, items };
+}
+
+async function loadSharedAlbum(id: string) {
+    const album = await prisma.album.findUnique({
+        where: { id },
+        include: {
+            artist: { select: { id: true, name: true, mbid: true } },
+            tracks: {
+                where: { ...TRACK_VISIBLE_WHERE, ...LOCAL_TRACK_WHERE },
+                orderBy: [{ discNo: "asc" }, { trackNo: "asc" }],
+                include: sharedTrackInclude,
+            },
+        },
+    });
+    return album && { ...album, tracks: album.tracks.map(withNumericFileSize) };
+}
+
 async function resolveSharedResource(resourceType: string, resourceId: string) {
-    if (resourceType === "playlist") {
-        const playlist = await prisma.playlist.findUnique({
-            where: { id: resourceId },
-            include: {
-                user: {
-                    select: {
-                        username: true,
-                    },
-                },
-                items: {
-                    include: playlistItemInclude,
-                    orderBy: { sort: "asc" },
-                },
-                pendingTracks: {
-                    orderBy: { sort: "asc" },
-                },
-            },
-        });
-        if (!playlist) return null;
-        return {
-            ...playlist,
-            items: playlist.items.map((item) =>
-                item.track?.removedAt
-                    ? {
-                          ...item,
-                          playback: {
-                              isPlayable: false,
-                              reason: "track_removed" as const,
-                              message:
-                                  "Playback is unavailable because this track was removed from the library.",
-                          },
-                      }
-                    : item,
-            ),
-        };
-    }
-
-    if (resourceType === "album") {
-        return prisma.album.findUnique({
-            where: { id: resourceId },
-            include: {
-                artist: {
-                    select: {
-                        id: true,
-                        name: true,
-                        mbid: true,
-                    },
-                },
-                tracks: {
-                    where: { ...TRACK_VISIBLE_WHERE, ...LOCAL_TRACK_WHERE },
-                    orderBy: [{ discNo: "asc" }, { trackNo: "asc" }],
-                    include: {
-                        album: {
-                            include: {
-                                artist: {
-                                    select: {
-                                        id: true,
-                                        name: true,
-                                    },
-                                },
-                            },
-                        },
-                    },
-                },
-            },
-        });
-    }
-
-    return prisma.track.findUnique({
+    if (resourceType === "playlist") return loadSharedPlaylist(resourceId);
+    if (resourceType === "album") return loadSharedAlbum(resourceId);
+    const track = await prisma.track.findUnique({
         where: {
             id: resourceId,
             ...TRACK_VISIBLE_WHERE,
             ...LOCAL_TRACK_WHERE,
         },
-        include: {
-            album: {
-                include: {
-                    artist: {
-                        select: {
-                            id: true,
-                            name: true,
-                        },
-                    },
-                },
-            },
-        },
+        include: sharedTrackInclude,
     });
+    return track && withNumericFileSize(track);
 }
 
 /**
