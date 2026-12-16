@@ -3,10 +3,8 @@ import { logger } from "../../utils/logger";
 import { createPlaylistLogger } from "../../utils/playlistLogger";
 import { prisma } from "../../utils/db";
 import { redisClient } from "../../utils/redis";
-import {
-    isRetryablePrismaError,
-    withPrismaRetry,
-} from "../../utils/prismaRetry";
+import { isRetryablePrismaError } from "../../utils/prismaRetry";
+import { createPrismaRetryProxy } from "../../utils/prismaReadRetry";
 import type { ImportJob } from "./types";
 
 // Store loggers for each job
@@ -21,56 +19,11 @@ export const MATCHABLE_TRACK_WHERE = {
 const spotifyImportBasePrisma = prisma;
 let spotifyImportRedis: typeof redisClient = redisClient;
 
+/** Identify transient Prisma failures for retryable import reads. */
 export const isRetryableSpotifyImportPrismaError = isRetryablePrismaError;
 
-export function createPrismaRetryProxy<T extends object>(
-    client: T,
-    namespace: string,
-): T {
-    return new Proxy(client, {
-        get(target, property, receiver) {
-            const value = Reflect.get(target, property, receiver);
-
-            if (typeof value === "function" && typeof property === "string") {
-                return (...args: unknown[]) =>
-                    withPrismaRetry(`${namespace}.${property}`, () =>
-                        value.apply(target, args),
-                    );
-            }
-
-            if (
-                value &&
-                typeof value === "object" &&
-                typeof property === "string"
-            ) {
-                return new Proxy(value as object, {
-                    get(modelTarget, modelProperty, modelReceiver) {
-                        const modelValue = Reflect.get(
-                            modelTarget,
-                            modelProperty,
-                            modelReceiver,
-                        );
-
-                        if (
-                            typeof modelValue === "function" &&
-                            typeof modelProperty === "string"
-                        ) {
-                            return (...args: unknown[]) =>
-                                withPrismaRetry(
-                                    `${namespace}.${property}.${modelProperty}`,
-                                    () => modelValue.apply(modelTarget, args),
-                                );
-                        }
-
-                        return modelValue;
-                    },
-                });
-            }
-
-            return value;
-        },
-    }) as T;
-}
+/** Shared read-only retry policy retained for the existing module facade. */
+export { createPrismaRetryProxy };
 
 export function isRetryableSpotifyImportRedisError(error: unknown): boolean {
     const message =
@@ -108,6 +61,7 @@ async function withSpotifyImportRedisRetry<T>(
     }
 }
 
+/** Retry standalone import reads. Writes and transactions run once. */
 export const spotifyImportPrisma = createPrismaRetryProxy(
     spotifyImportBasePrisma,
     "spotifyImport",

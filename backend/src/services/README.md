@@ -8,6 +8,13 @@ Start-here guide for business logic modules in `backend/src/services`.
 2. Service-focused tests: `backend/src/services/__tests__/` and nested `__tests__/` directories under service domains.
 3. Shared runtime helpers: `backend/src/utils/`, `backend/src/lib/`, and adjacent service modules.
 
+## Import and discovery retries
+
+Discover Weekly and Spotify import use `backend/src/utils/prismaReadRetry.ts`.
+Standalone `findFirst`, `findUnique`, `findMany`, `count` and `aggregate` calls share the bounded Prisma retry policy. A single query has one retry sequence across observers. Batch reads stay lazy so Prisma can run them on the transaction connection.
+
+Writes, transaction callbacks and other client operations run once. A connection failure can hide a successful commit. Check durable state before resubmitting a failed write. Only the workflow that can establish idempotency may decide to replay it.
+
 ## Service Modules
 
 | Service File | Area |

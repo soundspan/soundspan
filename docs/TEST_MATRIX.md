@@ -141,6 +141,11 @@ Programmatic playlist service behavior is covered by
 | Queue                    | `queueCleanerPrismaRetryContract.test.ts`                                                                                                                                                                                    |
 | Workers                  | `worker*.test.ts` (7 files)                                                                                                                                                                                                  |
 
+### Discover Weekly and Spotify database access
+
+- `npm --prefix backend test -- --runInBand prismaReadRetry.test.ts prismaRetry.test.ts discoverWeeklyPrismaRetryRuntime.test.ts spotifyImportResilienceContract.test.ts` covers retry bounds, receiver binding, observation and write failures.
+- Use the [throwaway PostgreSQL setup](TESTING.md#backend-postgresql-integration) before running `npm --prefix backend run test:integration -- --runTestsByPath tests-integration/prismaReadRetryPostgres.integration.test.ts` for lazy reads, batch order and rollback.
+
 ### Python Provider Tests
 
 | Provider | Test Path | Targeted Command |

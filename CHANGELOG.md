@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Discover Weekly and Spotify imports retry standalone database reads without replaying writes or entire transactions after a lost reply.
 - Artist images, album covers and song-to-album searches count provider startup time against the deadline. Debug logs omit raw provider and cache errors.
 - Discover Weekly skips provider requests for local playlists and clears stale playback choices when the listener changes or disconnects. A different playlist can retry matching after a provider outage.
 - Track mapping checks skip healthy rows, advance past failed pages and keep repaired links and partial matches active. Invalid check intervals use the six-hour default.
