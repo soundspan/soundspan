@@ -153,6 +153,7 @@ Programmatic playlist service behavior is covered by
 
 ### Scheduler claims and shutdown
 
+- `npm --prefix backend test -- --runInBand schedulerClaimRecovery.test.ts indexRuntime.test.ts` covers shared connection recovery, lost replies, shutdown and reconciliation writes. The Redis integration suite checks owner changes during acquisition and shutdown.
 - `npm --prefix backend test -- --runInBand schedulerClaimConnection.test.ts unifiedEnrichmentRuntime.test.ts moodBucketWorker.test.ts discoverProcessor.test.ts` covers worker ownership, contention and shutdown order.
 - Use a [disposable Redis database](TESTING.md#scale-smoke-tier) with a nonzero database number in `INTEGRATION_REDIS_URL`. Run `npm --prefix backend run test:scale -- --runTestsByPath tests-integration/schedulerClaim.scale.integration.test.ts` for lease ownership, renewal and release.
 

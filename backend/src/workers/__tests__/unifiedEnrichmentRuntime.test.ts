@@ -4082,7 +4082,9 @@ describe("enrichment failure details and retries", () => {
             expect.stringContaining(
                 "Failed to claim immediate enrichment cycle; skipping cycle",
             ),
-            undefined,
+            expect.objectContaining({
+                message: "Scheduler Redis command failed (unknown)",
+            }),
         );
     });
 

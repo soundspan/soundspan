@@ -206,7 +206,10 @@
                     "enrichmentSnapshot.test.ts",
                     "enrichmentState.test.ts",
                     "ioredis.test.ts",
-                    "ioredisErrors.test.ts"
+                    "ioredisErrors.test.ts",
+                    "schedulerClaimConnection.test.ts",
+                    "schedulerClaimRecovery.test.ts",
+                    "schedulerClaim.scale.integration.test.ts"
                 ]
             }
         },
