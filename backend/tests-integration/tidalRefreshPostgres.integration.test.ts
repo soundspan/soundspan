@@ -323,6 +323,24 @@ function testListenerWrites() {
 }
 
 function testLegacyListenerCredentials() {
+    it.each([null, "replacement"])(
+        "discards a superseded credential before restore %#",
+        async (next) => {
+            const observed = JSON.stringify({
+                access_token: "original",
+                refresh_token: "saved",
+                user_id: "hint",
+            });
+            await setSession(next ? encrypt(savedSession) : null);
+            mockPost.mockResolvedValueOnce({
+                data: { success: true, user_id: "42" },
+            });
+            expect(
+                await tidalStreamingService.restoreOAuth(userId, observed),
+            ).toBe(false);
+            expect(mockPost).not.toHaveBeenCalled();
+        },
+    );
     it("cannot recreate a disconnected session on a delayed legacy upgrade", async () => {
         await setSession(savedSession);
         mockPost.mockImplementationOnce(async () => {

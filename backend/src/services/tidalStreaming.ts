@@ -10,7 +10,10 @@
  */
 
 import axios, { AxiosInstance } from "axios";
-import { createHmac, randomBytes } from "node:crypto";
+import { scrypt } from "node:crypto";
+import pLimit from "p-limit";
+import { BrowseCacheBusy } from "./browseResultCache";
+import { isV2Envelope } from "../utils/encryptedColumns";
 import http from "node:http";
 import https from "node:https";
 import type { z } from "zod";
@@ -31,8 +34,6 @@ import {
 } from "./tidalAuthResponses";
 
 const authLog = logger.child("TidalStreaming");
-// Process-local cache identities must not retain or expose credentials.
-const browseKey = randomBytes(32);
 
 // Keep browse identities consistent with tidal_cache._normalize_stream_quality.
 function browseQuality(input: unknown): string {
@@ -54,25 +55,83 @@ function readStoredCredential(observed: string) {
 // credential snapshot that was current at the start of the request.
 type BrowseListener = string | { userId: string; scope: string };
 
-function legacyRevision(userId: string, observed: string) {
+// Pre-migration rows may contain plaintext. Limit the OWASP 16 MiB scrypt
+// profile to two active derivations and six waiting per API process.
+const derive = pLimit(2);
+const MAX_DERIVATIONS = 8;
+
+function legacyRevision(userId: string, observed: string): Promise<string> {
+    return new Promise((resolve, reject) => {
+        scrypt(
+            observed,
+            "soundspan:tidal:legacy:" + userId,
+            32,
+            { N: 2 ** 14, r: 8, p: 5 },
+            (error, key) => {
+                if (error) reject(error);
+                else resolve(key.toString("hex"));
+            },
+        );
+    });
+}
+
+async function currentListener(userId: string, observed: string) {
+    const row = await prisma.userSettings.findUnique({
+        where: { userId },
+        select: { userId: true, tidalOAuthJson: true },
+    });
+    if (!row || row.userId !== userId || !row.tidalOAuthJson)
+        throw new TidalBrowseSessionError(403);
+    if (row.tidalOAuthJson !== observed) throw new TidalBrowseSessionError(409);
+    return row.userId;
+}
+
+// Use only public metadata from an authenticated envelope. The random 16-byte
+// salt and 12-byte nonce change even for an identical sign-in.
+function envelopeRevision(userId: string, observed: string) {
+    const [, salt, iv] = observed.split(":", 3);
+    if (!/^[0-9a-f]{32}$/.test(salt) || !/^[0-9a-f]{24}$/.test(iv))
+        throw new TidalBrowseSessionError(403);
     return buildSha256CacheKey({
-        identity: JSON.stringify(["tidal:legacy:v1", userId, observed]),
+        identity: JSON.stringify(["tidal:envelope:v2", userId, salt, iv]),
         length: 64,
     });
 }
 
-function expectedBrowseBinding(userId: string, observed: string) {
-    try {
-        const { tidal_user_id: account } = readStoredCredential(observed);
-        if (!account) return legacyRevision(userId, observed);
-        // Match tidal_auth._browse_binding. A legacy user_id is only a hint.
-        return buildSha256CacheKey({
-            identity: JSON.stringify(["tidal:browse:v1", userId, account]),
-            length: 64,
-        });
-    } catch {
-        throw new TidalBrowseSessionError(403);
-    }
+async function checkedLegacyRevision(userId: string, observed: string) {
+    if (derive.activeCount + derive.pendingCount >= MAX_DERIVATIONS)
+        throw new BrowseCacheBusy();
+    const revision = await derive(() => legacyRevision(userId, observed));
+    // Disconnect or a different sign-in can win while waiting for scrypt.
+    await currentListener(userId, observed);
+    return revision;
+}
+
+async function restoreBinding(
+    userId: string,
+    observed: string,
+    account?: string | null,
+) {
+    if (!account && !isV2Envelope(observed))
+        return {
+            legacy_revision: await checkedLegacyRevision(userId, observed),
+        };
+    const listener = await currentListener(userId, observed);
+    if (account) return { expected_user_id: account };
+    return { legacy_revision: envelopeRevision(listener, observed) };
+}
+
+function browseBinding(
+    userId: string,
+    account: string | null | undefined,
+    revision: string,
+) {
+    // Match tidal_auth._browse_binding. A legacy user_id is only a hint.
+    if (!account) return revision;
+    return buildSha256CacheKey({
+        identity: JSON.stringify(["tidal:browse:v1", userId, account]),
+        length: 64,
+    });
 }
 
 async function saveRefreshedCredential(
@@ -320,11 +379,11 @@ class TidalStreamingService {
                     access_token: creds.access_token,
                     refresh_token: creds.refresh_token,
                     user_id: creds.tidal_user_id || creds.user_id || "",
-                    ...(creds.tidal_user_id
-                        ? { expected_user_id: creds.tidal_user_id }
-                        : {
-                              legacy_revision: legacyRevision(userId, observed),
-                          }),
+                    ...(await restoreBinding(
+                        userId,
+                        observed,
+                        creds.tidal_user_id,
+                    )),
                     country_code: creds.country_code || "US",
                 },
             );
@@ -867,21 +926,30 @@ class TidalStreamingService {
         try {
             const settings = await prisma.userSettings.findUnique({
                 where: { userId },
-                select: { tidalOAuthJson: true, tidalStreamingQuality: true },
+                select: {
+                    userId: true,
+                    tidalOAuthJson: true,
+                    tidalStreamingQuality: true,
+                },
             });
-            if (!settings) return null;
+            if (!settings || settings.userId !== userId) return null;
             const saved = settings.tidalOAuthJson;
             if (typeof saved !== "string" || !saved.trim()) return null;
-            const scope = createHmac("sha256", browseKey)
-                .update(JSON.stringify(["tidal:v1", userId]))
-                .update(saved)
-                .digest("hex");
+            const { tidal_user_id: account } = readStoredCredential(saved);
+            const revision = isV2Envelope(saved)
+                ? envelopeRevision(settings.userId, saved)
+                : await checkedLegacyRevision(settings.userId, saved);
             return {
-                saved,
-                scope,
+                scope: revision,
+                binding: browseBinding(settings.userId, account, revision),
                 quality: browseQuality(settings.tidalStreamingQuality),
             };
-        } catch {
+        } catch (error) {
+            if (
+                error instanceof BrowseCacheBusy ||
+                error instanceof TidalBrowseSessionError
+            )
+                throw error;
             authLog.warn("TIDAL browse connection unavailable");
             return null;
         }
@@ -903,8 +971,7 @@ class TidalStreamingService {
         if (!state) throw new TidalBrowseSessionError(403);
         if (typeof listener !== "string" && state.scope !== listener.scope)
             throw new TidalBrowseSessionError(409);
-        if (binding !== expectedBrowseBinding(userId, state.saved))
-            throw new TidalBrowseSessionError(409);
+        if (binding !== state.binding) throw new TidalBrowseSessionError(409);
     }
 
     private async readBrowse<T>(

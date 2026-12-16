@@ -4,6 +4,7 @@ import os from "os";
 import path from "path";
 import request from "supertest";
 import { TidalBrowseSessionError } from "../../services/tidalBrowseResponses";
+import { BrowseCacheBusy } from "../../services/browseResultCache";
 import { logger } from "../../utils/logger";
 
 // ── Auth mock: header-gated so we can test 401 explicitly ───────
@@ -343,6 +344,22 @@ function concurrencyTests() {
 }
 
 function failureTests() {
+    it.each([
+        [new BrowseCacheBusy(), 503],
+        [new TidalBrowseSessionError(409), 409],
+    ] as const)(
+        "preserves a failed connection check even with a warm cache %#",
+        async (error, status) => {
+            const load = tidalStreamingService.getHomeShelves;
+            load.mockResolvedValueOnce(SHELF_FIXTURE);
+            expect((await read("home")).status).toBe(200);
+            tidalStreamingService.getBrowseContext.mockRejectedValueOnce(error);
+            const response = await read("home");
+            expect(response.status).toBe(status);
+            expect(response.body.shelves).toBeUndefined();
+            expect(load).toHaveBeenCalledTimes(1);
+        },
+    );
     it.each([
         [401, 403, "TIDAL credentials not authenticated"],
         [409, 409, "TIDAL session changed"],

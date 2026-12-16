@@ -157,11 +157,15 @@ The internal status response includes `tidal_user_id` for active sessions.
 
 The backend owns a private, per-process cache for the eight personal TIDAL
 browse routes. The saved listener connection in `UserSettings` determines
-access on every read. The versioned cache key includes a process-keyed
-digest of the listener and encrypted credential, stream quality, page,
-identifier and playlist limit. A replacement or disconnect makes the old
-key unreachable. A failed lookup denies access. Browser responses use
-`private, no-store`.
+access on every read. The key covers the listener, connection revision,
+stream quality, page, identifier and playlist limit. For authenticated v2
+envelopes the revision uses the listener ID and public random salt and nonce.
+Older rows use a listener-specific scrypt derivation. Each API process admits
+two derivations and queues up to six more. Further browse requests that
+need a derivation return 503. The backend rechecks the saved connection
+after derivation and before restoring a session. A replacement or disconnect
+makes the old key unreachable. A failed lookup denies access. Browser
+responses use `private, no-store`.
 
 The sidecar returns `X-Soundspan-Tidal-Binding` only on successful personal
 reads. It identifies the Soundspan listener and the verified TIDAL account
