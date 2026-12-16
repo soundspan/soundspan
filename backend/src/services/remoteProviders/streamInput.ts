@@ -1,3 +1,8 @@
+import { z } from "zod";
+
+/** Match the exact URL-safe ID accepted by both YouTube Music streaming endpoints. */
+export const youtubeVideoIdSchema = z.string().regex(/^[A-Za-z0-9_-]{11}$/);
+
 /** Quality names supported by the YouTube Music sidecar. */
 export type YtMusicStreamQuality = "low" | "medium" | "high" | "lossless";
 
@@ -22,10 +27,9 @@ export const normalizeYtMusicStreamQuality = (
 
 /** Match the video identifier accepted by the YouTube Music stream sidecar. */
 export function requireYoutubeVideoId(value: unknown): string {
-    if (typeof value !== "string" || !/^[A-Za-z0-9_-]{11}$/.test(value)) {
-        throw new Error("YouTube stream requires youtubeVideoId");
-    }
-    return value;
+    const id = youtubeVideoIdSchema.safeParse(value);
+    if (!id.success) throw new Error("YouTube stream requires youtubeVideoId");
+    return id.data;
 }
 
 /** Reject an invalid mapping before any playback or authentication request. */

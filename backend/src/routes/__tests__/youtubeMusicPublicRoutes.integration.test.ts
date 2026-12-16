@@ -225,7 +225,7 @@ describe("youtube music public stream routes integration", () => {
         });
 
         const responsePromise = request(app)
-            .get("/api/ytmusic/stream-public/video-2")
+            .get("/api/ytmusic/stream-public/video-00002")
             .set(AUTH_HEADER, AUTH_VALUE)
             .set("Range", "bytes=0-9");
 
@@ -239,9 +239,10 @@ describe("youtube music public stream routes integration", () => {
         expect(mockNormalizeQuality).toHaveBeenCalledWith("HIGH");
         expect(mockGetStreamProxy).toHaveBeenCalledWith(
             "__public__",
-            "video-2",
+            "video-00002",
             "norm:HIGH",
             "bytes=0-9",
+            expect.any(AbortSignal),
         );
     });
 });

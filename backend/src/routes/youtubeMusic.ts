@@ -25,9 +25,16 @@ import {
     invalidateYtOAuth,
     pollYtOAuth,
     readYtLibrary,
+    readYtPlayback,
     saveYtOAuth,
 } from "../services/youtubeMusicCredentials";
-import { getHttpErrorStatus } from "../services/remoteProviders/response";
+import {
+    closeStream,
+    getHttpErrorStatus,
+} from "../services/remoteProviders/response";
+import { youtubeVideoIdSchema } from "../services/remoteProviders/streamInput";
+import { forwardYoutubeAudio } from "../services/remoteProviders/streamResponse";
+import { bindStreamAbort } from "../utils/streamAbort";
 import { getSystemSettings } from "../utils/systemSettings";
 import { logger } from "../utils/logger";
 import { prisma } from "../utils/db";
@@ -93,10 +100,14 @@ function handleYtMusicAuthError(
 ): boolean {
     if (getHttpErrorStatus(err) !== 401) return false;
     invalidateYtOAuth(userId);
+    sendExpiredConnection(res);
+    return true;
+}
+
+function sendExpiredConnection(res: Response) {
     res.status(401).json({
         error: "YouTube Music authentication expired or invalid. Please reconnect your account.",
     });
-    return true;
 }
 
 type StreamProxyErrorBody = { error: string; message?: string };
@@ -153,11 +164,8 @@ async function resolveYtMusicStreamQuality(
             normalizeYtMusicStreamQuality(settings?.ytMusicQuality) ??
             DEFAULT_YTMUSIC_STREAM_QUALITY
         );
-    } catch (error) {
-        logger.warn(
-            `[YTMusic] Failed to read user quality preference for user ${userId}; falling back to ${DEFAULT_YTMUSIC_STREAM_QUALITY}`,
-            error,
-        );
+    } catch {
+        streamLog.warn("Failed to read stream quality, using the default");
         return DEFAULT_YTMUSIC_STREAM_QUALITY;
     }
 }
@@ -670,6 +678,132 @@ router.get(
     }),
 );
 
+type StreamRequest = Request<{ videoId: string }>;
+type Access = "listener" | "public";
+
+const streamLog = logger.child("YouTubeMusicStream");
+const streamQuality = z.string().trim().toLowerCase().optional();
+
+function streamAccess(res: Response, signal: AbortSignal) {
+    return async () => {
+        if (signal.aborted) return false;
+        const enabled = await isYtMusicEnabled();
+        if (signal.aborted) return false;
+        if (!enabled)
+            sendRouteError(
+                res,
+                403,
+                "YouTube Music integration is not enabled",
+            );
+        return enabled;
+    };
+}
+
+function readStreamRequest(
+    req: StreamRequest,
+    res: Response,
+    signal: AbortSignal,
+) {
+    const id = youtubeVideoIdSchema.safeParse(req.params.videoId);
+    if (!id.success) {
+        sendRouteError(res, 400, "Invalid videoId");
+        return null;
+    }
+    const quality = streamQuality.safeParse(req.query.quality);
+    if (
+        !quality.success ||
+        (quality.data && !normalizeYtMusicStreamQuality(quality.data))
+    ) {
+        sendRouteError(res, 400, "Invalid quality");
+        return null;
+    }
+    return {
+        videoId: id.data,
+        quality: quality.data,
+        range: req.headers.range,
+        signal,
+        ready: streamAccess(res, signal),
+    };
+}
+
+type StreamInput = NonNullable<ReturnType<typeof readStreamRequest>>;
+
+async function openAudio(input: StreamInput, listener: string | null) {
+    const { videoId, range, signal, ready } = input;
+    if (listener === null) {
+        if (!(await ready()) || signal.aborted) return null;
+        const quality = normalizeYtMusicStreamQuality(input.quality || "HIGH");
+        return ytMusicService.getStreamProxy(
+            "__public__",
+            videoId,
+            quality,
+            range,
+            signal,
+        );
+    }
+    return readYtPlayback(
+        listener,
+        ready,
+        async (identity, current) => {
+            if (signal.aborted) return null;
+            const quality = await resolveYtMusicStreamQuality(
+                listener,
+                input.quality,
+            );
+            if (!current() || signal.aborted) return null;
+            return ytMusicService.getStreamProxy(
+                identity,
+                videoId,
+                quality,
+                range,
+                signal,
+            );
+        },
+        closeStream,
+    );
+}
+
+function audioError(res: Response, access: Access, error: unknown) {
+    if (handleYtMusicStreamProxyError(res, error)) return;
+    if (access === "listener" && getHttpErrorStatus(error) === 401) {
+        sendExpiredConnection(res);
+        return;
+    }
+    streamLog.error("Stream proxy failed");
+    sendInternalRouteError(res, "Failed to stream audio");
+}
+
+function proxyAudio(access: Access) {
+    return asyncHandler(async (req: StreamRequest, res: Response) => {
+        const { signal, dispose } = bindStreamAbort(req, res);
+        const closed = () =>
+            signal.aborted ||
+            req.aborted ||
+            res.headersSent ||
+            res.destroyed ||
+            res.writableEnded;
+        try {
+            if (closed()) return;
+            const input = readStreamRequest(req, res, signal);
+            if (!input) return;
+            const stream = await openAudio(
+                input,
+                access === "public" ? null : req.user!.id,
+            );
+            if (closed()) {
+                if (stream) closeStream(stream);
+                return;
+            }
+            if (!stream) return sendMissingConnection(res);
+            forwardYoutubeAudio(res, stream, "Upstream stream failed");
+        } catch (error) {
+            if (!closed()) audioError(res, access, error);
+        } finally {
+            dispose();
+        }
+    });
+}
+
 // ── Stream Proxy ───────────────────────────────────────────────────
 // This is the critical endpoint: the frontend requests audio from here,
 // and we pipe it from the sidecar. This avoids exposing IP-locked
@@ -689,11 +823,12 @@ router.get(
  *         required: true
  *         schema:
  *           type: string
+ *           pattern: "^[A-Za-z0-9_-]{11}$"
  *       - in: query
  *         name: quality
  *         schema:
  *           type: string
- *         description: Requested stream quality (e.g. high, low)
+ *         description: Low, medium, high or lossless. Case insensitive. Omit to use listener settings.
  *     responses:
  *       200:
  *         description: Audio stream bytes piped from the YouTube Music sidecar
@@ -704,6 +839,8 @@ router.get(
  *               format: binary
  *       206:
  *         description: Partial content (range request)
+ *       400:
+ *         description: Invalid video ID or quality parameter
  *       401:
  *         description: Not authenticated or YouTube Music auth expired
  *       403:
@@ -712,76 +849,18 @@ router.get(
  *         description: Stream not found
  *       451:
  *         description: Content is age-restricted and cannot be streamed
+ *       502:
+ *         description: Invalid or interrupted upstream audio
+ *       503:
+ *         description: Stream queue is busy
+ *       504:
+ *         description: Timed out waiting for audio
  */
 router.get(
     "/stream/:videoId",
     requireAuthOrToken,
-    requireYtMusicEnabled,
     ytMusicStreamLimiter,
-    asyncHandler(async (req: Request<{ videoId: string }>, res: Response) => {
-        try {
-            const userId = req.user!.id;
-            const effectiveUserId = await getUserIdOrPublic(userId);
-
-            const { videoId } = req.params;
-            const quality = await resolveYtMusicStreamQuality(
-                userId,
-                req.query.quality,
-            );
-            const rangeHeader = req.headers.range;
-
-            const proxyRes = await ytMusicService.getStreamProxy(
-                effectiveUserId,
-                videoId,
-                quality,
-                rangeHeader,
-            );
-
-            // Forward status code and relevant headers
-            res.status(proxyRes.status);
-
-            const forwardHeaders = [
-                "content-type",
-                "content-length",
-                "content-range",
-                "accept-ranges",
-            ];
-            for (const header of forwardHeaders) {
-                const value = proxyRes.headers[header];
-                if (value) res.setHeader(header, value);
-            }
-
-            // Pipe the audio stream to the client
-            // Handle upstream errors gracefully — if the sidecar drops the
-            // connection mid-stream the browser will retry with a new Range.
-            proxyRes.data.on("error", (streamErr: Error) => {
-                logger.warn(
-                    `[YTMusic Route] Upstream stream error for ${videoId}: ${streamErr.message}`,
-                );
-                if (!res.headersSent) {
-                    res.status(502).json({ error: "Upstream stream failed" });
-                } else {
-                    res.end();
-                }
-            });
-            // Clean up upstream stream when client disconnects
-            res.on("close", () => {
-                if (
-                    proxyRes.data &&
-                    typeof proxyRes.data.destroy === "function" &&
-                    !proxyRes.data.destroyed
-                ) {
-                    proxyRes.data.destroy();
-                }
-            });
-            proxyRes.data.pipe(res);
-        } catch (err: unknown) {
-            if (handleYtMusicStreamProxyError(res, err)) return;
-            if (handleYtMusicAuthError(res, err, req.user!.id)) return;
-            logger.error("[YTMusic Route] Stream proxy failed:", err);
-            sendInternalRouteError(res, "Failed to stream audio");
-        }
-    }),
+    proxyAudio("listener"),
 );
 
 // ── Library ────────────────────────────────────────────────────────
@@ -1133,80 +1212,35 @@ router.get(
  *         required: true
  *         schema:
  *           type: string
+ *           pattern: "^[A-Za-z0-9_-]{11}$"
  *       - in: query
  *         name: quality
  *         schema:
  *           type: string
+ *         description: Low, medium, high or lossless. Case insensitive. Defaults to high.
  *     responses:
  *       200:
  *         description: Audio stream bytes
  *       206:
  *         description: Partial content (range request)
+ *       400:
+ *         description: Invalid video ID or quality parameter
  *       401:
  *         description: Not authenticated
  *       403:
  *         description: YouTube Music integration is not enabled
+ *       502:
+ *         description: Invalid or interrupted upstream audio
+ *       503:
+ *         description: Stream queue is busy
+ *       504:
+ *         description: Timed out waiting for audio
  */
 router.get(
     "/stream-public/:videoId",
     requireAuthOrToken,
-    requireYtMusicEnabled,
     ytMusicStreamLimiter,
-    asyncHandler(async (req: Request<{ videoId: string }>, res: Response) => {
-        try {
-            const { videoId } = req.params;
-            const quality = normalizeYtMusicStreamQuality(
-                (req.query.quality as string) || "HIGH",
-            );
-            const rangeHeader = req.headers.range;
-
-            const proxyRes = await ytMusicService.getStreamProxy(
-                "__public__",
-                videoId,
-                quality,
-                rangeHeader,
-            );
-
-            res.status(proxyRes.status);
-
-            const forwardHeaders = [
-                "content-type",
-                "content-length",
-                "content-range",
-                "accept-ranges",
-            ];
-            for (const header of forwardHeaders) {
-                const value = proxyRes.headers[header];
-                if (value) res.setHeader(header, value);
-            }
-
-            proxyRes.data.on("error", (streamErr: Error) => {
-                logger.warn(
-                    `[YTMusic Route] Public upstream stream error for ${videoId}: ${streamErr.message}`,
-                );
-                if (!res.headersSent) {
-                    res.status(502).json({ error: "Upstream stream failed" });
-                } else {
-                    res.end();
-                }
-            });
-            // Clean up upstream stream when client disconnects
-            res.on("close", () => {
-                if (
-                    proxyRes.data &&
-                    typeof proxyRes.data.destroy === "function" &&
-                    !proxyRes.data.destroyed
-                ) {
-                    proxyRes.data.destroy();
-                }
-            });
-            proxyRes.data.pipe(res);
-        } catch (err: unknown) {
-            if (handleYtMusicStreamProxyError(res, err)) return;
-            logger.error("[YTMusic Route] Public stream proxy failed:", err);
-            sendInternalRouteError(res, "Failed to stream audio");
-        }
-    }),
+    proxyAudio("public"),
 );
 
 export default router;
