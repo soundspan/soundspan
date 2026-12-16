@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
-import { ListenTogetherSocket } from "../../lib/listen-together-socket";
+import {
+    ListenTogetherSocket,
+    type ListenTogetherSocketCallbacks,
+} from "../../lib/listen-together-socket";
 
 type AckResponse = {
     ok?: boolean;
@@ -39,35 +42,52 @@ function restoreTimerMock(): void {
         originalSetTimeout;
 }
 
-function createSocketWithAckSequence(sequence: AckResponse[]): {
-    socketClient: ListenTogetherSocket;
-    emits: EmitRecord[];
-} {
+const noop = () => undefined;
+const callbacks: ListenTogetherSocketCallbacks = {
+    onGroupState: noop,
+    onPlaybackDelta: noop,
+    onQueueDelta: noop,
+    onWaiting: noop,
+    onPlayAt: noop,
+    onMemberJoined: noop,
+    onMemberLeft: noop,
+    onGroupEnded: noop,
+    onConnect: noop,
+    onDisconnect: noop,
+    onError: noop,
+};
+
+function createSocketWithAckSequence(
+    sequence: (AckResponse | undefined)[],
+    overrides: Partial<ListenTogetherSocketCallbacks> = {},
+) {
     const emits: EmitRecord[] = [];
-    const socketClient = new ListenTogetherSocket();
-    const pendingAcks = [...sequence];
-
-    (socketClient as unknown as { socket: unknown }).socket = {
+    const handlers = new Map<string, (payload?: unknown) => void>();
+    const socket = {
         connected: true,
-        emit: (
-            event: string,
-            payloadOrAck: unknown,
-            maybeAck?: (response: AckResponse) => void,
-        ) => {
-            const ack =
-                typeof payloadOrAck === "function"
-                    ? (payloadOrAck as (response: AckResponse) => void)
-                    : maybeAck;
-            const payload =
-                typeof payloadOrAck === "function" ? undefined : payloadOrAck;
-
-            emits.push({ event, payload });
-            const response = pendingAcks.shift() ?? { ok: true };
-            ack?.(response);
+        io: { on: noop },
+        on: (event: string, handler: (payload?: unknown) => void) =>
+            handlers.set(event, handler),
+        removeAllListeners: () => handlers.clear(),
+        disconnect: noop,
+        emit: (event: string, ...args: unknown[]) => {
+            const ack = args.pop();
+            assert.ok(typeof ack === "function");
+            if (event === "lt-ping") return ack({ serverTime: 0 });
+            emits.push({ event, payload: args[0] });
+            ack(sequence.shift());
         },
     };
-
-    return { socketClient, emits };
+    const socketClient = new ListenTogetherSocket({
+        createSocket: (() => socket) as never,
+        getToken: () => "test",
+        now: () => 0,
+        setInterval: (() => 0) as never,
+        clearInterval: noop,
+    });
+    const connect = () => socketClient.connect({ ...callbacks, ...overrides });
+    connect();
+    return { socketClient, emits, handlers, connect };
 }
 
 beforeEach(() => {
@@ -76,6 +96,46 @@ beforeEach(() => {
 
 afterEach(() => {
     restoreTimerMock();
+});
+
+const conflict: AckResponse = {
+    error: "lock conflict",
+    code: "CONFLICT",
+    transient: true,
+    retryable: true,
+    retryAfterMs: 120,
+};
+
+test("a delayed seek cannot follow the listener into a different group", async () => {
+    const { socketClient, emits } = createSocketWithAckSequence([{}, conflict]);
+    await socketClient.joinGroup("first");
+    const seek = socketClient.seek(1337);
+    const joined = socketClient.joinGroup("second");
+    await assert.rejects(seek, /lock conflict/);
+    await joined;
+    assert.deepEqual(
+        emits.map(({ event }) => event),
+        ["join-group", "playback", "join-group"],
+    );
+    assert.equal(socketClient.activeGroupId, "second");
+});
+
+test("leaving and rejoining the same group cancels a conflicted skip", async () => {
+    const { socketClient, emits } = createSocketWithAckSequence([{}, conflict]);
+    await socketClient.joinGroup("same");
+    const skip = socketClient.next();
+    const left = socketClient.leaveGroup();
+    const joined = socketClient.joinGroup("same");
+    await assert.rejects(skip, /lock conflict/);
+    await Promise.all([left, joined]);
+    assert.equal(emits.filter(({ event }) => event === "playback").length, 1);
+});
+
+test("refreshing the same membership keeps a conflicted seek eligible for retry", async () => {
+    const { socketClient, emits } = createSocketWithAckSequence([{}, conflict]);
+    await socketClient.joinGroup("same");
+    await Promise.all([socketClient.seek(500), socketClient.joinGroup("same")]);
+    assert.equal(emits.filter(({ event }) => event === "playback").length, 2);
 });
 
 test("seek retries transient conflicts with bounded backoff and succeeds", async () => {
@@ -172,132 +232,69 @@ test("joinGroup stops after the transient conflict retry budget", async () => {
     assert.deepEqual(scheduledDelaysMs, [75, 120, 240]);
 });
 
-test("membership revocation clears the socket group before notifying the client", () => {
-    const handlers = new Map<string, (payload?: unknown) => void>();
-    const fakeSocket = {
-        connected: true,
-        auth: {},
-        connect: () => undefined,
-        disconnect: () => undefined,
-        removeAllListeners: () => undefined,
-        on: (event: string, handler: (payload?: unknown) => void) => {
-            handlers.set(event, handler);
-        },
-        io: { on: () => undefined },
-        emit: () => undefined,
-    };
-    const socketClient = new ListenTogetherSocket({
-        createSocket: (() => fakeSocket) as never,
-        getToken: () => "token",
-        setInterval: (() => 0) as never,
-        clearInterval: () => undefined,
-    });
-    (
-        socketClient as unknown as { currentGroupId: string | null }
-    ).currentGroupId = "group-revoked";
-    let callbackGroupId: string | null = null;
-
-    socketClient.connect({
-        onGroupState: () => undefined,
-        onPlaybackDelta: () => undefined,
-        onQueueDelta: () => undefined,
-        onWaiting: () => undefined,
-        onPlayAt: () => undefined,
-        onMemberJoined: () => undefined,
-        onMemberLeft: () => undefined,
+test("membership revocation clears the socket group before notifying the client", async () => {
+    let revoked: string | null = null;
+    const { socketClient, handlers } = createSocketWithAckSequence([], {
         onMembershipRevoked: (event) => {
             assert.equal(socketClient.activeGroupId, null);
-            callbackGroupId = event.groupId;
+            revoked = event.groupId;
         },
-        onGroupEnded: () => undefined,
-        onConnect: () => undefined,
-        onDisconnect: () => undefined,
-        onError: () => undefined,
     });
-    handlers.get("group:membership-revoked")?.({
-        groupId: "group-revoked",
-    });
-
-    assert.equal(callbackGroupId, "group-revoked");
+    await socketClient.joinGroup("group-revoked");
+    handlers.get("group:membership-revoked")?.({ groupId: "group-revoked" });
+    assert.equal(revoked, "group-revoked");
     assert.equal(socketClient.activeGroupId, null);
 });
 
+test("a stale revocation leaves the current membership and pending playback intact", async () => {
+    const { socketClient, handlers, emits } = createSocketWithAckSequence(
+        [{}, conflict],
+        {
+            onMembershipRevoked: () => false,
+        },
+    );
+    await socketClient.joinGroup("group");
+    const seek = socketClient.seek(100);
+    handlers.get("group:membership-revoked")?.({ groupId: "group" });
+    await seek;
+    assert.equal(socketClient.activeGroupId, "group");
+    assert.equal(emits.filter(({ event }) => event === "playback").length, 2);
+});
+
 test("reconnect reports a final rejoin rejection without a floating promise", async () => {
-    const handlers = new Map<string, () => void>();
-    const joinEmits: EmitRecord[] = [];
-    const transientConflictAck: AckResponse = {
-        error: "lock conflict",
-        code: "CONFLICT",
-        transient: true,
-        retryable: true,
-        retryAfterMs: 75,
-    };
-    const fakeSocket = {
-        connected: true,
-        auth: {},
-        connect: () => undefined,
-        disconnect: () => undefined,
-        removeAllListeners: () => undefined,
-        on: (event: string, handler: () => void) => {
-            handlers.set(event, handler);
-        },
-        io: { on: () => undefined },
-        emit: (
-            event: string,
-            payloadOrAck: unknown,
-            maybeAck?: (response: AckResponse) => void,
-        ) => {
-            const ack =
-                typeof payloadOrAck === "function"
-                    ? (payloadOrAck as (response: AckResponse) => void)
-                    : maybeAck;
-            if (event === "lt-ping") {
-                ack?.({ serverTime: 0 } as AckResponse);
-                return;
-            }
-            joinEmits.push({ event, payload: payloadOrAck });
-            ack?.(transientConflictAck);
-        },
-    };
-    const socketClient = new ListenTogetherSocket({
-        createSocket: (() => fakeSocket) as never,
-        getToken: () => "token",
-        now: () => 0,
-        setInterval: (() => 0) as never,
-        clearInterval: () => undefined,
-    });
-    (
-        socketClient as unknown as { currentGroupId: string | null }
-    ).currentGroupId = "group-reconnect";
-    const reportedErrors: Error[] = [];
+    const reported = Promise.withResolvers<Error>();
     let resyncRequests = 0;
-
-    socketClient.connect({
-        onGroupState: () => undefined,
-        onPlaybackDelta: () => undefined,
-        onQueueDelta: () => undefined,
-        onWaiting: () => undefined,
-        onPlayAt: () => undefined,
-        onMemberJoined: () => undefined,
-        onMemberLeft: () => undefined,
-        onGroupEnded: () => undefined,
-        onConnect: () => undefined,
-        onDisconnect: () => undefined,
-        onRejoinFailed: () => {
-            resyncRequests += 1;
+    const { socketClient, emits, handlers } = createSocketWithAckSequence(
+        [{}, conflict, conflict, conflict, conflict],
+        {
+            onRejoinFailed: () => {
+                resyncRequests += 1;
+            },
+            onError: reported.resolve,
         },
-        onError: (error) => {
-            reportedErrors.push(error);
-        },
-    });
+    );
+    await socketClient.joinGroup("group");
     handlers.get("connect")?.();
-    for (let turn = 0; turn < 20 && reportedErrors.length === 0; turn += 1) {
-        await Promise.resolve();
-    }
-
-    assert.equal(joinEmits.length, 4);
+    assert.equal((await reported.promise).message, "lock conflict");
+    assert.equal(emits.length, 5);
     assert.equal(resyncRequests, 1);
-    assert.equal(reportedErrors[0]?.message, "lock conflict");
+});
+
+test("a failed rejoin cannot retry or report an error to the replacement listener", async () => {
+    const reported: Error[] = [];
+    const { socketClient, emits, handlers, connect } =
+        createSocketWithAckSequence([{}, conflict], {
+            onError: (error) => reported.push(error),
+            onRejoinFailed: (error) => reported.push(error),
+        });
+    await socketClient.joinGroup("same");
+    handlers.get("connect")?.();
+    socketClient.disconnect();
+    connect();
+    await socketClient.joinGroup("same");
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.deepEqual(reported, []);
+    assert.equal(emits.length, 3);
 });
 
 test("reconnect rejoin reports a withheld acknowledgement within the timeout bound", async () => {
@@ -345,9 +342,10 @@ test("reconnect rejoin reports a withheld acknowledgement within the timeout bou
             timers.delete(Number(handle));
         },
     });
-    (
-        socketClient as unknown as { currentGroupId: string | null }
-    ).currentGroupId = "group-timeout";
+    await assert.rejects(
+        socketClient.joinGroup("group-timeout"),
+        /Not connected/,
+    );
     const reportedErrors: Error[] = [];
     let rejoinFailures = 0;
 
@@ -420,28 +418,7 @@ test("seek includes an applied state version when supplied", async () => {
 });
 
 test("next/previous/setTrack emit playback actions and accept empty ack payloads", async () => {
-    const emits: EmitRecord[] = [];
-    const socketClient = new ListenTogetherSocket();
-
-    (socketClient as unknown as { socket: unknown }).socket = {
-        connected: true,
-        emit: (
-            event: string,
-            payloadOrAck: unknown,
-            maybeAck?: (response: AckResponse) => void,
-        ) => {
-            const ack =
-                typeof payloadOrAck === "function"
-                    ? (payloadOrAck as (response: AckResponse) => void)
-                    : maybeAck;
-            const payload =
-                typeof payloadOrAck === "function" ? undefined : payloadOrAck;
-            emits.push({ event, payload });
-            // Exercise emitOnce's `res ?? {}` fallback branch deterministically.
-            ack?.(undefined as unknown as AckResponse);
-        },
-    };
-
+    const { socketClient, emits } = createSocketWithAckSequence([]);
     await socketClient.next();
     await socketClient.previous();
     await socketClient.setTrack(7);

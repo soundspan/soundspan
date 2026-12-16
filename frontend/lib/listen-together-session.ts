@@ -1,6 +1,9 @@
 "use client";
 
-import { listenTogetherSocket } from "./listen-together-socket";
+import {
+    listenTogetherSocket,
+    type ListenTogetherAckError,
+} from "./listen-together-socket";
 import { frontendLogger } from "./logger";
 import {
     createLatestAsyncOperationState,
@@ -36,18 +39,7 @@ export type ListenTogetherHostTrackOperation =
 interface QueuedHostTrackOperation {
     operation: ListenTogetherHostTrackOperation;
     conflictRetryCount: number;
-    generation: number;
-}
-
-interface ListenTogetherAckLikeError extends Error {
-    code?: string;
-    transient?: boolean;
-    retryable?: boolean;
-    retryAfterMs?: number;
-}
-
-interface ListenTogetherMembershipError extends Error {
-    code?: string;
+    isCurrent: () => boolean;
 }
 
 const HOST_TRACK_OPERATION_CONFLICT_RECOVERY_MAX_RETRIES = 12;
@@ -76,7 +68,7 @@ export function getListenTogetherOptimisticTrackSelectionPolicy(): ListenTogethe
 function runListenTogetherHostTrackOperation(
     queuedOperation: QueuedHostTrackOperation,
 ): Promise<void> {
-    if (queuedOperation.generation !== latestHostTrackOperationGeneration) {
+    if (!queuedOperation.isCurrent()) {
         return Promise.resolve();
     }
 
@@ -239,7 +231,7 @@ export function isTerminalListenTogetherMembershipError(
     error: unknown,
 ): boolean {
     if (!(error instanceof Error)) return false;
-    const code = (error as ListenTogetherMembershipError).code;
+    const { code }: ListenTogetherAckError = error;
     return code === "NOT_MEMBER" || code === "NOT_FOUND";
 }
 
@@ -254,18 +246,13 @@ export function scheduleListenTogetherGroupResync(
 
 function isRetryableConflictError(
     error: unknown,
-): error is ListenTogetherAckLikeError {
-    return (
-        error instanceof Error &&
-        (error as ListenTogetherAckLikeError).code === "CONFLICT" &&
-        ((error as ListenTogetherAckLikeError).retryable === true ||
-            (error as ListenTogetherAckLikeError).transient === true)
-    );
+): error is ListenTogetherAckError {
+    if (!(error instanceof Error)) return false;
+    const { code, retryable, transient }: ListenTogetherAckError = error;
+    return code === "CONFLICT" && (retryable === true || transient === true);
 }
 
-function resolveConflictRetryDelayMs(
-    error: ListenTogetherAckLikeError,
-): number {
+function resolveConflictRetryDelayMs(error: ListenTogetherAckError): number {
     if (
         typeof error.retryAfterMs === "number" &&
         Number.isFinite(error.retryAfterMs) &&
@@ -281,56 +268,47 @@ function enqueueHostTrackOperation(operation: QueuedHostTrackOperation): void {
         listenTogetherHostTrackOperationState,
         operation,
         runListenTogetherHostTrackOperation,
-        {
-            onError: async (error, failedOperation) => {
-                if (
-                    isRetryableConflictError(error) &&
-                    failedOperation.generation ===
-                        latestHostTrackOperationGeneration &&
-                    failedOperation.conflictRetryCount <
-                        HOST_TRACK_OPERATION_CONFLICT_RECOVERY_MAX_RETRIES
-                ) {
-                    const retryOperation: QueuedHostTrackOperation = {
-                        operation: failedOperation.operation,
-                        generation: failedOperation.generation,
-                        conflictRetryCount:
-                            failedOperation.conflictRetryCount + 1,
-                    };
-                    const retryDelayMs = resolveConflictRetryDelayMs(error);
-                    setTimeout(() => {
-                        if (
-                            retryOperation.generation !==
-                                latestHostTrackOperationGeneration ||
-                            listenTogetherHostTrackOperationState.hasQueuedArg ||
-                            !listenTogetherSocket.hasActiveGroup
-                        ) {
-                            return;
-                        }
-                        enqueueHostTrackOperation(retryOperation);
-                    }, retryDelayMs);
-                    return;
-                }
-
-                try {
-                    await requestListenTogetherGroupResync();
-                } catch {
-                    // Ignore recovery failures; active session callbacks surface state.
-                }
-            },
-        },
+        { onError: recoverHostTrackOperation },
     );
 }
 
-/**
- * Executes enqueueLatestListenTogetherHostTrackOperation.
- */
+async function recoverHostTrackOperation(
+    error: unknown,
+    failed: QueuedHostTrackOperation,
+): Promise<void> {
+    if (!failed.isCurrent() || !listenTogetherSocket.hasActiveGroup) return;
+    if (
+        isRetryableConflictError(error) &&
+        failed.conflictRetryCount <
+            HOST_TRACK_OPERATION_CONFLICT_RECOVERY_MAX_RETRIES
+    ) {
+        setTimeout(() => {
+            if (failed.isCurrent()) {
+                enqueueHostTrackOperation({
+                    ...failed,
+                    conflictRetryCount: failed.conflictRetryCount + 1,
+                });
+            }
+        }, resolveConflictRetryDelayMs(error));
+        return;
+    }
+    try {
+        await requestListenTogetherGroupResync();
+    } catch {
+        // The group connection callbacks report recovery failures.
+    }
+}
+
+/** Only the host's newest selection may run or recover within its original group membership. */
 export function enqueueLatestListenTogetherHostTrackOperation(
     operation: ListenTogetherHostTrackOperation,
 ): void {
-    latestHostTrackOperationGeneration += 1;
+    const isMember = listenTogetherSocket.captureMembership();
+    const generation = ++latestHostTrackOperationGeneration;
     enqueueHostTrackOperation({
         operation,
         conflictRetryCount: 0,
-        generation: latestHostTrackOperationGeneration,
+        isCurrent: () =>
+            generation === latestHostTrackOperationGeneration && isMember(),
     });
 }

@@ -308,286 +308,162 @@ test("resolveListenTogetherFollowerGroupId returns only follower session groups"
     );
 });
 
-test("requestListenTogetherGroupResync joins explicit target group", async () => {
-    const originalJoinGroup = listenTogetherSocket.joinGroup;
-    const joinedGroups: string[] = [];
+for (const group of [undefined, "explicit"]) {
+    test(`group resync ${group ? "uses the requested group" : "skips an absent target"}`, async (t) => {
+        const join = t.mock.method(
+            listenTogetherSocket,
+            "joinGroup",
+            async () => {},
+        );
+        await requestListenTogetherGroupResync(group);
+        assert.deepEqual(
+            join.mock.calls.map((call) => call.arguments),
+            group ? [[group]] : [],
+        );
+    });
+}
 
-    (
-        listenTogetherSocket as unknown as {
-            joinGroup: (groupId: string) => Promise<void>;
-        }
-    ).joinGroup = async (groupId: string) => {
-        joinedGroups.push(groupId);
-    };
+// A join records the target before a connection is available, just as at startup.
+async function selectGroup(groupId: string) {
+    await assert.rejects(
+        listenTogetherSocket.joinGroup(groupId),
+        /Not connected/,
+    );
+}
 
-    try {
-        await requestListenTogetherGroupResync("group-explicit");
-    } finally {
-        (
-            listenTogetherSocket as unknown as {
-                joinGroup: (groupId: string) => Promise<void>;
-            }
-        ).joinGroup = originalJoinGroup.bind(listenTogetherSocket);
-    }
-
-    assert.deepEqual(joinedGroups, ["group-explicit"]);
+test("a delayed host retry cannot follow a disconnect and rejoin", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    await selectGroup("shared");
+    const next = t.mock.method(listenTogetherSocket, "next", async () => {
+        throw Object.assign(new Error("lock conflict"), {
+            code: "CONFLICT",
+            retryable: true,
+        });
+    });
+    enqueueLatestListenTogetherHostTrackOperation({ action: "next" });
+    await flushMicrotasks();
+    listenTogetherSocket.disconnect();
+    await selectGroup("shared");
+    t.mock.timers.tick(120);
+    await flushMicrotasks();
+    assert.equal(next.mock.callCount(), 1);
 });
 
-test("requestListenTogetherGroupResync no-ops when no target group is available", async () => {
-    const originalJoinGroup = listenTogetherSocket.joinGroup;
-    const joinedGroups: string[] = [];
-
-    (
-        listenTogetherSocket as unknown as {
-            joinGroup: (groupId: string) => Promise<void>;
-        }
-    ).joinGroup = async (groupId: string) => {
-        joinedGroups.push(groupId);
-    };
-
-    try {
-        await requestListenTogetherGroupResync();
-    } finally {
-        (
-            listenTogetherSocket as unknown as {
-                joinGroup: (groupId: string) => Promise<void>;
-            }
-        ).joinGroup = originalJoinGroup.bind(listenTogetherSocket);
-    }
-
-    assert.deepEqual(joinedGroups, []);
+test("a queued host action stays with the group that enqueued it", async (t) => {
+    await selectGroup("first");
+    const pending = Promise.withResolvers<void>();
+    t.mock.method(listenTogetherSocket, "next", () => pending.promise);
+    const previous = t.mock.method(
+        listenTogetherSocket,
+        "previous",
+        async () => {},
+    );
+    enqueueLatestListenTogetherHostTrackOperation({ action: "next" });
+    enqueueLatestListenTogetherHostTrackOperation({ action: "previous" });
+    await selectGroup("second");
+    pending.resolve();
+    await flushMicrotasks();
+    assert.equal(previous.mock.callCount(), 0);
 });
 
-test("host track operation retries retryable conflicts when group is active", async () => {
-    const originalSetTimeout = globalThis.setTimeout;
-    const originalNext = listenTogetherSocket.next;
-    const socketState = listenTogetherSocket as unknown as {
-        currentGroupId: string | null;
-    };
-    const delays: number[] = [];
-    let attempts = 0;
-
-    (globalThis as unknown as { setTimeout: typeof setTimeout }).setTimeout = ((
-        callback: (...args: unknown[]) => void,
-        delay?: number,
-    ) => {
-        delays.push(Number(delay ?? 0));
-        callback();
-        return 0 as unknown as ReturnType<typeof setTimeout>;
-    }) as typeof setTimeout;
-    socketState.currentGroupId = "group-retry";
-    (listenTogetherSocket as unknown as { next: () => Promise<void> }).next =
-        async () => {
-            attempts += 1;
-            if (attempts === 1) {
-                throw Object.assign(new Error("conflict"), {
-                    code: "CONFLICT",
-                    transient: true,
-                    retryable: true,
-                    retryAfterMs: 73.9,
-                });
-            }
-        };
-
-    try {
-        enqueueLatestListenTogetherHostTrackOperation({ action: "next" });
-        await flushMicrotasks();
-    } finally {
-        (
-            listenTogetherSocket as unknown as { next: () => Promise<void> }
-        ).next = originalNext.bind(listenTogetherSocket);
-        (
-            globalThis as unknown as { setTimeout: typeof setTimeout }
-        ).setTimeout = originalSetTimeout;
-    }
-
-    assert.equal(attempts, 2);
-    assert.deepEqual(delays, [73]);
+test("a failed host command cannot resync the replacement group", async (t) => {
+    await selectGroup("first");
+    const pending = Promise.withResolvers<void>();
+    t.mock.method(listenTogetherSocket, "next", () => pending.promise);
+    enqueueLatestListenTogetherHostTrackOperation({ action: "next" });
+    await selectGroup("second");
+    const join = t.mock.method(
+        listenTogetherSocket,
+        "joinGroup",
+        async () => {},
+    );
+    pending.reject(new Error("connection lost"));
+    await flushMicrotasks();
+    assert.equal(join.mock.callCount(), 0);
 });
 
-test("host track conflict retries are skipped when there is no active group", async () => {
-    const originalSetTimeout = globalThis.setTimeout;
-    const originalNext = listenTogetherSocket.next;
-    const socketState = listenTogetherSocket as unknown as {
-        currentGroupId: string | null;
-    };
-    const delays: number[] = [];
-    let attempts = 0;
-
-    (globalThis as unknown as { setTimeout: typeof setTimeout }).setTimeout = ((
-        callback: (...args: unknown[]) => void,
-        delay?: number,
-    ) => {
-        delays.push(Number(delay ?? 0));
-        callback();
-        return 0 as unknown as ReturnType<typeof setTimeout>;
-    }) as typeof setTimeout;
-    socketState.currentGroupId = null;
-    (listenTogetherSocket as unknown as { next: () => Promise<void> }).next =
-        async () => {
-            attempts += 1;
+for (const [hint, delay] of [
+    [73.9, 73],
+    [1, 50],
+    [undefined, 120],
+] as const) {
+    test(`host retries wait ${delay} ms for hint ${hint}`, async (t) => {
+        t.mock.timers.enable({ apis: ["setTimeout"] });
+        await selectGroup("active");
+        const next = t.mock.method(
+            listenTogetherSocket,
+            "next",
+            async () => {},
+        );
+        next.mock.mockImplementationOnce(async () => {
             throw Object.assign(new Error("conflict"), {
                 code: "CONFLICT",
                 transient: true,
-                retryable: true,
+                retryAfterMs: hint,
             });
-        };
-
-    try {
+        });
         enqueueLatestListenTogetherHostTrackOperation({ action: "next" });
         await flushMicrotasks();
-    } finally {
-        (
-            listenTogetherSocket as unknown as { next: () => Promise<void> }
-        ).next = originalNext.bind(listenTogetherSocket);
-        (
-            globalThis as unknown as { setTimeout: typeof setTimeout }
-        ).setTimeout = originalSetTimeout;
-    }
+        t.mock.timers.tick(delay - 1);
+        assert.equal(next.mock.callCount(), 1);
+        t.mock.timers.tick(1);
+        await flushMicrotasks();
+        assert.equal(next.mock.callCount(), 2);
+    });
+}
 
-    assert.equal(attempts, 1);
-    assert.deepEqual(delays, [120]);
-});
-
-test("host track operation retry callback runs through timer scheduling", async () => {
-    const originalSetTimeout = globalThis.setTimeout;
-    const originalNext = listenTogetherSocket.next;
-    const socketState = listenTogetherSocket as unknown as {
-        currentGroupId: string | null;
-    };
-    let scheduledRetry: (() => void) | undefined;
-    let attempts = 0;
-
-    (globalThis as unknown as { setTimeout: typeof setTimeout }).setTimeout = ((
-        callback: (...args: unknown[]) => void,
-    ) => {
-        scheduledRetry = () => callback();
-        return 0 as unknown as ReturnType<typeof setTimeout>;
-    }) as typeof setTimeout;
-    socketState.currentGroupId = "group-real-timer";
-    (listenTogetherSocket as unknown as { next: () => Promise<void> }).next =
-        async () => {
-            attempts += 1;
-            if (attempts === 1) {
-                throw Object.assign(new Error("conflict"), {
-                    code: "CONFLICT",
-                    transient: true,
-                    retryable: true,
-                    retryAfterMs: 1,
-                });
-            }
-        };
-
-    try {
-        enqueueLatestListenTogetherHostTrackOperation({ action: "next" });
-        await waitFor(
-            () => typeof scheduledRetry === "function",
-            "retry callback was not scheduled",
-        );
-        scheduledRetry?.();
-        await waitFor(() => attempts === 2, "retry callback did not execute");
-    } finally {
-        (
-            listenTogetherSocket as unknown as { next: () => Promise<void> }
-        ).next = originalNext.bind(listenTogetherSocket);
-        (
-            globalThis as unknown as { setTimeout: typeof setTimeout }
-        ).setTimeout = originalSetTimeout;
-    }
-
-    assert.equal(attempts, 2);
-});
-
-test("host track operation failures trigger group resync", async () => {
-    const originalPrevious = listenTogetherSocket.previous;
-    const originalJoinGroup = listenTogetherSocket.joinGroup;
-    const socketState = listenTogetherSocket as unknown as {
-        currentGroupId: string | null;
-    };
-    const joinedGroups: string[] = [];
-
-    socketState.currentGroupId = "group-resync";
-    (
-        listenTogetherSocket as unknown as { previous: () => Promise<void> }
-    ).previous = async () => {
-        throw new Error("forced failure");
-    };
-    (
-        listenTogetherSocket as unknown as {
-            joinGroup: (groupId: string) => Promise<void>;
-        }
-    ).joinGroup = async (groupId: string) => {
-        joinedGroups.push(groupId);
-    };
-
-    try {
-        enqueueLatestListenTogetherHostTrackOperation({ action: "previous" });
-        await waitFor(
-            () => joinedGroups.length === 1,
-            "resync joinGroup was not invoked",
-        );
-    } finally {
-        (
-            listenTogetherSocket as unknown as { previous: () => Promise<void> }
-        ).previous = originalPrevious.bind(listenTogetherSocket);
-        (
-            listenTogetherSocket as unknown as {
-                joinGroup: (groupId: string) => Promise<void>;
-            }
-        ).joinGroup = originalJoinGroup.bind(listenTogetherSocket);
-    }
-
-    assert.deepEqual(joinedGroups, ["group-resync"]);
-});
-
-test("host track recovery swallows resync errors", async () => {
-    const originalSetTrack = listenTogetherSocket.setTrack;
-    const originalJoinGroup = listenTogetherSocket.joinGroup;
-    const socketState = listenTogetherSocket as unknown as {
-        currentGroupId: string | null;
-    };
-    let joinAttempts = 0;
-
-    socketState.currentGroupId = "group-resync-fail";
-    (
-        listenTogetherSocket as unknown as {
-            setTrack: (index: number) => Promise<void>;
-        }
-    ).setTrack = async () => {
-        throw new Error("forced failure");
-    };
-    (
-        listenTogetherSocket as unknown as {
-            joinGroup: (groupId: string) => Promise<void>;
-        }
-    ).joinGroup = async () => {
-        joinAttempts += 1;
-        throw new Error("join failed");
-    };
-
-    try {
-        enqueueLatestListenTogetherHostTrackOperation({
-            action: "set-track",
-            index: 7,
+test("host track conflict retries are skipped without an active group", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const next = t.mock.method(listenTogetherSocket, "next", async () => {
+        throw Object.assign(new Error("conflict"), {
+            code: "CONFLICT",
+            transient: true,
+            retryable: true,
         });
-        await waitFor(
-            () => joinAttempts === 1,
-            "resync failure path was not exercised",
-        );
-    } finally {
-        (
-            listenTogetherSocket as unknown as {
-                setTrack: (index: number) => Promise<void>;
-            }
-        ).setTrack = originalSetTrack.bind(listenTogetherSocket);
-        (
-            listenTogetherSocket as unknown as {
-                joinGroup: (groupId: string) => Promise<void>;
-            }
-        ).joinGroup = originalJoinGroup.bind(listenTogetherSocket);
-    }
+    });
+    enqueueLatestListenTogetherHostTrackOperation({ action: "next" });
+    await flushMicrotasks();
+    t.mock.timers.runAll();
+    await flushMicrotasks();
+    assert.equal(next.mock.callCount(), 1);
+});
 
-    assert.equal(joinAttempts, 1);
+test("host track operation failures trigger group resync", async (t) => {
+    await selectGroup("active");
+    t.mock.method(listenTogetherSocket, "previous", async () => {
+        throw new Error("forced failure");
+    });
+    const join = t.mock.method(
+        listenTogetherSocket,
+        "joinGroup",
+        async () => {},
+    );
+    enqueueLatestListenTogetherHostTrackOperation({ action: "previous" });
+    await flushMicrotasks();
+    assert.deepEqual(
+        join.mock.calls.map((call) => call.arguments),
+        [["active"]],
+    );
+});
+
+test("a failed resync leaves the host able to select another track", async (t) => {
+    await selectGroup("active");
+    t.mock.method(listenTogetherSocket, "setTrack", async () => {
+        throw new Error("forced failure");
+    });
+    const join = t.mock.method(listenTogetherSocket, "joinGroup", async () => {
+        throw new Error("join failed");
+    });
+    const next = t.mock.method(listenTogetherSocket, "next", async () => {});
+    enqueueLatestListenTogetherHostTrackOperation({
+        action: "set-track",
+        index: 7,
+    });
+    await flushMicrotasks();
+    assert.equal(join.mock.callCount(), 1);
+    enqueueLatestListenTogetherHostTrackOperation({ action: "next" });
+    await flushMicrotasks();
+    assert.equal(next.mock.callCount(), 1);
 });
 
 type MockTrack = {
@@ -1104,6 +980,154 @@ async function mountListenTogetherProvider(
         },
     };
 }
+
+for (const event of ["transport error", "reconnect attempt"] as const) {
+    test(`the lobby can verify the route after a group ends during a ${event}`, async (t) => {
+        t.mock.timers.enable({ apis: ["setTimeout"] });
+        const host = await mountListenTogetherProvider(true, 0);
+        t.after(host.unmount);
+        await host.act(() => {
+            if (event === "transport error")
+                host.callbacks().onError(new Error(event));
+            else {
+                host.callbacks().onReconnectAttempt?.(1);
+                t.mock.timers.tick(2000);
+            }
+        });
+        assert.equal(host.latest().socketRouteStatus, "checking");
+        await host.act(() =>
+            host.callbacks().onGroupEnded({ reason: "ended" }),
+        );
+        await host.act(() => t.mock.timers.tick(1500));
+        assert.equal(host.latest().canUseListenTogether, true);
+    });
+}
+
+for (const end of ["unmount", "group change"] as const) {
+    test(`pending readiness and reconnect work stop on ${end}`, async (t) => {
+        t.mock.timers.enable({ apis: ["setTimeout"] });
+        const host = await mountListenTogetherProvider(true, 0);
+        const pending = Promise.withResolvers<void>();
+        const ready = t.mock.method(
+            listenTogetherSocket,
+            "reportReady",
+            async () => {},
+        );
+        ready.mock.mockImplementationOnce(() => pending.promise);
+        await host.act(() => {
+            host.callbacks().onWaiting({
+                trackId: "remote-0",
+                currentIndex: 0,
+            });
+            emitProviderEngineLoad();
+            host.callbacks().onReconnect?.(1);
+            host.callbacks().onGroupState(getProviderGroup());
+        });
+        assert.equal(ready.mock.callCount(), 1);
+        assert.equal(providerEngineState.reloadCalls, 1);
+        if (end === "unmount") {
+            await host.unmount();
+            assert.equal(providerEngineState.listeners.get("load")?.size, 0);
+        } else {
+            t.after(host.unmount);
+            providerApiState.group = {
+                ...getProviderGroup(),
+                id: "replacement",
+            };
+            await host.act(async () => {
+                await host.latest().joinGroup("ABC123");
+            });
+            assert.equal(host.latest().activeGroup?.id, "replacement");
+        }
+        const resumes = providerControlCalls.resume;
+        pending.reject(new Error("conflict"));
+        await host.act(async () => {
+            await flushMicrotasks();
+            emitProviderEngineLoad();
+            t.mock.timers.tick(180);
+            t.mock.timers.tick(150);
+        });
+        assert.equal(ready.mock.callCount(), 1);
+        assert.equal(providerControlCalls.resume, resumes);
+    });
+}
+
+test("a failed route check cannot override a later reconnect", async (t) => {
+    const host = await mountListenTogetherProvider(true, 0);
+    t.after(host.unmount);
+    const probe = Promise.withResolvers<{
+        ok: false;
+        reason: "network-error";
+    }>();
+    providerSocket.probeRoute = () => probe.promise;
+    await host.act(async () => {
+        const result = host.latest().recheckSocketRoute();
+        host.callbacks().onReconnect?.(1);
+        probe.resolve({ ok: false, reason: "network-error" });
+        await result;
+    });
+    assert.equal(host.latest().socketRouteStatus, "ok");
+    assert.equal(host.latest().socketRouteError, null);
+});
+
+test("a route recheck cannot reopen the socket after unmount", async () => {
+    const host = await mountListenTogetherProvider(true, 0, { connect: false });
+    const probe = Promise.withResolvers<{ ok: true }>();
+    providerSocket.probeRoute = () => probe.promise;
+    let result!: Promise<boolean>;
+    await host.act(() => {
+        result = host.latest().recheckSocketRoute();
+    });
+    await host.unmount();
+    probe.resolve({ ok: true });
+    await result;
+    assert.deepEqual(providerSocketState.joinGroupCalls, []);
+});
+
+for (const action of ["createGroup", "joinGroup"] as const) {
+    test(`${action} cannot adopt a group or clear a new listener's pending state after unmount`, async (t) => {
+        const host = await mountListenTogetherProvider(true, 0);
+        const response = Promise.withResolvers<MockGroupSnapshot>();
+        const request = t.mock.method(
+            api,
+            action === "createGroup" ? "createListenGroup" : "joinListenGroup",
+            () => response.promise,
+        );
+        let result!: ReturnType<ListenTogetherApi["joinGroup"]>;
+        await host.act(async () => {
+            result =
+                action === "createGroup"
+                    ? host.latest().createGroup({ useCurrentQueue: false })
+                    : host.latest().joinGroup("ABC123");
+            await flushMicrotasks();
+        });
+        assert.equal(request.mock.callCount(), 1);
+        await host.unmount();
+        setListenTogetherMembershipPending(true);
+        response.resolve(makeGroup(true, 0));
+        const group = await result;
+        assert.deepEqual(providerSocketState.joinGroupCalls, [
+            "group-provider",
+        ]);
+        assert.equal(group, null);
+        assert.equal(isListenTogetherMembershipPending(), true);
+    });
+}
+
+test("unmounting the player retires the old group socket and session", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const host = await mountListenTogetherProvider(true, 0);
+    assert.equal(getListenTogetherSessionSnapshot()?.groupId, "group-provider");
+    const probe = t.mock.method(providerSocket, "probeRoute");
+    await host.act(() =>
+        host.callbacks().onError(new Error("transport error")),
+    );
+    await host.unmount();
+    t.mock.timers.tick(1500);
+    assert.equal(probe.mock.callCount(), 0);
+    assert.equal(providerSocket.isConnected, false);
+    assert.equal(getListenTogetherSessionSnapshot(), null);
+});
 
 test("membership revocation fully clears the active client session", async (t) => {
     const guest = await mountListenTogetherProvider(false, 0);
