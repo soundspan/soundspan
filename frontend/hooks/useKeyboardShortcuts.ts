@@ -6,33 +6,7 @@ import {
     usePlaybackStatus,
 } from "@/lib/audio-context";
 import { useIsTV } from "@/lib/tv-utils";
-
-function isReservedKey(event: KeyboardEvent) {
-    if (
-        event.defaultPrevented ||
-        event.isComposing ||
-        event.ctrlKey ||
-        event.metaKey ||
-        event.altKey
-    )
-        return true;
-
-    const target = event.target;
-    if (!(target instanceof Element)) return false;
-    if (target instanceof HTMLElement && target.isContentEditable) return true;
-    if (
-        target.closest(
-            'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="combobox"], [role="slider"]',
-        )
-    )
-        return true;
-    return (
-        event.key === " " &&
-        !!target.closest(
-            'button, summary, [role="button"], [role="checkbox"], [role="switch"], [role="radio"], [role="menuitem"], [role="tab"]',
-        )
-    );
-}
+import { isReservedPlaybackKey } from "@/lib/playbackKeys";
 
 type Actions = ReturnType<typeof useAudioControls>;
 
@@ -55,7 +29,7 @@ function runShortcut(
     volume: number,
     isTrack: boolean,
 ) {
-    if (isReservedKey(event)) return;
+    if (isReservedPlaybackKey(event)) return;
     switch (event.key.toLowerCase()) {
         case " ":
             event.preventDefault();
