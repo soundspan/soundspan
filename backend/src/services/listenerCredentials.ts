@@ -3,6 +3,7 @@ import { coalesceInFlightByKey } from "../utils/singleflight";
 type Current = () => boolean;
 type CredentialOperation = (current: Current) => Promise<boolean>;
 type Session = { authenticated: boolean; expiresAt: number };
+type Activity = { checking: number; operations: Set<Promise<unknown>> };
 
 /** A sign-in attempt may publish once, unless a newer grant or a disconnect wins. */
 export interface CredentialAttempt {
@@ -20,7 +21,7 @@ export class ListenerCredentials {
     private readonly restoring = new Map<string, Promise<boolean>>();
     private readonly installing = new Map<string, Promise<boolean>>();
     private readonly clearing = new Map<string, Promise<void>>();
-    private readonly pending = new Map<string, Set<Promise<unknown>>>();
+    private readonly pending = new Map<string, Activity>();
     private readonly revisions = new Map<string, bigint>();
     private sequence = 0n;
 
@@ -55,6 +56,21 @@ export class ListenerCredentials {
         return () => this.revisions.get(userId) === revision;
     }
 
+    private activity(userId: string): Activity {
+        const group = this.pending.get(userId) ?? {
+            checking: 0,
+            operations: new Set<Promise<unknown>>(),
+        };
+        this.pending.set(userId, group);
+        return group;
+    }
+
+    private release(userId: string, group: Activity) {
+        if (group.checking || group.operations.size) return;
+        this.pending.delete(userId);
+        if (!this.clearing.has(userId)) this.revisions.delete(userId);
+    }
+
     /** Reserve a change in request order and include it in any subsequent disconnect. */
     async run<T>(
         userId: string,
@@ -67,24 +83,21 @@ export class ListenerCredentials {
         const begin = () =>
             start(() => this.revisions.get(userId) === revision);
         const operation = clear ? clear.then(begin) : begin();
-        const active = this.pending.get(userId) ?? new Set<Promise<unknown>>();
-        this.pending.set(userId, active);
-        active.add(operation);
+        const active = this.activity(userId);
+        active.operations.add(operation);
         try {
             return await operation;
         } finally {
-            active.delete(operation);
-            if (!active.size) {
-                this.pending.delete(userId);
-                if (!this.clearing.has(userId)) this.revisions.delete(userId);
-            }
+            active.operations.delete(operation);
+            this.release(userId, active);
         }
     }
 
-    /** Retire private reads on a connection change without delaying disconnect. */
+    /** Retire private reads without delaying disconnect. Dispose late resources before returning. */
     async read<T>(
         userId: string,
         load: (current: Current) => Promise<T | null>,
+        discard?: (value: T) => void,
     ): Promise<T | null> {
         if (this.clearing.has(userId) || this.installing.has(userId))
             return null;
@@ -94,7 +107,9 @@ export class ListenerCredentials {
         const current = () => this.readers.get(userId) === group;
         try {
             const result = await load(current);
-            return current() ? result : null;
+            if (current()) return result;
+            if (result !== null) discard?.(result);
+            return null;
         } finally {
             group.count--;
             if (!group.count && current()) this.readers.delete(userId);
@@ -126,7 +141,33 @@ export class ListenerCredentials {
         userId: string,
         begin: (attempt: CredentialAttempt) => Promise<T>,
     ): Promise<T> {
+        return this.startGrant(userId, ++this.sequence, begin);
+    }
+
+    /** Reserve order before an asynchronous feature check. A disconnect can
+     * retire the check immediately because it has no side effects to drain. */
+    async authorizeWhen<T>(
+        userId: string,
+        ready: () => Promise<boolean>,
+        begin: (attempt: CredentialAttempt) => Promise<T>,
+    ): Promise<T | null> {
         const ticket = ++this.sequence;
+        const active = this.activity(userId);
+        active.checking++;
+        try {
+            if (!(await ready())) return null;
+            return this.startGrant(userId, ticket, begin);
+        } finally {
+            active.checking--;
+            this.release(userId, active);
+        }
+    }
+
+    private startGrant<T>(
+        userId: string,
+        ticket: bigint,
+        begin: (attempt: CredentialAttempt) => Promise<T>,
+    ) {
         return this.run(userId, () => {
             const current = () => (this.revisions.get(userId) ?? 0n) < ticket;
             return begin({
@@ -165,7 +206,7 @@ export class ListenerCredentials {
         const pending = this.clearing.get(userId);
         this.supersede(userId, ++this.sequence);
         if (pending) return pending;
-        const active = [...(this.pending.get(userId) ?? [])];
+        const active = [...(this.pending.get(userId)?.operations ?? [])];
         return coalesceInFlightByKey(this.clearing, userId, async () => {
             await Promise.allSettled(active);
             await remove();

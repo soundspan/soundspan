@@ -92,6 +92,7 @@ jest.mock("../../utils/logger", () => ({
 import { tidalStreamingService } from "../tidalStreaming";
 import { BrowseCacheBusy } from "../browseResultCache";
 import crypto from "node:crypto";
+import { PassThrough } from "node:stream";
 
 type MatchTrackInput = {
     artist: string;
@@ -1299,23 +1300,96 @@ describe("tidal streaming service", () => {
             );
         });
 
-        it("forwards the requested quality and byte range", async () => {
-            const infoPayload = {
-                trackId: 77,
-                quality: "LOSSLESS",
-                acodec: "flac",
-                content_type: "audio/flac",
-            };
-            mockClient.get.mockResolvedValueOnce({ data: infoPayload });
-            await expect(
-                tidalStreamingService.getStreamInfo("user-1", 77, "LOSSLESS"),
-            ).resolves.toEqual(infoPayload);
-
+        it.each([401, 503])(
+            "releases a rejected %i audio body and preserves the status",
+            async (status) => {
+                const body = new PassThrough();
+                const release = jest.spyOn(body, "destroy");
+                const error = {
+                    message: "private-marker",
+                    response: { status, data: body },
+                };
+                mockClient.get.mockRejectedValueOnce(error);
+                const result = tidalStreamingService.getStreamProxy(
+                    "listener",
+                    39,
+                );
+                await expect(result).rejects.toMatchObject({
+                    response: { status },
+                });
+                await expect(result).rejects.not.toHaveProperty(
+                    "message",
+                    "private-marker",
+                );
+                await expect(result).rejects.not.toHaveProperty(
+                    "response.data",
+                );
+                expect(body.destroyed).toBe(true);
+                expect(release).toHaveBeenCalledTimes(1);
+            },
+        );
+        it("passes stream cancellation to the transport", async () => {
+            const signal = new AbortController().signal;
+            const data = new PassThrough();
             mockClient.get.mockResolvedValueOnce({
+                data,
+                headers: {},
+                status: 200,
+            });
+            await tidalStreamingService.getStreamProxy(
+                "listener",
+                39,
+                undefined,
+                undefined,
+                signal,
+            );
+            expect(mockClient.get.mock.lastCall?.[1]?.signal === signal).toBe(
+                true,
+            );
+            data.destroy();
+        });
+
+        it.each([0, -1, 1.1, Number.MAX_SAFE_INTEGER + 1, NaN])(
+            "rejects invalid stream identifiers (%p) before either request",
+            async (id) => {
+                await expect(
+                    tidalStreamingService.getStreamInfo("user-1", id),
+                ).rejects.toThrow("Invalid TIDAL track ID");
+                await expect(
+                    tidalStreamingService.getStreamProxy("user-1", id),
+                ).rejects.toThrow("Invalid TIDAL track ID");
+                expect(mockClient.get).not.toHaveBeenCalled();
+            },
+        );
+
+        it("keeps quality and listener values out of the stream information path", async () => {
+            const info = { trackId: 77, quality: "LOSSLESS" };
+            mockClient.get.mockResolvedValueOnce({ data: info });
+            await expect(
+                tidalStreamingService.getStreamInfo(
+                    "listener 1",
+                    77,
+                    "HIGH & LOW",
+                ),
+            ).resolves.toBe(info);
+            const [url, options] = mockClient.get.mock.calls[0];
+            expect(url).toBe("/user/stream-info/77");
+            expect(options).toMatchObject({
+                allowAbsoluteUrls: false,
+                maxRedirects: 0,
+            });
+            expect(options.params.toString()).toBe(
+                "user_id=listener+1&quality=HIGH+%26+LOW",
+            );
+        });
+
+        it("forwards quality and byte range only to the configured stream endpoint", async () => {
+            const response = {
                 data: { stream: true },
                 headers: { "content-type": "audio/flac" },
                 status: 206,
-            });
+            };
+            mockClient.get.mockResolvedValueOnce(response);
             await expect(
                 tidalStreamingService.getStreamProxy(
                     "user-1",
@@ -1323,24 +1397,18 @@ describe("tidal streaming service", () => {
                     "HI_RES_LOSSLESS",
                     "bytes=0-1023",
                 ),
-            ).resolves.toEqual({
-                data: { stream: true },
-                headers: { "content-type": "audio/flac" },
-                status: 206,
+            ).resolves.toEqual(response);
+            const [url, options] = mockClient.get.mock.calls[0];
+            expect(url).toBe("/user/stream/77");
+            expect(options).toMatchObject({
+                allowAbsoluteUrls: false,
+                maxRedirects: 0,
+                responseType: "stream",
+                headers: { Range: "bytes=0-1023" },
+                timeout: 300000,
             });
-
-            expect(mockClient.get).toHaveBeenNthCalledWith(
-                1,
-                "/user/stream-info/77?user_id=user-1&quality=LOSSLESS",
-            );
-            expect(mockClient.get).toHaveBeenNthCalledWith(
-                2,
-                "/user/stream/77?user_id=user-1&quality=HI_RES_LOSSLESS",
-                {
-                    responseType: "stream",
-                    headers: { Range: "bytes=0-1023" },
-                    timeout: 300000,
-                },
+            expect(options.params.toString()).toBe(
+                "user_id=user-1&quality=HI_RES_LOSSLESS",
             );
         });
 

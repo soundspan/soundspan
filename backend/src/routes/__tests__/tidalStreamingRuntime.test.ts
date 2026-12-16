@@ -58,6 +58,9 @@ jest.mock("../../utils/encryption", () => ({
 import { logger } from "../../utils/logger";
 import { InvalidTidalTokenResponse } from "../../services/tidalDeviceAuth";
 import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
+import express from "express";
+import request from "supertest";
 jest.mock("../../config", () => ({ config: { nodeEnv: "test" } }));
 import router from "../tidalStreaming";
 
@@ -111,12 +114,118 @@ function createRes() {
             return res;
         }),
         end: jest.fn(),
+        removeHeader: jest.fn(function (key: string) {
+            delete headers[key];
+        }),
         on: jest.fn(),
     };
     return res;
 }
 
+function listenerRouter(id: string) {
+    const app = express();
+    app.use(express.json());
+    app.use((req, _res, next) => {
+        req.user = { id, username: "tester", role: "user" };
+        next();
+    });
+    app.use(router);
+    return request(app);
+}
+
+function delayedAccess() {
+    const entered = barrier();
+    const release = barrier();
+    tidalStreamingService.isEnabled.mockImplementationOnce(async () => {
+        entered.resolve();
+        await release.promise;
+        return true;
+    });
+    return { entered: entered.promise, resume: release.resolve };
+}
+
+function testGrant() {
+    return {
+        oauthJson: JSON.stringify({
+            access_token: "fixture",
+            refresh_token: "fixture",
+        }),
+    };
+}
+
+async function delayedReplacement(
+    id: string,
+    submit: (app: ReturnType<typeof listenerRouter>) => request.Test,
+) {
+    const app = listenerRouter(id);
+    const check = delayedAccess();
+    const pending = submit(app)
+        .timeout(3500)
+        .then((res) => res);
+    await check.entered;
+    const saved = await app
+        .post("/auth/save-token")
+        .send(testGrant())
+        .timeout(2000)
+        .then((res) => res)
+        .finally(check.resume);
+    expect(saved.body).toEqual({ success: true });
+    return pending;
+}
+
+function testAccessOrder() {
+    it.each([
+        ["/auth/save-token", testGrant(), { success: false }],
+        [
+            "/auth/device-code/poll",
+            { deviceCode: "pending" },
+            { status: "error" },
+        ],
+        ["/search", { query: "test" }, { error: "Not authenticated to TIDAL" }],
+    ] as const)(
+        "retires %s during a delayed enablement check before a disconnect",
+        async (path, body, expected) => {
+            const app = listenerRouter("before-clear-" + path);
+            const check = delayedAccess();
+            const pending = app
+                .post(path)
+                .send(body)
+                .timeout(3500)
+                .then((res) => res);
+            await check.entered;
+            const cleared = await app
+                .post("/auth/clear")
+                .timeout(2000)
+                .then((res) => res)
+                .finally(check.resume);
+            expect(cleared.status).toBe(200);
+            const reply = await pending;
+            expect(reply.body).toMatchObject(expected);
+            expect(prisma.userSettings.upsert).not.toHaveBeenCalled();
+            expect(tidalStreamingService.pollDeviceAuth).not.toHaveBeenCalled();
+            expect(tidalStreamingService.search).not.toHaveBeenCalled();
+        },
+    );
+
+    it("rejects a private read that waits through a completed replacement", async () => {
+        const reply = await delayedReplacement("before-save", (app) =>
+            app.get("/stream-info/9"),
+        );
+        expect(reply.status).toBe(401);
+        expect(tidalStreamingService.getStreamInfo).not.toHaveBeenCalled();
+    });
+
+    it("rejects an earlier manual sign-in delayed through a completed replacement", async () => {
+        const reply = await delayedReplacement("earlier-manual", (app) =>
+            app.post("/auth/save-token").send(testGrant()),
+        );
+        expect(reply.body).toEqual({ success: false });
+        expect(prisma.userSettings.upsert).toHaveBeenCalledTimes(1);
+    });
+}
+
 describe("tidal streaming route runtime", () => {
+    describe("enablement and sign-in ordering", testAccessOrder);
     const statusHandler = getLastHandler("/status", "get");
     const deviceCodeHandler = getLastHandler("/auth/device-code", "post");
     const pollHandler = getLastHandler("/auth/device-code/poll", "post");
@@ -244,21 +353,22 @@ describe("tidal streaming route runtime", () => {
 
     it("coalesces concurrent missing-oauth lookups and preserves the unauthorized response", async () => {
         const lookup = barrier();
+        const started = barrier();
         prisma.userSettings.findUnique.mockImplementationOnce(async () => {
+            started.resolve();
             await lookup.promise;
             return null;
         });
         const req = {
             user: { id: "concurrent-no-oauth" },
             body: { query: "hello" },
-        } as any;
+        };
         const firstRes = createRes();
         const secondRes = createRes();
 
         const firstRequest = searchHandler(req, firstRes);
         const secondRequest = searchHandler(req, secondRes);
-        await Promise.resolve();
-        await Promise.resolve();
+        await started.promise;
         expect(prisma.userSettings.findUnique).toHaveBeenCalledTimes(1);
         lookup.resolve();
         await Promise.all([firstRequest, secondRequest]);
@@ -589,6 +699,100 @@ describe("tidal streaming route runtime", () => {
             await saveTokenHandler({ user: { id }, body: { oauthJson } }, res);
             return res;
         };
+
+        it("a second disconnect retires a manual save queued during the first", async () => {
+            const id = "double-disconnect";
+            const entered = barrier();
+            const release = barrier();
+            prisma.userSettings.update.mockImplementationOnce(async () => {
+                entered.resolve();
+                await release.promise;
+            });
+            const first = clearAuthHandler({ user: { id } }, createRes());
+            await entered.promise;
+            const queued = saveCredential(id, "retired");
+            const second = clearAuthHandler({ user: { id } }, createRes());
+            release.resolve();
+            const [, response] = await Promise.all([first, queued, second]);
+            expect(response.body).toEqual({ success: false });
+            expect(prisma.userSettings.update).toHaveBeenCalledTimes(1);
+            expect(prisma.userSettings.upsert).not.toHaveBeenCalled();
+            expect(tidalStreamingService.restoreOAuth).not.toHaveBeenCalled();
+        });
+
+        it("applies a later successful device grant after an earlier grant finishes first", async () => {
+            const release = barrier();
+            const id = "ordered-device";
+            tidalStreamingService.pollDeviceAuth.mockImplementation(
+                async (device: string) => {
+                    if (device === "later") await release.promise;
+                    return {
+                        access_token: device,
+                        refresh_token: "fixture",
+                        user_id: device,
+                        country_code: "US",
+                        username: device,
+                    };
+                },
+            );
+            const poll = async (deviceCode: string) => {
+                const res = createRes();
+                await pollHandler({ user: { id }, body: { deviceCode } }, res);
+                return res.body;
+            };
+            const first = poll("earlier");
+            const later = poll("later");
+            const accepted = await first;
+            release.resolve();
+            expect(accepted.status).toBe("success");
+            expect(await later).toMatchObject({
+                status: "success",
+                username: "later",
+            });
+            expect(prisma.userSettings.upsert).toHaveBeenCalledTimes(2);
+            expect(
+                tidalStreamingService.restoreOAuth.mock.lastCall?.[1],
+            ).toContain("later");
+        });
+
+        it("a pending poll cannot displace a successful sign-in", async () => {
+            const id = "pending-device";
+            const save = saveCredential(id, "accepted");
+            const pending = createRes();
+            await pollHandler(
+                { user: { id }, body: { deviceCode: "pending" } },
+                pending,
+            );
+            expect(pending.body).toEqual({ status: "pending" });
+            expect((await save).body).toEqual({ success: true });
+            expect(prisma.userSettings.upsert).toHaveBeenCalledTimes(1);
+        });
+
+        it("ignores a late positive connection check after disconnect", async () => {
+            const id = "late-status";
+            const entered = barrier();
+            const release = barrier();
+            tidalStreamingService.getAuthStatus.mockImplementationOnce(
+                async () => {
+                    entered.resolve();
+                    await release.promise;
+                    return { authenticated: true, credentialsConfigured: true };
+                },
+            );
+            const res = createRes();
+            const pending = statusHandler({ user: { id } }, res);
+            await entered.promise;
+            await clearAuthHandler({ user: { id } }, createRes());
+            release.resolve();
+            await pending;
+            expect(res.body).toMatchObject({
+                authenticated: false,
+                credentialsConfigured: false,
+            });
+            expect(
+                tidalStreamingService.checkSidecarAuthStatus,
+            ).not.toHaveBeenCalled();
+        });
 
         it("accepts the latest of two manual saves in the same turn", async () => {
             const requests = [
@@ -1272,6 +1476,271 @@ describe("tidal streaming route runtime", () => {
         await streamHandler(streamReq, streamRes);
         expect(streamRes.statusCode).toBe(500);
         expect(streamRes.body).toEqual({ error: "Stream failed" });
+    });
+
+    it.each([
+        ["search", searchHandler, { query: "track" }],
+        [
+            "findMatchForTrack",
+            matchHandler,
+            { artist: "Artist", title: "Title" },
+        ],
+        [
+            "findMatchesForAlbum",
+            matchBatchHandler,
+            { tracks: [{ artist: "Artist", title: "Title" }] },
+        ],
+        ["getStreamInfo", streamInfoHandler, {}],
+        ["getStreamProxy", streamHandler, {}],
+    ] as const)(
+        "discards a late %s reply when a listener disconnects",
+        async (method, handler, body) => {
+            const user = { id: "retired-" + method };
+            const entered = barrier();
+            const release = barrier();
+            const data = { on: jest.fn(), pipe: jest.fn(), destroy: jest.fn() };
+            tidalStreamingService[method].mockImplementationOnce(async () => {
+                entered.resolve();
+                await release.promise;
+                return method === "getStreamProxy"
+                    ? { data, headers: {}, status: 200 }
+                    : method === "findMatchesForAlbum"
+                      ? [null]
+                      : { id: 12 };
+            });
+            const res = createRes();
+            const pending = handler(
+                {
+                    user,
+                    body,
+                    params: { trackId: "31" },
+                    query: {},
+                    headers: {},
+                },
+                res,
+            );
+            await entered.promise;
+            await clearAuthHandler({ user }, createRes());
+            release.resolve();
+            await pending;
+            expect(res.statusCode).toBe(401);
+            expect(res.body).toEqual({ error: "Not authenticated to TIDAL" });
+            expect(data.pipe).not.toHaveBeenCalled();
+            expect(data.destroy).toHaveBeenCalledTimes(
+                method === "getStreamProxy" ? 1 : 0,
+            );
+        },
+    );
+
+    it("does not use a replacement account for an earlier track request", async () => {
+        const user = { id: "retired-quality" };
+        const entered = barrier();
+        const release = barrier();
+        tidalStreamingService.getUserPreferredQuality.mockImplementationOnce(
+            async () => {
+                entered.resolve();
+                await release.promise;
+                return "HIGH";
+            },
+        );
+        const res = createRes();
+        const pending = streamHandler(
+            { user, params: { trackId: "31" }, query: {}, headers: {} },
+            res,
+        );
+        await entered.promise;
+        await clearAuthHandler({ user }, createRes());
+        release.resolve();
+        await pending;
+        expect(res.statusCode).toBe(401);
+        expect(tidalStreamingService.getStreamProxy).not.toHaveBeenCalled();
+    });
+
+    it("keeps a real null match distinct from a retired connection", async () => {
+        tidalStreamingService.findMatchForTrack.mockResolvedValueOnce(null);
+        const res = createRes();
+        await matchHandler(
+            { user: { id: "connected" }, body: { artist: "A", title: "T" } },
+            res,
+        );
+        expect(res.statusCode).toBe(200);
+        expect(res.body).toEqual({ match: null });
+    });
+
+    it.each(["close", "error"])(
+        "cancels a waiting stream on response %s and removes its listeners",
+        async (event) => {
+            const req = Object.assign(new EventEmitter(), {
+                user: { id: "waiting-stream" },
+                params: { trackId: "31" },
+                query: {},
+                headers: {},
+            });
+            const res = Object.assign(new EventEmitter(), createRes(), {
+                on: EventEmitter.prototype.on,
+            });
+            const entered = barrier();
+            const release = barrier();
+            let signal: AbortSignal | undefined;
+            tidalStreamingService.getStreamProxy.mockImplementationOnce(
+                async (...args: unknown[]) => {
+                    if (args[4] instanceof AbortSignal) signal = args[4];
+                    entered.resolve();
+                    await release.promise;
+                    throw new Error("cancelled");
+                },
+            );
+            const pending = streamHandler(req, res);
+            await entered.promise;
+            expect(res.listenerCount(event)).toBe(1);
+            res.emit(event);
+            release.resolve();
+            await pending;
+            expect(signal?.aborted).toBe(true);
+            expect(res.listenerCount("error")).toBe(0);
+            expect(res.listenerCount("close")).toBe(0);
+            expect(req.listenerCount("aborted")).toBe(0);
+            expect(res.json).not.toHaveBeenCalled();
+            expect(logger.error).not.toHaveBeenCalled();
+        },
+    );
+
+    it.each(["aborted", "destroyed", "writableEnded"])(
+        "skips a browser connection already marked %s when authentication completes",
+        async (flag) => {
+            const req = {
+                user: { id: "closed-request" },
+                params: { trackId: "31" },
+                query: {},
+                headers: {},
+                aborted: flag === "aborted",
+            };
+            const res = createRes();
+            res.destroyed = flag === "destroyed";
+            res.writableEnded = flag === "writableEnded";
+            await streamHandler(req, res);
+            expect(tidalStreamingService.getStreamProxy).not.toHaveBeenCalled();
+            expect(tidalStreamingService.isEnabled).not.toHaveBeenCalled();
+            expect(prisma.userSettings.findUnique).not.toHaveBeenCalled();
+            expect(res.json).not.toHaveBeenCalled();
+        },
+    );
+
+    it("stops before restore when the browser leaves during an availability check", async () => {
+        const req = Object.assign(new EventEmitter(), {
+            user: { id: "interrupted" },
+            params: { trackId: "31" },
+            query: {},
+            headers: {},
+        });
+        const res = createRes();
+        const access = delayedAccess();
+        const pending = streamHandler(req, res);
+        await access.entered;
+        req.emit("aborted");
+        access.resume();
+        await pending;
+        expect(tidalStreamingService.getStreamProxy).not.toHaveBeenCalled();
+        expect(prisma.userSettings.findUnique).not.toHaveBeenCalled();
+        expect(res.json).not.toHaveBeenCalled();
+    });
+
+    it("closes late upstream data when the browser has already disconnected", async () => {
+        const user = { id: "disconnected-browser" };
+        const data = { on: jest.fn(), pipe: jest.fn(), destroy: jest.fn() };
+        const res = createRes();
+        tidalStreamingService.getStreamProxy.mockImplementationOnce(
+            async () => {
+                res.destroyed = true;
+                return { data, headers: {}, status: 200 };
+            },
+        );
+        await streamHandler(
+            { user, params: { trackId: "31" }, query: {}, headers: {} },
+            res,
+        );
+        expect(data.destroy).toHaveBeenCalledTimes(1);
+        expect(data.pipe).not.toHaveBeenCalled();
+        expect(res.setHeader).not.toHaveBeenCalled();
+        expect(res.json).not.toHaveBeenCalled();
+    });
+
+    it("rejects playback when the administrator disables TIDAL", async () => {
+        const app = listenerRouter("disabled");
+        tidalStreamingService.isEnabled.mockResolvedValueOnce(false);
+        const data = new PassThrough();
+        data.end("fixture");
+        tidalStreamingService.getStreamProxy.mockResolvedValueOnce({
+            data,
+            headers: {},
+            status: 200,
+        });
+        const reply = await app.get("/stream/31").timeout(2000);
+        expect(reply.status).toBe(404);
+        expect(reply.body).toEqual({ error: "TIDAL streaming is not enabled" });
+        expect(tidalStreamingService.getStreamProxy).not.toHaveBeenCalled();
+        expect(prisma.userSettings.findUnique).not.toHaveBeenCalled();
+        tidalStreamingService.getStreamProxy.mockReset();
+    });
+
+    it.each(["0", "-1", "42a", "2.5", "9007199254740992"])(
+        "requires a positive safe track id instead of parsing a prefix of %s",
+        async (trackId) => {
+            const req = {
+                user: { id: "invalid-id" },
+                params: { trackId },
+                query: {},
+                headers: {},
+            };
+            for (const handler of [streamInfoHandler, streamHandler]) {
+                const res = createRes();
+                await handler(req, res);
+                expect(res.statusCode).toBe(400);
+            }
+            expect(prisma.userSettings.findUnique).not.toHaveBeenCalled();
+        },
+    );
+    it("rejects repeated quality values before consulting the sidecar", async () => {
+        const req = {
+            user: { id: "invalid-quality" },
+            params: { trackId: "5" },
+            query: { quality: ["LOW", "HIGH"] },
+            headers: {},
+        };
+        for (const handler of [streamInfoHandler, streamHandler]) {
+            const res = createRes();
+            await handler(req, res);
+            expect(res.statusCode).toBe(400);
+        }
+        expect(prisma.userSettings.findUnique).not.toHaveBeenCalled();
+    });
+
+    it("keeps remote errors out of logs and client responses", async () => {
+        const track = { artist: "Artist", title: "Title" };
+        const req = {
+            user: { id: "log-check" },
+            body: { ...track, tracks: [track], query: "test" },
+            params: { trackId: "31" },
+            query: {},
+            headers: {},
+        };
+        const handlers = [
+            [searchHandler, tidalStreamingService.search],
+            [matchHandler, tidalStreamingService.findMatchForTrack],
+            [matchBatchHandler, tidalStreamingService.findMatchesForAlbum],
+            [streamInfoHandler, tidalStreamingService.getStreamInfo],
+            [streamHandler, tidalStreamingService.getStreamProxy],
+        ] as const;
+        for (const [handler, fail] of handlers) {
+            fail.mockRejectedValueOnce(new Error("private-marker"));
+            const res = createRes();
+            await handler(req, res);
+            expect(res.statusCode).toBe(500);
+            expect(JSON.stringify(res.body)).not.toContain("private-marker");
+        }
+        const calls = jest.mocked(logger.error).mock.calls;
+        expect(calls).toHaveLength(5);
+        expect(JSON.stringify(calls)).not.toContain("private-marker");
     });
 
     it("maps save and clear token failures", async () => {

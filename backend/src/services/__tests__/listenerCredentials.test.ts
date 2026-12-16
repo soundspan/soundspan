@@ -1,6 +1,24 @@
 import { ListenerCredentials } from "../listenerCredentials";
 
 describe("listener credential ordering", () => {
+    it("discards a retired resource only after it arrives and keeps a different listener active", async () => {
+        const credentials = new ListenerCredentials(() => 0, 2);
+        let resolve!: (value: string) => void;
+        const result = new Promise<string>((complete) => {
+            resolve = complete;
+        });
+        const release = jest.fn();
+        const first = credentials.read("a", () => result, release);
+        const second = credentials.read("b", () => result, release);
+        await credentials.clear("a", async () => undefined);
+        expect(release).not.toHaveBeenCalled();
+        resolve("resource");
+        expect(await first).toBeNull();
+        expect(await second).toBe("resource");
+        expect(release).toHaveBeenCalledTimes(1);
+        expect(release).toHaveBeenCalledWith("resource");
+    });
+
     it("expires both successful and failed restores without retaining every listener", async () => {
         let now = 0;
         const credentials = new ListenerCredentials(() => now, 2);
