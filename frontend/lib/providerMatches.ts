@@ -60,10 +60,17 @@ export function matchCandidate(
     };
 }
 type Candidate = ReturnType<typeof matchCandidate>;
+
+/** A provider lookup needs a normalized title and artist. Persisted mappings need only an id. */
+export function isSearchableCandidate({ input }: Candidate) {
+    return !!input.title && !!input.artist;
+}
+
 type Match =
     | { streamSource: "tidal"; tidalTrackId: number; duration: number }
     | { streamSource: "youtube"; youtubeVideoId: string; duration: number };
-type Matches = Record<number, Match>;
+/** Validated hits keyed by the original position, including duplicate track IDs. */
+export type ProviderMatches = Partial<Record<number, Match>>;
 type Persisted = Record<StreamingProvider, Map<string, Match>>;
 
 function tidalMatch(id: number, duration: number): Match | null {
@@ -189,7 +196,7 @@ async function fetchPage(
 async function fillBatches(
     provider: StreamingProvider,
     misses: Candidate[],
-    output: Matches,
+    output: ProviderMatches,
     lifetime: RequestLifetime,
 ) {
     for (
@@ -218,11 +225,12 @@ export async function loadProviderMatches(
     persisted: Persisted | undefined,
     signal: AbortSignal,
 ) {
-    const matches: Matches = {};
+    const matches: ProviderMatches = {};
     signal.throwIfAborted();
-    const misses = candidates.filter(({ trackId, index, input }) => {
+    const misses = candidates.filter((candidate) => {
+        const { trackId, index } = candidate;
         const match = persisted?.[provider].get(trackId);
-        if (!match) return !!input.title && !!input.artist;
+        if (!match) return isSearchableCandidate(candidate);
         matches[index] = match;
         return false;
     });
