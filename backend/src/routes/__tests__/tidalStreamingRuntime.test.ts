@@ -470,6 +470,21 @@ describe("tidal streaming route runtime", () => {
             expect(tidalStreamingService.restoreOAuth).toHaveBeenCalled();
         });
 
+        it("returns the slowdown signal without changing the listener", async () => {
+            tidalStreamingService.pollDeviceAuth.mockResolvedValueOnce(
+                "slow_down",
+            );
+            const res = createRes();
+            await pollHandler(
+                { user: { id: "listener" }, body: { deviceCode: "code" } },
+                res,
+            );
+            expect(res.statusCode).toBe(200);
+            expect(res.body).toEqual({ status: "pending", slowDown: true });
+            expect(prisma.userSettings.upsert).not.toHaveBeenCalled();
+            expect(tidalStreamingService.clearAuth).not.toHaveBeenCalled();
+        });
+
         it("terminates the poll on malformed successful exchanges", async () => {
             tidalStreamingService.pollDeviceAuth.mockRejectedValueOnce(
                 new InvalidTidalTokenResponse(),

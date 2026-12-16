@@ -17,7 +17,7 @@ export interface DeviceAuthSession {
 
 /** Result of one device-code authentication poll. */
 export type DeviceAuthPollOutcome =
-    | { status: "pending" }
+    | { status: "pending"; slowDown?: boolean }
     | { status: "success" }
     | { status: "error"; message: string };
 
@@ -27,6 +27,8 @@ export interface UseDeviceAuthPollingOptions {
     poll: (deviceCode: string) => Promise<DeviceAuthPollOutcome>;
     onSessionStarted?: (session: DeviceAuthSession) => void;
     onSuccess?: () => void;
+    /** Retire pending UI work when a code expires or the provider rejects it. */
+    onSessionFailed?: () => void;
     expiredMessage?: string;
     startErrorMessage?: string;
 }
@@ -185,6 +187,48 @@ interface PollingEffectArgs {
     setTimeLeftSeconds: React.Dispatch<React.SetStateAction<number | null>>;
 }
 
+function isPollTimeout(error: unknown) {
+    return (
+        typeof error === "object" &&
+        error !== null &&
+        "status" in error &&
+        (error.status === 408 || error.status === 504)
+    );
+}
+
+type FinalOutcome = Exclude<DeviceAuthPollOutcome, { status: "pending" }>;
+
+function scheduleDevicePoll(
+    session: DeviceAuthSession,
+    timers: TimerStore,
+    active: () => boolean,
+    poll: UseDeviceAuthPollingOptions["poll"],
+    finish: (outcome: FinalOutcome) => void,
+) {
+    let delay = Math.max(1, session.pollIntervalMs);
+    const schedule = () => {
+        if (delay <= 2_147_483_647 && delay < session.expiresAtMs - Date.now())
+            timers.schedulePoll(execute, delay);
+    };
+    async function execute() {
+        if (!active() || Date.now() >= session.expiresAtMs) return;
+        let outcome: DeviceAuthPollOutcome;
+        try {
+            outcome = await poll(session.deviceCode);
+        } catch (error) {
+            if (isPollTimeout(error)) delay *= 2;
+            if (active()) schedule();
+            return;
+        }
+        if (!active()) return;
+        if (outcome.status !== "pending") return finish(outcome);
+        // RFC 8628 section 3.5 applies each increase to all later polls.
+        if (outcome.slowDown === true) delay += 5_000;
+        schedule();
+    }
+    schedule();
+}
+
 function usePolling({
     phase,
     session,
@@ -198,38 +242,25 @@ function usePolling({
 }: PollingEffectArgs): void {
     useEffect(() => {
         if (phase !== "polling" || !session) return;
-        const activeSession = session;
         const runId = generationRef.current;
-        const delay = Math.max(1, session.pollIntervalMs);
-        const active = () => generationRef.current === runId;
-        const schedule = () => {
-            timers.schedulePoll(execute, delay);
-        };
-        const finish = (
-            outcome: Exclude<DeviceAuthPollOutcome, { status: "pending" }>,
-        ) => {
+
+        const finish = (outcome: FinalOutcome) => {
             invalidate();
             setTimeLeftSeconds(null);
             setPhase(outcome.status);
-            if (outcome.status === "error") setError(outcome.message);
-            else optionsRef.current.onSuccess?.();
+            if (outcome.status === "error") {
+                setError(outcome.message);
+                optionsRef.current.onSessionFailed?.();
+            } else optionsRef.current.onSuccess?.();
         };
-        async function execute() {
-            if (!active()) return;
-            let outcome: DeviceAuthPollOutcome;
-            try {
-                outcome = await optionsRef.current.poll(
-                    activeSession.deviceCode,
-                );
-            } catch {
-                if (active()) schedule();
-                return;
-            }
-            if (!active()) return;
-            if (outcome.status === "pending") schedule();
-            else finish(outcome);
-        }
-        schedule();
+
+        scheduleDevicePoll(
+            session,
+            timers,
+            () => generationRef.current === runId,
+            (code) => optionsRef.current.poll(code),
+            finish,
+        );
         return timers.clearPoll;
     }, [
         phase,
@@ -244,18 +275,6 @@ function usePolling({
     ]);
 }
 
-interface ExpiryEffectArgs {
-    phase: DeviceAuthPhase;
-    session: DeviceAuthSession | null;
-    generationRef: React.MutableRefObject<number>;
-    timers: TimerStore;
-    invalidate: () => number;
-    optionsRef: React.MutableRefObject<UseDeviceAuthPollingOptions>;
-    setPhase: React.Dispatch<React.SetStateAction<DeviceAuthPhase>>;
-    setError: React.Dispatch<React.SetStateAction<string | null>>;
-    setTimeLeftSeconds: React.Dispatch<React.SetStateAction<number | null>>;
-}
-
 function useExpiry({
     phase,
     session,
@@ -266,7 +285,7 @@ function useExpiry({
     setPhase,
     setError,
     setTimeLeftSeconds,
-}: ExpiryEffectArgs): void {
+}: PollingEffectArgs): void {
     useEffect(() => {
         if (phase !== "polling" || !session) {
             setTimeLeftSeconds(null);
@@ -289,6 +308,7 @@ function useExpiry({
             setError(
                 optionsRef.current.expiredMessage ?? "Device code expired",
             );
+            optionsRef.current.onSessionFailed?.();
         };
         tick();
         timers.scheduleCountdown(tick);

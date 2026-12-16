@@ -706,6 +706,45 @@ describe("tidal streaming service", () => {
                 tidalStreamingService.pollDeviceAuth("code"),
             ).rejects.toMatchObject({ response: { status: 403 } });
         });
+
+        it.each([
+            [428, "authorization_pending", null],
+            [428, "slow_down", "slow_down"],
+        ] as const)(
+            "reads %s %s without forwarding descriptions",
+            async (status, error, expected) => {
+                mockClient.post.mockRejectedValueOnce({
+                    response: {
+                        status,
+                        data: { error, error_description: "private-marker" },
+                    },
+                });
+                await expect(
+                    tidalStreamingService.pollDeviceAuth("code"),
+                ).resolves.toBe(expected);
+            },
+        );
+
+        it.each([
+            [400, "authorization_failed"],
+            [428, "expired_token"],
+            [428, "access_denied"],
+            [428, "private-marker"],
+            [428, ["slow_down"]],
+        ])(
+            "stops after terminal or malformed sidecar replies",
+            async (status, error) => {
+                mockClient.post.mockRejectedValueOnce({
+                    response: { status, data: { error } },
+                });
+                await expect(
+                    tidalStreamingService.pollDeviceAuth("code"),
+                ).rejects.toMatchObject({
+                    name: "InvalidTidalTokenResponse",
+                    message: "Invalid TIDAL token response",
+                });
+            },
+        );
     });
 
     describe("sidecar API wrappers", () => {

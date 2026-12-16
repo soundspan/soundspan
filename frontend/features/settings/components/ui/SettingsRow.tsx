@@ -10,7 +10,7 @@ interface SettingsRowProps {
 }
 
 /**
- * Renders the SettingsRow component.
+ * Pair a setting with a description that can include block content.
  */
 export function SettingsRow({
     label,
@@ -37,9 +37,9 @@ export function SettingsRow({
                     {labelExtra}
                 </div>
                 {description && (
-                    <p className="text-xs text-gray-400 mt-0.5">
+                    <div className="text-xs text-gray-400 mt-0.5">
                         {description}
-                    </p>
+                    </div>
                 )}
             </div>
             <div className="shrink-0">{children}</div>

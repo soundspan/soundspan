@@ -15,6 +15,7 @@ export function WithTidal<TBase extends ApiClientConstructor>(Base: TBase) {
             return this.request(`/tidal-streaming/status`, { signal });
         }
 
+        /** Request a TIDAL device code for the signed-in listener. */
         async initiateTidalAuth(): Promise<{
             device_code: string;
             user_code: string;
@@ -26,8 +27,10 @@ export function WithTidal<TBase extends ApiClientConstructor>(Base: TBase) {
             return this.post(`/tidal-streaming/auth/device-code`);
         }
 
+        /** Poll for approval and observe any provider backoff instruction. */
         async pollTidalAuth(deviceCode: string): Promise<{
             status: "pending" | "success" | "error";
+            slowDown?: boolean;
             username?: string;
             country_code?: string;
             error?: string;

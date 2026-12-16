@@ -85,6 +85,7 @@ export function WithConnectors<TBase extends ApiClientConstructor>(
             );
         }
 
+        /** Start the administrator's TIDAL download connection. */
         async tidalDeviceAuth() {
             return this.request<{
                 device_code: string;
@@ -98,9 +99,12 @@ export function WithConnectors<TBase extends ApiClientConstructor>(
             });
         }
 
+        /** Poll a download device grant without exposing the credential. */
         async tidalPollAuth(deviceCode: string) {
             return this.request<{
-                status?: "pending";
+                status?: "pending" | "error";
+                slowDown?: boolean;
+                error?: string;
                 success?: boolean;
                 user_id?: string;
                 country_code?: string;

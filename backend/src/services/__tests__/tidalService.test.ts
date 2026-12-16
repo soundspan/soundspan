@@ -395,6 +395,29 @@ describe("tidalService", () => {
             ).resolves.toBeNull();
         });
 
+        it("recognizes a slowdown for the admin sign-in", async () => {
+            mockClient.post.mockRejectedValueOnce({
+                response: { status: 428, data: { error: "slow_down" } },
+            });
+            await expect(tidalService.pollDeviceAuth("test")).resolves.toBe(
+                "slow_down",
+            );
+        });
+
+        it("recognizes a rejected code for the admin sign-in", async () => {
+            mockClient.post.mockRejectedValueOnce({
+                response: {
+                    status: 400,
+                    data: { error: "authorization_failed" },
+                },
+            });
+            await expect(
+                tidalService.pollDeviceAuth("test"),
+            ).rejects.toMatchObject({
+                name: "InvalidTidalTokenResponse",
+            });
+        });
+
         it("verifySession returns valid=true for a valid session", async () => {
             jest.spyOn(tidalService as any, "getCredentials").mockResolvedValue(
                 baseCreds,

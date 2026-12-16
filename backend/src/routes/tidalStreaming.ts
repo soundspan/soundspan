@@ -28,7 +28,10 @@ import {
     sendRouteError,
 } from "../utils/routeErrorResponse";
 import { tidalStoredCredentials } from "../services/tidalAuthResponses";
-import { InvalidTidalTokenResponse } from "../services/tidalDeviceAuth";
+import {
+    InvalidTidalTokenResponse,
+    tidalPollWait,
+} from "../services/tidalDeviceAuth";
 import { tidalStreamingService } from "../services/tidalStreaming";
 import { prisma } from "../utils/db";
 import { encrypt } from "../utils/encryption";
@@ -317,7 +320,7 @@ async function installTidalCredential(
 
 type TidalOAuthPollResponse =
     | { status: "error"; error: string }
-    | { status: "pending" }
+    | { status: "pending"; slowDown?: true }
     | {
           status: "success";
           username: string | undefined;
@@ -338,7 +341,7 @@ async function pollTidalOAuthCredential(
         return { status: "pending" };
     }
     const tokens = await tidalStreamingService.pollDeviceAuth(deviceCode);
-    if (!tokens) return { status: "pending" };
+    if (tokens === null || tokens === "slow_down") return tidalPollWait(tokens);
 
     const oauthJson = JSON.stringify({
         access_token: tokens.access_token,
@@ -517,7 +520,7 @@ router.post(
  *                 type: string
  *     responses:
  *       200:
- *         description: Auth status (pending, success with username, or terminal connection error)
+ *         description: Auth status (pending, success with username, or terminal connection error). A pending result with slowDown true adds five seconds to each subsequent interval.
  *       500:
  *         description: Failed to obtain a device-code exchange response
  *       400:

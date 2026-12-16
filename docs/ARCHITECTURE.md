@@ -119,7 +119,12 @@ Each user authenticates their own TIDAL account via device-code OAuth flow. Stre
 The download and streaming clients share the device-code exchange and
 response checks. Each client owns its credentials. Device links must use
 HTTPS on tidal.com or a subdomain. A link without a scheme uses HTTPS.
-HTTP 428 from the sidecar means authorization is pending. A listener can
+The browser ties the code to the web session that initiated sign-in.
+The admin and listener screens share device link validation and a single
+polling timer per attempt. Each `slow_down` increases the interval by
+five seconds for the rest of the attempt. HTTP 408 and 504 replies double
+the delay. A denied, expired or consumed code ends the attempt.
+A listener can
 also supply a JSON object with a nonempty access token and a string refresh
 token. The backend validates the input before storage.
 

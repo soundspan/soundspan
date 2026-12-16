@@ -355,11 +355,10 @@ class TidalService {
         return startTidalDeviceAuth(this.client);
     }
 
-    /**
-     * Step 2 — Poll the sidecar to exchange the device code for tokens.
-     * Returns null when the user hasn't authorised yet (HTTP 428).
-     */
-    async pollDeviceAuth(deviceCode: string): Promise<TidalAuthTokens | null> {
+    /** Exchange the code or report whether a pending sign-in needs a longer interval. */
+    async pollDeviceAuth(
+        deviceCode: string,
+    ): Promise<TidalAuthTokens | null | "slow_down"> {
         return pollTidalDeviceAuth(this.client, deviceCode);
     }
 
