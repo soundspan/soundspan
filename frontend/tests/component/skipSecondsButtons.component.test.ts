@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { after, beforeEach, mock, test } from "node:test";
 import React from "react";
+import { toast } from "sonner";
 import { AnimatePresence, motion } from "framer-motion";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -176,6 +177,11 @@ mock.module("@/components/ui/TrackOverflowMenu", {
 // FullPlayer-only mocks (granular audio contexts)
 // ---------------------------------------------------------------------------
 
+const setUpcoming = mock.fn((_tracks: { id: string }[]) => false);
+const getRadioTracks = mock.fn(async (_type: string, _value: string) => ({
+    tracks: [{ id: "track-1" }],
+}));
+
 const fullPlayerState = {
     currentTrack: {
         id: "track-1",
@@ -293,7 +299,7 @@ mock.module("@/lib/audio-controls-context", {
             toggleRepeat: () => undefined,
             startVibeMode: async () => ({ success: false, trackCount: 0 }),
             stopVibeMode: () => undefined,
-            setUpcoming: () => undefined,
+            setUpcoming,
             skipForward: (seconds: number = 30) => {
                 fullPlayerCalls.skipForward.push(seconds);
             },
@@ -392,7 +398,7 @@ mock.module("@/lib/audio-context", {
             stopVibeMode: () => undefined,
             playTrack: () => undefined,
             playQueueIndex: () => undefined,
-            setUpcoming: () => undefined,
+            setUpcoming,
             removeFromQueue: () => undefined,
             clearQueue: () => undefined,
             skipForward: (seconds: number = 30) => {
@@ -427,19 +433,17 @@ mock.module("@/hooks/useMediaQuery", {
     },
 });
 
-mock.module("sonner", {
-    namedExports: {
-        toast: {
-            success: () => undefined,
-            error: () => undefined,
-            info: () => undefined,
-        },
-    },
-});
-
 mock.module("@/lib/api", {
     namedExports: {
-        api: new Proxy({}, { get: () => async () => null }),
+        api: new Proxy(
+            {},
+            {
+                get: (_, key) =>
+                    key === "getRadioTracks"
+                        ? getRadioTracks
+                        : async () => null,
+            },
+        ),
     },
 });
 
@@ -503,6 +507,9 @@ after(() => {
 });
 
 beforeEach(() => {
+    setUpcoming.mock.resetCalls();
+    getRadioTracks.mock.resetCalls();
+    overlayState.currentTrack = null;
     fullPlayerCalls.skipBackward.length = 0;
     fullPlayerCalls.skipForward.length = 0;
     fullPlayerCalls.previous = 0;
@@ -628,6 +635,68 @@ test("FullPlayer: clicking 'Skip forward 15 seconds' calls skipForward(15)", asy
     assert.deepEqual(fullPlayerCalls.skipBackward, []);
 
     await unmount(mounted);
+});
+
+test("FullPlayer preserves upcoming tracks when radio returns only the seed", async (t) => {
+    const radioSuccess = t.mock.method(toast, "success", () => "fixture");
+    const empty = t.mock.method(toast, "error", () => "fixture");
+    Object.assign(fullPlayerState.currentTrack, {
+        artist: { id: "a", name: "Artist" },
+    });
+    const { FullPlayer } = await import("../../components/player/FullPlayer");
+    const mounted = await mount(React.createElement(FullPlayer));
+    t.after(() => unmount(mounted));
+    const radio = mounted.container.querySelector<HTMLButtonElement>(
+        '[aria-label="Start Radio"]',
+    );
+    assert.ok(radio);
+    await React.act(async () => radio.click());
+    assert.deepEqual(getRadioTracks.mock.calls[0].arguments, ["artist", "a"]);
+    assert.equal(setUpcoming.mock.callCount(), 0);
+    assert.equal(radioSuccess.mock.callCount(), 0);
+    assert.deepEqual(
+        empty.mock.calls.map((call) => call.arguments[0]),
+        ["Not enough similar music in your library for artist radio"],
+    );
+});
+
+test("OverlayPlayer uses remote artist names and reports only accepted queue changes", async (t) => {
+    const radioSuccess = t.mock.method(toast, "success", () => "fixture");
+    overlayState.playbackType = "track";
+    overlayState.currentPodcast = null;
+    overlayState.currentTrack = Object.assign(
+        {},
+        fullPlayerState.currentTrack,
+        {
+            artist: { id: "remote", name: "Artist" },
+            streamSource: "tidal",
+        },
+    );
+    const { OverlayPlayer } =
+        await import("../../components/player/OverlayPlayer");
+    const mounted = await mount(
+        withQueryClient(React.createElement(OverlayPlayer)),
+    );
+    t.after(() => unmount(mounted));
+    const radio = mounted.container.querySelector<HTMLButtonElement>(
+        '[aria-label="Start Radio"]',
+    );
+    assert.ok(radio);
+    for (const accepted of [false, true]) {
+        getRadioTracks.mock.mockImplementationOnce(async () => ({
+            tracks: [{ id: "track-1" }, { id: "next" }],
+        }));
+        setUpcoming.mock.mockImplementationOnce(() => accepted);
+        await React.act(async () => radio.click());
+        assert.deepEqual(getRadioTracks.mock.calls.at(-1)?.arguments, [
+            "artist-name",
+            "Artist",
+        ]);
+        assert.deepEqual(setUpcoming.mock.calls.at(-1)?.arguments[0], [
+            { id: "next" },
+        ]);
+        assert.equal(radioSuccess.mock.callCount(), Number(accepted));
+    }
 });
 
 test("FullPlayer: Previous/Next buttons are unchanged (still call previous()/next())", async () => {
