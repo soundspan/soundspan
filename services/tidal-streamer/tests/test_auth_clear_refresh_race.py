@@ -45,7 +45,9 @@ def _seed_refresh(monkeypatch: pytest.MonkeyPatch, app: Any) -> Any:
         "tidal_user_id": "tidal-user",
         "country_code": "US",
     }
-    refreshed_api = types.SimpleNamespace(get_session=lambda: None)
+    refreshed_api = types.SimpleNamespace(
+        get_session=lambda: types.SimpleNamespace(userId="tidal-user")
+    )
     auth_response = types.SimpleNamespace(
         access_token="new-access",
         user=types.SimpleNamespace(userId="tidal-user", countryCode="US"),

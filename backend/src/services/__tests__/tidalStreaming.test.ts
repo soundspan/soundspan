@@ -445,6 +445,25 @@ describe("tidal streaming service", () => {
             country_code: "CA",
             access_token: "fresh",
         };
+        it("binds a restore to its canonical account before sidecar installation", async () => {
+            mockClient.post.mockResolvedValueOnce({
+                data: { success: true, user_id: "42" },
+            });
+            await expect(
+                tidalStreamingService.restoreOAuth("u1", original),
+            ).resolves.toBe(true);
+            expect(mockClient.post).toHaveBeenCalledWith(
+                "/user/auth/restore?user_id=u1",
+                {
+                    access_token: "old",
+                    refresh_token: "fixture",
+                    user_id: "42",
+                    expected_user_id: "42",
+                    country_code: "US",
+                },
+            );
+        });
+
         it.each([
             { ...refreshed, success: false },
             { ...refreshed, refreshed: "true" },

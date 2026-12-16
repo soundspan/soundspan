@@ -124,6 +124,14 @@ replacement or concurrent update prevents the write. The search for a usable
 TIDAL connection during track upgrades scans at most 1,000 pages of 100
 listeners under the reconciliation timeout.
 
+The backend sends the saved `tidal_user_id` to the sidecar as
+`expected_user_id` on restore. The sidecar checks the account returned by
+the provider session before installing a client. Legacy credentials can
+supply a `user_id` hint. The verified session determines their account.
+A `tiddl` renewal must match both the active account and the provider session.
+The separate `tidalapi` browse client manages its own token renewal.
+The internal status response includes `tidal_user_id` for active sessions.
+
 The sidecar keeps up to 50 authenticated browse sessions and 1,000 stream
 manifests. Stream entries expire after ten minutes. Restoring, refreshing or
 clearing a connection retires both sets of entries for that listener.

@@ -57,12 +57,13 @@ class DownloadAlbumRequest(BaseModel):
 
 
 class UserAuthRestoreRequest(BaseModel):
-    """Restore per-user OAuth credentials."""
+    """Restore per-user OAuth credentials, pinning the account when known."""
 
     access_token: str
     refresh_token: str
     user_id: str
     country_code: str
+    expected_user_id: str | None = None
 
 
 class BatchSearchQuery(BaseModel):

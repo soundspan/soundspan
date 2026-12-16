@@ -323,16 +323,30 @@ def _refresh_step(work: _AuthWork, operation: Callable[[], _ProviderResult]) -> 
                 _refresh_workers.pop(work.user_id)
 
 
+def _verified_account(value: object, expected: str | None = None) -> str:
+    """Normalize the provider ID and reject a missing or different account."""
+    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+        value = str(value)
+    if (
+        not isinstance(value, str)
+        or not value.strip()
+        or (expected is not None and value != expected)
+    ):
+        raise HTTPException(status_code=401, detail="TIDAL session identity check failed")
+    return value
+
+
 def _exchange_access(work: _AuthWork) -> _VerifiedAccess:
     """Exchange a token, then verify the client only while the request still owns it."""
     try:
         response = AuthAPI().refresh_token(work.refresh_token)
         with _user_auth_state_lock:
             _check_auth_work(work)
-        user_id = str(response.user.userId)
+        expected = work.connection.get("tidal_user_id") if work.connection else None
+        user_id = _verified_account(response.user.userId, expected)
         country = response.user.countryCode
         api = _build_api(response.access_token, user_id, country)
-        api.get_session()
+        _verified_account(getattr(api.get_session(), "userId", None), user_id)
         return _VerifiedAccess(api, response.access_token, user_id, country)
     except (TimeoutError, HTTPException):
         raise
@@ -351,13 +365,15 @@ async def _exchange(work: _AuthWork) -> _VerifiedAccess:
 async def _still_valid(work: _AuthWork, api: TidalAPIProtocol) -> bool:
     """Avoid an unnecessary token exchange if another request already refreshed it."""
     try:
-        await asyncio.to_thread(_refresh_step, work, api.get_session)
+        session = await asyncio.to_thread(_refresh_step, work, api.get_session)
     except ApiError as error:
         _require_current_api(work.user_id, api)
         if _is_token_expired_error(error):
             return False
         raise
     _require_current_api(work.user_id, api)
+    expected = work.connection.get("tidal_user_id") if work.connection else None
+    _verified_account(getattr(session, "userId", None), expected)
     return True
 
 
@@ -489,8 +505,11 @@ def _verify_saved_access(req: UserAuthRestoreRequest, work: _AuthWork) -> _Verif
     with _user_auth_state_lock:
         _check_auth_work(work)
     api = _build_api(req.access_token, req.user_id, req.country_code)
-    api.get_session()
-    return _VerifiedAccess(api, req.access_token, req.user_id, req.country_code)
+    verified = _verified_account(getattr(api.get_session(), "userId", None), req.expected_user_id)
+    if verified != req.user_id:
+        # Legacy credentials may carry only a hint. Bind the client to the verified owner.
+        api = _build_api(req.access_token, verified, req.country_code)
+    return _VerifiedAccess(api, req.access_token, verified, req.country_code)
 
 
 async def _verify_restore(
@@ -503,7 +522,9 @@ async def _verify_restore(
         if work.retired.is_set():
             raise _reject_changed_session() from None
         log.warning("TIDAL credential verification failed, attempting refresh")
-        return await _exchange(work), True
+        access = await _exchange(work)
+        _verified_account(access.user_id, req.expected_user_id)
+        return access, True
 
 
 def _finish_restore(work: _AuthWork, access: _VerifiedAccess, refreshed: bool) -> JsonObject:
@@ -634,9 +655,13 @@ async def auth_session(tokens: SessionCheckPayload) -> JsonObject:
 
 @app.get("/user/auth/status")
 async def user_auth_status(user_id: str = Query(...)) -> JsonObject:
-    """Check whether a user has an active TIDAL session."""
+    """Report the active account to the authenticated backend without its credentials."""
     with _user_auth_state_lock:
-        return {"authenticated": user_id in _user_apis, "user_id": user_id}
+        active = user_id in _user_apis
+        result: JsonObject = {"authenticated": active, "user_id": user_id}
+        if active:
+            result["tidal_user_id"] = _user_auth_state.get(user_id, {}).get("tidal_user_id")
+        return result
 
 
 @app.post("/user/auth/restore")
