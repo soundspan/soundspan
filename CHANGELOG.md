@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- YouTube Music playback discards pending audio after a disconnect or account change. Closing the player cancels pending stream setup. Invalid quality settings in a playback URL return a request error. Direct play and peer fallback reject unexpected response types. An interrupted transfer closes the connection so the player can retry.
 - Personal YouTube Music mixes verify the listener and the saved connection on cache hits. The cache uses a separate identifier for each provider. An older connection can return a temporary busy response when all credential checks are occupied.
 - YouTube video and album downloads stop accepting work during shutdown. Cancelling an album during tagging discards that temporary track. Download failures omit provider errors from Activity.
 - When a library peer is offline, web and Subsonic playback skip disabled providers and require a saved TIDAL connection. YouTube Music can use its public client. Disconnecting or replacing a linked account discards pending audio from that session.

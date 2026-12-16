@@ -311,7 +311,7 @@ describe("youtubeMusic routes branch coverage", () => {
         });
 
         const responsePromise = request(app)
-            .get("/api/ytmusic/stream/video-9")
+            .get("/api/ytmusic/stream/video-00009")
             .set("Range", "bytes=0-9");
         stream.end("0123456789");
         const res = await responsePromise;
@@ -351,7 +351,7 @@ describe("youtubeMusic routes branch coverage", () => {
         });
     });
 
-    it("handles public stream proxy error callback and exception mapping", async () => {
+    it("replies with 502 on an early public body error", async () => {
         let earlyOnError: ((err: Error) => void) | undefined;
         const earlyErrorStream = {
             on: (event: string, cb: (err: Error) => void) => {
@@ -371,10 +371,14 @@ describe("youtubeMusic routes branch coverage", () => {
         });
 
         const upstreamErrorRes = await request(app).get(
-            "/api/ytmusic/stream-public/video-1",
+            "/api/ytmusic/stream-public/video-00001",
         );
         expect(upstreamErrorRes.status).toBe(502);
 
+        expect(earlyErrorStream.destroy).toHaveBeenCalled();
+    });
+
+    it("terminates a committed public transport on late failure", async () => {
         let onError: ((err: Error) => void) | undefined;
         const syntheticStream = {
             on: (event: string, cb: (err: Error) => void) => {
@@ -393,21 +397,18 @@ describe("youtubeMusic routes branch coverage", () => {
             headers: { "content-type": "audio/webm" },
             data: syntheticStream,
         });
-        const headersSentRes = await request(app).get(
-            "/api/ytmusic/stream-public/video-2",
-        );
-        expect(headersSentRes.status).toBe(200);
-
-        // The route's close-handler destroys the upstream once the client
-        // response closes.
-        await new Promise((resolve) => setImmediate(resolve));
+        await expect(
+            request(app).get("/api/ytmusic/stream-public/video-00002"),
+        ).rejects.toMatchObject({ code: "ECONNRESET" });
         expect(syntheticStream.destroy).toHaveBeenCalled();
+    });
 
+    it("maps public transport errors", async () => {
         ytMusicService.getStreamProxy.mockRejectedValueOnce({
             response: { status: 404 },
         });
         const notFound = await request(app).get(
-            "/api/ytmusic/stream-public/missing",
+            "/api/ytmusic/stream-public/video-00005",
         );
         expect(notFound.status).toBe(404);
 
@@ -415,7 +416,7 @@ describe("youtubeMusic routes branch coverage", () => {
             response: { status: 451 },
         });
         const restricted = await request(app).get(
-            "/api/ytmusic/stream-public/age",
+            "/api/ytmusic/stream-public/video-00004",
         );
         expect(restricted.status).toBe(451);
 
@@ -423,7 +424,7 @@ describe("youtubeMusic routes branch coverage", () => {
             new Error("proxy failed"),
         );
         const generic = await request(app).get(
-            "/api/ytmusic/stream-public/video-3",
+            "/api/ytmusic/stream-public/video-00003",
         );
         expect(generic.status).toBe(500);
         expect(generic.body).toEqual({ error: "Failed to stream audio" });

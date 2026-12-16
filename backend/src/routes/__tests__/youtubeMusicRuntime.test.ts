@@ -129,6 +129,10 @@ function createRes() {
             res.headersSent = true;
             return res;
         }),
+        off: jest.fn(),
+        removeHeader: jest.fn((key: string) => {
+            delete headers[key];
+        }),
         setHeader: jest.fn(function (key: string, value: string) {
             headers[key] = value;
             return res;
@@ -1433,7 +1437,7 @@ describe("youtube music route runtime behavior", () => {
 
         const streamReq = {
             user: { id: "user-1" },
-            params: { videoId: "vid-1" },
+            params: { videoId: "vid00000001" },
             query: {},
             headers: {},
         } as any;
@@ -1442,124 +1446,86 @@ describe("youtube music route runtime behavior", () => {
         expect(streamRes.statusCode).toBe(206);
         expect(ytMusicService.getStreamProxy).toHaveBeenCalledWith(
             "user-1",
-            "vid-1",
+            "vid00000001",
             "low",
             undefined,
+            expect.any(AbortSignal),
         );
     });
 
-    it("proxies stream responses, handles upstream errors, and maps proxy exceptions", async () => {
-        const reqBase = {
+    function rangeRequest() {
+        return {
             user: { id: "user-1" },
-            params: { videoId: "vid-1" },
+            params: { videoId: "vid00000001" },
             query: { quality: "medium" },
             headers: { range: "bytes=0-200" },
-        } as any;
-
-        type StreamMock = {
-            on: jest.Mock;
-            pipe: jest.Mock;
         };
+    }
 
-        let onError: ((err: Error) => void) | undefined;
-        const streamData: StreamMock = {
-            on: jest.fn(),
-            pipe: jest.fn(),
-        };
-        streamData.on.mockImplementation(
-            (event: string, cb: (err: Error) => void) => {
-                if (event === "error") onError = cb;
-                return streamData;
-            },
-        );
-        ytMusicService.getStreamProxy.mockResolvedValueOnce({
-            status: 206,
-            headers: {
-                "content-type": "audio/webm",
-                "content-length": "1200",
-                "content-range": "bytes 0-199/1200",
-                "accept-ranges": "bytes",
-            },
-            data: streamData,
-        });
-
-        const successRes = createRes();
-        await streamHandler(reqBase, successRes);
-        expect(successRes.statusCode).toBe(206);
-        expect(successRes.headers["content-type"]).toBe("audio/webm");
-        expect(streamData.pipe).toHaveBeenCalledWith(successRes);
-        expect(ytMusicService.getStreamProxy).toHaveBeenCalledWith(
-            "user-1",
-            "vid-1",
-            "medium",
-            "bytes=0-200",
-        );
-
-        if (!onError) {
-            throw new Error("Expected stream on(error) handler to be attached");
-        }
-        onError(new Error("upstream failed"));
-        expect(successRes.statusCode).toBe(502);
-        expect(successRes.body).toEqual({ error: "Upstream stream failed" });
-
-        let onErrorHeadersSent: ((err: Error) => void) | undefined;
-        const streamDataHeadersSent: StreamMock = {
-            on: jest.fn(),
-            pipe: jest.fn(),
-        };
-        streamDataHeadersSent.on.mockImplementation(
-            (event: string, cb: (err: Error) => void) => {
-                if (event === "error") onErrorHeadersSent = cb;
-                return streamDataHeadersSent;
-            },
-        );
-        ytMusicService.getStreamProxy.mockResolvedValueOnce({
-            status: 200,
-            headers: {},
-            data: streamDataHeadersSent,
-        });
-        const headersSentRes = createRes();
-        headersSentRes.headersSent = true;
-        await streamHandler(reqBase, headersSentRes);
-        if (!onErrorHeadersSent) {
-            throw new Error(
-                "Expected stream on(error) handler with headersSent",
+    it.each([false, true])(
+        "handles a stream error with headers committed=%s",
+        async (committed) => {
+            const data = { on: jest.fn(), pipe: jest.fn(), destroy: jest.fn() };
+            ytMusicService.getStreamProxy.mockResolvedValueOnce({
+                status: 206,
+                headers: {
+                    "content-type": "audio/webm",
+                    "content-length": "200",
+                    "content-range": "bytes 0-199/1200",
+                    "accept-ranges": "bytes",
+                },
+                data,
+            });
+            const res = createRes();
+            await streamHandler(rangeRequest(), res);
+            expect(res.statusCode).toBe(206);
+            expect(res.headers["content-type"]).toBe("audio/webm");
+            expect(data.pipe).toHaveBeenCalledWith(res);
+            expect(ytMusicService.getStreamProxy).toHaveBeenCalledWith(
+                "user-1",
+                "vid00000001",
+                "medium",
+                "bytes=0-200",
+                expect.any(AbortSignal),
             );
-        }
-        onErrorHeadersSent(new Error("upstream failed again"));
-        expect(headersSentRes.end).toHaveBeenCalledTimes(1);
+            const error = data.on.mock.calls.find(
+                ([event]) => event === "error",
+            )?.[1];
+            expect(error).toEqual(expect.any(Function));
+            res.headersSent = committed;
+            error(new Error("upstream failed"));
+            expect(data.destroy).toHaveBeenCalledTimes(1);
+            if (committed) {
+                expect(res.end).toHaveBeenCalledTimes(1);
+                expect(res.json).not.toHaveBeenCalled();
+                return;
+            }
+            expect(res.statusCode).toBe(502);
+            expect(res.body).toEqual({ error: "Upstream stream failed" });
+            expect(res.headers).toEqual({});
+        },
+    );
 
-        ytMusicService.getStreamProxy.mockRejectedValueOnce({
-            response: { status: 404 },
-        });
-        const notFoundRes = createRes();
-        await streamHandler(reqBase, notFoundRes);
-        expect(notFoundRes.statusCode).toBe(404);
-
-        ytMusicService.getStreamProxy.mockRejectedValueOnce({
-            response: { status: 451 },
-        });
-        const ageRestrictedRes = createRes();
-        await streamHandler(reqBase, ageRestrictedRes);
-        expect(ageRestrictedRes.statusCode).toBe(451);
-
+    it("maps a linked stream authentication failure", async () => {
         ytMusicService.getStreamProxy.mockRejectedValueOnce({
             response: { status: 401 },
         });
-        const authErrorRes = createRes();
-        await streamHandler(reqBase, authErrorRes);
-        expect(authErrorRes.statusCode).toBe(401);
-        expect(authErrorRes.body).toEqual({
+        const res = createRes();
+        await streamHandler(rangeRequest(), res);
+        expect(res.statusCode).toBe(401);
+        expect(res.body).toEqual({
             error: "YouTube Music authentication expired or invalid. Please reconnect your account.",
         });
+    });
 
+    it("maps unexpected transport failures", async () => {
         ytMusicService.getStreamProxy.mockRejectedValueOnce(
             new Error("proxy failed"),
         );
-        const errorRes = createRes();
-        await streamHandler(reqBase, errorRes);
-        expect(errorRes.statusCode).toBe(500);
-        expect(errorRes.body).toEqual({ error: "Failed to stream audio" });
+        const res = createRes();
+        await streamHandler(rangeRequest(), res);
+        expect(res.statusCode).toBe(500);
+        expect(res.body).toEqual({ error: "Failed to stream audio" });
     });
 
     it.each([
@@ -1585,7 +1551,7 @@ describe("youtube music route runtime behavior", () => {
         async ({ status, body }) => {
             const authenticatedReq = {
                 user: { id: "user-1" },
-                params: { videoId: "vid-auth" },
+                params: { videoId: "vid00000002" },
                 query: { quality: "high" },
                 headers: {},
             } as any;
@@ -1597,7 +1563,7 @@ describe("youtube music route runtime behavior", () => {
             await streamHandler(authenticatedReq, authenticatedRes);
 
             const publicReq = {
-                params: { videoId: "vid-public" },
+                params: { videoId: "vid00000003" },
                 query: { quality: "high" },
                 headers: {},
             } as any;
@@ -1624,12 +1590,12 @@ describe("youtube music route runtime behavior", () => {
         };
         ytMusicService.getStreamProxy.mockResolvedValueOnce({
             status: 200,
-            headers: {},
+            headers: { "content-type": "audio/webm" },
             data,
         });
         const req = {
             user: { id: "user-1" },
-            params: { videoId: "vid-close" },
+            params: { videoId: "vid00000004" },
             query: { quality: "high" },
             headers: {},
         } as any;
@@ -1658,11 +1624,11 @@ describe("youtube music route runtime behavior", () => {
         };
         ytMusicService.getStreamProxy.mockResolvedValueOnce({
             status: 200,
-            headers: {},
+            headers: { "content-type": "audio/webm" },
             data,
         });
         const req = {
-            params: { videoId: "vid-public-close" },
+            params: { videoId: "vid00000005" },
             query: { quality: "high" },
             headers: {},
         } as any;

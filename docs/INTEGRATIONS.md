@@ -125,6 +125,8 @@ Stream unowned tracks via per-user YouTube Music OAuth.
 
 Songs you like from YouTube Music appear in your Library with a YouTube badge. This works without signing in. See [Your Library](USAGE_GUIDE.md#your-library).
 
+The player can use public YouTube Music audio without a linked account. Both playback routes require a Soundspan session and an enabled integration. Disconnecting or replacing a linked account discards pending audio from that connection. Audio already playing can finish. Closing the player stops its pending audio request.
+
 ### Quality settings
 
 | Setting  | Approximate bitrate |

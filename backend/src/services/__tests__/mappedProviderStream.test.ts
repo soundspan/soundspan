@@ -122,7 +122,10 @@ function readyProvider() {
 function audio() {
     return {
         status: 206,
-        headers: { "content-range": "bytes 0-4/20" },
+        headers: {
+            "content-range": "bytes 0-4/20",
+            "content-type": "audio/webm",
+        },
         data: Readable.from([Buffer.from("audio")]),
     };
 }
@@ -428,7 +431,11 @@ function testAudioHeaders() {
             "bytes 0-4/20",
         );
         expect(res.setHeader).toHaveBeenCalledWith("content-length", "5");
-        expect(res.setHeader).toHaveBeenCalledTimes(2);
+        expect(res.setHeader).toHaveBeenCalledWith(
+            "content-type",
+            "audio/webm",
+        );
+        expect(res.setHeader).toHaveBeenCalledTimes(3);
     });
 }
 
@@ -540,11 +547,27 @@ describe("mapped provider stream", () => {
     describe("late replies", testPending);
     describe("failed handoff", testBody);
 
+    it.each(["text/html", undefined])(
+        "discards invalid YouTube content type %s before sending headers",
+        async (contentType) => {
+            const res = responseSink();
+            const stream = audio();
+            mockYtMusicStream.mockResolvedValueOnce({
+                ...stream,
+                headers: { "content-type": contentType },
+            });
+            expect((await mapped(youtube, res)).status).toBe("failed");
+            expect(stream.data.destroyed).toBe(true);
+            expect(res.status).not.toHaveBeenCalled();
+            expect(res.setHeader).not.toHaveBeenCalled();
+        },
+    );
+
     it("passes the selected YouTube identity and quality", async () => {
         const res = responseSink();
         mockYtMusicStream.mockResolvedValueOnce({
             status: 200,
-            headers: {},
+            headers: { "content-type": "audio/mp4" },
             data: Readable.from([Buffer.from("audio")]),
         });
 
