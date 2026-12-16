@@ -1,21 +1,15 @@
-import { useTidalMatches } from "@/hooks/useTidalMatches";
-import type { Album, AlbumSource, Track } from "../types";
-
-const discoveryTrack = () => true;
-const missingFile = (track: Track) => !track.filePath;
+import { useAlbumMatches } from "@/hooks/useProviderMatches";
+import type { Album, AlbumSource } from "../types";
 
 /** Fill discovery tracks and library gaps, leaving local files untouched. */
 export function useTidalGapFill(
     album: Album | null | undefined,
     source?: AlbumSource,
 ) {
-    const { enriched, ...state } = useTidalMatches({
-        kind: "album",
-        id: album?.id,
-        artist: album?.artist?.name || "",
-        albumTitle: album?.title,
-        tracks: album?.tracks,
-        eligible: source === "discovery" ? discoveryTrack : missingFile,
-    });
-    return { ...state, enrichedTracks: enriched };
+    const {
+        enriched,
+        available: tidalAvailable,
+        ...state
+    } = useAlbumMatches("tidal", album, source);
+    return { ...state, tidalAvailable, enrichedTracks: enriched };
 }

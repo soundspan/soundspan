@@ -30,6 +30,9 @@ test("cancelled status, mapping and provider requests never reach the network", 
     await assert.rejects(client.getYtMusicStatus(stop.signal), {
         name: "AbortError",
     });
+    await assert.rejects(client.matchYtMusicBatch([song], stop.signal), {
+        name: "AbortError",
+    });
     assert.equal(fetch.mock.callCount(), 0);
 });
 
@@ -50,10 +53,16 @@ test("album IDs stay within the mapping path and batches use the existing POST p
     );
     await client.getAlbumMappings("a/b?size=42");
     await client.matchTidalBatch([song]);
+    await client.matchYtMusicBatch([song]);
     assert.deepEqual(calls, [
         ["/api/track-mappings/album/a%2Fb%3Fsize%3D42", "GET", null],
         [
             "/api/tidal-streaming/match-batch",
+            "POST",
+            JSON.stringify({ tracks: [song] }),
+        ],
+        [
+            "/api/ytmusic/match-batch",
             "POST",
             JSON.stringify({ tracks: [song] }),
         ],

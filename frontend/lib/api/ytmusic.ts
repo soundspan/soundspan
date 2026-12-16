@@ -111,6 +111,7 @@ export function WithYtMusic<TBase extends ApiClientConstructor>(Base: TBase) {
                 duration?: number;
                 isrc?: string;
             }>,
+            signal?: AbortSignal,
         ): Promise<{
             matches: Array<{
                 videoId: string;
@@ -118,7 +119,11 @@ export function WithYtMusic<TBase extends ApiClientConstructor>(Base: TBase) {
                 duration: number;
             } | null>;
         }> {
-            return this.post(`/ytmusic/match-batch`, { tracks });
+            return this.request("/ytmusic/match-batch", {
+                method: "POST",
+                body: JSON.stringify({ tracks }),
+                signal,
+            });
         }
 
         /**

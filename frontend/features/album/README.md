@@ -10,11 +10,13 @@ Start-here guide for `frontend/features/album`.
 - `npm --prefix backend test -- --runInBand src/routes/__tests__/artistsRuntime.test.ts`
 - `npm --prefix frontend run test:component`
 
-## TIDAL track matching
+## Provider track matching
 
-The album and artist views share [TIDAL availability](../../hooks/useTidalStatus.ts) and [matching](../../hooks/useTidalMatches.ts) for the signed-in listener. A new visit can reuse a positive status for 60 seconds or an unavailable result for five seconds. Inactive matches expire after one minute. Leaving a view cancels work that has no other observer.
+The album and artist views share [provider availability](../../hooks/useProviderStatus.ts) and [matching](../../hooks/useProviderMatches.ts) for the signed-in listener. TIDAL requires a personal connection. YouTube Music also supports public matching. A visit can reuse a positive status for 60 seconds or an unavailable result for five seconds. Inactive matches expire after one minute. Leaving a view cancels work that has no other observer.
 
-Discovery albums include every track in the matching window. Other albums exclude local files. Matching examines up to 10,000 tracks, the library page ceiling. It uses the first valid persisted result in provider preference order. Remaining tracks use consecutive batches of up to 50 within one 15-second matching budget. A failed batch leaves completed matches playable. Unresolved tracks keep their existing fallback. Incomplete work is eligible for retry on the next visit.
+Peer tracks always use their owning server. Discovery albums may include preview paths. Other albums and artist top tracks exclude local files. A known album also excludes an artist top track. Each provider skips recordings with a valid identity on that service.
+
+Matching examines up to 10,000 positions, the library page ceiling. Both providers share one album mapping request. Each uses its first valid persisted result in server order. Remaining tracks use consecutive batches of up to 50 within a 15-second budget per provider. TIDAL takes precedence over YouTube Music regardless of reply order. Partial TIDAL results preserve pending YouTube Music work. A complete TIDAL result cancels the fallback. Failed batches leave completed matches playable. Incomplete work can retry on the next visit.
 
 ## Directory Contents
 

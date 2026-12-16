@@ -87,19 +87,12 @@ export default function AlbumPage({ params }: AlbumPageProps) {
         detailsLoading,
         reloadAlbum,
     } = useAlbumData(id);
-    const {
-        enrichedTracks: tidalEnrichedTracks,
-        isMatching: isTidalMatching,
-        isStatusResolved: isTidalStatusResolved,
-    } = useTidalGapFill(rawAlbum, source ?? undefined);
-    const tidalAlbum = rawAlbum
-        ? { ...rawAlbum, tracks: tidalEnrichedTracks || rawAlbum.tracks }
-        : rawAlbum;
+    const tidal = useTidalGapFill(rawAlbum, source ?? undefined);
     const {
         enrichedTracks,
         isMatching: isYtMatching,
         isStatusResolved: isYtStatusResolved,
-    } = useYtMusicGapFill(tidalAlbum, source);
+    } = useYtMusicGapFill(rawAlbum, source, tidal);
     const {
         playAlbum,
         shufflePlay,
@@ -125,9 +118,9 @@ export default function AlbumPage({ params }: AlbumPageProps) {
         : rawAlbum;
     const isAlbumLiked = useAlbumLikedState(album);
     const isProviderMatching =
-        !isTidalStatusResolved ||
+        !tidal.isStatusResolved ||
         !isYtStatusResolved ||
-        isTidalMatching ||
+        tidal.isMatching ||
         isYtMatching;
     const hasTracks = Boolean(album?.tracks && album.tracks.length > 0);
     const showTrackPlaceholder = detailsLoading && !hasTracks;

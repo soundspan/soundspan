@@ -184,6 +184,10 @@ export const queryKeys = {
         request
             ? (["provider-matches", provider, userId, request] as const)
             : (["provider-matches", provider, userId] as const),
+    albumMappings: (userId: string, albumId?: string, tracks?: object) =>
+        albumId
+            ? (["album-mappings", userId, albumId, tracks] as const)
+            : (["album-mappings", userId] as const),
     ytMusicStatus: (userId?: string) =>
         userId
             ? (["ytmusic-status", userId] as const)
