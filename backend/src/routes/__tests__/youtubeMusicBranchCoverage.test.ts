@@ -126,7 +126,7 @@ describe("youtubeMusic routes branch coverage", () => {
         ytMusicService.getAlbum.mockResolvedValue({ id: "album" });
         ytMusicService.getSong.mockResolvedValue({ id: "song" });
         ytMusicService.getStreamInfo.mockResolvedValue({
-            videoId: "v1",
+            videoId: "video-00001",
             abr: 160,
             acodec: "opus",
             duration: 100,
@@ -228,14 +228,15 @@ describe("youtubeMusic routes branch coverage", () => {
         });
 
         const res = await request(app).get(
-            "/api/ytmusic/stream-info/video-1?quality=   ",
+            "/api/ytmusic/stream-info/video-00001?quality=   ",
         );
 
         expect(res.status).toBe(200);
         expect(ytMusicService.getStreamInfo).toHaveBeenCalledWith(
             "user-1",
-            "video-1",
+            "video-00001",
             "high",
+            expect.any(AbortSignal),
         );
     });
 
@@ -250,19 +251,22 @@ describe("youtubeMusic routes branch coverage", () => {
             },
         );
 
-        const res = await request(app).get("/api/ytmusic/stream-info/video-1");
+        const res = await request(app).get(
+            "/api/ytmusic/stream-info/video-00001",
+        );
 
         expect(res.status).toBe(200);
         expect(ytMusicService.getStreamInfo).toHaveBeenCalledWith(
             "user-1",
-            "video-1",
+            "video-00001",
             "high",
+            expect.any(AbortSignal),
         );
     });
 
     it("keeps explicit requested quality string without DB lookup", async () => {
         const res = await request(app).get(
-            "/api/ytmusic/stream-info/video-1?quality=  custom-quality  ",
+            "/api/ytmusic/stream-info/video-00001?quality=  custom-quality  ",
         );
 
         expect(res.status).toBe(200);
@@ -271,8 +275,9 @@ describe("youtubeMusic routes branch coverage", () => {
         );
         expect(ytMusicService.getStreamInfo).toHaveBeenCalledWith(
             "user-1",
-            "video-1",
+            "video-00001",
             "custom-quality",
+            expect.any(AbortSignal),
         );
     });
 
@@ -336,14 +341,14 @@ describe("youtubeMusic routes branch coverage", () => {
             response: { status: 451 },
         });
         const ageRestricted = await request(app).get(
-            "/api/ytmusic/stream-info-public/video-1",
+            "/api/ytmusic/stream-info-public/video-00001",
         );
         expect(ageRestricted.status).toBe(451);
         expect(ageRestricted.body.error).toBe("age_restricted");
 
         ytMusicService.getStreamInfo.mockRejectedValueOnce(new Error("boom"));
         const genericError = await request(app).get(
-            "/api/ytmusic/stream-info-public/video-1",
+            "/api/ytmusic/stream-info-public/video-00001",
         );
         expect(genericError.status).toBe(500);
         expect(genericError.body).toEqual({

@@ -15,6 +15,7 @@ import { z } from "zod";
 import { requireAuth, requireAuthOrToken } from "../middleware/auth";
 import {
     ytMusicService,
+    type YtMusicStreamInfo,
     normalizeYtMusicStreamQuality,
 } from "../services/youtubeMusic";
 import {
@@ -112,6 +113,7 @@ function sendExpiredConnection(res: Response) {
 
 type StreamProxyErrorBody = { error: string; message?: string };
 const YT_MUSIC_STREAM_PROXY_ERRORS: Record<number, StreamProxyErrorBody> = {
+    400: { error: "Invalid stream request" },
     404: { error: "Stream not found" },
     451: {
         error: "age_restricted",
@@ -595,94 +597,18 @@ router.get(
     }),
 );
 
-// ── Stream Info ────────────────────────────────────────────────────
-// Returns metadata about a YT Music stream (bitrate, codec, etc.)
-// without proxying the actual audio bytes. Used by the player UI
-// to display quality information.
-
-/**
- * @openapi
- * /api/ytmusic/stream-info/{videoId}:
- *   get:
- *     summary: Get stream metadata (bitrate, codec, duration) for a YouTube Music track
- *     tags: [YouTube Music]
- *     security:
- *       - apiKeyAuth: []
- *     parameters:
- *       - in: path
- *         name: videoId
- *         required: true
- *         schema:
- *           type: string
- *       - in: query
- *         name: quality
- *         schema:
- *           type: string
- *         description: Requested stream quality (e.g. high, low)
- *     responses:
- *       200:
- *         description: Stream metadata including bitrate, codec, and duration
- *       401:
- *         description: Not authenticated or YouTube Music auth expired
- *       403:
- *         description: YouTube Music integration is not enabled
- *       404:
- *         description: Stream not found
- *       451:
- *         description: Content is age-restricted and cannot be streamed
- */
-router.get(
-    "/stream-info/:videoId",
-    requireAuthOrToken,
-    requireYtMusicEnabled,
-    ytMusicStreamLimiter,
-    asyncHandler(async (req: Request<{ videoId: string }>, res: Response) => {
-        try {
-            const userId = req.user!.id;
-            const effectiveUserId = await getUserIdOrPublic(userId);
-
-            const { videoId } = req.params;
-            const quality = await resolveYtMusicStreamQuality(
-                userId,
-                req.query.quality,
-            );
-
-            const info = await ytMusicService.getStreamInfo(
-                effectiveUserId,
-                videoId,
-                quality,
-            );
-
-            res.json({
-                videoId: info.videoId,
-                abr: info.abr,
-                acodec: info.acodec,
-                duration: info.duration,
-                content_type: info.content_type,
-            });
-        } catch (err: unknown) {
-            if (getHttpErrorStatus(err) === 404) {
-                return res.status(404).json({ error: "Stream not found" });
-            }
-            if (getHttpErrorStatus(err) === 451) {
-                return res.status(451).json({
-                    error: "age_restricted",
-                    message:
-                        "This content requires age verification and cannot be streamed via YouTube Music.",
-                });
-            }
-            if (handleYtMusicAuthError(res, err, req.user!.id)) return;
-            logger.error("[YTMusic Route] Stream info failed:", err);
-            sendInternalRouteError(res, "Failed to get stream info");
-        }
-    }),
-);
-
 type StreamRequest = Request<{ videoId: string }>;
 type Access = "listener" | "public";
 
 const streamLog = logger.child("YouTubeMusicStream");
-const streamQuality = z.string().trim().toLowerCase().optional();
+const metadataQuality = z.string().trim().optional();
+const streamQuality = z
+    .string()
+    .trim()
+    .toLowerCase()
+    .optional()
+    .refine((value) => !value || !!normalizeYtMusicStreamQuality(value));
+type QualityParser = z.ZodType<string | undefined>;
 
 function streamAccess(res: Response, signal: AbortSignal) {
     return async () => {
@@ -703,77 +629,118 @@ function readStreamRequest(
     req: StreamRequest,
     res: Response,
     signal: AbortSignal,
+    parser: QualityParser,
 ) {
     const id = youtubeVideoIdSchema.safeParse(req.params.videoId);
     if (!id.success) {
         sendRouteError(res, 400, "Invalid videoId");
         return null;
     }
-    const quality = streamQuality.safeParse(req.query.quality);
-    if (
-        !quality.success ||
-        (quality.data && !normalizeYtMusicStreamQuality(quality.data))
-    ) {
+    const quality = parser.safeParse(req.query.quality);
+    if (!quality.success) {
         sendRouteError(res, 400, "Invalid quality");
         return null;
     }
     return {
         videoId: id.data,
         quality: quality.data,
-        range: req.headers.range,
+        range: req.headers?.range,
         signal,
         ready: streamAccess(res, signal),
     };
 }
 
 type StreamInput = NonNullable<ReturnType<typeof readStreamRequest>>;
+type AudioReply = Awaited<ReturnType<typeof ytMusicService.getStreamProxy>>;
 
-async function openAudio(input: StreamInput, listener: string | null) {
-    const { videoId, range, signal, ready } = input;
-    if (listener === null) {
-        if (!(await ready()) || signal.aborted) return null;
-        const quality = normalizeYtMusicStreamQuality(input.quality || "HIGH");
-        return ytMusicService.getStreamProxy(
-            "__public__",
+interface PlaybackOutput<T> {
+    load: (
+        input: StreamInput,
+        identity: string,
+        quality: string | undefined,
+        retired?: AbortSignal,
+    ) => Promise<T>;
+    send: (res: Response, value: T) => void;
+    discard?: (value: T) => void;
+    failure: string;
+}
+
+const audio: PlaybackOutput<AudioReply> = {
+    load: ({ videoId, range, signal }, identity, quality) =>
+        ytMusicService.getStreamProxy(
+            identity,
             videoId,
             quality,
             range,
             signal,
-        );
+        ),
+    send: (res, stream) =>
+        forwardYoutubeAudio(res, stream, "Upstream stream failed"),
+    discard: closeStream,
+    failure: "Failed to stream audio",
+};
+
+const metadata: PlaybackOutput<YtMusicStreamInfo> = {
+    load: ({ videoId, signal }, identity, quality, retired) =>
+        ytMusicService.getStreamInfo(
+            identity,
+            videoId,
+            quality,
+            retired ? AbortSignal.any([signal, retired]) : signal,
+        ),
+    send: (res, { videoId, abr, acodec, duration, content_type }) => {
+        res.json({ videoId, abr, acodec, duration, content_type });
+    },
+    failure: "Failed to get stream info",
+};
+
+async function loadPlayback<T>(
+    input: StreamInput,
+    listener: string | null,
+    output: PlaybackOutput<T>,
+) {
+    const { signal, ready } = input;
+    if (listener === null) {
+        if (!(await ready()) || signal.aborted) return null;
+        const quality = normalizeYtMusicStreamQuality(input.quality || "HIGH");
+        return output.load(input, "__public__", quality);
     }
     return readYtPlayback(
         listener,
         ready,
-        async (identity, current) => {
+        async (identity, current, retired) => {
             if (signal.aborted) return null;
             const quality = await resolveYtMusicStreamQuality(
                 listener,
                 input.quality,
             );
             if (!current() || signal.aborted) return null;
-            return ytMusicService.getStreamProxy(
-                identity,
-                videoId,
-                quality,
-                range,
-                signal,
-            );
+            return output.load(input, identity, quality, retired);
         },
-        closeStream,
+        output.discard,
     );
 }
 
-function audioError(res: Response, access: Access, error: unknown) {
+function playbackError(
+    res: Response,
+    access: Access,
+    error: unknown,
+    message: string,
+) {
     if (handleYtMusicStreamProxyError(res, error)) return;
     if (access === "listener" && getHttpErrorStatus(error) === 401) {
         sendExpiredConnection(res);
         return;
     }
-    streamLog.error("Stream proxy failed");
-    sendInternalRouteError(res, "Failed to stream audio");
+    streamLog.error(message);
+    sendInternalRouteError(res, message);
 }
 
-function proxyAudio(access: Access) {
+function playback<T>(
+    access: Access,
+    output: PlaybackOutput<T>,
+    parser: QualityParser = streamQuality,
+) {
     return asyncHandler(async (req: StreamRequest, res: Response) => {
         const { signal, dispose } = bindStreamAbort(req, res);
         const closed = () =>
@@ -784,25 +751,74 @@ function proxyAudio(access: Access) {
             res.writableEnded;
         try {
             if (closed()) return;
-            const input = readStreamRequest(req, res, signal);
+            const input = readStreamRequest(req, res, signal, parser);
             if (!input) return;
-            const stream = await openAudio(
-                input,
-                access === "public" ? null : req.user!.id,
-            );
+            const listener = access === "public" ? null : req.user!.id;
+            const reply = await loadPlayback(input, listener, output);
             if (closed()) {
-                if (stream) closeStream(stream);
+                if (reply !== null) output.discard?.(reply);
                 return;
             }
-            if (!stream) return sendMissingConnection(res);
-            forwardYoutubeAudio(res, stream, "Upstream stream failed");
+            if (reply === null) return sendMissingConnection(res);
+            output.send(res, reply);
         } catch (error) {
-            if (!closed()) audioError(res, access, error);
+            if (!closed()) playbackError(res, access, error, output.failure);
         } finally {
             dispose();
         }
     });
 }
+
+// ── Stream Info ────────────────────────────────────────────────────
+// Returns metadata about a YT Music stream (bitrate, codec, etc.)
+// without proxying the actual audio bytes. Used by the player UI
+// to display quality information.
+
+/**
+ * @openapi
+ * /api/ytmusic/stream-info/{videoId}:
+ *   get:
+ *     summary: Get stream metadata (bitrate, codec, duration) for a YouTube Music track
+ *     tags: [YouTube Music]
+ *     security:
+ *       - apiKeyAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: videoId
+ *         required: true
+ *         schema:
+ *           type: string
+ *           pattern: "^[A-Za-z0-9_-]{11}$"
+ *       - in: query
+ *         name: quality
+ *         schema:
+ *           type: string
+ *         description: Requested stream quality (e.g. high, low)
+ *     responses:
+ *       200:
+ *         description: Stream metadata including bitrate, codec, and duration
+ *       400:
+ *         description: Invalid video ID or quality parameter
+ *       401:
+ *         description: Not authenticated or YouTube Music auth expired
+ *       403:
+ *         description: YouTube Music integration is not enabled
+ *       404:
+ *         description: Stream not found
+ *       451:
+ *         description: Content is age-restricted and cannot be streamed
+ *       503:
+ *         description: Stream queue is busy
+ *       504:
+ *         description: Timed out waiting for stream metadata
+ */
+router.get(
+    "/stream-info/:videoId",
+    requireAuthOrToken,
+    ytMusicStreamLimiter,
+    // Preserve the explicit sidecar override for listener metadata.
+    playback("listener", metadata, metadataQuality),
+);
 
 // ── Stream Proxy ───────────────────────────────────────────────────
 // This is the critical endpoint: the frontend requests audio from here,
@@ -860,7 +876,7 @@ router.get(
     "/stream/:videoId",
     requireAuthOrToken,
     ytMusicStreamLimiter,
-    proxyAudio("listener"),
+    playback("listener", audio),
 );
 
 // ── Library ────────────────────────────────────────────────────────
@@ -1132,7 +1148,7 @@ router.post(
 // These endpoints use the "__public__" user_id sentinel to bypass
 // OAuth on the sidecar. yt-dlp extraction is unauthenticated.
 // Users must still be logged into Soundspan (requireAuthOrToken)
-// and YT Music must be admin-enabled (requireYtMusicEnabled).
+// and the administrator must enable YouTube Music.
 
 /**
  * @openapi
@@ -1148,54 +1164,35 @@ router.post(
  *         required: true
  *         schema:
  *           type: string
+ *           pattern: "^[A-Za-z0-9_-]{11}$"
+ *       - in: query
+ *         name: quality
+ *         schema:
+ *           type: string
+ *         description: Low, medium, high or lossless. Case insensitive.
  *     responses:
  *       200:
  *         description: Stream metadata
+ *       400:
+ *         description: Invalid video ID or quality parameter
  *       401:
  *         description: Not authenticated
  *       403:
  *         description: YouTube Music integration is not enabled
+ *       404:
+ *         description: Stream not found
+ *       451:
+ *         description: Content is age-restricted
+ *       503:
+ *         description: Stream queue is busy
+ *       504:
+ *         description: Timed out waiting for stream metadata
  */
 router.get(
     "/stream-info-public/:videoId",
     requireAuthOrToken,
-    requireYtMusicEnabled,
     ytMusicStreamLimiter,
-    asyncHandler(async (req: Request<{ videoId: string }>, res: Response) => {
-        try {
-            const { videoId } = req.params;
-            const quality = normalizeYtMusicStreamQuality(
-                (req.query.quality as string) || "HIGH",
-            );
-
-            const info = await ytMusicService.getStreamInfo(
-                "__public__",
-                videoId,
-                quality,
-            );
-
-            res.json({
-                videoId: info.videoId,
-                abr: info.abr,
-                acodec: info.acodec,
-                duration: info.duration,
-                content_type: info.content_type,
-            });
-        } catch (err: unknown) {
-            if (getHttpErrorStatus(err) === 404) {
-                return res.status(404).json({ error: "Stream not found" });
-            }
-            if (getHttpErrorStatus(err) === 451) {
-                return res.status(451).json({
-                    error: "age_restricted",
-                    message:
-                        "This content requires age verification and cannot be streamed via YouTube Music.",
-                });
-            }
-            logger.error("[YTMusic Route] Public stream info failed:", err);
-            sendInternalRouteError(res, "Failed to get stream info");
-        }
-    }),
+    playback("public", metadata),
 );
 
 /**
@@ -1229,6 +1226,10 @@ router.get(
  *         description: Not authenticated
  *       403:
  *         description: YouTube Music integration is not enabled
+ *       404:
+ *         description: Stream not found
+ *       451:
+ *         description: Content is age-restricted
  *       502:
  *         description: Invalid or interrupted upstream audio
  *       503:
@@ -1240,7 +1241,7 @@ router.get(
     "/stream-public/:videoId",
     requireAuthOrToken,
     ytMusicStreamLimiter,
-    proxyAudio("public"),
+    playback("public", audio),
 );
 
 export default router;

@@ -1,6 +1,43 @@
 import { ListenerCredentials } from "../listenerCredentials";
 
 describe("listener credential ordering", () => {
+    it.each(["disconnect", "replace"])(
+        "signals only outstanding reads on %s",
+        async (action) => {
+            const credentials = new ListenerCredentials(() => 0, 2);
+            const signals: AbortSignal[] = [];
+            let finish!: () => void;
+            const pending = new Promise<void>((done) => {
+                finish = done;
+            });
+            const read = (id: string) =>
+                credentials.read(id, async (_current, signal) => {
+                    signals.push(signal);
+                    await pending;
+                    return id;
+                });
+            const earlier = await credentials.read(
+                "a",
+                async (_current, signal) => signal,
+            );
+            const replies = [read("a"), read("b"), read("a")];
+            if (action === "disconnect")
+                await credentials.clear("a", async () => undefined);
+            else
+                await credentials.authorize("a", (attempt) =>
+                    attempt.install(async () => true),
+                );
+            finish();
+            expect(await Promise.all(replies)).toEqual([null, "b", null]);
+            expect(signals.map((signal) => signal?.aborted)).toEqual([
+                true,
+                false,
+                true,
+            ]);
+            expect(earlier?.aborted).toBe(false);
+        },
+    );
+
     it("discards a retired resource only after it arrives and keeps a different listener active", async () => {
         const credentials = new ListenerCredentials(() => 0, 2);
         let resolve!: (value: string) => void;

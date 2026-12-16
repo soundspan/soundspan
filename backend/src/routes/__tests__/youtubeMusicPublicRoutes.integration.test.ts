@@ -122,7 +122,7 @@ describe("youtube music public stream routes integration", () => {
 
     it("requires auth for /api/ytmusic/stream-info-public/:videoId", async () => {
         const res = await request(app).get(
-            "/api/ytmusic/stream-info-public/video-1",
+            "/api/ytmusic/stream-info-public/video-00001",
         );
 
         expect(res.status).toBe(401);
@@ -155,7 +155,7 @@ describe("youtube music public stream routes integration", () => {
             mockGetSystemSettings.mockResolvedValueOnce(settings);
 
             const res = await request(app)
-                .get("/api/ytmusic/stream-info-public/video-1")
+                .get("/api/ytmusic/stream-info-public/video-00001")
                 .set(AUTH_HEADER, AUTH_VALUE);
 
             expect(res.status).toBe(403);
@@ -170,7 +170,7 @@ describe("youtube music public stream routes integration", () => {
 
     it("uses __public__ sentinel user for stream-info-public", async () => {
         mockGetStreamInfo.mockResolvedValueOnce({
-            videoId: "video-1",
+            videoId: "video-00001",
             abr: 192,
             acodec: "opus",
             duration: 203,
@@ -179,12 +179,12 @@ describe("youtube music public stream routes integration", () => {
         });
 
         const res = await request(app)
-            .get("/api/ytmusic/stream-info-public/video-1?quality=low")
+            .get("/api/ytmusic/stream-info-public/video-00001?quality=low")
             .set(AUTH_HEADER, AUTH_VALUE);
 
         expect(res.status).toBe(200);
         expect(res.body).toEqual({
-            videoId: "video-1",
+            videoId: "video-00001",
             abr: 192,
             acodec: "opus",
             duration: 203,
@@ -193,8 +193,9 @@ describe("youtube music public stream routes integration", () => {
         expect(mockNormalizeQuality).toHaveBeenCalledWith("low");
         expect(mockGetStreamInfo).toHaveBeenCalledWith(
             "__public__",
-            "video-1",
+            "video-00001",
             "norm:low",
+            expect.any(AbortSignal),
         );
     });
 
@@ -204,7 +205,7 @@ describe("youtube music public stream routes integration", () => {
         });
 
         const res = await request(app)
-            .get("/api/ytmusic/stream-info-public/missing-video")
+            .get("/api/ytmusic/stream-info-public/noVideo0001")
             .set(AUTH_HEADER, AUTH_VALUE);
 
         expect(res.status).toBe(404);

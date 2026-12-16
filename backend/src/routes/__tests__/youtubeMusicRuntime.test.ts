@@ -190,7 +190,7 @@ function seedCatalog() {
 
 function seedPlayback() {
     ytMusicService.getStreamInfo.mockResolvedValue({
-        videoId: "vid-1",
+        videoId: "vid00000001",
         abr: 192,
         acodec: "mp4a.40.2",
         duration: 200,
@@ -1365,7 +1365,7 @@ describe("youtube music route runtime behavior", () => {
     it("covers stream-info success and mapped error branches", async () => {
         const req = {
             user: { id: "user-1" },
-            params: { videoId: "vid-1" },
+            params: { videoId: "vid00000001" },
             query: { quality: "high" },
         } as any;
 
@@ -1373,7 +1373,7 @@ describe("youtube music route runtime behavior", () => {
         await streamInfoHandler(req, successRes);
         expect(successRes.statusCode).toBe(200);
         expect(successRes.body).toEqual({
-            videoId: "vid-1",
+            videoId: "vid00000001",
             abr: 192,
             acodec: "mp4a.40.2",
             duration: 200,
@@ -1381,8 +1381,9 @@ describe("youtube music route runtime behavior", () => {
         });
         expect(ytMusicService.getStreamInfo).toHaveBeenCalledWith(
             "user-1",
-            "vid-1",
+            "vid00000001",
             "high",
+            expect.any(AbortSignal),
         );
 
         ytMusicService.getStreamInfo.mockRejectedValueOnce({
@@ -1423,7 +1424,7 @@ describe("youtube music route runtime behavior", () => {
 
         const streamInfoReq = {
             user: { id: "user-1" },
-            params: { videoId: "vid-1" },
+            params: { videoId: "vid00000001" },
             query: {},
         } as any;
         const streamInfoRes = createRes();
@@ -1431,8 +1432,9 @@ describe("youtube music route runtime behavior", () => {
         expect(streamInfoRes.statusCode).toBe(200);
         expect(ytMusicService.getStreamInfo).toHaveBeenCalledWith(
             "user-1",
-            "vid-1",
+            "vid00000001",
             "low",
+            expect.any(AbortSignal),
         );
 
         const streamReq = {

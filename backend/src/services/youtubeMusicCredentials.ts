@@ -171,21 +171,25 @@ export async function getUserIdOrPublic(userId: string): Promise<string> {
     return "__public__";
 }
 
-/** Bind playback setup to one listener session. Retire late replies on disconnect. */
+/** Bind playback setup to one listener session. Only pending reads should use the retirement signal. */
 export function readYtPlayback<T>(
     userId: string,
     ready: () => Promise<boolean>,
-    load: (identity: string, current: Current) => Promise<T | null>,
+    load: (
+        identity: string,
+        current: Current,
+        retired: AbortSignal,
+    ) => Promise<T | null>,
     discard?: (result: T) => void,
 ) {
     return credentials.read(
         userId,
-        async (current) => {
+        async (current, retired) => {
             if (!(await ready()) || !current()) return null;
             const identity = await getUserIdOrPublic(userId);
             if (!current()) return null;
             try {
-                return await load(identity, current);
+                return await load(identity, current, retired);
             } catch (error) {
                 if (!current()) return null;
                 if (identity === userId && getHttpErrorStatus(error) === 401)

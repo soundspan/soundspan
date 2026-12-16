@@ -130,6 +130,7 @@ Start-here guide for business logic modules in `backend/src/services`.
 | `backend/src/services/lidarr/lidarrReconciliation.ts` | Queue and downloaded-album reconciliation snapshots |
 | `backend/src/services/lidarr/lidarrReleaseGrab.ts` | Lidarr album monitoring, search, and edition fallback acquisition |
 | `backend/src/services/lidarr/lidarrTagService.ts` | Lidarr discovery-tag lifecycle and artist tagging |
+| `backend/src/services/listenerCredentials.ts` | Listener session ownership and retirement of pending provider reads |
 | `backend/src/services/listenTogether.ts` | Core |
 | `backend/src/services/listenTogetherAvailability.ts` | Queue identity checks for late availability resolution |
 | `backend/src/services/listenTogetherAvailabilityPublication.ts` | Resolve, revalidate, and publish per-user queue availability |
@@ -286,6 +287,7 @@ Start-here guide for business logic modules in `backend/src/services`.
 | `backend/src/services/youtubeDownload.ts` | YouTube sidecar client and bounded job status polling |
 | `backend/src/services/youtubeLibraryDownload.ts` | YouTube Music album matching, submission and recovery by transfer ID |
 | `backend/src/services/youtubeMusic.ts` | YouTube Music sidecar client, catalog matching and playback |
+| `backend/src/services/youtubeMusicCredentials.ts` | YouTube Music account restoration, replacement and listener playback access |
 
 ## Update Rule
 
