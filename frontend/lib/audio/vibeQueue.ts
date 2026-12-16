@@ -1,19 +1,21 @@
-import type { api } from "@/lib/api";
+import type { SimilarTracksResponse, VibeMatch } from "@/lib/api";
 import { isEpisodeQueueItem } from "@/lib/queue-item";
 import type { Track, useAudioState } from "@/lib/audio-state-context";
 
-type VibeResponse = Awaited<ReturnType<typeof api.getVibeSimilarTracks>>;
-
-function toVibeTrack(track: VibeResponse["tracks"][number]): Track {
+function toVibeTrack(track: VibeMatch): Track {
     return {
         id: track.id,
         title: track.title,
         duration: track.duration,
+        loudnessLufs: track.loudnessLufs,
+        truePeakDb: track.truePeakDb,
         artist: track.artist,
         album: {
             title: track.album.title,
             coverArt: track.album.coverUrl ?? undefined,
             id: track.album.id,
+            albumLoudnessLufs: track.album.albumLoudnessLufs,
+            albumTruePeakDb: track.album.albumTruePeakDb,
         },
         audioFeatures: track.audioFeatures,
     };
@@ -23,7 +25,7 @@ function toVibeTrack(track: VibeResponse["tracks"][number]): Track {
 export function applyVibeQueue(
     state: ReturnType<typeof useAudioState>,
     seed: Track,
-    { tracks, sourceFeatures }: VibeResponse,
+    { tracks, sourceFeatures }: SimilarTracksResponse,
 ) {
     const matches = tracks.map(toVibeTrack);
     state.setIsShuffle(false);

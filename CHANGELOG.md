@@ -4,129 +4,45 @@ All notable changes to soundspan are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
 ## [Unreleased]
 
 ### Added
 
+- The Imports tab in Activity shows each admin’s background playlist imports on desktop and mobile.
+
 ### Changed
 
-- Provider link integrity relies on database constraints. The periodic repair scan and `TRACK_MAPPING_STALENESS_INTERVAL_MS` setting are retired. Track reconciliation and provider retention continue independently.
-- Federation sync groups track identity lookups by peer and disc. A host track ID change keeps the same local match across result pages during overlapping syncs.
-- Playlist imports and Soulseek downloads share bounded workers. Soulseek prepares each transfer when a worker is free. A batch can contain up to 100,000 entries.
-- Playlist import previews reuse one local matching index for the entire playlist.
+- **Database upgrade requires downtime.** Scans, seeking, transcoding and federation support files over 2 GiB. [Back up the database and schedule downtime](docs/UPGRADING.md#recording-size-migration) for the table rewrites. Upgrade receiving peers before syncing large files.
+- Database constraints protect provider links. The periodic repair scan is retired. Remove the unused `TRACK_MAPPING_STALENESS_INTERVAL_MS` setting. Track reconciliation and provider retention still run.
+- The combined server uses its documented 12-connection pool when the process role is unset. Compose forwards explicit pool size and timeout settings to each backend process. Numeric settings reject partial values and timer overflows. Database retries reject unsafe delays and attempt counts.
+- Playlist previews reuse one matching index. Playlist matching and Soulseek downloads use bounded workers for batches of up to 100,000 entries. Provider and upload limits still apply.
+- Admin tests for Lidarr and Audiobookshelf check resolved addresses, bypass environment proxies and reject redirects. Use a Docker or LAN service name for a private address. Last.fm tests use HTTPS.
 
 ### Fixed
 
-- An interrupted playlist import can retry without creating a second playlist for the same job. A superseded worker cannot overwrite the current result or cancel another attempt.
-- Redis connection logs retain failure categories without command text or server addresses. Stalled queue events keep the job ID and omit the payload.
-- Playlist import retries and recovery keep provider messages out of queue failure history and worker logs.
-- Playlist imports validate track positions, confidence and counts before saving. Invalid M3U files return a client error. The import API omits raw provider errors and invalid track IDs from failure messages.
-- Desktop volume opens when the slider receives focus and stays reachable on touchscreens. Listen Together group details work by keyboard and keep hidden links out of the tab order.
-- The player preloads the song that playback will select when the shuffle order omits the current track.
-- Match Vibe uses the selected song, asks before adding to a shared queue and ignores late results after the listener, group or song changes. Turning Vibe off also stops a pending match from turning it back on.
-- Radio skips unusable tracks before playback. Playlist radio keeps loudness measurements and discards late results after the listener changes.
-- Listen Together retires pending commands, readiness reports and reconnect playback when leaving or switching groups. A route check can finish in the lobby after a group ends.
-- Playback controls, group queue notices and Match Vibe prompts stay with the listener who started them. Shuffle navigation checks the current position once.
-- Audio and vibe analysis stop submitting a batch when Redis loses a write reply. Enrichment waits for a confirmed empty vibe queue before reporting completion when embeddings are enabled.
-- Library scans, transcodes, seeking and peer sync preserve recording sizes above 2 GiB. Schedule downtime for the [database upgrade](docs/UPGRADING.md#recording-size-migration) and upgrade receiving peers before syncing large recordings.
-- Track recommendations exclude catalog-only albums and honor the 20-track limit when Last.fm returns extra entries.
-- Library shuffle limits database reads to the requested page size. A zero or negative limit uses the default of 100 tracks.
-- Library scans recheck recordings whose size changed even when their timestamp stayed the same. If a file changes during metadata or hash processing, the scanner reports the change and preserves the stored recording for the next scan.
-- Federation sync keeps the stored artist, album and track IDs when another sync inserts a row first. After a recording changes, cleanup removes stale downloads and keeps fresh audio.
-- Peer playback checks the recording before using or saving cached audio. A replacement cannot reuse a previous download after an interrupted sync. Older peer files without a recording revision refill on demand.
-- Podcast downloads retry when an audio stream or temporary file closes early. The cache waits for the file to close before publishing it.
-- Podcast auto-cache keeps a single download per episode within the server process, including during cache checks. A finished transfer cannot restore download records after unsubscribe.
-- Stream Info stays visible above the mini-player on narrow screens. Its quality badge supports keyboard, touch and hover. Escape closes the details before the expanded player without changing playback.
-- YouTube Music search keeps public and signed-in results separate, skips malformed entries and stops at the requested page. Search diagnostics omit queries and listener identifiers.
-- Unsubscribing removes the subscription, progress and download records together. Late playback saves cannot restore progress after unsubscribe. Progress updates reject invalid values and check the episode’s podcast and listener.
-- Podcast downloads discard compressed and partial replies before caching. Download logs report failure categories and omit episode addresses, references and file paths.
-- The podcast feed parser omits private URLs, titles and provider error text from diagnostics. It closes unused response streams when a feed is unchanged or a request fails.
-- The shared database client and error logger omit Prisma invocation details and query parameters. Development query logging reports durations through the shared log level.
-- Podcast playback and cache status check the listener’s subscription and the episode’s podcast. Playback responses stay private, and seeking falls back to full playback on conflicting provider ranges.
-- Subscribing to a podcast saves the feed, episodes and first subscription together. Simultaneous requests for the same URL share one feed.
-- Scheduler retries share one replacement connection, check ownership after a lost reply and stop accepting work during shutdown. A lost response cannot count the same reconciliation failure three times.
-- Mood backfills and individual assignments use the same transaction per track. Reanalysis drops obsolete moods, and removing an earlier track does not skip the next page.
-- Podcast refreshes save feed metadata and episodes together so failed inserts and delayed replies cannot hide new episodes or overwrite a newer refresh.
-- Enrichment controls and progress updates check the current Redis state before writing. A lost reply cannot replay an older pause over a newer stop or restart.
-- Pausing or stopping enrichment during podcast refresh or progress checks prevents the cycle from starting completion work or reopening a background phase.
-- Database retries reject unsafe delay and attempt settings, stop after cancellation and report reconnect failures without disclosing connection details.
-- Concurrent enrichment retries reuse the working Redis client. Worker shutdown closes both connections and reports failures without logging socket details.
-- Discover Weekly and Spotify imports retry standalone database reads without replaying writes or entire transactions after a lost reply.
-- Artist images, album covers and song-to-album searches count provider startup time against the deadline. Debug logs omit raw provider and cache errors.
-- Discover Weekly skips provider requests for local playlists and clears stale playback choices when the listener changes or disconnects. A different playlist can retry matching after a provider outage.
-- Pause during buffering keeps the selected recording silent when it loads. Resume waits for the saved position. A pause during a network retry lets the player finish loading without starting playback.
-- The Howler player ignores late playback events and retries after a stop or track change. Pause cancels pending autoplay. Playback errors omit stream addresses and keep media codes and recovery hints.
-- Full-player shortcuts respect focused controls. On mobile, opening a panel moves focus to Back to player. Closing it returns focus to the selected panel button.
-- The native player honors a quick Pause or Play even when a previous browser notification is still queued. A network retry keeps the latest choice and the playback position.
-- Native player retries report the attempt count without the stream address. Playback errors keep their recovery category and omit browser and listener exception text.
-- Player quality badges follow the current listener, track and streaming connection. The mini player and full player share each lookup and cancel it when the last view leaves. Changing a quality setting clears the affected readings.
-- TIDAL quality lookups stop when the browser closes or the listener disconnects. Only metadata for the requested track reaches the player. Audio already playing can finish.
-- A podcast seek stops when you switch episodes or leave the player. Late cache replies cannot change the next track’s controls. Seeking again during a reload uses the latest position and preserves a pause.
-- The player uses the same route and format rules for playback and preloading. Clearing the player discards pending seeks. Leaving the player cancels delayed retries. Podcast diagnostics omit the stream URL.
-- YouTube Music album, artist and song lookups discard replies from a disconnected account or for a different item. A busy or timed-out song lookup leaves existing library metadata in place.
-- Closing the player cancels pending YouTube Music quality lookups. Disconnecting or replacing a YouTube Music account stops pending lookups from that connection. Audio already playing can finish.
-- YouTube Music stops retrying when a provider pause exceeds the remaining time. Album matching keeps successful results and limits individual fallback searches to three at a time per album. Search retries omit track names from backend logs. The player receives metadata only for the requested video.
-- YouTube Music playback discards pending audio after a disconnect or account change. Closing the player cancels pending stream setup. Invalid quality settings in a playback URL return a request error. Direct play and peer fallback reject unexpected response types. An interrupted transfer closes the connection so the player can retry.
-- Personal YouTube Music mixes verify the listener and the saved connection on cache hits. The cache uses a separate identifier for each provider. An older connection can return a temporary busy response when all credential checks are occupied.
-- YouTube video and album downloads stop accepting work during shutdown. Cancelling an album during tagging discards that temporary track. Download failures omit provider errors from Activity.
-- When a library peer is offline, web and Subsonic playback skip disabled providers and require a saved TIDAL connection. YouTube Music can use its public client. Disconnecting or replacing a linked account discards pending audio from that session.
-
-- A TIDAL disconnect or replacement retires pending searches, matches and stream requests for that connection. New streams require TIDAL to be enabled. Closing the player cancels pending stream setup. Already playing streams can finish.
-- A TIDAL sign-in waiting for an availability check cannot undo a later disconnect or successful sign-in.
-- Settings offers a retry if preferences cannot load. Edits stay with the signed-in listener and survive a profile picture refresh. Saving an Explore preference updates that listener’s provider visibility.
-- Listener preferences and display name save together. Concurrent first visits keep the preferences saved by the first request.
-- Explore keeps provider preferences, TIDAL shelves and YouTube Music mixes separate for each listener. It hides private results while checking a connection and after a failed refresh.
-- YouTube Music saves a device grant before activating it. In one server process, a late sign-in cannot replace a newer successful sign-in. Disconnecting retires pending imports and personal library results. A changed connection uses its own cached mixes.
-- Settings offers a retry when the app-password list cannot load. Revoking a password hides its one-time value. Switching accounts clears the previous listener’s password controls. A delayed reply cannot change a different confirmation.
-- YouTube Music sign-in waits longer when Google requests fewer checks. Rejected or unusable exchanges stop polling. Sign-in errors omit account details and provider payloads.
-- Album and artist pages keep TIDAL matches when YouTube Music finishes first. A partial TIDAL result leaves the remaining YouTube Music matches in progress. Local recordings and tracks from a peer stay on their original source.
-- Settings, Library and the player share YouTube Music status for the signed-in listener. Signing out clears personal playback access. TIDAL and YouTube Music sign-in stop opening links and polling when the code expires, the listener changes or the connection finishes elsewhere.
-- TIDAL browse pages check the linked account before reusing saved results. Changing accounts or signing out prevents a previous account’s playlists and mixes from appearing. Simultaneous requests for the same page share one lookup.
-- TIDAL sign-in stops on rejected codes and account changes. Disabling TIDAL stops a pending admin sign-in. Both download and streaming settings honor requests from TIDAL to poll less frequently.
-- TIDAL sign-in and session checks use bounded network requests. A renewal timeout or provider outage keeps the saved session available. Sign-out stops pending restore retries. Sign-in errors omit provider messages and credential payloads.
-- TIDAL browsing checks the linked account on session setup and renewal. Switching accounts or signing out discards unfinished personal browse results.
-- TIDAL rejects malformed device links, token replies and manual credentials. A failed restore reports a sign-in error. The connection status requires a saved credential.
-- A delayed TIDAL token refresh cannot write over a disconnected or replaced account. Streaming, playlist imports and track reconciliation apply the same credential checks.
-- TIDAL sign-out and replacement sign-ins retire pending credential restores. Overlapping requests share a token renewal. A delayed search can retry after renewal without switching accounts. Refresh errors and batch search warnings omit provider details and search terms.
-- Changing or clearing a TIDAL connection discards cached browse sessions and stream URLs for that listener. Late results cannot replace the active connection’s entries or mark a replacement account as signed out.
-- The TIDAL streaming client rejects a different provider account when restoring or renewing its main session. A rejected restore preserves an existing session.
-- Album, artist, Library, Explore and Settings views share TIDAL status for the signed-in listener. Changing the connection clears browser matches and TIDAL shelves. Albums with more than 50 missing tracks use smaller batches and keep completed matches if a later batch fails.
-- Enter and Space operate the focused mini-player control. Play, Next and Like leave the full player closed. With the full player closed, playback shortcuts respect form fields, browser commands and keys handled by other controls.
-- Mobile browsers can zoom in. Keyboard users can open podcast genre results and retry a failed page without losing their place. Overlapping pages show each podcast once.
-- Both frontend proxies give playlist previews the same timeout. The Next fallback streams uploads, stops transfers when the client disconnects and reports interrupted downloads. Proxy startup logs omit the backend address.
-- Browser API timeouts cover the response body, authentication and retries. Cancelling a request stops its own work while other callers can finish a shared sign-in refresh.
-- The combined server uses its documented 12-connection database pool when the process role is unset. Compose forwards explicit pool size and timeout settings to each backend process. Invalid numeric settings cannot supply a partial value or overflow a timer.
-- Local playback rebuilds cached audio when the source size or modification time changes, even before the next scan. Missing or truncated outputs trigger a fresh encode. A missing local recording returns “Track not available.”
-- Soulseek album batches share a bounded search queue. Disconnects and shutdown stop waiting searches and cancel active batch transfers. Each transfer attempt uses a separate temporary file.
-- TIDAL download account checks and searches retry at most once after an authorization failure. A delayed token refresh cannot replace a newer sign-in or switch the account on a retry.
-- Admin connection tests validate credentials and provider replies and omit sensitive details from logs. The Last.fm check uses HTTPS. Lidarr and Audiobookshelf tests check resolved addresses, bypass environment proxies and reject redirects. Use a Docker or LAN service name for a private address.
-- Soulseek searches keep their time window on retry and defer reconnects during other transfers. Disconnecting discards a pending login and its late results. Shared session logs omit the configured account name and provider login errors.
-- Soulseek batches keep repeated and similarly named tracks separate. A single search or download error preserves the other results.
-- Activity can stop a running YouTube Music library album when the saved transfer matches and no other job or approved request needs it. Pending stops and manual retries stay visible across reloads.
-- The Imports tab shows the current admin’s background playlist imports in both desktop and mobile Activity.
-- A restarted worker resumes the saved YouTube Music album transfer. Soundspan checks for an outstanding YouTube Music or TIDAL submission before starting another download. Late provider responses preserve cancelled jobs.
-- Queue recovery checks artist expansions in their own queue and restores lost album entries even if the original transfer was dismissed in Activity.
-- Activity and playlist retries check that the pending track belongs to the playlist. A delayed queue error or failed library scan preserves the download result. Retry errors omit provider details.
-- Lidarr reconciliation leaves YouTube Music, TIDAL and Soulseek album jobs with their own processors. Late queue updates preserve cancelled jobs and replacement transfers.
-- Activity distinguishes cancelling queued downloads from dismissing running transfers. Approved requests keep their jobs. Cancel all limits simultaneous requests and identifies downloads that need attention.
-- Album and artist workers skip cancelled or missing jobs. Library scans, import recovery and pending-job cleanup preserve jobs that finished while reconciliation was running.
-- Audiobook and podcast playback retries temporary progress failures and preserves completion when playback advances to the next item.
-- Favorites and Discovery radio use each listener’s own play history, including when creating, extending or regenerating a station playlist.
-- Share links require a future expiry when one is set. The share dialog stops offering expired links for copying. Shared cover responses disable HTTP caching.
-- Audio recovery retries abandoned analysis independently of vibe embeddings. Cleanup preserves newer claims and records terminal failures atomically.
-- Shuffle and generated playlists avoid consecutive tracks by the same artist whenever the selection allows it.
+- **Playback.** Pause and resume respect the latest action and saved position during buffering, seeks and retries. Switching tracks cancels pending work. Audiobooks and podcasts retry temporary progress failures and preserve completion when advancing.
+- **Player controls.** Volume and stream details support touch and keyboard controls. Stream details stay visible on narrow screens. Shortcuts respect focused controls. Mobile panels restore focus on close, browsers allow zoom and podcast results support keyboard navigation.
+- **Queues and radio.** Shuffle preloads the correct track. Shuffle and generated playlists avoid consecutive tracks by the same artist when possible. Favorites and Discovery radio use each listener’s history. Radio skips unplayable tracks. Playlist radio preserves loudness measurements. Match Vibe keeps track and album loudness for upcoming songs.
+- **Listen Together.** Match Vibe uses the selected song and asks before adding to a shared queue. Changing songs, listeners or groups discards stale matches. Leaving a group retires pending commands and reconnect playback.
+- **Library and peers.** Scans detect size changes even when timestamps match. Playback replaces stale local transcodes and peer downloads. Concurrent peer syncs keep stable IDs. Library shuffle limits reads to the requested page. Recommendations skip catalog-only albums and respect the 20-track limit.
+- **Podcasts.** Concurrent subscriptions share a feed. Refreshes save metadata and episodes together. Playback and progress require a matching subscription. Unsubscribing clears progress and download records. The cache publishes only complete files and retries interrupted downloads.
+- **Streaming.** TIDAL and YouTube Music stop sign-in when codes expire and respect slower polling requests. Changing accounts discards pending results and cached matches. Closing the player cancels stream setup and quality checks. Existing streams can finish.
+- **Offline peers.** Web and Subsonic playback skip disabled providers. TIDAL requires a saved connection. YouTube Music can use its public client.
+- **Discovery.** Explore respects provider preferences. Discover Weekly skips provider requests for local playlists. Album and artist pages preserve TIDAL matches when YouTube Music finishes first. Local and peer tracks keep their source.
+- **Settings.** Failed preference and app-password loads offer a retry. The display name and preferences save together. Revoking a password hides its one-time value.
+- **Activity.** Cancel queued downloads or dismiss running transfers. A running YouTube Music library album can stop only when its transfer matches and no other job or approved request needs it. Recovery checks outstanding submissions before retrying. Soulseek cancels batch transfers on disconnect or shutdown.
+- **Playlist imports.** Retrying an interrupted job avoids duplicate playlists. Superseded workers cannot overwrite newer results. Invalid M3U files return a client error.
+- **Analysis.** Audio recovery handles abandoned work independently of Vibe embeddings. Enrichment respects pause and stop during refreshes and checks for outstanding embeddings before reporting completion. Reanalysis removes obsolete moods.
+- **Requests and workers.** Browser deadlines cover sign-in refresh and response bodies. Fetch failures and timeouts end the request. Both proxies use the same preview timeout. Discover Weekly and Spotify imports retry standalone reads. Enrichment checks Redis state before retrying control updates.
 
 ### Security
 
-- Keep sidecar request URLs, WebSocket addresses, redirect headers and unexpected error details out of Uvicorn and HTTPX logs. Preserve response codes and lifecycle events.
-- Listener settings exclude stored provider credentials from reads and saves. Settings errors omit storage and upload diagnostics.
-- YouTube Music sign-in keeps device codes and raw provider errors out of credential logs. Incomplete authorization replies stop sign-in before replacing saved credentials. The sidecar refuses linked credential files and prevents a delayed refresh from restoring a cleared account. Shared streaming error reports use fixed messages.
-- Delayed sign-in and request retries cannot reuse a replacement account. A failed response keeps its HTTP status without including parser output in error messages.
-- Playback queues, media selections and resume positions stay with the signed-in listener on shared browsers. Soundspan ignores unowned browser entries. An unsynced queue without an owner may disappear from the player. Volume stays device-wide.
-
-- Browser API and proxy failure logs omit request URLs, share tokens and server error bodies.
-- Signing out clears credentials and cached account data even when the backend is unreachable. A replacement login cannot inherit the previous refresh token.
-- The backend and frontend lockfiles use `semver` 6.3.2 and 7.8.6 to address excessive work when parsing version ranges ([GHSA-rfgr-cjwv-66j6](https://github.com/advisories/GHSA-rfgr-cjwv-66j6)).
+- **Shared browsers.** Queues, selections and resume positions belong to the signed-in listener. Unsynced queues without an owner may disappear from the player. Volume stays device-wide. Signing out clears local credentials and account data even when the server is unreachable.
+- **Account access.** Listener settings exclude provider credentials. Sign-in, token renewal and retries check the active account. Personal playlists, mixes and browse results stay with their owner. The YouTube Music sidecar rejects linked credential files.
+- **Share links.** Expiry dates must be in the future. The share dialog stops offering expired links for copying. Shared covers disable HTTP caching.
+- **Diagnostics.** Browser, proxy, database, provider and worker logs omit sensitive request details, credentials and raw provider errors. Activity and queue failures use sanitized messages. Development query logging reports durations through the shared log level.
+- Updated `semver` to 6.3.2 and 7.8.6 to address excessive work when parsing version ranges ([GHSA-rfgr-cjwv-66j6](https://github.com/advisories/GHSA-rfgr-cjwv-66j6)).
 
 ## [2.7.5] - 2026-12-13
 

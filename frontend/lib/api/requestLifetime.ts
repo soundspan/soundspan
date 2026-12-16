@@ -2,7 +2,7 @@
 // share only the HTTP retry delay parser. Media and file streams stay separate.
 import { frontendLogger } from "@/lib/logger";
 
-/** One owner for a JSON operation, including retry delays and body reads. */
+/** One owner for a JSON operation, including authentication and body reads. */
 export interface RequestLifetime {
     signal: AbortSignal;
     check(): void;
@@ -61,24 +61,6 @@ export async function withRequestDeadline<T>(
         caller?.removeEventListener("abort", forward);
         if (stop) signal.removeEventListener("abort", stop);
     }
-}
-
-/** End the retry delay immediately on cancellation and release the timer. */
-export async function waitForRetry(ms: number, lifetime: RequestLifetime) {
-    lifetime.check();
-    const { signal } = lifetime;
-    await new Promise<void>((resolve, reject) => {
-        const cancel = () => {
-            clearTimeout(timer);
-            reject(signal.reason);
-        };
-        const timer = setTimeout(() => {
-            signal.removeEventListener("abort", cancel);
-            resolve();
-        }, ms);
-        signal.addEventListener("abort", cancel, { once: true });
-    });
-    lifetime.check();
 }
 
 /** Parse HTTP delay seconds or an HTTP date for JSON and backup retries. */

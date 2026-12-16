@@ -40,6 +40,7 @@ import { WithTidal } from "./api/tidal";
 import { WithVibe } from "./api/vibe";
 import { WithYouTube } from "./api/youtube";
 import { WithYtMusic } from "./api/ytmusic";
+import type { LoudnessTrackMeasurements } from "./audio-engine/loudnessGainPolicy";
 import type { ResolvedMediaSource } from "@soundspan/media-metadata-contract";
 
 export { vibeErrorMessage } from "./api/vibe";
@@ -361,9 +362,26 @@ export interface SimilarTrack {
     };
 }
 
+/** Features returned for the Vibe seed and each match. */
+export interface VibeFeatures {
+    energy: number | null;
+    valence: number | null;
+    danceability: number | null;
+    arousal: number | null;
+}
+
+/** A Vibe match with playback measurements and features for the compass. */
+export type VibeMatch = Omit<SimilarTrack, "trackNo"> &
+    LoudnessTrackMeasurements & {
+        similarity: number;
+        audioFeatures: VibeFeatures;
+    };
+
+/** The seed and its ordered Vibe matches. */
 export interface SimilarTracksResponse {
     sourceTrackId: string;
-    tracks: SimilarTrack[];
+    sourceFeatures: VibeFeatures | null;
+    tracks: VibeMatch[];
 }
 
 export interface VibeSearchResponse {
