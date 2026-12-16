@@ -894,7 +894,7 @@ describe("tidal streaming route runtime", () => {
         });
     });
 
-    it("searches and matches tracks with oauth restoration behavior", async () => {
+    it("requires a valid request and a linked listener for search", async () => {
         const invalidSearchReq = { user: { id: "u1" }, body: {} } as any;
         const invalidSearchRes = createRes();
         await searchHandler(invalidSearchReq, invalidSearchRes);
@@ -920,7 +920,9 @@ describe("tidal streaming route runtime", () => {
         await searchHandler(okSearchReq, okSearchRes);
         expect(okSearchRes.statusCode).toBe(200);
         expect(okSearchRes.body).toEqual({ tracks: [] });
+    });
 
+    it("validates a single track before matching", async () => {
         const invalidMatchReq = {
             user: { id: "u1" },
             body: {},
@@ -939,7 +941,7 @@ describe("tidal streaming route runtime", () => {
         expect(okMatchRes.body.match).toEqual({ id: 123, score: 0.98 });
     });
 
-    it("supports batch match and stream-info branches", async () => {
+    it("validates a batch before matching", async () => {
         const invalidBatchReq = { user: { id: "u1" }, body: {} } as any;
         const invalidBatchRes = createRes();
         await matchBatchHandler(invalidBatchReq, invalidBatchRes);
@@ -953,7 +955,9 @@ describe("tidal streaming route runtime", () => {
         await matchBatchHandler(batchReq, batchRes);
         expect(batchRes.statusCode).toBe(200);
         expect(batchRes.body).toEqual({ matches: [{ id: 1 }, { id: 2 }] });
+    });
 
+    it("requires a valid identifier and a linked listener for stream info", async () => {
         const invalidInfoReq = {
             user: { id: "u1" },
             params: { trackId: "abc" },
@@ -972,7 +976,9 @@ describe("tidal streaming route runtime", () => {
         const noAuthInfoRes = createRes();
         await streamInfoHandler(noAuthInfoReq, noAuthInfoRes);
         expect(noAuthInfoRes.statusCode).toBe(401);
+    });
 
+    it("uses the requested or preferred stream quality", async () => {
         const okInfoReq = {
             user: { id: "u1" },
             params: { trackId: "42" },
