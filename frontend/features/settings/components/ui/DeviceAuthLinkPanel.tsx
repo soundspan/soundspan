@@ -65,9 +65,11 @@ function CodeStep({
             <div className="space-y-2">
                 <p className="text-sm text-gray-300">
                     {pasteInstruction}
-                    <span className="text-gray-400 text-xs ml-1">
-                        (it&apos;s already on your clipboard)
-                    </span>
+                    {copied && (
+                        <span className="text-gray-400 text-xs ml-1">
+                            (it&apos;s already on your clipboard)
+                        </span>
+                    )}
                 </p>
                 <div className="flex items-center gap-3">
                     <code className="px-4 py-2 text-lg font-mono font-bold tracking-wider bg-surface-hover text-white rounded-lg border border-[#444] select-all">

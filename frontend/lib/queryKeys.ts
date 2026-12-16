@@ -176,11 +176,18 @@ export const queryKeys = {
         userId
             ? (["tidal-streaming-status", userId] as const)
             : (["tidal-streaming-status"] as const),
-    providerMatches: (provider: "tidal", userId: string, request?: object) =>
+    providerMatches: (
+        provider: "tidal" | "youtube",
+        userId: string,
+        request?: object,
+    ) =>
         request
             ? (["provider-matches", provider, userId, request] as const)
             : (["provider-matches", provider, userId] as const),
-    ytMusicStatus: () => ["ytmusic-status"] as const,
+    ytMusicStatus: (userId?: string) =>
+        userId
+            ? (["ytmusic-status", userId] as const)
+            : (["ytmusic-status"] as const),
 
     // Podcast discovery
     podcastDiscoveryGenres: () => ["podcasts", "discovery", "genres"] as const,

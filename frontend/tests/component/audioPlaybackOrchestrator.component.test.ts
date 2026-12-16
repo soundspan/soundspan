@@ -873,11 +873,6 @@ mock.module("@/lib/api", {
             ) => {
                 apiCalls.reportPlaybackClientMetric.push(payload);
             },
-            getYtMusicStatus: async () => ({
-                enabled: false,
-                available: false,
-                authenticated: false,
-            }),
         },
     },
 });
@@ -1073,6 +1068,10 @@ mock.module("@/lib/audio", {
         },
         HeartbeatMonitor: MockHeartbeatMonitor,
     },
+});
+
+mock.module("@/hooks/useProviderStatus", {
+    exports: { useProviderStatus: () => ({ status: undefined }) },
 });
 
 mock.module("@tanstack/react-query", {

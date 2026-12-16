@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+    providerStatusTtl,
     PROVIDER_STATUS_NEGATIVE_TTL_MS,
     PROVIDER_STATUS_POSITIVE_TTL_MS,
     createProviderStatusCacheEntry,
@@ -41,4 +42,28 @@ test("provider status cache keeps successful availability longer than failures",
         ),
         false,
     );
+});
+
+test("provider status favors healthy connections and retries unavailable or unknown ones", () => {
+    const publicStatus = {
+        enabled: true,
+        available: true,
+        authenticated: false,
+    };
+    assert.equal(providerStatusTtl("tidal", publicStatus), 5000);
+    assert.equal(providerStatusTtl("youtube", publicStatus), 60000);
+    for (const provider of ["tidal", "youtube"] as const) {
+        assert.equal(
+            providerStatusTtl(provider, {
+                ...publicStatus,
+                authenticated: true,
+            }),
+            60000,
+        );
+        assert.equal(
+            providerStatusTtl(provider, { ...publicStatus, available: false }),
+            5000,
+        );
+        assert.equal(providerStatusTtl(provider, null), 5000);
+    }
 });

@@ -38,6 +38,14 @@ test("DeviceAuthLinkPanel renders device-code instructions and expiry", async ()
     );
     assert.match(html, /Open the authorization page\./);
     assert.match(html, /Paste this code on the page/);
+    assert.doesNotMatch(html, /on your clipboard/);
+    const copied = renderToStaticMarkup(
+        React.createElement(DeviceAuthLinkPanel, {
+            ...baseProps,
+            copied: true,
+        }),
+    );
+    assert.match(copied, /on your clipboard/);
     assert.match(html, /Return here — this page will update automatically/);
     assert.match(html, /Expires in 4:30/);
 });
