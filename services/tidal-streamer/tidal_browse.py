@@ -4,9 +4,10 @@ import asyncio
 import re
 from collections.abc import Callable
 
-from fastapi import HTTPException, Query
+from fastapi import HTTPException, Query, Response
 from tidal_auth import (
     _BROWSE_TIMEOUT_SECONDS,
+    _browse_binding,
     _browse_budget,
     _build_browse_session,
     _build_public_browse_session,
@@ -68,32 +69,57 @@ def _browse_error(kind: str, error: Exception) -> HTTPException:
     return HTTPException(status_code=500, detail=f"Failed to load TIDAL {kind}")
 
 
+_PERSONAL_RESPONSES: dict[int | str, JsonObject] = {
+    200: {
+        "headers": {
+            "X-Soundspan-Tidal-Binding": {
+                "description": "Internal listener and account binding for this response",
+                "schema": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+            }
+        }
+    }
+}
+
+
 async def _personal_browse(
-    user_id: str, quality: str | None, kind: str, read: Callable[[Session], JsonObject]
+    response: Response,
+    user_id: str,
+    quality: str | None,
+    kind: str,
+    read: Callable[[Session], JsonObject],
 ) -> JsonObject:
     """Run all SDK calls for one read under a single listener and deadline."""
 
-    def load(api: TidalAPIProtocol) -> JsonObject:
-        _require_current_api(user_id, api)
+    def load(api: TidalAPIProtocol) -> tuple[JsonObject, str]:
+        binding = _browse_binding(user_id, api)
         session = _build_browse_session(user_id, quality)
         _require_current_api(user_id, api)
-        return read(session)
+        return read(session), binding
 
     try:
         async with _browse_budget(_BROWSE_TIMEOUT_SECONDS):
-            return await _run_user_api_call(user_id, load, "browse", expired=_browse_token_expired)
+            result, binding = await _run_user_api_call(
+                user_id, load, "browse", expired=_browse_token_expired
+            )
+        response.headers["X-Soundspan-Tidal-Binding"] = binding
+        response.headers["Cache-Control"] = "private, no-store"
+        return result
     except HTTPException:
         raise
     except Exception as error:
         raise _browse_error(kind, error) from None
 
 
-@app.get("/user/browse/home")
+@app.get("/user/browse/home", responses=_PERSONAL_RESPONSES)
 async def user_browse_home(
-    user_id: str = Query(...), limit: int = Query(6), quality: str | None = Query(None)
+    response: Response,
+    user_id: str = Query(...),
+    limit: int = Query(6),
+    quality: str | None = Query(None),
 ) -> JsonObject:
     """Get personalized TIDAL home page shelves."""
     return await _personal_browse(
+        response,
         user_id,
         quality,
         "home",
@@ -101,12 +127,16 @@ async def user_browse_home(
     )
 
 
-@app.get("/user/browse/explore")
+@app.get("/user/browse/explore", responses=_PERSONAL_RESPONSES)
 async def user_browse_explore(
-    user_id: str = Query(...), limit: int = Query(6), quality: str | None = Query(None)
+    response: Response,
+    user_id: str = Query(...),
+    limit: int = Query(6),
+    quality: str | None = Query(None),
 ) -> JsonObject:
     """Get TIDAL editorial and new-release shelves."""
     return await _personal_browse(
+        response,
         user_id,
         quality,
         "explore",
@@ -114,12 +144,13 @@ async def user_browse_explore(
     )
 
 
-@app.get("/user/browse/genres")
+@app.get("/user/browse/genres", responses=_PERSONAL_RESPONSES)
 async def user_browse_genres(
-    user_id: str = Query(...), quality: str | None = Query(None)
+    response: Response, user_id: str = Query(...), quality: str | None = Query(None)
 ) -> JsonObject:
     """Get TIDAL genre categories."""
     return await _personal_browse(
+        response,
         user_id,
         quality,
         "genres",
@@ -127,13 +158,17 @@ async def user_browse_genres(
     )
 
 
-@app.get("/user/browse/moods")
+@app.get("/user/browse/moods", responses=_PERSONAL_RESPONSES)
 async def user_browse_moods(
-    user_id: str = Query(...), quality: str | None = Query(None)
+    response: Response, user_id: str = Query(...), quality: str | None = Query(None)
 ) -> JsonObject:
     """Get TIDAL mood categories."""
     return await _personal_browse(
-        user_id, quality, "moods", lambda session: {"moods": _extract_page_links(session.moods())}
+        response,
+        user_id,
+        quality,
+        "moods",
+        lambda session: {"moods": _extract_page_links(session.moods())},
     )
 
 
@@ -148,12 +183,12 @@ def _personal_mixes(session: Session) -> JsonObject:
     return {"mixes": mixes}
 
 
-@app.get("/user/browse/mixes")
+@app.get("/user/browse/mixes", responses=_PERSONAL_RESPONSES)
 async def user_browse_mixes(
-    user_id: str = Query(...), quality: str | None = Query(None)
+    response: Response, user_id: str = Query(...), quality: str | None = Query(None)
 ) -> JsonObject:
     """Get personal TIDAL mixes."""
-    return await _personal_browse(user_id, quality, "mixes", _personal_mixes)
+    return await _personal_browse(response, user_id, quality, "mixes", _personal_mixes)
 
 
 def _flatten_playlist_shelves(shelves: list[JsonObject]) -> list[JsonObject]:
@@ -173,8 +208,9 @@ def _flatten_playlist_shelves(shelves: list[JsonObject]) -> list[JsonObject]:
     return playlists
 
 
-@app.get("/user/browse/genre-playlists")
+@app.get("/user/browse/genre-playlists", responses=_PERSONAL_RESPONSES)
 async def user_browse_genre_playlists(
+    response: Response,
     user_id: str = Query(...),
     path: str = Query(...),
     quality: str | None = Query(None),
@@ -187,7 +223,7 @@ async def user_browse_genre_playlists(
         page = session.page.get(f"pages/{path}")
         return {"playlists": _flatten_playlist_shelves(_serialize_page(page))}
 
-    return await _personal_browse(user_id, quality, "genre playlists", playlists)
+    return await _personal_browse(response, user_id, quality, "genre playlists", playlists)
 
 
 def _browse_playlist(session: Session, playlist_uuid: str, limit: int) -> JsonObject:
@@ -215,8 +251,9 @@ async def browse_playlist(
         raise _browse_error("playlist", error) from None
 
 
-@app.get("/user/browse/playlist/{playlist_uuid}")
+@app.get("/user/browse/playlist/{playlist_uuid}", responses=_PERSONAL_RESPONSES)
 async def user_browse_playlist(
+    response: Response,
     playlist_uuid: str,
     user_id: str = Query(...),
     limit: int = Query(100),
@@ -224,6 +261,7 @@ async def user_browse_playlist(
 ) -> JsonObject:
     """Get authenticated TIDAL playlist details with tracks."""
     return await _personal_browse(
+        response,
         user_id,
         quality,
         "playlist",
@@ -245,13 +283,14 @@ def _mix_detail(session: Session, mix_id: str) -> JsonObject:
     }
 
 
-@app.get("/user/browse/mix/{mix_id}")
+@app.get("/user/browse/mix/{mix_id}", responses=_PERSONAL_RESPONSES)
 async def user_browse_mix(
+    response: Response,
     mix_id: str,
     user_id: str = Query(...),
     quality: str | None = Query(None),
 ) -> JsonObject:
     """Get TIDAL mix details with tracks."""
     return await _personal_browse(
-        user_id, quality, "mix", lambda session: _mix_detail(session, mix_id)
+        response, user_id, quality, "mix", lambda session: _mix_detail(session, mix_id)
     )

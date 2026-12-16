@@ -10,6 +10,7 @@
  */
 
 import axios, { AxiosInstance } from "axios";
+import { createHmac, randomBytes } from "node:crypto";
 import http from "node:http";
 import https from "node:https";
 import type { z } from "zod";
@@ -20,16 +21,58 @@ import { decrypt, encrypt } from "../utils/encryption";
 import { pollTidalDeviceAuth, startTidalDeviceAuth } from "./tidalDeviceAuth";
 import { cachedSingleflight } from "../utils/singleflight";
 import {
+    tidalBrowseResponses as browse,
+    TidalBrowseSessionError,
+} from "./tidalBrowseResponses";
+import { buildSha256CacheKey } from "./cacheHelpers";
+import {
     tidalAuthResponses,
     tidalStoredCredentials,
 } from "./tidalAuthResponses";
 
 const authLog = logger.child("TidalStreaming");
+// Process-local cache identities must not retain or expose credentials.
+const browseKey = randomBytes(32);
+
+// Keep browse identities consistent with tidal_cache._normalize_stream_quality.
+function browseQuality(input: unknown): string {
+    if (typeof input !== "string") return "HIGH";
+    const quality = input.trim().toUpperCase();
+    if (quality === "MAX") return "HI_RES_LOSSLESS";
+    return ["LOW", "HIGH", "LOSSLESS", "HI_RES_LOSSLESS"].includes(quality)
+        ? quality
+        : "HIGH";
+}
 
 function readStoredCredential(observed: string) {
     return tidalStoredCredentials.parse(
         JSON.parse(decrypt(observed)) as unknown,
     );
+}
+
+// Imports use the listener directly. Cached routes also require the exact
+// credential snapshot that was current at the start of the request.
+type BrowseListener = string | { userId: string; scope: string };
+
+function legacyRevision(userId: string, observed: string) {
+    return buildSha256CacheKey({
+        identity: JSON.stringify(["tidal:legacy:v1", userId, observed]),
+        length: 64,
+    });
+}
+
+function expectedBrowseBinding(userId: string, observed: string) {
+    try {
+        const { tidal_user_id: account } = readStoredCredential(observed);
+        if (!account) return legacyRevision(userId, observed);
+        // Match tidal_auth._browse_binding. A legacy user_id is only a hint.
+        return buildSha256CacheKey({
+            identity: JSON.stringify(["tidal:browse:v1", userId, account]),
+            length: 64,
+        });
+    } catch {
+        throw new TidalBrowseSessionError(403);
+    }
 }
 
 async function saveRefreshedCredential(
@@ -115,60 +158,30 @@ export interface TidalTrackDetail {
 
 // ── Browse types ──────────────────────────────────────────────────
 
-export interface TidalBrowseShelfItem {
-    type: string;
-    playlistId?: string;
-    mixId?: string;
-    albumId?: string;
-    title: string;
-    thumbnailUrl: string | null;
-    subtitle?: string;
-}
+/** An item in a TIDAL shelf. */
+export type TidalBrowseShelfItem = TidalBrowseShelf["contents"][number];
 
-export interface TidalBrowseShelf {
-    title: string;
-    contents: TidalBrowseShelfItem[];
-}
+/** One personalized or editorial TIDAL shelf. */
+export type TidalBrowseShelf = z.output<
+    typeof browse.shelves
+>["shelves"][number];
 
-export interface TidalGenre {
-    name: string;
-    path: string;
-    hasPlaylists: boolean;
-    imageUrl: string | null;
-}
+/** A TIDAL genre or mood link. */
+export type TidalGenre = z.output<typeof browse.genres>["genres"][number];
 
-export interface TidalMixPreview {
-    mixId: string;
-    title: string;
-    subTitle: string;
-    thumbnailUrl: string | null;
-}
+/** One mix on the personal mixes page. */
+export type TidalMixPreview = z.output<typeof browse.mixes>["mixes"][number];
 
-export interface TidalPlaylistPreview {
-    playlistId: string;
-    title: string;
-    thumbnailUrl: string | null;
-    numTracks: number;
-}
+/** A genre or mood playlist summary. */
+export type TidalPlaylistPreview = z.output<
+    typeof browse.playlists
+>["playlists"][number];
 
-export interface TidalBrowseTrack {
-    trackId: number;
-    title: string;
-    artist: string;
-    artists: string[];
-    album: string;
-    duration: number;
-    isrc: string | null;
-    thumbnailUrl: string | null;
-}
+/** A track in a playlist or mix. */
+export type TidalBrowseTrack = TidalPlaylistDetail["tracks"][number];
 
-export interface TidalPlaylistDetail {
-    id: string;
-    title: string;
-    trackCount: number;
-    thumbnailUrl: string | null;
-    tracks: TidalBrowseTrack[];
-}
+/** A playlist or mix with its available tracks. */
+export type TidalPlaylistDetail = z.output<typeof browse.trackList>;
 
 // ── Service ────────────────────────────────────────────────────────
 
@@ -309,7 +322,9 @@ class TidalStreamingService {
                     user_id: creds.tidal_user_id || creds.user_id || "",
                     ...(creds.tidal_user_id
                         ? { expected_user_id: creds.tidal_user_id }
-                        : {}),
+                        : {
+                              legacy_revision: legacyRevision(userId, observed),
+                          }),
                     country_code: creds.country_code || "US",
                 },
             );
@@ -847,12 +862,77 @@ class TidalStreamingService {
 
     // ── Browse (proxy to sidecar tidalapi endpoints) ─────────────
 
+    /** Read the credential and its matching quality in one snapshot, including on hits. */
+    private async browseState(userId: string) {
+        try {
+            const settings = await prisma.userSettings.findUnique({
+                where: { userId },
+                select: { tidalOAuthJson: true, tidalStreamingQuality: true },
+            });
+            if (!settings) return null;
+            const saved = settings.tidalOAuthJson;
+            if (typeof saved !== "string" || !saved.trim()) return null;
+            const scope = createHmac("sha256", browseKey)
+                .update(JSON.stringify(["tidal:v1", userId]))
+                .update(saved)
+                .digest("hex");
+            return {
+                saved,
+                scope,
+                quality: browseQuality(settings.tidalStreamingQuality),
+            };
+        } catch {
+            authLog.warn("TIDAL browse connection unavailable");
+            return null;
+        }
+    }
+
+    /** Identify the listener's cache partition without retaining the stored credential. */
+    async getBrowseContext(userId: string) {
+        const state = await this.browseState(userId);
+        return state ? { scope: state.scope, quality: state.quality } : null;
+    }
+
+    private async verifyBrowseReply(
+        listener: BrowseListener,
+        binding: unknown,
+    ) {
+        const userId =
+            typeof listener === "string" ? listener : listener.userId;
+        const state = await this.browseState(userId);
+        if (!state) throw new TidalBrowseSessionError(403);
+        if (typeof listener !== "string" && state.scope !== listener.scope)
+            throw new TidalBrowseSessionError(409);
+        if (binding !== expectedBrowseBinding(userId, state.saved))
+            throw new TidalBrowseSessionError(409);
+    }
+
+    private async readBrowse<T>(
+        listener: BrowseListener,
+        url: string,
+        schema: z.ZodType<T>,
+    ): Promise<T> {
+        const response = await this.client.get<unknown>(url, {
+            timeout: 15_000,
+        });
+        await this.verifyBrowseReply(
+            listener,
+            response.headers?.["x-soundspan-tidal-binding"],
+        );
+        const parsed = schema.safeParse(response.data);
+        if (!parsed.success) throw new Error("Invalid TIDAL browse response");
+        return parsed.data;
+    }
+
     private browseParams(
-        userId: string,
+        listener: BrowseListener,
         quality: string,
         extra?: Record<string, string>,
     ): string {
-        const params = new URLSearchParams({ user_id: userId, quality });
+        const params = new URLSearchParams({
+            user_id: typeof listener === "string" ? listener : listener.userId,
+            quality,
+        });
         if (extra) {
             for (const [k, v] of Object.entries(extra)) params.set(k, v);
         }
@@ -863,97 +943,109 @@ class TidalStreamingService {
      * Get personalized home page shelves.
      */
     async getHomeShelves(
-        userId: string,
+        listener: BrowseListener,
         quality: string,
     ): Promise<TidalBrowseShelf[]> {
-        const res = await this.client.get(
-            `/user/browse/home?${this.browseParams(userId, quality)}`,
-            { timeout: 15000 },
+        const reply = await this.readBrowse(
+            listener,
+            `/user/browse/home?${this.browseParams(listener, quality)}`,
+            browse.shelves,
         );
-        return res.data?.shelves ?? [];
+        return reply.shelves;
     }
 
     /**
      * Get editorial/explore shelves.
      */
     async getExploreShelves(
-        userId: string,
+        listener: BrowseListener,
         quality: string,
     ): Promise<TidalBrowseShelf[]> {
-        const res = await this.client.get(
-            `/user/browse/explore?${this.browseParams(userId, quality)}`,
-            { timeout: 15000 },
+        const reply = await this.readBrowse(
+            listener,
+            `/user/browse/explore?${this.browseParams(listener, quality)}`,
+            browse.shelves,
         );
-        return res.data?.shelves ?? [];
+        return reply.shelves;
     }
 
     /**
      * Get genre categories.
      */
-    async getGenres(userId: string, quality: string): Promise<TidalGenre[]> {
-        const res = await this.client.get(
-            `/user/browse/genres?${this.browseParams(userId, quality)}`,
-            { timeout: 15000 },
+    async getGenres(
+        listener: BrowseListener,
+        quality: string,
+    ): Promise<TidalGenre[]> {
+        const reply = await this.readBrowse(
+            listener,
+            `/user/browse/genres?${this.browseParams(listener, quality)}`,
+            browse.genres,
         );
-        return res.data?.genres ?? [];
+        return reply.genres;
     }
 
     /**
      * Get mood categories.
      */
-    async getMoods(userId: string, quality: string): Promise<TidalGenre[]> {
-        const res = await this.client.get(
-            `/user/browse/moods?${this.browseParams(userId, quality)}`,
-            { timeout: 15000 },
+    async getMoods(
+        listener: BrowseListener,
+        quality: string,
+    ): Promise<TidalGenre[]> {
+        const reply = await this.readBrowse(
+            listener,
+            `/user/browse/moods?${this.browseParams(listener, quality)}`,
+            browse.moods,
         );
-        return res.data?.moods ?? [];
+        return reply.moods;
     }
 
     /**
      * Get personal mixes (daily discovery, etc.).
      */
     async getMixes(
-        userId: string,
+        listener: BrowseListener,
         quality: string,
     ): Promise<TidalMixPreview[]> {
-        const res = await this.client.get(
-            `/user/browse/mixes?${this.browseParams(userId, quality)}`,
-            { timeout: 15000 },
+        const reply = await this.readBrowse(
+            listener,
+            `/user/browse/mixes?${this.browseParams(listener, quality)}`,
+            browse.mixes,
         );
-        return res.data?.mixes ?? [];
+        return reply.mixes;
     }
 
     /**
      * Get playlists for a specific genre/mood path.
      */
     async getGenrePlaylists(
-        userId: string,
+        listener: BrowseListener,
         path: string,
         quality: string,
     ): Promise<TidalPlaylistPreview[]> {
-        const res = await this.client.get(
-            `/user/browse/genre-playlists?${this.browseParams(userId, quality, { path })}`,
-            { timeout: 15000 },
+        const reply = await this.readBrowse(
+            listener,
+            `/user/browse/genre-playlists?${this.browseParams(listener, quality, { path })}`,
+            browse.playlists,
         );
-        return res.data?.playlists ?? [];
+        return reply.playlists;
     }
 
     /**
      * Get a browse playlist with tracks.
      */
     async getBrowsePlaylist(
-        userId: string,
+        listener: BrowseListener,
         playlistId: string,
         quality: string,
         limit?: number,
     ): Promise<TidalPlaylistDetail> {
         const extra: Record<string, string> = {};
         if (limit !== undefined) extra.limit = String(limit);
-        const res = await this.client.get(
-            `/user/browse/playlist/${encodeURIComponent(playlistId)}?${this.browseParams(userId, quality, extra)}`,
-            { timeout: 15000 },
+        return this.readBrowse(
+            listener,
+            `/user/browse/playlist/${encodeURIComponent(playlistId)}?${this.browseParams(listener, quality, extra)}`,
+            browse.trackList,
         );
-        return res.data;
     }
 
     /**
@@ -980,15 +1072,15 @@ class TidalStreamingService {
      * Get a browse mix with tracks.
      */
     async getBrowseMix(
-        userId: string,
+        listener: BrowseListener,
         mixId: string,
         quality: string,
     ): Promise<TidalPlaylistDetail> {
-        const res = await this.client.get(
-            `/user/browse/mix/${encodeURIComponent(mixId)}?${this.browseParams(userId, quality)}`,
-            { timeout: 15000 },
+        return this.readBrowse(
+            listener,
+            `/user/browse/mix/${encodeURIComponent(mixId)}?${this.browseParams(listener, quality)}`,
+            browse.trackList,
         );
-        return res.data;
     }
 }
 

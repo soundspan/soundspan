@@ -3,6 +3,8 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import request from "supertest";
+import { TidalBrowseSessionError } from "../../services/tidalBrowseResponses";
+import { logger } from "../../utils/logger";
 
 // ── Auth mock: header-gated so we can test 401 explicitly ───────
 const AUTH_HEADER = "x-test-auth";
@@ -56,7 +58,7 @@ jest.mock("../../utils/systemSettings", () => ({
 const tidalStreamingService = {
     isEnabled: jest.fn(),
     isAvailable: jest.fn(),
-    getAuthStatus: jest.fn(),
+    getBrowseContext: jest.fn(),
     getUserPreferredQuality: jest.fn(),
     getHomeShelves: jest.fn(),
     getExploreShelves: jest.fn(),
@@ -195,17 +197,285 @@ const MIX_DETAIL_FIXTURE = {
 
 // ── Tests ───────────────────────────────────────────────────────
 
+function read(path: string) {
+    return request(app)
+        .get("/api/browse/tidal/" + path)
+        .set(AUTH_HEADER, AUTH_VALUE);
+}
+
+const accountRoutes = [
+    {
+        path: "home",
+        load: tidalStreamingService.getHomeShelves,
+        initial: SHELF_FIXTURE,
+        next: [],
+    },
+    {
+        path: "explore",
+        load: tidalStreamingService.getExploreShelves,
+        initial: SHELF_FIXTURE,
+        next: [],
+    },
+    {
+        path: "genres",
+        load: tidalStreamingService.getGenres,
+        initial: GENRE_FIXTURE,
+        next: [],
+    },
+    {
+        path: "moods",
+        load: tidalStreamingService.getMoods,
+        initial: MOOD_FIXTURE,
+        next: [],
+    },
+    {
+        path: "mixes",
+        load: tidalStreamingService.getMixes,
+        initial: MIX_FIXTURE,
+        next: [],
+    },
+    {
+        path: "genre-playlists?path=Pop",
+        load: tidalStreamingService.getGenrePlaylists,
+        initial: GENRE_PLAYLISTS_FIXTURE,
+        next: [],
+    },
+    {
+        path: "playlist/pl-001",
+        load: tidalStreamingService.getBrowsePlaylist,
+        initial: PLAYLIST_DETAIL_FIXTURE,
+        next: { ...PLAYLIST_DETAIL_FIXTURE, title: "other" },
+    },
+    {
+        path: "mix/mix-001",
+        load: tidalStreamingService.getBrowseMix,
+        initial: MIX_DETAIL_FIXTURE,
+        next: { ...MIX_DETAIL_FIXTURE, title: "other", subTitle: "new" },
+    },
+];
+
+const firstSession = { quality: "HIGH", scope: "first-session" };
+const secondSession = { quality: "HIGH", scope: "second-session" };
+const firstListener = { userId: "user-1", scope: firstSession.scope };
+
+function accountTests() {
+    it.each(accountRoutes)(
+        "retires cached $path when the same listener links another account",
+        async ({ path, load, initial, next }) => {
+            load.mockResolvedValueOnce(initial).mockResolvedValueOnce(next);
+            const original = await read(path);
+            const cached = await read(path);
+            expect(original.status).toBe(200);
+            expect(cached.body).toEqual(original.body);
+            expect(load).toHaveBeenCalledTimes(1);
+            tidalStreamingService.getBrowseContext.mockResolvedValue(
+                secondSession,
+            );
+            const linked = await read(path);
+            expect(linked.status).toBe(200);
+            expect(load).toHaveBeenCalledTimes(2);
+            expect(linked.body).not.toEqual(original.body);
+            expect(JSON.stringify(linked.body)).not.toContain("second-session");
+            for (const reply of [original, cached, linked])
+                expect(reply.headers["cache-control"]).toContain("no-store");
+        },
+    );
+
+    it.each([403, 409] as const)(
+        "discards a late result on disconnect or replacement (%s)",
+        async (status) => {
+            const load = tidalStreamingService.getHomeShelves;
+            load.mockRejectedValueOnce(new TidalBrowseSessionError(status));
+            const late = await read("home");
+            expect(late.status).toBe(status);
+            expect(late.body).toEqual({
+                error:
+                    status === 403
+                        ? "TIDAL credentials not authenticated"
+                        : "TIDAL session changed",
+            });
+            load.mockResolvedValueOnce([]);
+            expect((await read("home")).body).toEqual({
+                shelves: [],
+                source: "tidal",
+            });
+            expect(load).toHaveBeenCalledTimes(2);
+        },
+    );
+}
+
+function concurrencyTests() {
+    it("serves hits and joins matching reads when all 64 fill slots are busy", async () => {
+        const load = tidalStreamingService.getBrowseMix;
+        load.mockResolvedValueOnce(MIX_DETAIL_FIXTURE);
+        expect((await read("mix/warm")).status).toBe(200);
+        let release!: () => void;
+        const barrier = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        let ready!: () => void;
+        const occupied = new Promise<void>((resolve) => {
+            ready = resolve;
+        });
+        load.mockImplementation(async () => {
+            if (load.mock.calls.length === 65) ready();
+            await barrier;
+            return MIX_DETAIL_FIXTURE;
+        });
+        const pending = Array.from({ length: 64 }, (_, i) =>
+            read("mix/m" + i).then((response) => response.status),
+        );
+        try {
+            await occupied;
+            expect((await read("mix/warm")).status).toBe(200);
+            const joined = read("mix/m0").then((response) => response.status);
+            const overloaded = await read("mix/m64");
+            expect(overloaded.status).toBe(503);
+            expect(overloaded.body).toEqual({ error: "TIDAL browse is busy" });
+            pending.push(joined);
+        } finally {
+            release();
+            expect(await Promise.all(pending)).toEqual(Array(65).fill(200));
+        }
+        expect(load).toHaveBeenCalledTimes(65);
+        expect((await read("mix/m64")).status).toBe(200);
+    });
+}
+
+function failureTests() {
+    it.each([
+        [401, 403, "TIDAL credentials not authenticated"],
+        [409, 409, "TIDAL session changed"],
+        [502, 500, "Failed to fetch TIDAL home content"],
+    ] as const)(
+        "preserves safe sidecar status handling for %d",
+        async (upstream, status, error) => {
+            const load = tidalStreamingService.getHomeShelves;
+            load.mockRejectedValueOnce({
+                response: {
+                    status: upstream,
+                    data: { detail: "private-marker" },
+                },
+            }).mockResolvedValueOnce([]);
+            const failed = await read("home");
+            expect(failed.status).toBe(status);
+            expect(failed.body).toEqual({ error });
+            expect(
+                JSON.stringify(jest.mocked(logger.error).mock.calls),
+            ).not.toContain("private-marker");
+            expect((await read("home")).status).toBe(200);
+            expect(load).toHaveBeenCalledTimes(2);
+        },
+    );
+    it("never falls back to cached data when a credential check throws", async () => {
+        const load = tidalStreamingService.getHomeShelves;
+        load.mockResolvedValueOnce(SHELF_FIXTURE).mockResolvedValueOnce([]);
+        const first = await read("home");
+        tidalStreamingService.getBrowseContext.mockRejectedValueOnce(
+            new Error("private-marker"),
+        );
+        const uncached = await read("home");
+        expect(uncached.status).toBe(403);
+        expect(uncached.body).toEqual({
+            error: "TIDAL credentials not authenticated",
+        });
+        expect((await read("home")).body).toEqual(first.body);
+        expect(load).toHaveBeenCalledTimes(1);
+    });
+    it("does not return prior results after credentials disappear", async () => {
+        tidalStreamingService.getHomeShelves.mockResolvedValueOnce(
+            SHELF_FIXTURE,
+        );
+        expect((await read("home")).status).toBe(200);
+        tidalStreamingService.getBrowseContext.mockResolvedValue(null);
+        expect((await read("home")).status).toBe(403);
+        expect(tidalStreamingService.getHomeShelves).toHaveBeenCalledTimes(1);
+    });
+}
+
+function payloadTests() {
+    it("rejects malformed shelf results and never caches failures", async () => {
+        tidalStreamingService.getHomeShelves
+            .mockResolvedValueOnce([{ title: "private-marker" }])
+            .mockResolvedValueOnce([
+                { ...SHELF_FIXTURE[0], access_token: "private-marker" },
+            ]);
+        const bad = await read("home");
+        const repaired = await read("home");
+        expect(bad.status).toBe(500);
+        expect(repaired.body).toEqual({
+            shelves: SHELF_FIXTURE,
+            source: "tidal",
+        });
+        expect(
+            JSON.stringify([bad.body, jest.mocked(logger.error).mock.calls]),
+        ).not.toContain("private-marker");
+    });
+    it("omits upstream error details from the reply and the log", async () => {
+        tidalStreamingService.getBrowseMix.mockRejectedValueOnce(
+            new Error("private-marker"),
+        );
+        const failed = await read("mix/m1");
+        expect(failed.status).toBe(500);
+        expect(logger.error).toHaveBeenCalled();
+        expect(
+            JSON.stringify([failed.body, jest.mocked(logger.error).mock.calls]),
+        ).not.toContain("private-marker");
+    });
+}
+
 describe("browse tidal routes", () => {
     beforeEach(() => {
         jest.clearAllMocks();
         _resetTidalBrowseCache();
+        for (const { load } of accountRoutes) load.mockReset();
         mockGetSystemSettings.mockResolvedValue({ ytMusicEnabled: true });
         tidalStreamingService.isEnabled.mockResolvedValue(true);
         tidalStreamingService.isAvailable.mockResolvedValue(true);
-        tidalStreamingService.getAuthStatus.mockResolvedValue({
-            authenticated: true,
-        });
         tidalStreamingService.getUserPreferredQuality.mockResolvedValue("HIGH");
+        tidalStreamingService.getBrowseContext.mockResolvedValue(firstSession);
+    });
+
+    describe("linked accounts", accountTests);
+    describe("concurrent requests", concurrencyTests);
+    it("finishes the requested quality when a setting changes on the same account", async () => {
+        const load = tidalStreamingService.getHomeShelves;
+        load.mockImplementationOnce(async () => {
+            tidalStreamingService.getBrowseContext.mockResolvedValue({
+                ...firstSession,
+                quality: "LOSSLESS",
+            });
+            return SHELF_FIXTURE;
+        }).mockResolvedValueOnce([]);
+        expect((await read("home")).status).toBe(200);
+        expect((await read("home")).body).toEqual({
+            shelves: [],
+            source: "tidal",
+        });
+        expect(load).toHaveBeenCalledTimes(2);
+    });
+    describe("personal data failures", failureTests);
+    describe("provider payloads", payloadTests);
+    it("reuses only an identical quality, playlist and effective limit", async () => {
+        const fetch = tidalStreamingService.getBrowsePlaylist.mockResolvedValue(
+            PLAYLIST_DETAIL_FIXTURE,
+        );
+        for (const limit of [500, 999, 25])
+            await read("playlist/p?limit=" + limit);
+        expect(fetch).toHaveBeenCalledTimes(2);
+        tidalStreamingService.getBrowseContext.mockResolvedValue({
+            quality: "LOSSLESS",
+            scope: "first-session",
+        });
+        await read("playlist/p?limit=25");
+        expect(fetch).toHaveBeenLastCalledWith(
+            firstListener,
+            "p",
+            "LOSSLESS",
+            25,
+        );
+        await read("playlist/other?limit=25");
+        expect(fetch).toHaveBeenCalledTimes(4);
     });
 
     // ── 1. Image proxy host validation ──────────────────────────
@@ -316,7 +586,7 @@ describe("browse tidal routes", () => {
                 source: "tidal",
             });
             expect(tidalStreamingService.getHomeShelves).toHaveBeenCalledWith(
-                "user-1",
+                firstListener,
                 "HIGH",
             );
         });
@@ -339,7 +609,7 @@ describe("browse tidal routes", () => {
             });
             expect(
                 tidalStreamingService.getExploreShelves,
-            ).toHaveBeenCalledWith("user-1", "HIGH");
+            ).toHaveBeenCalledWith(firstListener, "HIGH");
         });
     });
 
@@ -359,7 +629,7 @@ describe("browse tidal routes", () => {
                 source: "tidal",
             });
             expect(tidalStreamingService.getGenres).toHaveBeenCalledWith(
-                "user-1",
+                firstListener,
                 "HIGH",
             );
         });
@@ -379,7 +649,7 @@ describe("browse tidal routes", () => {
                 source: "tidal",
             });
             expect(tidalStreamingService.getMoods).toHaveBeenCalledWith(
-                "user-1",
+                firstListener,
                 "HIGH",
             );
         });
@@ -399,7 +669,7 @@ describe("browse tidal routes", () => {
                 source: "tidal",
             });
             expect(tidalStreamingService.getMixes).toHaveBeenCalledWith(
-                "user-1",
+                firstListener,
                 "HIGH",
             );
         });
@@ -422,7 +692,7 @@ describe("browse tidal routes", () => {
             });
             expect(
                 tidalStreamingService.getGenrePlaylists,
-            ).toHaveBeenCalledWith("user-1", "Pop", "HIGH");
+            ).toHaveBeenCalledWith(firstListener, "Pop", "HIGH");
         });
 
         it("returns 400 when path query param is missing", async () => {
@@ -454,7 +724,7 @@ describe("browse tidal routes", () => {
             });
             expect(
                 tidalStreamingService.getBrowsePlaylist,
-            ).toHaveBeenCalledWith("user-1", "pl-001", "HIGH", undefined);
+            ).toHaveBeenCalledWith(firstListener, "pl-001", "HIGH", undefined);
         });
 
         it("forwards optional limit parameter", async () => {
@@ -469,7 +739,7 @@ describe("browse tidal routes", () => {
             expect(res.status).toBe(200);
             expect(
                 tidalStreamingService.getBrowsePlaylist,
-            ).toHaveBeenCalledWith("user-1", "pl-001", "HIGH", 50);
+            ).toHaveBeenCalledWith(firstListener, "pl-001", "HIGH", 50);
         });
     });
 
@@ -489,7 +759,7 @@ describe("browse tidal routes", () => {
                 source: "tidal",
             });
             expect(tidalStreamingService.getBrowseMix).toHaveBeenCalledWith(
-                "user-1",
+                firstListener,
                 "mix-001",
                 "HIGH",
             );

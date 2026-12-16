@@ -1,6 +1,8 @@
 """Authentication routes and per-user TIDAL session state."""
 
 import asyncio
+import hashlib
+import json
 import threading
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
@@ -350,6 +352,22 @@ def _require_current_api(user_id: str, api: TidalAPIProtocol) -> None:
             raise _reject_changed_session()
 
 
+def _browse_binding(user_id: str, api: TidalAPIProtocol) -> str:
+    """Identify the same verified account as the backend, or its exact legacy restore."""
+    with _user_auth_state_lock:
+        if _get_user_api(user_id) is not api:
+            raise _reject_changed_session()
+        credentials = _user_auth_state.get(user_id, {})
+        account = _verified_account(credentials.get("tidal_user_id"))
+        revision = credentials.get("legacy_revision")
+    if revision:
+        return revision
+    identity = json.dumps(
+        ["tidal:browse:v1", user_id, account], ensure_ascii=False, separators=(",", ":")
+    )
+    return hashlib.sha256(identity.encode("utf-8")).hexdigest()
+
+
 def _check_auth_work(work: _AuthWork) -> None:
     """Check worker admission while the caller holds the auth lock."""
     if work.retired.is_set():
@@ -566,6 +584,8 @@ def _store_user_session(
     refresh_token: str,
     tidal_user_id: str,
     country_code: str,
+    *,
+    legacy_revision: str | None = None,
 ) -> None:
     """Store a verified per-user API and retire both credential-bound caches."""
     credentials = {
@@ -574,6 +594,8 @@ def _store_user_session(
         "tidal_user_id": tidal_user_id,
         "country_code": country_code,
     }
+    if legacy_revision is not None:
+        credentials["legacy_revision"] = legacy_revision
     with _user_auth_state_lock:
         _replace_user_session_locked(soundspan_user_id, api, credentials)
 
@@ -614,7 +636,9 @@ async def _verify_restore(
         return access, True
 
 
-def _finish_restore(work: _AuthWork, access: _VerifiedAccess, refreshed: bool) -> JsonObject:
+def _finish_restore(
+    work: _AuthWork, access: _VerifiedAccess, refreshed: bool, legacy_revision: str | None
+) -> JsonObject:
     """Commit only the latest request and return the existing internal response shape."""
     if work.retired.is_set():
         raise _reject_changed_session()
@@ -625,6 +649,8 @@ def _finish_restore(work: _AuthWork, access: _VerifiedAccess, refreshed: bool) -
         work.refresh_token,
         access.user_id,
         access.country,
+        # A refreshed restore saves the verified account by compare-and-swap.
+        legacy_revision=None if refreshed else legacy_revision,
     )
     result: JsonObject = {
         "success": True,
@@ -747,7 +773,8 @@ async def user_auth_restore(req: UserAuthRestoreRequest, user_id: str = Query(..
     try:
         async with provider_budget(_AUTH_TIMEOUT_SECONDS, superseded=ticket.retired):
             access, refreshed = await _verify_restore(req, ticket)
-            return _finish_restore(ticket, access, refreshed)
+            revision = None if req.expected_user_id else req.legacy_revision
+            return _finish_restore(ticket, access, refreshed, revision)
     except HTTPException:
         raise
     except TimeoutError:

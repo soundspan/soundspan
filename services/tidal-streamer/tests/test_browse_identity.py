@@ -148,6 +148,82 @@ async def test_renewal_uses_verified_identity_even_for_cached_session(
 
 _ROUTES = ["home", "explore", "genres", "moods", "mixes", "genre-playlists", "playlist/p", "mix/m"]
 
+# Cross-runtime fixture for the listener and the provider-verified account 42.
+_EXPECTED_BINDING = "e490cb184a0008f6bfb4767b7cfed1c4438f097b92e9845cb702c10d16a5fcd2"
+_BINDING_HEADER = "x-soundspan-tidal-binding"
+
+
+@pytest.mark.parametrize("endpoint", _ROUTES)
+async def test_personal_replies_identify_the_connection_that_served_the_read(
+    monkeypatch: pytest.MonkeyPatch, client: httpx.AsyncClient, endpoint: str
+) -> None:
+    import app
+
+    app._store_user_session("listener", object(), "first", "refresh", "42", "US")
+    monkeypatch.setattr(app, "_build_browse_session", lambda *_args: _session_during(lambda: None))
+    reply = await client.get(
+        f"/user/browse/{endpoint}", params={"user_id": "listener", "path": "Pop"}
+    )
+    assert reply.status_code == 200
+    assert reply.headers.get(_BINDING_HEADER) == _EXPECTED_BINDING
+    assert _EXPECTED_BINDING not in reply.text
+    assert reply.headers.get("cache-control") == "private, no-store"
+
+
+@pytest.mark.parametrize("renewed", [True, False])
+async def test_legacy_binding_is_only_used_until_the_verified_id_is_saved(
+    monkeypatch: pytest.MonkeyPatch, client: httpx.AsyncClient, renewed: bool
+) -> None:
+    import app
+
+    def build(token: str, *_args: Any) -> Any:
+        def session() -> Any:
+            if renewed and token == "initial":
+                error = app.ApiError("expired")
+                error.status = 401
+                raise error
+            return SimpleNamespace(userId=42)
+
+        return SimpleNamespace(get_session=session)
+
+    _renew(monkeypatch, app, 42)
+    monkeypatch.setattr(app, "_build_api", build)
+    monkeypatch.setattr(app, "_build_browse_session", lambda *_args: _session_during(lambda: None))
+    body = {
+        "access_token": "initial",
+        "refresh_token": "fixture",
+        "user_id": "hint",
+        "country_code": "US",
+        "legacy_revision": "a" * 64,
+    }
+    restored = await client.post("/user/auth/restore?user_id=listener", json=body)
+    assert restored.status_code == 200
+    result = await client.get("/user/browse/home?user_id=listener")
+    assert result.status_code == 200
+    assert result.headers.get(_BINDING_HEADER) == (_EXPECTED_BINDING if renewed else "a" * 64)
+
+
+@pytest.mark.parametrize("invalid", ["", "a" * 65, "!" * 64, "legacy\\n"])
+async def test_rejects_malformed_legacy_revisions(
+    client: httpx.AsyncClient, invalid: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import app
+
+    def unavailable(*_args: Any) -> None:
+        raise AssertionError("unexpected provider call")
+
+    monkeypatch.setattr(app, "_build_api", unavailable)
+    body = {
+        "access_token": "initial",
+        "refresh_token": "fixture",
+        "user_id": "hint",
+        "country_code": "US",
+        "legacy_revision": invalid,
+    }
+    result = await client.post("/user/auth/restore?user_id=listener", json=body)
+    assert result.status_code == 422
+    assert _BINDING_HEADER not in result.headers
+
 
 def _session_during(change: Any) -> Any:
     def page(*_args: Any) -> Any:
@@ -200,6 +276,7 @@ async def test_all_personal_reads_reject_retired_or_failed_results(
     else:
         assert res.status_code == (401 if action == "clear" else 409)
         assert "shelves" not in res.text and "tracks" not in res.text
+    assert _BINDING_HEADER not in res.headers
 
 
 @pytest.mark.parametrize("code,expires", [(429, True), (401, False), (401, True)])
