@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- YouTube Music saves a device grant before activating it. In one server process, a late sign-in cannot replace a newer successful sign-in. Disconnecting retires pending imports and personal library results. A changed connection uses its own cached mixes.
 - Settings offers a retry when the app-password list cannot load. Revoking a password hides its one-time value. Switching accounts clears the previous listener’s password controls. A delayed reply cannot change a different confirmation.
 - YouTube Music sign-in waits longer when Google requests fewer checks. Rejected or unusable exchanges stop polling. Sign-in errors omit account details and provider payloads.
 - Album and artist pages keep TIDAL matches when YouTube Music finishes first. A partial TIDAL result leaves the remaining YouTube Music matches in progress. Local recordings and tracks from a peer stay on their original source.

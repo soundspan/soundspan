@@ -161,9 +161,6 @@ describe("youtubeMusic routes branch coverage", () => {
     });
 
     it("uses __public__ for album when OAuth credentials are missing", async () => {
-        ytMusicService.getAuthStatus.mockResolvedValueOnce({
-            authenticated: false,
-        });
         prisma.userSettings.findUnique.mockResolvedValueOnce({
             ytMusicOAuthJson: null,
         });
@@ -178,9 +175,6 @@ describe("youtubeMusic routes branch coverage", () => {
     });
 
     it("rejects library when user OAuth is missing/expired", async () => {
-        ytMusicService.getAuthStatus.mockResolvedValueOnce({
-            authenticated: false,
-        });
         prisma.userSettings.findUnique.mockResolvedValueOnce({
             ytMusicOAuthJson: null,
         });
@@ -193,9 +187,6 @@ describe("youtubeMusic routes branch coverage", () => {
     });
 
     it("rejects library when encrypted OAuth cannot be decrypted", async () => {
-        ytMusicService.getAuthStatus.mockResolvedValueOnce({
-            authenticated: false,
-        });
         prisma.userSettings.findUnique.mockResolvedValueOnce({
             ytMusicOAuthJson: "enc:broken",
         });
@@ -225,7 +216,8 @@ describe("youtubeMusic routes branch coverage", () => {
     });
 
     it("falls back to default stream quality when stored quality is invalid", async () => {
-        prisma.userSettings.findUnique.mockResolvedValueOnce({
+        prisma.userSettings.findUnique.mockResolvedValue({
+            ytMusicOAuthJson: 'enc:{"access_token":"fixture"}',
             ytMusicQuality: "ULTRA",
         });
 
@@ -242,8 +234,11 @@ describe("youtubeMusic routes branch coverage", () => {
     });
 
     it("falls back to default stream quality on user settings read failure", async () => {
-        prisma.userSettings.findUnique.mockRejectedValueOnce(
-            new Error("db unavailable"),
+        prisma.userSettings.findUnique.mockImplementation(
+            async ({ select }) => {
+                if (select.ytMusicQuality) throw new Error("db unavailable");
+                return { ytMusicOAuthJson: 'enc:{"access_token":"fixture"}' };
+            },
         );
 
         const res = await request(app).get("/api/ytmusic/stream-info/video-1");
@@ -425,7 +420,7 @@ describe("youtubeMusic routes branch coverage", () => {
         expect(generic.body).toEqual({ error: "Failed to stream audio" });
     });
 
-    it("skips DB restore when sidecar already reports authenticated", async () => {
+    it("confirms the saved link without rewriting an active sidecar session", async () => {
         ytMusicService.getAuthStatus.mockResolvedValueOnce({
             authenticated: true,
         });
@@ -442,7 +437,7 @@ describe("youtubeMusic routes branch coverage", () => {
         expect(
             ytMusicService.restoreOAuthWithCredentials,
         ).not.toHaveBeenCalled();
-        expect(prisma.userSettings.findUnique).not.toHaveBeenCalledWith(
+        expect(prisma.userSettings.findUnique).toHaveBeenCalledWith(
             expect.objectContaining({ select: { ytMusicOAuthJson: true } }),
         );
     });

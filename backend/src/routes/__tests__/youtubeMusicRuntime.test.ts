@@ -86,11 +86,6 @@ jest.mock("../../utils/encryption", () => ({
     decrypt: (value: string) => mockDecrypt(value),
 }));
 
-const mockRandomUUID = jest.fn(() => "search-id-1");
-jest.mock("crypto", () => ({
-    randomUUID: () => mockRandomUUID(),
-}));
-
 jest.mock("../../config", () => ({ config: { nodeEnv: "test" } }));
 
 import router from "../youtubeMusic";
@@ -322,13 +317,12 @@ describe("youtube music route runtime behavior", () => {
     });
 
     it("coalesces concurrent missing-oauth lookups", async () => {
-        let resolveAuthStatus!: (status: { authenticated: boolean }) => void;
-        ytMusicService.getAuthStatus.mockReturnValueOnce(
-            new Promise<{ authenticated: boolean }>((resolve) => {
-                resolveAuthStatus = resolve;
+        let resolveCredential!: (value: null) => void;
+        prisma.userSettings.findUnique.mockReturnValueOnce(
+            new Promise<null>((resolve) => {
+                resolveCredential = resolve;
             }),
         );
-        prisma.userSettings.findUnique.mockResolvedValueOnce(null);
         const req = {
             user: { id: "concurrent-no-oauth" },
             query: {},
@@ -340,12 +334,13 @@ describe("youtube music route runtime behavior", () => {
         const secondRequest = librarySongsHandler(req, secondRes);
         await Promise.resolve();
         await Promise.resolve();
-        expect(ytMusicService.getAuthStatus).toHaveBeenCalledTimes(1);
+        expect(prisma.userSettings.findUnique).toHaveBeenCalledTimes(1);
 
-        resolveAuthStatus({ authenticated: false });
+        resolveCredential(null);
         await Promise.all([firstRequest, secondRequest]);
 
         expect(prisma.userSettings.findUnique).toHaveBeenCalledTimes(1);
+        expect(ytMusicService.getAuthStatus).not.toHaveBeenCalled();
         expect(firstRes.statusCode).toBe(401);
         expect(secondRes.statusCode).toBe(401);
     });
@@ -437,7 +432,10 @@ describe("youtube music route runtime behavior", () => {
         resolvePoll();
         await Promise.all([pollRequest, clearRequest]);
 
-        expect(pollRes.body).toEqual({ status: "pending" });
+        expect(pollRes.body).toEqual({
+            status: "error",
+            error: "Device authorization failed",
+        });
         expect(clearRes.body).toEqual({ success: true });
         expect(prisma.userSettings.upsert).toHaveBeenCalledTimes(1);
         expect(prisma.userSettings.upsert).toHaveBeenCalledWith({
@@ -477,6 +475,375 @@ describe("youtube music route runtime behavior", () => {
         expect(
             ytMusicService.restoreOAuthWithCredentials,
         ).not.toHaveBeenCalled();
+    });
+
+    describe("device grant installation", () => {
+        function barrier() {
+            let release!: () => void;
+            const open = new Promise<void>((resolve) => {
+                release = resolve;
+            });
+            return { release, open };
+        }
+        const token = (name: string) => JSON.stringify({ access_token: name });
+        const grant = (name: string) => ({
+            status: "success",
+            oauth_json: token(name),
+        });
+        async function exchange(id: string, deviceCode = "code") {
+            const res = createRes();
+            await pollDeviceCodeHandler(
+                { user: { id }, body: { deviceCode } },
+                res,
+            );
+            return res;
+        }
+        async function save(id: string, name: string) {
+            const res = createRes();
+            await saveTokenHandler(
+                { user: { id }, body: { oauthJson: token(name) } },
+                res,
+            );
+            return res;
+        }
+
+        it.each([true, false])(
+            "keeps the newer successful sign-in when the first grant resolves first=%s",
+            async (firstWinsRace) => {
+                const id = "devices-" + String(firstWinsRace);
+                const started = barrier(),
+                    ready = barrier(),
+                    first = barrier(),
+                    second = barrier();
+                ytMusicService.pollDeviceAuth
+                    .mockImplementationOnce(async () => {
+                        started.release();
+                        await first.open;
+                        return grant("old");
+                    })
+                    .mockImplementationOnce(async () => {
+                        ready.release();
+                        await second.open;
+                        return grant("new");
+                    });
+                const older = exchange(id, "one");
+                await started.open;
+                const newer = exchange(id, "two");
+                await ready.open;
+                (firstWinsRace ? first : second).release();
+                await (firstWinsRace ? older : newer);
+                (firstWinsRace ? second : first).release();
+                const [a, b] = await Promise.all([older, newer]);
+                expect(a.body.status).toBe(firstWinsRace ? "success" : "error");
+                expect(b.body.status).toBe("success");
+                expect(
+                    prisma.userSettings.upsert.mock.calls.at(-1)?.[0].update
+                        .ytMusicOAuthJson,
+                ).toBe("enc:" + token("new"));
+                expect(
+                    ytMusicService.restoreOAuthWithCredentials,
+                ).toHaveBeenLastCalledWith(
+                    id,
+                    token("new"),
+                    "client-id",
+                    "client-secret",
+                );
+            },
+        );
+
+        it("does not retire a valid grant on a pending poll", async () => {
+            const started = barrier(),
+                first = barrier();
+            ytMusicService.pollDeviceAuth.mockImplementationOnce(async () => {
+                started.release();
+                await first.open;
+                return grant("ok");
+            });
+            const grantReady = exchange("pending", "one");
+            await started.open;
+            const other = await exchange("pending", "two");
+            first.release();
+            expect((await grantReady).body.status).toBe("success");
+            expect(other.body.status).toBe("pending");
+        });
+
+        it("publishes each listener after the matching encrypted save resolves", async () => {
+            const saved = barrier();
+            const started = barrier();
+            prisma.userSettings.upsert.mockImplementationOnce(async () => {
+                started.release();
+                await saved.open;
+                return {};
+            });
+            ytMusicService.pollDeviceAuth
+                .mockResolvedValueOnce(grant("one"))
+                .mockResolvedValueOnce(grant("two"));
+            const first = exchange("alpha");
+            await started.open;
+            const other = await exchange("bravo");
+            const before =
+                ytMusicService.restoreOAuthWithCredentials.mock.calls.slice();
+            saved.release();
+            expect((await first).body).toEqual({
+                status: "success",
+                error: null,
+            });
+            expect(other.body).toEqual({ status: "success", error: null });
+            expect(before).toEqual([
+                ["bravo", token("two"), "client-id", "client-secret"],
+            ]);
+            expect(
+                ytMusicService.restoreOAuthWithCredentials,
+            ).toHaveBeenLastCalledWith(
+                "alpha",
+                token("one"),
+                "client-id",
+                "client-secret",
+            );
+            expect(
+                prisma.userSettings.upsert.mock.calls[0][0].update
+                    .ytMusicOAuthJson,
+            ).toBe("enc:" + token("one"));
+        });
+
+        it("keeps the prior sidecar connection intact after a rejected save", async () => {
+            ytMusicService.pollDeviceAuth.mockResolvedValueOnce(
+                grant("rejected"),
+            );
+            prisma.userSettings.upsert.mockRejectedValueOnce(
+                new Error("store"),
+            );
+            expect((await exchange("saving")).body.status).toBe("error");
+            expect(
+                ytMusicService.restoreOAuthWithCredentials,
+            ).not.toHaveBeenCalled();
+            expect(ytMusicService.clearAuth).not.toHaveBeenCalled();
+        });
+
+        it("rechecks the saved grant after losing the database acknowledgement", async () => {
+            const id = "ambiguous";
+            let active = "previous";
+            ytMusicService.pollDeviceAuth.mockResolvedValueOnce(
+                grant("replacement"),
+            );
+            prisma.userSettings.upsert.mockImplementationOnce(
+                async ({ update }) => {
+                    prisma.userSettings.findUnique.mockResolvedValue(update);
+                    throw new Error("lost acknowledgement");
+                },
+            );
+            ytMusicService.restoreOAuthWithCredentials.mockImplementationOnce(
+                async (_id, link) => {
+                    active = link;
+                },
+            );
+            ytMusicService.getLibrarySongs.mockImplementationOnce(async () => [
+                { id: active === token("replacement") ? "current" : "retired" },
+            ]);
+            expect((await exchange(id)).body.status).toBe("error");
+            expect(
+                ytMusicService.restoreOAuthWithCredentials,
+            ).not.toHaveBeenCalled();
+            const res = createRes();
+            await librarySongsHandler({ user: { id }, query: {} }, res);
+            expect(res.body).toStrictEqual({ songs: [{ id: "current" }] });
+        });
+
+        it("cannot install a device result that arrives after a newer manual sign-in", async () => {
+            const late = barrier();
+            const started = barrier();
+            ytMusicService.pollDeviceAuth.mockImplementationOnce(async () => {
+                started.release();
+                await late.open;
+                return grant("old");
+            });
+            const device = exchange("late");
+            await started.open;
+            const replacement = await save("late", "new");
+            late.release();
+            expect((await device).body.status).toBe("error");
+            expect(replacement.body.success).toBe(true);
+            expect(prisma.userSettings.upsert).toHaveBeenCalledTimes(1);
+            expect(
+                ytMusicService.restoreOAuthWithCredentials,
+            ).toHaveBeenCalledTimes(1);
+            expect(ytMusicService.clearAuth).not.toHaveBeenCalled();
+        });
+
+        it("serializes an overlapping replacement and blocks reads of the previous account", async () => {
+            const firstWrite = barrier();
+            const started = barrier();
+            prisma.userSettings.upsert.mockImplementationOnce(async () => {
+                started.release();
+                await firstWrite.open;
+                return {};
+            });
+            ytMusicService.pollDeviceAuth.mockResolvedValueOnce(grant("older"));
+            const first = exchange("overlap");
+            await started.open;
+            const replacement = save("overlap", "latest");
+            const status = createRes();
+            await statusHandler({ user: { id: "overlap" } }, status);
+            const calls = prisma.userSettings.upsert.mock.calls.length;
+            firstWrite.release();
+            const [older, latest] = await Promise.all([first, replacement]);
+            expect(status.body.authenticated).toBe(false);
+            expect(calls).toBe(1);
+            expect(older.body.status).not.toBe("success");
+            expect(latest.body.success).toBe(true);
+            expect(
+                ytMusicService.restoreOAuthWithCredentials.mock.calls,
+            ).toEqual([
+                ["overlap", token("latest"), "client-id", "client-secret"],
+            ]);
+            expect(prisma.userSettings.upsert).toHaveBeenCalledTimes(2);
+        });
+
+        it("clears a delayed write without installing its grant", async () => {
+            const writing = barrier();
+            const started = barrier();
+            prisma.userSettings.upsert.mockImplementationOnce(async () => {
+                started.release();
+                await writing.open;
+                return {};
+            });
+            ytMusicService.pollDeviceAuth.mockResolvedValueOnce(
+                grant("retired"),
+            );
+            const device = exchange("retired");
+            await started.open;
+            const res = createRes();
+            const clearing = clearAuthHandler({ user: { id: "retired" } }, res);
+            writing.release();
+            await clearing;
+            expect((await device).body.status).not.toBe("success");
+            expect(res.body).toEqual({ success: true });
+            expect(
+                ytMusicService.restoreOAuthWithCredentials,
+            ).not.toHaveBeenCalled();
+            expect(prisma.userSettings.upsert).toHaveBeenCalledTimes(2);
+            expect(ytMusicService.clearAuth).toHaveBeenCalledTimes(1);
+        });
+
+        it("requires a saved credential even when the sidecar reports an old session", async () => {
+            prisma.userSettings.findUnique.mockResolvedValue({
+                ytMusicOAuthJson: null,
+            });
+            const req = { user: { id: "orphan" }, query: {} };
+            const status = createRes();
+            await statusHandler(req, status);
+            expect(status.body.authenticated).toBe(false);
+            const library = createRes();
+            await librarySongsHandler(req, library);
+            expect(library.statusCode).toBe(401);
+            expect(ytMusicService.getLibrarySongs).not.toHaveBeenCalled();
+            expect(ytMusicService.getAuthStatus).not.toHaveBeenCalled();
+        });
+
+        it("retries a saved credential instead of trusting the old session after failed installation and cleanup", async () => {
+            const id = "repair";
+            ytMusicService.pollDeviceAuth.mockResolvedValueOnce(
+                grant("replacement"),
+            );
+            ytMusicService.restoreOAuthWithCredentials.mockRejectedValueOnce(
+                new Error("write failed"),
+            );
+            ytMusicService.clearAuth.mockRejectedValueOnce(
+                new Error("clear failed"),
+            );
+            expect((await exchange(id)).body.status).toBe("error");
+            prisma.userSettings.findUnique.mockResolvedValue({
+                ytMusicOAuthJson: "enc:" + token("replacement"),
+            });
+            const library = createRes();
+            await librarySongsHandler({ user: { id }, query: {} }, library);
+            expect(
+                ytMusicService.restoreOAuthWithCredentials,
+            ).toHaveBeenCalledTimes(2);
+            expect(
+                ytMusicService.restoreOAuthWithCredentials,
+            ).toHaveBeenLastCalledWith(
+                id,
+                token("replacement"),
+                "client-id",
+                "client-secret",
+            );
+            expect(library.statusCode).toBe(200);
+        });
+
+        it.each(["songs", "albums"])(
+            "discards late %s without making logout wait for a read",
+            async (kind) => {
+                const id = "late-" + kind;
+                const started = barrier(),
+                    paused = barrier();
+                const service =
+                    kind === "songs"
+                        ? ytMusicService.getLibrarySongs
+                        : ytMusicService.getLibraryAlbums;
+                const handler =
+                    kind === "songs"
+                        ? librarySongsHandler
+                        : libraryAlbumsHandler;
+                service.mockImplementationOnce(async () => {
+                    started.release();
+                    await paused.open;
+                    return [{ id: "private-marker" }];
+                });
+                const res = createRes();
+                const reading = handler({ user: { id }, query: {} }, res);
+                await started.open;
+                const cleared = createRes();
+                await clearAuthHandler({ user: { id } }, cleared);
+                paused.release();
+                await reading;
+                expect(cleared.body.success).toBe(true);
+                expect(res.statusCode).toBe(401);
+                expect(JSON.stringify(res.body)).not.toContain(
+                    "private-marker",
+                );
+            },
+        );
+
+        it("ignores a status probe completed after a newer sign-in", async () => {
+            const id = "stale-status";
+            const entered = barrier();
+            const resumed = barrier();
+            ytMusicService.getAuthStatus
+                .mockResolvedValueOnce({ authenticated: true })
+                .mockImplementationOnce(async () => {
+                    entered.release();
+                    await resumed.open;
+                    return { authenticated: true };
+                });
+            const result = createRes();
+            const checking = statusHandler({ user: { id } }, result);
+            await entered.open;
+            const replacement = await save(id, "new");
+            resumed.release();
+            await checking;
+            expect(replacement.body.success).toBe(true);
+            expect(result.body.authenticated).toBe(false);
+        });
+
+        it("ends a consumed grant after a failed installation and retires the previous sidecar session", async () => {
+            ytMusicService.pollDeviceAuth.mockResolvedValueOnce(
+                grant("installed"),
+            );
+            ytMusicService.restoreOAuthWithCredentials.mockRejectedValueOnce(
+                new Error("private-marker"),
+            );
+            const res = await exchange("install");
+            expect(res.body).toStrictEqual({
+                status: "error",
+                error: "Device authorization failed",
+            });
+            expect(prisma.userSettings.upsert).toHaveBeenCalledTimes(1);
+            expect(ytMusicService.clearAuth).toHaveBeenCalledWith("install");
+            expect(
+                JSON.stringify(jest.mocked(logger.error).mock.calls),
+            ).not.toContain("private-marker");
+        });
     });
 
     it("validates and initiates device auth with error fallback", async () => {
@@ -541,7 +908,6 @@ describe("youtube music route runtime behavior", () => {
         });
         await pollDeviceCodeHandler(req, slow);
         expect(ytMusicService.pollDeviceAuth).toHaveBeenCalledWith(
-            "listener",
             "client-id",
             "client-secret",
             "Exact Code",
@@ -575,9 +941,7 @@ describe("youtube music route runtime behavior", () => {
         ytMusicService.initiateDeviceAuth.mockRejectedValueOnce(error);
         ytMusicService.pollDeviceAuth.mockRejectedValueOnce(error);
         ytMusicService.clearAuth.mockRejectedValueOnce(error);
-        ytMusicService.getAuthStatus
-            .mockRejectedValueOnce(error)
-            .mockRejectedValueOnce(error);
+        ytMusicService.getAuthStatus.mockRejectedValueOnce(error);
         for (const handle of [
             deviceCodeHandler,
             pollDeviceCodeHandler,
@@ -1024,6 +1388,7 @@ describe("youtube music route runtime behavior", () => {
 
     it("falls back to user ytMusicQuality for stream-info and stream when request omits quality", async () => {
         prisma.userSettings.findUnique.mockResolvedValue({
+            ytMusicOAuthJson: 'enc:{"access_token":"fixture"}',
             ytMusicQuality: "LOW",
         });
 

@@ -67,6 +67,7 @@ describe("youtubeMusic service branch coverage", () => {
     });
 
     it("builds restore payload only when both credentials are present", async () => {
+        mockClient.post.mockResolvedValueOnce({ data: { status: "ok" } });
         await ytMusicService.restoreOAuthWithCredentials(
             "u1",
             '{"token":"x"}',

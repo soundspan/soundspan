@@ -1,10 +1,13 @@
 import { Router, Request, Response } from "express";
+import { z } from "zod";
 import { logger } from "../utils/logger";
 import { requireAuthOrToken } from "../middleware/auth";
 import { imageLimiter } from "../middleware/rateLimiter";
 import { spotifyService } from "../services/spotify";
 import { deezerService } from "../services/deezer";
 import { ytMusicService } from "../services/youtubeMusic";
+import { readYtLibrary } from "../services/youtubeMusicCredentials";
+import { BrowseResultCache } from "../services/browseResultCache";
 import { tidalBrowse } from "./browseTidal";
 import { getSystemSettings } from "../utils/systemSettings";
 import { parseBoundedInt } from "../utils/queryParams";
@@ -32,6 +35,18 @@ const YTMUSIC_PLAYLIST_DEFAULT_LIMIT = 100;
 const YTMUSIC_PLAYLIST_MAX_LIMIT = 500;
 const YTMUSIC_MOOD_PARAMS_MAX_LENGTH = 512;
 const ytBrowseCache = new Map<string, { data: any; expiresAt: number }>();
+
+const mixPreviews = z.array(
+    z.object({
+        playlistId: z.string().min(1),
+        title: z.string(),
+        description: z.string(),
+        thumbnails: z.array(z.object({ url: z.string(), width: z.number() })),
+        count: z.string().nullable(),
+    }),
+);
+// Match the YouTube Music client's per-host socket limit.
+const personalMixes = new BrowseResultCache<z.infer<typeof mixPreviews>>(64);
 
 function getCachedOrNull<T>(key: string): T | null {
     const entry = ytBrowseCache.get(key);
@@ -62,6 +77,7 @@ function trimCacheIfNeeded(): void {
  */
 export function _resetYtBrowseCache(): void {
     ytBrowseCache.clear();
+    personalMixes.clear();
 }
 
 function pruneExpiredCacheEntries(now = Date.now()): void {
@@ -905,7 +921,7 @@ router.get(
  *       - apiKeyAuth: []
  *     responses:
  *       200:
- *         description: List of personalized mix previews
+ *         description: Mix previews for the current connection, empty if disconnected or changed
  *       403:
  *         description: YouTube Music integration not enabled
  *       401:
@@ -922,22 +938,13 @@ router.get("/ytmusic/mixes", async (req: Request, res: Response) => {
         }
 
         const userId = req.user!.id;
-        const cacheKey = `ytmusic:mixes:${userId}`;
-
-        const cached = getCachedOrNull(cacheKey);
-        if (cached) {
-            return res.json(cached);
-        }
-
-        const mixes = await ytMusicService.getLibraryPlaylists(
-            userId,
-            25,
-            true,
+        const mixes = await readYtLibrary(userId, (scope) =>
+            personalMixes.read(["ytmusic", "mixes", scope], mixPreviews, () =>
+                ytMusicService.getLibraryPlaylists(userId, 25, true),
+            ),
         );
-        const result = { mixes, source: "ytmusic" as const };
-        setCache(cacheKey, result);
-        res.json(result);
-    } catch (error: any) {
+        res.json({ mixes: mixes ?? [], source: "ytmusic" });
+    } catch (error: unknown) {
         return sendYtMusicMixesErrorResponse(res, error);
     }
 });
