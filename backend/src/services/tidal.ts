@@ -14,23 +14,16 @@ import { getSystemSettings } from "../utils/systemSettings";
 import { prisma } from "../utils/db";
 import { encrypt, decrypt } from "../utils/encryption";
 import { isV2Envelope } from "../utils/encryptedColumns";
+import {
+    hasTidalStatus,
+    pollTidalDeviceAuth,
+    startTidalDeviceAuth,
+} from "./tidalDeviceAuth";
 import { tidalAuthResponses } from "./tidalAuthResponses";
 import { pickBestAlbumMatch } from "./albumMatchPolicy";
 import { buildAlbumSearchQueries } from "./albumSearchQueries";
 
 const tidalLogger = logger.child("TidalService");
-
-function hasStatus(error: unknown, status: number): boolean {
-    if (typeof error !== "object" || !error || !("response" in error))
-        return false;
-    const { response } = error;
-    return (
-        typeof response === "object" &&
-        response !== null &&
-        "status" in response &&
-        response.status === status
-    );
-}
 
 interface TidalCredentials {
     accessToken: string;
@@ -359,10 +352,7 @@ class TidalService {
      * user must visit to authorize soundspan.
      */
     async initiateDeviceAuth(): Promise<TidalDeviceAuth> {
-        const res = await this.client.post<unknown>("/auth/device");
-        const parsed = tidalAuthResponses.device.safeParse(res.data);
-        if (!parsed.success) throw new Error("Invalid TIDAL device response");
-        return parsed.data;
+        return startTidalDeviceAuth(this.client);
     }
 
     /**
@@ -370,18 +360,7 @@ class TidalService {
      * Returns null when the user hasn't authorised yet (HTTP 428).
      */
     async pollDeviceAuth(deviceCode: string): Promise<TidalAuthTokens | null> {
-        try {
-            const res = await this.client.post<unknown>("/auth/token", {
-                device_code: deviceCode,
-            });
-            const parsed = tidalAuthResponses.token.safeParse(res.data);
-            if (!parsed.success)
-                throw new Error("Invalid TIDAL token response");
-            return parsed.data;
-        } catch (err) {
-            if (hasStatus(err, 428)) return null;
-            throw err;
-        }
+        return pollTidalDeviceAuth(this.client, deviceCode);
     }
 
     /**
@@ -556,7 +535,7 @@ class TidalService {
         try {
             return await request(creds);
         } catch (error) {
-            if (!hasStatus(error, 401)) throw error;
+            if (!hasTidalStatus(error, 401)) throw error;
             const committedEnvelope = await this.refreshCredentials(
                 creds.source,
             );

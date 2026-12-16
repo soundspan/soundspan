@@ -116,6 +116,25 @@ Browser → GET /api/tidal-streaming/stream/:trackId
 
 Each user authenticates their own TIDAL account via device-code OAuth flow. Stream quality is per-user configurable. The backend looks up the user's encrypted OAuth credentials from `UserSettings.tidalOAuthJson`.
 
+The download and streaming clients share the device-code exchange and
+response checks. Each client owns its credentials. Device links must use
+HTTPS on tidal.com or a subdomain. A link without a scheme uses HTTPS.
+HTTP 428 from the sidecar means authorization is pending. A listener can
+also supply a JSON object with a nonempty access token and a string refresh
+token. The backend validates the input before storage.
+
+Each API process serializes credential changes for a listener. A sign-in
+waits for an earlier restore and confirms that the sidecar has cleared its
+previous session before it saves a replacement. If the clear fails, the
+saved credential remains unchanged. A failed restore reports a sign-in
+error and leaves the saved credential available for a later restore.
+After the provider exchanges a device code, an invalid reply, a superseded
+sign-in or an installation failure stops the browser from polling that code.
+Before exchange, a transport failure can retry until the code expires.
+The backend reuses a session only when the sidecar confirms the listener
+and the saved provider account. Legacy hints and status replies without
+an account ID require a fresh restore on a session cache miss.
+
 Streaming, playlist imports and track reconciliation pass the stored value to
 one restore service. It applies the configured decryption policy and validates
 the credential and sidecar reply. A refreshed token replaces the stored value

@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- TIDAL rejects malformed device links, token replies and manual credentials. A failed restore reports a sign-in error. The connection status requires a saved credential.
 - A delayed TIDAL token refresh cannot write over a disconnected or replaced account. Streaming, playlist imports and track reconciliation apply the same credential checks.
 - TIDAL sign-out and replacement sign-ins retire pending credential restores. Overlapping requests share a token renewal. A delayed search can retry after renewal without switching accounts. Refresh errors and batch search warnings omit provider details and search terms.
 - Changing or clearing a TIDAL connection discards cached browse sessions and stream URLs for that listener. Late results cannot replace the active connection’s entries or mark a replacement account as signed out.

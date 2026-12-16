@@ -316,10 +316,17 @@ describe("tidal streaming service", () => {
 
         it("checkSidecarAuthStatus queries the sidecar via the authenticated client (F31)", async () => {
             mockClient.get.mockResolvedValueOnce({
-                data: { authenticated: true },
+                data: {
+                    authenticated: true,
+                    user_id: "user/1",
+                    tidal_user_id: "42",
+                },
             });
             await expect(
-                tidalStreamingService.checkSidecarAuthStatus("user/1"),
+                tidalStreamingService.checkSidecarAuthStatus(
+                    "user/1",
+                    original,
+                ),
             ).resolves.toBe(true);
             // Uses the shared client (which carries x-internal-secret), not a
             // bare axios.get with a raw env URL.
@@ -333,8 +340,50 @@ describe("tidal streaming service", () => {
                 data: { authenticated: false },
             });
             await expect(
-                tidalStreamingService.checkSidecarAuthStatus("user-2"),
+                tidalStreamingService.checkSidecarAuthStatus(
+                    "user-2",
+                    original,
+                ),
             ).resolves.toBe(false);
+        });
+
+        it.each([
+            { authenticated: true },
+            { authenticated: true, user_id: "u1" },
+            { authenticated: true, user_id: "u1", tidal_user_id: "other" },
+            { authenticated: true, user_id: "other", tidal_user_id: "42" },
+            { authenticated: "true", user_id: "u1", tidal_user_id: "42" },
+            { authenticated: true, user_id: "u1", tidal_user_id: ["42"] },
+        ])(
+            "rejects a session that does not confirm both identities %#",
+            async (data) => {
+                mockClient.get.mockResolvedValueOnce({ data });
+                await expect(
+                    tidalStreamingService.checkSidecarAuthStatus(
+                        "u1",
+                        original,
+                    ),
+                ).resolves.toBe(false);
+            },
+        );
+
+        it("requires a fresh restore for a legacy account hint", async () => {
+            mockClient.get.mockResolvedValueOnce({
+                data: {
+                    authenticated: true,
+                    user_id: "u1",
+                    tidal_user_id: "42",
+                },
+            });
+            const legacy = JSON.stringify({
+                access_token: "old",
+                refresh_token: "fixture",
+                user_id: "42",
+            });
+            await expect(
+                tidalStreamingService.checkSidecarAuthStatus("u1", legacy),
+            ).resolves.toBe(false);
+            expect(mockClient.get).not.toHaveBeenCalled();
         });
 
         it("restores OAuth without persisting when the sidecar does not refresh", async () => {
@@ -471,6 +520,7 @@ describe("tidal streaming service", () => {
             { ...refreshed, country_code: {} },
             { ...refreshed, user_id: "different" },
             { success: true, refreshed: true },
+            { success: true },
             { success: true, user_id: "different" },
         ])(
             "rejects an inconsistent restore reply %# without writing",
@@ -532,6 +582,30 @@ describe("tidal streaming service", () => {
             );
         });
 
+        it.each([undefined, { success: false }, { success: 1 }])(
+            "requires confirmed retirement before replacing a session",
+            async (data) => {
+                mockClient.post.mockResolvedValueOnce({ data });
+                await expect(
+                    tidalStreamingService.clearAuth("listener", {
+                        requireConfirmation: true,
+                    }),
+                ).rejects.toThrow("TIDAL session clear failed");
+            },
+        );
+
+        it("propagates a sanitized failed retirement to a replacement", async () => {
+            mockClient.post.mockRejectedValueOnce(new Error("private-marker"));
+            await expect(
+                tidalStreamingService.clearAuth("listener", {
+                    requireConfirmation: true,
+                }),
+            ).rejects.toThrow("TIDAL session clear failed");
+            expect(JSON.stringify(mockLogger.warn.mock.calls)).not.toContain(
+                "private-marker",
+            );
+        });
+
         it("clears sidecar auth and logs warnings on failure", async () => {
             mockClient.post.mockResolvedValueOnce({ data: { success: true } });
             await expect(
@@ -554,13 +628,93 @@ describe("tidal streaming service", () => {
         });
     });
 
+    describe("listener device authentication", () => {
+        const device = {
+            device_code: "device",
+            user_code: "listener",
+            verification_uri: "link.tidal.com",
+            verification_uri_complete: "https://link.tidal.com/ABCD",
+            expires_in: 600,
+            interval: 5,
+        };
+        const token = {
+            access_token: "access",
+            refresh_token: "refresh",
+            user_id: "12",
+            country_code: "US",
+            token_type: "Bearer",
+            expires_in: 3600,
+        };
+
+        it("returns only the device-code fields", async () => {
+            mockClient.post.mockResolvedValueOnce({
+                data: { ...device, access_token: "unexpected" },
+            });
+            await expect(
+                tidalStreamingService.initiateDeviceAuth(),
+            ).resolves.toEqual(device);
+        });
+
+        it.each([
+            { verification_uri: "https://example.org/" },
+            { verification_uri_complete: "http://link.tidal.com/code" },
+            { verification_uri_complete: "https://name@link.tidal.com/code" },
+            { interval: 0 },
+            { expires_in: 2_147_484 },
+            { user_code: " " },
+        ])("rejects malformed device replies", async (changes) => {
+            mockClient.post.mockResolvedValueOnce({
+                data: { ...device, ...changes },
+            });
+            await expect(
+                tidalStreamingService.initiateDeviceAuth(),
+            ).rejects.toThrow("Invalid TIDAL device response");
+        });
+
+        it.each([
+            { refresh_token: "" },
+            { access_token: [] },
+            { user_id: 0 },
+            { country_code: " " },
+            { username: { name: "listener" } },
+        ])("rejects malformed token replies", async (changes) => {
+            mockClient.post.mockResolvedValueOnce({
+                data: { ...token, ...changes },
+            });
+            await expect(
+                tidalStreamingService.pollDeviceAuth("code"),
+            ).rejects.toMatchObject({
+                name: "InvalidTidalTokenResponse",
+                message: "Invalid TIDAL token response",
+            });
+        });
+
+        it("normalizes numeric account ids and removes unexpected fields", async () => {
+            mockClient.post.mockResolvedValueOnce({
+                data: { ...token, user_id: 12, internal: "unexpected" },
+            });
+            await expect(
+                tidalStreamingService.pollDeviceAuth("code"),
+            ).resolves.toEqual(token);
+        });
+
+        it("only treats the pending status as pending", async () => {
+            mockClient.post.mockRejectedValueOnce({
+                response: { status: 403 },
+            });
+            await expect(
+                tidalStreamingService.pollDeviceAuth("code"),
+            ).rejects.toMatchObject({ response: { status: 403 } });
+        });
+    });
+
     describe("sidecar API wrappers", () => {
-        it("proxies device auth, search, and stream requests", async () => {
+        it("proxies device authentication and recognizes a pending code", async () => {
             const authPayload = {
                 device_code: "dev-code",
                 user_code: "user-code",
-                verification_uri: "https://verify",
-                verification_uri_complete: "https://verify/full",
+                verification_uri: "https://link.tidal.com",
+                verification_uri_complete: "https://link.tidal.com/full",
                 expires_in: 600,
                 interval: 5,
             };
@@ -570,6 +724,8 @@ describe("tidal streaming service", () => {
             ).resolves.toEqual(authPayload);
 
             const tokenPayload = {
+                token_type: "Bearer",
+                expires_in: 3600,
                 access_token: "access",
                 refresh_token: "refresh",
                 user_id: "tidal-user",
@@ -588,6 +744,16 @@ describe("tidal streaming service", () => {
                 tidalStreamingService.pollDeviceAuth("dev-code"),
             ).resolves.toBeNull();
 
+            expect(mockClient.post).toHaveBeenNthCalledWith(1, "/auth/device");
+            expect(mockClient.post).toHaveBeenNthCalledWith(2, "/auth/token", {
+                device_code: "dev-code",
+            });
+            expect(mockClient.post).toHaveBeenNthCalledWith(3, "/auth/token", {
+                device_code: "dev-code",
+            });
+        });
+
+        it("encodes the listener id for individual and batch searches", async () => {
             const searchData = { tracks: [{ id: 1 }] };
             mockClient.post.mockResolvedValueOnce({ data: searchData });
             await expect(
@@ -604,6 +770,19 @@ describe("tidal streaming service", () => {
                 ]),
             ).resolves.toEqual(batchData);
 
+            expect(mockClient.post).toHaveBeenNthCalledWith(
+                1,
+                "/user/search?user_id=user%201%2Falpha",
+                { query: "nujabes" },
+            );
+            expect(mockClient.post).toHaveBeenNthCalledWith(
+                2,
+                "/user/search/batch?user_id=user%201%2Falpha",
+                [{ query: "artist track", limit: 5 }],
+            );
+        });
+
+        it("forwards the requested quality and byte range", async () => {
             const infoPayload = {
                 trackId: 77,
                 quality: "LOSSLESS",
@@ -633,23 +812,6 @@ describe("tidal streaming service", () => {
                 status: 206,
             });
 
-            expect(mockClient.post).toHaveBeenNthCalledWith(1, "/auth/device");
-            expect(mockClient.post).toHaveBeenNthCalledWith(2, "/auth/token", {
-                device_code: "dev-code",
-            });
-            expect(mockClient.post).toHaveBeenNthCalledWith(3, "/auth/token", {
-                device_code: "dev-code",
-            });
-            expect(mockClient.post).toHaveBeenNthCalledWith(
-                4,
-                "/user/search?user_id=user%201%2Falpha",
-                { query: "nujabes" },
-            );
-            expect(mockClient.post).toHaveBeenNthCalledWith(
-                5,
-                "/user/search/batch?user_id=user%201%2Falpha",
-                [{ query: "artist track", limit: 5 }],
-            );
             expect(mockClient.get).toHaveBeenNthCalledWith(
                 1,
                 "/user/stream-info/77?user_id=user-1&quality=LOSSLESS",
