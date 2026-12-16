@@ -41,6 +41,7 @@ export interface ReadyReportRunnerPorts {
 }
 
 export class ListenTogetherReadyReportRunner {
+    private generation = 0;
     private timer: ReturnType<typeof setTimeout> | null = null;
     private loadListener: (() => void) | null = null;
     private target: ReadyReportTarget | null = null;
@@ -52,7 +53,7 @@ export class ListenTogetherReadyReportRunner {
     }
 
     /** Drop the engine load listener and forget the awaited target. */
-    detachLoadListener(): void {
+    private detachLoadListener(): void {
         if (this.loadListener) {
             this.ports.engineOff(this.loadListener);
             this.loadListener = null;
@@ -82,18 +83,24 @@ export class ListenTogetherReadyReportRunner {
     }
 
     /** Cancel the poll/delay timer without touching the load listener. */
-    clearTimer(): void {
+    private clearTimer(): void {
         if (this.timer) {
             clearTimeout(this.timer);
             this.timer = null;
         }
     }
 
-    /** Start waiting on a server waiting event. Cancels any previous wait. */
-    begin(target: ReadyReportTarget): void {
+    /** Retire the current wait, including retry decisions pending an acknowledgement. */
+    cancel(): void {
+        this.generation += 1;
         this.detachLoadListener();
         this.clearTimer();
+    }
 
+    /** Start waiting on a server waiting event. Cancels any previous wait. */
+    begin(target: ReadyReportTarget): void {
+        this.cancel();
+        const generation = this.generation;
         const startedAt = this.now();
         let terminalRetryAttempted = false;
         let recoveryTriggered = false;
@@ -119,6 +126,7 @@ export class ListenTogetherReadyReportRunner {
                     this.timer = null;
                     this.detachLoadListener();
                     this.ports.reportReady().catch((error) => {
+                        if (generation !== this.generation) return;
                         const elapsedMs = this.now() - startedAt;
                         const recoveryAction =
                             resolveListenTogetherReadyReportRecoveryAction({
@@ -140,7 +148,7 @@ export class ListenTogetherReadyReportRunner {
                             return;
                         }
                         recoverOnce(
-                            "[ListenTogether] reportReady failed after terminal retry window",
+                            "reportReady failed after terminal retry window",
                             {
                                 error:
                                     error instanceof Error
@@ -162,7 +170,7 @@ export class ListenTogetherReadyReportRunner {
                 this.clearTimer();
                 this.detachLoadListener();
                 recoverOnce(
-                    "[ListenTogether] ready report timed out before local media was ready",
+                    "ready report timed out before local media was ready",
                     {
                         expectedTrackId: snapshot.expectedTrackId,
                         queuedTrackId: snapshot.queuedTrackId,
@@ -181,9 +189,11 @@ export class ListenTogetherReadyReportRunner {
         };
 
         const onTargetTrackLoaded = () => {
+            if (generation !== this.generation) return;
             this.detachLoadListener();
             this.clearTimer();
             void this.ports.reportReady().catch(() => {
+                if (generation !== this.generation) return;
                 this.timer = setTimeout(
                     tryReportReady,
                     LT_READY_REPORT_RETRY_DELAY_MS,

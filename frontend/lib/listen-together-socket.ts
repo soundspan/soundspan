@@ -280,6 +280,13 @@ interface ListenTogetherAckResponse {
     truncated?: boolean;
 }
 
+/** Information retained when a Listen Together acknowledgement rejects a request. */
+export type ListenTogetherAckError = Error &
+    Pick<
+        ListenTogetherAckResponse,
+        "code" | "transient" | "retryable" | "retryAfterMs"
+    >;
+
 interface EmitRetryPolicy {
     maxRetries: number;
     baseDelayMs: number;
@@ -362,7 +369,7 @@ export function getServerClockOffsetMs(): number {
 export class ListenTogetherSocket {
     private socket: Socket | null = null;
     private callbacks: ListenTogetherSocketCallbacks | null = null;
-    private currentGroupId: string | null = null;
+    private membership: { groupId: string | null } = { groupId: null };
     private routeProbeCache: {
         at: number;
         result: SocketRouteProbeResult;
@@ -439,9 +446,11 @@ export class ListenTogetherSocket {
             this.restartClockOffsetSampling();
             this.callbacks?.onConnect();
             // Re-join group on reconnect
-            if (this.currentGroupId) {
-                const groupId = this.currentGroupId;
+            const groupId = this.activeGroupId;
+            if (groupId) {
+                const isCurrent = this.captureMembership();
                 void this.joinGroup(groupId).catch((error: unknown) => {
+                    if (!isCurrent()) return;
                     const normalizedError =
                         error instanceof Error
                             ? error
@@ -521,16 +530,16 @@ export class ListenTogetherSocket {
         this.socket.on(
             "group:membership-revoked",
             (data: MembershipRevokedEvent) => {
-                if (data.groupId !== this.currentGroupId) return;
-                const revokedGroupId = this.currentGroupId;
-                this.currentGroupId = null;
+                if (data.groupId !== this.activeGroupId) return;
+                const revoked = this.membership;
+                this.membership = { groupId: null };
                 const accepted = this.callbacks?.onMembershipRevoked?.(data);
-                if (accepted === false) this.currentGroupId = revokedGroupId;
+                if (accepted === false) this.membership = revoked;
             },
         );
 
         this.socket.on("group:ended", (data: GroupEndedEvent) => {
-            this.currentGroupId = null;
+            this.membership = { groupId: null };
             this.callbacks?.onGroupEnded(data);
         });
     }
@@ -687,7 +696,7 @@ export class ListenTogetherSocket {
     }
 
     disconnect(): void {
-        this.currentGroupId = null;
+        this.membership = { groupId: null };
         this.stopClockOffsetSampling();
         resetServerClockOffset();
         if (this.socket) {
@@ -703,11 +712,17 @@ export class ListenTogetherSocket {
     }
 
     get activeGroupId(): string | null {
-        return this.currentGroupId;
+        return this.membership.groupId;
     }
 
     get hasActiveGroup(): boolean {
-        return Boolean(this.currentGroupId);
+        return Boolean(this.activeGroupId);
+    }
+
+    /** Reconnects keep the same membership. Leaving and rejoining the same group starts a new one. */
+    captureMembership(): () => boolean {
+        const membership = this.membership;
+        return () => membership === this.membership;
     }
 
     // -----------------------------------------------------------------------
@@ -715,7 +730,7 @@ export class ListenTogetherSocket {
     // -----------------------------------------------------------------------
 
     joinGroup(groupId: string): Promise<void> {
-        this.currentGroupId = groupId;
+        if (groupId !== this.activeGroupId) this.membership = { groupId };
         return this.emit(
             "join-group",
             { groupId },
@@ -724,7 +739,7 @@ export class ListenTogetherSocket {
     }
 
     leaveGroup(): Promise<void> {
-        this.currentGroupId = null;
+        this.membership = { groupId: null };
         return this.emit("leave-group");
     }
 
@@ -893,37 +908,32 @@ export class ListenTogetherSocket {
         await this.emitWithResponse(event, data, retryPolicy);
     }
 
-    private async emitWithResponse<
-        TResponse extends ListenTogetherAckResponse = ListenTogetherAckResponse,
-    >(
+    private async emitWithResponse(
         event: string,
         data?: unknown,
         retryPolicy?: EmitRetryPolicy,
-    ): Promise<TResponse> {
-        let retries = 0;
-
-        while (true) {
-            const response = await this.emitOnce(event, data);
-            if (!response?.error) {
-                return response as TResponse;
-            }
-
-            if (
-                !retryPolicy ||
-                !this.isTransientConflictAck(response) ||
-                retries >= retryPolicy.maxRetries
-            ) {
-                throw this.createAckError(response);
-            }
-
-            const waitMs = this.computeRetryDelayMs(
-                retries,
-                retryPolicy,
-                response.retryAfterMs,
+    ): Promise<ListenTogetherAckResponse> {
+        const isCurrent = this.captureMembership();
+        let response = await this.emitOnce(event, data);
+        for (
+            let retry = 0;
+            retryPolicy && retry < retryPolicy.maxRetries;
+            retry++
+        ) {
+            if (!response.error || !this.isTransientConflictAck(response))
+                break;
+            await this.delay(
+                this.computeRetryDelayMs(
+                    retry,
+                    retryPolicy,
+                    response.retryAfterMs,
+                ),
             );
-            retries += 1;
-            await this.delay(waitMs);
+            if (!isCurrent()) break;
+            response = await this.emitOnce(event, data);
         }
+        if (response.error) throw this.createAckError(response);
+        return response;
     }
 
     private emitOnce(
@@ -1020,15 +1030,9 @@ export class ListenTogetherSocket {
     }
 
     private createAckError(response: ListenTogetherAckResponse): Error {
-        const err = new Error(
+        const ackError: ListenTogetherAckError = new Error(
             response.error || "Listen Together request failed",
         );
-        const ackError = err as Error & {
-            code?: string;
-            transient?: boolean;
-            retryable?: boolean;
-            retryAfterMs?: number;
-        };
         if (response.code) {
             ackError.code = response.code;
         }
@@ -1044,7 +1048,7 @@ export class ListenTogetherSocket {
         ) {
             ackError.retryAfterMs = response.retryAfterMs;
         }
-        return err;
+        return ackError;
     }
 
     private computeRetryDelayMs(

@@ -26,6 +26,7 @@ import {
     useMemo,
     useRef,
     useState,
+    type RefObject,
     type ReactNode,
 } from "react";
 import { toast } from "sonner";
@@ -37,7 +38,6 @@ import { useAudioControls } from "@/lib/audio-controls-context";
 import { createRuntimeAudioEngine } from "@/lib/audio-engine";
 import {
     applyGroupMemberPresence,
-    formatListenTogetherSocketRouteError,
     getServerClockOffsetMs,
     listenTogetherSocket,
     type GroupSnapshot,
@@ -86,10 +86,9 @@ import {
     type ReadyReportTarget,
 } from "@/lib/listenTogetherReadyReportRunner";
 import {
-    LT_DISCONNECT_GRACE_MS,
-    resolveConnectionEvent,
-    type ListenTogetherConnectionDirective,
-} from "@/lib/listenTogetherConnectionState";
+    useListenTogetherConnection,
+    type SocketRouteStatus,
+} from "@/hooks/useListenTogetherConnection";
 import { useLatestRef } from "@/hooks/useLatestRef";
 import {
     isPlaybackAutoRestartSuppressed,
@@ -112,8 +111,6 @@ interface CreateGroupOptions {
     visibility?: "public" | "private";
     useCurrentQueue?: boolean;
 }
-
-type SocketRouteStatus = "checking" | "ok" | "failed";
 
 interface ListenTogetherContextType {
     /** Current group state (null when not in a group). */
@@ -173,74 +170,19 @@ const ListenTogetherContext = createContext<
 // Provider
 // ---------------------------------------------------------------------------
 
-/**
- * Renders the ListenTogetherProvider component.
- */
-export function ListenTogetherProvider({ children }: { children: ReactNode }) {
-    const { isAuthenticated, user } = useAuth();
-    const audioState = useAudioState();
-    const controls = useAudioControls();
-
-    // State
-    const [activeGroup, setActiveGroup] = useState<GroupSnapshot | null>(null);
-    const [isLoading, setIsLoading] = useState(true);
-    const [isConnected, setIsConnected] = useState(false);
-    const [hasConnectedOnce, setHasConnectedOnce] = useState(false);
-    const [reconnectAttempt, setReconnectAttempt] = useState(0);
-    const [error, setError] = useState<string | null>(null);
-    const [socketRouteStatus, setSocketRouteStatus] =
-        useState<SocketRouteStatus>("checking");
-    const [socketRouteError, setSocketRouteError] = useState<string | null>(
-        null,
-    );
+function useGroupReadiness(
+    activeGroupRef: RefObject<GroupSnapshot | null>,
+    audioStateRef: RefObject<ReturnType<typeof useAudioState>>,
+    controlsRef: RefObject<ReturnType<typeof useAudioControls>>,
+    scheduleGroupResyncRef: RefObject<(groupId?: string) => void>,
+) {
     const [trackAvailability, setTrackAvailability] = useState<
         Map<number, AvailabilityItem>
     >(new Map());
-
-    // Derived
-    const isHost = canIssueListenTogetherHostPlaybackCommand({
-        activeGroupId: activeGroup?.id,
-        hostUserId: activeGroup?.hostUserId,
-        userId: user?.id,
-        snapshot: getListenTogetherSessionSnapshot(),
-    });
-    const canControl = Boolean(isHost);
-    const canEditQueue = Boolean(activeGroup);
-    const canUseListenTogether = socketRouteStatus === "ok";
-
-    // Refs to avoid stale closures in socket callbacks
-    const activeGroupRef = useRef<GroupSnapshot | null>(null);
-    const lastAppliedVersionRef = useRef(0);
-    const membershipOrderingRef = useRef(
-        new ListenTogetherMembershipOrdering(),
-    );
-    const resyncOwnershipRef = useRef(new ListenTogetherResyncOwnership());
-    const isApplyingRemoteRef = useRef(false);
-    const pendingHostTrackIndexRef = useRef<number | null>(null);
-    const hostMustAdoptGroupPositionRef = useRef(false);
-    const hasEverConnectedRef = useRef(false);
-    const awaitingInitialStateRef = useRef(true);
     const readyReportRunnerRef = useRef<ListenTogetherReadyReportRunner | null>(
         null,
     );
-    const scheduleGroupResyncRef = useRef<(groupId?: string) => void>(() => {});
     const availabilitySwapLoadListenerRef = useRef<(() => void) | null>(null);
-    const routeRecheckTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
-        null,
-    );
-    const pendingReconnectAudioRecoveryRef = useRef(false);
-    const reconnectAudioRecoveryTimeoutRef = useRef<ReturnType<
-        typeof setTimeout
-    > | null>(null);
-    /** Grace period before flipping the connection indicator to disconnected. */
-    const disconnectGraceTimerRef = useRef<ReturnType<
-        typeof setTimeout
-    > | null>(null);
-    // Latest-value refs: the 588-line socket-handler closure reads these so
-    // it never needs controls/audioState in its dependency array (which
-    // would re-register every socket handler on each audio tick).
-    const controlsRef = useLatestRef(controls);
-    const audioStateRef = useLatestRef(audioState);
     const trackAvailabilityRef = useRef<Map<number, AvailabilityItem>>(
         new Map(),
     );
@@ -277,7 +219,7 @@ export function ListenTogetherProvider({ children }: { children: ReactNode }) {
                 maxWaitMs: LT_READY_REPORT_MAX_WAIT_MS,
             };
         },
-        [audioStateRef],
+        [activeGroupRef, audioStateRef],
     );
 
     const getReadyReportRunner = useCallback(() => {
@@ -287,12 +229,12 @@ export function ListenTogetherProvider({ children }: { children: ReactNode }) {
             readSnapshot: readReadyReportSnapshot,
             reportReady: () => listenTogetherSocket.reportReady(),
             recover: (reason, details) => {
-                sharedFrontendLogger.warn(reason, details);
+                log.warn(reason, details);
                 scheduleGroupResyncRef.current(activeGroupRef.current?.id);
             },
         });
         return readyReportRunnerRef.current;
-    }, [readReadyReportSnapshot]);
+    }, [activeGroupRef, readReadyReportSnapshot, scheduleGroupResyncRef]);
 
     const clearObsoleteReadyReportLoadListener = useCallback(
         (nextTrackIndex: number, nextTrackId: string | null) => {
@@ -311,24 +253,221 @@ export function ListenTogetherProvider({ children }: { children: ReactNode }) {
         availabilitySwapLoadListenerRef.current = null;
     }, []);
 
-    const clearActiveSessionTimers = useCallback(() => {
-        const runner = getReadyReportRunner();
-        runner.detachLoadListener();
-        runner.clearTimer();
-        clearAvailabilitySwapLoadListener();
-        if (disconnectGraceTimerRef.current) {
-            clearTimeout(disconnectGraceTimerRef.current);
-            disconnectGraceTimerRef.current = null;
-        }
-    }, [clearAvailabilitySwapLoadListener, getReadyReportRunner]);
+    useEffect(() => {
+        trackAvailabilityRef.current = trackAvailability;
+    }, [trackAvailability]);
+    useEffect(() => {
+        const onLoad = () => {
+            lastLoadedTrackIdRef.current =
+                audioStateRef.current.currentTrack?.id ?? null;
+        };
 
-    const advanceMembershipSessionGeneration = useCallback(() => {
+        playbackEngine.on("load", onLoad);
+        return () => {
+            playbackEngine.off("load", onLoad);
+            readyReportRunnerRef.current?.cancel();
+            clearAvailabilitySwapLoadListener();
+        };
+    }, [audioStateRef, clearAvailabilitySwapLoadListener]);
+
+    const resetReadiness = useCallback(() => {
+        readyReportRunnerRef.current?.cancel();
+        clearAvailabilitySwapLoadListener();
+        lastLoadedTrackIdRef.current = null;
+        trackAvailabilityStateVersionRef.current = null;
+        trackAvailabilityRef.current = new Map();
+        setTrackAvailability(trackAvailabilityRef.current);
+    }, [clearAvailabilitySwapLoadListener]);
+
+    const availabilityForVersion = useCallback(
+        (version: number) =>
+            trackAvailabilityStateVersionRef.current === version
+                ? trackAvailabilityRef.current
+                : null,
+        [],
+    );
+    const onAvailability = useCallback(
+        (data: GroupAvailabilityEvent) => {
+            const availabilityMap = new Map<number, AvailabilityItem>();
+            for (const item of data.availability ?? []) {
+                availabilityMap.set(item.queueIndex, item);
+            }
+            setTrackAvailability(availabilityMap);
+            trackAvailabilityStateVersionRef.current = data.stateVersion;
+
+            const group = activeGroupRef.current;
+            if (!group?.playback?.queue) return;
+
+            const mappedQueue = group.playback.queue.map((item, index) =>
+                toLocalTrack(item, availabilityMap.get(index)),
+            );
+            const safeIndex =
+                mappedQueue.length > 0
+                    ? Math.min(
+                          Math.max(group.playback.currentIndex, 0),
+                          mappedQueue.length - 1,
+                      )
+                    : 0;
+            const state = audioStateRef.current;
+            const targetTrack = mappedQueue[safeIndex] ?? null;
+            const loadedTrackId = state.currentTrack?.id ?? null;
+            startTransition(() => {
+                state.setQueue(mappedQueue);
+            });
+            if ((targetTrack?.id ?? null) === loadedTrackId) return;
+
+            const currentTimeSec = playbackEngine.getCurrentTime();
+            const resumePositionSec = Number.isFinite(currentTimeSec)
+                ? Math.max(0, currentTimeSec)
+                : 0;
+            clearAvailabilitySwapLoadListener();
+            const onSwappedTrackLoaded = () => {
+                if (
+                    audioStateRef.current.currentTrack?.id !== targetTrack?.id
+                ) {
+                    return;
+                }
+                clearAvailabilitySwapLoadListener();
+                controlsRef.current.seek(resumePositionSec, {
+                    allowListenTogetherFollower: true,
+                    suppressListenTogetherBroadcast: true,
+                });
+            };
+            availabilitySwapLoadListenerRef.current = onSwappedTrackLoaded;
+            playbackEngine.on("load", onSwappedTrackLoaded);
+
+            startTransition(() => {
+                state.setCurrentIndex(safeIndex);
+                state.setCurrentTrack(targetTrack);
+            });
+        },
+        [
+            activeGroupRef,
+            audioStateRef,
+            controlsRef,
+            clearAvailabilitySwapLoadListener,
+        ],
+    );
+
+    const onWaiting = useCallback(
+        (data: WaitingEvent) => {
+            const runner = getReadyReportRunner();
+            const trackAvailabilityForIndex = trackAvailabilityRef.current.get(
+                data.currentIndex,
+            );
+            if (trackAvailabilityForIndex?.available === false) {
+                runner.cancel();
+                void listenTogetherSocket.reportReady().catch((error) => {
+                    log.warn("Readiness report failed for unavailable track", {
+                        queueIndex: data.currentIndex,
+                        reason: trackAvailabilityForIndex.reason,
+                        error:
+                            error instanceof Error
+                                ? error.message
+                                : String(error),
+                    });
+                });
+                return;
+            }
+
+            // The server says "buffer this track and report ready".
+            // The runner reports on the matching engine load event,
+            // with bounded polling as a fallback.
+            runner.begin({
+                currentIndex: data.currentIndex,
+                trackId: data.trackId ?? null,
+            });
+        },
+        [getReadyReportRunner],
+    );
+
+    return {
+        trackAvailability,
+        availabilityForVersion,
+        onAvailability,
+        onWaiting,
+        resetReadiness,
+        clearObsoleteReadyReportLoadListener,
+    };
+}
+
+/**
+ * Renders the ListenTogetherProvider component.
+ */
+export function ListenTogetherProvider({ children }: { children: ReactNode }) {
+    const { isAuthenticated, user } = useAuth();
+    const audioState = useAudioState();
+    const controls = useAudioControls();
+
+    // State
+    const [activeGroup, setActiveGroup] = useState<GroupSnapshot | null>(null);
+    const [isLoading, setIsLoading] = useState(true);
+    const {
+        connectionState,
+        setError,
+        resetRoute,
+        validateSocketRoute,
+        resetConnection,
+        hasEverConnectedRef,
+        awaitingInitialStateRef,
+        pendingReconnectAudioRecoveryRef,
+        connectionEvents,
+        mountedRef,
+    } = useListenTogetherConnection();
+
+    // Refs to avoid stale closures in socket callbacks
+    const activeGroupRef = useRef<GroupSnapshot | null>(null);
+    const lastAppliedVersionRef = useRef(0);
+    const membershipOrderingRef = useRef(
+        new ListenTogetherMembershipOrdering(),
+    );
+    const resyncOwnershipRef = useRef(new ListenTogetherResyncOwnership());
+    const isApplyingRemoteRef = useRef(false);
+    const pendingHostTrackIndexRef = useRef<number | null>(null);
+    const hostMustAdoptGroupPositionRef = useRef(false);
+    const scheduleGroupResyncRef = useRef<(groupId?: string) => void>(() => {});
+    const cancelReloadRef = useRef<(() => void) | null>(null);
+    // Socket callbacks use the latest committed controls and state.
+    const controlsRef = useLatestRef(controls);
+    const audioStateRef = useLatestRef(audioState);
+    const {
+        trackAvailability,
+        availabilityForVersion,
+        onAvailability,
+        onWaiting,
+        resetReadiness,
+        clearObsoleteReadyReportLoadListener,
+    } = useGroupReadiness(
+        activeGroupRef,
+        audioStateRef,
+        controlsRef,
+        scheduleGroupResyncRef,
+    );
+    const forgetActiveGroup = useCallback(() => {
         resyncOwnershipRef.current.advance();
+        activeGroupRef.current = null;
+        setActiveGroup(null);
+        lastAppliedVersionRef.current = 0;
+        membershipOrderingRef.current.clear();
     }, []);
 
+    const retireGroupPlayback = useCallback(() => {
+        cancelReloadRef.current?.();
+        resetReadiness();
+        pendingReconnectAudioRecoveryRef.current = false;
+        pendingHostTrackIndexRef.current = null;
+        hostMustAdoptGroupPositionRef.current = false;
+        isApplyingRemoteRef.current = false;
+    }, [resetReadiness, pendingReconnectAudioRecoveryRef]);
     const adoptActiveMembership = useCallback(
         (group: GroupSnapshot) => {
-            advanceMembershipSessionGeneration();
+            if (
+                activeGroupRef.current &&
+                activeGroupRef.current.id !== group.id
+            ) {
+                retireGroupPlayback();
+            }
+            resyncOwnershipRef.current.advance();
             lastAppliedVersionRef.current = group.playback?.stateVersion ?? 0;
             membershipOrderingRef.current.adopt(
                 group.id,
@@ -337,33 +476,17 @@ export function ListenTogetherProvider({ children }: { children: ReactNode }) {
             activeGroupRef.current = group;
             setActiveGroup(group);
         },
-        [advanceMembershipSessionGeneration],
+        [retireGroupPlayback],
     );
 
     const clearActiveMembership = useCallback(() => {
-        clearActiveSessionTimers();
-        advanceMembershipSessionGeneration();
-        activeGroupRef.current = null;
-        setActiveGroup(null);
-        setTrackAvailability(new Map());
-        trackAvailabilityRef.current = new Map();
-        trackAvailabilityStateVersionRef.current = null;
+        retireGroupPlayback();
+        resetConnection();
+        forgetActiveGroup();
         setListenTogetherSessionSnapshot(null);
         setListenTogetherMembershipPending(false);
-        hasEverConnectedRef.current = false;
-        setHasConnectedOnce(false);
-        setIsConnected(false);
-        setReconnectAttempt(0);
-        lastAppliedVersionRef.current = 0;
-        membershipOrderingRef.current.clear();
-        pendingHostTrackIndexRef.current = null;
-        hostMustAdoptGroupPositionRef.current = false;
-        awaitingInitialStateRef.current = true;
-        pendingReconnectAudioRecoveryRef.current = false;
-        isApplyingRemoteRef.current = false;
-        lastLoadedTrackIdRef.current = null;
         listenTogetherSocket.disconnect();
-    }, [advanceMembershipSessionGeneration, clearActiveSessionTimers]);
+    }, [forgetActiveGroup, retireGroupPlayback, resetConnection]);
 
     const handleMembershipRevoked = useCallback(
         (revokedGroupId: string) => {
@@ -395,126 +518,15 @@ export function ListenTogetherProvider({ children }: { children: ReactNode }) {
         activeGroupRef.current = activeGroup;
     }, [activeGroup]);
     useEffect(() => {
-        trackAvailabilityRef.current = trackAvailability;
-    }, [trackAvailability]);
-    useEffect(() => {
-        const onLoad = () => {
-            lastLoadedTrackIdRef.current =
-                audioStateRef.current.currentTrack?.id ?? null;
-        };
-
-        playbackEngine.on("load", onLoad);
+        const ownership = resyncOwnershipRef.current;
         return () => {
-            playbackEngine.off("load", onLoad);
-        };
-    }, [audioStateRef]);
-    useEffect(() => {
-        return () => {
-            clearActiveSessionTimers();
-            if (routeRecheckTimerRef.current) {
-                clearTimeout(routeRecheckTimerRef.current);
-                routeRecheckTimerRef.current = null;
-            }
-            if (reconnectAudioRecoveryTimeoutRef.current) {
-                clearTimeout(reconnectAudioRecoveryTimeoutRef.current);
-                reconnectAudioRecoveryTimeoutRef.current = null;
-            }
-        };
-    }, [clearActiveSessionTimers]);
-
-    useEffect(() => {
-        return () => {
+            ownership.advance();
+            listenTogetherSocket.disconnect();
+            setListenTogetherSessionSnapshot(null);
             setListenTogetherMembershipPending(false);
+            cancelReloadRef.current?.();
         };
     }, []);
-
-    const validateSocketRoute = useCallback(
-        async (force: boolean = false): Promise<boolean> => {
-            setSocketRouteStatus("checking");
-            const probeResult = await listenTogetherSocket.probeRoute(force);
-            if (probeResult.ok) {
-                setSocketRouteStatus("ok");
-                setSocketRouteError(null);
-                return true;
-            }
-
-            const message = formatListenTogetherSocketRouteError(probeResult);
-            setSocketRouteStatus("failed");
-            setSocketRouteError(message);
-            return false;
-        },
-        [],
-    );
-
-    const scheduleRouteRecheck = useCallback(
-        (delayMs: number = 1500) => {
-            if (routeRecheckTimerRef.current) return;
-            routeRecheckTimerRef.current = setTimeout(() => {
-                routeRecheckTimerRef.current = null;
-                void validateSocketRoute(true);
-            }, delayMs);
-        },
-        [validateSocketRoute],
-    );
-
-    /**
-     * Applies one connection-event directive from the pure reducer in
-     * listenTogetherConnectionState. Grace-timer expiry feeds back through
-     * the same reducer so every visual-disconnect transition shares one
-     * decision table.
-     */
-    const applyConnectionDirective = useCallback(
-        function applyDirective(
-            directive: ListenTogetherConnectionDirective,
-        ): void {
-            if (directive.clearGraceTimer && disconnectGraceTimerRef.current) {
-                clearTimeout(disconnectGraceTimerRef.current);
-                disconnectGraceTimerRef.current = null;
-            }
-            if (directive.armGraceTimer && !disconnectGraceTimerRef.current) {
-                const cause = directive.armGraceTimer;
-                disconnectGraceTimerRef.current = setTimeout(() => {
-                    disconnectGraceTimerRef.current = null;
-                    applyDirective(
-                        resolveConnectionEvent({
-                            type: "grace-expired",
-                            cause,
-                        }),
-                    );
-                }, LT_DISCONNECT_GRACE_MS);
-            }
-            if (directive.setIsConnected !== undefined) {
-                setIsConnected(directive.setIsConnected);
-            }
-            if (directive.setHasConnectedOnce) {
-                hasEverConnectedRef.current = true;
-                setHasConnectedOnce(true);
-            }
-            if (directive.setReconnectAttempt !== undefined) {
-                setReconnectAttempt(directive.setReconnectAttempt);
-            }
-            if (directive.setSocketRouteStatus) {
-                setSocketRouteStatus(directive.setSocketRouteStatus);
-            }
-            if (directive.clearSocketRouteError) {
-                setSocketRouteError(null);
-            }
-            if (directive.setError) {
-                setError(directive.setError);
-            }
-            if (directive.markAwaitingInitialState) {
-                awaitingInitialStateRef.current = true;
-            }
-            if (directive.markPendingAudioRecovery) {
-                pendingReconnectAudioRecoveryRef.current = true;
-            }
-            if (directive.validateRoute) {
-                void validateSocketRoute(true);
-            }
-        },
-        [validateSocketRoute],
-    );
-
     useEffect(() => {
         scheduleGroupResyncRef.current = scheduleGroupResync;
     }, [scheduleGroupResync]);
@@ -531,7 +543,7 @@ export function ListenTogetherProvider({ children }: { children: ReactNode }) {
         },
         [user?.id],
     );
-
+    const isHost = canCurrentUserControlHostPlayback(activeGroup);
     // -----------------------------------------------------------------------
     // Player manipulation helpers (defined before the callbacks that use them)
     // -----------------------------------------------------------------------
@@ -540,10 +552,9 @@ export function ListenTogetherProvider({ children }: { children: ReactNode }) {
         (snapshot: GroupSnapshot) => {
             const pb = snapshot.playback;
             if (!pb || !Array.isArray(pb.queue)) return;
-            const availabilityForState =
-                trackAvailabilityStateVersionRef.current === pb.stateVersion
-                    ? trackAvailabilityRef.current
-                    : null;
+            const availabilityForState = availabilityForVersion(
+                pb.stateVersion,
+            );
             const mappedQueue = pb.queue.map((item, index) =>
                 toLocalTrack(item, availabilityForState?.get(index)),
             );
@@ -636,10 +647,12 @@ export function ListenTogetherProvider({ children }: { children: ReactNode }) {
             });
         },
         [
+            availabilityForVersion,
             audioStateRef,
             canCurrentUserControlHostPlayback,
             clearObsoleteReadyReportLoadListener,
             controlsRef,
+            pendingReconnectAudioRecoveryRef,
         ],
     );
 
@@ -744,11 +757,13 @@ export function ListenTogetherProvider({ children }: { children: ReactNode }) {
             canCurrentUserControlHostPlayback,
             clearObsoleteReadyReportLoadListener,
             controlsRef,
+            pendingReconnectAudioRecoveryRef,
         ],
     );
 
     const recoverAudioAfterReconnect = useCallback(
         (snapshot: GroupSnapshot) => {
+            cancelReloadRef.current?.();
             const pb = snapshot.playback;
             if (
                 !pb?.isPlaying ||
@@ -786,18 +801,14 @@ export function ListenTogetherProvider({ children }: { children: ReactNode }) {
                 clockOffsetMs: getServerClockOffsetMs(),
             });
 
-            const clearRecoveryTimeout = () => {
-                if (reconnectAudioRecoveryTimeoutRef.current) {
-                    clearTimeout(reconnectAudioRecoveryTimeoutRef.current);
-                    reconnectAudioRecoveryTimeoutRef.current = null;
-                }
-            };
-
-            const onReloaded = () => {
+            const detach = () => {
+                clearTimeout(timeout);
                 playbackEngine.off("load", onReloaded);
-                clearRecoveryTimeout();
+                cancelReloadRef.current = null;
+            };
+            const onReloaded = () => {
+                detach();
                 pendingReconnectAudioRecoveryRef.current = false;
-
                 const active = activeGroupRef.current;
                 if (!active?.playback?.isPlaying) return;
 
@@ -812,18 +823,19 @@ export function ListenTogetherProvider({ children }: { children: ReactNode }) {
                 );
             };
 
-            // Force stream re-open to recover from dead socket-backed stream handles
-            // after backend pod failover.
-            playbackEngine.on("load", onReloaded);
-            clearRecoveryTimeout();
-            reconnectAudioRecoveryTimeoutRef.current = setTimeout(() => {
-                playbackEngine.off("load", onReloaded);
-                reconnectAudioRecoveryTimeoutRef.current = null;
+            const timeout = setTimeout(() => {
+                detach();
                 pendingReconnectAudioRecoveryRef.current = false;
             }, 10_000);
+            cancelReloadRef.current = detach;
+            playbackEngine.on("load", onReloaded);
             playbackEngine.reload();
         },
-        [canCurrentUserControlHostPlayback, controlsRef],
+        [
+            canCurrentUserControlHostPlayback,
+            controlsRef,
+            pendingReconnectAudioRecoveryRef,
+        ],
     );
 
     // -----------------------------------------------------------------------
@@ -942,10 +954,9 @@ export function ListenTogetherProvider({ children }: { children: ReactNode }) {
 
             // Rebuild local queue from sync queue
             if (!Array.isArray(delta.queue)) return;
-            const availabilityForState =
-                trackAvailabilityStateVersionRef.current === delta.stateVersion
-                    ? trackAvailabilityRef.current
-                    : null;
+            const availabilityForState = availabilityForVersion(
+                delta.stateVersion,
+            );
             const mappedQueue = delta.queue.map((item, index) =>
                 toLocalTrack(item, availabilityForState?.get(index)),
             );
@@ -986,7 +997,11 @@ export function ListenTogetherProvider({ children }: { children: ReactNode }) {
                 isApplyingRemoteRef.current = false;
             }, 100);
         },
-        [audioStateRef, clearObsoleteReadyReportLoadListener],
+        [
+            audioStateRef,
+            availabilityForVersion,
+            clearObsoleteReadyReportLoadListener,
+        ],
     );
 
     // -----------------------------------------------------------------------
@@ -1037,98 +1052,8 @@ export function ListenTogetherProvider({ children }: { children: ReactNode }) {
                 },
                 onPlaybackDelta: (delta) => applyPlaybackDelta(delta),
                 onQueueDelta: (delta) => applyQueueDelta(delta),
-                onAvailability: (data: GroupAvailabilityEvent) => {
-                    const availabilityMap = new Map<number, AvailabilityItem>();
-                    for (const item of data.availability ?? []) {
-                        availabilityMap.set(item.queueIndex, item);
-                    }
-                    setTrackAvailability(availabilityMap);
-                    trackAvailabilityStateVersionRef.current =
-                        data.stateVersion;
-
-                    const group = activeGroupRef.current;
-                    if (!group?.playback?.queue) return;
-
-                    const mappedQueue = group.playback.queue.map(
-                        (item, index) =>
-                            toLocalTrack(item, availabilityMap.get(index)),
-                    );
-                    const safeIndex =
-                        mappedQueue.length > 0
-                            ? Math.min(
-                                  Math.max(group.playback.currentIndex, 0),
-                                  mappedQueue.length - 1,
-                              )
-                            : 0;
-                    const state = audioStateRef.current;
-                    const targetTrack = mappedQueue[safeIndex] ?? null;
-                    const loadedTrackId = state.currentTrack?.id ?? null;
-                    startTransition(() => {
-                        state.setQueue(mappedQueue);
-                    });
-                    if ((targetTrack?.id ?? null) === loadedTrackId) return;
-
-                    const currentTimeSec = playbackEngine.getCurrentTime();
-                    const resumePositionSec = Number.isFinite(currentTimeSec)
-                        ? Math.max(0, currentTimeSec)
-                        : 0;
-                    clearAvailabilitySwapLoadListener();
-                    const onSwappedTrackLoaded = () => {
-                        if (
-                            audioStateRef.current.currentTrack?.id !==
-                            targetTrack?.id
-                        ) {
-                            return;
-                        }
-                        clearAvailabilitySwapLoadListener();
-                        controlsRef.current.seek(resumePositionSec, {
-                            allowListenTogetherFollower: true,
-                            suppressListenTogetherBroadcast: true,
-                        });
-                    };
-                    availabilitySwapLoadListenerRef.current =
-                        onSwappedTrackLoaded;
-                    playbackEngine.on("load", onSwappedTrackLoaded);
-
-                    startTransition(() => {
-                        state.setCurrentIndex(safeIndex);
-                        state.setCurrentTrack(targetTrack);
-                    });
-                },
-                onWaiting: (data: WaitingEvent) => {
-                    const runner = getReadyReportRunner();
-                    runner.detachLoadListener();
-                    runner.clearTimer();
-
-                    const trackAvailabilityForIndex =
-                        trackAvailabilityRef.current.get(data.currentIndex);
-                    if (trackAvailabilityForIndex?.available === false) {
-                        void listenTogetherSocket
-                            .reportReady()
-                            .catch((error) => {
-                                sharedFrontendLogger.warn(
-                                    "[ListenTogether] reportReady failed for unavailable track",
-                                    {
-                                        queueIndex: data.currentIndex,
-                                        reason: trackAvailabilityForIndex.reason,
-                                        error:
-                                            error instanceof Error
-                                                ? error.message
-                                                : String(error),
-                                    },
-                                );
-                            });
-                        return;
-                    }
-
-                    // The server says "buffer this track and report ready".
-                    // The runner reports on the matching engine load event,
-                    // with bounded polling as a fallback.
-                    runner.begin({
-                        currentIndex: data.currentIndex,
-                        trackId: data.trackId ?? null,
-                    });
-                },
+                onAvailability,
+                onWaiting,
                 onPlayAt: (data: PlayAtEvent) => {
                     // Synchronized start: the server says "play at positionMs at serverTime"
                     const state = audioStateRef.current;
@@ -1290,80 +1215,34 @@ export function ListenTogetherProvider({ children }: { children: ReactNode }) {
                     clearActiveMembership();
                     toast.info("Listen Together session ended");
                 },
-                onConnect: () => {
-                    applyConnectionDirective(
-                        resolveConnectionEvent({ type: "connect" }),
-                    );
-                },
-                onReconnect: (_attempt) => {
-                    applyConnectionDirective(
-                        resolveConnectionEvent({ type: "reconnect" }),
-                    );
-                },
-                onReconnectAttempt: (attempt) => {
-                    applyConnectionDirective(
-                        resolveConnectionEvent({
-                            type: "reconnect-attempt",
-                            attempt,
-                        }),
-                    );
-                },
-                onReconnectError: (err) => {
-                    sharedFrontendLogger.error(
-                        "[ListenTogether] Reconnect error:",
-                        err.message,
-                    );
-                },
-                onReconnectFailed: () => {
-                    applyConnectionDirective(
-                        resolveConnectionEvent({ type: "reconnect-failed" }),
-                    );
-                },
+                ...connectionEvents,
                 onRejoinFailed: () => {
                     scheduleGroupResync(activeGroupRef.current?.id);
                 },
-                onDisconnect: (_reason) => {
-                    applyConnectionDirective(
-                        resolveConnectionEvent({ type: "disconnect" }),
-                    );
-                },
-                onError: (err) => {
-                    sharedFrontendLogger.error(
-                        "[ListenTogether] Socket error:",
-                        err.message,
-                    );
-                    const isRouteSensitiveError =
-                        err.message.includes("xhr poll error") ||
-                        err.message.includes("websocket error") ||
-                        err.message.includes("transport error");
-                    if (isRouteSensitiveError) {
-                        setSocketRouteStatus("checking");
-                        scheduleRouteRecheck();
-                    }
-                },
             });
 
-            // Join the group room (may fail initially before socket connects —
-            // the onConnect handler will retry via currentGroupId)
+            // The socket retains the active group for reconnects.
             listenTogetherSocket.joinGroup(groupId).catch(() => {
                 // Expected to fail before socket connects; onConnect handler retries
             });
         },
         [
-            applyConnectionDirective,
+            connectionEvents,
+            hasEverConnectedRef,
+            awaitingInitialStateRef,
+            pendingReconnectAudioRecoveryRef,
             applyGroupState,
             applyPlaybackDelta,
             applyQueueDelta,
             audioStateRef,
-            getReadyReportRunner,
+            onWaiting,
+            onAvailability,
             canCurrentUserControlHostPlayback,
             clearActiveMembership,
-            clearAvailabilitySwapLoadListener,
             controlsRef,
             handleMembershipRevoked,
             recoverAudioAfterReconnect,
             scheduleGroupResync,
-            scheduleRouteRecheck,
             user?.id,
         ],
     );
@@ -1376,14 +1255,10 @@ export function ListenTogetherProvider({ children }: { children: ReactNode }) {
         if (!isAuthenticated) {
             setListenTogetherMembershipPending(false);
             queueMicrotask(() => {
-                advanceMembershipSessionGeneration();
-                activeGroupRef.current = null;
-                setActiveGroup(null);
+                if (!mountedRef.current) return;
+                clearActiveMembership();
                 setIsLoading(false);
-                lastAppliedVersionRef.current = 0;
-                membershipOrderingRef.current.clear();
-                setSocketRouteStatus("ok");
-                setSocketRouteError(null);
+                resetRoute();
             });
             return;
         }
@@ -1395,62 +1270,30 @@ export function ListenTogetherProvider({ children }: { children: ReactNode }) {
         // set before the first render via the useState(true) initializer.
         (async () => {
             try {
-                const probeResult = await listenTogetherSocket.probeRoute();
+                const routeOk = await validateSocketRoute();
                 if (!mounted) return;
-                if (probeResult.ok) {
-                    setSocketRouteStatus("ok");
-                    setSocketRouteError(null);
-                } else {
-                    setSocketRouteStatus("failed");
-                    setSocketRouteError(
-                        formatListenTogetherSocketRouteError(probeResult),
-                    );
-                }
-
-                const routeOk = probeResult.ok;
                 const groupSnapshot = await api.getMyListenGroup();
                 if (!mounted) return;
 
-                if (!groupSnapshot || !groupSnapshot.id) {
-                    advanceMembershipSessionGeneration();
-                    activeGroupRef.current = null;
-                    setActiveGroup(null);
-                    lastAppliedVersionRef.current = 0;
-                    membershipOrderingRef.current.clear();
-                    setIsLoading(false);
-                    return;
-                }
-
-                // Ensure snapshot has required structure before using it
                 if (
+                    !groupSnapshot?.id ||
                     !groupSnapshot.playback ||
                     !Array.isArray(groupSnapshot.members)
                 ) {
-                    sharedFrontendLogger.warn(
-                        "[ListenTogether] Received malformed group snapshot, ignoring",
-                    );
-                    advanceMembershipSessionGeneration();
-                    activeGroupRef.current = null;
-                    setActiveGroup(null);
-                    lastAppliedVersionRef.current = 0;
-                    membershipOrderingRef.current.clear();
-                    setIsLoading(false);
+                    if (groupSnapshot?.id)
+                        log.warn("Ignoring malformed group snapshot");
+                    forgetActiveGroup();
                     return;
                 }
-
-                // We have an active group — connect socket
                 adoptActiveMembership(groupSnapshot);
-                setIsLoading(false);
                 if (routeOk) {
                     connectSocket(groupSnapshot.id);
                 }
             } catch (err) {
                 if (!mounted) return;
-                sharedFrontendLogger.error(
-                    "[ListenTogether] Failed to fetch active group:",
-                    err,
-                );
-                setIsLoading(false);
+                log.error("Failed to fetch active group", err);
+            } finally {
+                if (mounted) setIsLoading(false);
             }
         })();
 
@@ -1459,9 +1302,13 @@ export function ListenTogetherProvider({ children }: { children: ReactNode }) {
         };
     }, [
         adoptActiveMembership,
-        advanceMembershipSessionGeneration,
+        forgetActiveGroup,
+        clearActiveMembership,
+        mountedRef,
         isAuthenticated,
         connectSocket,
+        resetRoute,
+        validateSocketRoute,
     ]);
 
     // Disconnect socket when group goes away
@@ -1473,8 +1320,7 @@ export function ListenTogetherProvider({ children }: { children: ReactNode }) {
 
     useEffect(() => {
         if (!activeGroup) {
-            setTrackAvailability(new Map());
-            trackAvailabilityStateVersionRef.current = null;
+            resetReadiness();
             setListenTogetherSessionSnapshot(null);
             return;
         }
@@ -1491,18 +1337,16 @@ export function ListenTogetherProvider({ children }: { children: ReactNode }) {
                 currentIndex: Number(activeGroup.playback?.currentIndex ?? 0),
             },
         });
-    }, [activeGroup, isHost]);
+    }, [activeGroup, isHost, resetReadiness]);
 
     // -----------------------------------------------------------------------
     // Push the authoritative host position while connected and not waiting.
     // Remote position is adopted only during initial session hydration.
     // -----------------------------------------------------------------------
 
-    const syncState = activeGroup?.syncState;
-    const groupId = activeGroup?.id;
     useEffect(() => {
-        if (!groupId || !canControl || !isConnected) return;
-        if (syncState === "waiting") return;
+        if (!activeGroup?.id || !isHost || !connectionState.isConnected) return;
+        if (activeGroup?.syncState === "waiting") return;
 
         const interval = setInterval(() => {
             if (isApplyingRemoteRef.current) return;
@@ -1519,7 +1363,12 @@ export function ListenTogetherProvider({ children }: { children: ReactNode }) {
         }, 5000); // Every 5 seconds
 
         return () => clearInterval(interval);
-    }, [groupId, canControl, isConnected, syncState]);
+    }, [
+        activeGroup?.id,
+        isHost,
+        connectionState.isConnected,
+        activeGroup?.syncState,
+    ]);
 
     const applyOptimisticHostTrackSelection = useCallback(
         (index: number): boolean => {
@@ -1588,14 +1437,19 @@ export function ListenTogetherProvider({ children }: { children: ReactNode }) {
     // Actions — cold path (REST)
     // -----------------------------------------------------------------------
 
-    const createGroupAction = useCallback(
-        async (options?: CreateGroupOptions): Promise<GroupSnapshot | null> => {
+    const startMembership = useCallback(
+        async (
+            action: "create" | "join",
+            request: () => Promise<GroupSnapshot>,
+        ) => {
+            if (!mountedRef.current) return null;
             setListenTogetherMembershipPending(
-                resolveListenTogetherMembershipPendingState("create"),
+                resolveListenTogetherMembershipPendingState(action),
             );
             try {
                 setError(null);
                 const routeOk = await validateSocketRoute();
+                if (!mountedRef.current) return null;
                 if (!routeOk) {
                     setError(
                         "Listen Together needs socket route forwarding. See docs/REVERSE_PROXY_AND_TUNNELS.md.",
@@ -1605,6 +1459,45 @@ export function ListenTogetherProvider({ children }: { children: ReactNode }) {
                     );
                     return null;
                 }
+                const group = await request();
+                if (!mountedRef.current) return null;
+                adoptActiveMembership(group);
+                // A group creator has no server position to adopt.
+                connectSocket(
+                    group.id,
+                    action === "create"
+                        ? { adoptGroupPosition: false }
+                        : undefined,
+                );
+                toast.success(
+                    action === "create" ? "Group created!" : "Joined group!",
+                );
+                return group;
+            } catch (err) {
+                if (!mountedRef.current) return null;
+                const message =
+                    err instanceof Error
+                        ? err.message
+                        : `Failed to ${action} group`;
+                setError(message);
+                toast.error(message);
+                return null;
+            } finally {
+                if (mountedRef.current)
+                    setListenTogetherMembershipPending(false);
+            }
+        },
+        [
+            adoptActiveMembership,
+            connectSocket,
+            mountedRef,
+            setError,
+            validateSocketRoute,
+        ],
+    );
+    const createGroupAction = useCallback(
+        (options?: CreateGroupOptions) =>
+            startMembership("create", async () => {
                 const shouldUseCurrentQueue =
                     options?.useCurrentQueue !== false;
                 let queueTracks: QueueTrackInput[] = [];
@@ -1652,88 +1545,30 @@ export function ListenTogetherProvider({ children }: { children: ReactNode }) {
                     currentTimeMs,
                     isPlaying,
                 });
-
-                if (requestedQueueTrackCount > 500) {
+                if (mountedRef.current && requestedQueueTrackCount > 500) {
                     toast.info(
                         "Listen Together kept the first 500 tracks from the current queue",
                     );
                 }
-
-                adoptActiveMembership(group);
-
-                // The creator has no server position to adopt.
-                connectSocket(group.id, { adoptGroupPosition: false });
-
-                toast.success("Group created!");
                 return group;
-            } catch (err) {
-                const message =
-                    err instanceof Error
-                        ? err.message
-                        : "Failed to create group";
-                setError(message);
-                toast.error(message);
-                return null;
-            } finally {
-                setListenTogetherMembershipPending(
-                    resolveListenTogetherMembershipPendingState(null),
-                );
-            }
-        },
+            }),
         [
             audioState.queue,
             audioState.currentTrack,
             audioState.playbackType,
-            adoptActiveMembership,
-            connectSocket,
-            validateSocketRoute,
+            mountedRef,
+            startMembership,
         ],
     );
-
     const joinGroupAction = useCallback(
-        async (joinCode: string): Promise<GroupSnapshot | null> => {
-            setListenTogetherMembershipPending(
-                resolveListenTogetherMembershipPendingState("join"),
-            );
-            try {
-                setError(null);
-                const routeOk = await validateSocketRoute();
-                if (!routeOk) {
-                    setError(
-                        "Listen Together needs socket route forwarding. See docs/REVERSE_PROXY_AND_TUNNELS.md.",
-                    );
-                    toast.error(
-                        "Listen Together socket route is not configured",
-                    );
-                    return null;
-                }
-                const group = await api.joinListenGroup(joinCode);
-
-                adoptActiveMembership(group);
-
-                // Connect socket — applyGroupState will run on first group:state event
-                connectSocket(group.id);
-
-                toast.success("Joined group!");
-                return group;
-            } catch (err) {
-                const message =
-                    err instanceof Error ? err.message : "Failed to join group";
-                setError(message);
-                toast.error(message);
-                return null;
-            } finally {
-                setListenTogetherMembershipPending(
-                    resolveListenTogetherMembershipPendingState(null),
-                );
-            }
-        },
-        [adoptActiveMembership, connectSocket, validateSocketRoute],
+        (joinCode: string) =>
+            startMembership("join", () => api.joinListenGroup(joinCode)),
+        [startMembership],
     );
 
     const leaveGroupAction = useCallback(async () => {
         const group = activeGroupRef.current;
-        if (!group) return;
+        if (!mountedRef.current || !group) return;
 
         setError(null);
         // Optimistic cleanup first so UI remains responsive even if backend is slow.
@@ -1741,27 +1576,28 @@ export function ListenTogetherProvider({ children }: { children: ReactNode }) {
 
         try {
             await api.leaveListenGroup(group.id);
-            toast.success("Left Listen Together group");
+            if (mountedRef.current) toast.success("Left Listen Together group");
         } catch (err) {
+            if (!mountedRef.current) return;
             const message =
                 err instanceof Error ? err.message : "Failed to leave group";
             setError(message);
             toast.error(`Leave request failed in background: ${message}`);
         }
-    }, [clearActiveMembership]);
+    }, [clearActiveMembership, mountedRef, setError]);
 
-    const clearError = useCallback(() => setError(null), []);
+    const clearError = useCallback(() => setError(null), [setError]);
 
     const recheckSocketRoute = useCallback(async (): Promise<boolean> => {
         const ok = await validateSocketRoute(true);
-        if (ok) {
+        if (mountedRef.current && ok) {
             const group = activeGroupRef.current;
             if (group?.id && !listenTogetherSocket.isConnected) {
                 connectSocket(group.id);
             }
         }
         return ok;
-    }, [connectSocket, validateSocketRoute]);
+    }, [connectSocket, mountedRef, validateSocketRoute]);
     // -----------------------------------------------------------------------
     // Actions — hot path (Socket.IO wrappers)
     // -----------------------------------------------------------------------
@@ -1870,17 +1706,11 @@ export function ListenTogetherProvider({ children }: { children: ReactNode }) {
             activeGroup,
             trackAvailability,
             isInGroup: Boolean(activeGroup),
-            isHost: Boolean(isHost),
-            canControl,
-            canEditQueue,
+            isHost,
+            canControl: isHost,
+            canEditQueue: Boolean(activeGroup),
             isLoading,
-            isConnected,
-            hasConnectedOnce,
-            reconnectAttempt,
-            error,
-            socketRouteStatus,
-            socketRouteError,
-            canUseListenTogether,
+            ...connectionState,
             createGroup: createGroupAction,
             joinGroup: joinGroupAction,
             leaveGroup: leaveGroupAction,
@@ -1900,16 +1730,8 @@ export function ListenTogetherProvider({ children }: { children: ReactNode }) {
             activeGroup,
             trackAvailability,
             isHost,
-            canControl,
-            canEditQueue,
             isLoading,
-            isConnected,
-            hasConnectedOnce,
-            reconnectAttempt,
-            error,
-            socketRouteStatus,
-            socketRouteError,
-            canUseListenTogether,
+            connectionState,
             createGroupAction,
             joinGroupAction,
             leaveGroupAction,
