@@ -61,6 +61,7 @@ describe("Library Songs merged page", () => {
             {
                 id: "local-1",
                 title: "Zulu",
+                fileSize: 4_294_967_297n,
                 origin: "LOCAL",
                 federationPeer: null,
                 album: {
@@ -98,6 +99,9 @@ describe("Library Songs merged page", () => {
             "yt:video-1",
             "local-1",
         ]);
+        expect(JSON.parse(JSON.stringify(page)).tracks[1].fileSize).toBe(
+            4_294_967_297,
+        );
         expect(page.tracks[0]).toEqual(
             expect.objectContaining({
                 album: expect.objectContaining({ matchedInLibrary: false }),

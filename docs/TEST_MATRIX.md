@@ -179,6 +179,11 @@ Programmatic playlist service behavior is covered by
 - `npm --prefix backend test -- --runInBand musicScannerService.scanIdentity.test.ts musicScannerService.processing.test.ts musicScannerService.scanConcurrency.test.ts` covers insert, rescan, size-only changes, concurrent file changes, backfill, moved tracks, discovery ownership, bounded queue admission and optional cover lookup.
 - `npm --prefix backend test -- --runInBand coverArtExtractor.test.ts` covers cached and embedded artwork.
 
+### Recording sizes in API responses
+
+- Run `npm --prefix backend test -- --runInBand recordingBytes.test.ts federatedTrackPayload.test.ts libraryRuntime.catalog.test.ts libraryRuntime.preferencesMedia.test.ts enrichmentMetadataCompat.test.ts` to check numeric JSON, peer playback fields, bounded shuffle reads and metadata overrides.
+- Run `npm --prefix backend test -- --runInBand mixesRuntime.test.ts offlineRuntime.test.ts shareLinksCore.test.ts shareLinksRuntime.test.ts` to check mix order, offline totals, removed recordings and size validation before play counts change.
+
 ### Peer playback
 
 - Run `npm --prefix backend test -- --runInBand audioStreamingService.test.ts federationStreamProxy.test.ts` for cache hits, competing publications, Range misses and streaming limits.

@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "../utils/db";
+import { withNumericFileSize } from "../utils/recordingBytes";
 import { redisClient } from "../utils/redis";
 import { logger } from "../utils/logger";
 import { TRACK_VISIBLE_WHERE } from "../utils/librarySorting";
@@ -90,7 +91,7 @@ async function updateArtist(id: string, data: Record<string, unknown>) {
 }
 
 async function updateTrack(id: string, data: Record<string, unknown>) {
-    return prisma.track.update({
+    const track = await prisma.track.update({
         where: { id },
         data: data as Prisma.TrackUpdateInput,
         include: {
@@ -103,6 +104,7 @@ async function updateTrack(id: string, data: Record<string, unknown>) {
             },
         },
     });
+    return withNumericFileSize(track);
 }
 
 /** Maps defined input fields to non-destructive metadata updates and persists them. */

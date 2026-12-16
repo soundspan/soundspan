@@ -458,6 +458,7 @@ describe("library artist lookup compatibility", () => {
                         {
                             id: "track-1",
                             title: "Owned Track",
+                            fileSize: 4_294_967_297n,
                             album: {
                                 id: "album-1",
                                 title: "Owned Album",
@@ -503,6 +504,7 @@ describe("library artist lookup compatibility", () => {
         expect(res.body.topTracks).toEqual([
             expect.objectContaining({
                 id: "track-1",
+                fileSize: 4_294_967_297,
                 artist: {
                     id: "artist-1",
                     name: "AC/DC",
@@ -530,6 +532,7 @@ describe("library artist lookup compatibility", () => {
                         tracks: [
                             {
                                 id: "track-remaster",
+                                fileSize: 145,
                                 title: libraryTitle,
                                 album: {
                                     id: "album-1",

@@ -268,37 +268,90 @@ function createRes() {
     return res;
 }
 
-describe("enrichment route runtime behavior", () => {
-    const progressHandler = getRouteHandler("/progress", "get");
-    const statusHandler = getRouteHandler("/status", "get");
-    const pauseHandler = getRouteHandler("/pause", "post");
-    const resumeHandler = getRouteHandler("/resume", "post");
-    const stopHandler = getRouteHandler("/stop", "post");
-    const resetArtistsHandler = getRouteHandler("/reset-artists", "post");
-    const resetMoodTagsHandler = getRouteHandler("/reset-mood-tags", "post");
-    const resetAudioAnalysisHandler = getRouteHandler(
-        "/reset-audio-analysis",
-        "post",
-    );
-    const resetVibeEmbeddingsHandler = getRouteHandler(
-        "/reset-vibe-embeddings",
-        "post",
-    );
-    const fullHandler = getRouteHandler("/full", "post");
-    const syncHandler = getRouteHandler("/sync", "post");
-    const settingsGetHandler = getRouteHandler("/settings", "get");
-    const settingsPutHandler = getRouteHandler("/settings", "put");
-    const enrichArtistHandler = getRouteHandler("/artist/:id", "post");
-    const enrichAlbumHandler = getRouteHandler("/album/:id", "post");
-    const startHandler = getRouteHandler("/start", "post");
-    const failuresGetHandler = getRouteHandler("/failures", "get");
-    const failureCountsHandler = getRouteHandler("/failures/counts", "get");
-    const reconcileFailuresHandler = getRouteHandler(
-        "/failures/reconcile",
-        "post",
-    );
-    const retryHandler = getRouteHandler("/retry", "post");
-    const skipHandler = getRouteHandler("/skip", "post");
+function primeEnrichmentJobs() {
+    jest.clearAllMocks();
+    config.features.audioAnalysis = true;
+    mockGetEnrichmentProgress.mockResolvedValue({
+        artists: { processed: 1, total: 10 },
+    });
+    mockGetState.mockResolvedValue({
+        status: "running",
+        currentPhase: "artists",
+    });
+    mockPause.mockResolvedValue({ status: "paused" });
+    mockResume.mockResolvedValue({ status: "running" });
+    mockStop.mockResolvedValue({ status: "stopping" });
+    mockRedisDel.mockResolvedValue(undefined);
+    mockRunFullEnrichment.mockResolvedValue({
+        artists: 0,
+        tracks: 0,
+        audioQueued: 0,
+    });
+    mockReRunArtistsOnly.mockResolvedValue({ count: 3 });
+    mockReRunMoodTagsOnly.mockResolvedValue({ count: 5 });
+    mockReRunAudioAnalysisOnly.mockResolvedValue(6);
+    mockReRunVibeEmbeddingsOnly.mockResolvedValue(7);
+    mockTriggerEnrichmentNow.mockResolvedValue({ queued: 11 });
+    mockGetSettings.mockResolvedValue({
+        enabled: true,
+    });
+    mockUpdateSettings.mockResolvedValue({
+        enabled: false,
+    });
+    mockEnrichArtist.mockResolvedValue({
+        confidence: 0.9,
+        provider: "mock",
+    });
+    mockApplyArtistEnrichment.mockResolvedValue(undefined);
+    mockEnrichAlbum.mockResolvedValue({
+        confidence: 0.8,
+        provider: "mock",
+    });
+    mockApplyAlbumEnrichment.mockResolvedValue(undefined);
+    mockSystemSettingsFindUnique.mockResolvedValue({
+        autoEnrichMetadata: true,
+    });
+}
+
+function primeEnrichmentRecords() {
+    mockGetFailures.mockResolvedValue({ failures: [], total: 0 });
+    mockGetFailureCounts.mockResolvedValue({
+        artist: 1,
+        track: 2,
+        audio: 3,
+    });
+    mockReconcileWithLiveState.mockResolvedValue({
+        resolved: 4,
+        checked: 9,
+    });
+    mockResetRetryCount.mockResolvedValue(undefined);
+    mockGetFailure.mockResolvedValue(null);
+    mockResolveFailures.mockResolvedValue(undefined);
+    mockSkipFailures.mockResolvedValue(2);
+    mockClearAllFailures.mockResolvedValue(2);
+    mockDeleteFailures.mockResolvedValue(1);
+    mockArtistFindUnique.mockResolvedValue({ id: "artist-1" });
+    mockArtistUpdate.mockResolvedValue(undefined);
+    mockAlbumFindUnique.mockResolvedValue(null);
+    mockAlbumUpdate.mockResolvedValue(undefined);
+    mockOwnedAlbumDeleteMany.mockResolvedValue({ count: 0 });
+    mockOwnedAlbumUpsert.mockResolvedValue({});
+    mockTrackFindUnique.mockResolvedValue({ id: "track-1" });
+    mockTrackFindFirst.mockResolvedValue({ id: "track-1" });
+    mockTrackUpdate.mockResolvedValue(undefined);
+    mockGetSystemSettings.mockResolvedValue({ enrichmentConcurrency: 2 });
+    mockSystemSettingsUpsert.mockResolvedValue({});
+    mockArtistFindFirst.mockResolvedValue(null);
+    mockMusicBrainzSearchArtist.mockResolvedValue([]);
+    mockMusicBrainzSearchReleaseGroups.mockResolvedValue([]);
+}
+
+beforeEach(() => {
+    primeEnrichmentJobs();
+    primeEnrichmentRecords();
+});
+
+describe("enrichment routes / MusicBrainz search", () => {
     const searchArtistsHandler = getRouteHandler(
         "/search/musicbrainz/artists",
         "get",
@@ -307,109 +360,6 @@ describe("enrichment route runtime behavior", () => {
         "/search/musicbrainz/release-groups",
         "get",
     );
-    const failuresClearHandler = getRouteHandler("/failures", "delete");
-    const failureDeleteHandler = getRouteHandler("/failures/:id", "delete");
-    const resetArtistMetadataHandler = getRouteHandler(
-        "/artists/:id/reset",
-        "post",
-    );
-    const updateArtistMetadataHandler = getRouteHandler(
-        "/artists/:id/metadata",
-        "put",
-    );
-    const updateAlbumMetadataHandler = getRouteHandler(
-        "/albums/:id/metadata",
-        "put",
-    );
-    const updateTrackMetadataHandler = getRouteHandler(
-        "/tracks/:id/metadata",
-        "put",
-    );
-    const resetAlbumMetadataHandler = getRouteHandler(
-        "/albums/:id/reset",
-        "post",
-    );
-    const concurrencyGetHandler = getRouteHandler("/concurrency", "get");
-    const concurrencyPutHandler = getRouteHandler("/concurrency", "put");
-    const resetTrackMetadataHandler = getRouteHandler(
-        "/tracks/:id/reset",
-        "post",
-    );
-
-    beforeEach(() => {
-        jest.clearAllMocks();
-        config.features.audioAnalysis = true;
-        mockGetEnrichmentProgress.mockResolvedValue({
-            artists: { processed: 1, total: 10 },
-        });
-        mockGetState.mockResolvedValue({
-            status: "running",
-            currentPhase: "artists",
-        });
-        mockPause.mockResolvedValue({ status: "paused" });
-        mockResume.mockResolvedValue({ status: "running" });
-        mockStop.mockResolvedValue({ status: "stopping" });
-        mockRedisDel.mockResolvedValue(undefined);
-        mockRunFullEnrichment.mockResolvedValue({
-            artists: 0,
-            tracks: 0,
-            audioQueued: 0,
-        });
-        mockReRunArtistsOnly.mockResolvedValue({ count: 3 });
-        mockReRunMoodTagsOnly.mockResolvedValue({ count: 5 });
-        mockReRunAudioAnalysisOnly.mockResolvedValue(6);
-        mockReRunVibeEmbeddingsOnly.mockResolvedValue(7);
-        mockTriggerEnrichmentNow.mockResolvedValue({ queued: 11 });
-        mockGetSettings.mockResolvedValue({
-            enabled: true,
-        });
-        mockUpdateSettings.mockResolvedValue({
-            enabled: false,
-        });
-        mockEnrichArtist.mockResolvedValue({
-            confidence: 0.9,
-            provider: "mock",
-        });
-        mockApplyArtistEnrichment.mockResolvedValue(undefined);
-        mockEnrichAlbum.mockResolvedValue({
-            confidence: 0.8,
-            provider: "mock",
-        });
-        mockApplyAlbumEnrichment.mockResolvedValue(undefined);
-        mockSystemSettingsFindUnique.mockResolvedValue({
-            autoEnrichMetadata: true,
-        });
-        mockGetFailures.mockResolvedValue({ failures: [], total: 0 });
-        mockGetFailureCounts.mockResolvedValue({
-            artist: 1,
-            track: 2,
-            audio: 3,
-        });
-        mockReconcileWithLiveState.mockResolvedValue({
-            resolved: 4,
-            checked: 9,
-        });
-        mockResetRetryCount.mockResolvedValue(undefined);
-        mockGetFailure.mockResolvedValue(null);
-        mockResolveFailures.mockResolvedValue(undefined);
-        mockSkipFailures.mockResolvedValue(2);
-        mockClearAllFailures.mockResolvedValue(2);
-        mockDeleteFailures.mockResolvedValue(1);
-        mockArtistFindUnique.mockResolvedValue({ id: "artist-1" });
-        mockArtistUpdate.mockResolvedValue(undefined);
-        mockAlbumFindUnique.mockResolvedValue(null);
-        mockAlbumUpdate.mockResolvedValue(undefined);
-        mockOwnedAlbumDeleteMany.mockResolvedValue({ count: 0 });
-        mockOwnedAlbumUpsert.mockResolvedValue({});
-        mockTrackFindUnique.mockResolvedValue({ id: "track-1" });
-        mockTrackFindFirst.mockResolvedValue({ id: "track-1" });
-        mockTrackUpdate.mockResolvedValue(undefined);
-        mockGetSystemSettings.mockResolvedValue({ enrichmentConcurrency: 2 });
-        mockSystemSettingsUpsert.mockResolvedValue({});
-        mockArtistFindFirst.mockResolvedValue(null);
-        mockMusicBrainzSearchArtist.mockResolvedValue([]);
-        mockMusicBrainzSearchReleaseGroups.mockResolvedValue([]);
-    });
 
     it("validates musicbrainz artist search query length", async () => {
         const res = createRes();
@@ -562,6 +512,27 @@ describe("enrichment route runtime behavior", () => {
         expect(res.body).toEqual({ error: "Search failed" });
         expect(JSON.stringify(res.body)).not.toContain("release service down");
     });
+});
+
+describe("enrichment routes / runtime controls", () => {
+    const progressHandler = getRouteHandler("/progress", "get");
+    const statusHandler = getRouteHandler("/status", "get");
+    const pauseHandler = getRouteHandler("/pause", "post");
+    const resumeHandler = getRouteHandler("/resume", "post");
+    const stopHandler = getRouteHandler("/stop", "post");
+    const resetArtistsHandler = getRouteHandler("/reset-artists", "post");
+    const resetMoodTagsHandler = getRouteHandler("/reset-mood-tags", "post");
+    const resetAudioAnalysisHandler = getRouteHandler(
+        "/reset-audio-analysis",
+        "post",
+    );
+    const resetVibeEmbeddingsHandler = getRouteHandler(
+        "/reset-vibe-embeddings",
+        "post",
+    );
+    const fullHandler = getRouteHandler("/full", "post");
+    const syncHandler = getRouteHandler("/sync", "post");
+    const settingsGetHandler = getRouteHandler("/settings", "get");
 
     it("returns enrichment progress payload", async () => {
         const res = createRes();
@@ -828,6 +799,14 @@ describe("enrichment route runtime behavior", () => {
         expect(errorRes.body).toEqual({ error: "Failed to start sync" });
         expect(JSON.stringify(errorRes.body)).not.toContain("queue busy");
     });
+});
+
+describe("enrichment routes / settings and enrichment", () => {
+    const settingsGetHandler = getRouteHandler("/settings", "get");
+    const settingsPutHandler = getRouteHandler("/settings", "put");
+    const enrichArtistHandler = getRouteHandler("/artist/:id", "post");
+    const enrichAlbumHandler = getRouteHandler("/album/:id", "post");
+    const startHandler = getRouteHandler("/start", "post");
 
     it("reads and writes per-user enrichment settings", async () => {
         const getRes = createRes();
@@ -1048,6 +1027,23 @@ describe("enrichment route runtime behavior", () => {
             message: "Library enrichment started in background",
         });
     });
+});
+
+describe("enrichment routes / failure handling", () => {
+    const failuresGetHandler = getRouteHandler("/failures", "get");
+    const failureCountsHandler = getRouteHandler("/failures/counts", "get");
+    const reconcileFailuresHandler = getRouteHandler(
+        "/failures/reconcile",
+        "post",
+    );
+    const retryHandler = getRouteHandler("/retry", "post");
+    const skipHandler = getRouteHandler("/skip", "post");
+    const failuresClearHandler = getRouteHandler("/failures", "delete");
+    const failureDeleteHandler = getRouteHandler("/failures/:id", "delete");
+    const resetArtistMetadataHandler = getRouteHandler(
+        "/artists/:id/reset",
+        "post",
+    );
 
     it("maps failure list filters and handles failure list errors", async () => {
         const req = {
@@ -1428,6 +1424,36 @@ describe("enrichment route runtime behavior", () => {
         expect(res.body).toEqual({ error: "Failed to delete failure" });
         expect(JSON.stringify(res.body)).not.toContain("delete failed");
     });
+});
+
+describe("enrichment routes / concurrency and metadata", () => {
+    const retryHandler = getRouteHandler("/retry", "post");
+    const resetArtistMetadataHandler = getRouteHandler(
+        "/artists/:id/reset",
+        "post",
+    );
+    const updateArtistMetadataHandler = getRouteHandler(
+        "/artists/:id/metadata",
+        "put",
+    );
+    const updateAlbumMetadataHandler = getRouteHandler(
+        "/albums/:id/metadata",
+        "put",
+    );
+    const updateTrackMetadataHandler = getRouteHandler(
+        "/tracks/:id/metadata",
+        "put",
+    );
+    const resetAlbumMetadataHandler = getRouteHandler(
+        "/albums/:id/reset",
+        "post",
+    );
+    const concurrencyGetHandler = getRouteHandler("/concurrency", "get");
+    const concurrencyPutHandler = getRouteHandler("/concurrency", "put");
+    const resetTrackMetadataHandler = getRouteHandler(
+        "/tracks/:id/reset",
+        "post",
+    );
 
     it("reads concurrency settings and estimated throughput", async () => {
         const res = createRes();
@@ -1527,7 +1553,10 @@ describe("enrichment route runtime behavior", () => {
             },
         };
         mockTrackFindFirst.mockResolvedValueOnce({ id: "track-1" });
-        mockTrackUpdate.mockResolvedValueOnce(track);
+        mockTrackUpdate.mockResolvedValueOnce({
+            ...track,
+            fileSize: 2_147_483_648n,
+        });
 
         const res = createRes();
         await resetTrackMetadataHandler(
@@ -1569,7 +1598,7 @@ describe("enrichment route runtime behavior", () => {
         expect(res.statusCode).toBe(200);
         expect(res.body).toEqual({
             message: "Track metadata reset to original values",
-            track,
+            track: { ...track, fileSize: 2_147_483_648 },
         });
     });
 
@@ -1794,7 +1823,10 @@ describe("enrichment route runtime behavior", () => {
                 },
             },
         };
-        mockTrackUpdate.mockResolvedValueOnce(track);
+        mockTrackUpdate.mockResolvedValueOnce({
+            ...track,
+            fileSize: 2_147_483_648n,
+        });
 
         const res = createRes();
         await updateTrackMetadataHandler(
@@ -1829,7 +1861,7 @@ describe("enrichment route runtime behavior", () => {
             },
         });
         expect(res.statusCode).toBe(200);
-        expect(res.body).toEqual(track);
+        expect(res.body).toEqual({ ...track, fileSize: 2_147_483_648 });
     });
 
     it("returns 500 when track metadata override fails", async () => {

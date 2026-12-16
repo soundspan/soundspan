@@ -7,6 +7,7 @@ import {
 import { asyncHandler } from "../../middleware/asyncHandler";
 import { prisma, Prisma } from "../../utils/db";
 import { logger } from "../../utils/logger";
+import { withFederatedTrackPlayback } from "../../services/federatedTrackPayload";
 import path from "path";
 import fs from "fs";
 import { config } from "../../config";
@@ -471,20 +472,9 @@ type AlbumWithTracks = NonNullable<
 type AlbumDetailRequest = Request<{ id: string }>;
 
 function formatLocalAlbumTracks(album: AlbumWithTracks) {
-    return album.tracks.map(({ federationPeer, ...track }) => ({
-        ...track,
-        ...(track.origin === "FEDERATED" && federationPeer
-            ? {
-                  source: "federated" as const,
-                  streamSource: "peer" as const,
-                  peer: {
-                      id: federationPeer.id,
-                      name: federationPeer.name,
-                      online: federationPeer.outboundStatus === "ACTIVE",
-                  },
-              }
-            : {}),
-    }));
+    return album.tracks.map(({ federationPeer, ...track }) =>
+        withFederatedTrackPlayback(track, federationPeer),
+    );
 }
 
 function formatTidalAlbumTracks(album: AlbumWithTracks) {

@@ -11,6 +11,8 @@ import fs from "fs";
 import { config } from "../../config";
 import { type Quality as StreamingQuality } from "../../services/audioStreaming";
 import { shuffleArray } from "../../utils/shuffle";
+import { withNumericFileSize } from "../../utils/recordingBytes";
+import { parseBoundedInt } from "../../utils/queryParams";
 import {
     applyTrackPreferenceOrderBias,
     applyTrackPreferenceSimilarityBias,
@@ -776,6 +778,27 @@ export async function handleGetLikedTracks(req: Request, res: Response) {
 
 tracksBrowseRouter.get("/liked", asyncHandler(handleGetLikedTracks));
 
+async function sampleShuffleIds(limit: number, pivot: number) {
+    // Walk the indexed random column from the pivot and wrap once if needed.
+    const where = { ...TRACK_VISIBLE_WHERE, ...TRACK_BROWSE_WHERE };
+    const ids = await prisma.track.findMany({
+        where: { ...where, random: { gte: pivot } },
+        orderBy: { random: "asc" },
+        take: limit,
+        select: { id: true },
+    });
+    if (ids.length < limit) {
+        const remaining = await prisma.track.findMany({
+            where: { ...where, random: { lt: pivot } },
+            orderBy: { random: "asc" },
+            take: limit - ids.length,
+            select: { id: true },
+        });
+        ids.push(...remaining);
+    }
+    return ids.map((row) => row.id);
+}
+
 /**
  * @openapi
  * /api/library/tracks/shuffle:
@@ -813,11 +836,7 @@ tracksBrowseRouter.get("/liked", asyncHandler(handleGetLikedTracks));
  * Handles GET /api/library/tracks/shuffle.
  */
 export async function handleGetShuffledTracks(req: Request, res: Response) {
-    const { limit: limitParam = "100" } = req.query;
-    const limit = Math.min(
-        parseInt(limitParam as string, 10) || 100,
-        MAX_LIMIT,
-    );
+    const limit = parseBoundedInt(req.query.limit, 0, 0, MAX_LIMIT) || 100;
 
     // Get total count of tracks
     const totalTracks = await prisma.track.count({
@@ -828,103 +847,30 @@ export async function handleGetShuffledTracks(req: Request, res: Response) {
         return res.json({ tracks: [], total: 0 });
     }
 
-    // For small libraries, fetch all and shuffle in memory
-    // For large libraries, use database-level randomization for memory efficiency
-    let tracksData;
-    if (totalTracks <= limit) {
-        // Fetch all tracks and shuffle
-        tracksData = await prisma.track.findMany({
-            where: { ...TRACK_VISIBLE_WHERE, ...TRACK_BROWSE_WHERE },
-            include: {
-                album: {
-                    include: {
-                        artist: {
-                            select: {
-                                id: true,
-                                name: true,
-                            },
-                        },
-                    },
-                },
-            },
-        });
-        tracksData = shuffleArray(tracksData);
-    } else {
-        // For large libraries, sample via the indexed persisted `random`
-        // column (F15) instead of a full-table ORDER BY RANDOM() scan+sort.
-        // Pick a uniform pivot in [0, 1) and take the next `limit` rows by
-        // random value ascending from that pivot — this can use the btree
-        // index on Track.random. If the pivot lands near 1.0, fewer than
-        // `limit` rows sort at/above it; top up by wrapping around to the
-        // start of the range (random < pivot) for the remainder.
-        const pivot = Math.random();
-        const randomIds = await prisma.track.findMany({
-            where: {
-                ...TRACK_VISIBLE_WHERE,
-                ...TRACK_BROWSE_WHERE,
-                random: { gte: pivot },
-            },
-            orderBy: { random: "asc" },
-            take: limit,
-            select: { id: true },
-        });
-
-        if (randomIds.length < limit) {
-            const remaining = limit - randomIds.length;
-            const topUpIds = await prisma.track.findMany({
-                where: {
-                    ...TRACK_VISIBLE_WHERE,
-                    ...TRACK_BROWSE_WHERE,
-                    random: { lt: pivot },
-                },
-                orderBy: { random: "asc" },
-                take: remaining,
-                select: { id: true },
-            });
-            randomIds.push(...topUpIds);
-        }
-
-        // Then fetch full track data for selected IDs
-        tracksData = await prisma.track.findMany({
-            where: {
-                ...TRACK_VISIBLE_WHERE,
-                ...TRACK_BROWSE_WHERE,
-                id: { in: randomIds.map((r) => r.id) },
-            },
-            include: {
-                album: {
-                    include: {
-                        artist: {
-                            select: {
-                                id: true,
-                                name: true,
-                            },
-                        },
-                    },
-                },
-            },
-        });
-
-        // Shuffle the result: findMany-by-id doesn't preserve the sampled
-        // order anyway, and this also breaks the within-page adjacency
-        // correlation inherent to a persisted random column — two tracks
-        // with nearby `random` values would otherwise co-appear in the
-        // same page more often than chance.
-        for (let i = tracksData.length - 1; i > 0; i--) {
-            const j = Math.floor(Math.random() * (i + 1));
-            [tracksData[i], tracksData[j]] = [tracksData[j], tracksData[i]];
-        }
-    }
-
-    // Add coverArt field to albums
-    const tracks = tracksData.slice(0, limit).map((track) => ({
-        ...track,
-        album: {
-            ...track.album,
-            coverArt: track.album.coverUrl,
+    const ids =
+        totalTracks > limit
+            ? await sampleShuffleIds(limit, Math.random())
+            : null;
+    const rows = await prisma.track.findMany({
+        where: {
+            ...TRACK_VISIBLE_WHERE,
+            ...TRACK_BROWSE_WHERE,
+            ...(ids ? { id: { in: ids } } : {}),
         },
-    }));
-
+        take: limit,
+        include: {
+            album: {
+                include: { artist: { select: { id: true, name: true } } },
+            },
+        },
+    });
+    // Break adjacency between tracks with nearby persisted random values.
+    const tracks = shuffleArray(rows)
+        .slice(0, limit)
+        .map((track) => ({
+            ...withNumericFileSize(track),
+            album: { ...track.album, coverArt: track.album.coverUrl },
+        }));
     res.json({ tracks, total: totalTracks });
 }
 

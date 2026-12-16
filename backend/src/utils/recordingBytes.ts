@@ -1,0 +1,29 @@
+/** A nonnegative integer that has not lost precision on input. */
+export function isByteCount(value: unknown): value is bigint | number {
+    return typeof value === "bigint"
+        ? value >= 0n
+        : typeof value === "number" &&
+              Number.isSafeInteger(value) &&
+              value >= 0;
+}
+
+/** Preserve exact counts for persistence, comparisons and totals. */
+export function exactBytes(value: bigint | number): bigint {
+    if (!isByteCount(value)) throw new RangeError("Invalid byte count");
+    return BigInt(value);
+}
+
+/** Keep numeric clients compatible without silently rounding a stored size. */
+export function numericBytes(value: bigint | number): number {
+    if (!isByteCount(value) || value > Number.MAX_SAFE_INTEGER)
+        throw new RangeError("Byte count exceeds the supported numeric range");
+    return Number(value);
+}
+
+/** Project a database track to its numeric wire format without changing the row. */
+export function withNumericFileSize<T extends { fileSize: number | bigint }>(
+    row: T,
+) {
+    const { fileSize, ...rest } = row;
+    return { ...rest, fileSize: numericBytes(fileSize) };
+}

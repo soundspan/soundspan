@@ -509,6 +509,7 @@ describe("share links routes integration", () => {
             }),
             resource: {
                 id: "track-1",
+                fileSize: 4_294_967_297,
                 title: "Track One",
                 album: {
                     id: "album-1",
@@ -518,6 +519,7 @@ describe("share links routes integration", () => {
             prime: () =>
                 mockTrackFindUnique.mockResolvedValueOnce({
                     id: "track-1",
+                    fileSize: 4_294_967_297n,
                     title: "Track One",
                     album: {
                         id: "album-1",
@@ -551,6 +553,7 @@ describe("share links routes integration", () => {
             );
             mockTrackFindUnique.mockResolvedValueOnce({
                 id: "track-1",
+                fileSize: 1_200,
                 title: "Track One",
                 album: {
                     id: "album-1",
@@ -585,6 +588,7 @@ describe("share links routes integration", () => {
             );
             mockTrackFindUnique.mockResolvedValueOnce({
                 id: "track-1",
+                fileSize: 1_200,
                 title: "Track One",
                 album: {
                     id: "album-1",
@@ -918,6 +922,7 @@ describe("share links routes integration", () => {
                     sort: 1,
                     track: {
                         id: "track-1",
+                        fileSize: 2_147_483_648n,
                         title: "Track One",
                         duration: 180,
                         album: {
@@ -936,6 +941,7 @@ describe("share links routes integration", () => {
 
         expect(res.status).toBe(200);
         const item = res.body.resource.items[0];
+        expect(item.track.fileSize).toBe(2_147_483_648);
         expect(item).not.toHaveProperty("trackTidal");
         expect(item).not.toHaveProperty("trackYtMusic");
     });

@@ -158,18 +158,9 @@ import {
 } from "./libraryRuntime.helpers";
 
 describe("library catalog list runtime coverage", () => {
-    const recentlyListenedHandler = getHandler("get", "/recently-listened");
-    const recentlyAddedHandler = getHandler("get", "/recently-added");
-    const artistsHandler = getHandler("get", "/artists");
-    const artistByIdHandler = getHandler("get", "/artists/:id");
-    const albumsHandler = getHandler("get", "/albums");
-    const albumByIdHandler = getHandler("get", "/albums/:id");
-    const tracksHandler = getHandler("get", "/tracks");
-    const likedPlaylistHandler = getHandler("get", "/liked");
     const shuffleHandler = getHandler("get", "/tracks/shuffle");
     const coverArtHandler = getFinalHandler("get", "/cover-art{/:id}");
     const albumCoverHandler = getFinalHandler("get", "/album-cover/:mbid");
-    const coverArtColorsHandler = getFinalHandler("get", "/cover-art-colors");
     const trackPreferenceHandler = getHandler("get", "/tracks/:id/preference");
     const setTrackPreferenceHandler = getHandler(
         "post",
@@ -184,9 +175,6 @@ describe("library catalog list runtime coverage", () => {
     const deleteTrackHandler = getHandler("delete", "/tracks/:id", 1);
     const deleteAlbumHandler = getHandler("delete", "/albums/:id", 1);
     const deleteArtistHandler = getHandler("delete", "/artists/:id", 1);
-    const genresHandler = getHandler("get", "/genres");
-    const decadesHandler = getHandler("get", "/decades");
-    const radioHandler = getHandler("get", "/radio");
 
     beforeEach(() => {
         jest.clearAllMocks();
@@ -411,27 +399,52 @@ describe("library catalog list runtime coverage", () => {
         expect(mockTrackFindMany).not.toHaveBeenCalled();
     });
 
+    it.each([
+        ["-500000", 100],
+        ["0", 100],
+        ["25000", 10000],
+    ] as const)(
+        "bounds shuffle reads for limit %s",
+        async (limit, expected) => {
+            mockTrackCount.mockResolvedValueOnce(25_001);
+            mockTrackFindMany.mockResolvedValue([]);
+            await shuffleHandler({ query: { limit } }, createRes());
+            expect(mockTrackFindMany).toHaveBeenNthCalledWith(
+                1,
+                expect.objectContaining({ take: expected }),
+            );
+        },
+    );
+
     it("shuffles small libraries fully in memory", async () => {
         mockTrackCount.mockResolvedValueOnce(2);
         mockTrackFindMany.mockResolvedValueOnce([
             {
                 id: "track-1",
                 title: "Track 1",
+                fileSize: 2_147_483_648n,
                 album: { id: "album-1", title: "A1", coverUrl: "c1.jpg" },
             },
             {
                 id: "track-2",
                 title: "Track 2",
+                fileSize: 190,
                 album: { id: "album-2", title: "A2", coverUrl: "c2.jpg" },
             },
         ]);
         const smallReq = { query: { limit: "5" } } as any;
         const smallRes = createRes();
         await shuffleHandler(smallReq, smallRes);
+        expect(mockTrackFindMany).toHaveBeenCalledWith(
+            expect.objectContaining({ take: 5 }),
+        );
         expect(mockShuffleArray).toHaveBeenCalled();
         expect(smallRes.statusCode).toBe(200);
         expect(smallRes.body.total).toBe(2);
         expect(smallRes.body.tracks[0].album.coverArt).toBe("c1.jpg");
+        expect(
+            JSON.parse(JSON.stringify(smallRes.body)).tracks[0].fileSize,
+        ).toBe(2_147_483_648);
     });
 
     it("routes the totalTracks === limit boundary to the small-library in-memory branch", async () => {
@@ -441,6 +454,7 @@ describe("library catalog list runtime coverage", () => {
         const five = Array.from({ length: 5 }, (_, i) => ({
             id: `track-${i + 1}`,
             title: `Track ${i + 1}`,
+            fileSize: 190,
             album: {
                 id: `album-${i + 1}`,
                 title: `A${i + 1}`,
@@ -479,11 +493,13 @@ describe("library catalog list runtime coverage", () => {
                 {
                     id: "track-9",
                     title: "Track 9",
+                    fileSize: 4_294_967_297n,
                     album: { id: "album-9", title: "A9", coverUrl: "c9.jpg" },
                 },
                 {
                     id: "track-8",
                     title: "Track 8",
+                    fileSize: 190,
                     album: { id: "album-8", title: "A8", coverUrl: "c8.jpg" },
                 },
             ]);
@@ -491,6 +507,10 @@ describe("library catalog list runtime coverage", () => {
         const largeRes = createRes();
 
         await shuffleHandler(largeReq, largeRes);
+        expect(mockShuffleArray).toHaveBeenCalledTimes(1);
+        expect(JSON.parse(JSON.stringify(largeRes.body)).tracks).toContainEqual(
+            expect.objectContaining({ id: "track-9", fileSize: 4_294_967_297 }),
+        );
 
         // Pure Prisma now — no raw SQL site left in this handler.
         expect(mockPrismaQueryRaw).not.toHaveBeenCalled();
@@ -543,16 +563,19 @@ describe("library catalog list runtime coverage", () => {
                 {
                     id: "track-1",
                     title: "T1",
+                    fileSize: 190,
                     album: { id: "a1", title: "A1", coverUrl: "c1.jpg" },
                 },
                 {
                     id: "track-2",
                     title: "T2",
+                    fileSize: 190,
                     album: { id: "a2", title: "A2", coverUrl: "c2.jpg" },
                 },
                 {
                     id: "track-3",
                     title: "T3",
+                    fileSize: 190,
                     album: { id: "a3", title: "A3", coverUrl: "c3.jpg" },
                 },
             ]);

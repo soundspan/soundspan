@@ -1,5 +1,6 @@
 import type { Prisma as PrismaTypes } from "@prisma/client";
 import { prisma } from "../../utils/db";
+import { withNumericFileSize } from "../../utils/recordingBytes";
 import {
     TRACK_SORT_MAP,
     TRACK_VISIBLE_WHERE,
@@ -45,7 +46,7 @@ function trackPageOrder(sortBy: string, albumId: string | undefined) {
 export function formatLibraryTrackRow(row: LibraryTrackRow) {
     const { federationPeer, ...track } = row;
     return {
-        ...track,
+        ...withNumericFileSize(track),
         source: track.origin === "FEDERATED" ? "federated" : "local",
         ...(track.origin === "FEDERATED"
             ? { streamSource: "peer" as const }
