@@ -152,6 +152,22 @@ async function publishPreferences(
     emitUserSettingsUpdated();
 }
 
+function refreshQuality(
+    client: QueryClient,
+    before: Confirmed,
+    after: Confirmed,
+) {
+    // Reset also notifies paused players. The settings save does not wait on a probe.
+    const refresh = (source: "playback" | "tidal" | "youtube") =>
+        void client.resetQueries({
+            queryKey: queryKeys.playbackQuality(after.userId, source),
+        });
+    if (before.playbackQuality !== after.playbackQuality) refresh("playback");
+    if (before.tidalStreamingQuality !== after.tidalStreamingQuality)
+        refresh("tidal");
+    if (before.ytMusicQuality !== after.ytMusicQuality) refresh("youtube");
+}
+
 async function savePreferences(
     client: QueryClient,
     saved: Snapshot,
@@ -164,6 +180,7 @@ async function savePreferences(
     const confirmed: Confirmed = await api.updateSettings(draft);
     if (!current() || confirmed.userId !== userId)
         throw new Error("Unconfirmed listener settings");
+    refreshQuality(client, saved.values, confirmed);
     await publishPreferences(client, userId, confirmed, current);
     return confirmed;
 }

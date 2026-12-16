@@ -220,6 +220,16 @@ export const queryKeys = {
         ["vibe", "map", "anchors", trackId] as const,
     vibeCalibration: () => ["vibe", "calibration"] as const,
 
+    // Source file, playback representation and connection-specific player readings.
+    playbackQuality: (
+        userId: string,
+        source: "youtube" | "tidal" | "local" | "playback",
+        target?: object | null,
+    ) =>
+        target === undefined
+            ? (["playback-quality", userId, source] as const)
+            : (["playback-quality", userId, source, target] as const),
+
     // Player overlay related-content
     playerRelatedTracks: (trackId: string | undefined) =>
         ["player-related-tracks", trackId] as const,

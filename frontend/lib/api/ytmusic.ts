@@ -1,3 +1,5 @@
+import { isVideoId } from "../providerIds";
+import { readYouTubeQuality } from "./playbackQuality";
 import { readYtMusicMixes } from "./providerBrowse";
 import type { CanonicalMediaSearchResult } from "@soundspan/media-metadata-contract";
 import { type ApiClientConstructor } from "./core";
@@ -148,27 +150,26 @@ export function WithYtMusic<TBase extends ApiClientConstructor>(Base: TBase) {
             return url;
         }
 
-        /**
-         * Fetch stream metadata (bitrate, codec, etc.) for a YouTube Music
-         * video. Used by the player UI to display quality information.
-         */
+        /** Read quality from the selected playback route. Public playback is the default. */
         async getYtMusicStreamInfo(
             videoId: string,
             quality?: string,
-        ): Promise<{
-            videoId: string;
-            abr: number;
-            acodec: string;
-            duration: number;
-            content_type: string;
-        }> {
-            const params = new URLSearchParams();
-            if (quality) params.set("quality", quality);
-            const qs = params.toString();
-            const suffix = qs ? `?${qs}` : "";
-            // Use the public endpoint (no per-user YT Music OAuth required) —
-            // consistent with stream-public used for playback.
-            return this.get(`/ytmusic/stream-info-public/${videoId}${suffix}`);
+            options?: { signal?: AbortSignal; usePublic?: boolean },
+        ) {
+            if (!isVideoId(videoId))
+                throw new Error("Invalid video identifier");
+            const endpoint =
+                options?.usePublic === false
+                    ? "stream-info"
+                    : "stream-info-public";
+            const suffix = quality
+                ? "?" + new URLSearchParams({ quality })
+                : "";
+            const data = await this.request<unknown>(
+                `/ytmusic/${endpoint}/${encodeURIComponent(videoId)}${suffix}`,
+                { signal: options?.signal },
+            );
+            return readYouTubeQuality(data, videoId);
         }
     }
     return YtMusicApi;

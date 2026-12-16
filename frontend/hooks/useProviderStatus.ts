@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
@@ -60,7 +60,8 @@ export function useProviderStatus(
     {
         enabled = true,
         requireLink = false,
-    }: { enabled?: boolean; requireLink?: boolean } = {},
+        trackId,
+    }: { enabled?: boolean; requireLink?: boolean; trackId?: string } = {},
 ) {
     const { user, isAuthenticated, isLoading } = useAuth();
     const userId = (isAuthenticated && user?.id) || "";
@@ -78,10 +79,22 @@ export function useProviderStatus(
     const checking =
         result.isFetching && (personal || result.data === undefined);
     const status = userId && !checking ? (result.data ?? undefined) : undefined;
+    const available = isRemoteProviderConnected(status, personal);
+    const previousTrack = useRef(trackId);
+    const stale = !!trackId && result.isStale;
+    const refresh = result.refetch;
+    // A long-lived player can span a provider outage. Retry once on the next
+    // track after a negative result expires. Mini and full views share the read.
+    useEffect(() => {
+        if (previousTrack.current === trackId) return;
+        previousTrack.current = trackId;
+        if (enabled && userId && stale && !available && !checking)
+            void refresh({ cancelRefetch: false });
+    }, [available, checking, enabled, refresh, stale, trackId, userId]);
     return {
         userId,
         status,
-        available: isRemoteProviderConnected(status, personal),
+        available,
         isStatusResolved: !isLoading && (!userId || !checking),
         checkedAt: result.dataUpdatedAt,
     };
@@ -102,6 +115,9 @@ export function useRefreshProviderStatus(provider: StreamingProvider) {
         });
         client.removeQueries({
             queryKey: queryKeys.providerMatches(provider, userId),
+        });
+        client.removeQueries({
+            queryKey: queryKeys.playbackQuality(userId, provider),
         });
         void client.resetQueries({
             queryKey: statusKey[provider](userId),

@@ -38,6 +38,8 @@ function playerResponse(path: string) {
         case `/api/library/tracks/${track.id}/audio-info`:
             return {
                 codec: "FLAC",
+                bitrate: null,
+                channels: null,
                 bitDepth: 24,
                 sampleRate: 192000,
                 lossless: true,
