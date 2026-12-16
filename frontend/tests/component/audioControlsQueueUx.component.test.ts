@@ -468,6 +468,54 @@ test("rapid addTracksToQueue appends stamp distinct shuffle indices", async () =
     );
 });
 
+for (const resume of [false, true]) {
+    test(`pending episode respects ${resume ? "pause then play" : "pause"} and keeps saved progress`, async () => {
+        const episode = await makeEpisodeQueueItem("pod1", "ep1");
+        const track = makeTrack("one", "a");
+        const state = createDeferredAudioState({
+            queue: [track, episode],
+            currentTrack: track,
+            playbackType: "track",
+            currentIndex: 0,
+        });
+        const playback = createPlaybackStub();
+        const controls = await renderControls({ state, playback });
+        getPodcastImpl.current = async () => ({
+            episodes: [{ id: "ep1", progress: { currentTime: 80 } }],
+        });
+        controls.next();
+        controls.pause();
+        if (resume) controls.play();
+        assert.equal(playback.isPlaying, false, "previous track stays stopped");
+        await flushAsync();
+        state.commit();
+        assert.equal((state.currentPodcast as { id: string }).id, episode.id);
+        assert.equal(playback.currentTime, 80);
+        assert.equal(playback.isPlaying, resume);
+    });
+}
+
+test("replacing a queue with the same first track retires a pending episode", async () => {
+    const track = makeTrack("one", "a");
+    const episode = await makeEpisodeQueueItem("show", "ep");
+    const state = createDeferredAudioState({
+        queue: [track, episode],
+        currentTrack: track,
+        playbackType: "track",
+    });
+    const playback = createPlaybackStub();
+    const controls = await renderControls({ state, playback });
+    getPodcastImpl.current = async () => ({ episodes: [] });
+    controls.next();
+    state.commit();
+    controls.playTracks([track, makeTrack("two", "b")]);
+    state.commit();
+    await flushAsync();
+    state.commit();
+    assert.equal(state.currentTrack, track);
+    assert.equal(state.currentPodcast, null);
+});
+
 test("rapid next() skips advance past an episode while its progress lookup is pending", async () => {
     const pendingLookups: Array<(value: unknown) => void> = [];
     getPodcastImpl.current = () =>
@@ -681,6 +729,9 @@ test("a delayed radio callback pins the latest committed track", async (t) => {
     const state = render(current);
     const upcoming = [makeTrack("one", "b"), makeTrack("two", "c")];
     assert.ok(delayed);
+    assert.equal(delayed(upcoming, false, "old"), false);
+    state.commit();
+    assert.deepEqual(state.queue, [current]);
     delayed(upcoming);
     state.commit();
     assert.deepEqual(state.queue, [current, ...upcoming]);

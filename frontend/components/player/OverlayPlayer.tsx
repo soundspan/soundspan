@@ -39,6 +39,7 @@ import { SeekSlider } from "./SeekSlider";
 import { useFeatures } from "@/lib/features-context";
 import { api } from "@/lib/api";
 import { useVibeToggle } from "./hooks/useVibeToggle";
+import { useArtistRadio } from "./hooks/useArtistRadio";
 import { TidalBadge } from "@/components/ui/TidalBadge";
 import { YouTubeBadge } from "@/components/ui/YouTubeBadge";
 import { SyncBadge } from "@/components/player/SyncBadge";
@@ -108,7 +109,12 @@ export function OverlayPlayer() {
         startVibeMode,
         stopVibeMode,
     );
-    const [isRadioLoading, setIsRadioLoading] = useState(false);
+    const { isRadioLoading, handleStartRadio } = useArtistRadio(
+        currentTrack,
+        setUpcoming,
+        currentTrack?.streamSource === "tidal" ||
+            currentTrack?.streamSource === "youtube",
+    );
     const [isPlaylistSelectorOpen, setIsPlaylistSelectorOpen] = useState(false);
 
     const { vibeEmbeddings, loading: featuresLoading } = useFeatures();
@@ -269,49 +275,6 @@ export function OverlayPlayer() {
         clearQueue();
         toast.success("Queue cleared");
     }, [clearQueue]);
-
-    const handleStartRadio = async () => {
-        if (!currentTrack?.artist) return;
-        setIsRadioLoading(true);
-        try {
-            let response;
-            const isRemote =
-                currentTrack.streamSource === "tidal" ||
-                currentTrack.streamSource === "youtube";
-            if (isRemote && currentTrack.artist.name) {
-                response = await api.getRadioTracks(
-                    "artist-name",
-                    currentTrack.artist.name,
-                );
-            } else if (currentTrack.artist.id) {
-                response = await api.getRadioTracks(
-                    "artist",
-                    currentTrack.artist.id,
-                );
-            }
-            if (!response) {
-                toast.error("Artist information is required to start radio");
-                return;
-            }
-            if (response.tracks.length > 0) {
-                const filtered = response.tracks.filter(
-                    (t) => t.id !== currentTrack.id,
-                );
-                setUpcoming(filtered);
-                toast.success(
-                    `Playing ${currentTrack.artist.name} Radio (${filtered.length} tracks)`,
-                );
-            } else {
-                toast.error(
-                    "Not enough similar music in your library for artist radio",
-                );
-            }
-        } catch {
-            toast.error("Failed to start artist radio");
-        } finally {
-            setIsRadioLoading(false);
-        }
-    };
 
     const handleAddToPlaylist = useCallback(
         async (playlistId: string) => {

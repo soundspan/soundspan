@@ -30,7 +30,7 @@ import {
     RefreshCw,
     Radio,
 } from "lucide-react";
-import { useMemo, useState, useCallback } from "react";
+import { useMemo, useCallback } from "react";
 import { cn } from "@/utils/cn";
 import { formatTime, clampTime } from "@/utils/formatTime";
 import { SeekSlider } from "./SeekSlider";
@@ -40,10 +40,9 @@ import { buildPreferenceMetadata } from "@/hooks/useTrackPreference";
 import { PlaybackQualityBadgeWithStats } from "./PlaybackQualityBadgeWithStats";
 import { TrackOverflowMenu } from "@/components/ui/TrackOverflowMenu";
 import { useFeatures } from "@/lib/features-context";
-import { api } from "@/lib/api";
+import { useArtistRadio } from "./hooks/useArtistRadio";
 import { usePlayerPopover } from "./hooks/usePlayerPopover";
 import { useVibeToggle } from "./hooks/useVibeToggle";
-import { toast } from "sonner";
 import { APP_VERSION } from "@/lib/version";
 import { PeerBadge } from "@/components/ui/PeerBadge";
 
@@ -288,35 +287,10 @@ export function FullPlayer() {
         startVibeMode,
         stopVibeMode,
     );
-    const [isRadioLoading, setIsRadioLoading] = useState(false);
-
-    const handleStartRadio = async () => {
-        if (!currentTrack?.artist?.id) return;
-        setIsRadioLoading(true);
-        try {
-            const response = await api.getRadioTracks(
-                "artist",
-                currentTrack.artist.id,
-            );
-            if (response.tracks.length > 0) {
-                const filtered = response.tracks.filter(
-                    (t) => t.id !== currentTrack.id,
-                );
-                setUpcoming(filtered);
-                toast.success(
-                    `Playing ${currentTrack.artist.name} Radio (${filtered.length} tracks)`,
-                );
-            } else {
-                toast.error(
-                    "Not enough similar music in your library for artist radio",
-                );
-            }
-        } catch {
-            toast.error("Failed to start artist radio");
-        } finally {
-            setIsRadioLoading(false);
-        }
-    };
+    const { isRadioLoading, handleStartRadio } = useArtistRadio(
+        currentTrack,
+        setUpcoming,
+    );
 
     const handleBarClick = useCallback(
         (e: React.MouseEvent<HTMLDivElement>) => {

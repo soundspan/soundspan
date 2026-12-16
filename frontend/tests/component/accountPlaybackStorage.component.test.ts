@@ -500,6 +500,50 @@ test("old queue commands cannot change a new group or playback origin", async (t
     assert.equal(consumePlaybackAdvanceOrigin(), null);
 });
 
+test("a paused episode survives a metadata refresh and ignores progress after timeout", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const { buildEpisodeQueueItem } = await import("../../lib/queue-item");
+    const episode = buildEpisodeQueueItem({
+        podcastId: "show",
+        episodeId: "ep",
+        title: "Episode",
+        podcastTitle: "Show",
+        coverUrl: null,
+        duration: 600,
+    });
+    await player.open("one");
+    await act(async () => player.read().controls.playTrack(track));
+    await act(async () => player.read().state.setQueue([track, episode]));
+    const lookup = Promise.withResolvers<unknown>();
+    api.getPodcast.mock.mockImplementationOnce(() => lookup.promise);
+    await act(async () => player.read().controls.next());
+    await act(async () => {
+        player.read().controls.pause();
+        player.read().state.setCurrentTrack({ ...track, title: "Updated" });
+    });
+    await act(async () => {
+        t.mock.timers.tick(2000);
+    });
+    assert.equal(player.read().state.currentPodcast?.id, episode.id);
+    assert.equal(player.read().status.isPlaying, false);
+    await act(async () =>
+        lookup.resolve({
+            episodes: [{ id: "ep", progress: { currentTime: 80 } }],
+        }),
+    );
+    assert.equal(player.read().progress.currentTime, 0);
+    assert.equal(player.read().status.isPlaying, false);
+});
+
+test("Listen Together refuses local radio queue changes", async (t) => {
+    await player.open("one");
+    await act(async () => player.read().controls.playTracks([track, older]));
+    await joinGroup(t);
+    const { controls, state } = player.read();
+    assert.equal(controls.setUpcoming([track]), false);
+    assert.deepEqual(player.read().state.queue, state.queue);
+});
+
 test("the active listener keeps queue order, insertion and silent adds", async (t) => {
     await player.open("one");
     const { socket } = await joinGroup(t);

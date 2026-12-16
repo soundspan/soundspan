@@ -47,6 +47,7 @@ import {
     resolveEpisodeProgressSaveOnSwitch,
     resolveEpisodeStartPosition,
 } from "./audio/episode-resume";
+import { loadQueuedEpisode } from "./audio/queuedEpisode";
 import { useProgressWriter } from "@/hooks/useProgressWriter";
 import {
     buildEpisodeQueueItem,
@@ -75,12 +76,6 @@ import { toAddToPlaylistRef } from "@/lib/trackRef";
 import { writeMigratingStorageItem } from "./storage-migration";
 import { usePlaybackStorage } from "./playbackStorage";
 import { queueDebugLog } from "./queueDebug";
-
-// How long queue dispatch waits for an episode's saved-progress lookup
-// before starting the episode from the beginning. The lookup result is
-// baked into the media state before the audio load, so resume positions
-// are applied deterministically instead of racing a post-load seek.
-const EPISODE_PROGRESS_LOOKUP_TIMEOUT_MS = 2000;
 
 function toListenTogetherQueueTrack(
     track: Track | null | undefined,
@@ -343,20 +338,32 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
         null,
     );
 
-    // Identity of the media the player is currently on, readable from async
-    // callbacks. Guards late progress-fetch resolutions (see
-    // startQueueItemAtIndex) so they can never seek media the user has
-    // already skipped away from.
+    // A queue selection can precede the React commit while progress loads.
     const activeQueueMediaIdRef = useRef<string | null>(null);
+    const pendingEpisode = useRef<ReturnType<typeof loadQueuedEpisode> | null>(
+        null,
+    );
+
+    const selectMedia = useCallback((id: string | null) => {
+        pendingEpisode.current?.cancel();
+        pendingEpisode.current = null;
+        activeQueueMediaIdRef.current = id;
+    }, []);
 
     useEffect(() => {
-        activeQueueMediaIdRef.current =
+        selectMedia(
             state.playbackType === "podcast"
                 ? (state.currentPodcast?.id ?? null)
                 : state.playbackType === "track"
                   ? (state.currentTrack?.id ?? null)
-                  : null;
-    }, [state.playbackType, state.currentPodcast, state.currentTrack]);
+                  : null,
+        );
+    }, [
+        selectMedia,
+        state.playbackType,
+        state.currentPodcast?.id,
+        state.currentTrack?.id,
+    ]);
 
     // Ref to track repeat-one timeout for cleanup
     const repeatTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -369,6 +376,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                 clearTimeout(repeatTimeoutRef.current);
             }
             queueDebugLog("AudioControlsProvider unmounted");
+            pendingEpisode.current?.cancel();
         };
     }, []);
 
@@ -457,7 +465,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                 state.setVibeQueueIds([]);
             }
 
-            activeQueueMediaIdRef.current = track.id;
+            selectMedia(track.id);
             resetPersistedTrackStartPosition(keys, track.id);
             state.setPlaybackType("track");
             state.setCurrentTrack(track);
@@ -471,6 +479,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
             state.setRepeatOneCount(0);
         },
         [
+            selectMedia,
             beginAdvance,
             storage,
             keys,
@@ -531,6 +540,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                 state.setVibeQueueIds([]);
             }
 
+            selectMedia(startTrack.id);
             resetPersistedTrackStartPosition(keys, startTrack.id);
             state.setPlaybackType("track");
             state.setCurrentAudiobook(null);
@@ -546,6 +556,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
             );
         },
         [
+            selectMedia,
             beginAdvance,
             storage,
             keys,
@@ -565,6 +576,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
             }
 
             const playbackState = getPlaybackView();
+            selectMedia(null);
             state.setPlaybackType("audiobook");
             state.setCurrentAudiobook(audiobook);
             state.setCurrentTrack(null);
@@ -581,14 +593,16 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
             }
             return true;
         },
-        [beginAdvance, state, getActiveListenTogetherSession, getPlaybackView],
+        [
+            beginAdvance,
+            selectMedia,
+            state,
+            getActiveListenTogetherSession,
+            getPlaybackView,
+        ],
     );
 
-    // Persists the playing episode's listening position before the player
-    // switches to other media. The orchestrator only saves podcast progress
-    // on pause, natural end, and a 30s interval, so without this save every
-    // manual skip away from an episode would silently lose up to ~30s of
-    // position (and later resumes would restart from the stale point).
+    // Manual skips can fall between the orchestrator's 30-second saves.
     const persistEpisodeProgressBeforeSwitch = useCallback(
         (nextMediaId: string | null) => {
             const playbackState = getPlaybackView();
@@ -625,6 +639,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
             // Selecting an episode from the podcast page replaces the playing
             // media; keep the outgoing episode's position first.
             persistEpisodeProgressBeforeSwitch(podcast.id);
+            selectMedia(podcast.id);
 
             const playbackState = getPlaybackView();
             const episodeItem = episodeQueueItemFromPodcast(podcast);
@@ -683,6 +698,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
             }
         },
         [
+            selectMedia,
             beginAdvance,
             state,
             getActiveListenTogetherSession,
@@ -696,6 +712,8 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
             if (!storage.isCurrent()) return;
             const playbackState = getPlaybackView();
             const ltSession = getActiveListenTogetherSession();
+            if (pendingEpisode.current)
+                pendingEpisode.current.playWhenReady = false;
             playbackState.setIsPlaying(false);
             if (
                 ltSession?.isHost &&
@@ -714,82 +732,47 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
             const playbackState = getPlaybackView();
             // Skipping away from a playing episode must keep its position.
             if (!ended) persistEpisodeProgressBeforeSwitch(item.id);
-            // Record the new active media synchronously so any in-flight
-            // progress lookup from a previous episode resolves as stale.
-            activeQueueMediaIdRef.current = item.id;
+            selectMedia(item.id);
             state.setRepeatOneCount(0);
 
             if (isEpisodeQueueItem(item)) {
-                // Advance the queue cursor immediately so a rapid second
-                // skip resolves from the episode's index instead of the
-                // stale one (which would land on the same episode and make
-                // it impossible to skip past). Stop the audible source
-                // right away, then flip the media state only once the
-                // episode's saved progress is known (or the lookup timed
-                // out). The progress is baked into currentPodcast BEFORE
-                // the audio load, so the load effect starts the stream at
-                // the resume position deterministically instead of racing
-                // a post-load seek whose lock expires.
+                // Advance immediately for rapid skips. Keep the previous source
+                // stopped until we can load the episode at its saved position.
                 state.setCurrentIndex(index);
                 playbackState.setIsPlaying(false);
-
-                let started = false;
-                let lookupTimeoutId: ReturnType<typeof setTimeout> | null =
-                    null;
-                const startEpisode = (progress: Episode["progress"] | null) => {
-                    if (started) return;
-                    started = true;
-                    if (lookupTimeoutId !== null) {
-                        clearTimeout(lookupTimeoutId);
-                        lookupTimeoutId = null;
-                    }
-                    // The lookup may settle after the user skipped to other
-                    // media; never (re)start an episode the player has
-                    // already moved away from.
-                    const start = resolveEpisodeStartPosition({
-                        itemId: item.id,
-                        activeMediaId: activeQueueMediaIdRef.current,
-                        progress: progress ?? null,
-                        duration: item.duration,
-                    });
-                    if (!start) return;
-                    const currentPlayback = getPlaybackView();
-                    state.setCurrentTrack(null);
-                    state.setCurrentAudiobook(null);
-                    state.setPlaybackType("podcast");
-                    state.setCurrentPodcast({
-                        id: item.id,
-                        title: item.title,
-                        podcastTitle: item.podcastTitle,
-                        coverUrl: item.coverUrl,
-                        duration: item.duration,
-                        progress:
-                            progress && start.startAt > 0
-                                ? { ...progress, currentTime: start.startAt }
-                                : null,
-                    });
-                    currentPlayback.setCurrentTime(start.startAt);
-                    currentPlayback.setIsPlaying(true);
-                };
-
-                // Resume saved progress via the existing podcast lookup
-                // path, bounded so playback never stalls on a slow fetch.
-                lookupTimeoutId = setTimeout(
-                    () => startEpisode(null),
-                    EPISODE_PROGRESS_LOOKUP_TIMEOUT_MS,
+                pendingEpisode.current = loadQueuedEpisode(
+                    item,
+                    (progress, play) => {
+                        pendingEpisode.current = null;
+                        if (!storage.isCurrent()) return;
+                        const start = resolveEpisodeStartPosition({
+                            itemId: item.id,
+                            activeMediaId: activeQueueMediaIdRef.current,
+                            progress,
+                            duration: item.duration,
+                        });
+                        if (!start) return;
+                        state.setCurrentTrack(null);
+                        state.setCurrentAudiobook(null);
+                        state.setPlaybackType("podcast");
+                        state.setCurrentPodcast({
+                            id: item.id,
+                            title: item.title,
+                            podcastTitle: item.podcastTitle,
+                            coverUrl: item.coverUrl,
+                            duration: item.duration,
+                            progress:
+                                progress && start.startAt > 0
+                                    ? {
+                                          ...progress,
+                                          currentTime: start.startAt,
+                                      }
+                                    : null,
+                        });
+                        playbackState.setCurrentTime(start.startAt);
+                        playbackState.setIsPlaying(play);
+                    },
                 );
-                void api
-                    .getPodcast(item.podcastId)
-                    .then((podcast: { episodes?: Episode[] }) => {
-                        const episode = podcast.episodes?.find(
-                            (ep: Episode) => ep.id === item.episodeId,
-                        );
-                        startEpisode(episode?.progress ?? null);
-                    })
-                    .catch(() => {
-                        // Progress lookup is best-effort; play from start.
-                        startEpisode(null);
-                    });
                 return;
             }
 
@@ -802,7 +785,14 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
             playbackState.setCurrentTime(0);
             playbackState.setIsPlaying(true);
         },
-        [keys, state, persistEpisodeProgressBeforeSwitch, getPlaybackView],
+        [
+            keys,
+            state,
+            storage,
+            selectMedia,
+            persistEpisodeProgressBeforeSwitch,
+            getPlaybackView,
+        ],
     );
 
     const resume = useCallback(
@@ -867,6 +857,10 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                 return;
             }
 
+            if (pendingEpisode.current) {
+                pendingEpisode.current.playWhenReady = true;
+                return;
+            }
             playbackState.setIsPlaying(true);
         },
         [storage, state, getActiveListenTogetherSession, getPlaybackView],
@@ -1297,6 +1291,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
 
             // Play-now over a playing episode must keep its position.
             persistEpisodeProgressBeforeSwitch(track.id);
+            selectMedia(track.id);
 
             // Empty queue or audiobook playback: start fresh with just this track.
             // With a non-empty mixed queue (including podcast playback) the
@@ -1354,6 +1349,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
             storage,
             state,
             getActiveListenTogetherSession,
+            selectMedia,
             persistEpisodeProgressBeforeSwitch,
             keys,
             getPlaybackView,
@@ -1629,6 +1625,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
             return;
         }
 
+        selectMedia(null);
         state.setQueue([]);
         state.setCurrentIndex(0);
         state.setCurrentTrack(null);
@@ -1646,6 +1643,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
         writeMigratingStorageItem(keys.QUEUE_CLEARED_AT, now);
         void storage.clearRemote();
     }, [
+        selectMedia,
         beginAdvance,
         keys,
         storage,
@@ -1658,46 +1656,41 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
     // Set upcoming tracks without interrupting current playback
     // preserveOrder=true will skip shuffle index generation (used for vibe mode)
     const setUpcoming = useCallback(
-        (tracks: Track[], preserveOrder = false) => {
-            if (!storage.isCurrent()) return;
+        (tracks: Track[], preserveOrder = false, seedId?: string) => {
+            if (!storage.isCurrent() || tracks.length === 0) return false;
             // Radio results can arrive after playback has moved on.
             const latest = latestState.current;
+            if (
+                seedId &&
+                (latest.currentTrack?.id !== seedId || pendingEpisode.current)
+            )
+                return false;
             if (
                 state.playbackType === "track" &&
                 latest.playbackType !== "track"
             )
-                return;
-            const playbackState = getPlaybackView();
-            const ltSession = getActiveListenTogetherSession();
-            if (ltSession) {
-                // Avoid large synchronous queue mutations through global controls.
-                // Listen Together queue should be edited through explicit queue actions.
-                return;
-            }
+                return false;
+            // Shared queues require explicit Listen Together actions.
+            if (getActiveListenTogetherSession()) return false;
 
             if (!latest.currentTrack || latest.playbackType !== "track") {
                 // No current track, just start playing the new tracks
-                if (tracks.length > 0) {
-                    if (!tracks[0]?.id) {
-                        return;
-                    }
-                    resetPersistedTrackStartPosition(keys, tracks[0].id);
-                    latest.setQueue(tracks);
-                    latest.setCurrentIndex(0);
-                    latest.setCurrentTrack(tracks[0]);
-                    latest.setPlaybackType("track");
-                    playbackState.setIsPlaying(true);
-                    playbackState.setCurrentTime(0);
-                    // Don't generate shuffle indices if preserving order (vibe mode)
-                    if (!preserveOrder && !latest.vibeMode) {
-                        latest.setShuffleIndices(
-                            generateShuffleIndices(tracks, 0),
-                        );
-                    } else {
-                        latest.setShuffleIndices([]);
-                    }
+                if (!tracks[0]?.id) return false;
+                const playbackState = getPlaybackView();
+                resetPersistedTrackStartPosition(keys, tracks[0].id);
+                latest.setQueue(tracks);
+                latest.setCurrentIndex(0);
+                latest.setCurrentTrack(tracks[0]);
+                latest.setPlaybackType("track");
+                playbackState.setIsPlaying(true);
+                playbackState.setCurrentTime(0);
+                // Don't generate shuffle indices if preserving order (vibe mode)
+                if (!preserveOrder && !latest.vibeMode) {
+                    latest.setShuffleIndices(generateShuffleIndices(tracks, 0));
+                } else {
+                    latest.setShuffleIndices([]);
                 }
-                return;
+                return true;
             }
 
             // Playback restoration can supply a current track without a queue.
@@ -1709,6 +1702,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                     ? generateShuffleIndices(queue, 0)
                     : [],
             );
+            return true;
         },
         [
             storage,

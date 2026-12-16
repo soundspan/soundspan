@@ -59,7 +59,12 @@ export interface AudioControlsContextType {
      */
     moveQueueItem: (fromIndex: number, toIndex: number) => void;
     clearQueue: () => void;
-    setUpcoming: (tracks: Track[], preserveOrder?: boolean) => void;
+    /** Return true only when the queue changed. A radio seed must still be current. */
+    setUpcoming: (
+        tracks: Track[],
+        preserveOrder?: boolean,
+        seedId?: string,
+    ) => boolean;
     toggleShuffle: () => void;
     toggleRepeat: () => void;
     updateCurrentTime: (time: number) => void;

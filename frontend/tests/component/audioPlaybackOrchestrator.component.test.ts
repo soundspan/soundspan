@@ -2158,6 +2158,39 @@ test("a paused load stays paused through a timeout retry", async (t) => {
     assert.equal(engine.playCalls, 0);
 });
 
+test("a pause during episode lookup overrides the previous track's end event", async () => {
+    playbackState.isPlaying = true;
+    const episode = buildEpisodeQueueItem({
+        podcastId: "show",
+        episodeId: "ep",
+        title: "Episode",
+        podcastTitle: "Podcast",
+        coverUrl: null,
+        duration: 900,
+    });
+    audioState.queue[1] = episode;
+    renderOrchestrator();
+    await flushAsync();
+    engine.emit("load", { durationSec: 210 });
+    engine.emit("play");
+    await flushAsync();
+    engine.emit("end");
+    assert.equal(controlCalls.next, 1);
+    audioState.currentIndex = 1;
+    await setPlayingDuringLoad(false);
+    const starts = engine.playCalls;
+    audioState.playbackType = "podcast";
+    audioState.currentTrack = null;
+    audioState.currentPodcast = { ...episode, progress: { currentTime: 80 } };
+    rerenderOrchestrator();
+    await flushAsync();
+    engine.emit("load", { durationSec: 900 });
+    await flushAsync();
+    assert.equal(engine.seekCalls.at(-1), 80);
+    assert.equal(engine.playCalls, starts);
+    assert.equal(playbackState.isPlaying, false);
+});
+
 test("a fresh queue advance survives a paused UI until the next track loads", async () => {
     playbackState.isPlaying = true;
     const first = makeTrack("first-ended");

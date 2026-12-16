@@ -1020,13 +1020,19 @@ export const AudioPlaybackOrchestrator = memo(
                     if (!capturedLoadPlayIntent) {
                         const listenTogetherSnapshotForLoad =
                             getListenTogetherSessionSnapshot();
+                        // Queued episodes already carry the listener's choice
+                        // from the progress lookup, including an explicit pause.
                         const wasPlayingBeforeLoad =
-                            lastPlayingStateRef.current ||
-                            wasEnginePlayingBeforeLoad;
+                            playbackType === "podcast"
+                                ? isPlaying
+                                : lastPlayingStateRef.current ||
+                                  wasEnginePlayingBeforeLoad;
                         const resolvedShouldAutoPlay =
                             resolveLoadAutoplayDecision({
                                 wasPlayingBeforeLoad,
-                                hasAdvancePlayIntent,
+                                hasAdvancePlayIntent:
+                                    playbackType !== "podcast" &&
+                                    hasAdvancePlayIntent,
                                 // Followers start playback via the LT play-at/delta
                                 // resume, never from local state (audible-blip fix).
                                 isListenTogetherFollower: Boolean(
