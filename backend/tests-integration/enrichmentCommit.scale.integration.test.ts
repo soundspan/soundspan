@@ -6,6 +6,7 @@ import { commitEnrichmentChange } from "../src/services/enrichmentCommit";
 const url = process.env.INTEGRATION_REDIS_URL;
 const withRedis = url ? describe : describe.skip;
 const key = "test:enrichment:" + randomUUID();
+const claim = { key: key + ":claim", token: randomUUID() };
 const channels: [string, string] = [key + ":events", key + ":audio"];
 const seen: string[] = [];
 const initial = JSON.stringify({ status: "running", progress: 1 });
@@ -40,11 +41,40 @@ withRedis("enrichment control order on Redis", () => {
 
     afterAll(async () => {
         try {
-            if (api) await api.del(key);
+            if (api) await api.del(key, claim.key);
         } finally {
             for (const client of [api, worker, subscriber])
                 client?.disconnect();
         }
+    });
+
+    it("repairs only the observed invalid value under the current startup claim", async () => {
+        const repair = {
+            key,
+            expected: "broken",
+            next: initial,
+            startupClaim: claim,
+        };
+        await api.set(key, repair.expected);
+        await api.set(claim.key, "other-worker");
+        await expect(commitEnrichmentChange(worker, repair)).rejects.toThrow(
+            "Enrichment state changed",
+        );
+        expect(await api.get(key)).toBe("broken");
+        await api.set(claim.key, claim.token);
+        await api.set(key, paused);
+        await expect(commitEnrichmentChange(worker, repair)).rejects.toThrow(
+            "Enrichment state changed",
+        );
+        expect(await api.get(key)).toBe(paused);
+        await api.del(key);
+        await expect(
+            commitEnrichmentChange(worker, { ...repair, expected: "" }),
+        ).rejects.toThrow("Enrichment state changed");
+        expect(await api.get(key)).toBeNull();
+        await api.set(key, "");
+        await commitEnrichmentChange(worker, { ...repair, expected: "" });
+        expect(await api.get(key)).toBe(initial);
     });
 
     it("recognizes an applied command after a lost reply without publishing twice", async () => {

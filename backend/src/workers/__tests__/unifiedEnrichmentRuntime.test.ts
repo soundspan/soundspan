@@ -89,7 +89,9 @@ function queueClient() {
 
 function claimClient() {
     return {
-        set: jest.fn(async () => null),
+        set: jest.fn(
+            async (_key: string, _token: string): Promise<"OK" | null> => null,
+        ),
         eval: jest.fn(async () => 1),
         disconnect: jest.fn(),
     };
@@ -487,12 +489,19 @@ describe("enrichment startup and progress", () => {
 
     it("skips both startup and interval work when another worker owns the cycle", async () => {
         jest.useFakeTimers();
-        const { claimRedisPrimary: claim, prisma } =
-            setupUnifiedEnrichmentMocks();
+        const {
+            claimRedisPrimary: claim,
+            prisma,
+            enrichmentStateService,
+        } = setupUnifiedEnrichmentMocks();
         claim.set.mockResolvedValue(null);
         const worker = await import("../unifiedEnrichment");
         await worker.startUnifiedEnrichmentWorker();
         try {
+            expect(
+                enrichmentStateService.initializeState,
+            ).not.toHaveBeenCalled();
+            expect(enrichmentStateService.clear).not.toHaveBeenCalled();
             await jest.advanceTimersByTimeAsync(10_000);
             expect(claim.set.mock.calls.length).toBeGreaterThanOrEqual(2);
             expect(claim.set).toHaveBeenCalledWith(
@@ -698,26 +707,58 @@ describe("enrichment startup and progress", () => {
         expect(result).toEqual({ artists: 0, tracks: 0, audioQueued: 0 });
     });
 
-    it("starts worker by clearing stale non-idle state and subscribing control channel", async () => {
+    it("initializes startup state under the cycle claim and subscribes to controls", async () => {
         jest.useFakeTimers();
         const { enrichmentStateService, controlSubscriber, claimRedisPrimary } =
-            setupUnifiedEnrichmentMocks() as any;
-        (enrichmentStateService.getState as jest.Mock).mockResolvedValueOnce({
-            status: "running",
-        });
-        (claimRedisPrimary.set as jest.Mock).mockResolvedValueOnce(null);
+            setupUnifiedEnrichmentMocks();
+        claimRedisPrimary.set.mockResolvedValueOnce("OK");
 
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const enrichment = require("../unifiedEnrichment");
+        const enrichment = await import("../unifiedEnrichment");
         await enrichment.startUnifiedEnrichmentWorker();
 
-        expect(enrichmentStateService.clear).toHaveBeenCalledTimes(1);
-        expect(enrichmentStateService.initializeState).toHaveBeenCalled();
+        expect(enrichmentStateService.clear).not.toHaveBeenCalled();
+        expect(enrichmentStateService.initializeState).toHaveBeenCalledWith({
+            key: "enrichment:cycle:claim",
+            token: claimRedisPrimary.set.mock.calls[0][1],
+        });
         expect(controlSubscriber.subscribe).toHaveBeenCalledWith(
             "enrichment:control",
         );
 
         await enrichment.stopUnifiedEnrichmentWorker();
+    });
+
+    it("handles an invalid interval read after a startup conflict without retrying repair", async () => {
+        jest.useFakeTimers();
+        const {
+            enrichmentStateService: state,
+            claimRedisPrimary: claim,
+            prisma,
+            logger,
+        } = setupUnifiedEnrichmentMocks();
+        const { EnrichmentConflict } =
+            await import("../../services/enrichmentCommit");
+        state.initializeState.mockRejectedValueOnce(new EnrichmentConflict());
+        claim.set.mockResolvedValue("OK");
+        const worker = await import("../unifiedEnrichment");
+        await worker.startUnifiedEnrichmentWorker();
+        try {
+            const { InvalidEnrichmentSnapshot } =
+                await import("../../services/enrichmentSnapshot");
+            state.getState.mockRejectedValueOnce(
+                new InvalidEnrichmentSnapshot(),
+            );
+            await jest.advanceTimersByTimeAsync(15_000);
+            expect(claim.set).toHaveBeenCalledTimes(2);
+            expect(logger.warn.mock.calls).toEqual([
+                ["Skipping enrichment interval after cycle failure"],
+            ]);
+            expect(logger.error).not.toHaveBeenCalled();
+            expect(state.initializeState).toHaveBeenCalledTimes(1);
+            expect(prisma.artist.findMany).not.toHaveBeenCalled();
+        } finally {
+            await worker.stopUnifiedEnrichmentWorker();
+        }
     });
 
     it("skips the progress snapshot transaction on authoritative idle ticks", async () => {

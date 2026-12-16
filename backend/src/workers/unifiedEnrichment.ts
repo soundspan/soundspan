@@ -25,6 +25,7 @@ import { discardIORedis } from "../utils/ioredisShutdown";
 import { createIORedisClient } from "../utils/ioredis";
 import { config } from "../config";
 import { enrichmentStateService } from "../services/enrichmentState";
+import { EnrichmentConflict } from "../services/enrichmentCommit";
 import { enrichmentFailureService } from "../services/enrichmentFailureService";
 import { audioAnalysisCleanupService } from "../services/audioAnalysisCleanup";
 import { rateLimiter } from "../services/rateLimiter";
@@ -151,18 +152,37 @@ function retireQueue(client: Redis) {
 }
 
 async function runEnrichmentCycleClaimed(
-    fullMode: boolean,
-    operationName: string,
+    trigger:
+        | "startup"
+        | "interval"
+        | "full"
+        | "immediate"
+        | "artist-only"
+        | "mood-tag",
 ): Promise<CycleResult> {
     lastCycleProcessedWork = false;
     const emptyResult = { artists: 0, tracks: 0, audioQueued: 0 };
     const claim = await runWithSchedulerClaim(
         ENRICHMENT_CLAIM_KEY,
         ENRICHMENT_CLAIM_TTL_MS,
-        operationName,
-        async () => {
+        `${trigger} enrichment cycle`,
+        async (token) => {
             if (isStopping && (await shouldHaltCycle())) return emptyResult;
-            return runEnrichmentCycle(fullMode);
+            if (trigger === "startup") {
+                try {
+                    await enrichmentStateService.initializeState({
+                        key: ENRICHMENT_CLAIM_KEY,
+                        token,
+                    });
+                } catch (error) {
+                    if (!(error instanceof EnrichmentConflict)) throw error;
+                    log.debug(
+                        "Skipping startup after enrichment state or claim changed",
+                    );
+                    return emptyResult;
+                }
+            }
+            return runEnrichmentCycle(trigger === "full");
         },
     );
     return claim.acquired ? claim.value : emptyResult;
@@ -201,15 +221,12 @@ async function setupControlChannel() {
     }
 }
 
-/**
- * Start the unified enrichment worker (incremental mode)
- */
+/** Subscribe to controls and start the incremental worker under its cycle claim. */
 export async function startUnifiedEnrichmentWorker() {
     log.debug("\n=== Starting Unified Enrichment Worker ===");
     log.debug(`   Artist batch: ${ARTIST_BATCH_SIZE}`);
     log.debug(`   Track batch: ${TRACK_BATCH_SIZE}`);
     log.debug(`   Interval: ${ENRICHMENT_INTERVAL_MS / 1000}s`);
-    log.debug("");
 
     if (!config.features.audioAnalysis) {
         log.info(
@@ -222,28 +239,15 @@ export async function startUnifiedEnrichmentWorker() {
     cycleControl.resume();
     isStopping = false;
 
-    // Check if there's existing state that might be problematic
-    const existingState = await enrichmentStateService.getState();
-
-    // Only clear state if it exists and is in a non-idle state
-    // This prevents clearing fresh state from a previous worker instance
-    if (existingState && existingState.status !== "idle") {
-        await enrichmentStateService.clear();
-    }
-
-    // Initialize state
-    await enrichmentStateService.initializeState();
-
-    // Setup control channel subscription
     await setupControlChannel();
-
-    // Run immediately
-    await runEnrichmentCycleClaimed(false, "startup enrichment cycle");
+    await runEnrichmentCycleClaimed("startup");
     enrichmentIdleBackoff.recordCycle(lastCycleProcessedWork, Date.now());
 
     enrichmentInterval = setInterval(async () => {
         if (!enrichmentIdleBackoff.isDue(Date.now())) return;
-        await runEnrichmentCycleClaimed(false, "interval enrichment cycle");
+        await runEnrichmentCycleClaimed("interval").catch(() => {
+            log.warn("Skipping enrichment interval after cycle failure");
+        });
         enrichmentIdleBackoff.recordCycle(lastCycleProcessedWork, Date.now());
     }, ENRICHMENT_INTERVAL_MS);
     enrichmentInterval.unref();
@@ -368,12 +372,7 @@ export async function runFullEnrichment(options?: {
     }
 
     // Now run the enrichment cycle
-    const result = await runEnrichmentCycleClaimed(
-        true,
-        "full enrichment cycle",
-    );
-
-    return result;
+    return runEnrichmentCycleClaimed("full");
 }
 
 /**
@@ -1364,7 +1363,7 @@ export async function triggerEnrichmentNow(): Promise<CycleResult> {
 
     immediateEnrichmentRequested = true;
 
-    return runEnrichmentCycleClaimed(false, "immediate enrichment cycle");
+    return runEnrichmentCycleClaimed("immediate");
 }
 
 /**
@@ -1382,7 +1381,7 @@ export async function reRunArtistsOnly(): Promise<{ count: number }> {
     immediateEnrichmentRequested = true;
 
     // Run full cycle but it will stop after artists phase if paused/stopped
-    await runEnrichmentCycleClaimed(false, "artist-only enrichment cycle");
+    await runEnrichmentCycleClaimed("artist-only");
 
     return { count: result.count };
 }
@@ -1401,7 +1400,7 @@ export async function reRunMoodTagsOnly(): Promise<{ count: number }> {
     cycleControl.resume();
     immediateEnrichmentRequested = true;
 
-    await runEnrichmentCycleClaimed(false, "mood-tag enrichment cycle");
+    await runEnrichmentCycleClaimed("mood-tag");
 
     return { count: result.count };
 }

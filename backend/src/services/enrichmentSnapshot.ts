@@ -55,9 +55,16 @@ export type EnrichmentPatch = Partial<
     tracks?: z.input<typeof storedProgress>;
 };
 
+/** Stored data failed parsing or validation. Never include its contents. */
+export class InvalidEnrichmentSnapshot extends Error {
+    constructor() {
+        super("Invalid enrichment state");
+    }
+}
+
 function checkedState(data: unknown): EnrichmentState {
     const parsed = snapshot.safeParse(data);
-    if (!parsed.success) throw new Error("Invalid enrichment state");
+    if (!parsed.success) throw new InvalidEnrichmentSnapshot();
     return parsed.data;
 }
 
@@ -70,7 +77,7 @@ export function readEnrichmentSnapshot(
     try {
         data = JSON.parse(raw);
     } catch {
-        throw new Error("Invalid enrichment state");
+        throw new InvalidEnrichmentSnapshot();
     }
     return checkedState(data);
 }

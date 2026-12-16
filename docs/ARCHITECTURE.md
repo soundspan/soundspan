@@ -464,6 +464,17 @@ This hold stays in that worker process. Run the same build on all API and
 worker replicas. A writer that skips the comparison can overwrite a newer
 snapshot.
 
+At startup, only the worker holding `enrichment:cycle:claim` can initialize
+the shared state. The worker preserves a stored pause or stop and skips
+the first cycle if another writer wins. Ordinary reads and controls reject
+malformed state.
+
+Only repair of malformed state requires a Redis script that reads both
+`enrichment:cycle:claim` and `enrichment:state` atomically. If the endpoint
+cannot run the script across these keys, repair fails without replacing the
+snapshot. The script verifies ownership and the exact stored value before
+writing fresh progress. The worker logs a warning without the stored value.
+
 ## Backend Process Roles
 
 The backend supports three runtime roles via `BACKEND_PROCESS_ROLE`:
