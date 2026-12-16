@@ -70,7 +70,7 @@ Start-here guide for `frontend/features/settings`.
 | `hooks/useConnectionTest.ts` | hooks |
 | `hooks/useListenerProviderLink.ts` | Link and disconnect the current listener. Retire pending clipboard and timer work when the provider state changes. |
 | `hooks/useProviderDeviceAuth.ts` | Checks provider links and browser session ownership. Each TIDAL or YouTube Music `slowDown` reply adds five seconds to all remaining polling intervals for that code. |
-| `hooks/useSettingsData.ts` | hooks |
+| `hooks/useSettingsData.ts` | Load the signed-in listener’s preferences before opening the editor. Save only edited fields. Keep later edits during a save or picture refresh. Returning to Settings in the same tab waits for an earlier save to finish. A session change retires the draft. |
 | `hooks/useSystemSettings.ts` | hooks |
 | `hooks/useTwoFactor.ts` | hooks |
 | `lastFmScrobblingCopy.ts` | root |
