@@ -194,7 +194,9 @@
                 "backend_contract": [
                     "artistEnrichmentMbidConflict.test.ts",
                     "enrichmentCycleClaimContract.test.ts",
-                    "enrichmentStateRedisRetryContract.test.ts"
+                    "enrichmentState.test.ts",
+                    "ioredis.test.ts",
+                    "ioredisErrors.test.ts"
                 ]
             }
         },

@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Concurrent enrichment retries reuse the working Redis client. Worker shutdown closes both connections and reports failures without logging socket details.
 - Discover Weekly and Spotify imports retry standalone database reads without replaying writes or entire transactions after a lost reply.
 - Artist images, album covers and song-to-album searches count provider startup time against the deadline. Debug logs omit raw provider and cache errors.
 - Discover Weekly skips provider requests for local playlists and clears stale playback choices when the listener changes or disconnects. A different playlist can retry matching after a provider outage.

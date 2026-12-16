@@ -3,6 +3,7 @@ describe("enrichmentStateService", () => {
 
     afterEach(() => {
         process.env = originalEnv;
+        jest.useRealTimers();
         jest.resetModules();
         jest.clearAllMocks();
     });
@@ -59,6 +60,8 @@ describe("enrichmentStateService", () => {
             debug: jest.fn(),
             warn: jest.fn(),
         };
+
+        Object.assign(logger, { child: jest.fn(() => logger) });
 
         jest.doMock("../../utils/ioredis", () => ({
             createIORedisClient,
@@ -147,7 +150,7 @@ describe("enrichmentStateService", () => {
             expect.stringContaining(
                 "pause publish failed due to Redis connection closure",
             ),
-            expect.any(Error),
+            { reason: "closed", attempt: 1 },
         );
         // state + publisher + recreated publisher
         expect(createIORedisClient).toHaveBeenCalledTimes(3);
@@ -193,10 +196,171 @@ describe("enrichmentStateService", () => {
             expect.stringContaining(
                 "getState failed due to Redis connection closure",
             ),
-            expect.any(Error),
+            { reason: "closed", attempt: 1 },
         );
         expect(createIORedisClient).toHaveBeenCalledTimes(3);
         expect(replacementState.get).toHaveBeenCalledTimes(1);
+    });
+
+    it("reuses a healthy replacement after two reads fail on one client", async () => {
+        jest.useFakeTimers();
+        const failing = createStateClient();
+        failing.get.mockRejectedValue(
+            new Error("Connection is closed private-test-marker"),
+        );
+        const replacement = createStateClient();
+        const {
+            enrichmentStateService: service,
+            createIORedisClient,
+            logger,
+        } = loadService({
+            stateClient: failing,
+            extraClients: [replacement, createStateClient()],
+        });
+        const both = Promise.all([service.getState(), service.getState()]);
+        await jest.advanceTimersByTimeAsync(250);
+        await expect(both).resolves.toEqual([null, null]);
+        expect(failing.disconnect).toHaveBeenCalledTimes(1);
+        expect(createIORedisClient).toHaveBeenCalledTimes(3);
+        expect(replacement.get).toHaveBeenCalledTimes(2);
+        expect(replacement.disconnect).not.toHaveBeenCalled();
+        expect(
+            logger.warn.mock.calls
+                .flat()
+                .some((value) => String(value).includes("private-test-marker")),
+        ).toBe(false);
+    });
+
+    it.each(["save", "publish"])(
+        "a socket code on %s alone cannot replay pause after a later stop",
+        async (operation) => {
+            jest.useFakeTimers();
+            const stateClient = createStateClient();
+            const publisher = createPublisherClient();
+            const { enrichmentStateService: service, createIORedisClient } =
+                loadService({
+                    stateClient,
+                    publisherClient: publisher,
+                    extraClients: [
+                        operation === "save"
+                            ? { ...stateClient }
+                            : { ...publisher },
+                    ],
+                });
+            const problem = Object.assign(
+                new Error("socket closed unexpectedly"),
+                { code: "ECONNRESET" },
+            );
+            await service.initializeState();
+            if (operation === "save") {
+                stateClient.set.mockImplementationOnce(async (_key, data) => {
+                    stateClient.__setRaw(data);
+                    throw problem;
+                });
+            } else {
+                publisher.publish.mockRejectedValueOnce(problem);
+            }
+            const paused = Promise.allSettled([service.pause()]);
+            await jest.advanceTimersByTimeAsync(0);
+            await service.stop();
+            await jest.advanceTimersByTimeAsync(800);
+            expect((await paused)[0].status).toBe("rejected");
+            expect((await service.getState()).status).toBe("stopping");
+            expect(createIORedisClient).toHaveBeenCalledTimes(2);
+            expect(publisher.publish).toHaveBeenLastCalledWith(
+                "audio:analysis:control",
+                "stop",
+            );
+        },
+    );
+
+    it("stops after three tries with bounded delays and the original failure", async () => {
+        jest.useFakeTimers();
+        const clients = [
+            createStateClient(),
+            createStateClient(),
+            createStateClient(),
+        ];
+        const failure = new Error("read EPIPE");
+        for (const client of clients) client.get.mockRejectedValue(failure);
+        const { enrichmentStateService: service, createIORedisClient } =
+            loadService({
+                stateClient: clients[0],
+                extraClients: clients.slice(1),
+            });
+        const failed = expect(service.getState()).rejects.toBe(failure);
+        await jest.advanceTimersByTimeAsync(249);
+        expect(clients[1].get).not.toHaveBeenCalled();
+        await jest.advanceTimersByTimeAsync(500);
+        expect(clients[1].get).toHaveBeenCalledTimes(1);
+        expect(clients[2].get).not.toHaveBeenCalled();
+        await jest.advanceTimersByTimeAsync(1);
+        await failed;
+        expect(createIORedisClient).toHaveBeenCalledTimes(4);
+        expect(jest.getTimerCount()).toBe(0);
+    });
+
+    it("a pending read cannot recreate either client during shutdown", async () => {
+        jest.useFakeTimers();
+        let fail!: (error: Error) => void;
+        const stateClient = createStateClient();
+        stateClient.get.mockReturnValueOnce(
+            new Promise((_, reject) => {
+                fail = reject;
+            }),
+        );
+        const {
+            enrichmentStateService: service,
+            createIORedisClient,
+            publisherClient,
+        } = loadService({
+            stateClient,
+            extraClients: [createStateClient()],
+        });
+        const pending = service.getState();
+        await Promise.all([service.disconnect(), service.disconnect()]);
+        fail(new Error("Connection is closed"));
+        const settled = Promise.allSettled([pending]);
+        await jest.advanceTimersByTimeAsync(800);
+        expect((await settled)[0].status).toBe("rejected");
+        expect(createIORedisClient).toHaveBeenCalledTimes(2);
+        expect(stateClient.quit).toHaveBeenCalledTimes(1);
+        expect(publisherClient.quit).toHaveBeenCalledTimes(1);
+    });
+
+    it("bounds both quit calls and force-closes a stuck publisher", async () => {
+        jest.useFakeTimers();
+        const {
+            enrichmentStateService: service,
+            stateClient,
+            publisherClient,
+        } = loadService();
+        publisherClient.quit.mockReturnValueOnce(new Promise(() => {}));
+        const result = expect(service.disconnect()).rejects.toThrow(
+            "Enrichment Redis shutdown failed",
+        );
+        await jest.advanceTimersByTimeAsync(10_000);
+        expect(publisherClient.disconnect).toHaveBeenCalledTimes(1);
+        expect(stateClient.disconnect).not.toHaveBeenCalled();
+        await result;
+        expect(jest.getTimerCount()).toBe(0);
+    });
+
+    it("disconnects sockets after a failed quit without leaking the raw failure", async () => {
+        const {
+            enrichmentStateService: service,
+            stateClient,
+            publisherClient,
+        } = loadService();
+        stateClient.quit.mockRejectedValueOnce(
+            new Error("private-test-marker"),
+        );
+        await expect(service.disconnect()).rejects.toThrow(
+            "Enrichment Redis shutdown failed",
+        );
+        expect(stateClient.disconnect).toHaveBeenCalledTimes(1);
+        expect(publisherClient.quit).toHaveBeenCalledTimes(1);
+        expect(publisherClient.disconnect).not.toHaveBeenCalled();
     });
 
     it("does not retry non-retryable state errors", async () => {

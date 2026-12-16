@@ -89,12 +89,16 @@ describe("createIORedisClient", () => {
         );
         expect(client.on).toHaveBeenCalledWith("ready", expect.any(Function));
 
-        handlers.error(new Error("boom"));
+        handlers.error(new Error("private-test-marker"));
+        handlers.error(new Error("read ECONNRESET private-test-marker"));
         handlers.close();
         handlers.reconnecting(1500);
         handlers.ready();
 
-        expect(mockLoggerError).toHaveBeenCalledWith("Error: boom");
+        expect(mockLoggerError.mock.calls).toEqual([
+            ["Redis client error", { reason: "unknown" }],
+            ["Redis client error", { reason: "ECONNRESET" }],
+        ]);
         expect(mockLoggerDebug).toHaveBeenCalledWith("Connection closed");
         expect(mockLoggerDebug).toHaveBeenCalledWith(
             "Reconnecting in 1500ms...",

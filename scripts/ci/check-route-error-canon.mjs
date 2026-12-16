@@ -91,8 +91,6 @@ const LEAK_BASELINE = Object.freeze({
     "backend/src/services/discoverWeekly/playlistPersistence.ts": 1,
     // discoverWeekly/state.ts remaining 2: Prisma retry classification error.message reads; internal retry decisions only, frozen under the slice-E and slice-X1 scope guards.
     "backend/src/services/discoverWeekly/state.ts": 2,
-    // enrichmentState.ts +1: Redis retry classification's ternary-consequent error.message (~L77); frozen under the ratchet-widening (slice-X1) scope guard.
-    "backend/src/services/enrichmentState.ts": 1,
     // genericImportJobRunner.ts remaining 1: latestJob.error passthrough on user cancel (~L91); import-job state plumbing, frozen under the slice-J scope guard.
     "backend/src/services/genericImportJobRunner.ts": 1,
     // imageProxy.ts +1: image-fetch result's ternary-consequent lastError.message (~L248); frozen under the ratchet-widening (slice-X1) scope guard.
