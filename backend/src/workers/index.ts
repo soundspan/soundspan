@@ -101,7 +101,7 @@ import {
     runWithSchedulerClaim,
     SCHEDULER_CLAIM_OWNER_ID,
     shutdownSchedulerClaimRedis,
-    withSchedulerClaimRedisRetry,
+    runSchedulerRedisCommand,
 } from "../utils/schedulerClaim";
 import { withTimeout } from "../utils/withTimeout";
 import {
@@ -142,8 +142,9 @@ const slowSchedulerLane = pLimit(1);
 const reconciliationCircuitBreakerStore = new RedisCircuitBreakerStore(
     {
         eval: (script, numberOfKeys, key, ...args) =>
-            withSchedulerClaimRedisRetry(
+            runSchedulerRedisCommand(
                 "reconciliation circuit breaker transition",
+                "once",
                 (client) => client.eval(script, numberOfKeys, key, ...args),
             ),
     },
@@ -275,8 +276,9 @@ function parseReconciliationCursor(value: string): ReconciliationCursor | null {
 async function loadReconciliationCursor(): Promise<
     ReconciliationCursor | undefined
 > {
-    const stored = await withSchedulerClaimRedisRetry(
+    const stored = await runSchedulerRedisCommand(
         "track reconciliation cursor load",
+        "retry-safe",
         (client) => client.get(TRACK_RECONCILIATION_CURSOR_KEY),
     );
     if (!stored) return undefined;
@@ -285,8 +287,9 @@ async function loadReconciliationCursor(): Promise<
     if (cursor) return cursor;
 
     log.warn("Discarding invalid persisted track reconciliation cursor");
-    await withSchedulerClaimRedisRetry(
+    await runSchedulerRedisCommand(
         "invalid track reconciliation cursor removal",
+        "once",
         (client) => client.del(TRACK_RECONCILIATION_CURSOR_KEY),
     );
     return undefined;
@@ -296,8 +299,9 @@ async function saveReconciliationCursor(
     cursor: ReconciliationCursor | null,
 ): Promise<void> {
     if (!cursor) {
-        await withSchedulerClaimRedisRetry(
+        await runSchedulerRedisCommand(
             "track reconciliation cursor clear",
+            "once",
             (client) => client.del(TRACK_RECONCILIATION_CURSOR_KEY),
         );
         return;
@@ -307,8 +311,9 @@ async function saveReconciliationCursor(
         id: cursor.id,
         createdAt: cursor.createdAt.toISOString(),
     });
-    await withSchedulerClaimRedisRetry(
+    await runSchedulerRedisCommand(
         "track reconciliation cursor save",
+        "once",
         (client) => client.set(TRACK_RECONCILIATION_CURSOR_KEY, stored),
     );
 }

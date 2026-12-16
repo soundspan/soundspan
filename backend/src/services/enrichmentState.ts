@@ -8,7 +8,10 @@
 import { randomUUID } from "node:crypto";
 import { logger } from "../utils/logger";
 import type Redis from "ioredis";
-import { redisConnectionFailure } from "../utils/ioredisErrors";
+import {
+    REDIS_COMMAND_OPTIONS,
+    redisCommandFailure,
+} from "../utils/ioredisCommand";
 import { discardIORedis, quitIORedis } from "../utils/ioredisShutdown";
 import { createIORedisClient } from "../utils/ioredis";
 import {
@@ -42,28 +45,10 @@ export type EnrichmentStatus = EnrichmentState["status"];
 export type EnrichmentPhase = EnrichmentState["currentPhase"];
 
 function createCommandClient(kind: ClientKind): Redis {
-    // Only this service may decide how to recover a lost reply. Flush pending
-    // commands on the first disconnect instead of letting ioredis replay them.
     return createIORedisClient(
         kind === "redis" ? "enrichment-state" : "enrichment-publisher",
-        {
-            autoResendUnfulfilledCommands: false,
-            maxRetriesPerRequest: 0,
-            commandTimeout: 10_000,
-        },
+        REDIS_COMMAND_OPTIONS,
     );
-}
-
-function recoveryReason(error: unknown) {
-    if (error instanceof Error && error.name === "MaxRetriesPerRequestError")
-        return "closed";
-    if (
-        error instanceof Error &&
-        error.name === "Error" &&
-        error.message === "Command timed out"
-    )
-        return "timeout";
-    return redisConnectionFailure(error);
 }
 
 function serialize(state: EnrichmentState): string {
@@ -102,7 +87,7 @@ class EnrichmentStateService {
             try {
                 return await operation(client);
             } catch (error) {
-                const reason = recoveryReason(error);
+                const reason = redisCommandFailure(error);
                 if (!reason || attempt === MAX_ATTEMPTS || this.closing)
                     throw error;
                 log.warn(

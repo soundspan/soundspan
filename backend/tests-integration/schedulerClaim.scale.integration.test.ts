@@ -70,6 +70,50 @@ withRedis("scheduler ownership on Redis", () => {
         expect(remaining).toBeLessThanOrEqual(10_000);
     });
 
+    it.each([true, false])(
+        "cleans up a pending shutdown claim only if retained %s",
+        async (retained) => {
+            const previous = client;
+            client = isolatedRedisClient(url);
+            try {
+                await jest.isolateModulesAsync(async () => {
+                    const owner = await import("../src/utils/schedulerClaim");
+                    let close: Promise<void> | undefined;
+                    jest.spyOn(client, "set").mockImplementationOnce(
+                        async (...args: unknown[]) => {
+                            await observer.set(
+                                key,
+                                retained ? String(args[1]) : "replacement",
+                                "EX",
+                                10,
+                            );
+                            close = owner.shutdownSchedulerClaimRedis();
+                            return "OK" as const;
+                        },
+                    );
+                    const work = jest.fn();
+                    const result = await owner.runWithSchedulerClaim(
+                        key,
+                        ttlMs,
+                        label,
+                        work,
+                    );
+                    expect(close).toBeDefined();
+                    await close;
+                    expect(result.acquired).toBe(false);
+                    expect(work).not.toHaveBeenCalled();
+                    const stored = await observer.get(key);
+                    expect(stored === (retained ? null : "replacement")).toBe(
+                        true,
+                    );
+                });
+            } finally {
+                client.disconnect();
+                client = previous;
+            }
+        },
+    );
+
     it("acquires an expiring key and releases it after a thrown operation", async () => {
         const problem = new Error("test work failed");
         const run = scheduler.runWithSchedulerClaim(
@@ -104,4 +148,38 @@ withRedis("scheduler ownership on Redis", () => {
         ).toBe(false);
         expect(await observer.get(key)).toBe("replacement");
     });
+
+    it.each([true, false])(
+        "checks ownership when a SET reply is lost, retained %s",
+        async (retained) => {
+            const failed = client;
+            const set = jest.spyOn(failed, "set");
+            set.mockImplementationOnce(async (...args: unknown[]) => {
+                await observer.set(
+                    key,
+                    retained ? String(args[1]) : "another",
+                    "EX",
+                    10,
+                );
+                client = isolatedRedisClient(url);
+                throw new Error("Connection is closed");
+            });
+            try {
+                const owner = await scheduler.acquireSchedulerClaim(
+                    key,
+                    ttlMs,
+                    label,
+                );
+                expect(Boolean(owner)).toBe(retained);
+                const value = await observer.get(key);
+                expect(value === (retained ? owner : "another")).toBe(true);
+                const left = await observer.pttl(key);
+                expect(left).toBeGreaterThan(0);
+                expect(left > 10_000).toBe(retained);
+            } finally {
+                set.mockRestore();
+                if (failed !== client) failed.disconnect();
+            }
+        },
+    );
 });

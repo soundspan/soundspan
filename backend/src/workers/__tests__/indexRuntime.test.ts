@@ -1,453 +1,506 @@
-describe("workers runtime behavior", () => {
-    const originalEnv = process.env;
+export {};
 
-    const flushPromises = async (): Promise<void> => {
-        await new Promise<void>((resolve) => setImmediate(resolve));
-        await new Promise<void>((resolve) => setImmediate(resolve));
-    };
+const originalEnv = process.env;
 
-    function loadWorkers() {
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const workers = require("../index");
-        workers.startWorkers();
-        return workers;
-    }
+const flushPromises = async (): Promise<void> => {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    await new Promise<void>((resolve) => setImmediate(resolve));
+};
 
-    function createQueueMock() {
-        return {
-            process: jest.fn(),
-            on: jest.fn(),
-            isReady: jest.fn(async () => undefined),
-            add: jest.fn(async () => ({ id: "job-1" })),
-            removeRepeatable: jest.fn(async () => undefined),
-            close: jest.fn(async () => undefined),
-            removeAllListeners: jest.fn(),
-            getJobCounts: jest.fn(async () => ({
-                waiting: 0,
-                active: 0,
-                completed: 0,
-                failed: 0,
-                delayed: 0,
-            })),
-        };
-    }
+function loadWorkers() {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const workers = require("../index");
+    workers.startWorkers();
+    return workers;
+}
 
-    function setupWorkerModuleMocks(featureOverrides?: {
-        audioAnalysis?: boolean;
-        discovery?: boolean;
-        autoPlaylists?: boolean;
-        federation?: boolean;
-        requests?: boolean;
-        vibeProviderUrl?: string;
-    }) {
-        const { vibeProviderUrl, ...featureFlags } = featureOverrides ?? {};
-        const scanQueue = createQueueMock();
-        const discoverQueue = createQueueMock();
-        const imageQueue = createQueueMock();
-        const validationQueue = createQueueMock();
-        const schedulerQueue = createQueueMock();
-        const schedulerMaintenanceQueue = createQueueMock();
-        const genericImportQueue = createQueueMock();
-        const federationQueue = createQueueMock();
-        const albumDownloadQueue = createQueueMock();
-        const artistExpansionQueue = createQueueMock();
-        const scrobbleQueue = createQueueMock();
-
-        const logger = {
-            debug: jest.fn(),
-            info: jest.fn(),
-            warn: jest.fn(),
-            error: jest.fn(),
-            child: jest.fn(),
-        };
-        logger.child.mockReturnValue(logger);
-
-        const startUnifiedEnrichmentWorker = jest.fn(async () => undefined);
-        const stopUnifiedEnrichmentWorker = jest.fn(async () => undefined);
-        const startMoodBucketWorker = jest.fn(async () => undefined);
-        const stopMoodBucketWorker = jest.fn();
-        const startVibeEmbedWorker = jest.fn(async () =>
-            Boolean(vibeProviderUrl && featureFlags.audioAnalysis !== false),
-        );
-        const stopVibeEmbedWorker = jest.fn(async () => undefined);
-        const startDiscoverWeeklyCron = jest.fn();
-        const stopDiscoverWeeklyCron = jest.fn();
-        const processDiscoverCronTick = jest.fn(async () => ({ ok: true }));
-        const processGenericImport = jest.fn(async () => undefined);
-        const processTrackRemovalPurge = jest.fn(async () => ({
-            deleted: 0,
-            continued: false,
-        }));
-        const processLoudnessBackfill = jest.fn(async () => ({
-            processed: 0,
-            queued: 0,
-            duplicates: 0,
-            skipped: 0,
-            continued: false,
-            capacityLimited: false,
-        }));
-        const processRequestFulfillmentBatch = jest.fn(async () => ({
-            selected: 0,
-            fulfilled: 0,
+function createQueueMock() {
+    return {
+        process: jest.fn(),
+        on: jest.fn(),
+        isReady: jest.fn(async () => undefined),
+        add: jest.fn(async () => ({ id: "job-1" })),
+        removeRepeatable: jest.fn(async () => undefined),
+        close: jest.fn(async () => undefined),
+        removeAllListeners: jest.fn(),
+        getJobCounts: jest.fn(async () => ({
+            waiting: 0,
+            active: 0,
+            completed: 0,
             failed: 0,
-        }));
-        const processCatalogRetention = jest.fn(async () => ({
-            skipped: false,
-            scanned: 0,
-            protected: 0,
-            reaped: 0,
-            remaining: 0,
-        }));
-        const finalizeGenericImportQueueFailure = jest.fn(
-            async () => undefined,
-        );
-        const processAlbumDownload = jest.fn(async () => undefined);
-        const requeueAlbumDownloadAfterContention = jest.fn(
-            async () => undefined,
-        );
-        const processArtistDownloadExpansion = jest.fn(async () => undefined);
-        const processScrobble = jest.fn(async () => "submitted");
-        const finalizeAlbumDownloadQueueFailure = jest.fn(
-            async () => undefined,
-        );
-        const recoverUnqueuedAlbumDownloads = jest.fn(async () => 0);
-        const recoverUnqueuedArtistDownloadExpansions = jest.fn(async () => 0);
-        const recordAlbumDownloadOutcome = jest.fn();
-        const recordSchedulerJobDuration = jest.fn();
-        const recordSchedulerJobSuccess = jest.fn();
-        const recordSchedulerTimeout = jest.fn();
-        const registerRecoveryJobs = jest.fn(async () => undefined);
-        const registerFederationProcessors = jest.fn();
-        const registerFederationSchedules = jest.fn(async () => undefined);
-        const runDataIntegrityCheck = jest.fn(async () => undefined);
-        const shutdownDiscoverProcessor = jest.fn(async () => undefined);
-        const cleanupExpiredCache = jest.fn(async () => undefined);
-        const getSystemSettings = jest.fn(async () => ({
-            audiobookshelfEnabled: false,
-            audiobookshelfUrl: null,
-        }));
-        const audiobookCacheService = {
-            syncAll: jest.fn(async () => ({ synced: 0 })),
-            syncMissing: jest.fn(async () => ({
-                synced: 0,
-                failed: 0,
-                skipped: 0,
-                deleted: 0,
-                errors: [] as string[],
-            })),
-        };
-        const isBackfillNeeded = jest.fn(async () => false);
-        const backfillAllArtistCounts = jest.fn(async () => ({
-            processed: 0,
-            errors: 0,
-        }));
-        const consumeCoalescedScanFollowUp = jest.fn(async () => undefined);
-        const closeCoalescedLibraryScanRedis = jest.fn(async () => undefined);
-        const isImageBackfillNeeded = jest.fn(async () => ({
-            needed: false,
-            artistsWithExternalUrls: 0,
-            albumsWithExternalUrls: 0,
-        }));
-        const backfillAllImages = jest.fn(async () => undefined);
-        const lidarrService = {
-            getReconciliationSnapshot: jest.fn(async () => ({
-                timestamp: Date.now(),
-                queue: [],
-            })),
-        };
+            delayed: 0,
+        })),
+    };
+}
 
-        const simpleDownloadManager = {
-            markStaleJobsAsFailed: jest.fn(async () => 0),
-            reconcileWithLidarr: jest.fn(async () => ({ reconciled: 0 })),
-            syncWithLidarrQueue: jest.fn(async () => ({ cancelled: 0 })),
-            clearLidarrQueue: jest.fn(async (_signal?: AbortSignal) => ({
-                removed: 0,
-            })),
-        };
+type FeatureOverrides = {
+    audioAnalysis?: boolean;
+    discovery?: boolean;
+    autoPlaylists?: boolean;
+    federation?: boolean;
+    requests?: boolean;
+    vibeProviderUrl?: string;
+};
 
-        const queueCleaner = {
-            reconcileWithLocalLibrary: jest.fn(async () => ({ reconciled: 0 })),
-        };
-        const enrichmentStateService = {
-            disconnect: jest.fn(async () => undefined),
-        };
+function mockQueues() {
+    const scanQueue = createQueueMock();
+    const discoverQueue = createQueueMock();
+    const imageQueue = createQueueMock();
+    const validationQueue = createQueueMock();
+    const schedulerQueue = createQueueMock();
+    const schedulerMaintenanceQueue = createQueueMock();
+    const genericImportQueue = createQueueMock();
+    const federationQueue = createQueueMock();
+    const albumDownloadQueue = createQueueMock();
+    const artistExpansionQueue = createQueueMock();
+    const scrobbleQueue = createQueueMock();
+    const registerFederationProcessors = jest.fn();
+    const registerFederationSchedules = jest.fn(async () => undefined);
+    jest.doMock("../queues", () => ({
+        scanQueue,
+        discoverQueue,
+        imageQueue,
+        validationQueue,
+        schedulerQueue,
+        schedulerMaintenanceQueue,
+        genericImportQueue,
+        federationQueue,
+        albumDownloadQueue,
+        artistExpansionQueue,
+        scrobbleQueue,
+    }));
+    jest.doMock("../federationJobs", () => ({
+        registerFederationProcessors,
+        registerFederationSchedules,
+    }));
 
-        const schedulerLockRedis = {
-            get: jest.fn(async () => null as string | null),
-            set: jest.fn(async () => "OK"),
-            del: jest.fn(async () => 1),
-            eval: jest.fn(async () => 1),
-            expire: jest.fn(async () => 1),
-            quit: jest.fn(async () => "OK"),
-            disconnect: jest.fn(),
-        };
-        const createIORedisClient = jest.fn(() => schedulerLockRedis);
-        const dataCacheService = {
-            warmupCache: jest.fn(async () => undefined),
-        };
-        const trackReconciliationService = {
-            reconcileOrphans: jest.fn(async () => ({ created: 0 })),
-            reconcileWindow: jest.fn(async () => ({
-                result: { processed: 0, linked: 0, skipped: 0 },
-                nextCursor: null as {
-                    id: string;
-                    createdAt: Date;
-                } | null,
-            })),
-            reconcileYoutubeToTidal: jest.fn(async () => ({
-                processed: 0,
-                upgraded: 0,
-                skipped: 0,
-            })),
-        };
+    return {
+        scanQueue,
+        discoverQueue,
+        imageQueue,
+        validationQueue,
+        schedulerQueue,
+        schedulerMaintenanceQueue,
+        genericImportQueue,
+        federationQueue,
+        albumDownloadQueue,
+        artistExpansionQueue,
+        scrobbleQueue,
+        registerFederationProcessors,
+        registerFederationSchedules,
+    };
+}
 
-        const findActiveDownloadJobs = jest.fn(
-            async (): Promise<unknown[]> => [],
-        );
-        const prisma = {
-            discoveryAlbum: { findFirst: jest.fn(async () => null) },
-            unavailableAlbum: { create: jest.fn(async () => undefined) },
-            audiobook: { count: jest.fn(async () => 0) },
-            downloadJob: { findMany: findActiveDownloadJobs },
-        };
+function mockCoreProcessors() {
+    const processGenericImport = jest.fn(async () => undefined);
+    const finalizeGenericImportQueueFailure = jest.fn(async () => undefined);
+    const shutdownDiscoverProcessor = jest.fn(async () => undefined);
+    jest.doMock("../processors/scanProcessor", () => ({
+        processScan: jest.fn(async () => ({
+            tracksAdded: 0,
+            tracksUpdated: 0,
+            tracksRemoved: 0,
+        })),
+    }));
+    jest.doMock("../processors/discoverProcessor", () => ({
+        processDiscoverWeekly: jest.fn(async () => ({
+            success: true,
+            playlistName: "Discover",
+            songCount: 0,
+        })),
+        shutdownDiscoverProcessor,
+    }));
+    jest.doMock("../processors/imageProcessor", () => ({
+        processImageOptimization: jest.fn(async () => ({ success: true })),
+    }));
+    jest.doMock("../processors/validationProcessor", () => ({
+        processValidation: jest.fn(async () => ({
+            tracksChecked: 0,
+            tracksRemoved: 0,
+        })),
+    }));
+    jest.doMock("../processors/genericImportProcessor", () => ({
+        processGenericImport,
+        finalizeGenericImportQueueFailure,
+        GENERIC_IMPORT_WORKER_CONCURRENCY: 2,
+    }));
 
-        jest.doMock("../../utils/logger", () => ({ logger }));
-        jest.doMock("music-metadata", () => ({ parseFile: jest.fn() }), {
-            virtual: true,
-        });
-        jest.doMock("../queues", () => ({
-            scanQueue,
-            discoverQueue,
-            imageQueue,
-            validationQueue,
-            schedulerQueue,
-            schedulerMaintenanceQueue,
-            genericImportQueue,
-            federationQueue,
-            albumDownloadQueue,
-            artistExpansionQueue,
-            scrobbleQueue,
-        }));
-        jest.doMock("../federationJobs", () => ({
-            registerFederationProcessors,
-            registerFederationSchedules,
-        }));
-        jest.doMock("../processors/scanProcessor", () => ({
-            processScan: jest.fn(async () => ({
-                tracksAdded: 0,
-                tracksUpdated: 0,
-                tracksRemoved: 0,
-            })),
-        }));
-        jest.doMock("../processors/discoverProcessor", () => ({
-            processDiscoverWeekly: jest.fn(async () => ({
-                success: true,
-                playlistName: "Discover",
-                songCount: 0,
-            })),
-            shutdownDiscoverProcessor,
-        }));
-        jest.doMock("../processors/imageProcessor", () => ({
-            processImageOptimization: jest.fn(async () => ({ success: true })),
-        }));
-        jest.doMock("../processors/validationProcessor", () => ({
-            processValidation: jest.fn(async () => ({
-                tracksChecked: 0,
-                tracksRemoved: 0,
-            })),
-        }));
-        jest.doMock("../processors/genericImportProcessor", () => ({
-            processGenericImport,
-            finalizeGenericImportQueueFailure,
-            GENERIC_IMPORT_WORKER_CONCURRENCY: 2,
-        }));
-        jest.doMock("../processors/albumDownloadProcessor", () => ({
-            ALBUM_DOWNLOAD_JOB_NAME: "album-download",
-            ALBUM_DOWNLOAD_WORKER_CONCURRENCY: 1,
-            processAlbumDownload,
-            requeueAlbumDownloadAfterContention,
-            finalizeAlbumDownloadQueueFailure,
-        }));
-        jest.doMock("../processors/artistDownloadExpansionProcessor", () => ({
-            processArtistDownloadExpansion,
-        }));
-        jest.doMock("../processors/scrobbleProcessor", () => ({
-            processScrobble,
-        }));
-        jest.doMock("../../services/albumDownloadQueueService", () => ({
-            ARTIST_DOWNLOAD_EXPANSION_JOB_NAME: "artist-download-expand",
-            recoverUnqueuedAlbumDownloads,
-            recoverUnqueuedArtistDownloadExpansions,
-        }));
-        jest.doMock("../../metrics", () => ({
-            recordAlbumDownloadOutcome,
-            recordSchedulerJobDuration,
-            recordSchedulerJobSuccess,
-            recordSchedulerTimeout,
-        }));
-        jest.doMock("../processors/trackRemovalPurgeProcessor", () => ({
-            TRACK_REMOVAL_PURGE_JOB_NAME: "track-removal-purge",
-            processTrackRemovalPurge,
-        }));
-        jest.doMock("../processors/loudnessBackfillProcessor", () => ({
-            LOUDNESS_BACKFILL_JOB_NAME: "track-loudness-backfill",
-            processLoudnessBackfill,
-        }));
-        jest.doMock("../processors/requestFulfillmentProcessor", () => ({
-            processRequestFulfillmentBatch,
-        }));
-        jest.doMock("../processors/catalogRetentionProcessor", () => ({
-            processCatalogRetention,
-        }));
-        jest.doMock("../../services/genericImportJobRunner", () => ({
-            genericImportJobRunner: {
-                registerRecoveryJobs,
-            },
-        }));
-        jest.doMock("../unifiedEnrichment", () => ({
-            startUnifiedEnrichmentWorker,
-            stopUnifiedEnrichmentWorker,
-        }));
-        jest.doMock("../moodBucketWorker", () => ({
-            startMoodBucketWorker,
-            stopMoodBucketWorker,
-        }));
-        jest.doMock("../vibeEmbedWorker", () => ({
-            startVibeEmbedWorker,
-            stopVibeEmbedWorker,
-        }));
-        jest.doMock("../../utils/db", () => ({ prisma }));
-        jest.doMock("../discoverCron", () => ({
-            startDiscoverWeeklyCron,
-            stopDiscoverWeeklyCron,
-            processDiscoverCronTick,
-        }));
-        jest.doMock("../../config", () => ({
-            config: {
-                vibeProviderUrl,
-                vibeEmbedConcurrency: 1,
-                underJest: true,
-                workers: { schedulerClaimSkipWarnThreshold: 3 },
-                features: {
-                    audioAnalysis: true,
-                    discovery: true,
-                    autoPlaylists: true,
-                    federation: false,
-                    requests: true,
-                    ...featureFlags,
-                },
-            },
-        }));
-        jest.doMock("../dataIntegrity", () => ({ runDataIntegrityCheck }));
-        jest.doMock("../../services/simpleDownloadManager", () => ({
-            simpleDownloadManager,
-        }));
-        jest.doMock("../../jobs/queueCleaner", () => ({ queueCleaner }));
-        jest.doMock("../../services/enrichmentState", () => ({
-            enrichmentStateService,
-        }));
-        jest.doMock("../../utils/ioredis", () => ({ createIORedisClient }));
-        jest.doMock("../../services/lidarr", () => ({ lidarrService }));
-        jest.doMock("../../services/podcastDownload", () => ({
-            cleanupExpiredCache,
-        }));
-        jest.doMock("../../utils/systemSettings", () => ({
-            getSystemSettings,
-        }));
-        jest.doMock("../../services/audiobookCache", () => ({
-            audiobookCacheService,
-        }));
-        jest.doMock("../../services/artistCountsService", () => ({
-            isBackfillNeeded,
-            backfillAllArtistCounts,
-        }));
-        jest.doMock("../../services/coalescedLibraryScan", () => ({
-            COALESCED_SCAN_JOB_ID: "coalesced-library-scan",
-            consumeCoalescedScanFollowUp,
-            closeCoalescedLibraryScanRedis,
-        }));
-        jest.doMock("../../services/imageBackfill", () => ({
-            isImageBackfillNeeded,
-            backfillAllImages,
-        }));
-        jest.doMock("../../services/dataCache", () => ({
-            dataCacheService,
-        }));
-        jest.doMock("../../services/trackReconciliation", () => ({
-            trackReconciliationService,
-        }));
+    return {
+        processGenericImport,
+        finalizeGenericImportQueueFailure,
+        shutdownDiscoverProcessor,
+    };
+}
 
-        return {
-            scanQueue,
-            discoverQueue,
-            imageQueue,
-            validationQueue,
-            schedulerQueue,
-            schedulerMaintenanceQueue,
-            genericImportQueue,
-            federationQueue,
-            albumDownloadQueue,
-            artistExpansionQueue,
-            scrobbleQueue,
-            logger,
-            startUnifiedEnrichmentWorker,
-            stopUnifiedEnrichmentWorker,
-            startMoodBucketWorker,
-            stopMoodBucketWorker,
-            startVibeEmbedWorker,
-            stopVibeEmbedWorker,
-            startDiscoverWeeklyCron,
-            stopDiscoverWeeklyCron,
-            processGenericImport,
-            processTrackRemovalPurge,
-            processLoudnessBackfill,
-            processRequestFulfillmentBatch,
-            processCatalogRetention,
-            finalizeGenericImportQueueFailure,
-            processAlbumDownload,
-            requeueAlbumDownloadAfterContention,
-            processArtistDownloadExpansion,
-            processScrobble,
-            finalizeAlbumDownloadQueueFailure,
-            recoverUnqueuedAlbumDownloads,
-            recoverUnqueuedArtistDownloadExpansions,
-            recordAlbumDownloadOutcome,
-            recordSchedulerJobDuration,
-            recordSchedulerJobSuccess,
-            recordSchedulerTimeout,
+function mockDownloadProcessors() {
+    const processAlbumDownload = jest.fn(async () => undefined);
+    const requeueAlbumDownloadAfterContention = jest.fn(async () => undefined);
+    const processArtistDownloadExpansion = jest.fn(async () => undefined);
+    const processScrobble = jest.fn(async () => "submitted");
+    const finalizeAlbumDownloadQueueFailure = jest.fn(async () => undefined);
+    const recoverUnqueuedAlbumDownloads = jest.fn(async () => 0);
+    const recoverUnqueuedArtistDownloadExpansions = jest.fn(async () => 0);
+    jest.doMock("../processors/albumDownloadProcessor", () => ({
+        ALBUM_DOWNLOAD_JOB_NAME: "album-download",
+        ALBUM_DOWNLOAD_WORKER_CONCURRENCY: 1,
+        processAlbumDownload,
+        requeueAlbumDownloadAfterContention,
+        finalizeAlbumDownloadQueueFailure,
+    }));
+    jest.doMock("../processors/artistDownloadExpansionProcessor", () => ({
+        processArtistDownloadExpansion,
+    }));
+    jest.doMock("../processors/scrobbleProcessor", () => ({
+        processScrobble,
+    }));
+    jest.doMock("../../services/albumDownloadQueueService", () => ({
+        ARTIST_DOWNLOAD_EXPANSION_JOB_NAME: "artist-download-expand",
+        recoverUnqueuedAlbumDownloads,
+        recoverUnqueuedArtistDownloadExpansions,
+    }));
+
+    return {
+        processAlbumDownload,
+        requeueAlbumDownloadAfterContention,
+        processArtistDownloadExpansion,
+        processScrobble,
+        finalizeAlbumDownloadQueueFailure,
+        recoverUnqueuedAlbumDownloads,
+        recoverUnqueuedArtistDownloadExpansions,
+    };
+}
+
+function mockMaintenanceProcessors() {
+    const processTrackRemovalPurge = jest.fn(async () => ({
+        deleted: 0,
+        continued: false,
+    }));
+    const processLoudnessBackfill = jest.fn(async () => ({
+        processed: 0,
+        queued: 0,
+        duplicates: 0,
+        skipped: 0,
+        continued: false,
+        capacityLimited: false,
+    }));
+    const processRequestFulfillmentBatch = jest.fn(async () => ({
+        selected: 0,
+        fulfilled: 0,
+        failed: 0,
+    }));
+    const processCatalogRetention = jest.fn(async () => ({
+        skipped: false,
+        scanned: 0,
+        protected: 0,
+        reaped: 0,
+        remaining: 0,
+    }));
+    const registerRecoveryJobs = jest.fn(async () => undefined);
+    jest.doMock("../processors/trackRemovalPurgeProcessor", () => ({
+        TRACK_REMOVAL_PURGE_JOB_NAME: "track-removal-purge",
+        processTrackRemovalPurge,
+    }));
+    jest.doMock("../processors/loudnessBackfillProcessor", () => ({
+        LOUDNESS_BACKFILL_JOB_NAME: "track-loudness-backfill",
+        processLoudnessBackfill,
+    }));
+    jest.doMock("../processors/requestFulfillmentProcessor", () => ({
+        processRequestFulfillmentBatch,
+    }));
+    jest.doMock("../processors/catalogRetentionProcessor", () => ({
+        processCatalogRetention,
+    }));
+    jest.doMock("../../services/genericImportJobRunner", () => ({
+        genericImportJobRunner: {
             registerRecoveryJobs,
-            registerFederationProcessors,
-            registerFederationSchedules,
-            runDataIntegrityCheck,
-            simpleDownloadManager,
-            queueCleaner,
-            shutdownDiscoverProcessor,
-            enrichmentStateService,
-            schedulerLockRedis,
-            createIORedisClient,
-            cleanupExpiredCache,
-            getSystemSettings,
-            audiobookCacheService,
-            isBackfillNeeded,
-            backfillAllArtistCounts,
-            consumeCoalescedScanFollowUp,
-            closeCoalescedLibraryScanRedis,
-            isImageBackfillNeeded,
-            backfillAllImages,
-            lidarrService,
-            dataCacheService,
-            trackReconciliationService,
-            prisma,
-        };
-    }
+        },
+    }));
 
-    afterEach(() => {
-        jest.useRealTimers();
-        process.env = originalEnv;
-        jest.resetModules();
-        jest.clearAllMocks();
+    return {
+        processTrackRemovalPurge,
+        processLoudnessBackfill,
+        processRequestFulfillmentBatch,
+        processCatalogRetention,
+        registerRecoveryJobs,
+    };
+}
+
+function mockWorkerLifecycle(featureOverrides: FeatureOverrides) {
+    const { vibeProviderUrl, ...featureFlags } = featureOverrides;
+    const startUnifiedEnrichmentWorker = jest.fn(async () => undefined);
+    const stopUnifiedEnrichmentWorker = jest.fn(async () => undefined);
+    const startMoodBucketWorker = jest.fn(async () => undefined);
+    const stopMoodBucketWorker = jest.fn();
+    const startVibeEmbedWorker = jest.fn(async () =>
+        Boolean(vibeProviderUrl && featureFlags.audioAnalysis !== false),
+    );
+    const stopVibeEmbedWorker = jest.fn(async () => undefined);
+    const startDiscoverWeeklyCron = jest.fn();
+    const stopDiscoverWeeklyCron = jest.fn();
+    const processDiscoverCronTick = jest.fn(async () => ({ ok: true }));
+    jest.doMock("../unifiedEnrichment", () => ({
+        startUnifiedEnrichmentWorker,
+        stopUnifiedEnrichmentWorker,
+    }));
+    jest.doMock("../moodBucketWorker", () => ({
+        startMoodBucketWorker,
+        stopMoodBucketWorker,
+    }));
+    jest.doMock("../vibeEmbedWorker", () => ({
+        startVibeEmbedWorker,
+        stopVibeEmbedWorker,
+    }));
+    jest.doMock("../discoverCron", () => ({
+        startDiscoverWeeklyCron,
+        stopDiscoverWeeklyCron,
+        processDiscoverCronTick,
+    }));
+    jest.doMock("../../config", () => ({
+        config: {
+            vibeProviderUrl,
+            vibeEmbedConcurrency: 1,
+            underJest: true,
+            workers: { schedulerClaimSkipWarnThreshold: 3 },
+            features: {
+                audioAnalysis: true,
+                discovery: true,
+                autoPlaylists: true,
+                federation: false,
+                requests: true,
+                ...featureFlags,
+            },
+        },
+    }));
+
+    return {
+        startUnifiedEnrichmentWorker,
+        stopUnifiedEnrichmentWorker,
+        startMoodBucketWorker,
+        stopMoodBucketWorker,
+        startVibeEmbedWorker,
+        stopVibeEmbedWorker,
+        startDiscoverWeeklyCron,
+        stopDiscoverWeeklyCron,
+    };
+}
+
+function mockObservability() {
+    const logger = {
+        debug: jest.fn(),
+        info: jest.fn(),
+        warn: jest.fn(),
+        error: jest.fn(),
+        child: jest.fn(),
+    };
+    logger.child.mockReturnValue(logger);
+    const recordAlbumDownloadOutcome = jest.fn();
+    const recordSchedulerJobDuration = jest.fn();
+    const recordSchedulerJobSuccess = jest.fn();
+    const recordSchedulerTimeout = jest.fn();
+    jest.doMock("../../utils/logger", () => ({ logger }));
+    jest.doMock("music-metadata", () => ({ parseFile: jest.fn() }), {
+        virtual: true,
     });
+    jest.doMock("../../metrics", () => ({
+        recordAlbumDownloadOutcome,
+        recordSchedulerJobDuration,
+        recordSchedulerJobSuccess,
+        recordSchedulerTimeout,
+    }));
 
+    return {
+        logger,
+        recordAlbumDownloadOutcome,
+        recordSchedulerJobDuration,
+        recordSchedulerJobSuccess,
+        recordSchedulerTimeout,
+    };
+}
+
+function mockWorkerStorage() {
+    const findActiveDownloadJobs = jest.fn(async (): Promise<unknown[]> => []);
+    const schedulerLockRedis = {
+        get: jest.fn(async () => null as string | null),
+        set: jest.fn(async () => "OK"),
+        del: jest.fn(async () => 1),
+        eval: jest.fn(async () => 1),
+        expire: jest.fn(async () => 1),
+        quit: jest.fn(async () => "OK"),
+        disconnect: jest.fn(),
+    };
+    const enrichmentStateService = {
+        disconnect: jest.fn(async () => undefined),
+    };
+    const createIORedisClient = jest.fn(() => schedulerLockRedis);
+    const prisma = {
+        discoveryAlbum: { findFirst: jest.fn(async () => null) },
+        unavailableAlbum: { create: jest.fn(async () => undefined) },
+        audiobook: { count: jest.fn(async () => 0) },
+        downloadJob: { findMany: findActiveDownloadJobs },
+    };
+    jest.doMock("../../utils/db", () => ({ prisma }));
+    jest.doMock("../../services/enrichmentState", () => ({
+        enrichmentStateService,
+    }));
+    jest.doMock("../../utils/ioredis", () => ({ createIORedisClient }));
+
+    return {
+        schedulerLockRedis,
+        enrichmentStateService,
+        createIORedisClient,
+        prisma,
+    };
+}
+
+function mockReconciliation() {
+    const runDataIntegrityCheck = jest.fn(async () => undefined);
+    const lidarrService = {
+        getReconciliationSnapshot: jest.fn(async () => ({
+            timestamp: Date.now(),
+            queue: [],
+        })),
+    };
+    const simpleDownloadManager = {
+        markStaleJobsAsFailed: jest.fn(async () => 0),
+        reconcileWithLidarr: jest.fn(async () => ({ reconciled: 0 })),
+        syncWithLidarrQueue: jest.fn(async () => ({ cancelled: 0 })),
+        clearLidarrQueue: jest.fn(async (_signal?: AbortSignal) => ({
+            removed: 0,
+        })),
+    };
+    const queueCleaner = {
+        reconcileWithLocalLibrary: jest.fn(async () => ({ reconciled: 0 })),
+    };
+    const dataCacheService = {
+        warmupCache: jest.fn(async () => undefined),
+    };
+    const trackReconciliationService = {
+        reconcileOrphans: jest.fn(async () => ({ created: 0 })),
+        reconcileWindow: jest.fn(async () => ({
+            result: { processed: 0, linked: 0, skipped: 0 },
+            nextCursor: null as {
+                id: string;
+                createdAt: Date;
+            } | null,
+        })),
+        reconcileYoutubeToTidal: jest.fn(async () => ({
+            processed: 0,
+            upgraded: 0,
+            skipped: 0,
+        })),
+    };
+    jest.doMock("../dataIntegrity", () => ({ runDataIntegrityCheck }));
+    jest.doMock("../../services/simpleDownloadManager", () => ({
+        simpleDownloadManager,
+    }));
+    jest.doMock("../../jobs/queueCleaner", () => ({ queueCleaner }));
+    jest.doMock("../../services/lidarr", () => ({ lidarrService }));
+    jest.doMock("../../services/dataCache", () => ({
+        dataCacheService,
+    }));
+    jest.doMock("../../services/trackReconciliation", () => ({
+        trackReconciliationService,
+    }));
+
+    return {
+        runDataIntegrityCheck,
+        lidarrService,
+        simpleDownloadManager,
+        queueCleaner,
+        dataCacheService,
+        trackReconciliationService,
+    };
+}
+
+function mockMediaCaches() {
+    const cleanupExpiredCache = jest.fn(async () => undefined);
+    const getSystemSettings = jest.fn(async () => ({
+        audiobookshelfEnabled: false,
+        audiobookshelfUrl: null,
+    }));
+    const audiobookCacheService = {
+        syncAll: jest.fn(async () => ({ synced: 0 })),
+        syncMissing: jest.fn(async () => ({
+            synced: 0,
+            failed: 0,
+            skipped: 0,
+            deleted: 0,
+            errors: [] as string[],
+        })),
+    };
+    jest.doMock("../../services/podcastDownload", () => ({
+        cleanupExpiredCache,
+    }));
+    jest.doMock("../../utils/systemSettings", () => ({
+        getSystemSettings,
+    }));
+    jest.doMock("../../services/audiobookCache", () => ({
+        audiobookCacheService,
+    }));
+    return { cleanupExpiredCache, getSystemSettings, audiobookCacheService };
+}
+
+function mockLibraryMaintenance() {
+    const isBackfillNeeded = jest.fn(async () => false);
+    const backfillAllArtistCounts = jest.fn(async () => ({
+        processed: 0,
+        errors: 0,
+    }));
+    const consumeCoalescedScanFollowUp = jest.fn(async () => undefined);
+    const closeCoalescedLibraryScanRedis = jest.fn(async () => undefined);
+    const isImageBackfillNeeded = jest.fn(async () => ({
+        needed: false,
+        artistsWithExternalUrls: 0,
+        albumsWithExternalUrls: 0,
+    }));
+    const backfillAllImages = jest.fn(async () => undefined);
+    jest.doMock("../../services/artistCountsService", () => ({
+        isBackfillNeeded,
+        backfillAllArtistCounts,
+    }));
+    jest.doMock("../../services/coalescedLibraryScan", () => ({
+        COALESCED_SCAN_JOB_ID: "coalesced-library-scan",
+        consumeCoalescedScanFollowUp,
+        closeCoalescedLibraryScanRedis,
+    }));
+    jest.doMock("../../services/imageBackfill", () => ({
+        isImageBackfillNeeded,
+        backfillAllImages,
+    }));
+
+    return {
+        isBackfillNeeded,
+        backfillAllArtistCounts,
+        consumeCoalescedScanFollowUp,
+        closeCoalescedLibraryScanRedis,
+        isImageBackfillNeeded,
+        backfillAllImages,
+    };
+}
+
+function setupWorkerModuleMocks(featureOverrides: FeatureOverrides = {}) {
+    return {
+        ...mockQueues(),
+        ...mockCoreProcessors(),
+        ...mockDownloadProcessors(),
+        ...mockMaintenanceProcessors(),
+        ...mockWorkerLifecycle(featureOverrides),
+        ...mockObservability(),
+        ...mockWorkerStorage(),
+        ...mockReconciliation(),
+        ...mockMediaCaches(),
+        ...mockLibraryMaintenance(),
+    };
+}
+
+afterEach(() => {
+    jest.useRealTimers();
+    process.env = originalEnv;
+    jest.resetModules();
+    jest.clearAllMocks();
+});
+
+describe("workers runtime behavior", () => {
     // Imports the full worker module graph under coverage instrumentation;
     // the cold require crossed jest's 5s default once the graph grew (#812
     // made coverage blocking), so this test carries its own budget.
@@ -746,6 +799,47 @@ describe("workers runtime behavior", () => {
             expect.stringContaining("Failed scheduler registration step"),
             expect.objectContaining({ error: expect.any(Error) }),
         );
+    });
+
+    it("counts only one failure when the circuit breaker loses its write reply", async () => {
+        const mocks = setupWorkerModuleMocks();
+        mocks.lidarrService.getReconciliationSnapshot.mockRejectedValueOnce(
+            new Error("fixture unavailable"),
+        );
+        loadWorkers();
+        await flushPromises();
+        const handler = mocks.schedulerQueue.process.mock.calls.find(
+            ([name]) => name === "*",
+        )?.[1];
+        const record = jest.fn();
+        let acquired = false;
+        const redis: { eval: jest.Mock } = mocks.schedulerLockRedis;
+        redis.eval.mockImplementation(
+            async (
+                _script: string,
+                _keys: number,
+                key: string,
+                ...args: string[]
+            ) => {
+                if (key !== "scheduler:circuit-breaker:reconciliation:v1")
+                    return 1;
+                if (!args.length) return ["closed", 1];
+                if (!acquired) {
+                    acquired = true;
+                    return [1, "closed", 0];
+                }
+                record();
+                throw new Error("Connection is closed");
+            },
+        );
+        await expect(
+            handler({
+                id: "failed-once",
+                name: "download-reconciliation-cycle",
+                data: { mode: "repeat" },
+            }),
+        ).rejects.toThrow("fixture unavailable");
+        expect(record).toHaveBeenCalledTimes(1);
     });
 
     it("opens the reconciliation circuit after three failures and skips the next tick", async () => {
@@ -1344,7 +1438,9 @@ describe("workers runtime behavior", () => {
         await shutdown;
         expect(shutdownReturned).toBe(true);
     });
+});
 
+describe("scheduled worker operations", () => {
     it("executes scheduler wildcard data-integrity job when claim is acquired", async () => {
         process.env = { ...originalEnv };
         const mocks = setupWorkerModuleMocks();
@@ -1620,6 +1716,46 @@ describe("workers runtime behavior", () => {
             expect.stringContaining("Upgraded 2 YT mappings to TIDAL"),
         );
     });
+
+    it.each(["clear", "save"])(
+        "does not replay a lost cursor %s reply",
+        async (mode) => {
+            const mocks = setupWorkerModuleMocks();
+            loadWorkers();
+            await flushPromises();
+            const handler = mocks.schedulerQueue.process.mock.calls.find(
+                ([name]) => name === "*",
+            )?.[1];
+            const writes = jest.fn();
+            const redis = mocks.schedulerLockRedis;
+            if (mode === "save") {
+                mocks.trackReconciliationService.reconcileWindow.mockResolvedValueOnce(
+                    {
+                        result: { processed: 1, linked: 1, skipped: 0 },
+                        nextCursor: { id: "next", createdAt: new Date(0) },
+                    },
+                );
+            }
+            const command: jest.Mock = mode === "save" ? redis.set : redis.del;
+            command.mockImplementation(async (key: string) => {
+                if (key !== "scheduler:cursor:track-mapping-reconcile")
+                    return "OK";
+                writes();
+                throw new Error("Connection is closed");
+            });
+            await expect(
+                handler({
+                    id: "cursor-once",
+                    name: "track-mapping-reconcile",
+                    data: { mode: "repeat" },
+                }),
+            ).rejects.toThrow();
+            expect(writes).toHaveBeenCalledTimes(1);
+            expect(
+                mocks.trackReconciliationService.reconcileYoutubeToTidal,
+            ).not.toHaveBeenCalled();
+        },
+    );
 
     it("resumes track reconciliation after the shared cursor", async () => {
         process.env = { ...originalEnv };
@@ -2032,7 +2168,9 @@ describe("workers runtime behavior", () => {
             expect.stringContaining("extended=24 failedExtend=1"),
         );
     });
+});
 
+describe("worker events and recovery", () => {
     it("registers queue event handlers and logs event activity", async () => {
         process.env = { ...originalEnv };
         const mocks = setupWorkerModuleMocks();

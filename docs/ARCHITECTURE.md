@@ -494,6 +494,19 @@ releases or extends a lease only when that token still owns it. Album downloads
 use the same primitive instead of busy-polling while another replica holds the
 claim.
 
+Redis commands have a ten-second timeout. The scheduler retries reads and
+owner-checked lease operations up to three attempts. A lost acquisition
+reply requires a fresh lease or proof that the same invocation still owns
+the key. The scheduler sends each reconciliation cursor write and circuit
+breaker transition once. After a failed cursor write, the next pass reads
+the stored position. The circuit breaker uses its process-local fallback
+when the store is unavailable.
+
+Shutdown stops admission and waits up to ten seconds for pending claim
+operations and callbacks to finish. The Redis client has a separate ten-second
+limit for QUIT. If the grace period expires or release fails, a lease can stay
+in Redis until expiry. A targeted release always checks the stored owner.
+
 Album downloads and artist expansion record `DownloadJob.startedAt` immediately
 before dispatch. The write requires an active row with the same job ID, owner,
 target and type. A redelivery skips missing and terminal rows. Local scans and
