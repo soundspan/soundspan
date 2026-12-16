@@ -71,7 +71,8 @@ async def test_auth_device_error_sanitized(
 
     assert resp.status_code == 500
     assert MARKER not in resp.text
-    assert MARKER in caplog.text
+    assert MARKER not in caplog.text
+    assert "TIDAL" in caplog.text
 
 
 @pytest.mark.anyio
@@ -94,7 +95,8 @@ async def test_auth_session_api_error_sanitized(
 
     assert resp.status_code == 401
     assert MARKER not in resp.text
-    assert MARKER in caplog.text
+    assert MARKER not in caplog.text
+    assert "TIDAL" in caplog.text
 
 
 @pytest.mark.anyio
@@ -132,7 +134,9 @@ async def test_user_auth_restore_failure_sanitized(
     import app
 
     def _raise_api_error() -> Any:
-        raise app.ApiError(MARKER)
+        error = app.ApiError(MARKER)
+        error.status = 401
+        raise error
 
     class FailingAuthAPI:
         def refresh_token(self, _refresh_token: Any) -> Any:

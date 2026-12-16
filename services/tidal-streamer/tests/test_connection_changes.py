@@ -33,7 +33,9 @@ def _provider(monkeypatch: pytest.MonkeyPatch, app: Any, *, expired: bool = Fals
     def build_api(access: str, *_args: Any) -> Any:
         def check() -> Any:
             if expired and access == "first":
-                raise app.ApiError("expired-marker")
+                error = app.ApiError("expired-marker")
+                error.status = 401
+                raise error
             return SimpleNamespace(userId="42")
 
         return SimpleNamespace(get_session=check, label=access)

@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- TIDAL sign-in and session checks use bounded network requests. A renewal timeout or provider outage keeps the saved session available. Sign-out stops pending restore retries. Sign-in errors omit provider messages and credential payloads.
 - TIDAL browsing checks the linked account on session setup and renewal. Switching accounts or signing out discards unfinished personal browse results.
 - TIDAL rejects malformed device links, token replies and manual credentials. A failed restore reports a sign-in error. The connection status requires a saved credential.
 - A delayed TIDAL token refresh cannot write over a disconnected or replaced account. Streaming, playlist imports and track reconciliation apply the same credential checks.

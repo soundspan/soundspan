@@ -308,7 +308,9 @@ async def test_user_auth_restore_refresh_offloaded_to_worker_thread(
             return types.SimpleNamespace(access_token="at2", user=_fake_user())
 
     def expired_get_session() -> Any:
-        raise app.ApiError("expired")
+        error = app.ApiError("expired")
+        error.status = 401
+        raise error
 
     def refreshed_get_session() -> Any:
         captured["session"] = threading.current_thread().name

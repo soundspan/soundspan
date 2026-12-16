@@ -4,3 +4,7 @@ tiddl>=3.4.4
 tidalapi>=0.9.0,<1.0.0
 pydantic>=2.14.4
 httpx>=0.29.0
+# The SDK uses Requests. Distinguish a socket timeout from rejected credentials.
+requests>=2.34.2,<3
+# Requests wraps urllib3 response-body timeouts as generic connection errors.
+urllib3>=2.8.0,<3
