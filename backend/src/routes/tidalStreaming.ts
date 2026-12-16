@@ -658,13 +658,13 @@ function readTrackRequest(
 
 function requestStream<T>(
     track: NonNullable<ReturnType<typeof readTrackRequest>>,
-    load: (quality: string) => Promise<T>,
+    load: (quality: string, retired: AbortSignal) => Promise<T>,
     discard?: (value: T) => void,
 ) {
     return readTidalSession(
         track.userId,
         track.ready,
-        async (current) => {
+        async (current, retired) => {
             if (track.signal?.aborted) return null;
             const quality =
                 track.quality ||
@@ -672,7 +672,7 @@ function requestStream<T>(
                     track.userId,
                 ));
             if (!current() || track.signal?.aborted) return null;
-            return load(quality);
+            return load(quality, retired);
         },
         discard,
     );
@@ -729,12 +729,26 @@ function forwardStream(stream: StreamResponse, res: Response) {
  *     responses:
  *       200:
  *         description: Stream info including quality and codec details
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               required: [trackId, quality, acodec, content_type]
+ *               properties:
+ *                 trackId: { type: integer, minimum: 1 }
+ *                 quality: { type: string }
+ *                 acodec: { type: string }
+ *                 content_type: { type: string }
+ *                 bit_depth: { type: number, minimum: 0, nullable: true }
+ *                 sample_rate: { type: number, minimum: 0, nullable: true }
  *       400:
  *         description: Invalid trackId or quality
  *       401:
  *         description: Not authenticated or not authenticated to TIDAL
  *       404:
  *         description: TIDAL streaming is not enabled
+ *       500:
+ *         description: Stream metadata is unavailable or invalid
  *       503:
  *         description: TIDAL service is not available
  */
@@ -746,21 +760,27 @@ router.get(
     "/stream-info/:trackId",
     requireAuthOrToken,
     asyncHandler(async (req: TrackRequest, res: Response) => {
-        const track = readTrackRequest(req, res);
-        if (!track) return;
+        const { signal, dispose } = bindStreamAbort(req, res);
         try {
-            const info = await requestStream(track, (quality) =>
+            const track = readTrackRequest(req, res, signal);
+            if (!track) return;
+            const info = await requestStream(track, (quality, retired) =>
                 tidalStreamingService.getStreamInfo(
                     track.userId,
                     track.trackId,
                     quality,
+                    AbortSignal.any([signal, retired]),
                 ),
             );
+            if (signal.aborted || res.destroyed || res.writableEnded) return;
             if (!info) return disconnected(res);
             res.json(info);
         } catch {
+            if (signal.aborted || res.destroyed || res.writableEnded) return;
             authLog.error("Stream info failed");
             sendInternalRouteError(res, "Failed to get stream info");
+        } finally {
+            dispose();
         }
     }),
 );

@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- TIDAL quality lookups stop when the browser closes or the listener disconnects. Only metadata for the requested track reaches the player. Audio already playing can finish.
 - A podcast seek stops when you switch episodes or leave the player. Late cache replies cannot change the next track’s controls. Seeking again during a reload uses the latest position and preserves a pause.
 - The player uses the same route and format rules for playback and preloading. Clearing the player discards pending seeks. Leaving the player cancels delayed retries. Podcast diagnostics omit the stream URL.
 - YouTube Music album, artist and song lookups discard replies from a disconnected account or for a different item. A busy or timed-out song lookup leaves existing library metadata in place.

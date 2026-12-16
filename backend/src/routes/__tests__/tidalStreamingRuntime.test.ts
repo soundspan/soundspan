@@ -1197,6 +1197,73 @@ describe("tidal streaming route runtime", () => {
         expect(noAuthInfoRes.statusCode).toBe(401);
     });
 
+    it.each(["aborted", "close", "error", "disconnect"])(
+        "retires a metadata request on %s without writing late data",
+        async (event) => {
+            const user = { id: "pending-info-" + event };
+            const req = Object.assign(new EventEmitter(), {
+                user,
+                params: { trackId: "31" },
+                query: {},
+            });
+            const res = Object.assign(new EventEmitter(), createRes(), {
+                on: EventEmitter.prototype.on,
+            });
+            const entered = barrier();
+            const release = barrier();
+            let signal: AbortSignal | undefined;
+            tidalStreamingService.getStreamInfo.mockImplementationOnce(
+                async (...args: unknown[]) => {
+                    if (args[3] instanceof AbortSignal) signal = args[3];
+                    entered.resolve();
+                    await release.promise;
+                    if (event === "error") throw new Error("cancelled");
+                    return { trackId: 31 };
+                },
+            );
+            const pending = streamInfoHandler(req, res);
+            await entered.promise;
+            if (event === "disconnect")
+                await clearAuthHandler({ user }, createRes());
+            else if (event === "aborted") req.emit(event);
+            else if (res.listenerCount(event)) res.emit(event);
+            const interrupted = signal?.aborted;
+            release.resolve();
+            await pending;
+            expect(interrupted).toBe(true);
+            expect(req.listenerCount("aborted")).toBe(0);
+            expect(
+                res.listenerCount("close") + res.listenerCount("error"),
+            ).toBe(0);
+            if (event === "disconnect") {
+                expect(res.status).toHaveBeenCalledWith(401);
+                expect(res.json).toHaveBeenCalledWith({
+                    error: "Not authenticated to TIDAL",
+                });
+            } else expect(res.json).not.toHaveBeenCalled();
+            expect(logger.error).not.toHaveBeenCalled();
+        },
+    );
+
+    it("stops before a metadata request if the browser closes during quality selection", async () => {
+        const req = Object.assign(new EventEmitter(), {
+            user: { id: "aborted-quality" },
+            params: { trackId: "33" },
+            query: {},
+        });
+        tidalStreamingService.getUserPreferredQuality.mockImplementationOnce(
+            async () => {
+                req.emit("aborted");
+                return "HIGH";
+            },
+        );
+        const res = createRes();
+        await streamInfoHandler(req, res);
+        expect(tidalStreamingService.getStreamInfo).not.toHaveBeenCalled();
+        expect(req.listenerCount("aborted")).toBe(0);
+        expect(res.json).not.toHaveBeenCalled();
+    });
+
     it("uses the requested or preferred stream quality", async () => {
         const okInfoReq = {
             user: { id: "u1" },
@@ -1211,6 +1278,7 @@ describe("tidal streaming route runtime", () => {
             "u1",
             42,
             "LOSSLESS",
+            expect.any(AbortSignal),
         );
 
         const defaultQualityReq = {
@@ -1225,6 +1293,7 @@ describe("tidal streaming route runtime", () => {
             "u1",
             43,
             "LOSSLESS",
+            expect.any(AbortSignal),
         );
 
         tidalStreamingService.getUserPreferredQuality.mockResolvedValueOnce(
@@ -1242,6 +1311,7 @@ describe("tidal streaming route runtime", () => {
             "u1",
             44,
             "HIGH",
+            expect.any(AbortSignal),
         );
     });
 

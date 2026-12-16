@@ -74,20 +74,20 @@ export async function getTidalListenerStatus(userId: string) {
     };
 }
 
-/** Limit a private read to one TIDAL session. Release a late stream before it can be sent. */
+/** Limit a private read to one session. Signal retirement and discard late replies. */
 export function readTidalSession<T>(
     userId: string,
     ready: CheckAccess,
-    load: (current: Current) => Promise<T | null>,
+    load: (current: Current, retired: AbortSignal) => Promise<T | null>,
     discard?: (value: T) => void,
 ) {
     return credentials.read(
         userId,
-        async (current) => {
+        async (current, retired) => {
             if (!(await ready()) || !current()) return null;
             if (!(await connected(userId)) || !current()) return null;
             try {
-                return await load(current);
+                return await load(current, retired);
             } catch (error) {
                 if (!current()) return null;
                 if (hasTidalStatus(error, 401)) credentials.invalidate(userId);
