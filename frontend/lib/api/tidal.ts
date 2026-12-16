@@ -1,3 +1,9 @@
+import {
+    readTidalShelves,
+    readTidalGenres,
+    readTidalMoods,
+    readTidalMixes,
+} from "./providerBrowse";
 import { type ApiClientConstructor } from "./core";
 
 /** Add TIDAL-domain operations to an API client base class. */
@@ -151,71 +157,48 @@ export function WithTidal<TBase extends ApiClientConstructor>(Base: TBase) {
             return `${baseUrl}/api/browse/tidal/image?${params.toString()}`;
         }
 
-        async getTidalHomeShelves(signal?: AbortSignal): Promise<{
-            shelves: Array<{
-                title: string;
-                contents: Array<{
-                    type: string;
-                    playlistId?: string;
-                    mixId?: string;
-                    albumId?: string;
-                    title: string;
-                    thumbnailUrl: string | null;
-                    subtitle?: string;
-                }>;
-            }>;
-        }> {
-            return this.request("/browse/tidal/home", { signal });
+        /** Read home for the current TIDAL connection. */
+        async getTidalHomeShelves(signal?: AbortSignal) {
+            const response = await this.request<unknown>("/browse/tidal/home", {
+                signal,
+            });
+            return readTidalShelves(response);
         }
 
-        async getTidalExploreShelves(signal?: AbortSignal): Promise<{
-            shelves: Array<{
-                title: string;
-                contents: Array<{
-                    type: string;
-                    playlistId?: string;
-                    mixId?: string;
-                    albumId?: string;
-                    title: string;
-                    thumbnailUrl: string | null;
-                    subtitle?: string;
-                }>;
-            }>;
-        }> {
-            return this.request("/browse/tidal/explore", { signal });
+        /** Read explore for the current TIDAL connection. */
+        async getTidalExploreShelves(signal?: AbortSignal) {
+            const response = await this.request<unknown>(
+                "/browse/tidal/explore",
+                { signal },
+            );
+            return readTidalShelves(response);
         }
 
-        async getTidalGenres(signal?: AbortSignal): Promise<{
-            genres: Array<{
-                name: string;
-                path: string;
-                hasPlaylists: boolean;
-                imageUrl: string | null;
-            }>;
-        }> {
-            return this.request("/browse/tidal/genres", { signal });
+        /** Read genres for the current TIDAL connection. */
+        async getTidalGenres(signal?: AbortSignal) {
+            const response = await this.request<unknown>(
+                "/browse/tidal/genres",
+                { signal },
+            );
+            return readTidalGenres(response);
         }
 
-        async getTidalMoods(signal?: AbortSignal): Promise<{
-            moods: Array<{
-                name: string;
-                path: string;
-                hasPlaylists: boolean;
-                imageUrl: string | null;
-            }>;
-        }> {
-            return this.request("/browse/tidal/moods", { signal });
+        /** Read moods for the current TIDAL connection. */
+        async getTidalMoods(signal?: AbortSignal) {
+            const response = await this.request<unknown>(
+                "/browse/tidal/moods",
+                { signal },
+            );
+            return readTidalMoods(response);
         }
 
-        async getTidalMixes(signal?: AbortSignal): Promise<{
-            mixes: Array<{
-                mixId: string;
-                title: string;
-                subTitle: string;
-                thumbnailUrl: string | null;
-            }>;
-        }> {
-            return this.request("/browse/tidal/mixes", { signal });
+        /** Read mixes for the current TIDAL connection. */
+        async getTidalMixes(signal?: AbortSignal) {
+            const response = await this.request<unknown>(
+                "/browse/tidal/mixes",
+                { signal },
+            );
+            return readTidalMixes(response);
         }
 
         async getTidalGenrePlaylists(path: string): Promise<{

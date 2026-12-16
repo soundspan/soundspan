@@ -9,6 +9,14 @@
  */
 
 export type AlbumDetailsSource = "library" | "remote" | "discovery";
+/** Provider pages that require a listener-specific cache key. */
+export type BrowsePage =
+    | readonly [
+          "browse",
+          "tidal",
+          "home" | "explore" | "genres" | "moods" | "mixes",
+      ]
+    | readonly ["browse", "ytmusic", "mixes"];
 export const queryKeys = {
     // Artist queries
     artist: (id: string) => ["artist", id] as const,
@@ -110,6 +118,10 @@ export const queryKeys = {
     browseTidalGenres: () => ["browse", "tidal", "genres"] as const,
     browseTidalMoods: () => ["browse", "tidal", "moods"] as const,
     browseTidalMixes: () => ["browse", "tidal", "mixes"] as const,
+    personalBrowse: (
+        page: BrowsePage,
+        scope: { userId: string; checkedAt: number } | null,
+    ) => [...page, scope] as const,
 
     // Prefix keys for whole-domain invalidation of the parameterized entries
     libraryArtistsAll: () => ["library", "artists"] as const,
@@ -170,7 +182,10 @@ export const queryKeys = {
     musicRequests: () => ["music-requests"] as const,
 
     // Settings
-    userSettings: () => ["user-settings"] as const,
+    userSettings: (userId?: string) =>
+        userId
+            ? (["user-settings", userId] as const)
+            : (["user-settings"] as const),
     scrobblingStatus: () => ["scrobbling-status"] as const,
     tidalStreamingStatus: (userId?: string) =>
         userId

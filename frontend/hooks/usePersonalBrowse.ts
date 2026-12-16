@@ -1,0 +1,128 @@
+import { useQuery, skipToken } from "@tanstack/react-query";
+import { api } from "@/lib/api";
+import { hasApiErrorStatus } from "@/lib/api/core";
+import { queryKeys, type BrowsePage } from "@/lib/queryKeys";
+import { PROVIDER_STATUS_POSITIVE_TTL_MS } from "@/lib/providerStatus";
+import { useProviderStatus } from "./useProviderStatus";
+
+/** One personal YouTube Music playlist card. */
+export type YtMusicMixPreview = Awaited<
+    ReturnType<typeof api.getYtMusicMixes>
+>["mixes"][number];
+/** One row of TIDAL browse cards. */
+export type TidalBrowseShelf = Awaited<
+    ReturnType<typeof api.getTidalHomeShelves>
+>["shelves"][number];
+/** A playlist, album or mix shown on a TIDAL shelf. */
+export type TidalBrowseShelfItem = TidalBrowseShelf["contents"][number];
+/** One TIDAL genre or mood group. */
+export type TidalGenre = Awaited<
+    ReturnType<typeof api.getTidalGenres>
+>["genres"][number];
+/** One TIDAL mix card. */
+export type TidalMixPreview = Awaited<
+    ReturnType<typeof api.getTidalMixes>
+>["mixes"][number];
+
+type Options = { enabled?: boolean };
+
+function retryBrowse(count: number, error: unknown) {
+    if (count >= 1) return false;
+    // The API client owns timeouts. Only retry transport and transient server failures.
+    return (
+        error instanceof TypeError ||
+        [500, 502, 503].some((status) => hasApiErrorStatus(error, status))
+    );
+}
+
+function usePersonalBrowse<T>(
+    page: BrowsePage,
+    read: (signal: AbortSignal) => Promise<T[]>,
+    enabled = true,
+) {
+    const provider = page[1] === "tidal" ? "tidal" : "youtube";
+    const { userId, available, checkedAt, isStatusResolved } =
+        useProviderStatus(provider, { enabled, requireLink: true });
+    const linked = enabled && !!userId && isStatusResolved && available;
+    const result = useQuery<T[]>({
+        queryKey: queryKeys.personalBrowse(
+            page,
+            linked ? { userId, checkedAt } : null,
+        ),
+        enabled: linked,
+        queryFn: linked
+            ? async ({ signal }) => {
+                  const items = await read(signal);
+                  signal.throwIfAborted();
+                  return items;
+              }
+            : skipToken,
+        staleTime: 5 * 60 * 1000,
+        gcTime: PROVIDER_STATUS_POSITIVE_TTL_MS,
+        retry: retryBrowse,
+    });
+    // A failed refresh may mean the connection changed. Hide private rows
+    // until a fresh read succeeds, even if a second attempt fails differently.
+    return result.isError
+        ? {
+              ...result,
+              data: undefined,
+              isLoadingError: true,
+              isRefetchError: false,
+          }
+        : result;
+}
+
+/** Read YouTube Music mix previews for the linked account. */
+export function useYtMusicMixesQuery(options?: Options) {
+    return usePersonalBrowse(
+        queryKeys.browseYtMusicMixes(),
+        async (signal) => (await api.getYtMusicMixes(signal)).mixes,
+        options?.enabled,
+    );
+}
+
+/** Read TIDAL Home shelves for the linked account. */
+export function useTidalHomeShelvesQuery(options?: Options) {
+    return usePersonalBrowse(
+        queryKeys.browseTidalHome(),
+        async (signal) => (await api.getTidalHomeShelves(signal)).shelves,
+        options?.enabled,
+    );
+}
+
+/** Read TIDAL Explore shelves for the linked account. */
+export function useTidalExploreShelvesQuery(options?: Options) {
+    return usePersonalBrowse(
+        queryKeys.browseTidalExplore(),
+        async (signal) => (await api.getTidalExploreShelves(signal)).shelves,
+        options?.enabled,
+    );
+}
+
+/** Read TIDAL genres for the linked account. */
+export function useTidalGenresQuery(options?: Options) {
+    return usePersonalBrowse(
+        queryKeys.browseTidalGenres(),
+        async (signal) => (await api.getTidalGenres(signal)).genres,
+        options?.enabled,
+    );
+}
+
+/** Read TIDAL moods for the linked account. */
+export function useTidalMoodsQuery(options?: Options) {
+    return usePersonalBrowse(
+        queryKeys.browseTidalMoods(),
+        async (signal) => (await api.getTidalMoods(signal)).moods,
+        options?.enabled,
+    );
+}
+
+/** Read TIDAL mix previews for the linked account. */
+export function useTidalMixesQuery(options?: Options) {
+    return usePersonalBrowse(
+        queryKeys.browseTidalMixes(),
+        async (signal) => (await api.getTidalMixes(signal)).mixes,
+        options?.enabled,
+    );
+}
