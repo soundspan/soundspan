@@ -427,24 +427,29 @@ async def test_retirement_deadline_reports_an_unsettled_write(
     private: Path, monkeypatch: pytest.MonkeyPatch, clear: bool
 ) -> None:
     import app
+    import ytmusic_auth
+    import ytmusic_lifecycle
 
     client = app._get_ytmusic("person")
     writing, release = hold_renewal_write(monkeypatch)
-    monkeypatch.setattr(app, "CREDENTIAL_MUTATION_SETTLEMENT_TIMEOUT_SECONDS", 0.05)
     renewal = asyncio.create_task(asyncio.to_thread(lambda: client._token.access_token))
     try:
         assert await asyncio.to_thread(writing.wait, 1)
-        if clear:
-            with pytest.raises(HTTPException) as error:
-                await asyncio.wait_for(app.auth_clear(user_id="person"), timeout=1)
-            assert error.value.status_code == 503
-        else:
-            with pytest.raises(TimeoutError):
-                await app.shutdown()
-            with pytest.raises(HTTPException) as stopped:
-                app._get_ytmusic("person")
-            assert stopped.value.status_code == 503
-        assert not renewal.done()
+        # Only the blocked write gets an artificial deadline. Recovery uses the normal one.
+        with monkeypatch.context() as deadline:
+            owner = ytmusic_auth if clear else ytmusic_lifecycle
+            deadline.setattr(owner, "CREDENTIAL_MUTATION_SETTLEMENT_TIMEOUT_SECONDS", 0.05)
+            if clear:
+                with pytest.raises(HTTPException) as error:
+                    await asyncio.wait_for(app.auth_clear(user_id="person"), timeout=1)
+                assert error.value.status_code == 503
+            else:
+                with pytest.raises(TimeoutError):
+                    await app.shutdown()
+                with pytest.raises(HTTPException) as stopped:
+                    app._get_ytmusic("person")
+                assert stopped.value.status_code == 503
+            assert not renewal.done()
     finally:
         release.set()
         await asyncio.wait_for(renewal, timeout=2)
