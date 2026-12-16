@@ -69,7 +69,7 @@ Start-here guide for `frontend/features/settings`.
 | `hooks/useAPIKeys.ts` | hooks |
 | `hooks/useConnectionTest.ts` | hooks |
 | `hooks/useListenerProviderLink.ts` | Link and disconnect the current listener. Retire pending clipboard and timer work when the provider state changes. |
-| `hooks/useProviderDeviceAuth.ts` | Provider-specific link validation, browser session ownership and poll outcomes for TIDAL and YouTube Music |
+| `hooks/useProviderDeviceAuth.ts` | Checks provider links and browser session ownership. Each TIDAL or YouTube Music `slowDown` reply adds five seconds to all remaining polling intervals for that code. |
 | `hooks/useSettingsData.ts` | hooks |
 | `hooks/useSystemSettings.ts` | hooks |
 | `hooks/useTwoFactor.ts` | hooks |

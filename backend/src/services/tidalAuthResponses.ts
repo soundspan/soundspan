@@ -1,31 +1,12 @@
 import { z } from "zod";
+import { deviceGrant, deviceLink } from "./deviceAuth";
 
 const nonempty = z.string().refine((value) => value.trim().length > 0);
 const userId = z.union([
     nonempty,
     z.number().int().positive().transform(String),
 ]);
-const seconds = z
-    .number()
-    .int()
-    .positive()
-    .max(Math.floor(2_147_483_647 / 1000));
-
-// TIDAL device links can omit the scheme. The admin UI adds HTTPS in that case.
-function isDeviceLink(value: string): boolean {
-    const link = value.startsWith("https://") ? value : "https://" + value;
-    if (!URL.canParse(link)) return false;
-    const url = new URL(link);
-    return (
-        url.protocol === "https:" &&
-        !url.username &&
-        !url.password &&
-        !url.port &&
-        (url.hostname === "tidal.com" || url.hostname.endsWith(".tidal.com"))
-    );
-}
-
-const deviceLink = nonempty.refine(isDeviceLink);
+const tidalLink = deviceLink("tidal.com");
 const account = z.object({ user_id: userId, country_code: nonempty });
 const refresh = account.extend({ access_token: nonempty });
 
@@ -45,13 +26,9 @@ export const tidalAuthResponses = {
         user_id: nonempty,
         tidal_user_id: userId,
     }),
-    device: z.object({
-        device_code: nonempty,
-        user_code: nonempty,
-        verification_uri: deviceLink,
-        verification_uri_complete: deviceLink,
-        expires_in: seconds,
-        interval: seconds,
+    device: deviceGrant.extend({
+        verification_uri: tidalLink,
+        verification_uri_complete: tidalLink,
     }),
     token: refresh.extend({
         refresh_token: nonempty,

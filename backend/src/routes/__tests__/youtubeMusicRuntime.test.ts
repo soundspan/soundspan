@@ -15,6 +15,9 @@ jest.mock("../../middleware/rateLimiter", () => ({
 
 jest.mock("../../utils/logger", () => ({
     logger: {
+        child() {
+            return this;
+        },
         debug: jest.fn(),
         info: jest.fn(),
         warn: jest.fn(),
@@ -91,6 +94,7 @@ jest.mock("crypto", () => ({
 jest.mock("../../config", () => ({ config: { nodeEnv: "test" } }));
 
 import router from "../youtubeMusic";
+import { logger } from "../../utils/logger";
 
 function getRouteLayer(
     path: string,
@@ -503,6 +507,137 @@ describe("youtube music route runtime behavior", () => {
         expect(errorRes.statusCode).toBe(500);
         expect(errorRes.body).toEqual({ error: "Internal server error" });
     });
+
+    it.each([
+        undefined,
+        {},
+        { deviceCode: false },
+        { deviceCode: 22 },
+        { deviceCode: "  " },
+        { deviceCode: ["dc"] },
+    ])(
+        "rejects an invalid polling body %# before calling the sidecar",
+        async (body) => {
+            const res = createRes();
+            await pollDeviceCodeHandler(
+                { user: { id: "listener" }, body },
+                res,
+            );
+            expect(res.statusCode).toBe(400);
+            expect(ytMusicService.pollDeviceAuth).not.toHaveBeenCalled();
+        },
+    );
+
+    it("forwards an explicit delay without credentials or provider details", async () => {
+        const req = {
+            user: { id: "listener" },
+            body: { deviceCode: "Exact Code" },
+        };
+        const slow = createRes();
+        ytMusicService.pollDeviceAuth.mockResolvedValueOnce({
+            status: "pending",
+            error: "slow_down",
+            oauth_json: "private-marker",
+        });
+        await pollDeviceCodeHandler(req, slow);
+        expect(ytMusicService.pollDeviceAuth).toHaveBeenCalledWith(
+            "listener",
+            "client-id",
+            "client-secret",
+            "Exact Code",
+        );
+        expect(slow.body).toStrictEqual({ status: "pending", slowDown: true });
+        const denied = createRes();
+        ytMusicService.pollDeviceAuth.mockResolvedValueOnce({
+            status: "error",
+            error: "private-marker",
+        });
+        await pollDeviceCodeHandler(req, denied);
+        expect(denied.body).toStrictEqual({
+            status: "error",
+            error: "Device authorization failed",
+        });
+        expect(prisma.userSettings.upsert).not.toHaveBeenCalled();
+    });
+
+    it("does not record listener IDs or sidecar payloads for sign-in operations", async () => {
+        const req = {
+            user: { id: "private-listener" },
+            body: {
+                deviceCode: "code",
+                oauthJson: '{"access_token":"synthetic"}',
+            },
+        };
+        const error = {
+            response: { data: "private-reply" },
+            config: { data: "private-request" },
+        };
+        ytMusicService.initiateDeviceAuth.mockRejectedValueOnce(error);
+        ytMusicService.pollDeviceAuth.mockRejectedValueOnce(error);
+        ytMusicService.clearAuth.mockRejectedValueOnce(error);
+        ytMusicService.getAuthStatus
+            .mockRejectedValueOnce(error)
+            .mockRejectedValueOnce(error);
+        for (const handle of [
+            deviceCodeHandler,
+            pollDeviceCodeHandler,
+            clearAuthHandler,
+            statusHandler,
+        ]) {
+            const res = createRes();
+            await handle(req, res);
+            expect(res.statusCode).toBe(500);
+            expect(JSON.stringify(res.body)).not.toContain("private-");
+        }
+        const saved = createRes();
+        await saveTokenHandler(req, saved);
+        expect(saved.body).toEqual({ success: true });
+        expect(logger.error).toHaveBeenCalledTimes(4);
+        for (const log of [
+            logger.error,
+            logger.warn,
+            logger.info,
+            logger.debug,
+        ]) {
+            expect(JSON.stringify(jest.mocked(log).mock.calls)).not.toContain(
+                "private-",
+            );
+        }
+    });
+
+    it.each(["encrypt", "persist"])(
+        "stops polling after a consumed code when credentials fail to %s",
+        async (phase) => {
+            ytMusicService.pollDeviceAuth.mockResolvedValueOnce({
+                status: "success",
+                oauth_json: '{"access_token":"private-marker"}',
+            });
+            const failure = new Error("private-marker");
+            if (phase === "encrypt")
+                mockEncrypt.mockImplementationOnce(() => {
+                    throw failure;
+                });
+            else prisma.userSettings.upsert.mockRejectedValueOnce(failure);
+            const res = createRes();
+            await pollDeviceCodeHandler(
+                { user: { id: "listener" }, body: { deviceCode: "code" } },
+                res,
+            );
+            expect(res.statusCode).toBe(200);
+            expect(res.body).toStrictEqual({
+                status: "error",
+                error: "Device authorization failed",
+            });
+            expect(logger.error).toHaveBeenCalledTimes(1);
+            expect(
+                JSON.stringify(jest.mocked(logger.error).mock.calls),
+            ).not.toContain("private-marker");
+            expect(ytMusicService.pollDeviceAuth).toHaveBeenCalledTimes(1);
+            expect(prisma.userSettings.upsert).toHaveBeenCalledTimes(
+                phase === "encrypt" ? 0 : 1,
+            );
+        },
+    );
 
     it("polls device auth with validation, pending, success, and error branches", async () => {
         const reqBase = { user: { id: "user-1" } } as any;

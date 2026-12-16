@@ -48,12 +48,8 @@ function pollFailure(error: unknown): "slow_down" | null {
     throw new InvalidTidalTokenResponse();
 }
 
-/** Project only the retry instruction into either browser response. */
-export function tidalPollWait(result: null | "slow_down") {
-    return result === "slow_down"
-        ? ({ status: "pending", slowDown: true } as const)
-        : ({ status: "pending" } as const);
-}
+/** Preserve the shared retry response for both TIDAL sign-in routes. */
+export { devicePollWait as tidalPollWait } from "./deviceAuth";
 
 /** Exchange a device code and keep explicit backoff separate from ordinary waiting. */
 export async function pollTidalDeviceAuth(

@@ -438,6 +438,37 @@ test("a delayed disconnect cannot submit twice or clear another listener's statu
     assert.equal(statuses.length, 2);
 });
 
+test("YouTube Music applies each provider delay to all remaining polls", async (t) => {
+    const times: number[] = [];
+    const { node, available } = await mount(t);
+    await until(() => available());
+    const start = Date.now();
+    t.mock.timers.enable({
+        apis: ["Date", "setTimeout", "setInterval"],
+        now: start,
+    });
+    exchange = async () => {
+        times.push(Date.now() - start);
+        return {
+            status: "pending",
+            slowDown: times.length === 1 || times.length === 3,
+        };
+    };
+    await press(node, "Connect");
+    const advance = async (ms: number) =>
+        React.act(async () => {
+            t.mock.timers.tick(ms);
+        });
+    for (const interval of [1_000, 6_000, 6_000, 11_000]) {
+        const polls = times.length;
+        await advance(interval - 1);
+        assert.equal(times.length, polls);
+        await advance(1);
+        assert.equal(times.length, polls + 1);
+    }
+    assert.deepEqual(times, [1_000, 7_000, 13_000, 24_000]);
+});
+
 test("a terminal poll result cannot echo an error or claim a connection", async (t) => {
     let attempts = 0;
     exchange = async () => {

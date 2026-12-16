@@ -18,6 +18,7 @@ import {
     normalizeYtMusicStreamQuality,
 } from "../services/youtubeMusic";
 import type { YtMusicDeviceCodePollResult } from "../services/youtubeMusic";
+import { devicePollWait } from "../services/deviceAuth";
 import { getSystemSettings } from "../utils/systemSettings";
 import { logger } from "../utils/logger";
 import { prisma } from "../utils/db";
@@ -35,6 +36,7 @@ import { parsePagination } from "../middleware/parsePagination";
 import { validate } from "../middleware/validate";
 
 const router = Router();
+const authLog = logger.child("YouTubeMusicAuth");
 const OAUTH_CACHE_TTL_MS = config.nodeEnv === "test" ? 0 : 60_000;
 const OAUTH_NEGATIVE_CACHE_TTL_MS = config.nodeEnv === "test" ? 0 : 15_000;
 const DEFAULT_YTMUSIC_STREAM_QUALITY = "high";
@@ -171,8 +173,8 @@ async function requireYtMusicEnabled(
                 .json({ error: "YouTube Music integration is not enabled" });
         }
         next();
-    } catch (err) {
-        logger.error("[YTMusic Route] Failed to check settings:", err);
+    } catch {
+        authLog.error("Integration settings check failed");
         sendInternalRouteError(res, "Internal server error");
     }
 }
@@ -246,10 +248,10 @@ async function restoreYtUserOAuth(
             systemSettings?.ytMusicClientId || undefined,
             systemSettings?.ytMusicClientSecret || undefined,
         );
-        logger.info(`[YTMusic] Restored OAuth credentials for user ${userId}`);
+        authLog.info("OAuth credentials restored");
         return finishYtOAuthRestore(userId, generation, true);
-    } catch (err) {
-        logger.debug(`[YTMusic] OAuth restore failed for user ${userId}:`, err);
+    } catch {
+        authLog.debug("OAuth restore failed");
         if (isCurrentYtOAuthGeneration(userId, generation)) {
             setYtOAuthCache(userId, false);
         }
@@ -367,33 +369,27 @@ async function persistYtManualOAuthCredential(
     return true;
 }
 
-type YtOAuthPollOperationResult =
-    | { credentialsConfigured: false }
-    | {
-          credentialsConfigured: true;
-          response: YtMusicDeviceCodePollResult;
-      };
-
-function sanitizeDevicePollError(
-    result: YtMusicDeviceCodePollResult,
-): string | null | undefined {
-    if (result.status === "error") return "Device authorization failed";
-    const rawError = (result as unknown as Record<string, unknown>)["error"];
-    return rawError === null ? null : undefined;
+function devicePollResponse(result: YtMusicDeviceCodePollResult) {
+    if (result.status === "pending")
+        return devicePollWait(result.error ?? null);
+    if (result.status === "error")
+        return {
+            status: "error",
+            error: "Device authorization failed",
+        } as const;
+    return { status: "success", error: null } as const;
 }
 
 async function pollYtOAuthCredential(
     userId: string,
     generation: number,
     deviceCode: string,
-): Promise<YtOAuthPollOperationResult> {
+) {
     const settings = await getSystemSettings();
-    if (!settings?.ytMusicClientId || !settings?.ytMusicClientSecret) {
-        return { credentialsConfigured: false };
-    }
-    if (!isCurrentYtOAuthGeneration(userId, generation)) {
-        return { credentialsConfigured: true, response: { status: "pending" } };
-    }
+    if (!settings?.ytMusicClientId || !settings?.ytMusicClientSecret)
+        return null;
+    if (!isCurrentYtOAuthGeneration(userId, generation))
+        return devicePollWait(null);
 
     const result = await ytMusicService.pollDeviceAuth(
         userId,
@@ -403,31 +399,25 @@ async function pollYtOAuthCredential(
     );
     if (!isCurrentYtOAuthGeneration(userId, generation)) {
         if (result.status === "success") await ytMusicService.clearAuth(userId);
-        return { credentialsConfigured: true, response: { status: "pending" } };
+        return devicePollWait(null);
     }
 
-    if (result.status === "success" && result.oauth_json) {
+    if (result.status !== "success") return devicePollResponse(result);
+    try {
         const persisted = await persistYtPolledOAuthCredential(
             userId,
             generation,
             result.oauth_json,
         );
-        if (!persisted) {
-            return {
-                credentialsConfigured: true,
-                response: { status: "pending" },
-            };
-        }
-        logger.info(`[YTMusic] Device code auth completed for user ${userId}`);
+        if (!persisted) return devicePollWait(null);
+    } catch {
+        // The provider consumed this code. A transport error would replay it.
+        authLog.error("Failed to store device credentials");
+        return devicePollResponse({ status: "error" });
     }
 
-    return {
-        credentialsConfigured: true,
-        response: {
-            status: result.status,
-            error: sanitizeDevicePollError(result),
-        },
-    };
+    authLog.info("Device sign-in completed");
+    return devicePollResponse(result);
 }
 
 async function requireUserOAuth(
@@ -583,8 +573,8 @@ router.get(
                 oauthConfigured,
                 ...authStatus,
             });
-        } catch (err) {
-            logger.error("[YTMusic Route] Status check failed:", err);
+        } catch {
+            authLog.error("Connection status check failed");
             sendInternalRouteError(res, "Failed to check YouTube Music status");
         }
     }),
@@ -627,8 +617,8 @@ router.post(
             );
 
             res.json(result);
-        } catch (err: unknown) {
-            logger.error("[YTMusic Route] Device code initiation failed:", err);
+        } catch {
+            authLog.error("Device code initiation failed");
             sendInternalRouteError(res, "Internal server error");
         }
     }),
@@ -652,7 +642,7 @@ router.post(
  *                 type: string
  *     responses:
  *       200:
- *         description: Poll result with authorization status
+ *         description: Authorization status. A pending reply with slowDown set to true adds five seconds to this and subsequent polling intervals.
  *       400:
  *         description: Missing deviceCode or client credentials not configured
  *       401:
@@ -667,9 +657,9 @@ router.post(
     asyncHandler(async (req: Request, res: Response) => {
         try {
             const userId = req.user!.id;
-            const { deviceCode } = req.body;
+            const deviceCode: unknown = req.body?.deviceCode;
 
-            if (!deviceCode) {
+            if (typeof deviceCode !== "string" || !deviceCode.trim()) {
                 return res
                     .status(400)
                     .json({ error: "deviceCode is required" });
@@ -680,14 +670,14 @@ router.post(
                 (generation) =>
                     pollYtOAuthCredential(userId, generation, deviceCode),
             );
-            if (!result.credentialsConfigured) {
+            if (result === null) {
                 return res.status(400).json({
                     error: "YouTube Music Client ID and Secret not configured",
                 });
             }
-            res.json(result.response);
-        } catch (err: unknown) {
-            logger.error("[YTMusic Route] Device code poll failed:", err);
+            res.json(result);
+        } catch {
+            authLog.error("Device code poll failed");
             sendInternalRouteError(res, "Internal server error");
         }
     }),
@@ -751,14 +741,10 @@ router.post(
                         oauthJson,
                     ),
             );
-            if (success) {
-                logger.info(
-                    `[YTMusic] OAuth credentials saved for user ${userId}`,
-                );
-            }
+            if (success) authLog.info("OAuth credentials saved");
             res.json({ success });
-        } catch (err: unknown) {
-            logger.error("[YTMusic Route] Save OAuth token failed:", err);
+        } catch {
+            authLog.error("OAuth save failed");
             sendInternalRouteError(res, "Internal server error");
         }
     }),
@@ -788,12 +774,10 @@ router.post(
 
             await clearYtUserOAuth(userId);
 
-            logger.info(
-                `[YTMusic] OAuth credentials cleared for user ${userId}`,
-            );
+            authLog.info("OAuth credentials cleared");
             res.json({ success: true });
-        } catch (err: unknown) {
-            logger.error("[YTMusic Route] Clear auth failed:", err);
+        } catch {
+            authLog.error("OAuth clear failed");
             sendInternalRouteError(res, "Internal server error");
         }
     }),

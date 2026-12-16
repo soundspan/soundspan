@@ -17,6 +17,11 @@ import { config } from "../config";
 import { logger } from "../utils/logger";
 import type { CanonicalMediaSearchResult } from "@soundspan/media-metadata-contract";
 import { cachedSingleflight } from "../utils/singleflight";
+import {
+    readYouTubeAuthStatus,
+    readYouTubeDevice,
+    readYouTubePoll,
+} from "./youtubeMusicAuthResponses";
 
 /** Upper bound on match text fed to sanitizeQuery (CodeQL js/polynomial-redos). */
 const MAX_MATCH_QUERY_INPUT_LENGTH = 1024;
@@ -37,24 +42,14 @@ const LIBRARY_PLAYLISTS_TIMEOUT_MS = 35_000;
 
 // ── Types ──────────────────────────────────────────────────────────
 
-export interface YtMusicAuthStatus {
-    authenticated: boolean;
-    reason?: string;
-}
+/** Confirmed connection state and a known, public status reason. */
+export type YtMusicAuthStatus = ReturnType<typeof readYouTubeAuthStatus>;
 
-export interface YtMusicDeviceCode {
-    device_code: string;
-    user_code: string;
-    verification_url: string;
-    expires_in: number;
-    interval: number;
-}
+/** Validated device authorization fields for the connecting listener. */
+export type YtMusicDeviceCode = ReturnType<typeof readYouTubeDevice>;
 
-export interface YtMusicDeviceCodePollResult {
-    status: "pending" | "success" | "error";
-    error?: string | null;
-    oauth_json?: string;
-}
+/** Only a successful device exchange carries a credential for encrypted storage. */
+export type YtMusicDeviceCodePollResult = ReturnType<typeof readYouTubePoll>;
 
 export interface YtMusicSearchResult {
     results: any[];
@@ -362,10 +357,10 @@ class YouTubeMusicService {
      * Check whether a specific user is authenticated with YouTube Music.
      */
     async getAuthStatus(userId: string): Promise<YtMusicAuthStatus> {
-        const res = await this.client.get("/auth/status", {
+        const res = await this.client.get<unknown>("/auth/status", {
             params: { user_id: userId },
         });
-        return res.data;
+        return readYouTubeAuthStatus(res.data);
     }
 
     // ── OAuth Credential Restore ───────────────────────────────────
@@ -401,11 +396,11 @@ class YouTubeMusicService {
         clientId: string,
         clientSecret: string,
     ): Promise<YtMusicDeviceCode> {
-        const res = await this.client.post("/auth/device-code", {
+        const res = await this.client.post<unknown>("/auth/device-code", {
             client_id: clientId,
             client_secret: clientSecret,
         });
-        return res.data;
+        return readYouTubeDevice(res.data);
     }
 
     /**
@@ -418,7 +413,7 @@ class YouTubeMusicService {
         clientSecret: string,
         deviceCode: string,
     ): Promise<YtMusicDeviceCodePollResult> {
-        const res = await this.client.post(
+        const res = await this.client.post<unknown>(
             "/auth/device-code/poll",
             {
                 client_id: clientId,
@@ -427,7 +422,7 @@ class YouTubeMusicService {
             },
             { params: { user_id: userId } },
         );
-        return res.data;
+        return readYouTubePoll(res.data);
     }
 
     /**

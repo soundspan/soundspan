@@ -66,6 +66,131 @@ describe("youtubeMusic service", () => {
         });
     });
 
+    describe("sidecar device replies", () => {
+        const device = {
+            device_code: "Case Sensitive",
+            user_code: "aBcD",
+            verification_url: "https://www.google.com/device",
+            expires_in: 1_800,
+            interval: 5,
+        };
+        const start = () => ytMusicService.initiateDeviceAuth("id", "fixture");
+        function poll(data: unknown) {
+            mockClient.post.mockResolvedValueOnce({ data });
+            return ytMusicService.pollDeviceAuth(
+                "listener",
+                "id",
+                "fixture",
+                "code",
+            );
+        }
+
+        it("keeps only device fields and preserves their exact values", async () => {
+            mockClient.post.mockResolvedValueOnce({
+                data: { ...device, private: "marker" },
+            });
+            await expect(start()).resolves.toStrictEqual(device);
+        });
+
+        it.each([
+            { device_code: [] },
+            { user_code: "  " },
+            { verification_url: "http://www.google.com/device" },
+            { verification_url: "https://google.com.example/device" },
+            { verification_url: "https://user@google.com/device" },
+            { verification_url: "https://google.com:88/device" },
+            { verification_url: "https://google.com/ test" },
+            { verification_url: "google.com/device" },
+            { verification_url: "https://google.com\\device" },
+            { interval: 0 },
+            { interval: "5" },
+            { expires_in: 2_147_484 },
+            { expires_in: 0.5 },
+        ])("rejects invalid device values %#", async (invalid) => {
+            mockClient.post.mockResolvedValueOnce({
+                data: { ...device, ...invalid },
+            });
+            await expect(start()).rejects.toThrow(
+                "Invalid YouTube Music device response",
+            );
+        });
+
+        it.each([
+            { status: "error", error: "private-marker" },
+            { status: "pending", error: "unknown" },
+            { status: "pending", error: ["slow_down"] },
+            { status: "success" },
+            { status: "success", oauth_json: "broken" },
+            { status: "success", oauth_json: "null" },
+            { status: "success", oauth_json: '{"access_token":"  "}' },
+            { status: "success", oauth_json: '{"access_token":12}' },
+            {
+                status: "success",
+                oauth_json: '{"access_token":"abc","error":"denied"}',
+            },
+            { status: "unexpected" },
+            null,
+        ])(
+            "stops polling on rejected or unusable exchanges %#",
+            async (data) => {
+                await expect(poll(data)).resolves.toStrictEqual({
+                    status: "error",
+                });
+            },
+        );
+
+        it("only forwards a known delay and a complete successful exchange", async () => {
+            const pending = { status: "pending", oauth_json: "private-marker" };
+            await expect(
+                poll({ ...pending, error: "slow_down" }),
+            ).resolves.toStrictEqual({ status: "pending", error: "slow_down" });
+            await expect(
+                poll({ ...pending, error: "authorization_pending" }),
+            ).resolves.toStrictEqual({ status: "pending" });
+            const success = {
+                status: "success",
+                oauth_json: '{"access_token":"fixture", "expires_in":300}',
+            };
+            await expect(
+                poll({ ...success, private: "marker" }),
+            ).resolves.toStrictEqual(success);
+        });
+    });
+
+    it("accepts the sidecar's authenticated reply without a reason", async () => {
+        mockClient.get.mockResolvedValueOnce({ data: { authenticated: true } });
+        await expect(
+            ytMusicService.getAuthStatus("listener"),
+        ).resolves.toStrictEqual({ authenticated: true });
+    });
+
+    it("requires a boolean connection and suppresses unrecognized status details", async () => {
+        mockClient.get.mockResolvedValueOnce({
+            data: { authenticated: "yes" },
+        });
+        await expect(ytMusicService.getAuthStatus("listener")).rejects.toThrow(
+            "Invalid YouTube Music status",
+        );
+        mockClient.get.mockResolvedValueOnce({
+            data: {
+                authenticated: false,
+                reason: "private-marker",
+                enabled: true,
+            },
+        });
+        await expect(
+            ytMusicService.getAuthStatus("listener"),
+        ).resolves.toStrictEqual({ authenticated: false });
+        const missing = {
+            authenticated: false,
+            reason: "No OAuth credentials found",
+        };
+        mockClient.get.mockResolvedValueOnce({ data: missing });
+        await expect(
+            ytMusicService.getAuthStatus("listener"),
+        ).resolves.toStrictEqual(missing);
+    });
+
     it("checks sidecar availability and handles auth/oath method payloads", async () => {
         mockClient.get.mockResolvedValueOnce({ status: 200 });
         await expect(ytMusicService.isAvailable()).resolves.toBe(true);
@@ -105,7 +230,7 @@ describe("youtubeMusic service", () => {
             data: {
                 device_code: "dc",
                 user_code: "uc",
-                verification_url: "https://verify",
+                verification_url: "https://www.google.com/device",
                 expires_in: 600,
                 interval: 5,
             },
