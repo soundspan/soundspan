@@ -6,7 +6,9 @@ import { frontendLogger as sharedFrontendLogger } from "@/lib/logger";
  * Handles: play, pause, seek, volume, track changes, events
  */
 
-import { Howl, HowlOptions, Howler } from "howler";
+import { Howl, type HowlOptions, Howler } from "howler";
+import { streamFailureHint } from "@/lib/audio-engine/audioPlaybackTrackPolicy";
+import { detectAndroidWebView } from "@/lib/audio-engine/engineSelectionPolicy";
 import { DEFAULT_AUDIO_VOLUME, clampAudioVolume } from "@/lib/audio-volume";
 
 interface ExtendedHowlOptions extends HowlOptions {
@@ -18,12 +20,14 @@ interface ExtendedHowlOptions extends HowlOptions {
     };
 }
 
+/** Optional transport settings for a Web Audio request. */
 export interface HowlerRequestOptions {
     withCredentials?: boolean;
     requestHeaders?: Record<string, string>;
     timeoutMs?: number;
 }
 
+/** Engine events forwarded to the direct playback adapter. */
 export type HowlerEventType =
     | "play"
     | "pause"
@@ -36,6 +40,7 @@ export type HowlerEventType =
     | "playerror"
     | "timeupdate";
 
+/** Listener for a single engine event. */
 export type HowlerEventCallback = (data?: unknown) => void;
 
 interface HowlerEngineState {
@@ -51,6 +56,60 @@ interface NavigatorAudioSession {
     type?: string;
 }
 
+const log = sharedFrontendLogger.child("HowlerEngine");
+
+// A Howl can report the media element code or an arbitrary transport error.
+// Listeners forward this payload to playback telemetry.
+function playbackFailure(error: unknown, fallback: string) {
+    if (error === 1 || error === 2 || error === 3 || error === 4) {
+        return { error, code: String(error) };
+    }
+    return { error: streamFailureHint(error) ?? fallback };
+}
+
+interface PlaybackSource {
+    src: string;
+    android: boolean;
+    format?: string;
+    options?: HowlerRequestOptions;
+}
+
+function playbackSource(
+    src: string,
+    format?: string,
+    options?: HowlerRequestOptions,
+): PlaybackSource {
+    const userAgent =
+        typeof navigator === "undefined" ? "" : navigator.userAgent;
+    const headers = options?.requestHeaders;
+    return {
+        src,
+        format,
+        android: detectAndroidWebView(userAgent),
+        options: options
+            ? {
+                  ...options,
+                  requestHeaders: headers ? { ...headers } : undefined,
+              }
+            : undefined,
+    };
+}
+
+// Unload also releases the HTML audio node. A failed stop must not bypass it.
+function unload(howl: Howl): void {
+    try {
+        howl.stop();
+    } catch {
+        log.warn("Sound could not stop");
+    }
+    try {
+        howl.unload();
+    } catch {
+        log.warn("Sound could not unload");
+    }
+}
+
+/** Owns one Howler playback attempt and one independent next-track preload. */
 class HowlerEngine {
     private howl: Howl | null = null;
     private timeUpdateInterval: NodeJS.Timeout | null = null;
@@ -64,20 +123,17 @@ class HowlerEngine {
         volume: DEFAULT_AUDIO_VOLUME,
         isMuted: false,
     };
-    private isLoading: boolean = false; // Guard against duplicate loads
-    private userInitiatedPlay: boolean = false; // Track if play was user-initiated
-    private retryCount: number = 0; // Track retry attempts
-    private maxRetries: number = 3; // Max retry attempts for load errors
-    private playRetryCount: number = 0; // Retry attempts for play/start failures
-    private maxPlayRetries: number = 1; // Keep conservative to avoid loops
-    private pendingAutoplay: boolean = false; // Track pending autoplay for retries
-    private lastFormat: string | undefined; // Store format for retries
-    private lastRequestOptions: HowlerRequestOptions | undefined; // Store request options for retries/reload
-    private readonly popFadeMs: number = 10; // ms - micro-fade to reduce click/pop on track changes
-    private shouldRetryLoads: boolean = false; // Only retry transient load errors where it helps (Android WebView)
-    private cleanupTimeoutId: NodeJS.Timeout | null = null; // Track cleanup timeout to prevent race conditions
-    private playRetryTimeoutId: NodeJS.Timeout | null = null; // Delayed retry for play/start failures
-    private pendingCleanupHowls: Set<Howl> = new Set(); // Track Howls being cleaned up
+    private source: PlaybackSource | null = null;
+    private isLoading = false;
+    private wantsPlayback = false;
+    private playPending = false;
+    private retryCount = 0;
+    private readonly maxRetries = 3;
+    private playRetryCount = 0;
+    private readonly maxPlayRetries = 1;
+    private loadRetry: NodeJS.Timeout | null = null;
+    private playRetryTimeoutId: NodeJS.Timeout | null = null;
+    private unlockRetry: (() => void) | null = null;
     private audioSessionConfigured: boolean = false;
     private nativeEndedCleanup: (() => void) | null = null; // Cleanup for native <audio> ended listener
 
@@ -89,7 +145,6 @@ class HowlerEngine {
     // Preload state - for gapless playback
     private preloadHowl: Howl | null = null;
     private preloadSrc: string | null = null;
-    private preloadFormat: string | undefined = undefined;
     private isPreloading: boolean = false;
 
     constructor() {
@@ -124,269 +179,138 @@ class HowlerEngine {
         isRetry: boolean = false,
         requestOptions?: HowlerRequestOptions,
     ): void {
-        // Don't reload if same source and already loaded
-        if (this.state.currentSrc === src && this.howl) {
-            if (autoplay && !this.state.isPlaying) {
-                this.play();
-            }
+        if (!src) throw new Error("Playback requires a source");
+        if (this.source?.src === src && (this.howl || this.isLoading)) {
+            if (autoplay) this.play();
             return;
         }
 
-        // Prevent duplicate loads - if already loading this URL, skip
-        if (this.isLoading && this.state.currentSrc === src) {
-            return;
-        }
-
-        // Check if this source is preloaded - enables instant gapless switching
-        if (this.isPreloaded(src)) {
-            const preloadedHowl = this.getPreloadedHowl(src);
-            if (preloadedHowl) {
-                // Clean up current track immediately to prevent doubled audio
-                this.cleanup(true);
-
-                this.state.currentSrc = src;
-                this.howl = preloadedHowl;
-
-                // Set up event handlers for the preloaded instance
-                this.setupHowlEventHandlers();
-
-                // Set correct volume
-                const targetVolume = this.state.isMuted ? 0 : this.state.volume;
-                this.howl.volume(targetVolume);
-
-                // Mark as loaded and emit asynchronously
-                // IMPORTANT: Must be async so callers can register listeners before event fires
-                this.isLoading = false;
-                this.state.duration = this.howl.duration() || 0;
-
-                // Use a microtask to emit after caller registers listeners
-                queueMicrotask(() => {
-                    this.emit("load", { duration: this.state.duration });
-                    if (autoplay) {
-                        this.play();
-                    }
-                });
-                return;
-            }
-        }
-
-        // Set loading guard immediately
-        this.isLoading = true;
-
-        // Immediate cleanup to prevent doubled audio from race conditions
-        this.cleanup(true);
-
+        const promoted = this.getPreloadedHowl(src);
+        const source = playbackSource(src, format, requestOptions);
+        this.releaseAttempt();
+        this.cancelPreload();
         this.state.currentSrc = src;
-
-        // Detect if running in Android WebView (for graceful degradation)
-        const isAndroidWebView =
-            typeof navigator !== "undefined" &&
-            /wv/.test(navigator.userAgent.toLowerCase()) &&
-            /android/.test(navigator.userAgent.toLowerCase());
-        this.shouldRetryLoads = isAndroidWebView;
-
-        // Check if this is a podcast/audiobook stream (they need HTML5 Audio for Range request support)
-        const isPodcastOrAudiobook =
-            src.includes("/api/podcasts/") || src.includes("/api/audiobooks/");
-        const xhrOptions = this.buildXhrOptions(
-            isAndroidWebView,
-            requestOptions,
-        );
-
-        // Build Howl config
-        // Note: On Android WebView, HTML5 Audio causes crackling/popping on track changes
-        // Use Web Audio API on Android for smoother playback (trades streaming for quality)
-        // EXCEPTION: Podcasts always use HTML5 Audio because they need Range request support
-        // for seeking in large files. Web Audio would try to download the entire ~100MB file.
-        const howlConfig: ExtendedHowlOptions = {
-            src: [src],
-            html5: isPodcastOrAudiobook || !isAndroidWebView, // HTML5 for podcasts/audiobooks OR non-Android
-            autoplay: false, // We'll handle autoplay with fade
-            preload: true,
-            volume: this.state.isMuted ? 0 : this.state.volume,
-            ...(xhrOptions ? { xhr: xhrOptions } : {}),
-        };
-
-        // Store for potential retry
-        this.pendingAutoplay = autoplay;
-        this.lastFormat = format;
-        this.lastRequestOptions = requestOptions
-            ? {
-                  ...requestOptions,
-                  requestHeaders: requestOptions.requestHeaders
-                      ? { ...requestOptions.requestHeaders }
-                      : undefined,
-              }
-            : undefined;
-        this.playRetryCount = 0;
-        this.clearPlayRetryTimeout();
-        // Reset retry count only when this is NOT a retry attempt.
-        // If we reset on retries, we can end up in an infinite retry loop.
-        if (!isRetry) {
-            this.retryCount = 0;
-        }
-
-        // Add format hint if provided
-        // Only use the specific format - fallbacks cause wrong decoder attempts
-        if (format) {
-            howlConfig.format = [format];
-        }
-        // If no format provided, let Howler detect from Content-Type header
-
-        this.howl = new Howl({
-            ...howlConfig,
-            onload: () => {
-                this.isLoading = false;
-                this.state.duration = this.howl?.duration() || 0;
-                this.emit("load", { duration: this.state.duration });
-
-                if (autoplay) {
-                    this.play();
-                }
-            },
-            onloaderror: (id, error) => {
-                sharedFrontendLogger.error(
-                    "[HowlerEngine] Load error:",
-                    error,
-                    "Attempt:",
-                    this.retryCount + 1,
-                );
-                this.isLoading = false;
-
-                // Retry logic for transient errors (common on Android WebView)
-                if (
-                    this.shouldRetryLoads &&
-                    this.retryCount < this.maxRetries &&
-                    this.state.currentSrc
-                ) {
-                    this.retryCount++;
-
-                    // Save src before cleanup
-                    const srcToRetry = this.state.currentSrc;
-                    const autoplayToRetry = this.pendingAutoplay;
-                    const formatToRetry = this.lastFormat;
-                    const requestOptionsToRetry = this.lastRequestOptions;
-
-                    // CRITICAL: Clean up the failed Howl instance BEFORE retrying
-                    // This prevents "HTML5 Audio pool exhausted" errors
-                    this.cleanup();
-
-                    // Wait a bit before retrying
-                    setTimeout(() => {
-                        this.load(
-                            srcToRetry,
-                            autoplayToRetry,
-                            formatToRetry,
-                            true,
-                            requestOptionsToRetry,
-                        );
-                    }, 500 * this.retryCount); // Exponential backoff
-                    return;
-                }
-
-                // All retries failed - clean up and emit error
-                this.retryCount = 0;
-                this.cleanup(); // Clean up failed instance
-                this.emit("loaderror", { error });
-            },
-            onplayerror: (id, error) => {
-                this.handlePlayError(error);
-            },
-            onplay: () => {
-                this.state.isPlaying = true;
-                this.userInitiatedPlay = false; // Clear flag after successful play
-                this.playRetryCount = 0;
-                this.clearPlayRetryTimeout();
-                this.startTimeUpdates();
-                this.emit("play");
-            },
-            onpause: () => {
-                this.state.isPlaying = false;
-                this.userInitiatedPlay = false;
-                this.stopTimeUpdates();
-                this.emit("pause");
-            },
-            onstop: () => {
-                this.state.isPlaying = false;
-                this.state.currentTime = 0;
-                this.stopTimeUpdates();
-                this.emit("stop");
-            },
-            onend: () => {
-                // Guard: the native HTML5 'ended' fallback may have
-                // already handled this end event. Skip the duplicate.
-                if (!this.state.isPlaying) return;
-                this.state.isPlaying = false;
-                this.stopTimeUpdates();
-                this.emit("end");
-            },
-            onseek: () => {
-                if (this.howl) {
-                    this.state.currentTime = this.howl.seek() as number;
-                    this.emit("seek", { time: this.state.currentTime });
-                }
-            },
-        });
-
-        // Bind the native HTML5 <audio> 'ended' event as a fallback.
-        // Howler's onend relies on a JS timer poll which browsers throttle
-        // when the page is hidden (locked screen / background tab), so the
-        // Howler callback may never fire. The native event is driven by the
-        // media pipeline and fires reliably even when JS timers are frozen.
-        this.bindNativeEndedEvent(this.howl);
+        this.source = source;
+        this.wantsPlayback = autoplay;
+        if (!isRetry) this.retryCount = 0;
+        this.startLoad(source, promoted);
     }
 
-    /**
-     * Play audio (user-initiated)
-     */
-    play(): void {
-        if (!this.howl) {
-            sharedFrontendLogger.warn("[HowlerEngine] No audio loaded");
+    private startLoad(source: PlaybackSource, promoted: Howl | null): void {
+        this.isLoading = true;
+        const howl: Howl =
+            promoted ??
+            new Howl({
+                ...this.howlOptions(source),
+                onload: () => this.finishLoad(howl),
+                onloaderror: (_id, error) => this.loadFailed(howl, error),
+            });
+        this.howl = howl;
+        this.bindPlaybackEvents(howl);
+        if (!promoted) return;
+
+        howl.on("loaderror", (_id, error) => this.loadFailed(howl, error));
+        howl.volume(this.state.isMuted ? 0 : this.state.volume);
+        // Give the caller time to attach listeners, just as for a fresh load.
+        queueMicrotask(() => this.finishLoad(howl));
+    }
+
+    private finishLoad(howl: Howl): void {
+        if (this.howl !== howl || !this.isLoading) return;
+        this.isLoading = false;
+        this.state.duration = howl.duration() || 0;
+        this.emit("load", { duration: this.state.duration });
+        // A load listener may have already played, paused or changed the source.
+        if (this.howl === howl && this.wantsPlayback && !this.playPending)
+            this.play();
+    }
+
+    private loadFailed(howl: Howl, error: unknown): void {
+        const source = this.source;
+        if (!source || this.howl !== howl) return;
+        log.error("Load failed", { attempt: this.retryCount + 1 });
+        const retry = source.android && this.retryCount < this.maxRetries;
+        this.releaseAttempt();
+        if (retry) {
+            this.retryCount++;
+            this.isLoading = true;
+            const timer = setTimeout(() => {
+                if (this.source !== source || this.loadRetry !== timer) return;
+                this.loadRetry = null;
+                this.startLoad(source, null);
+            }, 500 * this.retryCount);
+            this.loadRetry = timer;
             return;
         }
+        this.source = null;
+        this.state.currentSrc = null;
+        this.wantsPlayback = false;
+        this.emit("loaderror", playbackFailure(error, "Load failed"));
+    }
 
-        // Guard against stale state: Howler can still be playing even if our
-        // local flag got out of sync during transient network errors.
-        if (this.state.isPlaying || this.howl.playing()) {
+    private howlOptions(source: PlaybackSource): ExtendedHowlOptions {
+        const { src, format, android, options } = source;
+        const xhr = this.buildXhrOptions(android, options);
+        // Long-form media needs HTTP Range seeking. Web Audio avoids pops
+        // between tracks in Android WebView.
+        const longForm =
+            src.includes("/api/podcasts/") || src.includes("/api/audiobooks/");
+        return {
+            src: [src],
+            html5: longForm || !android,
+            autoplay: false,
+            preload: true,
+            volume: this.state.isMuted ? 0 : this.state.volume,
+            ...(format ? { format: [format] } : {}),
+            ...(xhr ? { xhr } : {}),
+        };
+    }
+
+    /** Play when ready, including an explicit replay after stop. */
+    play(): void {
+        const source = this.source;
+        if (!source) return;
+        this.wantsPlayback = true;
+        if (this.isLoading || this.playPending) return;
+        const howl = this.howl;
+        if (!howl) {
+            this.retryCount = 0;
+            this.startLoad(source, null);
+            return;
+        }
+        if (this.state.isPlaying || howl.playing()) {
             this.state.isPlaying = true;
             return;
         }
-
-        // Mark as user-initiated for autoplay recovery
-        this.userInitiatedPlay = true;
+        this.clearPlayRetry();
         this.applyHowlerGlobalPlaybackConfig();
-
-        // Some browsers keep WebAudio suspended on first interaction in edge cases.
-        // Attempt a best-effort resume before/around play().
         this.resumeAudioContextIfNeeded();
         this.configureAudioSessionForPlayback();
-
-        // Ensure volume is set correctly before playing
-        const targetVolume = this.state.isMuted ? 0 : this.state.volume;
-        this.howl.volume(targetVolume);
-        this.howl.play();
-
-        // Re-arm the native ended fallback for repeat-one replays where
-        // the same Howl is reused via seek(0) + play(). The previous
-        // listener was registered with { once: true } and may have fired.
-        this.bindNativeEndedEvent(this.howl);
+        howl.volume(this.state.isMuted ? 0 : this.state.volume);
+        this.playPending = true;
+        howl.play();
+        // Repeat-one can reuse a sound whose native ended listener fired.
+        if (this.howl === howl) this.bindNativeEndedEvent(howl);
     }
 
-    /**
-     * Pause audio
-     */
+    /** Cancel pending autoplay, including unlock and timer retries. */
     pause(): void {
-        if (!this.howl || !this.state.isPlaying) return;
-        this.howl.pause();
+        this.wantsPlayback = false;
+        this.clearPlayRetry();
+        if (!this.howl || this.isLoading) return;
+        if (this.playPending || this.state.isPlaying || this.howl.playing())
+            this.howl.pause();
+        this.playPending = false;
+        this.state.isPlaying = false;
+        this.stopTimeUpdates();
     }
 
-    /**
-     * Stop playback completely
-     */
+    /** Retire the current attempt. A separately buffered next track can still be promoted. */
     stop(): void {
-        if (!this.howl) return;
-        this.clearPlayRetryTimeout();
-        this.howl.stop();
+        if (!this.howl && !this.isLoading) return;
+        this.wantsPlayback = false;
+        this.releaseAttempt();
+        this.emit("stop");
     }
 
     /**
@@ -407,15 +331,9 @@ class HowlerEngine {
 
         this.state.currentTime = time;
         this.howl.seek(time);
+        // Arm before dispatch. A listener may start a new seek or load.
+        this.seekTimeoutId = setTimeout(() => this.clearSeek(), 300);
         this.emit("seek", { time });
-
-        // Release seek lock after audio has time to sync
-        // This timeout ensures timeupdate doesn't emit stale values during the seek operation
-        this.seekTimeoutId = setTimeout(() => {
-            this.isSeeking = false;
-            this.seekTargetTime = null;
-            this.seekTimeoutId = null;
-        }, 300);
     }
 
     /**
@@ -432,109 +350,49 @@ class HowlerEngine {
         return this.seekTargetTime;
     }
 
-    /**
-     * Force reload the audio from current source
-     * Used after cache is ready to enable seeking
-     */
+    /** Reload without autoplay so the caller can seek after the load event. */
     reload(): void {
-        if (!this.state.currentSrc) return;
-
-        const src = this.state.currentSrc;
-        const format = this.howl
-            ? (this.howl as unknown as { _format?: string[] })._format
-            : undefined;
-
-        this.cleanup();
-        this.load(src, false, format?.[0], false, this.lastRequestOptions);
+        const source = this.source;
+        if (!source) return;
+        this.releaseAttempt();
+        this.wantsPlayback = false;
+        this.retryCount = 0;
+        this.startLoad(source, null);
     }
 
-    /**
-     * Preload a track in the background for gapless playback
-     * @param src - Audio URL to preload
-     * @param format - Audio format hint (mp3, flac, etc.)
-     * @param requestOptions - Optional request headers/credentials/timeout for fetch-backed loads
-     */
+    /** Warm at most one next track. Its callbacks only own that preload. */
     preload(
         src: string,
         format?: string,
         requestOptions?: HowlerRequestOptions,
     ): void {
-        // Don't preload if same as current source
-        if (this.state.currentSrc === src) {
-            return;
-        }
-
-        // Don't preload if already preloading/preloaded same source
-        if (this.preloadSrc === src) {
-            return;
-        }
-
-        // Cancel any existing preload first
+        if (!src || this.source?.src === src || this.preloadSrc === src) return;
         this.cancelPreload();
-
         this.isPreloading = true;
         this.preloadSrc = src;
-        this.preloadFormat = format;
-
-        // Detect if running in Android WebView
-        const isAndroidWebView =
-            typeof navigator !== "undefined" &&
-            /wv/.test(navigator.userAgent.toLowerCase()) &&
-            /android/.test(navigator.userAgent.toLowerCase());
-
-        // Check if this is a podcast/audiobook stream
-        const isPodcastOrAudiobook =
-            src.includes("/api/podcasts/") || src.includes("/api/audiobooks/");
-        const xhrOptions = this.buildXhrOptions(
-            isAndroidWebView,
-            requestOptions,
-        );
-
-        // Build Howl config (same logic as load())
-        const howlConfig: ExtendedHowlOptions = {
-            src: [src],
-            html5: isPodcastOrAudiobook || !isAndroidWebView,
-            autoplay: false,
-            preload: true,
-            volume: 0, // Start muted for preload
-            ...(xhrOptions ? { xhr: xhrOptions } : {}),
-        };
-
-        // Only add format if provided
-        if (format) {
-            howlConfig.format = [format];
-        }
-
-        this.preloadHowl = new Howl({
-            ...howlConfig,
+        const source = playbackSource(src, format, requestOptions);
+        const howl: Howl = new Howl({
+            ...this.howlOptions(source),
+            volume: 0,
             onload: () => {
-                this.isPreloading = false;
+                if (this.preloadHowl === howl) this.isPreloading = false;
             },
-            onloaderror: (id, error) => {
-                sharedFrontendLogger.error(
-                    "[HowlerEngine] Preload error:",
-                    error,
-                );
+            onloaderror: () => {
+                if (this.preloadHowl !== howl) return;
+                log.error("Preload failed");
                 this.cancelPreload();
             },
         });
+        this.preloadHowl = howl;
     }
 
-    /**
-     * Cancel any in-progress preload
-     */
+    /** Release the pending or buffered next sound. */
     cancelPreload(): void {
-        if (this.preloadHowl) {
-            try {
-                this.preloadHowl.unload();
-            } catch {
-                // Intentionally ignored: cleanup errors are harmless
-            }
-            this.preloadHowl = null;
-        }
+        const howl = this.preloadHowl;
+        this.preloadHowl = null;
         this.preloadSrc = null;
-        this.preloadFormat = undefined;
         this.isPreloading = false;
+        if (howl) unload(howl);
     }
 
     /**
@@ -564,7 +422,6 @@ class HowlerEngine {
         // Transfer ownership - clear preload state without unloading
         this.preloadHowl = null;
         this.preloadSrc = null;
-        this.preloadFormat = undefined;
         this.isPreloading = false;
 
         return howl;
@@ -706,14 +563,13 @@ class HowlerEngine {
      * Emit event to all listeners
      */
     private emit(event: HowlerEventType, data?: unknown): void {
+        const owner = this.howl;
         this.eventListeners.get(event)?.forEach((callback) => {
+            if (this.howl !== owner) return;
             try {
                 callback(data);
-            } catch (err) {
-                sharedFrontendLogger.error(
-                    `[HowlerEngine] Event listener error (${event}):`,
-                    err,
-                );
+            } catch {
+                log.error("Event listener failed", { event });
             }
         });
     }
@@ -738,12 +594,7 @@ class HowlerEngine {
                             return;
                         }
                         // Position is near target, seek completed - clear seek state
-                        this.isSeeking = false;
-                        this.seekTargetTime = null;
-                        if (this.seekTimeoutId) {
-                            clearTimeout(this.seekTimeoutId);
-                            this.seekTimeoutId = null;
-                        }
+                        this.clearSeek();
                     }
 
                     this.state.currentTime = seek;
@@ -763,55 +614,56 @@ class HowlerEngine {
         }
     }
 
-    /**
-     * Set up event handlers on a Howl instance
-     * Used to attach handlers to preloaded instances after ownership transfer
-     */
-    private setupHowlEventHandlers(): void {
-        if (!this.howl) return;
-
-        this.howl.on("play", () => {
+    // Howler dispatches queued events even after unload. Match the instance
+    // on every callback so reloading the very same URL is safe.
+    private bindPlaybackEvents(howl: Howl): void {
+        howl.on("play", () => {
+            if (this.howl !== howl) return;
+            this.playPending = false;
+            // Howler may have queued the pause behind a pending browser
+            // play promise. The sound is unlocked when this event arrives.
+            if (!this.wantsPlayback) {
+                if (howl.playing()) howl.pause();
+                return;
+            }
             this.state.isPlaying = true;
-            this.userInitiatedPlay = false;
             this.playRetryCount = 0;
-            this.clearPlayRetryTimeout();
+            this.clearPlayRetry();
             this.startTimeUpdates();
             this.emit("play");
         });
-
-        this.howl.on("pause", () => {
-            this.state.isPlaying = false;
-            this.userInitiatedPlay = false;
-            this.stopTimeUpdates();
-            this.emit("pause");
+        howl.on("pause", () => this.finishPlayback(howl, "pause"));
+        howl.on("stop", () => this.finishPlayback(howl, "stop"));
+        howl.on("end", () => this.finishPlayback(howl, "end"));
+        howl.on("seek", () => {
+            if (this.howl !== howl) return;
+            this.state.currentTime = this.getCurrentTime();
+            this.emit("seek", { time: this.state.currentTime });
         });
-
-        this.howl.on("stop", () => {
-            this.state.isPlaying = false;
-            this.state.currentTime = 0;
-            this.stopTimeUpdates();
-            this.emit("stop");
+        howl.on("playerror", (_id, error) => {
+            if (this.howl === howl && this.wantsPlayback)
+                this.handlePlayError(howl, error);
         });
+        this.bindNativeEndedEvent(howl);
+    }
 
-        this.howl.on("end", () => {
-            if (!this.state.isPlaying) return;
-            this.state.isPlaying = false;
-            this.stopTimeUpdates();
-            this.emit("end");
-        });
-
-        this.howl.on("seek", () => {
-            if (this.howl) {
-                this.state.currentTime = this.howl.seek() as number;
-                this.emit("seek", { time: this.state.currentTime });
-            }
-        });
-
-        this.howl.on("playerror", (id, error) => {
-            this.handlePlayError(error);
-        });
-
-        this.bindNativeEndedEvent(this.howl);
+    private finishPlayback(howl: Howl, event: "end" | "pause" | "stop"): void {
+        if (this.howl !== howl) return;
+        // A resume may already have superseded this queued pause.
+        if (
+            event === "pause" &&
+            this.wantsPlayback &&
+            (this.playPending || howl.playing())
+        )
+            return;
+        if (event === "end" && !this.state.isPlaying) return;
+        if (event === "stop") this.state.currentTime = 0;
+        this.state.isPlaying = false;
+        this.playPending = false;
+        this.wantsPlayback = false;
+        this.clearPlayRetry();
+        this.stopTimeUpdates();
+        this.emit(event);
     }
 
     /**
@@ -832,14 +684,9 @@ class HowlerEngine {
         if (!node || !(node instanceof HTMLMediaElement)) return;
 
         const handler = () => {
-            this.nativeEndedCleanup = null;
-            // Only emit if Howler hasn't already handled it
             if (this.howl !== howl) return;
-            if (this.state.isPlaying) {
-                this.state.isPlaying = false;
-                this.stopTimeUpdates();
-                this.emit("end");
-            }
+            this.nativeEndedCleanup = null;
+            this.finishPlayback(howl, "end");
         };
 
         node.addEventListener("ended", handler, { once: true });
@@ -855,71 +702,36 @@ class HowlerEngine {
         }
     }
 
-    private handlePlayError(error: unknown): void {
-        sharedFrontendLogger.error("[HowlerEngine] Play error:", error);
+    private handlePlayError(howl: Howl, error: unknown): void {
+        log.error("Playback failed");
         this.state.isPlaying = false;
-        this.userInitiatedPlay = false;
+        this.playPending = false;
         this.stopTimeUpdates();
-
-        const sourceAtError = this.state.currentSrc;
-        if (sourceAtError) {
-            this.scheduleUnlockRetry(sourceAtError);
+        this.clearPlayRetry();
+        const retry = () => {
+            if (
+                this.howl !== howl ||
+                this.unlockRetry !== retry ||
+                !this.wantsPlayback
+            )
+                return;
+            this.clearPlayRetry();
+            this.play();
+        };
+        this.unlockRetry = retry;
+        howl.once("unlock", retry);
+        if (this.playRetryCount < this.maxPlayRetries) {
+            this.playRetryCount++;
+            this.playRetryTimeoutId = setTimeout(retry, 250);
         }
-
-        const canRetryPlay =
-            Boolean(sourceAtError) && this.playRetryCount < this.maxPlayRetries;
-
-        if (canRetryPlay) {
-            this.playRetryCount += 1;
-            this.schedulePlayRetry(sourceAtError);
-        }
-
-        this.emit("playerror", { error });
+        this.emit("playerror", playbackFailure(error, "Playback failed"));
     }
 
-    private scheduleUnlockRetry(source: string): void {
-        if (!this.howl) return;
-
-        const howlAtError = this.howl;
-        howlAtError.once("unlock", () => {
-            if (!this.howl || this.howl !== howlAtError) return;
-            if (this.state.currentSrc !== source) return;
-            if (this.howl.playing()) return;
-
-            this.applyHowlerGlobalPlaybackConfig();
-            this.resumeAudioContextIfNeeded();
-            this.configureAudioSessionForPlayback();
-            const targetVolume = this.state.isMuted ? 0 : this.state.volume;
-            this.howl.volume(targetVolume);
-            this.howl.play();
-        });
-    }
-
-    private schedulePlayRetry(source: string | null): void {
-        if (!source) return;
-
-        this.clearPlayRetryTimeout();
-        this.playRetryTimeoutId = setTimeout(() => {
-            this.playRetryTimeoutId = null;
-
-            if (!this.howl) return;
-            if (this.state.currentSrc !== source) return;
-            if (this.howl.playing()) return;
-
-            this.applyHowlerGlobalPlaybackConfig();
-            this.resumeAudioContextIfNeeded();
-            this.configureAudioSessionForPlayback();
-            const targetVolume = this.state.isMuted ? 0 : this.state.volume;
-            this.howl.volume(targetVolume);
-            this.howl.play();
-        }, 250);
-    }
-
-    private clearPlayRetryTimeout(): void {
-        if (this.playRetryTimeoutId) {
-            clearTimeout(this.playRetryTimeoutId);
-            this.playRetryTimeoutId = null;
-        }
+    private clearPlayRetry(): void {
+        if (this.playRetryTimeoutId) clearTimeout(this.playRetryTimeoutId);
+        this.playRetryTimeoutId = null;
+        if (this.unlockRetry) this.howl?.off("unlock", this.unlockRetry);
+        this.unlockRetry = null;
     }
 
     private resumeAudioContextIfNeeded(): void {
@@ -929,11 +741,8 @@ class HowlerEngine {
         if (!ctx) return;
         if (ctx.state === "running") return;
 
-        void ctx.resume().catch((err) => {
-            sharedFrontendLogger.warn(
-                "[HowlerEngine] Failed to resume audio context:",
-                err,
-            );
+        void ctx.resume().catch(() => {
+            log.warn("Audio context could not resume");
         });
     }
 
@@ -957,11 +766,8 @@ class HowlerEngine {
         try {
             audioSession.type = "playback";
             this.audioSessionConfigured = true;
-        } catch (err) {
-            sharedFrontendLogger.warn(
-                "[HowlerEngine] Failed to set navigator.audioSession.type=playback:",
-                err,
-            );
+        } catch {
+            log.warn("Playback session could not be configured");
         }
     }
 
@@ -1002,110 +808,43 @@ class HowlerEngine {
         };
     }
 
-    /**
-     * Cleanup current Howl instance
-     * Safe for rapid consecutive calls - tracks pending cleanups
-     * @param immediate - Skip fade and clean up synchronously (used during track changes to prevent doubled audio)
-     */
-    private cleanup(immediate: boolean = false): void {
-        this.cancelPreload();
-        this.removeNativeEndedListener();
-        this.stopTimeUpdates();
-        this.clearPlayRetryTimeout();
-        this.playRetryCount = 0;
-
-        // Cancel any pending cleanup timeout
-        if (this.cleanupTimeoutId) {
-            clearTimeout(this.cleanupTimeoutId);
-            this.cleanupTimeoutId = null;
-        }
-
-        if (this.howl) {
-            const oldHowl = this.howl;
-            const wasPlaying = this.state.isPlaying;
-            const targetVolume = this.state.isMuted ? 0 : this.state.volume;
-
-            // Detach immediately so new loads don't race with cleanup
-            this.howl = null;
-
-            // Track this howl for cleanup
-            this.pendingCleanupHowls.add(oldHowl);
-
-            const finalizeCleanup = (howl: Howl) => {
-                try {
-                    howl.stop();
-                    howl.unload();
-                } catch {
-                    // Intentionally ignored: Howl instance is being destroyed
-                }
-                // Remove from pending set
-                this.pendingCleanupHowls.delete(howl);
-            };
-
-            try {
-                if (wasPlaying && !immediate) {
-                    // Micro-fade before stop/unload to reduce click/pop artifacts
-                    oldHowl.fade(targetVolume, 0, this.popFadeMs);
-                    this.cleanupTimeoutId = setTimeout(() => {
-                        this.cleanupTimeoutId = null;
-                        finalizeCleanup(oldHowl);
-                    }, this.popFadeMs + 2);
-                } else {
-                    // Immediate cleanup - no fade delay (track changes, or not playing)
-                    if (wasPlaying) {
-                        oldHowl.stop();
-                    }
-                    finalizeCleanup(oldHowl);
-                }
-            } catch {
-                // Intentionally ignored: cleanup errors on destroyed Howl are harmless
-                finalizeCleanup(oldHowl);
-            }
-        }
-
-        this.state.currentSrc = null;
-        this.state.isPlaying = false;
-        this.state.currentTime = 0;
-        this.state.duration = 0;
-    }
-
-    /**
-     * Destroy the engine completely
-     */
-    destroy(): void {
-        this.cleanup();
-        // Note: cancelPreload() is already called by cleanup()
-        this.isLoading = false;
-        this.eventListeners.clear();
-        this.clearPlayRetryTimeout();
-
-        // Clean up any pending Howls from rapid cleanup calls
-        for (const howl of this.pendingCleanupHowls) {
-            try {
-                howl.stop();
-                howl.unload();
-            } catch {
-                // Ignore cleanup errors
-            }
-        }
-        this.pendingCleanupHowls.clear();
-
-        // Ensure cleanup timeout is cleared
-        if (this.cleanupTimeoutId) {
-            clearTimeout(this.cleanupTimeoutId);
-            this.cleanupTimeoutId = null;
-        }
-        // Clear seek state
-        if (this.seekTimeoutId) {
-            clearTimeout(this.seekTimeoutId);
-            this.seekTimeoutId = null;
-        }
+    private clearSeek(): void {
+        if (this.seekTimeoutId) clearTimeout(this.seekTimeoutId);
+        this.seekTimeoutId = null;
         this.isSeeking = false;
         this.seekTargetTime = null;
     }
+
+    private releaseAttempt(): void {
+        if (this.loadRetry) clearTimeout(this.loadRetry);
+        this.loadRetry = null;
+        this.clearPlayRetry();
+        this.clearSeek();
+        this.removeNativeEndedListener();
+        this.stopTimeUpdates();
+        const howl = this.howl;
+        this.howl = null;
+        this.isLoading = false;
+        this.playPending = false;
+        this.playRetryCount = 0;
+        this.state.isPlaying = false;
+        this.state.currentTime = 0;
+        this.state.duration = 0;
+        if (howl) unload(howl);
+    }
+
+    /** Release both sounds, pending operations and all listener registrations. */
+    destroy(): void {
+        this.releaseAttempt();
+        this.cancelPreload();
+        this.source = null;
+        this.state.currentSrc = null;
+        this.wantsPlayback = false;
+        this.eventListeners.clear();
+    }
 }
 
-// Export singleton instance
+/** Shared instance used by the Howler playback adapter. */
 export const howlerEngine = new HowlerEngine();
 
 // Also export class for testing
