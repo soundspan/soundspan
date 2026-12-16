@@ -117,7 +117,7 @@ async def user_search(
         results = await _run_user_api_call(
             user_id,
             lambda current_api: current_api.get_search(req.query),
-            operation=f"search '{req.query}'",
+            operation="search",
         )
         return _serialize_user_search(results)
     except ApiError as error:
@@ -140,7 +140,7 @@ async def _run_batch_search_query(
             results = await _run_user_api_call(
                 user_id,
                 lambda current_api: current_api.get_search(query.query),
-                operation=f"batch search '{query.query}'",
+                operation="batch search",
             )
         tracks = [
             {
@@ -153,8 +153,8 @@ async def _run_batch_search_query(
             for track in results.tracks.items[: query.limit]
         ]
         return {"query": query.query, "results": tracks}
-    except Exception as error:
-        log.warning(f"Batch search failed for '{query.query}': {error}")
+    except Exception:
+        log.warning("TIDAL batch search item failed")
         return {"query": query.query, "results": []}
 
 
@@ -186,7 +186,7 @@ async def user_get_track(
         track = await _run_user_api_call(
             user_id,
             lambda current_api: current_api.get_track(track_id),
-            operation=f"track lookup {track_id}",
+            operation="track lookup",
         )
         return {
             "id": track.id,

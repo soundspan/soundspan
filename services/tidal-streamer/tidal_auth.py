@@ -3,7 +3,8 @@
 import asyncio
 import threading
 from collections.abc import Callable
-from typing import Any
+from dataclasses import dataclass, field
+from typing import Any, TypeVar
 
 from fastapi import Header, HTTPException, Query
 from tidal_cache import _clear_stream_cache, _normalize_stream_quality
@@ -28,9 +29,47 @@ from tiddl.core.api import ApiError
 from tiddl.core.auth import AuthAPI, AuthClientError
 
 _user_apis: dict[str, TidalAPIProtocol] = {}
-_user_api_locks: dict[str, asyncio.Lock] = {}
 _user_auth_state: dict[str, dict[str, str]] = {}
 _user_auth_state_lock = threading.Lock()
+
+# One request owns each provider call. Followers wait for completion without
+# cancelling the owner or holding a lock across I/O. Match the backend client budget.
+_AUTH_TIMEOUT_SECONDS = 30.0
+
+
+@dataclass(slots=True, repr=False, eq=False)
+class _AuthWork:
+    """A request owns this ticket. A worker may briefly outlive the request."""
+
+    user_id: str
+    refresh_token: str
+    connection: dict[str, str] | None = None
+    retired: threading.Event = field(default_factory=threading.Event)
+
+
+@dataclass(slots=True, repr=False)
+class _Refresh:
+    credentials: dict[str, str]
+    done: asyncio.Event = field(default_factory=asyncio.Event)
+    api: TidalAPIProtocol | None = None
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _VerifiedAccess:
+    api: TidalAPIProtocol
+    access_token: str
+    user_id: str
+    country: str
+
+
+# Only the FastAPI event loop owns these entries. They live until the request exits.
+_pending_refreshes: dict[str, _Refresh] = {}
+_pending_restores: dict[str, _AuthWork] = {}
+
+# A timed-out to_thread call may still be running. Only the worker releases
+# its slot. The executor bounds the number of live slots.
+_refresh_workers: dict[str, set[_AuthWork]] = {}
+_ProviderResult = TypeVar("_ProviderResult")
 
 TIDDL_TO_TIDALAPI_QUALITY: dict[str, Quality] = {
     "LOW": Quality.low_96k,
@@ -90,13 +129,18 @@ def _build_browse_session(user_id: str, quality: str | None = None) -> Session:
         if cached is not None:
             return cached
         snapshot = dict(credentials)
+        captured_api = _user_apis.get(user_id)
 
     session = _load_browse_session(api_quality, snapshot)
     with _user_auth_state_lock:
         current = _user_auth_state.get(user_id)
         if not current:
             raise HTTPException(status_code=401, detail="TIDAL session cleared")
-        if current is not credentials or credentials != snapshot:
+        if (
+            current is not credentials
+            or credentials != snapshot
+            or _user_apis.get(user_id) is not captured_api
+        ):
             raise HTTPException(status_code=409, detail="TIDAL session changed")
         return _publish_browse_session(cache_key, session)
 
@@ -172,22 +216,19 @@ def _invalidate_browse_sessions(user_id: str) -> None:
             _browse_sessions.pop(key, None)
 
 
-def _invalidate_user_api(user_id: str) -> None:
-    """Remove a user's API instance and all credential-bound caches."""
+def _invalidate_user_api(user_id: str, *, expected: dict[str, str] | None = None) -> None:
+    """Remove credentials and derived state only for the intended connection."""
     with _user_auth_state_lock:
+        if expected is not None:
+            current = _user_auth_state.get(user_id)
+            if current is None:
+                return
+            if current is not expected:
+                raise _reject_changed_session()
         _user_apis.pop(user_id, None)
         _user_auth_state.pop(user_id, None)
         _invalidate_browse_sessions(user_id)
     _clear_stream_cache(user_id)
-
-
-def _get_user_lock(user_id: str) -> asyncio.Lock:
-    """Return the event-loop lock that serializes one user's auth changes."""
-    lock = _user_api_locks.get(user_id)
-    if lock is None:
-        lock = asyncio.Lock()
-        _user_api_locks[user_id] = lock
-    return lock
 
 
 def _is_token_expired_error(error: Exception) -> bool:
@@ -224,72 +265,175 @@ def _commit_refreshed_session(
 ) -> TidalAPIProtocol | None:
     """Commit a refresh only while its captured credentials remain current."""
     with _user_auth_state_lock:
-        if _user_auth_state.get(user_id) is not creds:
-            return _user_apis.get(user_id)
-        updated = {
-            **creds,
-            "access_token": access_token,
-            "tidal_user_id": tidal_user_id,
-            "country_code": country_code,
-        }
-        _replace_user_session_locked(user_id, refreshed_api, updated)
+        current = _user_auth_state.get(user_id)
+        if current is None:
+            return None
+        if current is not creds:
+            raise _reject_changed_session()
+        # Renewal rotates the API within this connection. Only a restore
+        # creates a new credential record, even when the values are equal.
+        creds.update(
+            access_token=access_token, tidal_user_id=tidal_user_id, country_code=country_code
+        )
+        _replace_user_session_locked(user_id, refreshed_api, creds)
         return refreshed_api
+
+
+def _reject_changed_session() -> HTTPException:
+    """A concurrent change is a conflict, not proof of invalid credentials."""
+    return HTTPException(status_code=409, detail="TIDAL session changed")
+
+
+def _require_current_api(user_id: str, api: TidalAPIProtocol) -> None:
+    """Reject results or retries after the listener changes connections."""
+    with _user_auth_state_lock:
+        if _get_user_api(user_id) is not api:
+            raise _reject_changed_session()
+
+
+def _check_auth_work(work: _AuthWork) -> None:
+    """Check worker admission while the caller holds the auth lock."""
+    if work.retired.is_set():
+        raise _reject_changed_session()
+    if work.connection is None:
+        return
+    current = _user_auth_state.get(work.user_id)
+    if current is None:
+        raise HTTPException(
+            status_code=401, detail="TIDAL session was cleared during token refresh"
+        )
+    if current is not work.connection:
+        raise _reject_changed_session()
+
+
+def _refresh_step(work: _AuthWork, operation: Callable[[], _ProviderResult]) -> _ProviderResult:
+    """Keep a blocking exchange exclusive until it returns, even past caller timeout."""
+    with _user_auth_state_lock:
+        _check_auth_work(work)
+        workers = _refresh_workers.setdefault(work.user_id, set())
+        if any(active.refresh_token == work.refresh_token for active in workers):
+            raise HTTPException(status_code=503, detail="TIDAL refresh is still running")
+        workers.add(work)
+    try:
+        return operation()
+    finally:
+        with _user_auth_state_lock:
+            workers.discard(work)
+            if not workers:
+                _refresh_workers.pop(work.user_id)
+
+
+def _exchange_access(work: _AuthWork) -> _VerifiedAccess:
+    """Exchange a token, then verify the client only while the request still owns it."""
+    try:
+        response = AuthAPI().refresh_token(work.refresh_token)
+        with _user_auth_state_lock:
+            _check_auth_work(work)
+        user_id = str(response.user.userId)
+        country = response.user.countryCode
+        api = _build_api(response.access_token, user_id, country)
+        api.get_session()
+        return _VerifiedAccess(api, response.access_token, user_id, country)
+    except (TimeoutError, HTTPException):
+        raise
+    except Exception:
+        log.error("TIDAL credential refresh failed")
+        raise HTTPException(
+            status_code=401, detail="TIDAL session expired and token refresh failed"
+        ) from None
+
+
+async def _exchange(work: _AuthWork) -> _VerifiedAccess:
+    """Both session renewal and expired restores use the same worker admission."""
+    return await asyncio.to_thread(_refresh_step, work, lambda: _exchange_access(work))
+
+
+async def _still_valid(work: _AuthWork, api: TidalAPIProtocol) -> bool:
+    """Avoid an unnecessary token exchange if another request already refreshed it."""
+    try:
+        await asyncio.to_thread(_refresh_step, work, api.get_session)
+    except ApiError as error:
+        _require_current_api(work.user_id, api)
+        if _is_token_expired_error(error):
+            return False
+        raise
+    _require_current_api(work.user_id, api)
+    return True
+
+
+async def _refresh_connection(
+    user_id: str, current: TidalAPIProtocol | None, credentials: dict[str, str]
+) -> TidalAPIProtocol:
+    """Refresh only the captured connection and never clear its replacement."""
+    work = _AuthWork(user_id, credentials["refresh_token"], credentials)
+    try:
+        if current is not None and await _still_valid(work, current):
+            return current
+        access = await _exchange(work)
+    except HTTPException as error:
+        if error.status_code == 401:
+            _invalidate_user_api(user_id, expected=credentials)
+        raise
+    finally:
+        work.retired.set()
+    committed = _commit_refreshed_session(
+        user_id, credentials, access.api, access.access_token, access.user_id, access.country
+    )
+    if committed is None:
+        raise HTTPException(
+            status_code=401, detail="TIDAL session was cleared during token refresh"
+        )
+    log.info("Refreshed TIDAL session")
+    return committed
+
+
+async def _wait_for_refresh(user_id: str, pending: _Refresh) -> TidalAPIProtocol:
+    """A cancelled or failed owner releases all waiters without sharing its exception."""
+    await pending.done.wait()
+    if pending.api is None:
+        with _user_auth_state_lock:
+            if not _user_auth_state.get(user_id):
+                raise HTTPException(status_code=401, detail="TIDAL session expired")
+            if _user_auth_state.get(user_id) is not pending.credentials:
+                raise _reject_changed_session()
+        raise HTTPException(status_code=503, detail="TIDAL refresh interrupted")
+    _require_current_api(user_id, pending.api)
+    return pending.api
 
 
 async def _refresh_user_api(user_id: str) -> TidalAPIProtocol:
-    """Refresh a user's token under a per-user lock to prevent stampedes."""
-    lock = _get_user_lock(user_id)
-    async with lock:
-        with _user_auth_state_lock:
-            creds = _user_auth_state.get(user_id)
-        if not creds or not creds.get("refresh_token"):
-            raise HTTPException(
-                status_code=401,
-                detail=f"No refresh token available for user {user_id}",
-            )
-
-        current_api = _user_apis.get(user_id)
-        if current_api is not None:
+    """Coalesce overlapping refreshes of the same connection within one deadline."""
+    with _user_auth_state_lock:
+        credentials = _user_auth_state.get(user_id)
+        current = _user_apis.get(user_id)
+    if not credentials or not credentials.get("refresh_token"):
+        raise HTTPException(status_code=401, detail="No TIDAL refresh token available")
+    try:
+        async with asyncio.timeout(_AUTH_TIMEOUT_SECONDS):
+            pending = _pending_refreshes.get(user_id)
+            if pending is not None and pending.credentials is credentials:
+                return await _wait_for_refresh(user_id, pending)
+            pending = _Refresh(credentials)
+            _pending_refreshes[user_id] = pending
             try:
-                await asyncio.to_thread(current_api.get_session)
-                return current_api
-            except ApiError as verify_error:
-                if not _is_token_expired_error(verify_error):
-                    raise
+                pending.api = await _refresh_connection(user_id, current, credentials)
+                return pending.api
+            finally:
+                if _pending_refreshes.get(user_id) is pending:
+                    _pending_refreshes.pop(user_id)
+                pending.done.set()
+    except TimeoutError:
+        log.warning("TIDAL refresh timed out")
+        raise HTTPException(status_code=504, detail="TIDAL refresh timed out") from None
 
-        try:
-            auth_api = AuthAPI()
-            auth_response = await asyncio.to_thread(auth_api.refresh_token, creds["refresh_token"])
-            new_access_token = auth_response.access_token
-            new_user_id = str(auth_response.user.userId)
-            new_country = auth_response.user.countryCode
-            refreshed_api = _build_api(new_access_token, new_user_id, new_country)
-            await asyncio.to_thread(refreshed_api.get_session)
-        except Exception as refresh_error:
-            log.error(f"TIDAL token refresh failed for user {user_id}: {refresh_error}")
-            _invalidate_user_api(user_id)
-            raise HTTPException(
-                status_code=401,
-                detail="TIDAL session expired and token refresh failed",
-            ) from refresh_error
 
-        committed_api = _commit_refreshed_session(
-            user_id,
-            creds,
-            refreshed_api,
-            new_access_token,
-            new_user_id,
-            new_country,
-        )
-        if committed_api is None:
-            raise HTTPException(
-                status_code=401,
-                detail="TIDAL session was cleared during token refresh",
-            )
-        if committed_api is not refreshed_api:
-            return committed_api
-        log.info(f"Refreshed TIDAL session for user {user_id}")
-        return refreshed_api
+def _connection_api(user_id: str, credentials: dict[str, str] | None) -> TidalAPIProtocol:
+    """Accept a renewed API for this connection, never another sign-in."""
+    with _user_auth_state_lock:
+        current = _get_user_api(user_id)
+        if credentials is None or _user_auth_state.get(user_id) is not credentials:
+            raise _reject_changed_session()
+        return current
 
 
 async def _run_user_api_call(
@@ -297,18 +441,21 @@ async def _run_user_api_call(
     func: Callable[[TidalAPIProtocol], Any],
     operation: str,
 ) -> Any:
-    """Run a user-scoped API call and retry once after token refresh."""
-    api = _get_user_api(user_id)
+    """Retry an expired token once, without crossing a connection change."""
+    with _user_auth_state_lock:
+        api = _get_user_api(user_id)
+        credentials = _user_auth_state.get(user_id)
     try:
-        return await asyncio.to_thread(func, api)
-    except ApiError as api_error:
-        if not _is_token_expired_error(api_error):
+        result = await asyncio.to_thread(func, api)
+    except ApiError as error:
+        current = _connection_api(user_id, credentials)
+        if not _is_token_expired_error(error):
             raise
-        log.warning(
-            f"TIDAL token expired during {operation} for user {user_id}; refreshing and retrying"
-        )
-        refreshed_api = await _refresh_user_api(user_id)
-        return await asyncio.to_thread(func, refreshed_api)
+        log.warning("TIDAL token expired during %s, retrying once", operation)
+        api = await _refresh_user_api(user_id) if current is api else current
+        result = await asyncio.to_thread(func, api)
+    _connection_api(user_id, credentials)
+    return result
 
 
 def _store_user_session(
@@ -330,34 +477,56 @@ def _store_user_session(
         _replace_user_session_locked(soundspan_user_id, api, credentials)
 
 
-async def _refresh_and_restore_user(
-    req: UserAuthRestoreRequest,
-    soundspan_user_id: str,
-) -> JsonObject:
-    """Refresh expired TIDAL credentials and restore the per-user session."""
-    auth_api = AuthAPI()
-    auth_response = await asyncio.to_thread(auth_api.refresh_token, req.refresh_token)
-    new_token = auth_response.access_token
-    new_user_id = str(auth_response.user.userId)
-    new_country = auth_response.user.countryCode
-    api = _build_api(new_token, new_user_id, new_country)
-    await asyncio.to_thread(api.get_session)
+def _retire_restore(user_id: str) -> None:
+    """Prevent a superseded attempt from starting queued work or installing results."""
+    previous = _pending_restores.pop(user_id, None)
+    if previous is not None:
+        previous.retired.set()
+
+
+def _verify_saved_access(req: UserAuthRestoreRequest, work: _AuthWork) -> _VerifiedAccess:
+    """Offload client setup and verification without taking a refresh slot."""
+    with _user_auth_state_lock:
+        _check_auth_work(work)
+    api = _build_api(req.access_token, req.user_id, req.country_code)
+    api.get_session()
+    return _VerifiedAccess(api, req.access_token, req.user_id, req.country_code)
+
+
+async def _verify_restore(
+    req: UserAuthRestoreRequest, work: _AuthWork
+) -> tuple[_VerifiedAccess, bool]:
+    """Verify saved access, falling back to a single refresh on provider rejection."""
+    try:
+        return await asyncio.to_thread(_verify_saved_access, req, work), False
+    except ApiError:
+        if work.retired.is_set():
+            raise _reject_changed_session() from None
+        log.warning("TIDAL credential verification failed, attempting refresh")
+        return await _exchange(work), True
+
+
+def _finish_restore(work: _AuthWork, access: _VerifiedAccess, refreshed: bool) -> JsonObject:
+    """Commit only the latest request and return the existing internal response shape."""
+    if work.retired.is_set():
+        raise _reject_changed_session()
     _store_user_session(
-        soundspan_user_id,
-        api,
-        new_token,
-        req.refresh_token,
-        new_user_id,
-        new_country,
+        work.user_id,
+        access.api,
+        access.access_token,
+        work.refresh_token,
+        access.user_id,
+        access.country,
     )
-    log.info("Refreshed and restored TIDAL session for user %s", soundspan_user_id)
-    return {
+    result: JsonObject = {
         "success": True,
-        "refreshed": True,
-        "access_token": new_token,
-        "user_id": new_user_id,
-        "country_code": new_country,
+        "user_id": access.user_id,
+        "country_code": access.country,
     }
+    if refreshed:
+        result.update(refreshed=True, access_token=access.access_token)
+    log.info("Restored TIDAL session")
+    return result
 
 
 @app.post("/auth/device")
@@ -466,52 +635,58 @@ async def auth_session(tokens: SessionCheckPayload) -> JsonObject:
 @app.get("/user/auth/status")
 async def user_auth_status(user_id: str = Query(...)) -> JsonObject:
     """Check whether a user has an active TIDAL session."""
-    return {"authenticated": user_id in _user_apis, "user_id": user_id}
+    with _user_auth_state_lock:
+        return {"authenticated": user_id in _user_apis, "user_id": user_id}
 
 
 @app.post("/user/auth/restore")
 async def user_auth_restore(req: UserAuthRestoreRequest, user_id: str = Query(...)) -> JsonObject:
-    """Restore a user's credentials, refreshing an expired token if needed."""
+    """Restore saved credentials unless a clear or another restore supersedes this one."""
+    _retire_restore(user_id)
+    ticket = _AuthWork(user_id, req.refresh_token)
+    _pending_restores[user_id] = ticket
     try:
-        api = _build_api(req.access_token, req.user_id, req.country_code)
-        await asyncio.to_thread(api.get_session)
-        _store_user_session(
-            user_id,
-            api,
-            req.access_token,
-            req.refresh_token,
-            req.user_id,
-            req.country_code,
-        )
-        log.info(f"Restored TIDAL session for user {user_id} (tidal_user={req.user_id})")
-        return {
-            "success": True,
-            "user_id": req.user_id,
-            "country_code": req.country_code,
-        }
-    except ApiError as error:
-        log.warning(f"TIDAL session expired for user {user_id}, attempting refresh: {error}")
-        try:
-            return await _refresh_and_restore_user(req, user_id)
-        except Exception as refresh_error:
-            log.error(f"Token refresh also failed for user {user_id}: {refresh_error}")
-            raise HTTPException(
-                status_code=401,
-                detail="Invalid TIDAL credentials and refresh failed",
-            ) from refresh_error
-    except Exception as error:
-        raise _sanitized_http_error(
-            f"TIDAL session restore for user {user_id}",
-            error,
-            500,
-            "Failed to restore TIDAL session",
-        ) from error
+        async with asyncio.timeout(_AUTH_TIMEOUT_SECONDS):
+            access, refreshed = await _verify_restore(req, ticket)
+            return _finish_restore(ticket, access, refreshed)
+    except HTTPException:
+        raise
+    except TimeoutError:
+        log.warning("TIDAL credential restore timed out")
+        raise HTTPException(status_code=504, detail="TIDAL restore timed out") from None
+    except Exception:
+        log.error("TIDAL credential restore failed")
+        raise HTTPException(status_code=500, detail="Failed to restore TIDAL session") from None
+    finally:
+        if _pending_restores.get(user_id) is ticket:
+            _retire_restore(user_id)
+
+
+async def _drain_refresh(user_id: str, pending: _Refresh) -> None:
+    """Wait for an existing refresh. A later sign-in owns a different connection."""
+    try:
+        async with asyncio.timeout(_AUTH_TIMEOUT_SECONDS):
+            await pending.done.wait()
+    except TimeoutError:
+        log.warning("TIDAL clear timed out waiting for refresh")
+    finally:
+        with _user_auth_state_lock:
+            captured = _user_auth_state.get(user_id) is pending.credentials
+            refreshed = pending.api is not None and _user_apis.get(user_id) is pending.api
+        if captured or refreshed:
+            _invalidate_user_api(user_id)
 
 
 @app.post("/user/auth/clear")
 async def user_auth_clear(user_id: str = Query(...)) -> JsonObject:
-    """Clear a user's TIDAL session."""
-    async with _get_user_lock(user_id):
+    """Retire pending restores before draining a refresh for this connection."""
+    _retire_restore(user_id)
+    pending = _pending_refreshes.get(user_id)
+    with _user_auth_state_lock:
+        credentials = _user_auth_state.get(user_id)
+    if pending is not None and pending.credentials is credentials:
+        await _drain_refresh(user_id, pending)
+    else:
         _invalidate_user_api(user_id)
-    log.info(f"Cleared TIDAL session for user {user_id}")
+    log.info("Processed TIDAL session clear")
     return {"success": True}

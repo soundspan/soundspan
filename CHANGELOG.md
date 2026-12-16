@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- TIDAL sign-out and replacement sign-ins retire pending credential restores. Overlapping requests share a token renewal. A delayed search can retry after renewal without switching accounts. Refresh errors and batch search warnings omit provider details and search terms.
 - Changing or clearing a TIDAL connection discards cached browse sessions and stream URLs for that listener. Late results cannot replace the active connection’s entries or mark a replacement account as signed out.
 - Album, artist, Library, Explore and Settings views share TIDAL status for the signed-in listener. Changing the connection clears browser matches and TIDAL shelves. Albums with more than 50 missing tracks use smaller batches and keep completed matches if a later batch fails.
 - Enter and Space operate the focused mini-player control. Play, Next and Like leave the full player closed. With the full player closed, playback shortcuts respect form fields, browser commands and keys handled by other controls.

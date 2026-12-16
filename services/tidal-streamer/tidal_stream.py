@@ -22,7 +22,7 @@ from tidal_downloads import (
     _prepend_dash_init_segment,
     _resolve_dash_codec,
 )
-from tidal_runtime import JsonObject, _sanitized_http_error, app, log
+from tidal_runtime import JsonObject, TidalAPIProtocol, _sanitized_http_error, app, log
 from tiddl.core.utils import parse_track_stream
 
 from services.common.sidecar_runtime_utils import build_stream_proxy_client
@@ -93,12 +93,16 @@ def _set_cached_stream(cache_key: tuple[str, int, str], result: JsonObject) -> N
             _stream_cache.pop(next(iter(_stream_cache)), None)
 
 
-def _get_stream_url_sync(user_id: str, track_id: int, quality: str = "HIGH") -> JsonObject:
+def _get_stream_url_sync(
+    user_id: str, track_id: int, quality: str = "HIGH", *, expected: TidalAPIProtocol | None = None
+) -> JsonObject:
     """Extract and cache stream URLs for a TIDAL track."""
     normalized_quality = _normalize_stream_quality(quality)
     cache_key = (user_id, track_id, normalized_quality)
     with _user_auth_state_lock:
         api = _get_user_api(user_id)
+        if expected is not None and api is not expected:
+            raise HTTPException(status_code=409, detail="TIDAL session changed")
         cached = _get_cached_stream(cache_key, time.time())
     if cached is not None:
         return cached
@@ -130,7 +134,9 @@ async def _resolve_stream_info(
     """Resolve one stream metadata payload through the auth-refresh boundary."""
     result = await _run_user_api_call(
         user_id,
-        lambda _current_api: _get_stream_url_sync(user_id, track_id, normalized_quality),
+        lambda current_api: _get_stream_url_sync(
+            user_id, track_id, normalized_quality, expected=current_api
+        ),
         operation=operation,
     )
     return cast(JsonObject, result)
