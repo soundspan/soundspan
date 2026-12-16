@@ -63,16 +63,21 @@ def _check_file(info: os.stat_result) -> None:
 
 
 def _contained(root: Path, path: Path) -> Path:
-    """Require one regular file immediately under the configured directory."""
+    """Check the normalized direct child before any access to the file."""
+    # Resolve only the trusted directory. Even a read of a listener-controlled
+    # symlink target can traverse outside the volume during validation.
+    normalized = os.path.normpath(path)
+    if not normalized.startswith(os.path.join(root, "")):
+        raise _conflict()
+    child = Path(normalized)
+    if child != path or child.parent != root:
+        raise _conflict()
     try:
-        resolved = path.resolve()
-        if not resolved.is_relative_to(root) or resolved != path or resolved.parent != root:
-            raise _conflict()
         # An initial restore creates the file by atomic replacement.
         with suppress(FileNotFoundError):
-            _check_file(resolved.lstat())
-        return resolved
-    except (OSError, RuntimeError):
+            _check_file(child.lstat())
+        return child
+    except OSError:
         raise _conflict() from None
 
 

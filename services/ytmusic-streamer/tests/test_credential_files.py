@@ -83,6 +83,31 @@ def test_linked_credentials_never_construct_a_client(
     assert "person" not in app._ytmusic_instances
 
 
+@pytest.mark.parametrize("filename", [_OAUTH, _CLIENT])
+def test_credential_checks_reject_a_link_without_resolving_its_target(
+    private: Path, monkeypatch: pytest.MonkeyPatch, filename: str
+) -> None:
+    import app
+
+    link = private / filename
+    link.unlink()
+    link.symlink_to(private.parent / "outside")
+    readlink = os.readlink
+    followed: list[bool] = []
+
+    def observe(path: Any, **options: Any) -> Any:
+        if os.fsdecode(path) == str(link):
+            followed.append(True)
+        return readlink(path, **options)
+
+    monkeypatch.setattr(os, "readlink", observe)
+    with pytest.raises(HTTPException) as error:
+        app._get_ytmusic("person")
+    assert error.value.status_code in (401, 409)
+    assert not followed
+    assert "person" not in app._ytmusic_instances
+
+
 @pytest.mark.parametrize("clear", [False, True])
 def test_concurrent_sdk_requests_share_renewal_outcome(
     private: Path,
