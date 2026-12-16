@@ -91,6 +91,7 @@
                 ],
                 "services": [
                     "musicScanner.ts",
+                    "scanRecording.ts",
                     "audioStreaming.ts",
                     "coverArt.ts",
                     "coverArtExtractor.ts",
@@ -579,7 +580,9 @@
                     "playlistsRuntime.test.ts"
                 ],
                 "backend_contract": [
-                    "musicScannerService.test.ts",
+                    "musicScannerService.processing.test.ts",
+                    "musicScannerService.scanConcurrency.test.ts",
+                    "musicScannerService.scanIdentity.test.ts",
                     "trackIdentityMatcher.test.ts",
                     "trackRemovalPurgeProcessor.test.ts"
                 ],

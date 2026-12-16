@@ -35,9 +35,9 @@ import {
 describe("MusicScannerService helper methods", () => {
     beforeEach(() => {
         jest.clearAllMocks();
-        mockPrisma.downloadJob.findMany.mockResolvedValue([]);
-        mockPrisma.discoveryAlbum.findFirst.mockResolvedValue(null);
-        mockPrisma.album.findFirst.mockResolvedValue(null);
+        mockPrisma.downloadJob.findMany.mockReset().mockResolvedValue([]);
+        mockPrisma.discoveryAlbum.findFirst.mockReset().mockResolvedValue(null);
+        mockPrisma.album.findFirst.mockReset().mockResolvedValue(null);
     });
 
     it("detects discovery paths and normalizes metadata strings", () => {
@@ -481,7 +481,6 @@ describe("MusicScannerService.processAudioFile artist fallbacks", () => {
         await scanner.processAudioFile(
             "/music/Sublime/Robbin' The Hood/01 Track.flac",
             "Sublime/Robbin' The Hood/01 Track.flac",
-            "/music",
         );
 
         expect(mockParseArtistFromPath).toHaveBeenCalledWith(
@@ -514,7 +513,6 @@ describe("MusicScannerService.processAudioFile artist fallbacks", () => {
         await scanner.processAudioFile(
             "/music/Grandparent Artist/Unparseable Album/01 Track.flac",
             "Grandparent Artist/Unparseable Album/01 Track.flac",
-            "/music",
         );
 
         expect(mockPrisma.artist.create).toHaveBeenCalledWith(
@@ -540,7 +538,6 @@ describe("MusicScannerService.processAudioFile artist fallbacks", () => {
         await scanner.processAudioFile(
             "/music/2024/Album Name/01 Track.flac",
             "2024/Album Name/01 Track.flac",
-            "/music",
         );
 
         expect(mockPrisma.artist.create).toHaveBeenCalledWith(
@@ -565,7 +562,6 @@ describe("MusicScannerService.processAudioFile artist fallbacks", () => {
         await scanner.processAudioFile(
             "/music/discovery/Discovery Artist/Discovery Album/01 Track.flac",
             "discovery/Discovery Artist/Discovery Album/01 Track.flac",
-            "/music",
         );
 
         expect(mockPrisma.album.create).toHaveBeenCalledWith(
@@ -593,7 +589,6 @@ describe("MusicScannerService.processAudioFile artist fallbacks", () => {
         await scanner.processAudioFile(
             "/music/DiscFallback/Track.flac",
             "DiscFallback/Track.flac",
-            "/music",
         );
 
         expect(mockExtractCoverArt).toHaveBeenCalledWith(
@@ -655,7 +650,6 @@ describe("MusicScannerService.processAudioFile artist fallbacks", () => {
         await scanner.processAudioFile(
             "/music/RealArtist/Track.flac",
             "RealArtist/Track.flac",
-            "/music",
         );
 
         expect(mockPrisma.artist.findFirst).toHaveBeenCalledWith({
@@ -712,7 +706,6 @@ describe("MusicScannerService.processAudioFile artist fallbacks", () => {
         await scanner.processAudioFile(
             "/music/Existing/Track.flac",
             "Existing/Track.flac",
-            "/music",
         );
 
         expect(mockPrisma.artist.create).toHaveBeenCalledTimes(1);
@@ -770,7 +763,6 @@ describe("MusicScannerService.processAudioFile artist fallbacks", () => {
         await scanner.processAudioFile(
             "/music/Temp Artist/Track.flac",
             "Temp Artist/Track.flac",
-            "/music",
         );
 
         expect(mockPrisma.artist.create).toHaveBeenCalledWith(
@@ -825,7 +817,6 @@ describe("MusicScannerService.processAudioFile artist fallbacks", () => {
         await scanner.processAudioFile(
             "/music/Of Mice & Men/Track.flac",
             "Of Mice & Men/Track.flac",
-            "/music",
         );
 
         expect(mockPrisma.artist.findFirst).toHaveBeenNthCalledWith(1, {
@@ -872,7 +863,6 @@ describe("MusicScannerService.processAudioFile artist fallbacks", () => {
         await scanner.processAudioFile(
             "/music/Artist Name/Track.flac",
             "Artist Name/Track.flac",
-            "/music",
         );
 
         expect(mockPrisma.artist.findFirst).toHaveBeenCalledWith({
@@ -916,7 +906,6 @@ describe("MusicScannerService.processAudioFile artist fallbacks", () => {
         await scanner.processAudioFile(
             "/music/The Weeknd/Track.flac",
             "The Weeknd/Track.flac",
-            "/music",
         );
 
         expect(mockPrisma.artist.findMany).toHaveBeenCalledTimes(1);
@@ -967,7 +956,6 @@ describe("MusicScannerService.processAudioFile artist fallbacks", () => {
         await scanner.processAudioFile(
             "/music/ArtistTemp/Track.flac",
             "ArtistTemp/Track.flac",
-            "/music",
         );
 
         expect(mockPrisma.artist.update).toHaveBeenCalledWith({
@@ -1019,7 +1007,6 @@ describe("MusicScannerService.processAudioFile artist fallbacks", () => {
             scanner.processAudioFile(
                 "/music/ArtistTemp/Track.flac",
                 "ArtistTemp/Track.flac",
-                "/music",
             ),
         ).rejects.toThrow("update failed");
         expect(mockPrisma.track.upsert).not.toHaveBeenCalled();
@@ -1059,7 +1046,6 @@ describe("MusicScannerService.processAudioFile artist fallbacks", () => {
             scanner.processAudioFile(
                 "/music/Conflict/Track.flac",
                 "Conflict/Track.flac",
-                "/music",
             ),
         ).rejects.toThrow("conflict");
 
@@ -1095,7 +1081,6 @@ describe("MusicScannerService.processAudioFile artist fallbacks", () => {
             scanner.processAudioFile(
                 "/music/NoMBID/Track.flac",
                 "NoMBID/Track.flac",
-                "/music",
             ),
         ).rejects.toThrow("mbidless conflict");
         expect(mockPrisma.track.upsert).not.toHaveBeenCalled();
@@ -1138,7 +1123,6 @@ describe("MusicScannerService.processAudioFile artist fallbacks", () => {
         await scanner.processAudioFile(
             "/music/Album Band/Track.flac",
             "Album Band/Track.flac",
-            "/music",
         );
 
         expect(mockPrisma.album.findFirst).toHaveBeenCalledWith({
@@ -1192,7 +1176,6 @@ describe("MusicScannerService.processAudioFile artist fallbacks", () => {
         await scanner.processAudioFile(
             "/music/John Williams/Hook (Original Motion Picture Soundtrack)/01 Track Title.flac",
             "John Williams/Hook (Original Motion Picture Soundtrack)/01 Track Title.flac",
-            "/music",
         );
 
         expect(mockPrisma.album.update).toHaveBeenCalledWith({
@@ -1243,14 +1226,13 @@ describe("MusicScannerService.processAudioFile artist fallbacks", () => {
             mbid: null,
         });
         mockPrisma.album.findFirst.mockResolvedValueOnce(null);
-        mockPrisma.album.findMany.mockResolvedValueOnce([
+        mockPrisma.album.groupBy.mockResolvedValueOnce([
             { location: "DISCOVER" },
         ] as any[]);
 
         await scanner.processAudioFile(
             "/music/Discovery Artist/Track.flac",
             "Discovery Artist/Track.flac",
-            "/music",
         );
 
         expect(mockPrisma.album.create).toHaveBeenCalledWith(
@@ -1311,7 +1293,6 @@ describe("MusicScannerService.processAudioFile artist fallbacks", () => {
         await scanner.processAudioFile(
             "/music/Cover Artist/Track.flac",
             "Cover Artist/Track.flac",
-            "/music",
         );
 
         expect(mockExtractCoverArt).toHaveBeenCalledWith(
@@ -1409,7 +1390,6 @@ describe("MusicScannerService.processAudioFile album resolution (PR #5 regressio
         await scanner.processAudioFile(
             "/music/Artist B/Shared Album/01 Track.flac",
             "Artist B/Shared Album/01 Track.flac",
-            "/music",
         );
 
         expect(mockPrisma.album.findFirst).toHaveBeenCalledWith({
@@ -1457,7 +1437,6 @@ describe("MusicScannerService.processAudioFile album resolution (PR #5 regressio
         await scanner.processAudioFile(
             "/music/Artist B/Shared Album/01 Track.flac",
             "Artist B/Shared Album/01 Track.flac",
-            "/music",
         );
 
         expect(mockPrisma.album.create).toHaveBeenCalledTimes(1);
@@ -1487,7 +1466,6 @@ describe("MusicScannerService.processAudioFile album resolution (PR #5 regressio
             scanner.processAudioFile(
                 "/music/Artist B/Shared Album/01 Track.flac",
                 "Artist B/Shared Album/01 Track.flac",
-                "/music",
             ),
         ).rejects.toThrow("unique violation on rgMbid");
         expect(mockPrisma.track.upsert).not.toHaveBeenCalled();
@@ -1526,7 +1504,6 @@ describe("MusicScannerService.processAudioFile album resolution (PR #5 regressio
         await scanner.processAudioFile(
             "/music/Artist B/Mixed Album/02 Untagged Track.flac",
             "Artist B/Mixed Album/02 Untagged Track.flac",
-            "/music",
         );
 
         // Case-insensitive title matching spans all of the artist's albums,
