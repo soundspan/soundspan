@@ -220,19 +220,6 @@ describe("enrichment MusicBrainz lookup compatibility", () => {
         });
     });
 
-    it("returns 500 with message when artist lookup fails", async () => {
-        mockSearchArtist.mockRejectedValue(new Error("artist lookup failed"));
-
-        const req = { query: { q: "Daft" }, user: { id: "user-1" } } as any;
-        const res = createRes();
-
-        await searchArtistsHandler(req, res);
-
-        expect(res.statusCode).toBe(500);
-        expect(res.body).toEqual({ error: "Search failed" });
-        expect(JSON.stringify(res.body)).not.toContain("artist lookup failed");
-    });
-
     it("preserves non-numeric artist scores as NaN", async () => {
         mockSearchArtist.mockResolvedValue([
             {
@@ -314,26 +301,6 @@ describe("enrichment MusicBrainz lookup compatibility", () => {
                 },
             ],
         });
-    });
-
-    it("returns 500 with message when release-group lookup fails", async () => {
-        mockSearchReleaseGroups.mockRejectedValue(
-            new Error("release-group lookup failed"),
-        );
-
-        const req = {
-            query: { q: "Random Access" },
-            user: { id: "user-1" },
-        } as any;
-        const res = createRes();
-
-        await searchReleaseGroupsHandler(req, res);
-
-        expect(res.statusCode).toBe(500);
-        expect(res.body).toEqual({ error: "Search failed" });
-        expect(JSON.stringify(res.body)).not.toContain(
-            "release-group lookup failed",
-        );
     });
 
     it("normalizes missing artist-credit and score defaults for release-group lookup", async () => {

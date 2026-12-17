@@ -879,7 +879,7 @@
                     "settingsDisplayNameCompat.test.ts",
                     "systemSettingsRuntime.test.ts",
                     "authRuntime.test.ts",
-                    "systemRuntime.test.ts",
+                    "systemCore.test.ts",
                     "notificationsRuntime.test.ts",
                     "onboardingRuntime.test.ts",
                     "apiKeysRuntime.test.ts",

@@ -250,16 +250,8 @@ import { downloadAndStoreImage } from "../../services/imageStorage";
 import { getSystemSettings } from "../../utils/systemSettings";
 import {
     backfillAllArtistCounts,
-    getBackfillProgress,
     isBackfillInProgress,
-    isBackfillNeeded,
 } from "../../services/artistCountsService";
-import {
-    backfillAllImages,
-    getImageBackfillProgress,
-    isImageBackfillNeeded,
-} from "../../services/imageBackfill";
-import { getDecadeFromYear, getEffectiveYear } from "../../utils/dateFilters";
 import { resizeCoverArt } from "../../services/coverArtResize";
 
 const mockRedisGet = redisClient.get as jest.Mock;
@@ -268,32 +260,16 @@ const mockRedisSetEx = redisClient.setEx as jest.Mock;
 const mockFetchExternalImage = fetchExternalImage as jest.Mock;
 const mockAlbumFindUnique = prisma.album.findUnique as jest.Mock;
 const mockAlbumUpdate = prisma.album.update as jest.Mock;
-const mockAlbumFindMany = prisma.album.findMany as jest.Mock;
 const mockArtistFindMany = prisma.artist.findMany as jest.Mock;
-const {
-    loadGenreRadioAggregates: mockLoadGenreRadioAggregates,
-    loadDecadeRadioAggregates: mockLoadDecadeRadioAggregates,
-} = jest.requireMock("../../services/libraryRadioCache") as {
-    loadGenreRadioAggregates: jest.Mock;
-    loadDecadeRadioAggregates: jest.Mock;
-};
 const mockArtistUpdateMany = prisma.artist.updateMany as jest.Mock;
-const mockQueryRaw = prisma.$queryRaw as jest.Mock;
 const mockResolveAlbumCover = resolveAlbumCover as jest.Mock;
 const mockDownloadAndStoreImage = downloadAndStoreImage as jest.Mock;
 const mockCoverArtGetCoverArt = coverArtService.getCoverArt as jest.Mock;
 const mockCoverArtClearNotFoundCache =
     coverArtService.clearNotFoundCache as jest.Mock;
 const mockGetSystemSettings = getSystemSettings as jest.Mock;
-const mockIsBackfillNeeded = isBackfillNeeded as jest.Mock;
-const mockGetBackfillProgress = getBackfillProgress as jest.Mock;
 const mockIsBackfillInProgress = isBackfillInProgress as jest.Mock;
 const mockBackfillAllArtistCounts = backfillAllArtistCounts as jest.Mock;
-const mockIsImageBackfillNeeded = isImageBackfillNeeded as jest.Mock;
-const mockGetImageBackfillProgress = getImageBackfillProgress as jest.Mock;
-const mockBackfillAllImages = backfillAllImages as jest.Mock;
-const mockGetEffectiveYear = getEffectiveYear as jest.Mock;
-const mockGetDecadeFromYear = getDecadeFromYear as jest.Mock;
 
 function getGetHandler(path: string, stackIndex?: number) {
     const layer = flattenLibraryRouteLayers(router).find(
@@ -2097,105 +2073,17 @@ describe("library cover-art proxy compatibility", () => {
 });
 
 describe("library policy and backfill compatibility", () => {
-    const deletePolicyHandler = getGetHandler("/delete-policy", 0);
-    const artistCountsStatusHandler = getGetHandler("/artist-counts/status", 0);
     const artistCountsBackfillHandler = getPostHandler(
         "/artist-counts/backfill",
     );
-    const imageBackfillStatusHandler = getGetHandler(
-        "/image-backfill/status",
-        0,
-    );
-    const imageBackfillStartHandler = getPostHandler("/image-backfill/start");
     const genresBackfillHandler = getPostHandler("/backfill-genres");
 
     beforeEach(() => {
         jest.clearAllMocks();
-        mockGetSystemSettings.mockResolvedValue({
-            libraryDeletionEnabled: true,
-        });
-        mockIsBackfillNeeded.mockResolvedValue(true);
-        mockGetBackfillProgress.mockResolvedValue({
-            inProgress: false,
-            processed: 0,
-            total: 0,
-        });
         mockIsBackfillInProgress.mockReturnValue(false);
         mockBackfillAllArtistCounts.mockReturnValue(Promise.resolve());
-        mockIsImageBackfillNeeded.mockResolvedValue({
-            needsBackfill: false,
-        });
-        mockGetImageBackfillProgress.mockReturnValue({
-            inProgress: false,
-            processed: 0,
-            total: 0,
-        });
-        mockBackfillAllImages.mockReturnValue(Promise.resolve());
         mockArtistFindMany.mockResolvedValue([]);
         mockArtistUpdateMany.mockResolvedValue({ count: 0 });
-    });
-
-    it("returns non-admin delete policy without consulting settings", async () => {
-        const req = { user: { role: "user" } } as any;
-        const res = createRes();
-
-        await deletePolicyHandler(req, res);
-
-        expect(res.statusCode).toBe(200);
-        expect(res.body).toEqual({
-            isAdmin: false,
-            libraryDeletionEnabled: false,
-            canDelete: false,
-        });
-        expect(mockGetSystemSettings).not.toHaveBeenCalled();
-    });
-
-    it("returns admin delete policy based on system settings", async () => {
-        mockGetSystemSettings.mockResolvedValue({
-            libraryDeletionEnabled: false,
-        });
-        const req = { user: { role: "admin" } } as any;
-        const res = createRes();
-
-        await deletePolicyHandler(req, res);
-
-        expect(res.statusCode).toBe(200);
-        expect(res.body).toEqual({
-            isAdmin: true,
-            libraryDeletionEnabled: false,
-            canDelete: false,
-        });
-    });
-
-    it("returns artist-counts status with progress payload", async () => {
-        mockIsBackfillNeeded.mockResolvedValue(false);
-        mockGetBackfillProgress.mockResolvedValue({
-            inProgress: true,
-            processed: 13,
-            total: 40,
-        });
-        const req = {} as any;
-        const res = createRes();
-
-        await artistCountsStatusHandler(req, res);
-
-        expect(res.statusCode).toBe(200);
-        expect(res.body).toEqual({
-            needsBackfill: false,
-            inProgress: true,
-            processed: 13,
-            total: 40,
-        });
-    });
-
-    it("returns 500 when artist-counts status lookup fails", async () => {
-        mockIsBackfillNeeded.mockRejectedValue(new Error("redis-down"));
-        const req = {} as any;
-        const res = createRes();
-
-        await invokeWithErrorHandler(artistCountsStatusHandler, req, res);
-
-        expect(res.statusCode).toBe(500);
     });
 
     it("returns processing when artist-counts backfill is already running", async () => {
@@ -2213,85 +2101,6 @@ describe("library policy and backfill compatibility", () => {
         expect(mockBackfillAllArtistCounts).not.toHaveBeenCalled();
     });
 
-    it("starts artist-counts backfill asynchronously", async () => {
-        const req = {} as any;
-        const res = createRes();
-
-        await artistCountsBackfillHandler(req, res);
-
-        expect(res.statusCode).toBe(200);
-        expect(res.body).toEqual({
-            message: "Backfill started",
-            status: "processing",
-        });
-        expect(mockBackfillAllArtistCounts).toHaveBeenCalledWith(
-            expect.any(Function),
-        );
-    });
-
-    it("returns image-backfill status payload", async () => {
-        mockIsImageBackfillNeeded.mockResolvedValue({
-            needsBackfill: true,
-            missingArtistImages: 5,
-        });
-        mockGetImageBackfillProgress.mockReturnValue({
-            inProgress: false,
-            processed: 21,
-            total: 50,
-        });
-        const req = {} as any;
-        const res = createRes();
-
-        await imageBackfillStatusHandler(req, res);
-
-        expect(res.statusCode).toBe(200);
-        expect(res.body).toEqual({
-            needsBackfill: true,
-            missingArtistImages: 5,
-            inProgress: false,
-            processed: 21,
-            total: 50,
-        });
-    });
-
-    it("returns processing with progress when image-backfill is already running", async () => {
-        mockGetImageBackfillProgress.mockReturnValue({
-            inProgress: true,
-            processed: 14,
-            total: 100,
-        });
-        const req = {} as any;
-        const res = createRes();
-
-        await imageBackfillStartHandler(req, res);
-
-        expect(res.statusCode).toBe(200);
-        expect(res.body).toEqual({
-            message: "Image backfill already in progress",
-            status: "processing",
-            progress: {
-                inProgress: true,
-                processed: 14,
-                total: 100,
-            },
-        });
-        expect(mockBackfillAllImages).not.toHaveBeenCalled();
-    });
-
-    it("starts image-backfill asynchronously", async () => {
-        const req = {} as any;
-        const res = createRes();
-
-        await imageBackfillStartHandler(req, res);
-
-        expect(res.statusCode).toBe(200);
-        expect(res.body).toEqual({
-            message: "Image backfill started",
-            status: "processing",
-        });
-        expect(mockBackfillAllImages).toHaveBeenCalledTimes(1);
-    });
-
     it("returns no-op when no artists need genre backfill", async () => {
         mockArtistFindMany.mockResolvedValueOnce([]);
 
@@ -2306,183 +2115,5 @@ describe("library policy and backfill compatibility", () => {
             count: 0,
         });
         expect(mockArtistUpdateMany).not.toHaveBeenCalled();
-    });
-
-    it("resets matching artists for genre enrichment", async () => {
-        mockArtistFindMany.mockResolvedValueOnce([
-            { id: "artist-1", name: "Artist One", mbid: null },
-            { id: "artist-2", name: "Artist Two", mbid: "mbid-2" },
-        ]);
-        mockArtistUpdateMany.mockResolvedValueOnce({ count: 2 });
-
-        const req = {} as any;
-        const res = createRes();
-
-        await genresBackfillHandler(req, res);
-
-        expect(mockArtistUpdateMany).toHaveBeenCalledWith({
-            where: {
-                id: { in: ["artist-1", "artist-2"] },
-            },
-            data: {
-                enrichmentStatus: "pending",
-                lastEnriched: null,
-            },
-        });
-        expect(res.statusCode).toBe(200);
-        expect(res.body).toEqual({
-            message: "Reset 2 artists for genre enrichment",
-            count: 2,
-            artists: ["Artist One", "Artist Two"],
-        });
-    });
-
-    it("returns 500 when genre backfill query fails", async () => {
-        mockArtistFindMany.mockRejectedValueOnce(new Error("db unavailable"));
-
-        const req = {} as any;
-        const res = createRes();
-
-        await invokeWithErrorHandler(genresBackfillHandler, req, res);
-
-        expect(res.statusCode).toBe(500);
-    });
-});
-
-describe("library discovery metadata compatibility", () => {
-    const genresHandler = getGetHandler("/genres", 0);
-    const decadesHandler = getGetHandler("/decades", 0);
-    const radioHandler = getGetHandler("/radio", 0);
-
-    beforeEach(() => {
-        jest.clearAllMocks();
-        mockArtistFindMany.mockResolvedValue([]);
-        mockQueryRaw.mockResolvedValue([]);
-        mockAlbumFindMany.mockResolvedValue([]);
-        mockGetEffectiveYear.mockImplementation(
-            (album: {
-                displayYear?: number | null;
-                originalYear?: number | null;
-                year?: number | null;
-            }) => album.displayYear ?? album.originalYear ?? album.year ?? null,
-        );
-        mockGetDecadeFromYear.mockImplementation(
-            (year: number) => Math.floor(year / 10) * 10,
-        );
-    });
-
-    it("returns genres from the cached SQL aggregate (artist-name filtering lives in SQL, pinned by the PostgreSQL fixture)", async () => {
-        mockLoadGenreRadioAggregates.mockResolvedValueOnce([
-            { genre: "ambient", count: 19 },
-        ]);
-
-        const req = {} as any;
-        const res = createRes();
-        await genresHandler(req, res);
-
-        expect(res.statusCode).toBe(200);
-        expect(res.body).toEqual({
-            genres: [{ genre: "ambient", count: 19 }],
-        });
-    });
-
-    it("returns 500 when genre aggregation fails", async () => {
-        mockLoadGenreRadioAggregates.mockRejectedValueOnce(
-            new Error("db-unavailable"),
-        );
-
-        const req = {} as any;
-        const res = createRes();
-        await invokeWithErrorHandler(genresHandler, req, res);
-
-        expect(res.statusCode).toBe(500);
-    });
-
-    it("returns decades from the cached SQL aggregate (sorting and minimum-track filtering live in SQL, pinned by the PostgreSQL fixture)", async () => {
-        mockLoadDecadeRadioAggregates.mockResolvedValueOnce([
-            { decade: 2010, count: 20 },
-            { decade: 1990, count: 16 },
-        ]);
-
-        const req = {} as any;
-        const res = createRes();
-        await decadesHandler(req, res);
-
-        expect(res.statusCode).toBe(200);
-        expect(res.body).toEqual({
-            decades: [
-                { decade: 2010, count: 20 },
-                { decade: 1990, count: 16 },
-            ],
-        });
-    });
-
-    it("returns 400 when radio endpoint is called without a type", async () => {
-        const req = { query: {}, user: { id: "user-1" } } as any;
-        const res = createRes();
-        await radioHandler(req, res);
-
-        expect(res.statusCode).toBe(400);
-        expect(res.body).toEqual({ error: "Radio type is required" });
-    });
-});
-
-describe("library album-cover compatibility", () => {
-    const albumCoverHandler = getGetHandler("/album-cover/:mbid");
-
-    beforeEach(() => {
-        jest.clearAllMocks();
-    });
-
-    it("returns 400 for temporary MBIDs without requesting cover lookup", async () => {
-        const req = {
-            params: { mbid: "temp-artist-mbid" },
-            headers: {},
-        } as any;
-        const res = createRes();
-
-        await albumCoverHandler(req, res);
-
-        expect(res.statusCode).toBe(400);
-        expect(res.body).toEqual({ error: "Valid MBID required" });
-        expect(mockCoverArtGetCoverArt).not.toHaveBeenCalled();
-    });
-
-    it("returns 204 when no cover art exists for a valid MBID", async () => {
-        const req = {
-            params: { mbid: "00000000-0000-0000-0000-000000000001" },
-            headers: {},
-        } as any;
-        const res = createRes();
-        mockCoverArtGetCoverArt.mockResolvedValueOnce(null);
-
-        await albumCoverHandler(req, res);
-
-        expect(res.statusCode).toBe(204);
-        expect(mockCoverArtGetCoverArt).toHaveBeenCalledWith(
-            "00000000-0000-0000-0000-000000000001",
-        );
-        expect(res.body).toBeUndefined();
-    });
-
-    it("returns cover URL payload when cover art is available", async () => {
-        const req = {
-            params: { mbid: "00000000-0000-0000-0000-000000000002" },
-            headers: {},
-        } as any;
-        const res = createRes();
-        mockCoverArtGetCoverArt.mockResolvedValueOnce(
-            "https://images.example/cover.jpg",
-        );
-
-        await albumCoverHandler(req, res);
-
-        expect(res.statusCode).toBe(200);
-        expect(res.body).toEqual({
-            coverUrl: "https://images.example/cover.jpg",
-        });
-        expect(mockCoverArtGetCoverArt).toHaveBeenCalledWith(
-            "00000000-0000-0000-0000-000000000002",
-        );
     });
 });

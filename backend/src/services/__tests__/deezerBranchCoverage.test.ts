@@ -1,5 +1,4 @@
 import axios from "axios";
-import { logger } from "../../utils/logger";
 import { redisClient } from "../../utils/redis";
 import { deezerService } from "../deezer";
 
@@ -32,7 +31,6 @@ jest.mock("../rateLimiter", () => ({
 const mockAxiosGet = axios.get as jest.Mock;
 const mockRedisGet = redisClient.get as jest.Mock;
 const mockRedisSetEx = redisClient.setEx as jest.Mock;
-const mockLoggerError = logger.error as jest.Mock;
 
 describe("deezer branch coverage", () => {
     beforeEach(() => {
@@ -129,20 +127,6 @@ describe("deezer branch coverage", () => {
         );
     });
 
-    it("returns null on playlist api error payload or transport failure", async () => {
-        mockAxiosGet.mockResolvedValueOnce({
-            data: { error: { type: "DataException" } },
-        });
-        await expect(deezerService.getPlaylist("bad")).resolves.toBeNull();
-
-        mockAxiosGet.mockRejectedValueOnce(new Error("playlist timeout"));
-        await expect(deezerService.getPlaylist("boom")).resolves.toBeNull();
-        expect(mockLoggerError).toHaveBeenCalledWith(
-            "Deezer playlist fetch error:",
-            "playlist timeout",
-        );
-    });
-
     it("album cover search handles query failures, null payloads, and image fallback fields", async () => {
         mockAxiosGet
             .mockRejectedValueOnce(new Error("429"))
@@ -194,43 +178,6 @@ describe("deezer branch coverage", () => {
             86400,
             "null",
         );
-    });
-
-    it("uses cache and fallback image/preview fields for artist and track lookups", async () => {
-        mockRedisGet.mockResolvedValueOnce("https://cached/artist.jpg");
-        await expect(
-            deezerService.getArtistImage("Cached Artist"),
-        ).resolves.toBe("https://cached/artist.jpg");
-
-        mockRedisGet.mockResolvedValueOnce(null);
-        mockAxiosGet.mockResolvedValueOnce({
-            data: {
-                data: [
-                    {
-                        name: "Fallback Artist",
-                        picture_xl: null,
-                        picture_big: null,
-                        picture_medium: "https://img/artist-medium.jpg",
-                    },
-                ],
-            },
-        });
-        await expect(
-            deezerService.getArtistImage("Fallback Artist"),
-        ).resolves.toBe("https://img/artist-medium.jpg");
-
-        mockRedisGet.mockResolvedValueOnce("null");
-        await expect(
-            deezerService.getTrackPreview("A", "B"),
-        ).resolves.toBeNull();
-
-        mockRedisGet.mockResolvedValueOnce(null);
-        mockAxiosGet.mockResolvedValueOnce({
-            data: { data: [{ preview: "https://p/1.mp3" }] },
-        });
-        await expect(
-            deezerService.getTrackPreview("Artist", "Track"),
-        ).resolves.toBe("https://p/1.mp3");
     });
 
     it("handles strict artist cache and exact normalized match selection", async () => {

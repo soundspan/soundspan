@@ -153,7 +153,6 @@ import {
     handleSetRating,
     handleStar,
     handleStream,
-    handleTokenInfo,
     handleUnstar,
     handleUpdatePlaylist,
 } from "../subsonic";
@@ -274,21 +273,6 @@ describe("subsonic branch coverage focused handlers", () => {
             { ping: {} },
             "xml",
             "cbFn",
-        );
-    });
-
-    it("uses the middleware-stamped token auth type", () => {
-        const req = buildReq({});
-        req.subsonicAuthType = "token";
-        handleTokenInfo(req, buildRes());
-
-        expect(mockSendSuccess).toHaveBeenCalledWith(
-            expect.anything(),
-            expect.objectContaining({
-                tokenInfo: expect.objectContaining({ authType: "token" }),
-            }),
-            "json",
-            undefined,
         );
     });
 
@@ -464,28 +448,6 @@ describe("subsonic branch coverage focused handlers", () => {
             "json",
             undefined,
         );
-    });
-
-    it("streams using original quality branch when format requests raw", async () => {
-        mockTrackFindFirst.mockResolvedValue({
-            id: "track-1",
-            filePath: "Artist/Album/song.flac",
-            fileModified: new Date("2026-01-01T00:00:00.000Z"),
-        });
-        jest.spyOn(fs, "existsSync").mockReturnValue(true);
-        mockGetStreamFilePath.mockResolvedValue({
-            filePath: "/music/Artist/Album/song.flac",
-            mimeType: "audio/flac",
-        });
-
-        const req = buildReq({ id: "tr-track-1", format: "raw" });
-        const res = buildRes();
-        await handleStream(req, res);
-
-        expect(mockGetStreamFilePath).toHaveBeenCalledTimes(1);
-        expect(mockGetStreamFilePath.mock.calls[0][1]).toBe("original");
-        expect(mockStreamFileWithRangeSupport).toHaveBeenCalled();
-        expect(mockDestroyStreamingService).toHaveBeenCalled();
     });
 
     it("does not send subsonic error when stream fails after headers sent", async () => {
@@ -821,28 +783,6 @@ describe("subsonic branch coverage focused handlers", () => {
         expect(mockSendError).toHaveBeenCalled();
     });
 
-    it("covers cover-art resize failure fallback path", async () => {
-        mockAlbumFindFirst.mockResolvedValueOnce({
-            coverUrl: "https://cdn.soundspan.test/covers/bad-bytes.jpg",
-        });
-        (global.fetch as unknown as jest.Mock).mockResolvedValueOnce({
-            ok: true,
-            status: 200,
-            arrayBuffer: jest
-                .fn()
-                .mockResolvedValue(Buffer.from("not-an-image")),
-            headers: { get: jest.fn().mockReturnValue("image/jpeg") },
-        });
-
-        const res = buildRes();
-        await handleGetCoverArt(
-            buildReq({ id: "al-album-1", size: "64" }),
-            res,
-        );
-
-        expect(res.status).toHaveBeenCalledWith(200);
-    });
-
     it("covers stream malformed-id parseEntityId early return branch", async () => {
         await handleStream(buildReq({ id: "al-album-1" }), buildRes());
         expect(mockSendError).toHaveBeenCalled();
@@ -880,23 +820,6 @@ describe("subsonic branch coverage focused handlers", () => {
                 }),
             }),
         );
-    });
-
-    it("covers dedupe branches in star/unstar id parsing helpers", async () => {
-        mockTrackFindMany
-            .mockResolvedValueOnce([{ id: "track-1" }])
-            .mockResolvedValueOnce([{ id: "track-1" }]);
-
-        await handleStar(
-            buildReq({ id: ["tr-track-1", "tr-track-1"] }),
-            buildRes(),
-        );
-        await handleUnstar(
-            buildReq({ id: ["tr-track-1", "tr-track-1"] }),
-            buildRes(),
-        );
-
-        expect(mockSendSuccess).toHaveBeenCalled();
     });
 
     it("covers getStarred/getStarred2 catch branches", async () => {

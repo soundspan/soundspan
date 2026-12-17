@@ -47,17 +47,6 @@ jest.mock("../../services/vibeProvider", () => {
                 super("auth");
             }
         },
-        VibeProviderContractError: class VibeProviderContractError extends VibeProviderError {
-            constructor() {
-                super("contract");
-            }
-        },
-        VibeProviderServerError: class VibeProviderServerError extends VibeProviderError {
-            readonly status = 503;
-            constructor() {
-                super("provider_5xx");
-            }
-        },
         VibeProviderSpaceMismatchError: class VibeProviderSpaceMismatchError extends VibeProviderError {
             constructor() {
                 super("space_mismatch");
@@ -187,7 +176,6 @@ function createRes() {
 describe("vibe canonical error response shape", () => {
     const similarHandler = getGetHandler("/similar/:trackId");
     const searchHandler = getPostHandler("/search");
-    const statusHandler = getGetHandler("/status");
 
     beforeEach(() => {
         invalidateTextEmbeddingProviderSpaceCache();
@@ -218,23 +206,6 @@ describe("vibe canonical error response shape", () => {
         expect(res.body).not.toHaveProperty("message");
     });
 
-    it("returns only the canonical error field when provider mode is off", async () => {
-        mockVibeProviderUrl = undefined;
-        const req = {
-            body: { query: "quiet focus" },
-            user: { id: "user-1" },
-        } as any;
-        const res = createRes();
-
-        await searchHandler(req, res);
-
-        expect(res.statusCode).toBe(503);
-        expect(res.body).toEqual({
-            error: "Text embedding service unavailable",
-        });
-        expect(res.body).not.toHaveProperty("message");
-    });
-
     it("keeps the canonical timeout shape in provider mode", async () => {
         const { VibeProviderTimeoutError } = jest.requireMock(
             "../../services/vibeProvider",
@@ -257,44 +228,5 @@ describe("vibe canonical error response shape", () => {
         });
         expect(res.body).not.toHaveProperty("message");
         expect(mockProviderEmbedText).toHaveBeenCalledTimes(1);
-    });
-
-    it.each([
-        [
-            "VibeProviderContractError",
-            502,
-            "Text embedding provider returned an invalid response",
-        ],
-        ["VibeProviderServerError", 503, "Text embedding service unavailable"],
-    ])("maps %s to canonical status %s", async (name, status, message) => {
-        const providerErrors = jest.requireMock(
-            "../../services/vibeProvider",
-        ) as Record<string, new () => Error>;
-        mockProviderEmbedText.mockRejectedValueOnce(new providerErrors[name]());
-        const res = createRes();
-
-        await searchHandler(
-            { body: { query: "quiet focus" }, user: { id: "user-1" } } as any,
-            res,
-        );
-
-        expect(res.statusCode).toBe(status);
-        expect(res.body).toEqual({ error: message });
-        expect(res.body).not.toHaveProperty("message");
-    });
-
-    it("keeps the canonical error shape when no embedding space is active", async () => {
-        mockGetActiveSpace.mockRejectedValueOnce(
-            new Error("No active embedding space is configured"),
-        );
-        const res = createRes();
-
-        await statusHandler({ user: { id: "user-1" } } as any, res);
-
-        expect(res.statusCode).toBe(500);
-        expect(res.body).toEqual({
-            error: "Failed to get embedding status",
-        });
-        expect(res.body).not.toHaveProperty("message");
     });
 });

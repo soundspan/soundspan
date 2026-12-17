@@ -1289,33 +1289,10 @@ const applyManualListenTogetherSelection = async (
     await applyListenTogetherResume(tracks, index);
 };
 
-const extractedHookNames = [
-    "usePlaybackOrchestratorRefs",
-    "useApplyCurrentOutputState",
-    "usePlaybackRecoveryHelpers",
-    "useTrackRecovery",
-    "useYtMusicAuth",
-    "useAutoMatchVibe",
-    "usePlaybackStateSync",
-    "useQueueRecoveryEffects",
-    "usePlaybackWatchdogs",
-    "usePlaybackMetadataSync",
-    "useProgressSaveCallbacks",
-    "useAudioEngineBindings",
-    "useForegroundRecovery",
-    "useNextTrackPreload",
-    "usePlaybackControlSync",
-    "usePodcastSeeking",
-    "useProgressPersistence",
-    "usePlaybackUnmountCleanup",
-] as const;
-
-for (const hookName of extractedHookNames) {
-    test(`mounts and cleans the extracted ${hookName} hook`, () => {
-        renderOrchestrator();
-        assert.doesNotThrow(() => hookRuntime.unmount());
-    });
-}
+test("mounts and unmounts the orchestrator without throwing", () => {
+    renderOrchestrator();
+    assert.doesNotThrow(() => hookRuntime.unmount());
+});
 
 test("recoverable autoplay rejection preserves the track without scheduling a skip", async () => {
     mock.timers.enable();

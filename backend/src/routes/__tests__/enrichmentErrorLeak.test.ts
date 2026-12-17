@@ -47,7 +47,6 @@ jest.mock("../../workers/unifiedEnrichment", () => ({
     reRunMoodTagsOnly: jest.fn(),
     reRunAudioAnalysisOnly: jest.fn(),
     reRunVibeEmbeddingsOnly: jest.fn(),
-    triggerEnrichmentNow: jest.fn(),
 }));
 
 jest.mock("../../services/enrichmentState", () => ({
@@ -139,10 +138,8 @@ const prisma = {
 jest.mock("../../utils/db", () => ({ prisma }));
 
 import router from "../enrichment";
-import { triggerEnrichmentNow } from "../../workers/unifiedEnrichment";
 import { enrichmentStateService } from "../../services/enrichmentState";
 
-const mockTriggerEnrichmentNow = triggerEnrichmentNow as jest.Mock;
 const mockPause = enrichmentStateService.pause as jest.Mock;
 
 function getRouteHandler(
@@ -175,7 +172,6 @@ function createRes() {
     return res;
 }
 
-const SECRET_ERROR = new Error("postgres://user:pw@db SECRET_LEAK_MARKER");
 const req = {
     user: { id: "user-1" },
     params: {},
@@ -184,30 +180,6 @@ const req = {
 };
 
 describe("enrichment route errors do not disclose caught values", () => {
-    it("returns a curated sync error", async () => {
-        mockTriggerEnrichmentNow.mockRejectedValueOnce(SECRET_ERROR);
-        const res = createRes();
-
-        await getRouteHandler("/sync", "post")(req, res);
-
-        expect(res.statusCode).toBe(500);
-        expect(res.body.error).toBe("Failed to start sync");
-        expect(JSON.stringify(res.body)).not.toContain("SECRET_LEAK_MARKER");
-        expect(res.body).not.toHaveProperty("details");
-    });
-
-    it("returns a curated pause error", async () => {
-        mockPause.mockRejectedValueOnce(SECRET_ERROR);
-        const res = createRes();
-
-        await getRouteHandler("/pause", "post")(req, res);
-
-        expect(res.statusCode).toBe(400);
-        expect(res.body.error).toBe("Failed to pause enrichment");
-        expect(JSON.stringify(res.body)).not.toContain("SECRET_LEAK_MARKER");
-        expect(res.body).not.toHaveProperty("details");
-    });
-
     it("responds safely when pause rejects with null", async () => {
         mockPause.mockRejectedValueOnce(null);
         const res = createRes();

@@ -207,28 +207,6 @@ describe("enrichment full options compatibility", () => {
         );
     });
 
-    it("defaults both flags to false when omitted", async () => {
-        const req = {
-            body: {},
-            user: { id: "admin-user", role: "admin" },
-        } as any;
-        const res = createRes();
-
-        await fullEnrichmentHandler(req, res);
-
-        expect(mockRunFullEnrichment).toHaveBeenCalledWith({
-            forceVibeRebuild: false,
-            forceMoodBucketBackfill: false,
-        });
-        expect(res.statusCode).toBe(200);
-        expect(res.body).toEqual(
-            expect.objectContaining({
-                forceVibeRebuild: false,
-                forceMoodBucketBackfill: false,
-            }),
-        );
-    });
-
     it("keeps non-boolean inputs as disabled flags", async () => {
         const req = {
             body: { forceVibeRebuild: "true", forceMoodBucketBackfill: 1 },

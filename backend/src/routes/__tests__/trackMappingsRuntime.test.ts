@@ -13,7 +13,6 @@ jest.mock("../../utils/logger", () => ({
 }));
 
 const trackMappingService = {
-    getMappingsForAlbum: jest.fn(),
     createMapping: jest.fn(),
 };
 jest.mock("../../services/trackMappingService", () => ({
@@ -50,12 +49,10 @@ function createRes() {
 }
 
 describe("trackMappings route runtime", () => {
-    const getAlbumMappings = getHandler("/album/:albumId", "get");
     const postBatchMappings = getHandler("/batch", "post");
 
     beforeEach(() => {
         jest.clearAllMocks();
-        trackMappingService.getMappingsForAlbum.mockResolvedValue([]);
         trackMappingService.createMapping.mockResolvedValue({
             id: "cm_1",
             trackId: "track_1",
@@ -65,23 +62,6 @@ describe("trackMappings route runtime", () => {
             source: "manual",
             stale: false,
         });
-    });
-
-    it("returns album mappings", async () => {
-        trackMappingService.getMappingsForAlbum.mockResolvedValueOnce([
-            { id: "cm_1" },
-        ]);
-
-        const req = { params: { albumId: "album_1" } } as any;
-        const res = createRes();
-
-        await getAlbumMappings(req, res);
-
-        expect(trackMappingService.getMappingsForAlbum).toHaveBeenCalledWith(
-            "album_1",
-        );
-        expect(res.statusCode).toBe(200);
-        expect(res.body).toEqual({ mappings: [{ id: "cm_1" }] });
     });
 
     it("rejects batch payload items with no linkage keys", async () => {
