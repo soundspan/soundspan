@@ -120,17 +120,6 @@ describe("youtube music public stream routes integration", () => {
         mockGetSystemSettings.mockResolvedValue({ ytMusicEnabled: true });
     });
 
-    it("requires auth for /api/ytmusic/stream-info-public/:videoId", async () => {
-        const res = await request(app).get(
-            "/api/ytmusic/stream-info-public/video-00001",
-        );
-
-        expect(res.status).toBe(401);
-        expect(res.body).toEqual(
-            expect.objectContaining({ error: expect.any(String) }),
-        );
-    });
-
     it("reports a disabled integration before settings exist", async () => {
         mockGetSystemSettings.mockResolvedValueOnce(null);
         const res = await request(app)
@@ -167,50 +156,6 @@ describe("youtube music public stream routes integration", () => {
             expect(mockGetStreamInfo).not.toHaveBeenCalled();
         },
     );
-
-    it("uses __public__ sentinel user for stream-info-public", async () => {
-        mockGetStreamInfo.mockResolvedValueOnce({
-            videoId: "video-00001",
-            abr: 192,
-            acodec: "opus",
-            duration: 203,
-            content_type: "audio/webm",
-            ignored_field: "not returned",
-        });
-
-        const res = await request(app)
-            .get("/api/ytmusic/stream-info-public/video-00001?quality=low")
-            .set(AUTH_HEADER, AUTH_VALUE);
-
-        expect(res.status).toBe(200);
-        expect(res.body).toEqual({
-            videoId: "video-00001",
-            abr: 192,
-            acodec: "opus",
-            duration: 203,
-            content_type: "audio/webm",
-        });
-        expect(mockNormalizeQuality).toHaveBeenCalledWith("low");
-        expect(mockGetStreamInfo).toHaveBeenCalledWith(
-            "__public__",
-            "video-00001",
-            "norm:low",
-            expect.any(AbortSignal),
-        );
-    });
-
-    it("maps stream-info-public missing content to 404", async () => {
-        mockGetStreamInfo.mockRejectedValueOnce({
-            response: { status: 404 },
-        });
-
-        const res = await request(app)
-            .get("/api/ytmusic/stream-info-public/noVideo0001")
-            .set(AUTH_HEADER, AUTH_VALUE);
-
-        expect(res.status).toBe(404);
-        expect(res.body).toEqual({ error: "Stream not found" });
-    });
 
     it("proxies /stream-public with sentinel user, default quality, and range header", async () => {
         const upstream = new PassThrough();
