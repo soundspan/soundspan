@@ -1,4 +1,4 @@
-import { prismaErrorSummary } from "./prismaErrors";
+import { prismaErrorDiagnostics } from "./prismaErrors";
 
 /**
  * Error categories for classification
@@ -55,7 +55,7 @@ export function runtimeErrorContext(
     field: "message" | "reason",
 ): Record<string, unknown> {
     return (
-        prismaErrorSummary(error) ?? {
+        prismaErrorDiagnostics(error) ?? {
             [field]: toErrorMessage(error),
             stack: error instanceof Error ? error.stack : undefined,
         }

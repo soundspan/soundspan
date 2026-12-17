@@ -17,6 +17,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from yt_download import (
     PROXY_AUDIO_FORMAT_SELECTORS,
     YT_PLAYER_CLIENTS,
+    _DownloadDiagnostics,
     build_playlist_entries,
     classify_youtube_url,
     derive_proxy_audio_container,
@@ -39,6 +40,7 @@ from ytmusic_runtime import (
     log,
 )
 
+from services.common.logging_utils import exception_diagnostics
 from services.common.sidecar_runtime_utils import (
     ThreadSafeRatePacer,
     build_full_proxy_response,
@@ -140,13 +142,10 @@ def _stream_extraction_http_error(
     video_id: str, error_label: str, error: Exception
 ) -> HTTPException:
     """Convert an extraction failure to the existing sanitized HTTP error."""
+    error_label = f"{error_label} video_id={video_id}"
     if is_age_restricted_message(str(error)):
-        log.error(
-            "%s failed: %s",
-            error_label,
-            error,
-            exc_info=True,  # noqa: LOG014 -- called while handling the extraction exception
-        )
+        name, message, frames = exception_diagnostics(error)
+        log.error("%s failed: %s: %s\n%s", error_label, name, message, frames)
         return HTTPException(
             status_code=451,
             detail={
@@ -267,6 +266,7 @@ def _get_yt_stream_url_sync(video_id: str, quality: str = "HIGH") -> JsonObject:
     ydl_opts = {
         "format": fmt,
         "quiet": True,
+        "logger": _DownloadDiagnostics(stream=True),
         "no_warnings": True,
         "extract_flat": False,
         "socket_timeout": YTDLP_SOCKET_TIMEOUT,
@@ -282,7 +282,7 @@ def _get_yt_stream_url_sync(video_id: str, quality: str = "HIGH") -> JsonObject:
         f"https://www.youtube.com/watch?v={video_id}",
         ydl_opts,
         video_id,
-        f"yt-dlp extraction for YT video {video_id}",
+        "yt-dlp extraction",
     )
 
 
@@ -303,7 +303,7 @@ def _get_stream_url_sync(user_id: str, video_id: str, quality: str = "HIGH") -> 
         f"https://music.youtube.com/watch?v={video_id}",
         ydl_opts,
         video_id,
-        f"yt-dlp extraction for {video_id}",
+        "yt-dlp extraction",
         fallback_opts=fallback_opts,
     )
 
@@ -313,6 +313,7 @@ def _build_ytmusic_info_options(fmt: str, player_clients: Sequence[str]) -> Json
     return {
         "format": fmt,
         "quiet": True,
+        "logger": _DownloadDiagnostics(stream=True),
         "no_warnings": True,
         "extract_flat": False,
         "socket_timeout": YTDLP_SOCKET_TIMEOUT,
@@ -532,6 +533,7 @@ def _build_ytmusic_spool_options(
         "format": fmt,
         "outtmpl": outtmpl,
         "quiet": True,
+        "logger": _DownloadDiagnostics(stream=True),
         "no_warnings": True,
         "noplaylist": True,
         "match_filter": match_filter,
@@ -644,7 +646,7 @@ def _download_ytmusic_spool_sync(video_id: str, quality: str) -> tuple[str, str]
         _remove_failed_spool_partials(video_id, quality)
         raise _stream_extraction_http_error(
             video_id,
-            f"yt-dlp HLS spool for {video_id}",
+            "yt-dlp HLS spool",
             error,
         ) from error
 
@@ -846,6 +848,7 @@ async def yt_video_info(url: str = Query(...)) -> JsonObject:
         # the player will receive.
         "format": PROXY_AUDIO_FORMAT_SELECTORS["HIGH"],
         "quiet": True,
+        "logger": _DownloadDiagnostics(stream=True),
         "no_warnings": True,
         "extract_flat": False,
         "skip_download": True,
@@ -898,7 +901,7 @@ async def yt_video_info(url: str = Query(...)) -> JsonObject:
         raise
     except Exception as e:
         raise _sanitized_http_error(
-            f"yt-dlp info extraction for {url}",
+            f"yt-dlp info extraction video_id={video_id}",
             e,
             502,
             "Failed to fetch video info",
@@ -942,6 +945,7 @@ async def yt_playlist_info(url: str = Query(...)) -> JsonObject:
     # entry tips build_playlist_entries into truncated=True.
     ydl_opts = {
         "quiet": True,
+        "logger": _DownloadDiagnostics(stream=True),
         "no_warnings": True,
         "extract_flat": "in_playlist",
         "skip_download": True,
@@ -991,7 +995,7 @@ async def yt_playlist_info(url: str = Query(...)) -> JsonObject:
         raise
     except Exception as e:
         raise _sanitized_http_error(
-            f"yt-dlp playlist enumeration for {url}",
+            f"yt-dlp playlist enumeration playlist_id={classification.get('playlist_id') or classification.get('channel')}",
             e,
             502,
             "Failed to enumerate playlist/channel",

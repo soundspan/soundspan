@@ -1,3 +1,4 @@
+import { PodcastMediaError } from "./podcastErrors";
 import type { Readable } from "node:stream";
 import axios, { type AxiosResponse } from "axios";
 import { BRAND_USER_AGENT } from "../config/brand";
@@ -15,7 +16,7 @@ const MAX_STORED_BYTES = 2_147_483_647; // PodcastEpisode.fileSize is a Prisma I
 const log = logger.child("PodcastMedia");
 
 /** The requested media address or one of its redirects failed the outbound policy. */
-export class PodcastMediaBlockedError extends Error {
+export class PodcastMediaBlockedError extends PodcastMediaError {
     constructor() {
         super("Upstream audio source not allowed");
         this.name = "PodcastMediaBlockedError";
@@ -267,7 +268,7 @@ async function followMedia(
         closeStream(response);
         signal.throwIfAborted();
         if (response.status < 300 || response.status >= 400)
-            throw new Error("Inconsistent episode range");
+            throw new PodcastMediaError("Inconsistent episode range");
         current = await redirectTarget(current, response.headers.location, hop);
     }
     throw new PodcastMediaBlockedError();

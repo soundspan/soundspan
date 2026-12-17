@@ -11,7 +11,7 @@ const name = process.env.VIBE_INTEGRATION_DATABASE;
 const suite = url && name ? describe : describe.skip;
 const marker = "synthetic-feed-reference";
 
-function recordDiagnostics() {
+function recordDiagnostics(development: boolean) {
     const result = {
         leaked: false,
         rawSql: false,
@@ -21,11 +21,14 @@ function recordDiagnostics() {
     };
     const record = (...args: unknown[]) => {
         const line = inspect(args, { depth: 6 });
+        const allowSql =
+            development &&
+            args[0] === "%s" &&
+            args[1] === "[WARN] [Database] Slow database query";
         result.leaked ||= line.includes(marker);
         result.rawSql ||=
-            /SELECT\s|prisma:query|prisma:error|Invalid .*invocation/i.test(
-                line,
-            );
+            /prisma:query|prisma:error|Invalid .*invocation/i.test(line) ||
+            (!allowSql && /SELECT\s/i.test(line));
         result.duration ||= line.includes("durationMs");
         result.failed ||= line.includes("Database operation failed");
         result.classified ||= line.includes("PrismaClientValidationError");
@@ -43,7 +46,7 @@ async function exerciseClient(development: boolean) {
         LOG_QUERIES: "true",
         LOG_LEVEL: "debug",
     });
-    const result = recordDiagnostics();
+    const result = recordDiagnostics(development);
     await jest.isolateModulesAsync(async () => {
         const { prisma } = await import("../src/utils/db");
         try {
@@ -95,7 +98,7 @@ suite("runtime database log privacy", () => {
         });
     });
 
-    it("reports timings without SQL or arguments during development", async () => {
+    it("reports timings in development, SQL only for slow queries, and never arguments", async () => {
         const result = await exerciseClient(true);
         expect(result).toEqual({
             leaked: false,

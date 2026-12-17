@@ -1,3 +1,4 @@
+import { redactSecrets } from "../utils/redactSecrets";
 import type { PeerDirection, PeerStatus } from "@prisma/client";
 import { config } from "../config";
 import { prisma } from "../utils/db";
@@ -119,22 +120,7 @@ export function deriveFederationHealthState(
 /** Produces a bounded credential-safe federation error for persistence. */
 export function safeFederationErrorMessage(cause: unknown): string {
     const raw = toErrorMessage(cause).slice(0, MAX_ERROR_LENGTH * 4);
-    const redacted = raw
-        .replace(/https?:\/\/\S+/gi, "[url redacted]")
-        .replace(
-            /\bAuthorization\s*:\s*(?:Basic|Bearer)\s+[^\s,;]+/gi,
-            "Authorization: [redacted]",
-        )
-        .replace(/\bx-api-key\s*:\s*[^\s,;]+/gi, "x-api-key: [redacted]")
-        .replace(/\bBearer\s+\S+/gi, "Bearer [redacted]")
-        .replace(
-            /\b(api[_-]?key|access[_-]?token|client[_-]?secret|x-api-key|token|password|credential|secret)\b\s*[=:]\s*[^\s&,;]+/gi,
-            "$1=[redacted]",
-        )
-        .replace(/\b([a-z][\w.-]{1,30})=([^\s&,;]{20,})/gi, "$1=[redacted]")
-        .replace(/\b[0-9a-f]{64}\b/gi, "[credential redacted]")
-        .replace(/[\r\n\t]+/g, " ")
-        .trim();
+    const redacted = redactSecrets(raw);
     return (redacted || "Federation operation failed").slice(
         0,
         MAX_ERROR_LENGTH,

@@ -31,6 +31,9 @@ from services.common.download_paths import (
     sanitize_download_relative_path as _sanitize_download_relative_path,
 )
 from services.common.download_paths import sanitize_path_component as _sanitize_path_component
+from services.common.logging_utils import configure_service_logger, redact_diagnostic
+
+log = configure_service_logger("ytmusic-streamer")
 
 # Audio file extensions produced by the download postprocessors (plus raw
 # bestaudio containers in case postprocessing is skipped).
@@ -236,12 +239,21 @@ class _DownloadDiagnostics:
     The worker reports the outcome through the sidecar logger and job status.
     """
 
+    def __init__(self, *, stream: bool) -> None:
+        self.stream = stream
+
     def debug(self, _message: str) -> None:
-        """Drop provider text, which can contain private URLs or local paths."""
+        """Ignore debug and info chatter. Warnings and errors are redacted below."""
 
     info = debug
-    warning = debug
-    error = debug
+
+    def warning(self, message: str) -> None:
+        if self.stream:
+            log.debug("yt-dlp: %s", redact_diagnostic(message))
+
+    def error(self, message: str) -> None:
+        if self.stream:
+            log.warning("yt-dlp: %s", redact_diagnostic(message))
 
 
 def build_audio_download_opts(
@@ -266,7 +278,7 @@ def build_audio_download_opts(
             {"key": "EmbedThumbnail"},
         ],
         "writethumbnail": True,
-        "logger": _DownloadDiagnostics(),
+        "logger": _DownloadDiagnostics(stream=False),
         "quiet": True,
         "no_warnings": True,
         "socket_timeout": socket_timeout,

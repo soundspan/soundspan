@@ -154,6 +154,7 @@ Programmatic playlist service behavior is covered by
 ### Database logging
 
 - `npm --prefix backend test -- --runInBand db.test.ts queryMonitor.test.ts logger.test.ts processRuntime.test.ts` checks startup logging and the development-only timing opt-in.
+- `npm --prefix backend test -- --runInBand prismaErrors.test.ts redactSecrets.test.ts errorStack.test.ts ioredisErrors.test.ts podcastErrors.test.ts` checks that error logs keep the cause and mask values, URLs and credentials.
 - Run `tests-integration/runtimeDatabaseLoggingPostgres.integration.test.ts` with [disposable PostgreSQL](TESTING.md#backend-postgresql-integration). It checks the Prisma client and the shared logger with a rejected synthetic query.
 
 ### Scheduler claims and shutdown

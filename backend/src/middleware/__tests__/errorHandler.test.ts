@@ -1,4 +1,4 @@
-export {};
+import { Prisma } from "@prisma/client";
 
 const mockLoggerError = jest.fn();
 const mockLogger = {
@@ -116,7 +116,9 @@ describe("errorHandler middleware", () => {
             const res = createResponse();
             const metadata = { name: "PrismaClientValidationError" };
             const error = Object.assign(
-                new Error("private-invocation"),
+                new Error(
+                    "Invalid `prisma.user.create()` invocation:\n\n{ password: private-invocation }\n\nUnique   constraint failed",
+                ),
                 metadata,
             );
 
@@ -127,7 +129,14 @@ describe("errorHandler middleware", () => {
                 error: "Internal server error",
             });
             expect(mockLoggerError.mock.calls).toEqual([
-                ["Database request failed", metadata],
+                [
+                    "Database request failed",
+                    {
+                        ...metadata,
+                        message: "Unique constraint failed",
+                        stack: expect.stringMatching(/^    at /),
+                    },
+                ],
             ]);
         },
     );
@@ -254,5 +263,28 @@ describe("errorHandler middleware", () => {
             code: ErrorCode.INTERNAL,
             category: ErrorCategory.RECOVERABLE,
         });
+    });
+    it("logs the first Prisma frame through the real logger", async () => {
+        const { logger: realLogger } =
+            jest.requireActual<typeof import("../../utils/logger")>(
+                "../../utils/logger",
+            );
+        mockLogger.child.mockReturnValueOnce(realLogger.child("ErrorHandler"));
+        const { errorHandler } = await loadHandler("production");
+        const error = new Prisma.PrismaClientKnownRequestError("busy", {
+            code: "P2037",
+            clientVersion: "test",
+        });
+        const first = error.stack?.split("\n")[1];
+        expect(first).toMatch(/^    at /);
+        const output = jest
+            .spyOn(console, "error")
+            .mockImplementation(() => {});
+        try {
+            errorHandler(error, createRequest(), createResponse(), jest.fn());
+            expect(output.mock.calls[0][2].stack?.split("\n")[0]).toBe(first);
+        } finally {
+            output.mockRestore();
+        }
     });
 });

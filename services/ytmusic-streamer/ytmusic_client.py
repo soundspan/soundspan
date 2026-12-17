@@ -21,6 +21,8 @@ from ytmusic_credentials import (
 from ytmusic_runtime import DATA_PATH, log
 from ytmusicapi import YTMusic
 
+from services.common.logging_utils import log_credential_failure, private_exception
+
 SEARCH_MODE = (os.getenv("YTMUSIC_SEARCH_MODE", "auto") or "auto").strip().lower()
 if SEARCH_MODE not in {"tv", "native", "auto"}:
     log.warning(
@@ -259,7 +261,8 @@ def _read_client(user_id: str, generation: _ListenerSession) -> YTMusic:
             status_code=401,
             detail="Not authenticated. Please set up OAuth first.",
         ) from None
-    except Exception:
+    except Exception as exc:
+        log_credential_failure(log, user_id, exc)
         raise HTTPException(
             status_code=401,
             detail="OAuth credentials invalid. Please re-authenticate.",
@@ -364,10 +367,16 @@ def _run_ytmusic_with_auth_retry(
             and user_id not in _ytmusic_auto_tv_fallback_users
             and _is_issue_813_invalid_argument_error(first_err)
         ):
-            log.warning("YouTube Music client rejected, switching to TV fallback and retrying once")
+            log.warning(
+                "YouTube Music client rejected, switching to TV fallback and retrying once: %s",
+                private_exception(first_err),
+            )
             _ytmusic_auto_tv_fallback_users.add(user_id)
         elif _is_oauth_auth_error(first_err):
-            log.warning("OAuth issue, reloading credentials and retrying once")
+            log.warning(
+                "OAuth issue, reloading credentials and retrying once: %s",
+                private_exception(first_err),
+            )
         else:
             raise
     _invalidate_ytmusic(user_id)

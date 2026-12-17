@@ -1,9 +1,12 @@
+import { Prisma } from "@prisma/client";
+import { logger } from "../logger";
 import {
     AppError,
     ErrorCategory,
     ErrorCode,
     isRecoverable,
     isTransient,
+    runtimeErrorContext,
     toErrorMessage,
     wrapNodeError,
 } from "../errors";
@@ -173,4 +176,20 @@ describe("wrapNodeError", () => {
             ),
         );
     });
+});
+
+it("logs the first Prisma frame through runtimeErrorContext", () => {
+    const error = new Prisma.PrismaClientKnownRequestError("busy", {
+        code: "P2037",
+        clientVersion: "test",
+    });
+    const first = error.stack?.split("\n")[1];
+    expect(first).toMatch(/^    at /);
+    const output = jest.spyOn(console, "error").mockImplementation(() => {});
+    try {
+        logger.error("Uncaught failure", runtimeErrorContext(error, "message"));
+        expect(output.mock.calls[0][2].stack?.split("\n")[0]).toBe(first);
+    } finally {
+        output.mockRestore();
+    }
 });

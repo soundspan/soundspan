@@ -1,3 +1,4 @@
+import { PodcastMediaError } from "../services/podcastErrors";
 import type { Readable } from "node:stream";
 import type { Response } from "express";
 import { config } from "../config";
@@ -92,7 +93,7 @@ export function sendEpisode(
         return;
     }
     if (body.data.destroyed)
-        throw new Error("Episode stream ended before playback");
+        throw new PodcastMediaError("Episode stream ended before playback");
     const stop = attachMedia(res, body);
     try {
         if (config.podcastDebug)

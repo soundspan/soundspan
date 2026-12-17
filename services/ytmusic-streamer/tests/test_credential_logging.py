@@ -22,7 +22,7 @@ def _check_logs(caplog: pytest.LogCaptureFixture, operation: str) -> None:
     for record in records:
         assert record.exc_info is None
         assert _MARKER not in record.getMessage() + repr(record.args)
-    assert _MARKER not in caplog.text
+    assert all(_MARKER not in repr(vars(record)) for record in caplog.records)
 
 
 @pytest.mark.parametrize("existing", [True, False])
@@ -58,7 +58,7 @@ async def test_exchange_leaves_credentials_unchanged_until_backend_save(
         )
         == previous
     )
-    assert _MARKER not in caplog.text
+    assert all(_MARKER not in repr(vars(record)) for record in caplog.records)
 
 
 @pytest.mark.parametrize(
@@ -171,7 +171,7 @@ async def test_known_poll_delays_are_preserved(
     assert response.json() == {"status": "pending", "error": outcome}
 
 
-async def test_client_creation_failure_keeps_listener_and_cause_private(
+async def test_client_creation_failure_logs_safe_cause(
     client: AsyncClient,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -196,7 +196,13 @@ async def test_client_creation_failure_keeps_listener_and_cause_private(
     }
     assert closes == [True]
     assert len([record for record in caplog.records if record.name == "ytmusic-streamer"]) == 1
+    assert "ValueError" in caplog.text
     _check_logs(caplog, "Stored credentials failed to load")
+    assert "user_id=listener" in caplog.text
+
+
+class _Expired(RuntimeError):
+    status_code = 401
 
 
 async def test_retry_does_not_log_raw_provider_error(
@@ -210,11 +216,12 @@ async def test_retry_does_not_log_raw_provider_error(
 
     def use_client(client: str) -> str:
         if client == "old":
-            raise RuntimeError("invalid_grant " + _MARKER)
+            raise _Expired(_MARKER)
         return client
 
     assert app._run_ytmusic_with_auth_retry(_MARKER, _MARKER, use_client) == "new"
     _check_logs(caplog, "retrying once")
+    assert "_Expired" in caplog.text and "status=401" in caplog.text
 
 
 async def test_late_failure_observed_without_the_worker_exception(
@@ -232,6 +239,7 @@ async def test_late_failure_observed_without_the_worker_exception(
     auth._consume_retained_credential_mutation_task(task)
     assert task not in auth._retained_credential_mutation_contexts
     _check_logs(caplog, "failed after timeout")
+    assert "OSError" in caplog.text
 
 
 async def test_cancelled_write_logs_only_the_event(
@@ -253,6 +261,7 @@ async def test_cancelled_write_logs_only_the_event(
     with pytest.raises(asyncio.CancelledError):
         await auth._await_retained_task(task, "Credential write cancelled")
     _check_logs(caplog, "Credential write cancelled")
+    assert "OSError" in caplog.text
 
 
 @pytest.mark.parametrize("mode", ["native", "auto"])
@@ -271,17 +280,18 @@ async def test_only_auto_can_retry_the_tv_client(
         if client == "native":
 
             class Rejected(RuntimeError):
-                response = SimpleNamespace(status_code=400, text="")
+                response = SimpleNamespace(status_code=400, text="invalid argument")
 
-            raise Rejected("invalid argument " + _MARKER)
+            raise Rejected(_MARKER)
         return client
 
     if mode == "auto":
         assert app._run_ytmusic_with_auth_retry(_MARKER, _MARKER, use_client) == "tv"
         assert _MARKER in app._ytmusic_auto_tv_fallback_users
         _check_logs(caplog, "TV fallback")
+        assert "Rejected" in caplog.text
     else:
-        with pytest.raises(RuntimeError, match="invalid argument"):
+        with pytest.raises(RuntimeError, match=_MARKER):
             app._run_ytmusic_with_auth_retry(_MARKER, _MARKER, use_client)
         assert _MARKER not in app._ytmusic_auto_tv_fallback_users
 
@@ -298,13 +308,14 @@ async def test_second_auth_failure_is_terminal(
 
     def fail(_client: Any) -> None:
         attempts.append(True)
-        raise RuntimeError("invalid_grant " + _MARKER)
+        raise _Expired(_MARKER)
 
     with pytest.raises(HTTPException) as error:
         app._run_ytmusic_with_auth_retry(_MARKER, _MARKER, fail)
     assert error.value.status_code == 401
     assert len(attempts) == 2
     _check_logs(caplog, "retrying once")
+    assert "_Expired" in caplog.text and "status=401" in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -379,6 +390,7 @@ async def test_storage_failure_stops_polling_unless_mutation_is_unsettled(
             "error": "Authorization failed. Please try again.",
         }
         _check_logs(caplog, "Device code poll rejected")
+        assert "OSError" in caplog.text
 
 
 async def test_delayed_exchange_can_signal_backoff_by_exception(
@@ -389,18 +401,20 @@ async def test_delayed_exchange_can_signal_backoff_by_exception(
     import app
 
     def fail(_code: str) -> None:
-        raise RuntimeError("slow_down " + _MARKER)
+        raise RuntimeError("slow_down")
 
     monkeypatch.setattr(
         app, "OAuthCredentials", lambda **_kwargs: SimpleNamespace(token_from_code=fail)
     )
     response = await client.post("/auth/device-code/poll?user_id=listener", json=_POLL)
     assert response.json() == {"status": "pending", "error": "slow_down"}
+    _check_logs(caplog, "RuntimeError")
+    assert all("slow_down" not in repr(vars(record)) for record in caplog.records)
     assert _MARKER not in response.text + caplog.text
 
 
-@pytest.mark.parametrize("reason", ["access_denied", "invalid_grant", "unexpected"])
-async def test_poll_exception_never_echoes_the_original_message(
+@pytest.mark.parametrize("reason", ["access_denied", "invalid_grant", _MARKER])
+async def test_poll_logs_exception_class_and_maps_known_errors(
     client: AsyncClient,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
@@ -409,17 +423,37 @@ async def test_poll_exception_never_echoes_the_original_message(
     import app
 
     def fail(_code: str) -> None:
-        raise RuntimeError(reason + " " + _MARKER)
+        raise RuntimeError(reason)
 
     monkeypatch.setattr(
         app, "OAuthCredentials", lambda **_kwargs: SimpleNamespace(token_from_code=fail)
     )
     response = await client.post("/auth/device-code/poll?user_id=listener", json=_POLL)
     assert _MARKER not in response.text + caplog.text
-    if reason == "unexpected":
+    assert "RuntimeError" in caplog.text
+    assert all(reason not in repr(vars(record)) for record in caplog.records)
+    if reason == _MARKER:
         assert response.status_code == 500
         _check_logs(caplog, "Failed to poll device code")
     else:
         assert response.status_code == 200
         assert response.json().get("status") == "error"
         _check_logs(caplog, "Device code poll rejected")
+
+
+async def test_invalid_grant_text_retries_once(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from unittest.mock import Mock
+
+    import app
+    from fastapi import HTTPException
+
+    monkeypatch.setattr(app, "_get_ytmusic", lambda _listener: object())
+    fail = Mock(side_effect=RuntimeError("invalid_grant"))
+    with pytest.raises(HTTPException) as error:
+        app._run_ytmusic_with_auth_retry("listener", "library", fail)
+    assert error.value.status_code == 401 and fail.call_count == 2
+    _check_logs(caplog, "retrying once")
+    assert "RuntimeError" in caplog.text
+    assert all("invalid_grant" not in repr(vars(record)) for record in caplog.records)

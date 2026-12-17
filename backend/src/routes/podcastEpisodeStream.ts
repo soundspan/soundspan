@@ -1,3 +1,4 @@
+import { podcastError } from "../services/podcastErrors";
 import type { Request, Response } from "express";
 import fs from "fs";
 import axios from "axios";
@@ -231,7 +232,12 @@ export async function streamEpisode(req: EpisodeRequest, res: Response) {
             sendRouteError(res, 502, "Upstream audio source not allowed");
             return;
         }
-        log.error("Episode stream failed");
+        const { podcastId, episodeId } = req.params;
+        log.error("Episode stream failed", {
+            error: podcastError(error),
+            podcastId,
+            episodeId,
+        });
         sendInternalRouteError(res, "Failed to stream episode");
     } finally {
         dispose();

@@ -41,7 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Shared browsers.** Queues, selections and resume positions belong to the signed-in listener. Unsynced queues without an owner may disappear from the player. Volume stays device-wide. Signing out clears local credentials and account data even when the server is unreachable.
 - **Account access.** Listener settings exclude provider credentials. Sign-in, token renewal and retries check the active account. Personal playlists, mixes and browse results stay with their owner. The YouTube Music sidecar rejects linked credential files.
 - **Share links.** Expiry dates must be in the future. The share dialog stops offering expired links for copying. Shared covers disable HTTP caching.
-- **Diagnostics.** Browser, proxy, database, provider and worker logs omit sensitive request details, credentials and raw provider errors. Activity and queue failures use sanitized messages. Development query logging reports durations through the shared log level.
+- **Diagnostics.** Browser, proxy, database, provider and worker logs omit credentials and sensitive request details. Error logs keep the cause: the error type, code, HTTP status and a reason with quoted values, URLs, tokens and email addresses masked. Sign-in and search failures in the streaming sidecars log the error type and status only. Activity and queue failures use sanitized messages. Development query logging reports durations through the shared log level and includes the SQL text of slow queries, never its parameter values.
 - Updated `semver` to 6.3.2 and 7.8.6 to address excessive work when parsing version ranges ([GHSA-rfgr-cjwv-66j6](https://github.com/advisories/GHSA-rfgr-cjwv-66j6)).
 
 ## [2.7.5] - 2026-12-13

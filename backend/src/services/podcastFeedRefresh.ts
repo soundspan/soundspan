@@ -1,3 +1,4 @@
+import { PodcastMediaError } from "./podcastErrors";
 import { z } from "zod";
 import { prisma } from "../utils/db";
 import { withPrismaRetry } from "../utils/prismaRetry";
@@ -49,7 +50,7 @@ async function loadFeed(id: string, signal: AbortSignal): Promise<StoredFeed> {
     if (!row) throw new MissingPodcastError();
     const parsed = storedFeed.safeParse(row);
     if (!parsed.success || parsed.data.id !== id)
-        throw new Error("Invalid stored podcast");
+        throw new PodcastMediaError("Invalid stored podcast");
     return parsed.data;
 }
 

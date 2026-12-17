@@ -1,3 +1,4 @@
+import { podcastFailures } from "../services/podcastErrors";
 import { Router } from "express";
 import { z } from "zod";
 import { logger } from "../utils/logger";
@@ -32,7 +33,6 @@ import { sendFeatureDisabled } from "../utils/featureGate";
 
 const router = Router();
 const ITUNES_DISCOVER_TIMEOUT_MS = 10000;
-const podcastRefreshLog = logger.child("PodcastRefresh");
 const subscriptionLog = logger.child("PodcastSubscription");
 const MAX_PODCAST_DISCOVERY_GENRES = 7;
 const MAX_PODCAST_GENRES_QUERY_LENGTH = 64;
@@ -945,8 +945,8 @@ router.post("/subscribe", async (req, res) => {
             signal,
         );
         return res.json({ success: true, ...result });
-    } catch {
-        subscriptionLog.error("Podcast subscription failed");
+    } catch (cause) {
+        podcastFailures.subscription(cause);
         return sendInternalRouteError(res, "Failed to subscribe to podcast");
     }
 });
@@ -1034,10 +1034,10 @@ router.get(
                 totalEpisodes,
                 message: `Found ${newEpisodesCount} new episodes`,
             });
-        } catch (error) {
-            if (error instanceof MissingPodcastError)
+        } catch (cause) {
+            if (cause instanceof MissingPodcastError)
                 return sendRouteError(res, 404, "Podcast not found");
-            podcastRefreshLog.error("Podcast refresh failed");
+            podcastFailures.refresh(req.params.id, cause);
             return sendInternalRouteError(res, "Failed to refresh podcast");
         }
     }),

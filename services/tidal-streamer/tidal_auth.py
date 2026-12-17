@@ -43,6 +43,8 @@ from tiddl.core.api import ApiError
 from tiddl.core.auth import AuthAPI as ProviderAuthAPI
 from tiddl.core.auth import AuthClientError
 
+from services.common.logging_utils import private_exception
+
 AuthAPI = partial(ProviderAuthAPI, client=OAuthTransport())
 
 _user_apis: dict[str, TidalAPIProtocol] = {}
@@ -421,7 +423,7 @@ def _provider_session(api: TidalAPIProtocol) -> Any:
     except (ApiError, RequestException) as error:
         if isinstance(error, ApiError) and getattr(error, "status", None) == 401:
             raise
-        raise _auth_failure("TIDAL session check unavailable", 502) from None
+        raise _auth_failure("TIDAL session check unavailable", error, 502) from None
 
 
 def _renew_grant(refresh_token: str) -> Any:
@@ -431,7 +433,7 @@ def _renew_grant(refresh_token: str) -> Any:
     except httpx.HTTPError as error:
         if isinstance(error, httpx.HTTPStatusError) and error.response.status_code in (400, 401):
             raise
-        raise _auth_failure("TIDAL token refresh unavailable", 502) from None
+        raise _auth_failure("TIDAL token refresh unavailable", error, 502) from None
 
 
 def _exchange_access(work: _AuthWork) -> _VerifiedAccess:
@@ -448,8 +450,8 @@ def _exchange_access(work: _AuthWork) -> _VerifiedAccess:
         return _VerifiedAccess(api, response.access_token, user_id, country)
     except (TimeoutError, HTTPException):
         raise
-    except Exception:
-        log.error("TIDAL credential refresh failed")
+    except Exception as error:
+        log.error("TIDAL credential refresh failed: %s", private_exception(error))
         raise HTTPException(
             status_code=401, detail="TIDAL session expired and token refresh failed"
         ) from None
@@ -536,8 +538,8 @@ async def _refresh_user_api(user_id: str) -> TidalAPIProtocol:
                 if _pending_refreshes.get(user_id) is pending:
                     _pending_refreshes.pop(user_id)
                 pending.done.set()
-    except TimeoutError:
-        log.warning("TIDAL refresh timed out")
+    except TimeoutError as error:
+        log.warning("TIDAL refresh timed out: %s", private_exception(error))
         raise HTTPException(status_code=504, detail="TIDAL refresh timed out") from None
 
 
@@ -567,7 +569,9 @@ async def _run_user_api_call(
         current = _connection_api(user_id, credentials)
         if not expired(error):
             raise
-        log.warning("TIDAL token expired during %s, retrying once", operation)
+        log.warning(
+            "TIDAL token expired during %s, retrying once: %s", operation, private_exception(error)
+        )
         api = await _refresh_user_api(user_id) if current is api else current
         try:
             result = await asyncio.to_thread(func, api)
@@ -628,10 +632,12 @@ async def _verify_restore(
     """Verify saved access, falling back to a single refresh on provider rejection."""
     try:
         return await asyncio.to_thread(_verify_saved_access, req, work), False
-    except ApiError:
+    except ApiError as error:
         if work.retired.is_set():
             raise _reject_changed_session() from None
-        log.warning("TIDAL credential verification failed, attempting refresh")
+        log.warning(
+            "TIDAL credential verification failed, attempting refresh: %s", private_exception(error)
+        )
         access = await _exchange(work)
         _verified_account(access.user_id, req.expected_user_id)
         return access, True
@@ -670,9 +676,9 @@ async def _auth_call(operation: Callable[[], _ProviderResult]) -> _ProviderResul
         return await asyncio.to_thread(operation)
 
 
-def _auth_failure(detail: str, status: int = 500) -> HTTPException:
+def _auth_failure(detail: str, error: Exception, status: int = 500) -> HTTPException:
     """Expose only a code-owned failure detail in the log and reply."""
-    log.error("%s", detail)
+    log.error("%s: %s", detail, private_exception(error))
     return HTTPException(status_code=status, detail=detail)
 
 
@@ -689,8 +695,8 @@ async def auth_device() -> JsonObject:
             "expires_in": device_auth.expiresIn,
             "interval": device_auth.interval,
         }
-    except Exception:
-        raise _auth_failure("Failed to initiate TIDAL device authorization") from None
+    except Exception as error:
+        raise _auth_failure("Failed to initiate TIDAL device authorization", error) from None
 
 
 @app.post("/auth/token")
@@ -708,9 +714,11 @@ async def auth_token(req: AuthTokenRequest) -> JsonObject:
             "username": auth_response.user.username,
         }
     except DevicePollError as error:
+        if not error.pending:
+            log.warning("TIDAL token exchange rejected: %s", private_exception(error))
         raise HTTPException(status_code=428 if error.pending else 400, detail=error.code) from None
-    except Exception:
-        raise _auth_failure("TIDAL token exchange failed") from None
+    except Exception as error:
+        raise _auth_failure("TIDAL token exchange failed", error) from None
 
 
 @app.post("/auth/refresh")
@@ -725,10 +733,10 @@ async def auth_refresh(req: RefreshRequest) -> JsonObject:
             "user_id": str(auth_response.user.userId),
             "country_code": auth_response.user.countryCode,
         }
-    except AuthClientError:
-        raise _auth_failure("TIDAL token refresh failed", 401) from None
-    except Exception:
-        raise _auth_failure("TIDAL token refresh failed") from None
+    except AuthClientError as error:
+        raise _auth_failure("TIDAL token refresh failed", error, 401) from None
+    except Exception as error:
+        raise _auth_failure("TIDAL token refresh failed", error) from None
 
 
 @app.post("/auth/session")
@@ -748,10 +756,10 @@ async def auth_session(tokens: SessionCheckPayload) -> JsonObject:
         }
     except HTTPException:
         raise
-    except ApiError:
-        raise _auth_failure("TIDAL session invalid", 401) from None
-    except Exception:
-        raise _auth_failure("TIDAL session check failed") from None
+    except ApiError as error:
+        raise _auth_failure("TIDAL session invalid", error, 401) from None
+    except Exception as error:
+        raise _auth_failure("TIDAL session check failed", error) from None
 
 
 @app.get("/user/auth/status")
@@ -778,13 +786,13 @@ async def user_auth_restore(req: UserAuthRestoreRequest, user_id: str = Query(..
             return _finish_restore(ticket, access, refreshed, revision)
     except HTTPException:
         raise
-    except TimeoutError:
+    except TimeoutError as error:
         if ticket.retired.is_set():
             raise _reject_changed_session() from None
-        log.warning("TIDAL credential restore timed out")
+        log.warning("TIDAL credential restore timed out: %s", private_exception(error))
         raise HTTPException(status_code=504, detail="TIDAL restore timed out") from None
-    except Exception:
-        log.error("TIDAL credential restore failed")
+    except Exception as error:
+        log.error("TIDAL credential restore failed: %s", private_exception(error))
         raise HTTPException(status_code=500, detail="Failed to restore TIDAL session") from None
     finally:
         if _pending_restores.get(user_id) is ticket:
@@ -796,8 +804,8 @@ async def _drain_refresh(user_id: str, pending: _Refresh) -> None:
     try:
         async with asyncio.timeout(_AUTH_TIMEOUT_SECONDS):
             await pending.done.wait()
-    except TimeoutError:
-        log.warning("TIDAL clear timed out waiting for refresh")
+    except TimeoutError as error:
+        log.warning("TIDAL clear timed out waiting for refresh: %s", private_exception(error))
     finally:
         with _user_auth_state_lock:
             captured = _user_auth_state.get(user_id) is pending.credentials

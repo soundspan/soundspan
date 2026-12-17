@@ -290,7 +290,7 @@ async def test_album_job_fails_when_zero_tracks_succeed(
         return _album()
 
     def fail_track(*_args: Any, **_kwargs: Any) -> str:
-        raise RuntimeError("private URL")
+        raise RuntimeError('timeout cookie="private URL"')
 
     monkeypatch.setattr(app, "get_public_album_metadata", album_metadata)
     monkeypatch.setattr(app, "_download_album_track_sync", fail_track)
@@ -302,5 +302,5 @@ async def test_album_job_fails_when_zero_tracks_succeed(
     assert job["status"] == "failed"
     assert job["downloaded"] == 0
     assert job["failed"] == 2
-    assert job["error"] == "Album download failed"
+    assert job["error"].startswith("Album download failed: RuntimeError: timeout")
     assert "private URL" not in str(job)

@@ -14,6 +14,8 @@ from ytmusic_library import _format_album_response
 from ytmusic_runtime import JsonList, JsonObject, _sanitized_http_error, app, log
 from ytmusicapi import YTMusic
 
+from services.common.logging_utils import private_exception
+
 # Comma-separated shelf titles excluded from /home responses.
 _raw_filtered = os.getenv("YTMUSIC_HOME_FILTERED_SHELVES", "Quick picks") or ""
 YTMUSIC_HOME_FILTERED_SHELVES: set[str] = {
@@ -267,7 +269,7 @@ async def get_playlist(
                 log.warning(
                     "Authenticated playlist fetch failed for user=%s, retrying public browse: %s",
                     user_id,
-                    auth_err,
+                    private_exception(auth_err),
                 )
                 yt = _get_public_ytmusic("native")
                 playlist = await asyncio.to_thread(yt.get_playlist, playlist_id, limit=limit)

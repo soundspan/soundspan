@@ -1,3 +1,4 @@
+import { inspect } from "node:util";
 import { Request, Response } from "express";
 
 jest.mock("../../middleware/auth", () => ({
@@ -677,6 +678,9 @@ describe("podcast subscription failures", () => {
         );
         prisma.podcastSubscription.createMany.mockResolvedValueOnce({ count });
         expect((await subscribe()).statusCode).toBe(500);
+        expect(mockSubscriptionError.mock.calls[0][1].error.message).toBe(
+            "Invalid subscription count",
+        );
     });
 
     it("neither replays an uncertain creation nor records feed or listener data in route logs", async () => {
@@ -691,6 +695,7 @@ describe("podcast subscription failures", () => {
         expect(prisma.podcast.findUnique).toHaveBeenCalledTimes(1);
         expect(mockSubscriptionError).toHaveBeenCalledWith(
             "Podcast subscription failed",
+            { error: expect.any(Error) },
         );
         const calls = [
             logger.debug,
@@ -698,7 +703,7 @@ describe("podcast subscription failures", () => {
             logger.error,
             mockSubscriptionError,
         ].flatMap((fn) => (jest.isMockFunction(fn) ? fn.mock.calls : []));
-        expect(calls.flat().map(String).join(",")).not.toContain("private-");
+        expect(inspect(calls, { depth: null })).not.toContain("private-");
     });
 
     it("stops before the lookup on shutdown", async () => {
@@ -1580,7 +1585,6 @@ describe("podcast feed refresh", () => {
     });
 
     it("keeps terminal parser messages out of refresh responses and diagnostics", async () => {
-        const { logger } = jest.requireMock("../../utils/logger");
         const failure = new Error("test-private-marker not found");
         (prisma.podcast.findUnique as jest.Mock).mockResolvedValueOnce({
             ...feedDefaults,
@@ -1595,9 +1599,15 @@ describe("podcast feed refresh", () => {
         );
         expect(res.statusCode).toBe(500);
         expect(res.body).toEqual({ error: "Failed to refresh podcast" });
-        expect(logger.error.mock.calls.flat()).not.toContain(failure);
+        expect(
+            inspect(mockRefreshError.mock.calls, { depth: null }),
+        ).not.toContain("test-private-marker");
+        expect(mockRefreshError.mock.calls[0][1].error).not.toBe(failure);
         expect(mockRefreshError.mock.calls).toEqual([
-            ["Podcast refresh failed"],
+            [
+                "Podcast refresh failed",
+                { podcastId: "pod", error: expect.any(Error) },
+            ],
         ]);
     });
 

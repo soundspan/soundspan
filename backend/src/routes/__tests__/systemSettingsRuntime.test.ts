@@ -302,26 +302,6 @@ describe("admin TIDAL device polling", () => {
 });
 
 describe("systemSettings runtime routes", () => {
-    const getSettingsHandler = getRouteHandler("/", "get");
-    const postSettingsHandler = getRouteHandler("/", "post");
-    const testLidarrHandler = getRouteHandler("/test-lidarr", "post");
-    const testOpenAiHandler = getRouteHandler("/test-openai", "post");
-    const testFanartHandler = getRouteHandler("/test-fanart", "post");
-    const testLastfmHandler = getRouteHandler("/test-lastfm", "post");
-    const testSoulseekHandler = getRouteHandler("/test-soulseek", "post");
-    const testAudiobookshelfHandler = getRouteHandler(
-        "/test-audiobookshelf",
-        "post",
-    );
-    const testSpotifyHandler = getRouteHandler("/test-spotify", "post");
-    const testTidalHandler = getRouteHandler("/test-tidal", "post");
-    const tidalDeviceHandler = getRouteHandler("/tidal-auth/device", "post");
-    const tidalTokenHandler = getRouteHandler("/tidal-auth/token", "post");
-    const queueStatusHandler = getRouteHandler("/queue-cleaner-status", "get");
-    const queueStartHandler = getRouteHandler("/queue-cleaner/start", "post");
-    const queueStopHandler = getRouteHandler("/queue-cleaner/stop", "post");
-    const clearCachesHandler = getRouteHandler("/clear-caches", "post");
-
     beforeEach(() => {
         jest.clearAllMocks();
         mockAdminLookup
@@ -397,6 +377,14 @@ describe("systemSettings runtime routes", () => {
         mockTestSoulseekCredentials.mockResolvedValue(undefined);
     });
 
+    describe("settings persistence", settingsPersistenceTests);
+    describe("connection tests", connectionTests);
+    describe("admin operations", adminOperationTests);
+});
+
+function settingsPersistenceTests() {
+    const getSettingsHandler = getRouteHandler("/", "get");
+    const postSettingsHandler = getRouteHandler("/", "post");
     it("returns decrypted settings and handles decryption failures safely", async () => {
         mockDecrypt.mockImplementation((value: string) => {
             if (value === "fanart-api") {
@@ -1198,7 +1186,16 @@ describe("systemSettings runtime routes", () => {
         expect(res.statusCode).toBe(200);
         expect(res.body.success).toBe(true);
     });
+}
 
+function connectionTests() {
+    const testLidarrHandler = getRouteHandler("/test-lidarr", "post");
+    const testLastfmHandler = getRouteHandler("/test-lastfm", "post");
+    const testSoulseekHandler = getRouteHandler("/test-soulseek", "post");
+    const testAudiobookshelfHandler = getRouteHandler(
+        "/test-audiobookshelf",
+        "post",
+    );
     it("tests Lidarr endpoint success and connection-refused failure mapping", async () => {
         const okReq = {
             body: { url: "http://lidarr:8686/", apiKey: "key" },
@@ -1620,7 +1617,12 @@ describe("systemSettings runtime routes", () => {
             expect(res.statusCode).toBe(status);
             expect(JSON.stringify(res.body)).not.toContain("private-");
             expect(mockConnectionLog.mock.calls).toEqual([
-                ["Connection test failed", { provider }],
+                [
+                    "Connection test failed",
+                    ["spotify", "lastfm"].includes(provider)
+                        ? { provider }
+                        : { provider, name: "ZodError" },
+                ],
             ]);
         },
     );
@@ -1713,7 +1715,7 @@ describe("systemSettings runtime routes", () => {
         ]);
     });
 
-    it.each([
+    const providers = [
         [
             "lidarr",
             { url: "http://private-lidarr:8686", apiKey: "private-key" },
@@ -1738,7 +1740,8 @@ describe("systemSettings runtime routes", () => {
             mockTestSoulseekCredentials,
         ],
         ["tidal", {}, mockTidalService.verifySession],
-    ] as const)(
+    ] as const;
+    it.each(providers)(
         "logs one safe event when %s rejects a test",
         async (provider, body, operation) => {
             operation.mockRejectedValueOnce({
@@ -1753,11 +1756,54 @@ describe("systemSettings runtime routes", () => {
             );
             expect(JSON.stringify(res.body)).not.toContain("private-");
             expect(mockConnectionLog.mock.calls).toEqual([
-                ["Connection test failed", { provider }],
+                [
+                    "Connection test failed",
+                    {
+                        provider,
+                        status: 503,
+                        code: undefined,
+                    },
+                ],
             ]);
+            expect(JSON.stringify(mockConnectionLog.mock.calls)).not.toContain(
+                "private-",
+            );
         },
     );
 
+    it.each(providers)(
+        "logs only a safe fallback name for %s",
+        async (provider, body, operation) => {
+            operation.mockRejectedValueOnce(new TypeError("private"));
+            await getRouteHandler(`/test-${provider}`, "post")(
+                { body },
+                createRes(),
+            );
+            expect(mockConnectionLog.mock.calls).toEqual([
+                ["Connection test failed", { provider, name: "TypeError" }],
+            ]);
+        },
+    );
+    it.each(providers)(
+        "keeps a valid transport code for %s",
+        async (provider, body, operation) => {
+            operation.mockRejectedValueOnce({
+                code: "ERR_BAD_RESPONSE",
+                name: "TypeError",
+                response: { status: 503 },
+            });
+            await getRouteHandler(`/test-${provider}`, "post")(
+                { body },
+                createRes(),
+            );
+            expect(mockConnectionLog.mock.calls).toEqual([
+                [
+                    "Connection test failed",
+                    { provider, code: "ERR_BAD_RESPONSE", status: 503 },
+                ],
+            ]);
+        },
+    );
     it.each([
         ["device", mockTidalService.initiateDeviceAuth],
         ["token", mockTidalService.pollDeviceAuth],
@@ -1806,6 +1852,22 @@ describe("systemSettings runtime routes", () => {
         expect(res.body).toEqual({ error: "Invalid Last.fm API key" });
     });
 
+    it.each(["TimeoutError", "AbortError"])(
+        "logs Soulseek %s without numeric DOM codes",
+        async (name) => {
+            mockTestSoulseekCredentials.mockRejectedValueOnce(
+                new DOMException("private", name),
+            );
+            await testSoulseekHandler(
+                { body: { username: "u", password: "p" } },
+                createRes(),
+            );
+            expect(mockConnectionLog.mock.calls).toEqual([
+                ["Connection test failed", { provider: "soulseek", name }],
+            ]);
+        },
+    );
+
     it("validates Soulseek credentials and returns success/failure states", async () => {
         const missingReq = { body: { username: "", password: "" } } as any;
         const missingRes = createRes();
@@ -1841,6 +1903,27 @@ describe("systemSettings runtime routes", () => {
             "Invalid Soulseek credentials or connection failed",
         );
     });
+}
+
+function adminOperationTests() {
+    const getSettingsHandler = getRouteHandler("/", "get");
+    const postSettingsHandler = getRouteHandler("/", "post");
+    const testOpenAiHandler = getRouteHandler("/test-openai", "post");
+    const testFanartHandler = getRouteHandler("/test-fanart", "post");
+    const testLastfmHandler = getRouteHandler("/test-lastfm", "post");
+    const testSoulseekHandler = getRouteHandler("/test-soulseek", "post");
+    const testAudiobookshelfHandler = getRouteHandler(
+        "/test-audiobookshelf",
+        "post",
+    );
+    const testSpotifyHandler = getRouteHandler("/test-spotify", "post");
+    const testTidalHandler = getRouteHandler("/test-tidal", "post");
+    const tidalDeviceHandler = getRouteHandler("/tidal-auth/device", "post");
+    const tidalTokenHandler = getRouteHandler("/tidal-auth/token", "post");
+    const queueStatusHandler = getRouteHandler("/queue-cleaner-status", "get");
+    const queueStartHandler = getRouteHandler("/queue-cleaner/start", "post");
+    const queueStopHandler = getRouteHandler("/queue-cleaner/stop", "post");
+    const clearCachesHandler = getRouteHandler("/clear-caches", "post");
 
     it("covers GET/POST auth middleware success and failure paths", async () => {
         const request = { user: { id: "user-1" } } as any;
@@ -2436,4 +2519,4 @@ describe("systemSettings runtime routes", () => {
         expect(res.body.clearedKeys).toBe(0);
         expect(mockRedisClient.del).not.toHaveBeenCalled();
     });
-});
+}

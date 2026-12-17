@@ -1,6 +1,8 @@
 """Bound TIDAL provider calls and keep private provider errors out of the SDK log."""
 
 import asyncio
+import logging
+import re
 import threading
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
@@ -15,6 +17,10 @@ from requests.exceptions import Timeout as RequestTimeout
 from tiddl.core.api import ApiError
 from tiddl.core.auth.client import AuthClient
 from urllib3.exceptions import ReadTimeoutError
+
+from services.common.logging_utils import configure_service_logger
+
+log = configure_service_logger("tidal-streamer")
 
 # Individual requests without an enclosing operation use the backend client budget.
 _DEFAULT_TIMEOUT_SECONDS = 30.0
@@ -68,14 +74,40 @@ def expired_token(status: object, sub_status: object, message: str) -> bool:
     )
 
 
-def _reject_provider_error(status: int, data: object) -> None:
+def _operation_label(method: str, url: str) -> str:
+    """Keep only known SDK operations and numeric track identifiers."""
+    verb = (
+        method.upper() if method.upper() in ("GET", "POST", "PUT", "DELETE", "PATCH") else "request"
+    )
+    path = url[:512].partition("?")[0].partition("#")[0]
+    track = re.search(r"/tracks/([0-9]{1,20})(?:/|$)", path)
+    if track:
+        return f"{verb} track_id={track[1]}"
+    endpoint = path.rsplit("/", 1)[-1]
+    if endpoint in ("sessions", "search"):
+        return f"{verb} {endpoint}"
+    return verb
+
+
+def _reject_provider_error(operation: str, status: int, data: object) -> None:
     """Retain the HTTP status and retry signal without forwarding provider text."""
     body = data if isinstance(data, dict) else {}
     message = body.get("userMessage")
     expired = expired_token(
         status, body.get("subStatus"), message.lower() if isinstance(message, str) else ""
     )
-    raise ApiError(status, "11003" if expired else "0", "TIDAL request failed")
+    raw = body.get("subStatus")
+    sub_status = str(raw) if type(raw) in (int, str) else "0"
+    if not (sub_status.isascii() and sub_status.isdecimal() and len(sub_status) <= 10):
+        sub_status = "0"
+    log.log(
+        logging.DEBUG if expired else logging.WARNING,
+        "%s TIDAL request failed (status %d, subStatus %s)",
+        operation,
+        status,
+        sub_status,
+    )
+    raise ApiError(status, "11003" if expired else sub_status, "TIDAL request failed")
 
 
 def send_with_timeout(
@@ -104,7 +136,7 @@ def primary_request(send: Callable[..., Any], method: str, url: str, **kwargs: A
             data = response.json()
         except ValueError:
             data = None
-        _reject_provider_error(response.status_code, data)
+        _reject_provider_error(_operation_label(method, url), response.status_code, data)
     return response
 
 

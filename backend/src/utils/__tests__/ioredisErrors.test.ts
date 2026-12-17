@@ -27,6 +27,20 @@ describe("ioredis connection failure classification", () => {
         expect(redisFailureReason(socket)).toBe(code);
     });
 
+    it.each(["READONLY", "ERR", "OOM", "NOAUTH", "MISCONF", "MOVED"])(
+        "logs only %s",
+        (prefix) => {
+            expect(
+                redisFailureReason(
+                    Object.assign(
+                        new Error(prefix + " private-key 127.0.0.1"),
+                        { name: "ReplyError" },
+                    ),
+                ),
+            ).toBe(prefix);
+            expect(redisFailureReason(prefix + "123 private")).toBe("unknown");
+        },
+    );
     it.each([
         null,
         undefined,
@@ -48,4 +62,21 @@ describe("ioredis connection failure classification", () => {
             expect(redisConnectionFailure(value)).toBeNull();
         },
     );
+});
+
+it.each([
+    "SocketClosedUnexpectedlyError",
+    "ConnectionTimeoutError",
+    "SocketTimeoutError",
+    "ClientClosedError",
+    "ClientOfflineError",
+    "DisconnectsClientError",
+    "ReconnectStrategyError",
+    "MaxRetriesPerRequestError",
+])("reports only the client class %s", (name) => {
+    const error = Object.assign(new Error("private-marker"), {
+        constructor: { name },
+    });
+    expect(redisFailureReason(error)).toBe(name);
+    expect(redisConnectionFailure(error)).toBeNull();
 });

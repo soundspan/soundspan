@@ -104,7 +104,7 @@ async def test_worker_drains_before_shutdown_returns(
     await asyncio.wait_for(app.shutdown(), 2)
 
 
-async def test_download_errors_remain_private(
+async def test_download_failures_log_ids_and_redacted_reasons(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     import app
@@ -113,10 +113,10 @@ async def test_download_errors_remain_private(
     marker = "private-provider-marker"
 
     def fail(*_args: Any) -> None:
-        raise RuntimeError(marker)
+        raise RuntimeError("timeout cookie=" + marker)
 
     async def fail_album(*_args: Any) -> None:
-        raise RuntimeError(marker)
+        raise RuntimeError("timeout cookie=" + marker)
 
     record = Mock()
     monkeypatch.setattr(app.log, "error", record)
@@ -127,10 +127,15 @@ async def test_download_errors_remain_private(
     await app._run_yt_download_job(video, "mp3", "HIGH", str(tmp_path))
     await app._run_yt_album_download_job(album, "mp3", "HIGH", tmp_path)
     assert video["status"] == album["status"] == "failed"
+    assert video["error"].startswith("YouTube download failed: RuntimeError: timeout")
+    assert album["error"].startswith("Album download failed: RuntimeError: timeout")
+    assert video["video_id"] in str(record.call_args_list)
+    assert album["browse_id"] in str(record.call_args_list)
     listed = await client.get("/yt/downloads")
     assert marker not in listed.text
     assert marker not in str(record.call_args_list)
     assert len(record.call_args_list) == 2
+    assert all("timeout" in str(row) for row in record.call_args_list)
     assert all(not row.kwargs.get("exc_info") for row in record.call_args_list)
 
 
@@ -218,7 +223,7 @@ async def test_waiting_worker_does_not_start_during_shutdown(
     assert (await client.get(f"{ALBUM}/{accepted['job_id']}")).json()["status"] == "cancelled"
 
 
-async def test_late_track_error_does_not_retain_provider_details(
+async def test_late_track_error_logs_redacted_reason(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -231,11 +236,14 @@ async def test_late_track_error_does_not_retain_provider_details(
     monkeypatch.setattr(app.log, "error", record)
     monkeypatch.setattr(app, "get_public_album_metadata", album)
     monkeypatch.setattr(
-        app, "_download_album_track_sync", Mock(side_effect=RuntimeError("private-marker"))
+        app,
+        "_download_album_track_sync",
+        Mock(side_effect=RuntimeError("broken sig=private-marker")),
     )
     job = app._new_yt_album_download_job("MPREtest")
     await app._run_yt_album_download_job(job, "mp3", "HIGH", tmp_path)
     assert job["failed"] == 1
+    assert "broken" in str(record.call_args_list)
     assert "private-marker" not in str(job)
     assert record.called
     assert "private-marker" not in str(record.call_args_list)
@@ -507,8 +515,25 @@ def test_downloader_errors_never_reach_process_streams(
         yt_dlp.YoutubeDL(options, auto_init=False) as downloader,
         pytest.raises(yt_dlp.utils.DownloadError),
     ):
-        downloader.report_error(marker)
+        downloader.report_warning("warning token=" + marker)
+        downloader.report_error("broken signature=" + marker)
+    assert not caplog.records
     output = capsys.readouterr()
     assert marker not in output.err
     assert marker not in output.out
     assert marker not in caplog.text
+
+
+async def test_empty_album_retains_metadata(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from unittest.mock import AsyncMock
+
+    import app
+
+    album = {"title": "Empty", "artist": "Artist", "tracks": []}
+    monkeypatch.setattr(app, "get_public_album_metadata", AsyncMock(return_value=album))
+    job = app._new_yt_album_download_job("MPREtest")
+    await app._run_yt_album_download_job(job, "mp3", "HIGH", tmp_path)
+    assert job["status"] == "failed" and "no track list" in job["error"]
+    assert (job["album_title"], job["album_artist"], job["total_tracks"]) == ("Empty", "Artist", 0)

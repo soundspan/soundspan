@@ -1,3 +1,5 @@
+import { redactSecrets } from "./redactSecrets";
+import { errorStackFrames } from "./errorStack";
 type ErrorRecord = Record<string, unknown>;
 
 function asRecord(value: unknown): ErrorRecord | null {
@@ -25,6 +27,98 @@ export function prismaErrorSummary(
     return typeof code === "string" && /^P[0-9]{4}$/.test(code)
         ? { name, code }
         : { name };
+}
+
+const diagnosticKeys = [
+    "modelName",
+    "target",
+    "constraint",
+    "field_name",
+    "column",
+    "table",
+    "cause",
+];
+
+// PostgreSQL echoes unescaped values. Merge overlapping first-to-last spans per quote kind
+// across all lines. Unpaired quotes and all quotes in truncated input mask through the end.
+const literalQuote = /"|(?<!\p{L})'|'(?!\p{L})/gu;
+
+function maskLiterals(input: string) {
+    const capped = input.slice(0, 4000);
+    const message = capped.replace(/\r\n/g, "\n");
+    const truncated = input.length > capped.length;
+    const spans = new Map<string, { start: number; last: number }>();
+    for (const match of message.matchAll(literalQuote)) {
+        const span = spans.get(match[0]);
+        if (span) span.last = match.index;
+        else spans.set(match[0], { start: match.index, last: match.index });
+    }
+    let cursor = 0;
+    let result = "";
+    for (const [quote, { start, last }] of spans) {
+        if (start >= cursor) {
+            result += message.slice(cursor, start) + quote + "[value]" + quote;
+        }
+        if (truncated || start === last) return result;
+        cursor = Math.max(cursor, last + 1);
+    }
+    return result + message.slice(cursor);
+}
+
+function diagnosticMeta(meta: ErrorRecord | null) {
+    const result: Record<string, string | string[]> = {};
+    for (const key of diagnosticKeys) {
+        const value = meta?.[key];
+        if (typeof value === "string")
+            result[key] = redactSecrets(maskLiterals(value)).slice(0, 200);
+        else if (
+            Array.isArray(value) &&
+            value.every((item) => typeof item === "string")
+        )
+            result[key] = value.map((item) =>
+                redactSecrets(maskLiterals(item)).slice(0, 200),
+            );
+    }
+    return Object.keys(result).length ? result : undefined;
+}
+
+/** Remove Prisma's invocation and argument rendering before logging the reason. */
+export function prismaLogMessage(input: string): string {
+    const message = maskLiterals(input);
+    const invocation = /Invalid `[^`\n]+` invocation(?: in)?:?/i.exec(message);
+    let reason = message;
+    if (invocation) {
+        const body = message
+            .slice(invocation.index + invocation[0].length)
+            .trim();
+        const end = body.lastIndexOf("}");
+        reason =
+            end >= 0
+                ? body.slice(end + 1).replace(/^\s*\)/, "")
+                : (body.split(/\r?\n[ \t]*\r?\n/).at(-1) ?? "");
+        if (reason.includes("{") || reason.includes("}")) reason = "";
+        const frame = /^[ \t]*→[ \t]*\d+[ \t]+.*$/m.exec(reason);
+        if (frame) reason = reason.slice(frame.index + frame[0].length);
+    }
+    return redactSecrets(reason).replace(/\s+/g, " ").trim().slice(0, 500);
+}
+
+/** Structured server diagnostics only. Use prismaErrorSummary for public errors. */
+export function prismaErrorDiagnostics(error: unknown) {
+    const summary = prismaErrorSummary(error);
+    const record = asRecord(error);
+    if (!summary || !record) return null;
+    const message = prismaLogMessage(
+        typeof record.message === "string" ? record.message : "",
+    );
+    const stack = errorStackFrames(record.stack, record);
+    const meta = diagnosticMeta(asRecord(record.meta));
+    return {
+        ...summary,
+        message,
+        ...(stack ? { stack } : {}),
+        ...(meta ? { meta } : {}),
+    };
 }
 
 function stringNames(value: unknown): string[] {

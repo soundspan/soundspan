@@ -24,6 +24,7 @@ from ytmusic_runtime import JsonList, JsonObject, _bound_cache, _sanitized_http_
 from ytmusic_search_parser import SearchResponseLimitError, parse_native_search, parse_tv_search
 from ytmusicapi import YTMusic
 
+from services.common.logging_utils import private_exception
 from services.common.sidecar_runtime_utils import env_float, env_int
 
 # Max queries accepted in a single batch search request.
@@ -155,8 +156,12 @@ def _search_once(
             items = perform(yt)
         except SearchResponseLimitError:
             raise
-        except Exception:
-            log.warning("Public %s search failed, rebuilding client once", strategy)
+        except Exception as error:
+            log.warning(
+                "Public %s search failed, rebuilding client once: %s",
+                strategy,
+                private_exception(error),
+            )
             _invalidate_public_ytmusic(strategy)
             items = perform(_get_public_ytmusic(strategy))
     else:
@@ -194,8 +199,7 @@ def _search_with_mode_fallback(
             raise
         if not use_unauth_client and _is_oauth_auth_error(error):
             raise
-
-    log.warning("Native search failed, using TV fallback")
+        log.warning("Native search failed, using TV fallback: %s", private_exception(error))
     _ytmusic_auto_tv_fallback_users.add(user_id)
     if not use_unauth_client:
         _invalidate_ytmusic(user_id)
@@ -250,6 +254,7 @@ async def search(req: SearchRequest, user_id: str = Query(...)) -> JsonObject:
             e,
             500,
             "Search failed",
+            class_only=True,
         ) from e
 
 
@@ -295,8 +300,8 @@ async def search_batch(req: BatchSearchRequest, user_id: str = Query(...)) -> Js
                 return {"results": items, "total": len(items), "error": None}
             except HTTPException:
                 raise
-            except Exception:
-                log.warning("Batch search item failed")
+            except Exception as error:
+                log.warning("Batch search item failed: %s", private_exception(error))
                 return {"results": [], "total": 0, "error": "search failed"}
 
     log.debug("Batch search queries=%d concurrency=%d", len(req.queries), BATCH_CONCURRENCY)
@@ -324,4 +329,6 @@ async def search_debug(req: SearchRequest, user_id: str = Query(...)) -> JsonObj
         raw = await asyncio.to_thread(yt._send_request, "search", body)
         return {"raw": raw}
     except Exception as e:
-        raise _sanitized_http_error("Debug search", e, 500, "Debug search failed") from e
+        raise _sanitized_http_error(
+            "Debug search", e, 500, "Debug search failed", class_only=True
+        ) from e

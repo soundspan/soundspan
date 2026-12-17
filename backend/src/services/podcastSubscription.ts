@@ -1,3 +1,4 @@
+import { PodcastMediaError } from "./podcastErrors";
 import { z } from "zod";
 import { prisma } from "../utils/db";
 import { hasErrorCode } from "../utils/prismaErrors";
@@ -37,7 +38,7 @@ async function joinPodcast(
         skipDuplicates: true,
     });
     if (count !== 0 && count !== 1)
-        throw new Error("Invalid subscription count");
+        throw new PodcastMediaError("Invalid subscription count");
     return {
         podcast,
         message: count === 0 ? "Already subscribed" : "Subscribed successfully",
@@ -67,7 +68,7 @@ export async function subscribeToPodcast(
 ) {
     const { feedUrl, userId } = input;
     if (!userId || !feedUrl)
-        throw new Error("Missing podcast subscription details");
+        throw new PodcastMediaError("Missing podcast subscription details");
     signal.throwIfAborted();
     const existing = await findPodcast(feedUrl);
     if (existing) return joinPodcast(userId, existing, signal);

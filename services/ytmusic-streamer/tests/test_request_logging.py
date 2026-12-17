@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import AsyncIterator
 
 import httpx
@@ -39,13 +40,11 @@ def assert_private(records: list[logging.LogRecord]) -> None:
     """Check raw records as well as formatted output."""
     for record in records:
         assert record.exc_info is None
-        assert record.exc_text is None
-        assert record.stack_info is None
         assert MARKER not in repr(vars(record))
         assert MARKER not in record.getMessage()
 
 
-def test_unhandled_error_is_opaque_and_logged_once(
+def test_unhandled_error_logs_redacted_frames_once(
     app: FastAPI, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Starlette sends a safe response and re-raises unexpected exceptions to the ASGI server."""
@@ -55,7 +54,7 @@ def test_unhandled_error_is_opaque_and_logged_once(
         try:
             raise ValueError(item)
         except ValueError as cause:
-            raise RuntimeError(item) from cause
+            raise RuntimeError("broken device_code=" + item) from cause
 
     async def request() -> None:
         url = f"https://example.invalid/item/{MARKER}?value={MARKER}"
@@ -75,6 +74,8 @@ def test_unhandled_error_is_opaque_and_logged_once(
     caplog.set_level(logging.INFO)
     asyncio.run(request())
     assert_private(caplog.records)
+    assert "broken" in caplog.text and "RuntimeError" in caplog.text and "in fail" in caplog.text
+    assert "raise RuntimeError" not in caplog.text
     assert len([r for r in caplog.records if r.levelno == logging.ERROR]) == 1
 
 
@@ -111,12 +112,12 @@ def test_server_preserves_method_and_status(app: FastAPI, caplog: pytest.LogCapt
     """AccessFormatter must still accept the sanitized arguments."""
     formatter = AccessFormatter(fmt="%(request_line)s %(status_code)s", use_colors=False)
     server = logging.getLogger("uvicorn.access")
-    server.info('%s - "%s %s HTTP/%s" %d', MARKER, "POST", "/" + MARKER, "1.1", 202)
+    server.info('%s - "%s %s HTTP/%s" %d', MARKER, "POST", "/item/42?q=" + MARKER, "1.1", 202)
     assert len(caplog.records) == 1
     record = caplog.records[0]
     assert_private([record])
     formatted = formatter.format(record)
-    assert "POST" in formatted and "202" in formatted
+    assert "POST /item/42 HTTP/1.1" in formatted and "202" in formatted
     assert MARKER not in formatted
 
 
@@ -176,10 +177,10 @@ async def test_stream_diagnostics_hide_context_and_transport_error(
 def test_server_clears_formatted_exception(app: FastAPI, caplog: pytest.LogCaptureFixture) -> None:
     """Log handlers must not inherit a traceback or already formatted message."""
     server = logging.getLogger("uvicorn.error")
-    record = server.makeRecord(server.name, logging.ERROR, "", 1, MARKER, (), None)
+    record = server.makeRecord(server.name, logging.ERROR, "", 1, "crash token=" + MARKER, (), None)
     record.message = MARKER
     record.exc_text = MARKER
-    record.stack_info = MARKER
+    record.stack_info = "stack cookie=" + MARKER
     server.handle(record)
     assert len(caplog.records) == 1
     assert_private(caplog.records)
@@ -203,7 +204,8 @@ def test_server_protects_unstructured_errors(
     server = logging.getLogger("uvicorn.error")
     server.info("Started server process [%d]", 1234, extra={"color_message": MARKER})
     server.warning("unknown message %s", MARKER)
-    server.error(MARKER)
+    server.error("failure password=%s", MARKER)
+    assert "failure" in caplog.text
     assert [r.levelno for r in caplog.records] == [logging.INFO, logging.WARNING, logging.ERROR]
     assert "Started server process" in caplog.records[0].getMessage()
     assert_private(caplog.records)
@@ -218,3 +220,185 @@ def test_transport_traces_stay_private(app: FastAPI, caplog: pytest.LogCaptureFi
     APP_LOG.debug("service diagnostic")
     assert_private(caplog.records)
     assert any(r.getMessage() == "service diagnostic" for r in caplog.records)
+
+
+def test_diagnostic_redaction() -> None:
+    from services.common.logging_utils import redact_diagnostic
+
+    for key in [
+        "token",
+        "access_token",
+        "refresh_token",
+        "secret",
+        "password",
+        "authorization",
+        "cookie",
+        "device_code",
+        "user_code",
+        "key",
+        "signature",
+        "sig",
+        "expire",
+    ]:
+        assert "SECRET" not in redact_diagnostic(f'{key}=SECRET "{key}": "SECRET text"')
+    assert (
+        redact_diagnostic("bad\n https://x.test/a?access_token=SECRET#more")
+        == "bad https://x.test/a"
+    )
+    assert "SECRET" not in redact_diagnostic("Authorization: Bearer SECRET")
+    assert "SECRET" not in redact_diagnostic("Cookie: a=1; b=SECRET")
+    assert "SECRET" not in redact_diagnostic("https://user:SECRET@x.test/a#fragment")
+    assert "SECRET" not in redact_diagnostic("Bearer SECRET")
+    assert "SECRET" not in redact_diagnostic("wss://example.test/a?q=SECRET")
+    assert len(redact_diagnostic("a" * 400)) == 300
+
+
+def test_warning_diagnostics(caplog: pytest.LogCaptureFixture) -> None:
+    from services.common.sidecar_runtime_utils import sanitized_http_error
+
+    error = RuntimeError("https://x.test/a?access_token=SECRET")
+    result = sanitized_http_error(APP_LOG, "lookup", error, 403, "Denied")
+    assert result.detail == "Denied"
+    assert caplog.records[-1].levelno == logging.WARNING
+    assert "lookup" in caplog.text and "RuntimeError: https://x.test/a" in caplog.text
+    assert "SECRET" not in caplog.text and "?access_token" not in caplog.text
+
+
+def test_asgi_frames_only(app: FastAPI, caplog: pytest.LogCaptureFixture) -> None:
+    try:
+        raise ValueError("password=SECRET")
+    except ValueError:
+        logging.getLogger("uvicorn.asgi").exception("handler failed", stack_info=True)
+    assert "handler failed" in caplog.text and "ValueError" in caplog.text
+    assert "in test_asgi_frames_only" in caplog.text
+    assert "SECRET" not in caplog.text and caplog.records[-1].stack_info
+
+
+def test_redact_unquoted_search() -> None:
+    from services.common.logging_utils import redact_diagnostic
+
+    assert "SECRET" not in redact_diagnostic("search query=private SECRET")
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "accessToken",
+        "refreshToken",
+        "clientSecret",
+        "apiKey",
+        "poToken",
+        "visitorData",
+        "sessionId",
+        "deviceCode",
+        "userCode",
+        "id_token",
+        "api_key",
+        "po_token",
+        "cookies",
+        "authCode",
+        "authorizationCode",
+        "auth_code",
+        "authorization_code",
+        "passwd",
+        "visitor_data",
+        "session_id",
+        "mySignature",
+        "lsig",
+    ],
+)
+@pytest.mark.parametrize("pattern", ["{}=SECRET", "{}: SECRET", '{{"{}": "SECRET"}}'])
+def test_sensitive_keys(key: str, pattern: str) -> None:
+    from services.common.logging_utils import redact_diagnostic
+
+    assert "SECRET" not in redact_diagnostic(pattern.format(key))
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "https://manifest.googlevideo.com/ip/203.0.113.9/sig/SECRET/lsig/SECRET/pot/SECRET/end",
+        "rr1---sn-abc.googlevideo.com/videoplayback?expire=1&ip=203.0.113.9&lsig=S&pot=SECRET",
+        "https://x.test/login%3Fnext%3D%2F%26token%3DS34",
+        "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.SECRET",
+        "SAPISIDHASH SECRET",
+        "token\uff1aSECRET",
+        "https://user:SEC@RET33@proxy",
+        "token: Bearer SECRET",
+        "X-Goog-Visitor-Id: SECRET",
+        "X-Api-Key: SECRET",
+    ],
+)
+def test_sensitive_values(message: str) -> None:
+    from services.common.logging_utils import redact_diagnostic
+
+    result = redact_diagnostic(message)
+    assert all(value not in result for value in ("SECRET", "203.0.113.9", "S34", "RET33", "?"))
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "HTTP status code: 403",
+        "Error code: 4005",
+        "exit code=1",
+        "/music/Some Artist/Private Album/01 Track.m4a.part",
+        "/music/Artist/#1.flac",
+    ],
+)
+def test_readable_diagnostics(message: str) -> None:
+    from services.common.logging_utils import redact_diagnostic
+
+    assert redact_diagnostic(message) == message
+    assert redact_diagnostic("user@example.com") == "[email]"
+
+
+@pytest.mark.parametrize("access", [True, False])
+def test_bounded_logging(access: bool) -> None:
+    from services.common.logging_utils import _access_summary, redact_diagnostic
+
+    record = logging.LogRecord(
+        "uvicorn.access", 20, "", 1, "", ("-", "GET", "/" + ".-/" * 21845, "1.1", 404), None
+    )
+    start = time.perf_counter()
+    if access:
+        assert _access_summary(record) and isinstance(record.args, tuple)
+        result = record.args[2]
+    else:
+        result = redact_diagnostic("+/" * 40000)
+    assert time.perf_counter() - start < 0.1
+    assert isinstance(result, str)
+    assert 0 < len(result) <= 300
+
+
+def test_malformed_record(app: FastAPI, caplog: pytest.LogCaptureFixture) -> None:
+    class Broken(Exception):
+        def __str__(self) -> str:
+            raise ValueError(MARKER)
+
+    logging.getLogger("uvicorn.error").error("%d", MARKER, exc_info=Broken())
+    assert "unavailable" in caplog.text
+    assert MARKER not in repr(vars(caplog.records[-1]))
+
+
+@pytest.mark.parametrize("chain", ["__context__", "__cause__"])
+def test_private_cause(chain: str) -> None:
+    from services.common.logging_utils import exception_diagnostics
+
+    error = PermissionError(13, MARKER)
+    setattr(error, chain, ValueError(MARKER))
+    result = " ".join(exception_diagnostics(error, class_only=True))
+    assert "PermissionError" in result and "ValueError" in result
+    assert "errno=13" in result and MARKER not in result
+
+
+def test_private_provider_status() -> None:
+    from services.common.logging_utils import exception_diagnostics
+
+    class ProviderError(Exception):
+        status = 403
+        subStatus = "4005"
+
+    result = " ".join(exception_diagnostics(ProviderError(MARKER), class_only=True))
+    assert "status=403" in result and "subStatus=4005" in result
+    assert MARKER not in result

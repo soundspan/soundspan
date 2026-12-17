@@ -569,6 +569,7 @@ describe("rssParserService", () => {
         expect(result.episodes[0].title).toBe("Good item");
         expect(mockLogger.error).toHaveBeenCalledWith(
             "Failed to parse episode",
+            { episodeIndex: 1, error: expect.any(Error) },
         );
     });
 
@@ -699,6 +700,7 @@ describe("rssParserService", () => {
 
     it.each([
         new Error("private-network"),
+        { code: "private-code" },
         {
             isAxiosError: true,
             response: { status: "private-status", data: "private-body" },
@@ -718,6 +720,35 @@ describe("rssParserService", () => {
         },
     );
 
+    it.each(["ENOTFOUND", "CERT_HAS_EXPIRED", "ERR_BAD_RESPONSE"])(
+        "keeps only transport code %s",
+        async (code) => {
+            mockAxiosGet.mockRejectedValueOnce(
+                Object.assign(new Error("private-network"), { code }),
+            );
+            await expect(
+                rssParserService.parseFeed("https://media.invalid/test"),
+            ).rejects.toMatchObject({
+                message:
+                    "Failed to parse podcast feed: request failed: " + code,
+            });
+        },
+    );
+    it("does not label a post-parse TypeError as invalid XML", async () => {
+        mockAxiosGet.mockResolvedValueOnce({
+            status: 200,
+            headers: {},
+            data: "<rss />",
+        });
+        mockParseString.mockResolvedValueOnce({
+            get title() {
+                throw new TypeError("private");
+            },
+        });
+        await expect(
+            rssParserService.parseFeed("https://media.invalid/test"),
+        ).rejects.toThrow(/^Failed to parse podcast feed: Unknown feed error$/);
+    });
     it("does not relay XML exception details to the caller", async () => {
         mockAxiosGet.mockResolvedValueOnce({
             status: 200,
@@ -727,7 +758,7 @@ describe("rssParserService", () => {
         mockParseString.mockRejectedValueOnce(new Error("private-xml"));
         await expect(
             rssParserService.parseFeed("https://media.invalid/test"),
-        ).rejects.toThrow(/^Failed to parse podcast feed: Unknown feed error$/);
+        ).rejects.toThrow(/^Failed to parse podcast feed: invalid feed XML$/);
         expect(mockLogger.error).not.toHaveBeenCalled();
     });
 
