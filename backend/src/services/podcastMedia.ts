@@ -7,6 +7,7 @@ import {
     resolveSafeOutboundRedirectTarget,
     resolveSafeOutboundUrl,
 } from "./outboundUrlSafety";
+import { asPlainObject } from "../utils/plainObject";
 import { closeStream } from "./remoteProviders/response";
 
 const MAX_REDIRECTS = 5;
@@ -92,8 +93,19 @@ function releaseRejectedMedia(error: unknown) {
     }
 }
 
+type RequestedRange =
+    | (Omit<EpisodeRange, "end"> & { end?: number })
+    | { suffix: string; length: number };
+
+/** A seek beyond the enclosure length was also outside the upstream media. */
+export class UnsatisfiedEpisodeRange extends Error {
+    constructor(readonly size?: number) {
+        super("Episode range not satisfiable");
+    }
+}
+
 type MediaRequest =
-    | { kind: "playback"; range?: EpisodeRange }
+    | { kind: "playback"; range?: RequestedRange }
     | { kind: "download"; range?: never };
 
 function mediaOptions(request: MediaRequest) {
@@ -111,7 +123,12 @@ function mediaOptions(request: MediaRequest) {
     return {
         timeout: range ? 30_000 : 60_000,
         headers: range
-            ? { Range: `bytes=${range.start}-${range.end}` }
+            ? {
+                  Range:
+                      "suffix" in range
+                          ? range.suffix
+                          : `bytes=${range.start}-${range.end ?? ""}`,
+              }
             : undefined,
     };
 }
@@ -147,29 +164,59 @@ async function redirectTarget(current: string, location: unknown, hop: number) {
     return next;
 }
 
-// Some feeds omit range metadata. Never forward an explicit contradiction.
-function matchesRange(
+function playbackRange(
     headers: AxiosResponse<Readable>["headers"],
-    range: EpisodeRange,
-    allowUnknownSize = true,
+    requested: RequestedRange,
 ) {
-    const length = headers["content-length"];
-    if (
-        length !== undefined &&
-        episodeLength(length) !== range.end - range.start + 1
-    )
-        return false;
     const raw = headers["content-range"];
-    if (raw === undefined) return true;
-    if (typeof raw !== "string") return false;
+    const length = headers["content-length"];
+    // Retain the requested window for feeds that omit Content-Range.
+    if (raw === undefined) {
+        if (
+            "suffix" in requested ||
+            requested.end === undefined ||
+            requested.end >= requested.size
+        )
+            return null;
+        return length === undefined ||
+            episodeLength(length) === requested.end - requested.start + 1
+            ? { ...requested, end: requested.end }
+            : null;
+    }
+    if (typeof raw !== "string") return null;
     const match = /^bytes (\d+)-(\d+)\/(\d+|\*)$/i.exec(raw.trim());
-    return (
-        match !== null &&
-        Number(match[1]) === range.start &&
-        Number(match[2]) === range.end &&
-        ((allowUnknownSize && match[3] === "*") ||
-            Number(match[3]) === range.size)
-    );
+    if (!match) return null;
+    const start = Number(match[1]);
+    const end = Number(match[2]);
+    const total = episodeLength(match[3]);
+    if (
+        !Number.isSafeInteger(end) ||
+        end < start ||
+        (match[3] !== "*" && (!total || total <= end))
+    )
+        return null;
+    if ("suffix" in requested) {
+        if (
+            !total ||
+            end !== total - 1 ||
+            start !== Math.max(0, total - requested.length)
+        )
+            return null;
+    } else if (start !== requested.start) return null;
+    const bytes = end - start + 1;
+    if (
+        !Number.isSafeInteger(bytes) ||
+        (length !== undefined && episodeLength(length) !== bytes)
+    )
+        return null;
+    const size = total ?? ("suffix" in requested ? undefined : requested.size);
+    if (!size) return null;
+    return {
+        start,
+        end,
+        size,
+        contentRange: `bytes ${start}-${end}/${size > end ? size : "*"}`,
+    };
 }
 
 function isCompleteDownload(headers: AxiosResponse<Readable>["headers"]) {
@@ -183,9 +230,16 @@ function isCompleteDownload(headers: AxiosResponse<Readable>["headers"]) {
     if (headers["content-range"] === undefined) return true;
     // A 200 should have no Content-Range. Tolerate one only if it describes the entire file.
     const size = episodeLength(headers["content-length"]);
+    if (!size) return false;
+    const raw = headers["content-range"];
+    const match =
+        typeof raw === "string" &&
+        /^bytes (\d+)-(\d+)\/(\d+)$/i.exec(raw.trim());
     return (
-        size !== undefined &&
-        matchesRange(headers, { start: 0, end: size - 1, size }, false)
+        !!match &&
+        Number(match[1]) === 0 &&
+        Number(match[2]) === size - 1 &&
+        Number(match[3]) === size
     );
 }
 
@@ -197,11 +251,7 @@ function matchesRequest(
         return (
             request.kind === "playback" || isCompleteDownload(response.headers)
         );
-    return (
-        response.status === 206 &&
-        request.range !== undefined &&
-        matchesRange(response.headers, request.range)
-    );
+    return response.status === 206 && request.range !== undefined;
 }
 
 async function followMedia(
@@ -232,16 +282,27 @@ export function openEpisodeDownload(url: string, signal: AbortSignal) {
 export async function openEpisodeMedia(
     url: string,
     signal: AbortSignal,
-    range?: EpisodeRange,
+    range?: RequestedRange,
 ) {
     try {
-        return {
-            response: await followMedia(url, signal, {
-                kind: "playback",
-                range,
-            }),
-            requested: range,
-        };
+        const response = await followMedia(url, signal, {
+            kind: "playback",
+            range,
+        });
+        const requested =
+            response.status === 206 && range
+                ? playbackRange(response.headers, range)
+                : range &&
+                    !("suffix" in range) &&
+                    range.end !== undefined &&
+                    range.start < range.size
+                  ? { ...range, end: range.end }
+                  : undefined;
+        if (requested === null) {
+            closeStream(response);
+            throw new Error("Inconsistent episode range");
+        }
+        return { response, requested };
     } catch (error) {
         if (
             !range ||
@@ -250,6 +311,19 @@ export async function openEpisodeMedia(
             error instanceof PodcastMediaBlockedError
         )
             throw error;
+        const response = asPlainObject(asPlainObject(error).response);
+        if (
+            !("suffix" in range) &&
+            range.start >= range.size &&
+            response.status === 416
+        ) {
+            const header = asPlainObject(response.headers)["content-range"];
+            const match =
+                typeof header === "string"
+                    ? /^bytes [*]\/(\d+)$/i.exec(header.trim())
+                    : null;
+            throw new UnsatisfiedEpisodeRange(episodeLength(match?.[1]));
+        }
         log.debug("Retrying the episode without a byte range");
         return {
             response: await followMedia(url, signal, { kind: "playback" }),

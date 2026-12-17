@@ -1,6 +1,7 @@
 import { config } from "../config";
 import { prisma } from "../utils/db";
 import { encrypt } from "../utils/encryption";
+import { asPlainObject } from "../utils/plainObject";
 import { logger } from "../utils/logger";
 import {
     ListenerCredentials,
@@ -17,12 +18,13 @@ const credentials = new ListenerCredentials(
 type Current = () => boolean;
 type CheckAccess = () => Promise<boolean>;
 
-/** Respect both the administrator switch and sidecar availability while setup is pending. */
-export async function tidalAccess(closed: () => boolean) {
+/** Check the administrator switch. Only credential setup requires a health probe. */
+export async function tidalAccess(closed: () => boolean, setup = false) {
     if (closed()) return "closed";
     const enabled = await tidalStreamingService.isEnabled();
     if (closed()) return "closed";
     if (!enabled) return "disabled";
+    if (!setup) return "ready";
     const available = await tidalStreamingService.isAvailable();
     if (closed()) return "closed";
     return available ? "ready" : "unavailable";
@@ -72,6 +74,29 @@ export async function getTidalListenerStatus(userId: string) {
         authenticated: active?.authenticated ?? false,
         credentialsConfigured: active !== null,
     };
+}
+
+/** A failed private request and health probe confirmed a sidecar outage. */
+export class TidalUnavailableError extends Error {}
+
+/** Probe only transport failures, including those normally mapped to empty matches. */
+export async function tidalTransportUnavailable(error: unknown) {
+    if (error instanceof TidalUnavailableError) return true;
+    const { name, code, response, request } = asPlainObject(error);
+    if (response || code === "ERR_CANCELED" || name === "AbortError")
+        return false;
+    if (
+        name !== "TidalTransportError" &&
+        !request &&
+        !(
+            typeof code === "string" &&
+            /^(ECONN|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|EHOST|ENET|EPIPE|ERR_NETWORK)/.test(
+                code,
+            )
+        )
+    )
+        return false;
+    return !(await tidalStreamingService.isAvailable());
 }
 
 /** Limit a private read to one session. Signal retirement and discard late replies. */

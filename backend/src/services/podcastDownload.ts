@@ -16,7 +16,11 @@ import {
     PodcastMediaBlockedError,
 } from "./podcastMedia";
 import { safeResolvePath } from "../utils/safeResolvePath";
-import { saveEpisodeDownload, subscribedEpisode } from "./podcastListenerState";
+import {
+    DownloadSaveAborted,
+    saveEpisodeDownload,
+    subscribedEpisode,
+} from "./podcastListenerState";
 
 /**
  * PodcastDownloadService - Background download and caching of podcast episodes
@@ -577,6 +581,17 @@ async function receiveEpisode(
     }
 }
 
+async function removeUnreferencedEpisode(episodeId: string, path: string) {
+    try {
+        const references = await prisma.podcastDownload.count({
+            where: { episodeId },
+        });
+        if (references === 0) await fs.unlink(path);
+    } catch {
+        podcastDownloadLogger.warn("Could not remove unpublished episode");
+    }
+}
+
 async function finalizePodcastDownload(
     access: Parameters<typeof saveEpisodeDownload>[0],
     paths: PodcastDownloadPaths,
@@ -594,14 +609,19 @@ async function finalizePodcastDownload(
     }
 
     await fs.rename(paths.tempPath, paths.finalPath);
-    const fileSizeMb = stats.size / 1024 / 1024;
     const saved = await saveEpisodeDownload(access, {
         localPath: paths.finalPath,
-        fileSizeMb,
-    }).catch(() => {
+        fileSizeMb: stats.size / 1024 / 1024,
+    }).catch((error: unknown) => {
+        if (error instanceof DownloadSaveAborted) return null;
+        // A lost commit acknowledgement may leave a row pointing to this file.
         throw new PodcastDownloadMetadataError();
     });
-    if (!saved) throw new PodcastDownloadAuthorizationError();
+    if (!saved) {
+        await removeUnreferencedEpisode(access.where.id, paths.finalPath);
+        if (saved === null) throw new PodcastDownloadMetadataError();
+        throw new PodcastDownloadAuthorizationError();
+    }
     podcastDownloadLogger.debug("Cached episode", { bytes: stats.size });
 }
 

@@ -173,10 +173,11 @@ function testDisabled() {
         expect(mockYtStatus).not.toHaveBeenCalled();
     });
 
-    it("stops before contacting an unavailable TIDAL sidecar", async () => {
+    it("plays mapped TIDAL audio despite a failed health probe", async () => {
         mockAvailable.mockResolvedValue(false);
-        expect((await mapped(tidal)).status).toBe("unavailable");
-        expect(mockTidalStream).not.toHaveBeenCalled();
+        mockTidalStream.mockResolvedValueOnce(audio());
+        expect((await mapped(tidal)).status).toBe("served");
+        expect(mockAvailable).not.toHaveBeenCalled();
     });
 }
 

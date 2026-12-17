@@ -133,7 +133,7 @@ Album, artist and song detail requests to the YouTube Music sidecar use a single
 
 Library metadata repair can try the public client if the linked account cannot read a song. A rate limit, busy response or timeout (HTTP 429, 503 or 504) stops the lookup and preserves the supplied metadata.
 
-Album matching searches up to 50 tracks at once. If the sidecar rejects a batch query or lacks the batch endpoint (HTTP 400, 404 or 405), the backend tries up to three individual tracks at a time for that album. An invalid reply, timeout or overload that stops the search leaves unresolved positions empty. Completed matches stay in their original positions.
+Album matching searches up to 50 tracks at once. It then searches once more for the tracks still unmatched and adds the album title when a track has one. If that second search fails, those positions stay empty. A rate limit (HTTP 429), a sign-in failure (HTTP 401 or 403), a provider pause (HTTP 503 with `Retry-After`), an invalid reply or a failed connection on the first search ends the album match. If the first search fails for another reason, such as a timeout or a server error, the backend searches for the tracks one at a time, up to three in parallel. Each single-track search can try up to three query forms. The remaining single-track searches stop when one of them times out, meets one of the errors above, or fails on every form with a server error or a failed connection. Completed matches stay in their original positions.
 
 ### Quality settings
 

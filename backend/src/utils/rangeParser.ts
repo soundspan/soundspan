@@ -13,7 +13,7 @@ export function parseRangeHeader(
     // A rounded length would make even a valid range point at the wrong bytes.
     if (!Number.isSafeInteger(fileSize) || fileSize <= 0)
         return { ok: false, status: 416 };
-    const parts = rangeHeader.replace(/bytes=/, "").split("-");
+    const parts = rangeHeader.replace(/bytes=/i, "").split("-");
     const startPart = parts[0];
     const endPart = parts[1];
 
