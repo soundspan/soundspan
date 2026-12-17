@@ -146,7 +146,13 @@ test("proxy error handler responds with the structured 503 JSON contract", () =>
 });
 
 test("proxy error handler reports only a short system code as the reason", () => {
-    for (const code of [undefined, 42, "has spaces marker", "x".repeat(41)]) {
+    for (const code of [
+        undefined,
+        42,
+        "HAS SPACES",
+        "econnreset",
+        "E".repeat(41),
+    ]) {
         const logger = createFakeLogger();
         const handler = createProxyErrorHandler({
             name: "api-proxy",

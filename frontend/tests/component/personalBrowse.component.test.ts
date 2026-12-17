@@ -260,6 +260,26 @@ test("a status re-check with an unchanged link reuses warm shelves and mixes", a
     assert.equal(pageCalls().length, 6);
 });
 
+test("a link that was seen to drop cannot bring back the earlier account's pages", async (t) => {
+    const { client, read } = await mount(t);
+    await until(() => read().labels.every((value) => value === "a-one"));
+    const recheck = () =>
+        React.act(() =>
+            client.refetchQueries({
+                predicate: ({ queryKey }) =>
+                    String(queryKey[0]).endsWith("status"),
+            }),
+        );
+    signedIn = false;
+    await recheck();
+    await until(() => read().labels.every((value) => value === undefined));
+    signedIn = true;
+    account = "two";
+    await recheck();
+    await until(() => read().labels.every((value) => value === "a-two"));
+    assert.equal(pageCalls().length, 12);
+});
+
 test("YouTube Music hides a warm mix during reconfirmation even when playback stays available", async (t) => {
     const { client, read } = await mount(t);
     await until(() => read().labels[5] === "a-one");
@@ -311,14 +331,14 @@ for (const status of [401, 403, 409]) {
     });
 }
 
-test("provider-only transient failures allow one retry per page", async (t) => {
+test("timeouts and provider-only transient failures allow one retry per page", async (t) => {
     const tries = new Map<string, number>();
     load = async (page) => {
         const count = (tries.get(page) ?? 0) + 1;
         tries.set(page, count);
         if (count === 1 || page === "youtube-mixes") {
             throw Object.assign(new Error("Unavailable"), {
-                status: page === "home" ? 500 : 502,
+                status: { home: 500, explore: 408 }[page] ?? 502,
             });
         }
         return "recovered";

@@ -1,4 +1,5 @@
-import { useQuery, skipToken } from "@tanstack/react-query";
+import { useEffect } from "react";
+import { useQuery, useQueryClient, skipToken } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { hasApiErrorStatus } from "@/lib/api/core";
 import { queryKeys, type BrowsePage } from "@/lib/queryKeys";
@@ -46,8 +47,21 @@ function usePersonalBrowse<T>(
         { enabled, requireLink: true },
     );
     const linked = enabled && !!userId && isStatusResolved && available;
+    const dropped = enabled && !!userId && isStatusResolved && !available;
+    const client = useQueryClient();
+    useEffect(() => {
+        // The next link may be another account, so forget this one's pages.
+        if (!dropped) return;
+        client.removeQueries({
+            queryKey:
+                provider === "tidal"
+                    ? queryKeys.browseTidalAll()
+                    : queryKeys.browseYtMusicMixes(),
+        });
+    }, [client, dropped, provider]);
     const result = useQuery<T[]>({
-        // Relinking removes these queries, so a confirmed link can reuse them.
+        // A confirmed link reuses its pages. This tab cannot see a relink
+        // made elsewhere while the link stays confirmed here.
         queryKey: queryKeys.personalBrowse(page, linked ? { userId } : null),
         enabled: linked,
         queryFn: linked
