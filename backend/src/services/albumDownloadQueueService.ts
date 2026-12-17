@@ -130,7 +130,6 @@ async function findRecoveryCandidates(now: Date) {
         where: {
             type: "album",
             status: "pending",
-            cleared: false,
             createdAt: {
                 lt: new Date(now.getTime() - ALBUM_DOWNLOAD_RECOVERY_AGE_MS),
             },
@@ -213,7 +212,6 @@ async function findArtistRecoveryCandidates(now: Date) {
         where: {
             type: "artist",
             status: "pending",
-            cleared: false,
             createdAt: {
                 lt: new Date(now.getTime() - ALBUM_DOWNLOAD_RECOVERY_AGE_MS),
             },

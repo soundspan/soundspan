@@ -1,4 +1,5 @@
 import { Request, Response } from "express";
+import { Readable } from "node:stream";
 import { EventEmitter } from "node:events";
 import { inspect } from "node:util";
 
@@ -489,6 +490,129 @@ describe("episode subscription and stream lifetime", () => {
         expect(res.writeHead).not.toHaveBeenCalled();
     });
 
+    it.each(["bytes=110-", "bytes=110-112", "BYTES=110-", "bytes=-3"])(
+        "streams %s beyond the enclosure size",
+        async (range) => {
+            const res = createRes();
+            prisma.podcastEpisode.findUnique.mockResolvedValueOnce(episode);
+            mockParseRangeHeader.mockImplementation(
+                jest.requireActual("../../utils/rangeParser").parseRangeHeader,
+            );
+            const data = Readable.from([Buffer.from("abc")]);
+            const write = jest.fn(() => true);
+            Object.assign(res, { write });
+            mockAxiosGet.mockResolvedValueOnce({
+                status: 206,
+                headers: {
+                    "content-range": "Bytes 110-112/113",
+                    "content-length": "3",
+                },
+                data,
+            });
+            await streamHandler({ ...req, headers: { range } }, res);
+            expect(res.statusCode).toBe(206);
+            expect(mockAxiosGet.mock.calls[0][1].headers.Range).toBe(
+                range.toLowerCase(),
+            );
+            expect(res.headers["Content-Range"]).toBe("bytes 110-112/113");
+            expect(res.headers["Content-Length"]).toBe(3);
+            await new Promise<void>((resolve) => setImmediate(resolve));
+            expect(write).toHaveBeenCalledWith(Buffer.from("abc"));
+            expect(res.end).toHaveBeenCalled();
+        },
+    );
+
+    it("accepts Bytes=0-99 like bytes=0-99", async () => {
+        const res = createRes();
+        prisma.podcastEpisode.findUnique.mockResolvedValueOnce(episode);
+        mockParseRangeHeader.mockImplementation(
+            jest.requireActual("../../utils/rangeParser").parseRangeHeader,
+        );
+        mockAxiosGet.mockResolvedValueOnce({
+            ...media(createStream()),
+            status: 206,
+        });
+        await streamHandler({ ...req, headers: { range: "Bytes=0-99" } }, res);
+        expect(res.statusCode).toBe(206);
+        expect(res.headers["Content-Range"]).toBe("bytes 0-99/100");
+    });
+
+    it("normalizes the suffix range before forwarding it upstream", async () => {
+        const res = createRes();
+        prisma.podcastEpisode.findUnique.mockResolvedValueOnce(episode);
+        mockAxiosGet.mockResolvedValueOnce(media(createStream()));
+        const range = "BYTES=-0005";
+        await streamHandler({ ...req, headers: { range } }, res);
+        expect(mockAxiosGet.mock.calls[0][1].headers.Range).toBe("bytes=-5");
+    });
+
+    it.each([200, 206])(
+        "serves full audio when a suffix receives %i without Content-Range",
+        async (status) => {
+            const res = createRes();
+            prisma.podcastEpisode.findUnique.mockResolvedValueOnce(episode);
+            const first = createStream();
+            mockAxiosGet.mockResolvedValueOnce({ ...media(first), status });
+            if (status === 206)
+                mockAxiosGet.mockResolvedValueOnce(media(createStream()));
+            await streamHandler(
+                { ...req, headers: { range: "Bytes=-3" } },
+                res,
+            );
+            expect(mockAxiosGet.mock.calls[0][1].headers.Range).toBe(
+                "bytes=-3",
+            );
+            expect(mockAxiosGet).toHaveBeenCalledTimes(status === 206 ? 2 : 1);
+            expect(res.statusCode).toBe(200);
+            expect(res.headers["Content-Range"]).toBeUndefined();
+        },
+    );
+
+    it("relays upstream 416 at the stored length without retrying", async () => {
+        const res = createRes();
+        prisma.podcastEpisode.findUnique.mockResolvedValueOnce(episode);
+        mockParseRangeHeader.mockReturnValueOnce({ ok: false });
+        const data = createStream();
+        mockAxiosGet.mockRejectedValueOnce({
+            response: {
+                status: 416,
+                headers: { "content-range": "bytes */98" },
+                data,
+            },
+        });
+        await streamHandler({ ...req, headers: { range: "bytes=100-" } }, res);
+        expect(res.statusCode).toBe(416);
+        expect(res.headers["Content-Range"]).toBe("bytes */98");
+        expect(mockAxiosGet).toHaveBeenCalledTimes(1);
+        expect(data.destroy).toHaveBeenCalled();
+    });
+
+    it("streams the cached tail window for a seek beyond EOF", async () => {
+        const res = createRes();
+        const file = Buffer.alloc(1024 * 1024 + 10, 1);
+        file.fill(0, 0, 10);
+        const chunks: Buffer[] = [];
+        Object.assign(res, { write: (chunk: Buffer) => chunks.push(chunk) });
+        prisma.podcastEpisode.findUnique.mockResolvedValueOnce(episode);
+        getCachedFilePath.mockResolvedValueOnce("/cache/ep.mp3");
+        mockFsStat.mockResolvedValueOnce({ size: file.length });
+        mockParseRangeHeader.mockReturnValueOnce({ ok: false });
+        mockCreateReadStream.mockImplementationOnce((_path, { start, end }) =>
+            Readable.from([file.subarray(start, end + 1)]),
+        );
+
+        const range = `bytes=${file.length + 10}-`;
+        await streamHandler({ ...req, headers: { range } }, res);
+
+        expect(res.statusCode).toBe(206);
+        expect(res.headers["Content-Range"]).toBe(
+            `bytes 10-${file.length - 1}/${file.length}`,
+        );
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(Buffer.concat(chunks).equals(file.subarray(10))).toBe(true);
+        expect(mockAxiosGet).not.toHaveBeenCalled();
+    });
+
     it("disposes a refused range response before retrying once", async () => {
         const res = createRes();
         const refused = createStream();
@@ -506,10 +630,10 @@ describe("episode subscription and stream lifetime", () => {
     });
 
     it.each([
-        { "content-range": "bytes 38-89/90", "content-length": "52" },
+        { "content-range": "bytes 38-37/90" },
         { "content-range": "bytes 38-98/100", "content-length": "62" },
         { "content-range": "bytes 37-98/100" },
-        { "content-range": "bytes 38-99/101" },
+        { "content-range": "bytes 38-99/99" },
         { "content-range": "bytes 38-99/100", "content-length": "63" },
         { "content-length": "62x" },
         { "content-length": "32" },
@@ -543,9 +667,15 @@ describe("episode subscription and stream lifetime", () => {
         },
     );
 
-    it.each(["bytes 38-99/100", "Bytes 38-99/*"])(
+    it.each([
+        ["bytes 38-99/100", 62],
+        ["Bytes 38-99/*", 62],
+        ["Bytes 38-100/*", 63],
+        ["bytes 38-89/90", 52],
+        ["bytes 38-99/101", 62],
+    ] as const)(
         "keeps a compatible partial response %s",
-        async (range) => {
+        async (range, length) => {
             const res = createRes();
             const first = createStream();
             prisma.podcastEpisode.findUnique.mockResolvedValueOnce(episode);
@@ -557,14 +687,22 @@ describe("episode subscription and stream lifetime", () => {
             mockAxiosGet.mockResolvedValueOnce({
                 data: first,
                 status: 206,
-                headers: { "content-range": range, "content-length": "62" },
+                headers: {
+                    "content-range": range,
+                    "content-length": String(length),
+                },
             });
             await streamHandler(
                 { ...req, headers: { range: "bytes=38-99" } },
                 res,
             );
             expect(res.statusCode).toBe(206);
-            expect(res.headers["Content-Range"]).toBe("bytes 38-99/100");
+            expect(res.headers["Content-Range"]).toBe(
+                range === "Bytes 38-99/*"
+                    ? "bytes 38-99/100"
+                    : range.toLowerCase(),
+            );
+            expect(res.headers["Content-Length"]).toBe(length);
             expect(first.pipe).toHaveBeenCalledWith(res);
             expect(mockAxiosGet).toHaveBeenCalledTimes(1);
         },
@@ -1240,7 +1378,7 @@ describe("streaming from RSS", () => {
         const req = {
             params: { podcastId: "pod-1", episodeId: "ep-invalid-range" },
             user: { id: "user-1" },
-            headers: { range: "bytes=999999-1000000" },
+            headers: { range: "bytes=99-20" },
         } as any;
         const res = createRes();
 

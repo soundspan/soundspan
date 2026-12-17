@@ -107,34 +107,87 @@ afterEach(() => {
 });
 
 describe("Soulseek batch searches", () => {
-    it("limits simultaneous albums to four active SDK searches and preserves order", async () => {
+    it("starts all 30 album searches before any finishes and preserves order", async () => {
         const held = heldSearches();
-        const jobs = [batch(11), batch(9)];
+        const job = batch(30);
         await tick();
-        const active = mockSearch.mock.calls.length;
+        const starts = mockSearch.mock.calls.length;
         held.release();
-        const [first, second] = await Promise.all(jobs);
-        expect(active).toBe(4);
-        expect(held.counts()).toEqual({ peak: 4, active: 0 });
-        expect(mockSearch).toHaveBeenCalledTimes(20);
-        expect(first.errors).toEqual(
-            tracks(11).map(
+        const result = await job;
+        expect(starts).toBe(30);
+        expect(result.errors).toEqual(
+            tracks(30).map(
                 ({ title }) =>
                     "Artist - " + title + ": No match found on Soulseek",
             ),
         );
-        expect(second.failed).toBe(9);
     });
 
-    it("admits twenty waiting searches, rejects excess and reuses the queue", async () => {
+    it("shares 64 slots across two albums and preserves both track orders", async () => {
+        await soulseekService.connect();
+        jest.useFakeTimers({ doNotFake: ["queueMicrotask", "nextTick"] });
         const held = heldSearches();
-        const accepted = Array.from({ length: 6 }, () => batch(4));
-        const extra = batch(2);
+        const firstAlbum = tracks(40);
+        const secondAlbum = tracks(31).map((track) => ({
+            ...track,
+            artist: "Second",
+        }));
+        const jobs = [firstAlbum, secondAlbum].map((album) =>
+            soulseekService.searchAndDownloadBatch(
+                album,
+                "/music",
+                4,
+                album.length,
+            ),
+        );
+        await jest.advanceTimersByTimeAsync(0);
+        const starts = mockSearch.mock.calls.map(([query]) => query.req);
+        held.release();
+        const [first, second] = await Promise.all(jobs);
+        const queries = [...firstAlbum, ...secondAlbum].map(
+            ({ artist, title }) => artist + " " + title,
+        );
+        expect(starts).toEqual(queries.slice(0, 64));
+        expect(mockSearch.mock.calls.map(([query]) => query.req)).toEqual(
+            queries,
+        );
+        expect(first.failed).toBe(40);
+        expect(second.failed).toBe(31);
+        const misses = (album: typeof firstAlbum) =>
+            album.map(
+                ({ artist, title }) =>
+                    artist + " - " + title + ": No match found on Soulseek",
+            );
+        expect(first.errors).toEqual(misses(firstAlbum));
+        expect(second.errors).toEqual(misses(secondAlbum));
+    });
+
+    it("serves ten 30-track albums with at most 64 active searches", async () => {
+        const held = heldSearches();
+        const jobs = Array.from({ length: 10 }, () => batch(30));
         await tick();
+        held.release();
+        const results = await Promise.all(jobs);
+        expect(held.counts()).toEqual({ peak: 64, active: 0 });
+        expect(mockSearch).toHaveBeenCalledTimes(300);
+        expect(results.flatMap((r) => r.errors)).not.toContainEqual(
+            expect.stringContaining("queue is full"),
+        );
+    });
+
+    it("admits 2,000 waiting searches, rejects excess and reuses the queue", async () => {
+        await soulseekService.connect();
+        jest.useFakeTimers({ doNotFake: ["queueMicrotask", "nextTick"] });
+        const held = heldSearches();
+        const accepted = Array.from({ length: 32 }, () => batch(64));
+        accepted.push(batch(16));
+        const extra = batch(2);
+        await jest.advanceTimersByTimeAsync(0);
         const starts = mockSearch.mock.calls.length;
         held.release();
         const results = await Promise.all(accepted);
         const rejected = await extra;
+        expect(rejected.failed).toBe(2);
         expect(rejected.incompleteSearch).toBe(true);
         expect(rejected.outcomes).toMatchObject([
             { searchFailure: "capacity" },
@@ -144,11 +197,15 @@ describe("Soulseek batch searches", () => {
             "Artist - Song 0: Soulseek search queue is full",
             "Artist - Song 1: Soulseek search queue is full",
         ]);
-        expect(starts).toBe(4);
-        expect(results.every((r) => r.failed === 4)).toBe(true);
-        expect(mockSearch).toHaveBeenCalledTimes(24);
+        expect(starts).toBe(64);
+        expect(results.map((r) => r.failed)).toEqual([
+            ...Array(32).fill(64),
+            16,
+        ]);
+        expect(results.every((r) => !r.incompleteSearch)).toBe(true);
+        expect(mockSearch).toHaveBeenCalledTimes(2064);
         await batch(1);
-        expect(mockSearch).toHaveBeenCalledTimes(25);
+        expect(mockSearch).toHaveBeenCalledTimes(2065);
     });
 
     it("does no work when already cancelled", async () => {
@@ -162,7 +219,7 @@ describe("Soulseek batch searches", () => {
         const held = heldSearches();
         const controller = new AbortController();
         const reason = new Error("cancel queued");
-        const first = batch(4);
+        const first = batch(64);
         const queued = Array.from({ length: 5 }, () =>
             batch(4, controller.signal),
         );
@@ -180,9 +237,9 @@ describe("Soulseek batch searches", () => {
                 (r) => r.status === "rejected" && r.reason === reason,
             ),
         ).toBe(true);
-        expect(beforeRelease).toBe(4);
+        expect(beforeRelease).toBe(64);
         expect(last.errors[0]).toContain("No match");
-        expect(mockSearch).toHaveBeenCalledTimes(5);
+        expect(mockSearch).toHaveBeenCalledTimes(65);
         expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
     });
 
@@ -192,7 +249,7 @@ describe("Soulseek batch searches", () => {
             const held = heldSearches();
             const controller = new AbortController();
             let stopped = false;
-            const result = batch(12, controller.signal).then(
+            const result = batch(65, controller.signal).then(
                 () => false,
                 () => {
                     stopped = true;
@@ -213,9 +270,9 @@ describe("Soulseek batch searches", () => {
             await expect(result).resolves.toBe(true);
             await fresh;
             expect(stoppedEarly).toBe(true);
-            expect(beforeRelease).toBe(4);
-            expect(mockSearch).toHaveBeenCalledTimes(5);
-            expect(held.counts()).toEqual({ peak: 4, active: 0 });
+            expect(beforeRelease).toBe(64);
+            expect(mockSearch).toHaveBeenCalledTimes(65);
+            expect(held.counts()).toEqual({ peak: 64, active: 0 });
             expect(mockDownload).not.toHaveBeenCalled();
         },
     );
@@ -252,16 +309,16 @@ describe("Soulseek search deadlines", () => {
         await soulseekService.connect();
         jest.useFakeTimers();
         const held = heldSearches();
-        const work = batch(4);
+        const work = batch(64);
         const queued = batch(1);
         await jest.advanceTimersByTimeAsync(120_001);
         const active = mockSearch.mock.calls.length;
-        await jest.advanceTimersByTimeAsync(480_001);
+        await jest.advanceTimersByTimeAsync(31 * 120_000);
         held.release();
         await jest.advanceTimersByTimeAsync(0);
         const [expired, waiting] = await Promise.all([work, queued]);
-        expect(active).toBe(4);
-        expect(expired.errors).toHaveLength(4);
+        expect(active).toBe(64);
+        expect(expired.errors).toHaveLength(64);
         expect(expired.incompleteSearch).toBe(true);
         expect(expired.outcomes[0]).toMatchObject({ searchFailure: "timeout" });
         expect(waiting.incompleteSearch).toBe(true);
@@ -276,7 +333,7 @@ describe("Soulseek search deadlines", () => {
         expect(waiting.errors).toEqual([
             "Artist - Song 0: Soulseek search queue timed out",
         ]);
-        expect(mockSearch).toHaveBeenCalledTimes(4);
+        expect(mockSearch).toHaveBeenCalledTimes(64);
         expect(jest.getTimerCount()).toBe(0);
     });
 });

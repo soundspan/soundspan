@@ -1365,7 +1365,7 @@ class SoulseekService {
         signal.throwIfAborted();
         sessionLog(
             "SOULSEEK",
-            `Searching for ${tracks.length} tracks in parallel...`,
+            `Queueing searches for ${tracks.length} tracks...`,
         );
         const searchResults = await searchAlbumBatch(tracks, {
             signal,

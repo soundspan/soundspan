@@ -429,6 +429,14 @@ async function handleAttemptFailure<TMatch, TResult>(
     }
 }
 
+function withoutTidalSubmission({
+    tidalAlbumId,
+    albumSubmittedAt,
+    ...rest
+}: DownloadMetadata): DownloadMetadata {
+    return rest;
+}
+
 /** Run one provider-backed library album search, download, and scan request. */
 export async function runLibraryAlbumDownload<TMatch, TResult>(
     config: LibraryDownloadProcessorConfig<TMatch, TResult>,
@@ -441,7 +449,7 @@ export async function runLibraryAlbumDownload<TMatch, TResult>(
     const attempt = await openAlbumAttempt(jobId, userId);
     if (!attempt || awaitingAlbumReceipt(attempt.metadata, Date.now())) return;
     const submitted = submittedAlbumSource(attempt.metadata);
-    if (submitted && submitted !== config.sourceKey) return;
+    if (submitted === "youtube" && submitted !== config.sourceKey) return;
     const context = {
         jobId,
         artistName,
@@ -455,9 +463,11 @@ export async function runLibraryAlbumDownload<TMatch, TResult>(
     };
     let result: TResult | null;
     try {
-        // TIDAL returns the result synchronously. It has no receipt to poll.
-        if (submitted === "tidal")
-            throw new Error("Unconfirmed TIDAL album submission");
+        // TIDAL has no receipt to poll. Retire the expired submission before searching again.
+        if (submitted === "tidal") {
+            await attempt.save(withoutTidalSubmission);
+            context.metadata = withoutTidalSubmission(context.metadata);
+        }
         const expectedTracks = await resolveExpectedTracks(config, context);
         result = await runAttempt(config, context, expectedTracks);
     } catch (error: unknown) {

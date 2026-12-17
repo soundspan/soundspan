@@ -238,13 +238,13 @@ Open `Activity → Active` as an admin to see your active downloads.
 - `Cancellation pending` means the stop is unconfirmed. The download can still finish. Check Activity for the result. If the request fails or is interrupted, check the transfer before selecting `Retry cancellation`. Repeating a stop does not delete downloaded files.
 - `Cancel all` applies to the displayed jobs with a `Cancel` or `Retry cancellation` button. It sends up to three requests at a time. Check each named failure before retrying.
 - `Manage in Lidarr` means the transfer stays active. Lidarr queue removal can delete downloaded data. Soundspan leaves the transfer, files and monitoring settings alone.
-- `Dismiss` hides a running library download from your Activity without sending a stop or withdrawing a pending one. Running TIDAL and Soulseek transfers and albums without verified transfer IDs have no stop control here. A fallback that returns to the queue can appear again. Clearing history only hides finished entries.
+- `Dismiss` hides a library download from your Activity once a worker has started it. It does not stop the download, and a dismissed download still finishes or recovers after a restart. A queued download that no worker has started has no `Dismiss`. Running TIDAL and Soulseek transfers and albums without verified transfer IDs have no stop control here. A fallback that returns to the queue can appear again. Clearing history only hides finished entries.
 
 #### Retrying downloads
 
 If a worker restarts or a queue job exhausts its retries, Soundspan checks the saved YouTube Music transfer ID. It resumes tracking that transfer even if the download source setting has changed. Activity dismissal leaves this recovery in place.
 
-After an interrupted YouTube Music or TIDAL submission, Soundspan allows up to 15 minutes for the original worker to return a result. If Soundspan cannot confirm the submission, it marks the job failed. The provider may still have saved tracks. Check the music folder and run a library scan before retrying.
+After an interrupted YouTube Music or TIDAL submission, Soundspan allows up to 15 minutes for the original worker to return a result. If Soundspan cannot confirm a YouTube Music submission, it marks the job failed. The provider may still have saved tracks. Check the music folder and run a library scan before retrying. An unconfirmed TIDAL album starts again and follows the current download source settings.
 
 Admins can retry their own failed downloads in Activity. A pending track must still belong to the original playlist, and the admin must own that playlist. The failed entry stays visible if Soundspan cannot create its replacement.
 

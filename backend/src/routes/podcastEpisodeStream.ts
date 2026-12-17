@@ -16,6 +16,7 @@ import {
     episodeLength,
     openEpisodeMedia,
     PodcastMediaBlockedError,
+    UnsatisfiedEpisodeRange,
     probeEpisodeLength,
     type EpisodeRange,
 } from "../services/podcastMedia";
@@ -123,22 +124,42 @@ async function serveCache(play: Playback, userId: string) {
     return false;
 }
 
+function beyondLength(header: string, size: number) {
+    const match = /^bytes=(\d+)-(\d*)$/i.exec(header);
+    if (!match) return;
+    const start = Number(match[1]);
+    const end = match[2] ? Number(match[2]) : undefined;
+    if (!Number.isSafeInteger(start) || start < size) return;
+    if (end !== undefined && (!Number.isSafeInteger(end) || end < start))
+        return;
+    return { start, end, size };
+}
+
+function remoteRange(
+    header: string,
+    size: number | undefined,
+    stored: boolean,
+) {
+    const suffix = /^bytes=-(\d+)$/i.exec(header);
+    const length = episodeLength(suffix?.[1]);
+    if (length) return { suffix: `bytes=-${length}`, length };
+    if (!size) return;
+    const parsed = parseRangeHeader(header, size);
+    if (parsed.ok) return { start: parsed.start, end: parsed.end, size };
+    const extended = stored && beyondLength(header, size);
+    if (extended) return extended;
+    throw new UnsatisfiedEpisodeRange(size);
+}
+
 async function serveRemote({ res, episode, signal, range }: Playback) {
     const { id, audioUrl, mimeType } = episode;
     const size =
         episodeLength(episode.fileSize) ??
         (await probeEpisodeLength(id, audioUrl, signal));
     signal.throwIfAborted();
-    const parsed = range && size ? parseRangeHeader(range, size) : undefined;
-    if (parsed && !parsed.ok) {
-        res.status(416).set({ "Content-Range": `bytes */${size}` });
-        res.end();
-        return;
-    }
-    const window =
-        parsed && size
-            ? { start: parsed.start, end: parsed.end, size }
-            : undefined;
+    const window = range
+        ? remoteRange(range, size, episode.fileSize !== null)
+        : undefined;
     const { response, requested } = await openEpisodeMedia(
         audioUrl,
         signal,
@@ -200,6 +221,13 @@ export async function streamEpisode(req: EpisodeRequest, res: Response) {
         )
             return;
         if (res.headersSent) return terminateCommittedStream(res);
+        if (error instanceof UnsatisfiedEpisodeRange) {
+            res.status(416);
+            if (error.size)
+                res.set({ "Content-Range": `bytes */${error.size}` });
+            res.end();
+            return;
+        }
         if (error instanceof PodcastMediaBlockedError) {
             sendRouteError(res, 502, "Upstream audio source not allowed");
             return;

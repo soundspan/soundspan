@@ -115,13 +115,7 @@ async function saveFeed(feed: StoredFeed, parsed: ParsedFeed, stamp: Date) {
     return { newEpisodesCount: created.count, totalEpisodes };
 }
 
-/** Refresh a stored podcast. Retry only the initial read, never a submitted write. */
-export async function refreshPodcastFeed(
-    podcastId: string,
-): Promise<{ newEpisodesCount: number; totalEpisodes: number }> {
-    const signal = getRuntimeDrainSignal();
-    const feed = await loadFeed(podcastId, signal);
-    signal.throwIfAborted();
+async function refreshObservedFeed(feed: StoredFeed, signal: AbortSignal) {
     let parsed: ParsedFeed;
     try {
         parsed = await rssParserService.parseFeed(
@@ -139,4 +133,31 @@ export async function refreshPodcastFeed(
         return confirmUnchanged(feed, stamp);
     }
     return saveFeed(feed, parsed, stamp);
+}
+
+/** Refresh a stored podcast. Read the winner of a concurrent refresh without replaying writes. */
+export async function refreshPodcastFeed(
+    podcastId: string,
+): Promise<{ newEpisodesCount: number; totalEpisodes: number }> {
+    const signal = getRuntimeDrainSignal();
+    const feed = await loadFeed(podcastId, signal);
+    signal.throwIfAborted();
+    try {
+        return await refreshObservedFeed(feed, signal);
+    } catch (error) {
+        if (
+            !error ||
+            typeof error !== "object" ||
+            !("code" in error) ||
+            error.code !== "P2025"
+        )
+            throw error;
+        const current = await loadFeed(podcastId, signal);
+        if (
+            current.feedUrl !== feed.feedUrl ||
+            current.lastRefreshed <= feed.lastRefreshed
+        )
+            throw error;
+        return { newEpisodesCount: 0, totalEpisodes: current.episodeCount };
+    }
 }

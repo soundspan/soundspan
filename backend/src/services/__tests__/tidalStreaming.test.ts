@@ -1328,8 +1328,122 @@ describe("tidal streaming service", () => {
                 expect(release).toHaveBeenCalledTimes(1);
             },
         );
+        describe("stream deadlines", () => {
+            beforeEach(() => {
+                jest.useFakeTimers();
+            });
+            afterEach(() => {
+                jest.useRealTimers();
+            });
+            it.each(["info", "proxy"])(
+                "distinguishes %s deadline from caller cancellation",
+                async (kind) => {
+                    const read = (signal?: AbortSignal) =>
+                        kind === "info"
+                            ? tidalStreamingService.getStreamInfo(
+                                  "u",
+                                  1,
+                                  undefined,
+                                  signal,
+                              )
+                            : tidalStreamingService.getStreamProxy(
+                                  "u",
+                                  1,
+                                  undefined,
+                                  undefined,
+                                  signal,
+                              );
+                    mockClient.get.mockImplementation(
+                        (_url, { signal }) =>
+                            new Promise((_, reject) => {
+                                signal?.addEventListener(
+                                    "abort",
+                                    () => reject({ code: "ERR_CANCELED" }),
+                                    { once: true },
+                                );
+                            }),
+                    );
+                    const caller = new AbortController();
+                    const canceled = read(caller.signal);
+                    caller.abort();
+                    await expect(canceled).rejects.toMatchObject({
+                        name: "AbortError",
+                    });
+                    expect(jest.getTimerCount()).toBe(0);
+                    const pending = read();
+                    await jest.advanceTimersByTimeAsync(29999);
+                    expect(
+                        mockClient.get.mock.lastCall?.[1].signal?.aborted,
+                    ).toBe(false);
+                    const check = expect(pending).rejects.toMatchObject({
+                        name: "TidalTransportError",
+                    });
+                    jest.advanceTimersByTime(1);
+                    expect(
+                        mockClient.get.mock.lastCall?.[1].signal.aborted,
+                    ).toBe(true);
+                    await check;
+                    expect(jest.getTimerCount()).toBe(0);
+                },
+            );
+            it("leaves an open body running past the header deadline", async () => {
+                const data = new PassThrough();
+                mockClient.get.mockImplementationOnce(
+                    () =>
+                        new Promise((resolve) =>
+                            setTimeout(
+                                () =>
+                                    resolve({ data, headers: {}, status: 200 }),
+                                1000,
+                            ),
+                        ),
+                );
+                const pending = tidalStreamingService.getStreamProxy("u", 1);
+                await jest.advanceTimersByTimeAsync(1000);
+                await pending;
+                expect(jest.getTimerCount()).toBe(0);
+                await jest.advanceTimersByTimeAsync(30001);
+                expect(mockClient.get.mock.lastCall?.[1].signal?.aborted).toBe(
+                    false,
+                );
+                data.destroy();
+            });
+        });
+
+        it("warns once per failed match without private details", async () => {
+            const error = Object.assign(new TypeError("private-marker"), {
+                code: "ECONNREFUSED",
+                response: { status: 503 },
+            });
+            mockClient.post
+                .mockRejectedValueOnce(error)
+                .mockRejectedValueOnce({ ...error, code: "private-marker" });
+            await expect(
+                tidalStreamingService.findMatchForTrack(
+                    "private-marker",
+                    "a",
+                    "t",
+                ),
+            ).resolves.toBeNull();
+            await expect(
+                tidalStreamingService.findMatchesForAlbum("u", [
+                    { artist: "a", title: "t" },
+                ]),
+            ).resolves.toEqual([null]);
+            expect(mockLogger.warn).toHaveBeenCalledTimes(2);
+            expect(mockLogger.warn).toHaveBeenCalledWith("Track match failed", {
+                errorClass: "TypeError",
+                code: "ECONNREFUSED",
+                status: 503,
+            });
+            expect(JSON.stringify(mockLogger.warn.mock.calls)).not.toContain(
+                "private-marker",
+            );
+        });
+
         it("passes stream cancellation to the transport", async () => {
-            const signal = new AbortController().signal;
+            const caller = new AbortController();
+            const signal = caller.signal;
             const data = new PassThrough();
             mockClient.get.mockResolvedValueOnce({
                 data,
@@ -1343,7 +1457,8 @@ describe("tidal streaming service", () => {
                 undefined,
                 signal,
             );
-            expect(mockClient.get.mock.lastCall?.[1]?.signal === signal).toBe(
+            caller.abort();
+            expect(mockClient.get.mock.lastCall?.[1]?.signal.aborted).toBe(
                 true,
             );
             data.destroy();
@@ -1448,6 +1563,47 @@ describe("tidal streaming service", () => {
             expect(mockClient.get.mock.calls[0][1].signal.aborted).toBe(true);
             await expect(read()).rejects.toThrow();
             expect(mockClient.get).toHaveBeenCalledTimes(1);
+        });
+
+        it("retains a sanitized transport signal on stream failures", async () => {
+            mockClient.get.mockRejectedValue({
+                code: "ECONNREFUSED",
+                config: "private",
+            });
+            for (const read of [
+                () => tidalStreamingService.getStreamInfo("listener", 77),
+                () => tidalStreamingService.getStreamProxy("listener", 77),
+            ]) {
+                const failure = await read().catch((error) => error);
+                expect(failure).toMatchObject({ name: "TidalTransportError" });
+                expect(failure).not.toHaveProperty("config");
+            }
+        });
+
+        it("lets route callers handle failures before returning empty matches", async () => {
+            const failed = jest.fn(async () => {
+                throw new Error("offline");
+            });
+            mockClient.post.mockRejectedValue({ code: "ECONNREFUSED" });
+            await expect(
+                tidalStreamingService.findMatchForTrack(
+                    "u",
+                    "a",
+                    "t",
+                    undefined,
+                    undefined,
+                    undefined,
+                    failed,
+                ),
+            ).rejects.toThrow("offline");
+            await expect(
+                tidalStreamingService.findMatchesForAlbum(
+                    "u",
+                    [{ artist: "a", title: "t" }],
+                    failed,
+                ),
+            ).rejects.toThrow("offline");
+            expect(failed).toHaveBeenCalledTimes(2);
         });
 
         it("keeps only the status from a failed metadata read", async () => {

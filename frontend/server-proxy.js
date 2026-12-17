@@ -74,6 +74,19 @@ function createFirstByteTimeoutProxyReqHandler({ name, logger, env }) {
 }
 
 /**
+ * Return the short system code of an upstream failure, or "unknown".
+ *
+ * @param {unknown} err
+ * @returns {string}
+ */
+function upstreamErrorCode(err) {
+    const code = err && typeof err === "object" ? err.code : undefined;
+    return typeof code === "string" && /^[A-Z][A-Z0-9_]{1,39}$/.test(code)
+        ? code
+        : "unknown";
+}
+
+/**
  * Build an http-proxy-middleware (v3+) error handler that preserves
  * the structured 503 JSON error contract ({ error, code }) used by all
  * backend proxies in server.js.
@@ -90,13 +103,15 @@ function createFirstByteTimeoutProxyReqHandler({ name, logger, env }) {
  */
 function createProxyErrorHandler({ name, logger, errorMessage, errorCode }) {
     const log = logger.child(name);
-    return (_err, _req, res) => {
+    return (err, _req, res) => {
         // Both paths and upstream error messages can carry share credentials.
+        // A system code such as ECONNREFUSED cannot.
         if (res && typeof res.writeHead === "function") {
             if (!res.headersSent && !res.writableEnded) {
                 log.error("Upstream unavailable", {
                     status: 503,
                     code: errorCode,
+                    reason: upstreamErrorCode(err),
                 });
                 res.writeHead(503, { "Content-Type": "application/json" });
                 res.end(

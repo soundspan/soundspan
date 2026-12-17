@@ -69,6 +69,57 @@ withPostgres("podcast feed commits against PostgreSQL", () => {
         if (admin && name) await dropScaleDatabase(admin, name);
     });
 
+    it("resolves concurrent refreshes with one consistent feed result", async () => {
+        const first = await seed("concurrent");
+        let release!: () => void;
+        const barrier = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        parse
+            .mockImplementationOnce(async () => {
+                await barrier;
+                return changed;
+            })
+            .mockImplementationOnce(async () => {
+                release();
+                return {
+                    podcast: { title: "Other" },
+                    feedMetadata: { etag: "other" },
+                    episodes: [{ ...episode, guid: "other" }],
+                };
+            });
+        const results = await Promise.all([
+            refreshPodcastFeed(first.id),
+            refreshPodcastFeed(first.id),
+        ]);
+        expect(results).toEqual(
+            expect.arrayContaining([
+                { newEpisodesCount: 1, totalEpisodes: 1 },
+                { newEpisodesCount: 0, totalEpisodes: 1 },
+            ]),
+        );
+        const row = await prisma.podcast.findUniqueOrThrow({
+            where: { id: first.id },
+            select: {
+                title: true,
+                feedEtag: true,
+                episodes: { select: { guid: true } },
+            },
+        });
+        expect([
+            {
+                title: "Updated",
+                feedEtag: "fresh",
+                episodes: [{ guid: episode.guid }],
+            },
+            {
+                title: "Other",
+                feedEtag: "other",
+                episodes: [{ guid: "other" }],
+            },
+        ]).toContainEqual(row);
+    });
+
     it("rolls back feed validators after a failed episode insert so the next refresh can recover", async () => {
         const first = await seed("failed");
         parse.mockResolvedValueOnce({
@@ -160,7 +211,10 @@ withPostgres("podcast feed commits against PostgreSQL", () => {
                     episodes: [{ ...episode, guid: "older" }],
                 };
             });
-            await expect(refreshPodcastFeed(first.id)).rejects.toThrow();
+            await expect(refreshPodcastFeed(first.id)).resolves.toEqual({
+                newEpisodesCount: 0,
+                totalEpisodes: 1,
+            });
             expect(
                 await prisma.podcastEpisode.count({
                     where: { podcastId: first.id },
@@ -200,7 +254,7 @@ withPostgres("podcast feed commits against PostgreSQL", () => {
             });
             expect(current.feedEtag).toBe("fresh");
             expect(current.title).toBe("Updated");
-            expect(outcome.status).toBe("rejected");
+            expect(outcome.status).toBe("fulfilled");
             expect(
                 await prisma.podcastEpisode.count({
                     where: { podcastId: first.id },

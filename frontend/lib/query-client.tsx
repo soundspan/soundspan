@@ -2,6 +2,7 @@
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ReactQueryDevtools } from "@tanstack/react-query-devtools";
+import { shouldRetryQuery } from "./queryRetryPolicy";
 
 /**
  * Creates a new QueryClient instance with sensible defaults for the music streaming app
@@ -26,26 +27,8 @@ function makeQueryClient() {
                 refetchOnReconnect: true, // Refetch when internet reconnects
 
                 // Retry configuration
-                // Timeout retries are already handled in the API layer for idempotent requests.
-                // Skip React Query retries for timeout/gateway/auth/not-found cases to avoid
-                // multiplying perceived wait time before showing fallback UI.
-                retry: (failureCount, error: unknown) => {
-                    const maybeError = error as {
-                        status?: number;
-                        message?: string;
-                    } | null;
-                    const status = maybeError?.status;
-                    if (
-                        status === 401 ||
-                        status === 403 ||
-                        status === 404 ||
-                        status === 408 ||
-                        status === 504
-                    ) {
-                        return false;
-                    }
-                    return failureCount < 1;
-                },
+                // One retry, except for auth, missing and gateway-timeout replies.
+                retry: shouldRetryQuery,
                 retryDelay: (attemptIndex) =>
                     Math.min(1000 * 2 ** attemptIndex, 30000),
 

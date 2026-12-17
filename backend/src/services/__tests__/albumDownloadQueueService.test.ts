@@ -234,73 +234,9 @@ describe("album download queue service", () => {
         );
     });
 
-    it("recovers only the first twenty stale pending uncleared album jobs", async () => {
+    it("re-enqueues every returned stale album job, dismissed jobs included", async () => {
         const now = new Date("2026-08-24T18:00:00.000Z");
-        const candidates = [
-            ...Array.from({ length: 22 }, (_, index) => ({
-                id: `stale-${index}`,
-                type: "album",
-                status: "pending",
-                cleared: false,
-                createdAt: new Date(now.getTime() - 6 * 60_000 - index),
-                targetMbid: `rg-${index}`,
-                subject: `Artist ${index} - Album ${index}`,
-                metadata: {
-                    artistName: `Artist ${index}`,
-                    albumTitle: `Album ${index}`,
-                    queuedVia: ALBUM_DOWNLOAD_QUEUE_OWNER,
-                },
-            })),
-            {
-                id: "fresh",
-                type: "album",
-                status: "pending",
-                cleared: false,
-                createdAt: new Date(now.getTime() - 4 * 60_000),
-                targetMbid: "rg-fresh",
-                subject: "Fresh",
-                metadata: { queuedVia: ALBUM_DOWNLOAD_QUEUE_OWNER },
-            },
-            {
-                id: "legacy-album",
-                type: "album",
-                status: "pending",
-                cleared: false,
-                createdAt: new Date(now.getTime() - 20 * 60_000),
-                targetMbid: "legacy-album-mbid",
-                subject: "Legacy Album",
-                metadata: {},
-            },
-            {
-                id: "artist",
-                type: "artist",
-                status: "pending",
-                cleared: false,
-                createdAt: new Date(now.getTime() - 20 * 60_000),
-                targetMbid: "artist-mbid",
-                subject: "Artist",
-                metadata: {},
-            },
-            {
-                id: "processing",
-                type: "album",
-                status: "processing",
-                cleared: false,
-                createdAt: new Date(now.getTime() - 20 * 60_000),
-                targetMbid: "rg-processing",
-                subject: "Processing",
-                metadata: {},
-            },
-            {
-                id: "terminal",
-                type: "album",
-                status: "failed",
-                cleared: false,
-                createdAt: new Date(now.getTime() - 20 * 60_000),
-                targetMbid: "rg-terminal",
-                subject: "Terminal",
-                metadata: {},
-            },
+        const rows = [
             {
                 id: "cleared",
                 type: "album",
@@ -309,68 +245,48 @@ describe("album download queue service", () => {
                 createdAt: new Date(now.getTime() - 20 * 60_000),
                 targetMbid: "rg-cleared",
                 subject: "Cleared",
-                metadata: {},
+                startedAt: new Date(now.getTime() - 10 * 60_000),
+                metadata: { queuedVia: ALBUM_DOWNLOAD_QUEUE_OWNER },
             },
+            ...Array.from({ length: 19 }, (_, index) => ({
+                id: `stale-${index}`,
+                type: "album",
+                status: "pending",
+                cleared: false,
+                createdAt: new Date(now.getTime() - 6 * 60_000 + index),
+                targetMbid: `rg-${index}`,
+                subject: `Artist ${index} - Album ${index}`,
+                metadata: {
+                    artistName: `Artist ${index}`,
+                    albumTitle: `Album ${index}`,
+                    queuedVia: ALBUM_DOWNLOAD_QUEUE_OWNER,
+                },
+            })),
         ];
-        mockDownloadJobFindMany.mockImplementationOnce((args) =>
-            candidates
-                .filter(
-                    (candidate) =>
-                        candidate.type === args.where.type &&
-                        candidate.status === args.where.status &&
-                        candidate.cleared === args.where.cleared &&
-                        candidate.createdAt < args.where.createdAt.lt &&
-                        candidate.metadata.queuedVia ===
-                            args.where.metadata.equals,
-                )
-                .sort(
-                    (left, right) =>
-                        left.createdAt.getTime() - right.createdAt.getTime(),
-                )
-                .slice(0, args.take),
-        );
+        mockDownloadJobFindMany.mockResolvedValueOnce(rows);
 
         const recovered = await recoverUnqueuedAlbumDownloads(now);
 
         expect(recovered).toBe(20);
+        expect(mockQueueAdd).toHaveBeenNthCalledWith(
+            1,
+            "album-download",
+            expect.objectContaining({ jobId: "cleared" }),
+            expect.anything(),
+        );
         expect(mockQueueAdd).toHaveBeenCalledTimes(20);
-        expect(mockQueueAdd).not.toHaveBeenCalledWith(
-            expect.anything(),
-            expect.objectContaining({ jobId: "fresh" }),
-            expect.anything(),
-        );
-        expect(mockQueueAdd).not.toHaveBeenCalledWith(
-            expect.anything(),
-            expect.objectContaining({ jobId: "legacy-album" }),
-            expect.anything(),
-        );
-        expect(mockQueueAdd).not.toHaveBeenCalledWith(
-            expect.anything(),
-            expect.objectContaining({ jobId: "artist" }),
-            expect.anything(),
-        );
-        expect(mockQueueAdd).not.toHaveBeenCalledWith(
-            expect.anything(),
-            expect.objectContaining({ jobId: "processing" }),
-            expect.anything(),
-        );
-        expect(mockQueueAdd).not.toHaveBeenCalledWith(
-            expect.anything(),
-            expect.objectContaining({ jobId: "terminal" }),
-            expect.anything(),
-        );
         expect(mockDownloadJobFindMany).toHaveBeenCalledWith(
             expect.objectContaining({
                 where: {
                     type: "album",
                     status: "pending",
-                    cleared: false,
                     createdAt: { lt: new Date("2026-08-24T17:55:00.000Z") },
                     metadata: {
                         path: ["queuedVia"],
                         equals: ALBUM_DOWNLOAD_QUEUE_OWNER,
                     },
                 },
+                orderBy: { createdAt: "asc" },
                 take: 20,
             }),
         );
@@ -398,11 +314,12 @@ describe("album download queue service", () => {
         expect(mockArtistExpansionQueueAdd).not.toHaveBeenCalled();
     });
 
-    it("recovers stale pending artist expansion rows", async () => {
+    it("recovers dismissed stale pending artist expansion rows", async () => {
         const now = new Date("2026-08-24T18:00:00.000Z");
         mockDownloadJobFindMany.mockResolvedValueOnce([
             {
                 id: "artist-job-1",
+                cleared: true,
                 userId: "user-1",
                 targetMbid: "artist-mbid-1",
                 subject: "Artist",
@@ -421,15 +338,15 @@ describe("album download queue service", () => {
 
         expect(mockDownloadJobFindMany).toHaveBeenCalledWith(
             expect.objectContaining({
-                where: expect.objectContaining({
+                where: {
                     type: "artist",
                     status: "pending",
-                    cleared: false,
+                    createdAt: { lt: new Date("2026-08-24T17:55:00.000Z") },
                     metadata: {
                         path: ["queuedVia"],
                         equals: ARTIST_DOWNLOAD_EXPANSION_OWNER,
                     },
-                }),
+                },
                 take: 20,
             }),
         );

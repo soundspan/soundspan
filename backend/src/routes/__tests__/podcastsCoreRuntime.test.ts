@@ -1230,6 +1230,42 @@ describe("podcast feed refresh", () => {
         expect(prisma.podcast.update).not.toHaveBeenCalled();
     });
 
+    it("returns the winning feed state to a concurrent refresh", async () => {
+        const feed = {
+            ...feedDefaults,
+            id: "pod",
+            feedUrl: "https://feed.invalid/feed.xml",
+        };
+        (prisma.podcast.findUnique as jest.Mock)
+            .mockResolvedValueOnce(feed)
+            .mockResolvedValueOnce(feed)
+            .mockResolvedValueOnce({
+                ...feed,
+                lastRefreshed: new Date(feed.lastRefreshed.getTime() + 1),
+                episodeCount: 1,
+            });
+        (rssParserService.parseFeed as jest.Mock)
+            .mockResolvedValueOnce({
+                podcast: { title: "Updated" },
+                episodes: [{ guid: "one" }],
+            })
+            .mockResolvedValueOnce({
+                podcast: { title: "Older" },
+                episodes: [{ guid: "old" }, { guid: "older" }],
+            });
+        prisma.podcast.update
+            .mockResolvedValueOnce({})
+            .mockRejectedValueOnce({ code: "P2025" });
+        prisma.podcastEpisode.createMany.mockResolvedValueOnce({ count: 1 });
+        await expect(
+            Promise.all([refreshPodcastFeed("pod"), refreshPodcastFeed("pod")]),
+        ).resolves.toEqual([
+            { newEpisodesCount: 1, totalEpisodes: 1 },
+            { newEpisodesCount: 0, totalEpisodes: 1 },
+        ]);
+        expect(prisma.$transaction).toHaveBeenCalledTimes(2);
+    });
+
     it("does not submit an update after the worker starts draining during parsing", async () => {
         const { setRuntimeDrainState } =
             await import("../../utils/runtimeLifecycle");

@@ -129,10 +129,16 @@ const MAX_MATCH_TRACKS = 50;
 type TrackMatch = { videoId: string; title: string; duration: number } | null;
 
 function canChangeQuery(error: unknown) {
-    if (error instanceof YouTubeReadStopped) return false;
-    // A rejected filter or an unavailable batch endpoint can use another query form.
+    if (error instanceof YouTubeReadStopped && error.reason === "pause")
+        return false;
+    if (error instanceof YouTubeReadStopped && error.tryNextQuery) return true;
     const status = getHttpErrorStatus(error);
-    return status === 400 || status === 404 || status === 405;
+    return (
+        status !== undefined &&
+        status !== 429 &&
+        status !== 401 &&
+        status !== 403
+    );
 }
 
 interface YtMusicMatchInput {
@@ -662,18 +668,17 @@ class YouTubeMusicService {
             match === null ? [i] : [],
         );
         if (!missing.length) return matches;
+        const remaining = missing.map((i) => tracks[i]);
+        let extra: TrackMatch[];
         try {
-            const extra = await this.matchBatch(
-                userId,
-                missing.map((i) => tracks[i]),
-                "album",
-            );
-            missing.forEach((index, i) => {
-                matches[index] = extra[i];
-            });
+            extra = await this.matchBatch(userId, remaining, "album");
         } catch {
             logger.child("YouTubeMusic").warn("Batch fallback search failed");
+            return matches;
         }
+        missing.forEach((index, i) => {
+            matches[index] = extra[i];
+        });
         return matches;
     }
 
@@ -1003,9 +1008,10 @@ class YouTubeMusicService {
             title: this.sanitizeQuery(track.title),
         };
         const short = source.artist + " " + source.title;
+        let allServerErrors = true;
         for (const tier of ["songs", "unfiltered", "album"] as const) {
             if (group?.signal.aborted) return null;
-            if (tier === "album" && !track.albumTitle) return null;
+            if (tier === "album" && !track.albumTitle) break;
             const query =
                 tier === "album"
                     ? this.albumQuery(short, track.albumTitle)
@@ -1017,6 +1023,7 @@ class YouTubeMusicService {
                     tier === "songs" ? "songs" : undefined,
                     group?.signal,
                 );
+                allServerErrors = false;
                 const song = this.selectBestCandidate(
                     source,
                     result.results || [],
@@ -1024,17 +1031,25 @@ class YouTubeMusicService {
                 if (song) return this.toMatchResult(song, track.title);
             } catch (error) {
                 if (group?.signal.aborted) return null;
-                if (!canChangeQuery(error)) {
+                const status = getHttpErrorStatus(error);
+                if (
+                    (error instanceof YouTubeReadStopped &&
+                        error.reason === "timeout") ||
+                    !canChangeQuery(error)
+                ) {
                     group?.abort();
                     logger.child("YouTubeMusic").warn("Track search stopped");
                     return null;
                 }
+                if (status !== undefined && (status < 500 || status >= 600))
+                    allServerErrors = false;
                 if (tier === "album")
                     logger
                         .child("YouTubeMusic")
                         .warn("All track search attempts failed");
             }
         }
+        if (allServerErrors) group?.abort();
         return null;
     }
 

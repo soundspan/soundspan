@@ -16,7 +16,7 @@ interface EpisodeBody {
     source: "rss" | "cache";
     mimeType: string | null;
     length?: number | string;
-    range?: EpisodeRange;
+    range?: EpisodeRange & { contentRange?: string };
 }
 
 function playbackType(value: string | null) {
@@ -42,7 +42,8 @@ function writeMediaHeaders(res: Response, body: EpisodeBody) {
         res.writeHead(206, {
             ...headers,
             "Content-Length": end - start + 1,
-            "Content-Range": `bytes ${start}-${end}/${size}`,
+            "Content-Range":
+                range.contentRange ?? `bytes ${start}-${end}/${size}`,
         });
         return;
     }

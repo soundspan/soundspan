@@ -4,6 +4,7 @@ import { notificationService } from "../services/notificationService";
 import { requireAdmin, requireAuth } from "../middleware/auth";
 import { asyncHandler } from "../middleware/asyncHandler";
 import { prisma } from "../utils/db";
+import { dismissibleDownloadWhere } from "../services/download/notificationDismiss";
 import { retryFailedDownload } from "../services/download/notificationRetry";
 import { withDownloadActions } from "../services/download/cancellation";
 import {
@@ -362,7 +363,7 @@ router.get(
  * /api/notifications/downloads/{id}/clear:
  *   post:
  *     summary: Dismiss a running job or history entry from Activity
- *     description: Hides a running or finished entry for its owner. Pending jobs remain visible for queue recovery. Provider work continues.
+ *     description: Hides a running or finished entry for its owner. Pending jobs can be dismissed only when startedAt is set. Provider work continues.
  *     tags: [Notifications]
  *     security:
  *       - apiKeyAuth: []
@@ -394,13 +395,7 @@ router.post(
     asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
         try {
             const result = await prisma.downloadJob.updateMany({
-                where: {
-                    id: req.params.id,
-                    userId: req.user!.id,
-                    status: {
-                        in: [...TERMINAL_DOWNLOAD_JOB_STATUSES, "processing"],
-                    },
-                },
+                where: dismissibleDownloadWhere(req.params.id, req.user!.id),
                 data: { cleared: true },
             });
             if (!result.count)

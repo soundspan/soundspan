@@ -676,9 +676,19 @@ describe("notifications route runtime", () => {
             where: {
                 id: "job-1",
                 userId: "u1",
-                status: {
-                    in: ["completed", "failed", "exhausted", "processing"],
-                },
+                OR: [
+                    {
+                        status: {
+                            in: [
+                                "completed",
+                                "failed",
+                                "exhausted",
+                                "processing",
+                            ],
+                        },
+                    },
+                    { status: "pending", startedAt: { not: null } },
+                ],
             },
             data: { cleared: true },
         });
@@ -696,6 +706,22 @@ describe("notifications route runtime", () => {
             data: { cleared: true },
         });
     });
+
+    it.each([new Date(), null])(
+        "serializes startedAt for a pending download (%s)",
+        async (startedAt) => {
+            prisma.downloadJob.findMany.mockResolvedValueOnce([
+                { id: "job", status: "pending", startedAt },
+            ]);
+            const res = createRes();
+
+            await getActiveDownloads({ user: { id: "u1" } }, res);
+
+            expect(JSON.parse(JSON.stringify(res.body))[0].startedAt).toBe(
+                startedAt?.toISOString() ?? null,
+            );
+        },
+    );
 
     it("does not confirm dismissal if no eligible row belongs to this listener", async () => {
         prisma.downloadJob.updateMany.mockResolvedValueOnce({ count: 0 });

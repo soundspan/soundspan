@@ -9,14 +9,21 @@
 const MAX_ITEMS = 100_000;
 const MAX_WORKERS = 10;
 
+/** Maximum concurrent searches per track batch. */
+export const MAX_SEARCH_WORKERS_CEILING = 64;
+
+function validateTrackCount(items: readonly unknown[]): void {
+    if (!Array.isArray(items) || items.length > MAX_ITEMS) {
+        throw new RangeError("Track batch exceeds 100,000 items");
+    }
+}
+
 /** Check the batch before expensive preparation or a caller's first write. */
 export function validateTrackBatch(
     items: readonly unknown[],
     concurrency: number,
 ): void {
-    if (!Array.isArray(items) || items.length > MAX_ITEMS) {
-        throw new RangeError("Track batch exceeds 100,000 items");
-    }
+    validateTrackCount(items);
     if (
         !Number.isSafeInteger(concurrency) ||
         concurrency < 1 ||
@@ -40,6 +47,36 @@ export async function mapWithConcurrency<T, R>(
 ): Promise<R[]> {
     signal?.throwIfAborted();
     validateTrackBatch(items, concurrency);
+    return runWorkers(items, concurrency, worker, signal);
+}
+
+/** Keep ordered album searches bounded independently of transfer settings. */
+export async function mapTrackSearches<T, R>(
+    items: readonly T[],
+    concurrency: number,
+    worker: (item: T, index: number) => Promise<R>,
+    signal: AbortSignal,
+): Promise<R[]> {
+    signal.throwIfAborted();
+    validateTrackCount(items);
+    if (
+        !Number.isSafeInteger(concurrency) ||
+        concurrency < 1 ||
+        concurrency > MAX_SEARCH_WORKERS_CEILING
+    ) {
+        throw new RangeError(
+            `Search concurrency must be an integer from 1 to ${MAX_SEARCH_WORKERS_CEILING}`,
+        );
+    }
+    return runWorkers(items, concurrency, worker, signal);
+}
+
+async function runWorkers<T, R>(
+    items: readonly T[],
+    concurrency: number,
+    worker: (item: T, index: number) => Promise<R>,
+    signal?: AbortSignal,
+): Promise<R[]> {
     const count = items.length;
     const results = new Array<R>(count);
     let cursor = 0;
