@@ -499,11 +499,11 @@ jobs:
 
       - name: Review changed functions
         timeout-minutes: 3
-        env:
-          COMPARISON_BASE: ${{ github.event.pull_request.base.sha || 'HEAD^' }}
+        # The first parent is the base of a PR merge commit and the previous tip of a push.
+        # The event's base SHA can be older than the merge commit's base and absent from this checkout.
         run: |
           npm run check:function-size:test
-          npm run check:function-size -- --base "$COMPARISON_BASE"
+          npm run check:function-size -- --base "HEAD^"
 
       # Prisma 7 no longer auto-generates the client on install
       - name: Generate Prisma client
