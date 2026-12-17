@@ -1,12 +1,9 @@
 import axios, { AxiosInstance } from "axios";
-import { Prisma } from "@prisma/client";
 import { Readable } from "stream";
 import { z } from "zod";
 import { config } from "../config";
 import { logger } from "../utils/logger";
 import { getSystemSettings } from "../utils/systemSettings";
-import { prisma } from "../utils/db";
-import { buildSectionsWhenPresent } from "./audiobookSections";
 import {
     buildAudiobookStreamMap,
     resolveAudiobookRange,
@@ -467,8 +464,6 @@ class AudiobookshelfService {
     private baseUrl: string | null = null;
     private apiKey: string | null = null;
     private initialized = false;
-    private podcastCache: { items: any[]; expiresAt: number } | null = null;
-    private readonly PODCAST_CACHE_TTL_MS = 5 * 60 * 1000;
     private readonly audiobookStreamMapCache = new Map<
         string,
         CachedAudiobookStreamMap
@@ -544,20 +539,6 @@ class AudiobookshelfService {
     }
 
     /**
-     * Test connection to Audiobookshelf
-     */
-    async ping(): Promise<boolean> {
-        try {
-            await this.ensureInitialized();
-            const response = await this.client!.get("/api/libraries");
-            return response.status === 200;
-        } catch (error) {
-            logger.error("Audiobookshelf connection failed:", error);
-            return false;
-        }
-    }
-
-    /**
      * Get all libraries from Audiobookshelf
      */
     async getLibraries() {
@@ -570,14 +551,6 @@ class AudiobookshelfService {
             );
         }
         return libraries;
-    }
-
-    /**
-     * Get all audiobooks from a specific library
-     */
-    async getLibraryItems(libraryId: string) {
-        const listing = await this.getLibraryItemListing(libraryId);
-        return listing.items;
     }
 
     private async getLibraryItemListing(
@@ -748,49 +721,6 @@ class AudiobookshelfService {
     }
 
     /**
-     * Get all podcasts from all libraries
-     */
-    async getAllPodcasts(forceRefresh = false) {
-        await this.ensureInitialized();
-
-        if (
-            !forceRefresh &&
-            this.podcastCache &&
-            this.podcastCache.expiresAt > Date.now()
-        ) {
-            return this.podcastCache.items;
-        }
-
-        const libraries = await this.getLibraries();
-        const podcastLibraries = libraries.filter(
-            (library: any) => library.mediaType === "podcast",
-        );
-
-        const libraryResults = await Promise.all(
-            podcastLibraries.map(async (library: any) => {
-                try {
-                    return await this.getLibraryItems(library.id);
-                } catch (error) {
-                    logger.error(
-                        `Audiobookshelf: failed to load podcast library ${library.id}`,
-                        error,
-                    );
-                    return [];
-                }
-            }),
-        );
-
-        const allPodcasts = libraryResults.flat();
-
-        this.podcastCache = {
-            items: allPodcasts,
-            expiresAt: Date.now() + this.PODCAST_CACHE_TTL_MS,
-        };
-
-        return allPodcasts;
-    }
-
-    /**
      * Get a specific audiobook by ID
      */
     async getAudiobook(audiobookId: string, signal?: AbortSignal) {
@@ -799,24 +729,6 @@ class AudiobookshelfService {
         const response = signal
             ? await this.client!.get(path, { signal })
             : await this.client!.get(path);
-        return response.data;
-    }
-
-    /**
-     * Get a specific podcast by ID (alias for getAudiobook since API is the same)
-     */
-    async getPodcast(podcastId: string) {
-        return this.getAudiobook(podcastId);
-    }
-
-    /**
-     * Get user's progress for an audiobook
-     */
-    async getProgress(audiobookId: string) {
-        await this.ensureInitialized();
-        const response = await this.client!.get(
-            `/api/me/progress/${audiobookId}`,
-        );
         return response.data;
     }
 
@@ -839,14 +751,6 @@ class AudiobookshelfService {
             },
         );
         return response.data;
-    }
-
-    /**
-     * Get stream URL for an audiobook
-     */
-    async getStreamUrl(audiobookId: string): Promise<string> {
-        await this.ensureInitialized();
-        return `${this.baseUrl}/api/items/${audiobookId}/play`;
     }
 
     private createRequestController(
@@ -1190,42 +1094,6 @@ class AudiobookshelfService {
     }
 
     /**
-     * Stream a podcast episode with authentication
-     * For podcasts, we need to get a specific episode ID
-     */
-    async streamPodcastEpisode(podcastId: string, episodeId: string) {
-        await this.ensureInitialized();
-
-        // Get the podcast to find the episode
-        const podcast = await this.getPodcast(podcastId);
-        const episode = podcast.media?.episodes?.find(
-            (ep: any) => ep.id === episodeId,
-        );
-
-        if (!episode) {
-            throw new Error("Episode not found");
-        }
-
-        // Podcast episodes use audioTrack.contentUrl, not audioFile.contentUrl
-        const contentUrl =
-            episode.audioTrack?.contentUrl || episode.audioFile?.contentUrl;
-
-        if (!contentUrl) {
-            throw new Error("No audio file found for this episode");
-        }
-
-        const response = await this.client!.get(contentUrl, {
-            responseType: "stream",
-            timeout: 0,
-        });
-
-        return {
-            stream: response.data,
-            headers: response.headers,
-        };
-    }
-
-    /**
      * Search audiobooks
      */
     async searchAudiobooks(query: string) {
@@ -1234,136 +1102,6 @@ class AudiobookshelfService {
             `/api/search/books?q=${encodeURIComponent(query)}`,
         );
         return response.data.book || [];
-    }
-
-    /**
-     * Sync audiobooks from Audiobookshelf to local database cache
-     * This populates the Audiobook table for full-text search
-     */
-    async syncAudiobooksToCache() {
-        await this.ensureInitialized();
-        logger.debug("[AUDIOBOOKSHELF] Starting audiobook sync to cache...");
-
-        try {
-            // Fetch all audiobooks from Audiobookshelf API
-            const audiobooks = await this.getAllAudiobooks();
-            logger.debug(
-                `[AUDIOBOOKSHELF] Found ${audiobooks.length} audiobooks to sync`,
-            );
-
-            // Map and upsert each audiobook to database
-            let syncedCount = 0;
-            for (const item of audiobooks) {
-                try {
-                    const metadata = item.media?.metadata || {};
-                    const sections = buildSectionsWhenPresent({
-                        durationSeconds: item.media?.duration,
-                        chapters: item.media?.chapters,
-                        audioFiles: item.media?.audioFiles,
-                    });
-
-                    // Extract series information (check both possible formats)
-                    let series: string | null = null;
-                    let seriesSequence: string | null = null;
-
-                    if (
-                        metadata.series &&
-                        Array.isArray(metadata.series) &&
-                        metadata.series.length > 0
-                    ) {
-                        series = metadata.series[0].name || null;
-                        seriesSequence = metadata.series[0].sequence || null;
-                    } else if (metadata.seriesName) {
-                        series = metadata.seriesName;
-                        seriesSequence = metadata.seriesSequence || null;
-                    }
-
-                    await prisma.audiobook.upsert({
-                        where: { id: item.id },
-                        update: {
-                            title: metadata.title || "Untitled",
-                            author:
-                                metadata.authorName || metadata.author || null,
-                            narrator:
-                                metadata.narratorName ||
-                                metadata.narrator ||
-                                null,
-                            description: metadata.description || null,
-                            publishedYear: metadata.publishedYear
-                                ? parseInt(metadata.publishedYear, 10)
-                                : null,
-                            publisher: metadata.publisher || null,
-                            series,
-                            seriesSequence,
-                            duration: item.media?.duration || null,
-                            numTracks: item.media?.numTracks || null,
-                            ...(sections === null ? {} : { sections }),
-                            size: item.media?.size
-                                ? BigInt(item.media.size)
-                                : null,
-                            isbn: metadata.isbn || null,
-                            asin: metadata.asin || null,
-                            language: metadata.language || null,
-                            genres: metadata.genres || [],
-                            tags: item.media?.tags || [],
-                            coverUrl: metadata.coverPath
-                                ? `${this.baseUrl}${metadata.coverPath}`
-                                : null,
-                            audioUrl: `${this.baseUrl}/api/items/${item.id}/play`,
-                            libraryId: item.libraryId || null,
-                            lastSyncedAt: new Date(),
-                        },
-                        create: {
-                            id: item.id,
-                            title: metadata.title || "Untitled",
-                            author:
-                                metadata.authorName || metadata.author || null,
-                            narrator:
-                                metadata.narratorName ||
-                                metadata.narrator ||
-                                null,
-                            description: metadata.description || null,
-                            publishedYear: metadata.publishedYear
-                                ? parseInt(metadata.publishedYear, 10)
-                                : null,
-                            publisher: metadata.publisher || null,
-                            series,
-                            seriesSequence,
-                            duration: item.media?.duration || null,
-                            numTracks: item.media?.numTracks || null,
-                            sections: sections ?? Prisma.DbNull,
-                            size: item.media?.size
-                                ? BigInt(item.media.size)
-                                : null,
-                            isbn: metadata.isbn || null,
-                            asin: metadata.asin || null,
-                            language: metadata.language || null,
-                            genres: metadata.genres || [],
-                            tags: item.media?.tags || [],
-                            coverUrl: metadata.coverPath
-                                ? `${this.baseUrl}${metadata.coverPath}`
-                                : null,
-                            audioUrl: `${this.baseUrl}/api/items/${item.id}/play`,
-                            libraryId: item.libraryId || null,
-                        },
-                    });
-                    syncedCount++;
-                } catch (error) {
-                    logger.error(
-                        `[AUDIOBOOKSHELF] Failed to sync audiobook ${item.id}:`,
-                        error,
-                    );
-                }
-            }
-
-            logger.debug(
-                `[AUDIOBOOKSHELF] Successfully synced ${syncedCount}/${audiobooks.length} audiobooks to cache`,
-            );
-            return { synced: syncedCount, total: audiobooks.length };
-        } catch (error) {
-            logger.error("[AUDIOBOOKSHELF] Audiobook sync failed:", error);
-            throw error;
-        }
     }
 }
 

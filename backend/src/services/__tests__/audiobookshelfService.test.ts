@@ -1,6 +1,5 @@
 import { EventEmitter } from "events";
 import { PassThrough, Readable } from "stream";
-import { Prisma } from "@prisma/client";
 
 const logger = {
     debug: jest.fn(),
@@ -16,15 +15,6 @@ jest.mock("../../utils/logger", () => ({
 const mockGetSystemSettings = jest.fn();
 jest.mock("../../utils/systemSettings", () => ({
     getSystemSettings: (...args: any[]) => mockGetSystemSettings(...args),
-}));
-
-const prisma = {
-    audiobook: {
-        upsert: jest.fn(),
-    },
-};
-jest.mock("../../utils/db", () => ({
-    prisma,
 }));
 
 jest.mock("../../config", () => ({
@@ -97,18 +87,16 @@ describe("audiobookshelf service behavior", () => {
         svc.baseUrl = null;
         svc.apiKey = null;
         svc.initialized = false;
-        svc.podcastCache = null;
         svc.audiobookStreamMapCache?.clear();
 
         mockGetSystemSettings.mockResolvedValue(null);
-        prisma.audiobook.upsert.mockResolvedValue({});
     });
 
     afterAll(() => {
         process.env = originalEnv;
     });
 
-    it("initializes from DB settings and pings successfully", async () => {
+    it("initializes from DB settings and lists libraries", async () => {
         const client = createClient();
         client.get.mockResolvedValue({ status: 200, data: { libraries: [] } });
         mockAxiosCreate.mockReturnValue(client);
@@ -118,7 +106,7 @@ describe("audiobookshelf service behavior", () => {
             audiobookshelfApiKey: "db-key",
         });
 
-        await expect(audiobookshelfService.ping()).resolves.toBe(true);
+        await expect(audiobookshelfService.getLibraries()).resolves.toEqual([]);
 
         expect(mockAxiosCreate).toHaveBeenCalledWith({
             baseURL: "http://abs.local",
@@ -130,7 +118,7 @@ describe("audiobookshelf service behavior", () => {
         expect(client.get).toHaveBeenCalledWith("/api/libraries");
     });
 
-    it("falls back to env settings and handles ping failures", async () => {
+    it("falls back to env settings and propagates library request failures", async () => {
         const client = createClient();
         client.get.mockRejectedValueOnce(new Error("network down"));
         mockAxiosCreate.mockReturnValue(client);
@@ -140,7 +128,9 @@ describe("audiobookshelf service behavior", () => {
         process.env.AUDIOBOOKSHELF_URL = "http://env-abs/";
         process.env.AUDIOBOOKSHELF_API_KEY = "env-key";
 
-        await expect(audiobookshelfService.ping()).resolves.toBe(false);
+        await expect(audiobookshelfService.getLibraries()).rejects.toThrow(
+            "network down",
+        );
         expect(mockAxiosCreate).toHaveBeenCalledWith({
             baseURL: "http://env-abs",
             headers: {
@@ -148,10 +138,6 @@ describe("audiobookshelf service behavior", () => {
             },
             timeout: 30000,
         });
-        expect(logger.error).toHaveBeenCalledWith(
-            "Audiobookshelf connection failed:",
-            expect.any(Error),
-        );
     });
 
     it("throws when Audiobookshelf is explicitly disabled", async () => {
@@ -208,19 +194,6 @@ describe("audiobookshelf service behavior", () => {
             { id: "book-lib", mediaType: "book" },
             { id: "pod-lib", mediaType: "podcast" },
         ]);
-        await expect(
-            audiobookshelfService.getLibraryItems("book-lib"),
-        ).resolves.toEqual([
-            {
-                id: "book-1",
-                media: {
-                    metadata: {
-                        title: "Book 1",
-                        seriesName: "Series One",
-                    },
-                },
-            },
-        ]);
         await expect(audiobookshelfService.getAllAudiobooks()).resolves.toEqual(
             [
                 {
@@ -233,58 +206,6 @@ describe("audiobookshelf service behavior", () => {
                     },
                 },
             ],
-        );
-    });
-
-    it("assembles every page from a paginated library response", async () => {
-        const client = createClient();
-        const svc = audiobookshelfService as any;
-        svc.client = client;
-        svc.baseUrl = "http://abs.local";
-        svc.initialized = true;
-        client.get
-            .mockResolvedValueOnce({
-                data: {
-                    results: [{ id: "book-1" }],
-                    total: 2,
-                    limit: 1,
-                    page: 0,
-                },
-            })
-            .mockResolvedValueOnce({
-                data: {
-                    results: [{ id: "book-2" }],
-                    total: 2,
-                    limit: 1,
-                    page: 1,
-                },
-            })
-            .mockResolvedValueOnce({
-                data: {
-                    results: [{ id: "book-1" }],
-                    total: 2,
-                    limit: 1,
-                    page: 0,
-                },
-            });
-
-        await expect(
-            audiobookshelfService.getLibraryItems("book-lib"),
-        ).resolves.toEqual([{ id: "book-1" }, { id: "book-2" }]);
-        expect(client.get).toHaveBeenNthCalledWith(
-            1,
-            "/api/libraries/book-lib/items",
-            { params: { limit: 0 } },
-        );
-        expect(client.get).toHaveBeenNthCalledWith(
-            2,
-            "/api/libraries/book-lib/items",
-            { params: { limit: 1, page: 1 } },
-        );
-        expect(client.get).toHaveBeenNthCalledWith(
-            3,
-            "/api/libraries/book-lib/items",
-            { params: { limit: 1, page: 0 } },
         );
     });
 
@@ -519,6 +440,9 @@ describe("audiobookshelf service behavior", () => {
         svc.baseUrl = "http://abs.local";
         svc.initialized = true;
         client.get.mockResolvedValueOnce({
+            data: { libraries: [{ id: "book-lib", mediaType: "book" }] },
+        });
+        client.get.mockResolvedValueOnce({
             data: {
                 results: [{ id: "book-1" }],
                 total: 2,
@@ -528,32 +452,11 @@ describe("audiobookshelf service behavior", () => {
         });
 
         await expect(
-            audiobookshelfService.getLibraryItems("book-lib"),
+            audiobookshelfService.getAudiobookListing(),
         ).rejects.toThrow(
             "Audiobookshelf returned an incomplete library items response",
         );
-        expect(client.get).toHaveBeenCalledTimes(1);
-    });
-
-    it("keeps a complete single-page library response unchanged", async () => {
-        const client = createClient();
-        const svc = audiobookshelfService as any;
-        svc.client = client;
-        svc.baseUrl = "http://abs.local";
-        svc.initialized = true;
-        client.get.mockResolvedValueOnce({
-            data: {
-                results: [{ id: "book-1" }],
-                total: 1,
-                limit: 10,
-                page: 0,
-            },
-        });
-
-        await expect(
-            audiobookshelfService.getLibraryItems("book-lib"),
-        ).resolves.toEqual([{ id: "book-1" }]);
-        expect(client.get).toHaveBeenCalledTimes(1);
+        expect(client.get).toHaveBeenCalledTimes(2);
     });
 
     it("rejects a malformed libraries response", async () => {
@@ -597,53 +500,7 @@ describe("audiobookshelf service behavior", () => {
         );
     });
 
-    it("caches podcast responses and tolerates failed podcast libraries", async () => {
-        const client = createClient();
-        const svc = audiobookshelfService as any;
-        svc.client = client;
-        svc.baseUrl = "http://abs.local";
-        svc.initialized = true;
-
-        client.get.mockImplementation(async (url: string) => {
-            if (url === "/api/libraries") {
-                return {
-                    data: {
-                        libraries: [
-                            { id: "pod-lib-a", mediaType: "podcast" },
-                            { id: "pod-lib-b", mediaType: "podcast" },
-                        ],
-                    },
-                };
-            }
-            if (url === "/api/libraries/pod-lib-a/items") {
-                return {
-                    data: {
-                        results: [{ id: "pod-1" }],
-                    },
-                };
-            }
-            if (url === "/api/libraries/pod-lib-b/items") {
-                throw new Error("podcast library failed");
-            }
-            return { data: {} };
-        });
-
-        const first = await audiobookshelfService.getAllPodcasts();
-        expect(first).toEqual([{ id: "pod-1" }]);
-        expect(logger.error).toHaveBeenCalledWith(
-            "Audiobookshelf: failed to load podcast library pod-lib-b",
-            expect.any(Error),
-        );
-
-        const second = await audiobookshelfService.getAllPodcasts();
-        expect(second).toEqual([{ id: "pod-1" }]);
-        expect(client.get).toHaveBeenCalledTimes(3);
-
-        await audiobookshelfService.getAllPodcasts(true);
-        expect(client.get).toHaveBeenCalledTimes(6);
-    });
-
-    it("reads item/progress endpoints and updates progress payload", async () => {
+    it("fetches an audiobook, updates progress, and encodes search terms", async () => {
         const client = createClient();
         const svc = audiobookshelfService as any;
         svc.client = client;
@@ -652,8 +509,6 @@ describe("audiobookshelf service behavior", () => {
 
         client.get
             .mockResolvedValueOnce({ data: { id: "book-1" } })
-            .mockResolvedValueOnce({ data: { id: "book-1" } })
-            .mockResolvedValueOnce({ data: { currentTime: 120 } })
             .mockResolvedValueOnce({ data: { book: [{ id: "search-1" }] } });
         client.patch.mockResolvedValueOnce({ data: { ok: true } });
 
@@ -663,24 +518,11 @@ describe("audiobookshelf service behavior", () => {
             id: "book-1",
         });
         await expect(
-            audiobookshelfService.getPodcast("book-1"),
-        ).resolves.toEqual({
-            id: "book-1",
-        });
-        await expect(
-            audiobookshelfService.getProgress("book-1"),
-        ).resolves.toEqual({
-            currentTime: 120,
-        });
-        await expect(
             audiobookshelfService.updateProgress("book-1", 120, 3600, true),
         ).resolves.toEqual({ ok: true });
         await expect(
             audiobookshelfService.searchAudiobooks("rock & roll"),
         ).resolves.toEqual([{ id: "search-1" }]);
-        await expect(
-            audiobookshelfService.getStreamUrl("book-1"),
-        ).resolves.toBe("http://abs.local/api/items/book-1/play");
 
         expect(client.patch).toHaveBeenCalledWith("/api/me/progress/book-1", {
             currentTime: 120,
@@ -1268,191 +1110,5 @@ describe("audiobookshelf service behavior", () => {
         );
         expect(abortSpy).not.toHaveBeenCalled();
         expectStreamListeners(lifecycle, 0);
-    });
-
-    it("streams podcast episodes and handles missing episodes/files", async () => {
-        const client = createClient();
-        const svc = audiobookshelfService as any;
-        svc.client = client;
-        svc.baseUrl = "http://abs.local";
-        svc.initialized = true;
-
-        const getPodcastSpy = jest.spyOn(audiobookshelfService, "getPodcast");
-        getPodcastSpy.mockResolvedValueOnce({
-            media: {
-                episodes: [
-                    {
-                        id: "ep-1",
-                        audioTrack: { contentUrl: "/api/items/pod/file/88" },
-                    },
-                ],
-            },
-        } as any);
-        client.get.mockResolvedValueOnce({
-            data: { pipe: jest.fn() },
-            headers: { "content-type": "audio/mpeg" },
-        });
-
-        await expect(
-            audiobookshelfService.streamPodcastEpisode("pod-1", "ep-1"),
-        ).resolves.toEqual({
-            stream: expect.any(Object),
-            headers: { "content-type": "audio/mpeg" },
-        });
-
-        getPodcastSpy.mockResolvedValueOnce({
-            media: { episodes: [] },
-        } as any);
-        await expect(
-            audiobookshelfService.streamPodcastEpisode("pod-1", "missing"),
-        ).rejects.toThrow("Episode not found");
-
-        getPodcastSpy.mockResolvedValueOnce({
-            media: {
-                episodes: [{ id: "ep-2" }],
-            },
-        } as any);
-        await expect(
-            audiobookshelfService.streamPodcastEpisode("pod-1", "ep-2"),
-        ).rejects.toThrow("No audio file found for this episode");
-    });
-
-    it("syncs audiobooks into prisma cache and continues on per-item write failures", async () => {
-        const svc = audiobookshelfService as any;
-        svc.client = createClient();
-        svc.baseUrl = "http://abs.local";
-        svc.initialized = true;
-
-        jest.spyOn(
-            audiobookshelfService,
-            "getAllAudiobooks",
-        ).mockResolvedValueOnce([
-            {
-                id: "book-1",
-                libraryId: "lib-1",
-                media: {
-                    duration: 1200,
-                    numTracks: 12,
-                    numChapters: 30,
-                    chapters: [
-                        { title: "First", start: 0, end: 600 },
-                        { title: "Second", start: 600, end: 1200 },
-                    ],
-                    audioFiles: [{ filename: "Book One.m4b", duration: 1200 }],
-                    size: "2048",
-                    tags: ["fiction"],
-                    metadata: {
-                        title: "Book One",
-                        authorName: "Author One",
-                        narratorName: "Narrator One",
-                        publishedYear: "2020",
-                        series: [{ name: "Series A", sequence: "1" }],
-                        coverPath: "/cover/book-1.jpg",
-                    },
-                },
-            },
-            {
-                id: "book-2",
-                libraryId: "lib-2",
-                media: {
-                    metadata: {
-                        title: "Book Two",
-                        seriesName: "Series Two",
-                        seriesSequence: "2",
-                    },
-                },
-            },
-        ] as any);
-
-        prisma.audiobook.upsert
-            .mockResolvedValueOnce({})
-            .mockRejectedValueOnce(new Error("db write failed"));
-
-        const result = await audiobookshelfService.syncAudiobooksToCache();
-        expect(result).toEqual({ synced: 1, total: 2 });
-
-        expect(prisma.audiobook.upsert).toHaveBeenNthCalledWith(
-            1,
-            expect.objectContaining({
-                where: { id: "book-1" },
-                create: expect.objectContaining({
-                    id: "book-1",
-                    title: "Book One",
-                    author: "Author One",
-                    series: "Series A",
-                    seriesSequence: "1",
-                    coverUrl: "http://abs.local/cover/book-1.jpg",
-                    audioUrl: "http://abs.local/api/items/book-1/play",
-                    sections: {
-                        kind: "chapters",
-                        sections: [
-                            { index: 0, title: "First", startSeconds: 0 },
-                            {
-                                index: 1,
-                                title: "Second",
-                                startSeconds: 600,
-                            },
-                        ],
-                    },
-                }),
-            }),
-        );
-        expect(
-            prisma.audiobook.upsert.mock.calls[0][0].create,
-        ).not.toHaveProperty("numChapters");
-        expect(
-            prisma.audiobook.upsert.mock.calls[0][0].update.sections,
-        ).toEqual(prisma.audiobook.upsert.mock.calls[0][0].create.sections);
-    });
-
-    it("preserves stored sections on minified updates and creates them as unknown", async () => {
-        const svc = audiobookshelfService as any;
-        svc.client = createClient();
-        svc.baseUrl = "http://abs.local";
-        svc.initialized = true;
-
-        jest.spyOn(
-            audiobookshelfService,
-            "getAllAudiobooks",
-        ).mockResolvedValueOnce([
-            {
-                id: "book-minified",
-                libraryId: "lib-1",
-                media: {
-                    duration: 1200,
-                    numTracks: 1,
-                    metadata: {
-                        title: "Minified Book",
-                        authorName: "Author One",
-                    },
-                },
-            },
-        ] as any);
-
-        await audiobookshelfService.syncAudiobooksToCache();
-
-        const upsert = prisma.audiobook.upsert.mock.calls[0][0];
-        expect(upsert.update).not.toHaveProperty("sections");
-        expect(upsert.create.sections).toBe(Prisma.DbNull);
-    });
-
-    it("rethrows sync failures when audiobook fetch fails", async () => {
-        const svc = audiobookshelfService as any;
-        svc.client = createClient();
-        svc.baseUrl = "http://abs.local";
-        svc.initialized = true;
-
-        jest.spyOn(
-            audiobookshelfService,
-            "getAllAudiobooks",
-        ).mockRejectedValueOnce(new Error("fetch failed"));
-
-        await expect(
-            audiobookshelfService.syncAudiobooksToCache(),
-        ).rejects.toThrow("fetch failed");
-        expect(logger.error).toHaveBeenCalledWith(
-            "[AUDIOBOOKSHELF] Audiobook sync failed:",
-            expect.any(Error),
-        );
     });
 });

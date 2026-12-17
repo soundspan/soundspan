@@ -222,7 +222,7 @@ Programmatic playlist service behavior is covered by
 | ---------------------------------------- | --------------------- | ------------------------------------------ |
 | `frontend/tests/unit/*.test.ts`          | Unit/logic tests      | `npm --prefix frontend run test:unit`      |
 | `frontend/tests/component/*.test.ts`     | Component regressions | `npm --prefix frontend run test:component` |
-| `frontend/tests/e2e/*.spec.ts`           | E2E smoke/flows       | `npm --prefix frontend run test:e2e`       |
+| `frontend/tests/e2e/*.spec.ts`           | Player layout E2E     | `npm --prefix frontend run test:e2e`       |
 | `frontend/tests/e2e/predeploy/*.spec.ts` | Release-readiness     | `npm --prefix frontend run test:predeploy` |
 
 ## Update Triggers

@@ -58,7 +58,7 @@ These scripts intentionally run outside Jest because they are operator diagnosti
 | ---------------------------------------- | ---------------------------------------------------------------- |
 | `frontend/tests/unit/*.test.ts`          | lightweight unit/logic tests (Node test runner + TS strip-types) |
 | `frontend/tests/component/*.test.ts`     | server-rendered component regressions for targeted UI surfaces   |
-| `frontend/tests/e2e/*.spec.ts`           | high-level smoke and user-flow tests                             |
+| `frontend/tests/e2e/*.spec.ts`           | player layout checks against mocked API responses                |
 | `frontend/tests/e2e/predeploy/*.spec.ts` | release-readiness/predeploy flows                                |
 | `frontend/tests/e2e/fixtures/`           | Playwright helper fixtures                                       |
 
