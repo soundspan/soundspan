@@ -421,7 +421,14 @@ describe("episode subscription and stream lifetime", () => {
             "/private-directory/episode.mp3",
         );
         mockFsStat.mockRejectedValueOnce(new Error("private-read-error"));
-        mockAxiosGet.mockRejectedValueOnce(new Error("private-provider"));
+        mockAxiosGet.mockRejectedValueOnce(
+            Object.assign(
+                new Error(
+                    "private-provider https://example.org/?key=private-address",
+                ),
+                { code: "ENOTFOUND" },
+            ),
+        );
         await streamHandler(req, res);
         expect(res.statusCode).toBe(500);
         const calls = [
@@ -433,7 +440,10 @@ describe("episode subscription and stream lifetime", () => {
         expect(inspect(calls, { depth: null }).includes("private-")).toBe(
             false,
         );
-        expect(mockStreamLog).toHaveBeenCalled();
+        expect(mockStreamLog).toHaveBeenCalledWith("Episode stream failed", {
+            ...req.params,
+            error: expect.objectContaining({ message: "ENOTFOUND" }),
+        });
     });
 
     it("discards work after the browser closes during media lookup", async () => {

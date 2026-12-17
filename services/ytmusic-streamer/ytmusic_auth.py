@@ -22,6 +22,8 @@ from ytmusic_models import DeviceCodePollRequest, DeviceCodeRequest
 from ytmusic_runtime import DATA_PATH, JsonObject, _sanitized_http_error, app, log
 from ytmusicapi import OAuthCredentials
 
+from services.common.logging_utils import log_credential_failure, private_exception
+
 CREDENTIAL_MUTATION_SETTLEMENT_TIMEOUT_SECONDS = 30.0
 _CREDENTIAL_MUTATION_CANCELLATION_LIMIT = 64
 _CREDENTIAL_MUTATION_ERROR_DETAIL = "Credential update temporarily unavailable"
@@ -118,8 +120,9 @@ def _consume_retained_credential_mutation_task(task: asyncio.Task[None]) -> None
         )
         return
     log.warning(
-        "Credential filesystem mutation generation %d failed after timeout",
+        "Credential filesystem mutation generation %d failed after timeout: %s",
         generation,
+        private_exception(error),
     )
 
 
@@ -173,10 +176,10 @@ async def _await_retained_task(task: asyncio.Task[None], cancellation_failure: s
     cancellation = await _wait_for_retained_task(task)
     try:
         task.result()
-    except Exception:
+    except Exception as error:
         if cancellation is None:
             raise
-        log.error(cancellation_failure)
+        log.error("%s: %s", cancellation_failure, private_exception(error))
     if cancellation is not None:
         raise cancellation
 
@@ -225,6 +228,7 @@ async def _credential_mutation(user_id: str) -> AsyncIterator[int]:
             error,
             503,
             _CREDENTIAL_MUTATION_ERROR_DETAIL,
+            class_only=True,
         ) from error
     finally:
         if indeterminate:
@@ -244,6 +248,7 @@ async def _credential_mutation(user_id: str) -> AsyncIterator[int]:
                     error,
                     503,
                     _CREDENTIAL_MUTATION_ERROR_DETAIL,
+                    class_only=True,
                 ) from error
 
 
@@ -258,8 +263,10 @@ async def auth_status(user_id: str = Query(...)) -> JsonObject:
     try:
         _get_ytmusic(user_id)
         return {"authenticated": True}
-    except Exception:
-        log.error("Stored credentials failed to load")
+    except Exception as exc:
+        # The client already logged the cause before mapping it to a 401.
+        if not isinstance(exc, HTTPException) or exc.status_code != 401:
+            log_credential_failure(log, user_id, exc)
         return {
             "authenticated": False,
             "reason": "Stored credentials failed to load",
@@ -340,6 +347,7 @@ async def auth_device_code(req: DeviceCodeRequest) -> JsonObject:
             e,
             500,
             "Failed to initiate device code flow",
+            class_only=True,
         ) from e
 
 
@@ -366,9 +374,10 @@ def _poll_exception(error: Exception) -> JsonObject:
     text = str(error).lower()
     for code in (*_POLL_DELAYS, *_POLL_ERRORS):
         if code in text:
+            log.warning("Device code poll: %s", private_exception(error))
             return _poll_error(code)
     raise _sanitized_http_error(
-        "Device code poll", error, 500, "Failed to poll device code"
+        "Device code poll", error, 500, "Failed to poll device code", class_only=True
     ) from error
 
 
@@ -434,7 +443,7 @@ async def auth_device_code_poll(
         if error.status_code != 409:
             raise
         return _poll_error(None)
-    except Exception:
+    except Exception as error:
         # The provider has completed this exchange. Replaying the code cannot repair it.
-        log.error("Device credentials could not be stored")
+        log.error("Device credentials could not be stored: %s", private_exception(error))
         return _poll_error(None)

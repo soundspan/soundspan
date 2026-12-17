@@ -216,8 +216,10 @@ describe("db connection pool config", () => {
         (role) => {
             const { on, logger } = loadDbModule({ role });
             const payload = {
-                message: "private-marker",
-                target: "private-target",
+                message:
+                    "Invalid `prisma.user.create()` invocation:\n\n{ password: private-invocation }\n\nUnique   constraint failed",
+                params: "private-marker",
+                target: "engine",
             };
             const events = new Map(
                 on.mock.calls.map(([name, handler]) => [name, handler]),
@@ -225,10 +227,16 @@ describe("db connection pool config", () => {
             events.get("error")(payload);
             events.get("warn")(payload);
             expect(logger.error.mock.calls).toEqual([
-                ["Database operation failed"],
+                [
+                    "Database operation failed",
+                    { target: "engine", message: "Unique constraint failed" },
+                ],
             ]);
             expect(logger.warn.mock.calls).toEqual([
-                ["Database client warning"],
+                [
+                    "Database client warning",
+                    { target: "engine", message: "Unique constraint failed" },
+                ],
             ]);
         },
     );

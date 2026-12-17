@@ -27,6 +27,7 @@ from ytmusic_stream import YTDLP_SOCKET_TIMEOUT, _browse_public_bounded, _extrac
 
 from services.common.download_identity import resolve_identity_path
 from services.common.job_registry import JobRegistry
+from services.common.logging_utils import failure_reason
 from services.common.sidecar_runtime_utils import env_int
 
 MUSIC_PATH = Path(os.getenv("MUSIC_PATH", "/music"))
@@ -95,7 +96,7 @@ async def yt_album_search(
         raise
     except Exception as error:
         raise _sanitized_http_error(
-            "Public album search", error, 500, "Album search failed"
+            "Public album search", error, 500, "Album search failed", class_only=True
         ) from error
 
 
@@ -385,15 +386,27 @@ def _download_album_track_sync(
             _cleanup_album_track_temp(tmp_path)
 
 
-def _record_track_failure(job: JsonObject, track: JsonObject) -> None:
+def _log_album_failure(job: JsonObject, reason: str, video_id: str = "") -> None:
+    log.error(
+        "%s browse_id=%s video_id=%s job_id=%s",
+        reason,
+        job["browse_id"],
+        video_id,
+        job.get("job_id"),
+    )
+
+
+def _record_track_failure(job: JsonObject, track: JsonObject, exc: Exception) -> str:
     """Store the track identity and a safe failure reason."""
-    video_id = track.get("videoId") if isinstance(track.get("videoId"), str) else ""
+    video_id = track["videoId"] if isinstance(track.get("videoId"), str) else ""
     title = track.get("title") if isinstance(track.get("title"), str) else ""
-    log.error("YouTube Music album track download failed")
     errors = job.get("errors")
     if isinstance(errors, list):
         errors.append({"video_id": video_id, "title": title, "error": "Track download failed"})
     job["failed"] = int(job.get("failed") or 0) + 1
+    reason = failure_reason("Album download failed", exc)
+    _log_album_failure(job, reason, video_id)
+    return reason
 
 
 def _update_completed_track_progress(job: JsonObject) -> None:
@@ -412,6 +425,7 @@ async def _download_album_tracks(
 ) -> None:
     """Download album tracks sequentially within one job."""
     loop = asyncio.get_running_loop()
+    last_error = None
     for index, track in enumerate(tracks, start=1):
         if _album_tasks.cancelled(job):
             job["status"] = "cancelled"
@@ -432,12 +446,14 @@ async def _download_album_tracks(
         try:
             await loop.run_in_executor(_yt_album_download_executor, work)
             job["downloaded"] = int(job.get("downloaded") or 0) + 1
-        except Exception:
+        except Exception as exc:
             if _album_tasks.cancelled(job):
                 job["status"] = "cancelled"
                 return
-            _record_track_failure(job, track)
+            last_error = _record_track_failure(job, track, exc)
         _update_completed_track_progress(job)
+    if not job.get("downloaded"):
+        job["error"] = last_error
 
 
 def _complete_album_job(job: JsonObject) -> None:
@@ -446,7 +462,6 @@ def _complete_album_job(job: JsonObject) -> None:
         return
     if int(job.get("downloaded") or 0) == 0:
         job["status"] = "failed"
-        job["error"] = "Album download failed"
         return
     job["status"] = "completed"
     job["progress_pct"] = 100.0
@@ -472,15 +487,17 @@ async def _run_yt_album_download_job(
         job["album_artist"] = str(album.get("artist") or "Unknown Artist")
         job["year"] = str(album.get("year") or "")
         job["total_tracks"] = len(tracks)
+        if not tracks:
+            raise ValueError("Album response has no track list")
         await _download_album_tracks(job, tracks, audio_format, quality, music_path)
         _complete_album_job(job)
-    except Exception:
+    except Exception as exc:
         if _album_tasks.cancelled(job):
             job["status"] = "cancelled"
             return
-        log.error("YouTube Music album download failed")
         job["status"] = "failed"
-        job["error"] = "Album download failed"
+        job["error"] = failure_reason("Album download failed", exc)
+        _log_album_failure(job, job["error"])
 
 
 @app.post("/yt/download/album")

@@ -1,7 +1,7 @@
 import { Request, Response, NextFunction } from "express";
 import { logger } from "../utils/logger";
 import { AppError, ErrorCategory } from "../utils/errors";
-import { prismaErrorSummary } from "../utils/prismaErrors";
+import { prismaErrorDiagnostics } from "../utils/prismaErrors";
 import { sendInternalRouteError } from "../utils/routeErrorResponse";
 import { config } from "../config";
 
@@ -21,7 +21,7 @@ export function errorHandler(
     res: Response,
     next: NextFunction,
 ) {
-    const databaseFailure = prismaErrorSummary(err);
+    const databaseFailure = prismaErrorDiagnostics(err);
     if (databaseFailure) {
         log.error("Database request failed", databaseFailure);
         return sendInternalRouteError(res, "Internal server error");

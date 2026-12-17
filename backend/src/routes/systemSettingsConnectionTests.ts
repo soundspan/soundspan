@@ -1,3 +1,4 @@
+import { transportCode } from "../utils/transportCode";
 import { z } from "zod";
 
 const credential = z.string().min(1);
@@ -36,13 +37,18 @@ export const connectionReplies = {
 };
 
 const failureSchema = z.object({
-    code: z.enum(["ECONNREFUSED", "ENOTFOUND"]).optional().catch(undefined),
+    code: z.unknown().optional(),
+    name: z
+        .string()
+        .regex(/^[A-Z][A-Za-z0-9]{2,40}$/)
+        .optional()
+        .catch(undefined),
     response: z
         .object({
             status: z
                 .number()
                 .int()
-                .min(400)
+                .min(100)
                 .max(599)
                 .optional()
                 .catch(undefined),
@@ -55,12 +61,14 @@ const failureSchema = z.object({
         .catch(undefined),
 });
 
-/** Keep only transport fields used to choose a static connection test message. */
+/** Keep only transport fields for diagnostics and static connection test messages. */
 export function readConnectionFailure(cause: unknown) {
     const parsed = failureSchema.safeParse(cause);
     const response = parsed.data?.response;
+    const code = transportCode(parsed.data);
     return {
-        code: parsed.data?.code,
+        code,
+        name: code === undefined && !response ? parsed.data?.name : undefined,
         status: response?.status,
         invalidLastFmKey: response?.data === true,
     };

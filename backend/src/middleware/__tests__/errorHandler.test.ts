@@ -116,7 +116,9 @@ describe("errorHandler middleware", () => {
             const res = createResponse();
             const metadata = { name: "PrismaClientValidationError" };
             const error = Object.assign(
-                new Error("private-invocation"),
+                new Error(
+                    "Invalid `prisma.user.create()` invocation:\n\n{ password: private-invocation }\n\nUnique   constraint failed",
+                ),
                 metadata,
             );
 
@@ -127,7 +129,14 @@ describe("errorHandler middleware", () => {
                 error: "Internal server error",
             });
             expect(mockLoggerError.mock.calls).toEqual([
-                ["Database request failed", metadata],
+                [
+                    "Database request failed",
+                    {
+                        ...metadata,
+                        message: "Unique constraint failed",
+                        stack: expect.stringMatching(/^    at /),
+                    },
+                ],
             ]);
         },
     );

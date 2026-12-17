@@ -381,6 +381,9 @@ jobs:
       - name: Run AIO image hardening tests
         run: pytest tests/ -q
 
+      - name: Run shared sidecar helper tests
+        run: pytest services/common/tests -q
+
       - name: Run shared Python quality checks
         run: npm run verify:python-quality
 

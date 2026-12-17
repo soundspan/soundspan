@@ -28,6 +28,7 @@ from services.common.download_paths import (
 from services.common.download_paths import (
     sanitize_download_relative_path as _sanitize_download_relative_path,
 )
+from services.common.logging_utils import exception_diagnostics, redact_diagnostic
 from services.common.sidecar_runtime_utils import env_float
 
 __all__ = (
@@ -191,9 +192,9 @@ def _finalize_flac_download(
             converted_path = extract_flac(tmp_path)
         except (FFmpegError, FileNotFoundError) as error:
             log.warning(
-                "FLAC extraction failed for track %s: %s; saving original download",
+                "FLAC extraction failed for track %s: %s: %s; saving original download",
                 track_id,
-                error,
+                *exception_diagnostics(error)[:2],
             )
             return _fallback_flac_download(
                 tmp_path,
@@ -209,10 +210,10 @@ def _finalize_flac_download(
             )
         except ValueError as error:
             log.warning(
-                "FLAC extraction returned an unsafe path for track %s: %s; "
+                "FLAC extraction returned an unsafe path for track %s: %s: %s; "
                 "saving original download",
                 track_id,
-                error,
+                *exception_diagnostics(error)[:2],
             )
             return _fallback_flac_download(
                 tmp_path,
@@ -349,7 +350,8 @@ def _unlink_staged_path(path: Path, track_id: int) -> None:
     try:
         path.unlink(missing_ok=True)
     except OSError as error:
-        log.warning("Could not clean staged artifact for track %s: %s", track_id, error)
+        name, message, _ = exception_diagnostics(error)
+        log.warning("Could not clean staged artifact track_id=%s: %s: %s", track_id, name, message)
 
 
 def _install_converted_flac_download(
@@ -402,7 +404,8 @@ def _fetch_download_cover(album: Any, track_id: int) -> tuple[bool, bytes | None
     try:
         return True, cast(bytes, Cover(album.cover).fetch_data())
     except Exception as error:
-        log.warning("Failed to embed metadata for track %s: %s", track_id, error)
+        name, message, _ = exception_diagnostics(error)
+        log.warning("Failed to embed metadata track_id=%s: %s: %s", track_id, name, message)
         return False, None
 
 
@@ -434,7 +437,8 @@ def _embed_download_metadata(
             comment=f"tidal:{track_id}",
         )
     except Exception as error:
-        log.warning("Failed to embed metadata for track %s: %s", track_id, error)
+        name, message, _ = exception_diagnostics(error)
+        log.warning("Failed to embed metadata track_id=%s: %s: %s", track_id, name, message)
 
 
 def _install_download_with_metadata(
@@ -721,10 +725,10 @@ async def _download_album_tracks(
             results.append(result)
         except Exception as error:
             log.error(
-                "Failed to download track %s (%s): %s",
+                "Failed to download track_id=%s title=%s: %s: %s",
                 track.id,
-                track.title,
-                error,
+                redact_diagnostic(track.title),
+                *exception_diagnostics(error)[:2],
             )
             errors.append(
                 {

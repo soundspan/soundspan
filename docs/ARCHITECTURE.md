@@ -270,7 +270,7 @@ The sidecar call blocks until the file is written, so the route answers `202` as
 
 ### Gap-Fill Playback (YouTube Music)
 
-The sign-in sidecar returns device codes only to the caller. It records fixed events for credential changes and retries. The shared streaming error helper logs a fixed message and HTTP status. Keep request bodies, provider replies, query strings and credential file contents out of diagnostics.
+The sign-in sidecar returns device codes only to the caller. It records credential changes and retries with the error class and numeric status, never the error message. The shared error helper logs the HTTP status, the operation, the error class and, outside sign-in and search paths, a redacted message. Keep request bodies, query strings and credential file contents out of diagnostics.
 
 Install the YouTube Music sidecar before the backend. Roll back the backend first. The backend calls the internal `POST /auth/device-code/exchange` endpoint to obtain a grant without creating a listener session. It encrypts the grant in `UserSettings.ytMusicOAuthJson` before calling `POST /auth/restore`. The sidecar also accepts `POST /auth/device-code/poll` for API processes that install credentials during the exchange.
 
@@ -557,5 +557,5 @@ The worker process runs an event-loop stall watchdog (`services/workerEventLoopM
 - **Frontend API boundary:** `frontend/lib/api.ts` — all HTTP calls go through here. The `ApiClient` is composed from an abstract `ApiClientCore` (`frontend/lib/api/core.ts`, holding the token/URL/`request` plumbing) plus per-domain mixin modules under `frontend/lib/api/` (library, playlists, media, discover, downloads, podcasts, audiobooks, vibe, ytmusic, youtube, tidal, etc.); `api.ts` re-exports the shared response types and the `api` singleton, so consumers keep calling `api.<method>()` unchanged
 - **Backend config:** `backend/src/config.ts` — Zod-validated env vars
 - Use Prisma for database access. [AGENTS.md](../AGENTS.md#repository-specific-rules) defines the permitted SQL exceptions and verification requirements.
-- Use shared logging helpers (`frontend/lib/logger.ts`, `backend/src/utils/logger.ts`, `services/common/logging_utils.py`). The API and workers register Prisma event handlers when constructing the shared client. Database warnings and errors use fixed messages. Optional development query timing excludes SQL, targets and argument values.
+- Use shared logging helpers (`frontend/lib/logger.ts`, `backend/src/utils/logger.ts`, `services/common/logging_utils.py`). The API and workers register Prisma event handlers when constructing the shared client. Database warnings and errors log a fixed event name, the operation target and the reason. The reason masks quoted values and redacts URLs, credentials and email addresses. Optional development query timing logs the SQL text of slow queries and never logs argument values.
 - **DCLAP provider boundary:** `services/vibe-provider-dclap/http_server.py` — authenticated HTTP-only embedding and space-identity contract

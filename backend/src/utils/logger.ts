@@ -1,4 +1,4 @@
-import { prismaErrorSummary } from "./prismaErrors";
+import { prismaErrorDiagnostics } from "./prismaErrors";
 
 /** Minimum severity for a log destination. */
 export type LogLevel = "debug" | "info" | "warn" | "error" | "silent";
@@ -49,7 +49,7 @@ function shouldLog(level: LogLevel): boolean {
 }
 
 function normalizeError(value: unknown): unknown {
-    const summary = prismaErrorSummary(value);
+    const summary = prismaErrorDiagnostics(value);
     if (summary) return summary;
     if (!(value instanceof Error)) return value;
     return { name: value.name, message: value.message, stack: value.stack };
@@ -64,7 +64,7 @@ function normalizeArgument(value: unknown): unknown {
     ) {
         return normalizeError(value);
     }
-    const summary = prismaErrorSummary(value);
+    const summary = prismaErrorDiagnostics(value);
     if (summary) return summary;
 
     // Only traverse the immediate fields of a log context, never arbitrary object graphs.

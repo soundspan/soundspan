@@ -25,6 +25,7 @@ from tidal_downloads import (
 from tidal_runtime import JsonObject, TidalAPIProtocol, _sanitized_http_error, app, log
 from tiddl.core.utils import parse_track_stream
 
+from services.common.logging_utils import exception_diagnostics
 from services.common.sidecar_runtime_utils import build_stream_proxy_client
 
 _STREAM_ERRORS = (httpx.HTTPError, httpx.StreamError, httpx.ReadError)
@@ -176,7 +177,11 @@ async def _open_dash_attempt(track_id: int, url: str) -> tuple[httpx.AsyncClient
         return client, response
     except _STREAM_ERRORS as error:
         await client.aclose()
-        log.error("DASH first segment request failed for track %s: %s", track_id, error)
+        log.error(
+            "DASH first segment request failed for track %s: %s: %s",
+            track_id,
+            *exception_diagnostics(error)[:2],
+        )
         raise HTTPException(status_code=502, detail="Failed to fetch TIDAL DASH stream") from error
 
 
@@ -255,11 +260,11 @@ async def _yield_later_dash_segments(
                 yield chunk
         except _STREAM_ERRORS as error:
             log.warning(
-                "DASH segment %d/%d fetch failed for track %s: %s",
+                "DASH segment %d/%d fetch failed for track %s: %s: %s",
                 index,
                 len(dash_urls),
                 track_id,
-                error,
+                *exception_diagnostics(error)[:2],
             )
             return
         finally:
@@ -279,7 +284,11 @@ async def _dash_concat_stream(
             async for chunk in _yield_response_bytes(first_response):
                 yield chunk
         except _STREAM_ERRORS as error:
-            log.warning("DASH first segment stream failed for track %s: %s", track_id, error)
+            log.warning(
+                "DASH first segment stream failed for track %s: %s: %s",
+                track_id,
+                *exception_diagnostics(error)[:2],
+            )
             return
         await first_response.aclose()
         async for chunk in _yield_later_dash_segments(client, dash_urls, track_id):
@@ -301,7 +310,11 @@ async def _open_direct_attempt(
         return client, upstream
     except _STREAM_ERRORS as error:
         await client.aclose()
-        log.error(f"Upstream stream request failed for track {track_id}: {error}")
+        log.error(
+            "Upstream stream request failed for track %s: %s: %s",
+            track_id,
+            *exception_diagnostics(error)[:2],
+        )
         raise HTTPException(status_code=502, detail="Failed to fetch TIDAL stream") from error
 
 
@@ -355,7 +368,11 @@ async def _proxy_stream(
         async for chunk in _yield_response_bytes(upstream):
             yield chunk
     except _STREAM_ERRORS as error:
-        log.warning(f"Upstream read error during stream for track {track_id}: {error}")
+        log.warning(
+            "Upstream read error during stream for track %s: %s: %s",
+            track_id,
+            *exception_diagnostics(error)[:2],
+        )
     finally:
         await upstream.aclose()
         await client.aclose()

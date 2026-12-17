@@ -12,6 +12,7 @@ from ytmusic_runtime import JsonObject, _sanitized_http_error, app, log
 from ytmusic_stream import BROWSE_TIMEOUT, _browse_public_bounded, _validate_video_id
 from ytmusicapi.exceptions import YTMusicServerError
 
+from services.common.logging_utils import exception_diagnostics
 from services.common.sidecar_runtime_utils import env_int
 
 _AUTO_PLAYLIST_PREFIXES = ("RDTMAK", "RDEM", "RDAMPL", "RDAuto", "RDCLAK", "RDAO")
@@ -99,8 +100,11 @@ def _drain_library_playlist_provider_executor(
     """Drain the provider executor and report completion to the event loop."""
     try:
         _library_playlist_provider_executor.shutdown(wait=True, cancel_futures=True)
-    except Exception:
-        log.exception("YouTube Music library-playlist provider executor drain failed")
+    except Exception as error:
+        log.error(
+            "YouTube Music library-playlist provider executor drain failed: %s: %s",
+            *exception_diagnostics(error)[:2],
+        )
     finally:
         try:
             loop.call_soon_threadsafe(drained.set)

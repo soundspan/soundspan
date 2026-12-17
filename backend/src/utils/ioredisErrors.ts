@@ -28,11 +28,31 @@ export function redisConnectionFailure(error: unknown) {
     return SOCKET_CODES.find((code) => message.includes(code)) ?? null;
 }
 
+const clientErrors = new Set([
+    "SocketClosedUnexpectedlyError",
+    "ConnectionTimeoutError",
+    "SocketTimeoutError",
+    "ClientClosedError",
+    "ClientOfflineError",
+    "DisconnectsClientError",
+    "ReconnectStrategyError",
+    "MaxRetriesPerRequestError",
+]);
+
 /** Report a fixed Redis diagnostic category without exposing addresses or commands. */
 export function redisFailureReason(error: unknown) {
     if (error instanceof Error && "code" in error) {
         const code = DIAGNOSTIC_CODES.find((value) => value === error.code);
         if (code) return code;
     }
-    return redisConnectionFailure(error) ?? "unknown";
+    const connection = redisConnectionFailure(error);
+    if (connection) return connection;
+    const message = error instanceof Error ? error.message : error;
+    const reply =
+        typeof message === "string"
+            ? /^[A-Z]{2,20}(?=\s|$)/.exec(message)?.[0]
+            : undefined;
+    if (reply) return reply;
+    const name = error instanceof Error ? error.constructor?.name : undefined;
+    return name && clientErrors.has(name) ? name : "unknown";
 }

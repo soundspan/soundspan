@@ -145,8 +145,10 @@ describe("redisClient", () => {
         handlers.error(
             Object.assign(new Error("private-fixture"), { code: "EPIPE" }),
         );
+        handlers.error(new Error("READONLY private-key"));
         expect(mockRedisLoggerError.mock.calls).toEqual([
             ["Redis error", { reason: "EPIPE" }],
+            ["Redis error", { reason: "READONLY" }],
         ]);
     });
 

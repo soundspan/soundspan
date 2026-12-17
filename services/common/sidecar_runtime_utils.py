@@ -21,7 +21,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.requests import Request
 
 from . import environment as _environment
-from .logging_utils import install_request_log_filters
+from .logging_utils import exception_diagnostics, install_request_log_filters, redact_diagnostic
 
 DEFAULT_STREAM_CONNECT_TIMEOUT = 30.0
 DEFAULT_STREAM_READ_TIMEOUT = 300.0
@@ -179,13 +179,21 @@ def sanitized_http_error(
     exc: Exception,
     status: int,
     detail: str,
+    *,
+    class_only: bool = False,
 ) -> HTTPException:
-    """Log only the caller's fixed public message and HTTP status.
-
-    Operation labels can contain queries or URLs. Provider exceptions can also
-    carry credentials in their arguments, chained errors and tracebacks.
-    """
-    logger.error("HTTP %d: %s", status, detail)
+    """Log a bounded cause while returning only the fixed public detail."""
+    name, message, frames = exception_diagnostics(exc, class_only=class_only)
+    logger.log(
+        logging.ERROR if status >= 500 else logging.WARNING,
+        "HTTP %d: %s (%s) %s%s%s",
+        status,
+        detail,
+        redact_diagnostic(operation, 80),
+        name,
+        ": " + message if message else "",
+        "\n" + frames if frames else "",
+    )
     return HTTPException(status_code=status, detail=detail)
 
 

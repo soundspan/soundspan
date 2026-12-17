@@ -40,6 +40,18 @@ import {
 } from "../services/systemSettingsQueueCleaner";
 const router = Router();
 const settingsLog = logger.child("SystemSettings");
+function logConnectionFailure(provider: string, error: unknown) {
+    const failure = readConnectionFailure(error);
+    const { code, status } = failure;
+    settingsLog.error("Connection test failed", {
+        provider,
+        code,
+        status,
+        ...(failure.name ? { name: failure.name } : {}),
+    });
+    return failure;
+}
+
 const WEBHOOK_NAME_ALIASES = [BRAND_NAME];
 const WEBHOOK_URL_ALIASES = [BRAND_SLUG];
 /** Shared validation message for admin outbound connection-test URLs. */
@@ -630,7 +642,7 @@ router.post("/test-lidarr", async (req, res) => {
             version,
         });
     } catch (error) {
-        settingsLog.error("Connection test failed", { provider: "lidarr" });
+        logConnectionFailure("lidarr", error);
         const details = lidarrTestFailureDetails(error);
 
         sendInternalRouteError(res, "Failed to connect to Lidarr", { details });
@@ -696,8 +708,8 @@ router.post("/test-openai", async (req, res) => {
             message: "OpenAI connection successful",
             model: connectionReplies.openai.parse(response.data).model,
         });
-    } catch {
-        settingsLog.error("Connection test failed", { provider: "openai" });
+    } catch (error) {
+        logConnectionFailure("openai", error);
         sendInternalRouteError(res, "Failed to connect to OpenAI");
     }
 });
@@ -760,8 +772,7 @@ router.post("/test-fanart", async (req, res) => {
             message: "Fanart.tv connection successful",
         });
     } catch (error) {
-        settingsLog.error("Connection test failed", { provider: "fanart" });
-        const failure = readConnectionFailure(error);
+        const failure = logConnectionFailure("fanart", error);
         if (failure.status === 401) {
             sendRouteError(res, 502, "Invalid Fanart.tv API key");
         } else {
@@ -835,8 +846,7 @@ router.post("/test-lastfm", async (req, res) => {
             sendInternalRouteError(res, "Unexpected response from Last.fm");
         }
     } catch (error) {
-        settingsLog.error("Connection test failed", { provider: "lastfm" });
-        const failure = readConnectionFailure(error);
+        const failure = logConnectionFailure("lastfm", error);
         if (failure.status === 403 || failure.invalidLastFmKey) {
             sendRouteError(res, 502, "Invalid Last.fm API key");
         } else {
@@ -903,10 +913,7 @@ router.post("/test-audiobookshelf", async (req, res) => {
                 .libraries.length,
         });
     } catch (error) {
-        settingsLog.error("Connection test failed", {
-            provider: "audiobookshelf",
-        });
-        const failure = readConnectionFailure(error);
+        const failure = logConnectionFailure("audiobookshelf", error);
         if (failure.status === 401 || failure.status === 403) {
             sendRouteError(res, 502, "Invalid Audiobookshelf API key");
         } else {
@@ -973,18 +980,16 @@ router.post("/test-soulseek", async (req, res) => {
                 soulseekUsername: username,
                 isConnected: true,
             });
-        } catch {
-            settingsLog.error("Connection test failed", {
-                provider: "soulseek",
-            });
+        } catch (error) {
+            logConnectionFailure("soulseek", error);
             sendRouteError(
                 res,
                 502,
                 "Invalid Soulseek credentials or connection failed",
             );
         }
-    } catch {
-        settingsLog.error("Connection test failed", { provider: "soulseek" });
+    } catch (error) {
+        logConnectionFailure("soulseek", error);
         sendInternalRouteError(res, "Failed to test Soulseek connection");
     }
 });
@@ -1063,14 +1068,12 @@ router.post("/test-spotify", async (req, res) => {
                 });
                 sendRouteError(res, 502, "Invalid Spotify credentials");
             }
-        } catch {
-            settingsLog.error("Connection test failed", {
-                provider: "spotify",
-            });
+        } catch (error) {
+            logConnectionFailure("spotify", error);
             sendRouteError(res, 502, "Invalid Spotify credentials");
         }
-    } catch {
-        settingsLog.error("Connection test failed", { provider: "spotify" });
+    } catch (error) {
+        logConnectionFailure("spotify", error);
         sendInternalRouteError(res, "Failed to test Spotify credentials");
     }
 });
@@ -1125,8 +1128,8 @@ router.post("/test-tidal", async (req, res) => {
             details:
                 "Use the TIDAL settings panel to authenticate via device authorization.",
         });
-    } catch {
-        settingsLog.error("Connection test failed", { provider: "tidal" });
+    } catch (error) {
+        logConnectionFailure("tidal", error);
         sendInternalRouteError(res, "Failed to test TIDAL connection");
     }
 });

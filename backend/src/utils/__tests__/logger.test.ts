@@ -342,13 +342,15 @@ describe("logger", () => {
         const failure = {
             name,
             errorCode: "P1001",
-            message: "private-invocation",
+            message:
+                "Invalid `prisma.user.create()` invocation:\n\n{ password: private-invocation }\n\nUnique   constraint failed",
         };
         logger.error("Connection failed", failure, { failure });
         logger.error("Connection failed", { failure });
         expect(consoleError.mock.calls[0]?.[2]).toEqual({
             name,
             code: "P1001",
+            message: "Unique constraint failed",
         });
         expect(
             JSON.stringify(consoleError.mock.calls).includes(
@@ -356,7 +358,11 @@ describe("logger", () => {
             ),
         ).toBe(false);
         expect(consoleError.mock.calls[1]?.[2]).toEqual({
-            failure: { name, code: "P1001" },
+            failure: {
+                name,
+                code: "P1001",
+                message: "Unique constraint failed",
+            },
         });
     });
 
@@ -370,16 +376,22 @@ describe("logger", () => {
         const { logger, consoleError } = loadLoggerModule({
             logLevel: "debug",
         });
-        const failure = Object.assign(new Error("private-argument"), {
-            name,
-            code: "P2002",
-            meta: { query: "private-query" },
-        });
+        const failure = Object.assign(
+            new Error(
+                "Invalid `prisma.user.create()` invocation:\n\n{ password: private-argument }\n\nUnique   constraint failed",
+            ),
+            {
+                name,
+                code: "P2002",
+                meta: { query: "private-query" },
+            },
+        );
         logger.error("Query failed", failure);
         logger.child("Worker").error("Write failed", { error: failure });
         const output = JSON.stringify(consoleError.mock.calls);
         expect(output.includes("private-")).toBe(false);
         expect(output).toContain("P2002");
+        expect(output).toContain("Unique constraint failed");
         expect(output).toContain(name);
     });
 
@@ -387,10 +399,15 @@ describe("logger", () => {
         const { logger, consoleError } = loadLoggerModule();
         logger.error(
             "Query failed",
-            Object.assign(new Error("private-message"), {
-                name: "PrismaClientKnownRequestError",
-                code: "P2002-private-code",
-            }),
+            Object.assign(
+                new Error(
+                    "Invalid `prisma.user.create()` invocation:\n\n{ password: private-message }\n\nUnique   constraint failed",
+                ),
+                {
+                    name: "PrismaClientKnownRequestError",
+                    code: "P2002-private-code",
+                },
+            ),
         );
         expect(
             JSON.stringify(consoleError.mock.calls).includes("private-"),

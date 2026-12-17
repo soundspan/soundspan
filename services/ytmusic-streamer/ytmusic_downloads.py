@@ -20,6 +20,7 @@ from ytmusic_runtime import _USER_AGENT, JsonObject, app, log
 from ytmusic_stream import YTDLP_SOCKET_TIMEOUT, _extract_pacer
 
 from services.common.job_registry import JobRegistry
+from services.common.logging_utils import failure_reason
 from services.common.sidecar_runtime_utils import env_int
 
 # Default destination for /yt/ downloads inside the shared music volume.
@@ -197,14 +198,14 @@ async def _run_yt_download_job(
             quality,
             output_dir,
         )
-    except Exception:
+    except Exception as exc:
         if _video_tasks.cancelled(job):
             job["status"] = "cancelled"
             job["error"] = None
             return
-        log.error("YouTube download failed")
         job["status"] = "failed"
-        job["error"] = "YouTube download failed"
+        job["error"] = failure_reason("YouTube download failed", exc)
+        log.error("%s video_id=%s job_id=%s", job["error"], job["video_id"], job.get("job_id"))
 
 
 def _existing_video(req: YtDownloadRequest, output_dir: str) -> JsonObject | None:

@@ -11,6 +11,8 @@ from tidal_runtime import JsonObject, _build_api, _sanitized_http_error, app, lo
 from tidal_serializers import _tidal_image_url
 from tiddl.core.api import ApiError
 
+from services.common.logging_utils import private_exception
+
 _BATCH_SEARCH_MAX_QUERIES = 50
 _BATCH_SEARCH_CONCURRENCY = 5
 
@@ -103,7 +105,7 @@ async def search(
     except ApiError as error:
         status_code = error.status if hasattr(error, "status") else 500
         raise _sanitized_http_error(
-            "TIDAL search", error, status_code, "TIDAL search failed"
+            "TIDAL search", error, status_code, "TIDAL search failed", class_only=True
         ) from error
 
 
@@ -126,6 +128,7 @@ async def user_search(
             error,
             getattr(error, "status", 500),
             "TIDAL search failed",
+            class_only=True,
         ) from error
 
 
@@ -153,8 +156,8 @@ async def _run_batch_search_query(
             for track in results.tracks.items[: query.limit]
         ]
         return {"query": query.query, "results": tracks}
-    except Exception:
-        log.warning("TIDAL batch search item failed")
+    except Exception as error:
+        log.warning("TIDAL batch search item failed: %s", private_exception(error))
         return {"query": query.query, "results": []}
 
 
@@ -201,7 +204,7 @@ async def user_get_track(
         }
     except ApiError as error:
         raise _sanitized_http_error(
-            f"TIDAL track lookup {track_id}",
+            f"TIDAL track lookup track_id={track_id}",
             error,
             getattr(error, "status", 500),
             "TIDAL track lookup failed",

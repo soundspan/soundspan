@@ -217,6 +217,7 @@ Individual assignments and backfills use the same score writer. Each transaction
 | `backend/src/services/playbackTrace.ts` | Playback telemetry |
 | `backend/src/services/podcastCache.ts` | Core |
 | `backend/src/services/podcastDownload.ts` | Bounded episode downloads, file validation and cache cleanup |
+| `backend/src/services/podcastErrors.ts` | Podcast error classes and log-safe failure details |
 | `backend/src/services/podcastFeedFields.ts` | Shared feed and episode field projection |
 | `backend/src/services/podcastFeedRefresh.ts` | Conditional RSS refresh and episode insertion |
 | `backend/src/services/podcastListenerState.ts` | Subscription checks, progress saves and atomic unsubscribe |

@@ -421,10 +421,10 @@ Quality visibility workflow:
 | Backend Tests + Coverage               | **Yes**      | Backend Jest tests plus coverage summary and artifacts. The summary step fails the job below the `COVERAGE_*_MIN` floors unless `CI_ENFORCE_TEST_GATE` is `false`.                                                                                                                                                    |
 | Backend PostgreSQL Integration         | Configurable | The analyzer queue-claim PostgreSQL test, a typecheck of `backend/tests-integration/`, and the backend real-PostgreSQL Jest suites, all against a pgvector service container. See [Backend PostgreSQL integration](#backend-postgresql-integration).                                                                  |
 | Frontend Quality Visibility            | **PRs** | ESLint with the enforced 164-warning ceiling, Next build, targeted unit coverage, component tests and [required Chromium journeys](#required-chromium-journeys). Pushes and manual runs follow the configurable setting. |
-| Python Sidecar Tests (matrix)          | Configurable | The four sidecar `pytest` suites. The root AIO image-hardening suite runs in Python Quality and is also included by local `npm run verify:python`.                                                                                                                                                                    |
+| Python Sidecar Tests (matrix)          | Configurable | The four sidecar `pytest` suites. The shared helper suite and the root AIO image-hardening suite run in Python Quality. Local `npm run verify:python` includes both.                                                                                                                                                                    |
 | Backend Typecheck / Frontend Typecheck | **Yes**      | Standalone TypeScript checks.                                                                                                                                                                                                                                                                                         |
 | Helm Chart Visibility                  | Configurable | Helm lint and render assertions.                                                                                                                                                                                                                                                                                      |
-| Python Quality                         | **Yes**      | Root AIO image-hardening tests, `ruff check`, `ruff format --check`, the aggregate `mypy` run, and four per-sidecar `mypy` runs that avoid top-level module collisions.                                                                                                                                               |
+| Python Quality                         | **Yes**      | Root AIO image-hardening tests, the shared sidecar helper tests (`services/common/tests`), `ruff check`, `ruff format --check`, the aggregate `mypy` run, and four per-sidecar `mypy` runs that avoid top-level module collisions.                                                                                                                                               |
 | Enforcement Gates                      | **Yes**      | Route-error canonicalization, the source-file-size ratchet, the environment-variable documentation and deployment parity ratchet, the source-scrape ratchet, the routes README index check, and npm override staleness, each with its self-test; the infrastructure and release helper tests (`npm run check:infra-release:test`); Dockerfile hygiene; and the 130-use hardcoded-hex baseline. The companion Enforcement Gates Build job runs the [media metadata contract](#media-metadata-contract), [federation SQL](#federation-sql), [changed-function checks](#changed-functions), OpenAPI route synchronization and repository-wide Prettier checks. Local `npm run verify:gates` runs the checks from both jobs. |
 
 Configurable jobs set `continue-on-error` unless the repository variable
@@ -527,6 +527,9 @@ Python sidecar `pytest` suites exist for all four sidecars:
 - `services/vibe-provider-dclap/tests/`
 - `services/tidal-streamer/tests/`
 - `services/ytmusic-streamer/tests/`
+
+Tests for the helpers that sidecars share live in `services/common/tests/`.
+The `Python Quality` job runs them.
 
 Release-gated long-audio suites live separately under:
 

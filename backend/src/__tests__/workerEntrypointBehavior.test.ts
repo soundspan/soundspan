@@ -634,7 +634,12 @@ describe("worker entrypoint behavior", () => {
             name: "PrismaClientKnownRequestError",
             code: "P2002",
         };
-        const error = Object.assign(new Error("private-invocation"), metadata);
+        const error = Object.assign(
+            new Error(
+                "Invalid `prisma.user.create()` invocation:\n\n{ password: private-invocation }\n\nUnique   constraint failed",
+            ),
+            metadata,
+        );
 
         getProcessHandler("unhandledRejection")(error, Promise.resolve());
         getProcessHandler("uncaughtException")(error);
@@ -642,11 +647,19 @@ describe("worker entrypoint behavior", () => {
 
         expect(logger.error).toHaveBeenCalledWith(
             "Unhandled Promise Rejection:",
-            metadata,
+            {
+                ...metadata,
+                message: "Unique constraint failed",
+                stack: expect.stringMatching(/^    at /),
+            },
         );
         expect(logger.error).toHaveBeenCalledWith(
             "Uncaught Exception - initiating graceful worker shutdown:",
-            metadata,
+            {
+                ...metadata,
+                message: "Unique constraint failed",
+                stack: expect.stringMatching(/^    at /),
+            },
         );
     });
 

@@ -1,3 +1,5 @@
+import { transportCode } from "../utils/transportCode";
+import { RSSFeedError, podcastError } from "./podcastErrors";
 import Parser from "rss-parser";
 import axios, { type AxiosResponse } from "axios";
 import { logger } from "../utils/logger";
@@ -44,27 +46,6 @@ function destroyFeedBody(body: unknown): void {
     }
 }
 
-// Only application-owned messages may cross the feed boundary.
-type FeedFailure =
-    | "Too many redirects"
-    | "Redirect without a Location header"
-    | "Invalid or private feed redirect target"
-    | "Invalid or private feed URL"
-    | "Podcast feed exceeds maximum size"
-    | "Podcast feed exceeds maximum episode count"
-    | "Feed response body is not readable"
-    | "Feed response was aborted"
-    | "request timed out"
-    | "Unknown feed error"
-    | `Status code ${number}`;
-
-class RSSFeedError extends Error {
-    constructor(reason: FeedFailure) {
-        super(`Failed to parse podcast feed: ${reason}`);
-        this.name = "RSSFeedError";
-    }
-}
-
 function feedFailure(error: unknown): RSSFeedError {
     if (axios.isAxiosError(error)) {
         destroyFeedBody(error.response?.data);
@@ -77,10 +58,12 @@ function feedFailure(error: unknown): RSSFeedError {
         ) {
             return new RSSFeedError(`Status code ${status}`);
         }
-        if (error.code === "ECONNABORTED" || error.code === "ETIMEDOUT") {
-            return new RSSFeedError("request timed out");
-        }
     }
+    const code = transportCode(error);
+    if (code === "ECONNABORTED" || code === "ETIMEDOUT") {
+        return new RSSFeedError("request timed out");
+    }
+    if (code) return new RSSFeedError(`request failed: ${code}`);
     return new RSSFeedError("Unknown feed error");
 }
 
@@ -343,6 +326,7 @@ class RSSParserService {
         feedUrl: string,
         options: RSSFeedRequestOptions = {},
     ): Promise<ParsedPodcastFeed> {
+        let parsing = false;
         try {
             const safeFeedUrl = await resolveSafeOutboundUrl(feedUrl);
             if (!safeFeedUrl) {
@@ -360,7 +344,9 @@ class RSSParserService {
             }
 
             const feedBody = await this.readFeedBody(response);
+            parsing = true;
             const feed = await this.createParser().parseString(feedBody);
+            parsing = false;
             const items = this.getBoundedFeedItems(feed);
             const podcast = this.parsePodcast(feed);
 
@@ -385,6 +371,7 @@ class RSSParserService {
                 error instanceof RSSFeedError
             )
                 throw error;
+            if (parsing) throw new RSSFeedError("invalid feed XML");
             throw feedFailure(error);
         }
     }
@@ -392,8 +379,8 @@ class RSSParserService {
     private parseEpisodes(items: any[], podcast: RSSPodcast): ParsedEpisodes {
         const episodes: RSSEpisode[] = [];
         let videoEpisodeCount = 0;
-        for (const item of items) {
-            const parsed = this.parseEpisodeSafely(item, podcast);
+        for (const [index, item] of items.entries()) {
+            const parsed = this.parseEpisodeSafely(item, podcast, index);
             if (!parsed) continue;
             episodes.push(parsed.episode);
             if (parsed.enclosureKind === "video") videoEpisodeCount += 1;
@@ -404,11 +391,15 @@ class RSSParserService {
     private parseEpisodeSafely(
         item: any,
         podcast: RSSPodcast,
+        episodeIndex: number,
     ): ParsedEpisode | null {
         try {
             return this.parseEpisode(item, podcast);
-        } catch {
-            rssParserLogger.error("Failed to parse episode");
+        } catch (error) {
+            rssParserLogger.error("Failed to parse episode", {
+                error: podcastError(error),
+                episodeIndex,
+            });
             return null;
         }
     }
