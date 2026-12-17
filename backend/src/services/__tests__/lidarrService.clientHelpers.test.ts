@@ -67,16 +67,11 @@ describe("lidarr service behavior", () => {
         mockedConfig.lidarr = undefined;
     });
 
-    it("resolves queue items and calendar/monitored artist maps", async () => {
+    it("maps calendar releases and filters unmonitored artists", async () => {
         const client = createClientMock();
         primeServiceWithClient(client);
 
         client.get
-            .mockResolvedValueOnce({
-                data: {
-                    records: [{ downloadId: "dl-2", id: 2, title: "Album 2" }],
-                },
-            })
             .mockResolvedValueOnce({
                 data: [
                     {
@@ -117,10 +112,6 @@ describe("lidarr service behavior", () => {
                     },
                 ],
             });
-
-        await expect(
-            lidarrService.findQueueItemByDownloadId("dl-2"),
-        ).resolves.toEqual({ downloadId: "dl-2", id: 2, title: "Album 2" });
 
         const calendar = await lidarrService.getCalendar(
             new Date("2026-02-01"),
@@ -184,19 +175,6 @@ describe("lidarr service behavior", () => {
                         statistics: { percentOfTracks: 100 },
                     },
                 ],
-            })
-            .mockResolvedValueOnce({
-                data: [
-                    { id: 51, artistName: "Artist 1", sortName: "artist 1" },
-                ],
-            })
-            .mockResolvedValueOnce({
-                data: [
-                    { title: "Album 1", statistics: { percentOfTracks: 100 } },
-                ],
-            })
-            .mockResolvedValueOnce({
-                data: [{ foreignArtistId: "artist-mbid-1" }],
             });
         client.delete.mockResolvedValue({});
         client.put.mockResolvedValue({});
@@ -210,12 +188,6 @@ describe("lidarr service behavior", () => {
         await expect(lidarrService.isAlbumAvailable("album-1")).resolves.toBe(
             true,
         );
-        await expect(
-            lidarrService.isAlbumAvailableByTitle("Artist 1", "Album 1"),
-        ).resolves.toBe(true);
-        await expect(
-            lidarrService.isArtistInLidarr("artist-mbid-1"),
-        ).resolves.toBe(true);
     });
 
     it("searchAlbum falls back to stripped title when direct lookup returns no album", async () => {
@@ -304,22 +276,6 @@ describe("lidarr service behavior", () => {
         await expect(
             (lidarrService as any).waitForCommand(99, 10, 0),
         ).rejects.toThrow("Command 99 timed out after 10ms");
-    });
-
-    it("rescanLibrary dispatches command and returns errors from Lidarr", async () => {
-        const client = createClientMock();
-        primeServiceWithClient(client);
-        client.post.mockResolvedValue({ data: {} });
-
-        await expect(lidarrService.rescanLibrary()).resolves.toBeUndefined();
-        expect(client.post).toHaveBeenCalledWith("/api/v1/command", {
-            name: "RescanFolders",
-        });
-
-        client.post.mockRejectedValueOnce(new Error("rescan failed"));
-        await expect(lidarrService.rescanLibrary()).rejects.toThrow(
-            "rescan failed",
-        );
     });
 
     it("getArtists returns empty when Lidarr is disabled", async () => {
@@ -447,12 +403,6 @@ describe("lidarr service behavior", () => {
             message: "Lidarr not enabled or configured",
         });
         expect(await lidarrService.isAlbumAvailable("album-mbid")).toBe(false);
-        expect(
-            await lidarrService.isAlbumAvailableByTitle("Artist", "Album"),
-        ).toBe(false);
-        expect(await lidarrService.isArtistInLidarr("artist-disabled")).toBe(
-            false,
-        );
         expect(await lidarrService.getTags()).toEqual([]);
         expect(await lidarrService.createTag("new-tag")).toBeNull();
         expect(await lidarrService.getOrCreateDiscoveryTag()).toBeNull();
@@ -520,89 +470,6 @@ describe("lidarr service behavior", () => {
         ).resolves.toBe(false);
     });
 
-    it("isAlbumAvailableByTitle returns false when no matches or matching entries have no files", async () => {
-        const client = createClientMock();
-        primeServiceWithClient(client);
-
-        client.get.mockResolvedValueOnce({ data: [] });
-        await expect(
-            lidarrService.isAlbumAvailableByTitle("A", "B"),
-        ).resolves.toBe(false);
-
-        client.get
-            .mockResolvedValueOnce({
-                data: [{ id: 5, artistName: "Target", foreignArtistId: "mb" }],
-            })
-            .mockResolvedValueOnce({
-                data: [{ title: "B", statistics: { percentOfTracks: 0 } }],
-            });
-        await expect(
-            lidarrService.isAlbumAvailableByTitle("Target", "B"),
-        ).resolves.toBe(false);
-    });
-
-    it("isAlbumAvailableByTitle returns true when title matches with files", async () => {
-        const client = createClientMock();
-        primeServiceWithClient(client);
-
-        client.get
-            .mockResolvedValueOnce({
-                data: [
-                    {
-                        id: 55,
-                        artistName: "Target Artist",
-                        foreignArtistId: "target-mbid",
-                    },
-                ],
-            })
-            .mockResolvedValueOnce({
-                data: [
-                    {
-                        id: 77,
-                        title: "Wanted Album",
-                        statistics: { percentOfTracks: 42 },
-                    },
-                ],
-            });
-
-        await expect(
-            lidarrService.isAlbumAvailableByTitle(
-                "Target Artist",
-                "Wanted Album",
-            ),
-        ).resolves.toBe(true);
-    });
-
-    it("matches available albums across accents, punctuation, and conjunctions", async () => {
-        const client = createClientMock();
-        primeServiceWithClient(client);
-        client.get
-            .mockResolvedValueOnce({
-                data: [
-                    {
-                        id: 55,
-                        artistName: "Beyonce and Jay-Z",
-                        sortName: "Beyonce and Jay-Z",
-                    },
-                ],
-            })
-            .mockResolvedValueOnce({
-                data: [
-                    {
-                        title: "Renaissance – Deluxe",
-                        statistics: { percentOfTracks: 100 },
-                    },
-                ],
-            });
-
-        await expect(
-            lidarrService.isAlbumAvailableByTitle(
-                "Beyoncé & Jay Z",
-                "Renaissance - Deluxe",
-            ),
-        ).resolves.toBe(true);
-    });
-
     it("matches reconciliation snapshot keys across canonical variants", () => {
         const snapshot = {
             queue: new Map(),
@@ -636,18 +503,10 @@ describe("lidarr service behavior", () => {
         const client = createClientMock();
         primeServiceWithClient(client);
 
-        client.get
-            .mockRejectedValueOnce(new Error("album query failed"))
-            .mockRejectedValueOnce(new Error("title lookup failed"));
+        client.get.mockRejectedValueOnce(new Error("album query failed"));
 
         await expect(
             lidarrService.isAlbumAvailable("album-lookup-failed"),
-        ).resolves.toBe(false);
-        await expect(
-            lidarrService.isAlbumAvailableByTitle(
-                "Unavailable Artist",
-                "Unavailable Album",
-            ),
         ).resolves.toBe(false);
 
         const snapshot = {
@@ -720,30 +579,6 @@ describe("lidarr service behavior", () => {
                 "dl-missing",
             ),
         ).toEqual({ active: false });
-    });
-
-    it("isArtistInLidarr returns false when artist is absent", async () => {
-        const client = createClientMock();
-        primeServiceWithClient(client);
-        client.get.mockResolvedValueOnce({
-            data: [{ foreignArtistId: "other" }],
-        });
-
-        await expect(
-            lidarrService.isArtistInLidarr("absent-mbid"),
-        ).resolves.toBe(false);
-    });
-
-    it("isArtistInLidarr reports true when artist exists", async () => {
-        const client = createClientMock();
-        primeServiceWithClient(client);
-        client.get.mockResolvedValueOnce({
-            data: [{ id: 11, foreignArtistId: "present-mbid" }],
-        });
-
-        await expect(
-            lidarrService.isArtistInLidarr("present-mbid"),
-        ).resolves.toBe(true);
     });
 
     it("getArtistsByTag filters artists using Lidarr tag ids", async () => {
@@ -1872,17 +1707,6 @@ describe("lidarr service behavior", () => {
         ).resolves.toBe(true);
     });
 
-    it("rescanLibrary throws when Lidarr is disabled", async () => {
-        const svc = lidarrService as any;
-        svc.initialized = true;
-        svc.enabled = false;
-        svc.client = null;
-
-        await expect(lidarrService.rescanLibrary()).rejects.toThrow(
-            "Lidarr not enabled",
-        );
-    });
-
     it("checks album availability with generic Lidarr failures", async () => {
         const client = createClientMock();
         primeServiceWithClient(client);
@@ -1896,17 +1720,6 @@ describe("lidarr service behavior", () => {
             "Lidarr album check error:",
             "album query failed",
         );
-    });
-
-    it("checks artist existence with fallback false on Lidarr errors", async () => {
-        const client = createClientMock();
-        primeServiceWithClient(client);
-
-        client.get.mockRejectedValueOnce(new Error("artist fetch failed"));
-
-        await expect(
-            lidarrService.isArtistInLidarr("artist-failure"),
-        ).resolves.toBe(false);
     });
 
     it("getAlbumReleases sorts approval-first and seeds-second and returns empty list on failures", async () => {
@@ -1956,32 +1769,6 @@ describe("lidarr service behavior", () => {
             (logger.error as jest.Mock).mock.calls,
         );
         expect(releaseLogCalls).not.toContain("release-body-secret-sentinel");
-    });
-
-    it("returns null for findQueueItemByDownloadId when client is unavailable", async () => {
-        const svc = lidarrService as any;
-        svc.initialized = true;
-        svc.enabled = false;
-        svc.client = null;
-
-        await expect(
-            (lidarrService as any).findQueueItemByDownloadId("dl-disabled"),
-        ).resolves.toBeNull();
-    });
-
-    it("findQueueItemByDownloadId returns null when queue lookup fails", async () => {
-        const client = createClientMock();
-        primeServiceWithClient(client);
-
-        client.get.mockRejectedValueOnce(new Error("queue down"));
-
-        await expect(
-            (lidarrService as any).findQueueItemByDownloadId("dl-down"),
-        ).resolves.toBeNull();
-        expect(logger.error).toHaveBeenCalledWith(
-            "[LIDARR] Failed to find queue item:",
-            "queue down",
-        );
     });
 
     it("getMonitoredArtists returns empty list on fetch failures", async () => {

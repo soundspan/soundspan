@@ -1,10 +1,7 @@
 import { logger } from "../utils/logger";
 import { config } from "../config";
 import { getSystemSettings } from "../utils/systemSettings";
-import {
-    normalizeForExactKey,
-    stripAlbumEdition,
-} from "../utils/artistNormalization";
+import { stripAlbumEdition } from "../utils/artistNormalization";
 import {
     getLidarrErrorMessage,
     lidarrErrorLogFields,
@@ -997,25 +994,6 @@ class LidarrService {
         }
     }
 
-    async rescanLibrary(): Promise<void> {
-        await this.ensureInitialized();
-
-        if (!this.enabled || !this.client) {
-            throw new Error("Lidarr not enabled");
-        }
-
-        try {
-            await this.client.post("/api/v1/command", {
-                name: "RescanFolders",
-            });
-
-            logger.debug("Triggered Lidarr library rescan");
-        } catch (error) {
-            logger.error("Lidarr rescan error:", error);
-            throw error;
-        }
-    }
-
     async getArtists(): Promise<LidarrArtist[]> {
         await this.ensureInitialized();
 
@@ -1228,86 +1206,6 @@ class LidarrService {
     }
 
     /**
-     * Check if an album exists in Lidarr by artist name and album title
-     * Handles MBID mismatches between MusicBrainz and Lidarr
-     */
-    async isAlbumAvailableByTitle(
-        artistName: string,
-        albumTitle: string,
-    ): Promise<boolean> {
-        await this.ensureInitialized();
-
-        if (!this.enabled || !this.client) {
-            return false;
-        }
-
-        const normalizedArtist = normalizeForExactKey(artistName);
-        const normalizedAlbum = normalizeForExactKey(albumTitle);
-
-        try {
-            // Get all artists from Lidarr
-            const artistsResponse = await this.client.get("/api/v1/artist");
-            const artists = artistsResponse.data || [];
-
-            // Find matching artist by name
-            const matchingArtist = artists.find(
-                (a: any) =>
-                    normalizeForExactKey(a.artistName || "") ===
-                        normalizedArtist ||
-                    normalizeForExactKey(a.sortName || "") === normalizedArtist,
-            );
-
-            if (!matchingArtist) {
-                return false;
-            }
-
-            // Get albums for this artist
-            const albumsResponse = await this.client.get("/api/v1/album", {
-                params: { artistId: matchingArtist.id },
-            });
-            const albums = albumsResponse.data || [];
-
-            // Check if any album matches the title and has files
-            for (const album of albums) {
-                const albumTitleNorm = normalizeForExactKey(album.title || "");
-                if (
-                    albumTitleNorm === normalizedAlbum ||
-                    albumTitleNorm.includes(normalizedAlbum)
-                ) {
-                    const hasFiles = album.statistics?.percentOfTracks > 0;
-                    if (hasFiles) {
-                        return true;
-                    }
-                }
-            }
-
-            return false;
-        } catch (error: any) {
-            logger.error("Lidarr album check by title error:", error.message);
-            return false;
-        }
-    }
-
-    /**
-     * Check if an artist exists in Lidarr
-     */
-    async isArtistInLidarr(artistMbid: string): Promise<boolean> {
-        await this.ensureInitialized();
-
-        if (!this.enabled || !this.client) {
-            return false;
-        }
-
-        try {
-            const response = await this.client.get("/api/v1/artist");
-            const artists = response.data;
-            return artists.some((a: any) => a.foreignArtistId === artistMbid);
-        } catch (error) {
-            return false;
-        }
-    }
-
-    /**
      * Get all tags from Lidarr
      */
     private get discoveryTagId(): number | null {
@@ -1493,32 +1391,6 @@ class LidarrService {
             return { removed: 0, errors: ["Lidarr not configured"] };
         }
         return clearFailedLidarrQueue(this.client, signal);
-    }
-
-    /**
-     * Find queue item by download ID
-     */
-    async findQueueItemByDownloadId(downloadId: string): Promise<any | null> {
-        await this.ensureInitialized();
-
-        if (!this.enabled || !this.client) {
-            return null;
-        }
-
-        try {
-            const response = await this.client.get("/api/v1/queue", {
-                params: { page: 1, pageSize: 100 },
-            });
-
-            return (
-                response.data.records.find(
-                    (item: any) => item.downloadId === downloadId,
-                ) || null
-            );
-        } catch (error: any) {
-            logger.error(`[LIDARR] Failed to find queue item:`, error.message);
-            return null;
-        }
     }
 
     /**
