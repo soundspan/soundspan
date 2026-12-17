@@ -10,8 +10,12 @@ import {
     resolveDownloadSource,
 } from "./downloadSourcePolicy";
 import { simpleDownloadManager } from "./simpleDownloadManager";
+import { resetExpiredTidalSubmission } from "./download/albumAttempt";
 import { processTidalDownload } from "./tidalLibraryDownload";
-import { submittedAlbumSource } from "./download/albumSubmission";
+import {
+    awaitingAlbumReceipt,
+    submittedAlbumSource,
+} from "./download/albumSubmission";
 import { processYoutubeDownload } from "./youtubeLibraryDownload";
 import { processSoulseekDownload } from "./soulseekLibraryDownload";
 import { parseArtistAlbumSubject } from "../utils/downloadSubject";
@@ -212,7 +216,11 @@ export async function resolveAlbumDownloadRouting(
 
     const submitted =
         job.status === "processing" ? submittedAlbumSource(job.metadata) : null;
-    if (submitted) {
+    if (
+        submitted === "youtube" ||
+        (submitted === "tidal" &&
+            awaitingAlbumReceipt(job.metadata, Date.now()))
+    ) {
         return {
             kind: "dispatch",
             source: submitted,
@@ -276,6 +284,19 @@ export async function dispatchResolvedAlbumDownload(
     if (!routing) return;
     if (routing.kind === "fail") {
         await failJobWithoutDispatch(routing.job, routing.resolution);
+        return;
+    }
+
+    const { job, source } = routing;
+    if (
+        source !== "tidal" &&
+        job.status === "processing" &&
+        submittedAlbumSource(job.metadata) === "tidal" &&
+        !(await resetExpiredTidalSubmission(job))
+    ) {
+        logger.debug("Expired TIDAL reset raced a job transition", {
+            jobId: job.id,
+        });
         return;
     }
 

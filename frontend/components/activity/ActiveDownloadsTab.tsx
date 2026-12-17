@@ -13,6 +13,7 @@ import {
     activityDownloadKey,
     canCancelDownload,
     downloadActionsFor,
+    isRunningLibraryJob,
 } from "@/hooks/useDownloadActions";
 import { useDownloadContext } from "@/lib/download-context";
 
@@ -88,7 +89,7 @@ function guidance(item: Item) {
         return "Another job or approved request needs this download.";
     if (item.cancelAction === "retry")
         return "Cancellation unconfirmed for " + item.subject + ".";
-    if (item.status === "processing")
+    if (isRunningLibraryJob(item))
         return "Dismissing keeps the transfer running.";
     return "Cancellation unavailable.";
 }
@@ -98,7 +99,7 @@ type RowProps = { item: Item; actions: Actions };
 function RowActions({ item, actions }: RowProps) {
     const cancel = canCancelDownload(item);
     const dismiss =
-        item.status === "processing" && item.metadata?.ytSidecarJob !== true;
+        isRunningLibraryJob(item) && item.metadata?.ytSidecarJob !== true;
     const retry = item.cancelAction === "retry";
     if (!cancel && !dismiss) return null;
     const buttonStyle =
@@ -147,7 +148,7 @@ function RowStatus({ item, actions }: RowProps) {
                 Cancellation pending
             </p>
         );
-    if (bulk || (item.status !== "processing" && canCancelDownload(item)))
+    if (bulk || (!isRunningLibraryJob(item) && canCancelDownload(item)))
         return null;
     return (
         <p

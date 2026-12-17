@@ -121,35 +121,76 @@ describe("tidalLibraryDownload", () => {
         expect(mockScan).not.toHaveBeenCalled();
     });
 
-    it.each([
-        ["fresh", 0, "processing"],
-        ["expired", 16, "failed"],
-    ] as const)(
-        "does not post a second TIDAL download for a %s submission",
-        async (_age, minutes, status) => {
-            const albumSubmittedAt = new Date(
-                Date.now() - minutes * 60_000,
-            ).toISOString();
-            mockFindUnique.mockResolvedValueOnce({
-                targetMbid: "rg-1",
-                metadata: {
-                    currentSource: "tidal",
-                    tidalAlbumId: 123,
-                    albumSubmittedAt,
-                },
-            });
-            await processTidalDownload("job-1", "Artist", "Album", "user-1");
-            expect(mockFindAlbum).not.toHaveBeenCalled();
-            expect(mockDownloadAlbum).not.toHaveBeenCalled();
-            expect(mockScan).not.toHaveBeenCalled();
-            if (status === "processing")
-                expect(mockUpdate).not.toHaveBeenCalled();
-            else
-                expect(mockUpdate.mock.calls.at(-1)?.[0].data.status).toBe(
-                    "failed",
-                );
-        },
-    );
+    function redeliver(minutes: number) {
+        const albumSubmittedAt = new Date(
+            Date.now() - minutes * 60_000,
+        ).toISOString();
+        mockFindUnique.mockResolvedValueOnce({
+            targetMbid: "rg-1",
+            metadata: {
+                currentSource: "tidal",
+                tidalAlbumId: 123,
+                albumSubmittedAt,
+                queuedVia: "album-download-queue",
+            },
+        });
+        return albumSubmittedAt;
+    }
+
+    it("waits for an in-flight TIDAL submission during the grace period", async () => {
+        redeliver(14);
+        await processTidalDownload("job-1", "Artist", "Album", "user-1");
+        expect(mockFindAlbum).not.toHaveBeenCalled();
+        expect(mockDownloadAlbum).not.toHaveBeenCalled();
+        expect(mockScan).not.toHaveBeenCalled();
+        expect(mockUpdate).not.toHaveBeenCalled();
+    });
+
+    it("replaces an expired TIDAL submission and completes on redelivery", async () => {
+        const stale = redeliver(16);
+        await processTidalDownload("job-1", "Artist", "Album", "user-1");
+        expect(mockFindAlbum).toHaveBeenCalledTimes(1);
+        expect(mockDownloadAlbum).toHaveBeenCalledWith(123);
+        const writes = mockUpdate.mock.calls.map(([change]) => change.data);
+        expect(writes[0].metadata).not.toHaveProperty("albumSubmittedAt");
+        expect(writes[0].metadata).not.toHaveProperty("tidalAlbumId");
+        expect(
+            Date.parse(writes.at(-2).metadata.albumSubmittedAt),
+        ).toBeGreaterThan(Date.parse(stale));
+        expect(writes.at(-1)).toMatchObject({
+            status: "completed",
+            metadata: { tidalAlbumId: 123, queuedVia: "album-download-queue" },
+        });
+        expect(mockScan).toHaveBeenCalledTimes(1);
+    });
+
+    it("ends an expired submission after one failed replacement download", async () => {
+        redeliver(16);
+        mockDownloadAlbum.mockRejectedValueOnce(
+            new Error("provider refused download"),
+        );
+        await processTidalDownload("job-1", "Artist", "Album", "user-1");
+        expect(mockDownloadAlbum).toHaveBeenCalledTimes(1);
+        expect(mockUpdate.mock.calls.at(-1)[0].data).toMatchObject({
+            status: "failed",
+            error: "TIDAL download failed",
+        });
+        expect(mockScan).not.toHaveBeenCalled();
+    });
+
+    it("stops if cancellation wins the expired marker save", async () => {
+        redeliver(16);
+        mockUpdate.mockResolvedValueOnce({ count: 0 });
+        mockFindUnique.mockResolvedValueOnce(null);
+        await processTidalDownload("job-1", "Artist", "Album", "user-1");
+        expect(mockUpdate).toHaveBeenCalledTimes(1);
+        expect(mockUpdate.mock.calls[0][0].data.metadata).not.toHaveProperty(
+            "tidalAlbumId",
+        );
+        expect(mockFindAlbum).not.toHaveBeenCalled();
+        expect(mockDownloadAlbum).not.toHaveBeenCalled();
+        expect(mockScan).not.toHaveBeenCalled();
+    });
 
     it("keeps album names out of worker diagnostics", async () => {
         mockFindAlbum.mockResolvedValueOnce({

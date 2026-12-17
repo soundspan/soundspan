@@ -50,7 +50,13 @@ jest.mock("../src/services/notificationService", () => ({
     notificationService: { notifyRequestApproved: jest.fn() },
 }));
 jest.mock("../src/metrics", () => ({ recordMusicRequestAction: jest.fn() }));
+jest.mock("../src/workers/queues", () => ({
+    scanQueue: { add: jest.fn(), getJob: jest.fn() },
+    artistExpansionQueue: { add: jest.fn(), getJob: jest.fn() },
+    albumDownloadQueue: { add: jest.fn(), getJob: jest.fn() },
+}));
 jest.mock("../src/services/albumDownloadQueueService", () => ({
+    ...jest.requireActual("../src/services/albumDownloadQueueService"),
     enqueueAlbumDownloadInBackground: jest.fn(),
 }));
 jest.mock("../src/services/musicbrainz", () => ({
@@ -88,7 +94,15 @@ import {
 import { setTimeout as delay } from "node:timers/promises";
 import type { Job } from "bull";
 import { processArtistDownloadExpansion } from "../src/workers/processors/artistDownloadExpansionProcessor";
-import { enqueueAlbumDownloadInBackground } from "../src/services/albumDownloadQueueService";
+import { albumDownloadQueue } from "../src/workers/queues";
+import { dispatchAlbumDownload } from "../src/services/downloadDispatcher";
+import * as policy from "../src/services/downloadSourcePolicy";
+import * as soulseek from "../src/services/soulseekLibraryDownload";
+import { dismissibleDownloadWhere } from "../src/services/download/notificationDismiss";
+import {
+    enqueueAlbumDownloadInBackground,
+    recoverUnqueuedAlbumDownloads,
+} from "../src/services/albumDownloadQueueService";
 
 import {
     cancelDownload,
@@ -99,6 +113,7 @@ import type { Client } from "pg";
 import { prisma } from "../src/utils/db";
 import {
     completeActiveDownloads,
+    patchDownloadJobMetadata,
     markDownloadAttemptStarted,
 } from "../src/services/downloadJobStatus";
 import {
@@ -916,6 +931,79 @@ function testCrossProviderFailure() {
 }
 
 function testTransferRaces() {
+    it("re-enqueues a lost Soulseek job after an expired TIDAL submission", async () => {
+        const job = await seedProviderJob("tidal", {
+            metadata: {
+                queuedVia: "album-download-queue",
+                currentSource: "tidal",
+                tidalAlbumId: 123,
+                albumSubmittedAt: new Date(0).toISOString(),
+            },
+        });
+        jest.spyOn(policy, "probeDownloadSourceAvailability").mockResolvedValue(
+            {
+                tidal: false,
+                youtube: false,
+                soulseek: true,
+                lidarr: false,
+            },
+        );
+        const start = jest
+            .spyOn(soulseek, "processSoulseekDownload")
+            .mockImplementation(async (id) => {
+                await patchDownloadJobMetadata(id, {
+                    currentSource: "soulseek",
+                });
+                return { success: true };
+            });
+        await dispatchAlbumDownload({
+            jobId: job.id,
+            mbid: job.targetMbid,
+            type: job.type,
+            subject: job.subject,
+        });
+        expect(start).toHaveBeenCalledTimes(1);
+        expect(await stored(job.id)).toMatchObject({
+            status: "pending",
+            startedAt: job.startedAt,
+            metadata: { currentSource: "soulseek" },
+        });
+        jest.mocked(albumDownloadQueue.getJob).mockResolvedValueOnce(null);
+        await expect(recoverUnqueuedAlbumDownloads()).resolves.toBe(1);
+        expect(albumDownloadQueue.add).toHaveBeenCalledWith(
+            "album-download",
+            expect.objectContaining({ jobId: job.id }),
+            { jobId: "albumdl:tidal" },
+        );
+    });
+
+    it("dismisses only started pending jobs and recovers a dismissed album", async () => {
+        const createdAt = new Date(Date.now() - 10 * 60_000);
+        const started = await seedDownload("started", {
+            createdAt,
+            startedAt: new Date(),
+        });
+        const waiting = await seedDownload("waiting");
+        const dismiss = (id: string) =>
+            prisma.downloadJob.updateMany({
+                where: dismissibleDownloadWhere(id, userId),
+                data: { cleared: true },
+            });
+        await expect(dismiss(started.id)).resolves.toEqual({ count: 1 });
+        await expect(dismiss(waiting.id)).resolves.toEqual({ count: 0 });
+        expect(await stored(started.id)).toMatchObject({
+            status: "pending",
+            cleared: true,
+        });
+        expect((await stored(waiting.id)).cleared).toBe(false);
+        await expect(recoverUnqueuedAlbumDownloads()).resolves.toBe(1);
+        expect(albumDownloadQueue.add).toHaveBeenCalledWith(
+            "album-download",
+            expect.objectContaining({ jobId: started.id }),
+            { jobId: "albumdl:started" },
+        );
+    });
+
     it("keeps a dismissed inferred job in sync without removing the transfer", async () => {
         const original = await seedProviderJob("lidarr", {
             lidarrRef: "exact",

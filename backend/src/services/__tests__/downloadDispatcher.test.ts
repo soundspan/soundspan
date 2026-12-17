@@ -129,7 +129,11 @@ describe("dispatchAlbumDownload", () => {
                 id: "job-1",
                 userId: "user-1",
                 status: "processing",
-                metadata: { currentSource: "youtube", ...identity },
+                metadata: {
+                    currentSource: "youtube",
+                    albumSubmittedAt: new Date(0).toISOString(),
+                    ...identity,
+                },
             });
 
             await dispatchAlbumDownload(baseParams);
@@ -146,12 +150,16 @@ describe("dispatchAlbumDownload", () => {
         },
     );
 
-    it("keeps a submitted TIDAL album on its original provider after reconfiguration", async () => {
+    it("keeps TIDAL pinned during the submission grace period", async () => {
         mockFindUnique.mockResolvedValueOnce({
             id: "job-1",
             userId: "user-1",
             status: "processing",
-            metadata: { currentSource: "tidal", tidalAlbumId: 123 },
+            metadata: {
+                currentSource: "tidal",
+                tidalAlbumId: 123,
+                albumSubmittedAt: new Date().toISOString(),
+            },
         });
         await dispatchAlbumDownload(baseParams);
         expect(mockGetSystemSettings).not.toHaveBeenCalled();
@@ -163,6 +171,86 @@ describe("dispatchAlbumDownload", () => {
         );
         expect(mockProcessSoulseekDownload).not.toHaveBeenCalled();
     });
+
+    const expired = {
+        id: baseParams.jobId,
+        userId: "user-1",
+        targetMbid: baseParams.mbid,
+        status: "processing",
+        startedAt: new Date(0),
+        metadata: {
+            queuedVia: "album-download-queue",
+            currentSource: "tidal",
+            tidalAlbumId: 123,
+            albumSubmittedAt: new Date(0).toISOString(),
+        },
+    };
+
+    it.each([
+        ["soulseek", mockProcessSoulseekDownload],
+        ["lidarr", mockStartDownload],
+    ] as const)(
+        "resets expired TIDAL before starting %s",
+        async (downloadSource, processor) => {
+            mockFindUnique.mockResolvedValueOnce(expired);
+            mockGetSystemSettings.mockResolvedValue({ downloadSource });
+            const routing = await resolveAlbumDownloadRouting(baseParams);
+            expect(mockUpdate).not.toHaveBeenCalled();
+            await dispatchResolvedAlbumDownload(routing, baseParams);
+
+            expect(mockUpdate).toHaveBeenCalledTimes(1);
+            const { where, data } = mockUpdate.mock.calls[0][0];
+            expect(where).toMatchObject({
+                id: expired.id,
+                userId: expired.userId,
+                type: "album",
+                targetMbid: expired.targetMbid,
+                status: { in: ["processing"] },
+                metadata: { equals: expired.metadata },
+            });
+            expect(data.status).toBe("pending");
+            expect(data).not.toHaveProperty("startedAt");
+            expect(data.metadata.queuedVia).toBe(expired.metadata.queuedVia);
+            expect(data.metadata).not.toHaveProperty("tidalAlbumId");
+            expect(data.metadata).not.toHaveProperty("albumSubmittedAt");
+            expect(processor).toHaveBeenCalledTimes(1);
+            expect(mockUpdate.mock.invocationCallOrder[0]).toBeLessThan(
+                processor.mock.invocationCallOrder[0],
+            );
+        },
+    );
+
+    it("stops dispatch when the expired TIDAL snapshot changed", async () => {
+        mockFindUnique.mockResolvedValueOnce(expired);
+        mockUpdate.mockResolvedValueOnce({ count: 0 });
+        await dispatchAlbumDownload(baseParams);
+        expect(mockUpdate).toHaveBeenCalledTimes(1);
+        expect(mockProcessSoulseekDownload).not.toHaveBeenCalled();
+        expect(mockStartDownload).not.toHaveBeenCalled();
+        expect(mockProcessTidalDownload).not.toHaveBeenCalled();
+        expect(mockProcessYoutubeDownload).not.toHaveBeenCalled();
+    });
+
+    it.each([false, true])(
+        "routes expired TIDAL submissions using current availability (enabled %s)",
+        async (enabled) => {
+            mockFindUnique.mockResolvedValueOnce(expired);
+            mockGetSystemSettings.mockResolvedValue({
+                downloadSource: "tidal",
+                primaryFailureFallback: "soulseek",
+            });
+            mockTidalAvailable.mockResolvedValue(enabled);
+            await dispatchAlbumDownload(baseParams);
+            expect(mockGetSystemSettings).toHaveBeenCalledTimes(1);
+            if (enabled) expect(mockUpdate).not.toHaveBeenCalled();
+            expect(mockProcessTidalDownload).toHaveBeenCalledTimes(
+                enabled ? 1 : 0,
+            );
+            expect(mockProcessSoulseekDownload).toHaveBeenCalledTimes(
+                enabled ? 0 : 1,
+            );
+        },
+    );
 
     it("dispatches an available configured YouTube source", async () => {
         mockGetSystemSettings.mockResolvedValue({
