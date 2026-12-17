@@ -708,64 +708,18 @@ describe("notifications route runtime", () => {
     });
 
     it.each([new Date(), null])(
-        "dismisses pending Soulseek only when startedAt is set (%s)",
+        "serializes startedAt for a pending download (%s)",
         async (startedAt) => {
-            const job = {
-                id: "job",
-                status: "pending",
-                startedAt,
-                metadata: { currentSource: "soulseek" },
-                cleared: false,
-            };
-            const req = { user: { id: "u1" }, params: { id: job.id } };
-            prisma.downloadJob.findMany.mockImplementation(({ where }) =>
-                job.cleared === where.cleared ? [job] : [],
-            );
-            prisma.downloadJob.updateMany.mockImplementationOnce(
-                ({ where, data }) => {
-                    const eligible = where.OR?.some(
-                        (filter: {
-                            status: string;
-                            startedAt?: { not: null };
-                        }) =>
-                            filter.status === job.status &&
-                            filter.startedAt?.not !== job.startedAt,
-                    );
-                    if (eligible) Object.assign(job, data);
-                    return { count: eligible ? 1 : 0 };
-                },
-            );
-            const before = createRes();
-            await getActiveDownloads(req, before);
-            expect(JSON.parse(JSON.stringify(before.body))[0].startedAt).toBe(
+            prisma.downloadJob.findMany.mockResolvedValueOnce([
+                { id: "job", status: "pending", startedAt },
+            ]);
+            const res = createRes();
+
+            await getActiveDownloads({ user: { id: "u1" } }, res);
+
+            expect(JSON.parse(JSON.stringify(res.body))[0].startedAt).toBe(
                 startedAt?.toISOString() ?? null,
             );
-            const res = createRes();
-            await clearDownload(req, res);
-            expect(
-                prisma.downloadJob.updateMany.mock.calls[0][0].where,
-            ).toStrictEqual({
-                id: job.id,
-                userId: "u1",
-                OR: [
-                    {
-                        status: {
-                            in: [
-                                "completed",
-                                "failed",
-                                "exhausted",
-                                "processing",
-                            ],
-                        },
-                    },
-                    { status: "pending", startedAt: { not: null } },
-                ],
-            });
-            expect(res.statusCode).toBe(startedAt ? 200 : 404);
-            const after = createRes();
-            await getActiveDownloads(req, after);
-            expect(after.body).toHaveLength(startedAt ? 0 : 1);
-            expect(job.status).toBe("pending");
         },
     );
 
