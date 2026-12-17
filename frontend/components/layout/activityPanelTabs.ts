@@ -16,8 +16,6 @@ export interface ActivityPanelBadgeState {
     hasActivity: boolean;
 }
 
-// Named on purpose (issue #111) instead of an inline multi-line `{ ... }`
-// type literal — see check-targeted-coverage.mjs / #111 for why.
 export interface GetActivityPanelBadgeStateInput {
     unreadCount: number;
     activeDownloadCount: number;

@@ -1,30 +1,30 @@
 import type { Prisma } from "@prisma/client";
-import { createPrismaClient } from "../prismaClientFactory";
+import { createPrismaClient } from "../src/utils/prismaClientFactory";
 import {
     acquireRoleGuardLock,
     acquireUserScopedLock,
     USER_LOCK_NAMESPACES,
-} from "../advisoryLocks";
+} from "../src/utils/advisoryLocks";
 
-const databaseUrl = process.env.DATABASE_URL;
-const describeWithDatabase = databaseUrl ? describe : describe.skip;
+const integrationUrl = process.env.INTEGRATION_DATABASE_URL;
+const withPostgres = integrationUrl ? describe : describe.skip;
 
 type TestClient = ReturnType<typeof createPrismaClient>;
 type LockAction = (tx: Prisma.TransactionClient) => Promise<void>;
 
-describeWithDatabase("PostgreSQL advisory locks", () => {
+withPostgres("PostgreSQL advisory locks", () => {
     let firstClient: TestClient;
     let secondClient: TestClient;
 
     beforeAll(() => {
-        if (!databaseUrl) return;
+        if (!integrationUrl) return;
         firstClient = createPrismaClient({
-            databaseUrl,
+            databaseUrl: integrationUrl,
             connectionLimit: 1,
             poolTimeoutSeconds: 2,
         });
         secondClient = createPrismaClient({
-            databaseUrl,
+            databaseUrl: integrationUrl,
             connectionLimit: 1,
             poolTimeoutSeconds: 2,
         });
