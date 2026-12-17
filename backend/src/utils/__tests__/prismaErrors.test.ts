@@ -330,13 +330,13 @@ it.each([
     ['"a\n"SECRET\n"SECRET2"', '"[value]"'],
     ['"a\n"SECRET\n"SECRET2" tail "x"', '"[value]"'],
     [`"a\n"SECRET\n"SECRET2" tail 'x'`, `"[value]" tail '[value]'`],
-    [`"a\nx" 'b" c 'SECRET`, `"[value]" c '[value]'`],
+    [`"a\nx" 'b" c 'after`, `"[value]"after`],
     [`'first\n"inner" 'SECRET\n"more" end' tail`, "'[value]' tail"],
     ['"first\nA"SECRET' + "y".repeat(4000) + '"', '"[value]"'],
     ['"a\n"SECRET" tail '.padEnd(3997, "y"), '"[value]"'],
     [
         'invalid input syntax for type uuid: "x"\nDetail: "y"',
-        'invalid input syntax for type uuid: "[value]" Detail: "[value]"',
+        'invalid input syntax for type uuid: "[value]"',
     ],
 ])("masks quoted values across the capped message %#", (input, expected) => {
     expect(prismaLogMessage("bad " + input)).toBe("bad " + expected);
@@ -366,4 +366,24 @@ it("preserves known request diagnostics on a second pass", () => {
     const diagnostic = prismaErrorDiagnostics(error);
     expect(diagnostic?.stack).toContain("prismaErrors.test.ts:");
     expect(prismaErrorDiagnostics(diagnostic)).toEqual(diagnostic);
+});
+
+it.each([
+    [
+        'invalid input syntax for type uuid: "first"embedded\nSECRET"',
+        'invalid input syntax for type uuid: "[value]"',
+    ],
+    ['bad "a"SECRET\nb"', 'bad "[value]"'],
+    ['enum "Role": "SECRET\nx" tail', 'enum "[value]" tail'],
+    ['bad "A"SECRET' + "y".repeat(4000) + '"', 'bad "[value]"'],
+    [`bad "a 'b" c' tail`, 'bad "[value]" tail'],
+    [`bad 'x "y" z' tail`, "bad '[value]' tail"],
+    [`bad "x" mid 'y' tail`, `bad "[value]" mid '[value]' tail`],
+    ["Database unavailable\nTry again", "Database unavailable Try again"],
+    [
+        "Can't reach database server at host",
+        "Can't reach database server at host",
+    ],
+])("masks whole-message quote spans %#", (input, expected) => {
+    expect(prismaLogMessage(input)).toBe(expected);
 });

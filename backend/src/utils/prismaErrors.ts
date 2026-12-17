@@ -39,56 +39,30 @@ const diagnosticKeys = [
     "cause",
 ];
 
-// PostgreSQL echoes unescaped values. On one line, mask through the last matching quote.
-// A value left open at a line break runs through the last matching quote in the message.
+// PostgreSQL echoes unescaped values. Merge overlapping first-to-last spans per quote kind
+// across all lines. Unpaired quotes and all quotes in truncated input mask through the end.
 const literalQuote = /"|(?<!\p{L})'|'(?!\p{L})/gu;
-
-function maskLine(line: string) {
-    let cursor = 0;
-    const spans = new Map<string, { start: number; last: number }>();
-    for (const match of line.matchAll(literalQuote)) {
-        const span = spans.get(match[0]);
-        if (span) span.last = match.index;
-        else spans.set(match[0], { start: match.index, last: match.index });
-    }
-    let result = "";
-    for (const [quote, { start, last }] of spans) {
-        if (start >= cursor) {
-            result += line.slice(cursor, start) + quote + "[value]" + quote;
-            if (last === start) return { result, open: quote };
-        }
-        cursor = Math.max(cursor, last + 1);
-    }
-    return { result: result + line.slice(cursor), open: "" };
-}
 
 function maskLiterals(input: string) {
     const capped = input.slice(0, 4000);
     const message = capped.replace(/\r\n/g, "\n");
-    // A truncated message cannot establish the end of a multiline value.
-    const last = new Map<string, number>();
-    if (input.length === capped.length) {
-        for (const match of message.matchAll(literalQuote)) {
-            last.set(match[0], match.index);
-        }
+    const truncated = input.length > capped.length;
+    const spans = new Map<string, { start: number; last: number }>();
+    for (const match of message.matchAll(literalQuote)) {
+        const span = spans.get(match[0]);
+        if (span) span.last = match.index;
+        else spans.set(match[0], { start: match.index, last: match.index });
     }
-    const parts: string[] = [];
-    for (let start = 0; start < message.length;) {
-        const end = message.indexOf("\n", start);
-        const line = message.slice(start, end < 0 ? undefined : end);
-        const { result, open } = maskLine(line);
-        parts.push(result);
-        if (end < 0) break;
-        if (open) {
-            const close = last.get(open);
-            if (close === undefined || close <= end) break;
-            start = close + 1;
-        } else {
-            parts.push("\n");
-            start = end + 1;
+    let cursor = 0;
+    let result = "";
+    for (const [quote, { start, last }] of spans) {
+        if (start >= cursor) {
+            result += message.slice(cursor, start) + quote + "[value]" + quote;
         }
+        if (truncated || start === last) return result;
+        cursor = Math.max(cursor, last + 1);
     }
-    return parts.join("");
+    return result + message.slice(cursor);
 }
 
 function diagnosticMeta(meta: ErrorRecord | null) {
