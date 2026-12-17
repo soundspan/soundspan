@@ -1,3 +1,14 @@
+function isStackFrame(line: string): boolean {
+    return (
+        line.startsWith("    at ") &&
+        (/:\d+:\d+\)?$/.test(line) ||
+            line === "    at <anonymous>" ||
+            line === "    at native") &&
+        !line.includes("://") &&
+        !line.includes("?")
+    );
+}
+
 /** Retain only call frames, excluding message text and URL-bearing frames. */
 export function errorStackFrames(
     stack: unknown,
@@ -20,18 +31,7 @@ export function errorStackFrames(
             skip = message.split("\n").length;
         }
     }
-    return frames
-        .split(/\r?\n/)
-        .slice(skip)
-        .filter(
-            (line) =>
-                line.startsWith("    at ") &&
-                (/:\d+:\d+\)?$/.test(line) ||
-                    line === "    at <anonymous>" ||
-                    line === "    at native") &&
-                !line.includes("://") &&
-                !line.includes("?"),
-        )
-        .slice(0, 15)
-        .join("\n");
+    const lines = frames.split(/\r?\n/);
+    if (skip > 0 && isStackFrame(lines[0])) skip = 0;
+    return lines.slice(skip).filter(isStackFrame).slice(0, 15).join("\n");
 }

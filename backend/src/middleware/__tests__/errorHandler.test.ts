@@ -1,4 +1,4 @@
-export {};
+import { Prisma } from "@prisma/client";
 
 const mockLoggerError = jest.fn();
 const mockLogger = {
@@ -263,5 +263,28 @@ describe("errorHandler middleware", () => {
             code: ErrorCode.INTERNAL,
             category: ErrorCategory.RECOVERABLE,
         });
+    });
+    it("logs the first Prisma frame through the real logger", async () => {
+        const { logger: realLogger } =
+            jest.requireActual<typeof import("../../utils/logger")>(
+                "../../utils/logger",
+            );
+        mockLogger.child.mockReturnValueOnce(realLogger.child("ErrorHandler"));
+        const { errorHandler } = await loadHandler("production");
+        const error = new Prisma.PrismaClientKnownRequestError("busy", {
+            code: "P2037",
+            clientVersion: "test",
+        });
+        const first = error.stack?.split("\n")[1];
+        expect(first).toMatch(/^    at /);
+        const output = jest
+            .spyOn(console, "error")
+            .mockImplementation(() => {});
+        try {
+            errorHandler(error, createRequest(), createResponse(), jest.fn());
+            expect(output.mock.calls[0][2].stack?.split("\n")[0]).toBe(first);
+        } finally {
+            output.mockRestore();
+        }
     });
 });

@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import {
     prismaLogMessage,
     prismaErrorDiagnostics,
@@ -224,6 +225,7 @@ it.each([
     ],
 ])("masks rejected input in %s", (input, value) => {
     const result = prismaLogMessage(input);
+    expect(prismaLogMessage(result)).toBe(result);
     expect(result).not.toContain(value);
     expect(result).toBe(input.replace(value, "[value]"));
 });
@@ -324,4 +326,14 @@ it("ignores an English apostrophe inside a continued single-quoted value", () =>
     expect(prismaLogMessage("bad 'first\ncan't G_TAIL' here")).toBe(
         "bad '[value]' here",
     );
+});
+
+it("preserves known request diagnostics on a second pass", () => {
+    const error = new Prisma.PrismaClientKnownRequestError("busy", {
+        code: "P2037",
+        clientVersion: "test",
+    });
+    const diagnostic = prismaErrorDiagnostics(error);
+    expect(diagnostic?.stack).toContain("prismaErrors.test.ts:");
+    expect(prismaErrorDiagnostics(diagnostic)).toEqual(diagnostic);
 });

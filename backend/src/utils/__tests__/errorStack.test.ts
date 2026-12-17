@@ -46,3 +46,22 @@ it("keeps real frames after a mismatched one-line header", () => {
     error.message = "outer";
     expect(errorStackFrames(stack, error)).toContain("errorStack.test.ts:");
 });
+
+it.each(["boom", "boom\nmore detail"])(
+    "preserves real frames on a second pass for %p",
+    (message) => {
+        const error = new Error(message);
+        const frames = errorStackFrames(error.stack, error);
+        expect(frames).toContain("errorStack.test.ts:");
+        expect(errorStackFrames(frames, error)).toBe(frames);
+    },
+);
+
+it("preserves a single frame with or without error context", () => {
+    const error = new Error("boom");
+    const frame = "    at db.ts:1:2";
+    const frames = errorStackFrames(`Error: boom\n${frame}`, error);
+    expect(frames).toBe(frame);
+    expect(errorStackFrames(frames, error)).toBe(frames);
+    expect(errorStackFrames(frames)).toBe(frames);
+});
