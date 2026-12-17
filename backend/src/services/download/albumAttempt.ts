@@ -155,6 +155,20 @@ async function persistUpdate(
     }
 }
 
+/** Reset only the routed submission. A miss must never merge a newer attempt. */
+export async function resetExpiredTidalSubmission(
+    job: Snapshot & { id: string; userId: string },
+): Promise<boolean> {
+    const where = activeAlbum(job.id, job.userId);
+    where.status.in = ["processing"];
+    const saved = await saveSnapshot(where, job, {
+        changes: { status: "pending" },
+        patch: ({ tidalAlbumId, albumSubmittedAt, ...rest }) => rest,
+        writeId: randomUUID(),
+    });
+    return saved !== null;
+}
+
 /** Open one worker-local writer. Compare the last saved JSON on every change. */
 export async function openAlbumAttempt(id: string, userId: string) {
     const where = activeAlbum(id, userId);

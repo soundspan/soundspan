@@ -44,6 +44,8 @@ export interface DownloadHistoryItem {
     error?: string;
     createdAt: string;
     updatedAt: string;
+    /** Set once a worker has picked the job up, even while it stays pending. */
+    startedAt?: string | null;
     completedAt?: string;
     metadata?: Record<string, unknown>;
 }

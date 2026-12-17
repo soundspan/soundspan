@@ -1,4 +1,8 @@
-import { mapWithConcurrency } from "../trackBatch";
+import {
+    MAX_SEARCH_WORKERS_CEILING,
+    mapTrackSearches,
+    mapWithConcurrency,
+} from "../trackBatch";
 
 function latch() {
     let release!: () => void;
@@ -9,6 +13,58 @@ function latch() {
 }
 
 describe("ordered track workers", () => {
+    it.each([0, 1.5, 65, NaN, Infinity])(
+        "rejects invalid search concurrency %s before admission",
+        async (count) => {
+            const worker = jest.fn();
+            await expect(
+                mapTrackSearches(
+                    ["a"],
+                    count,
+                    worker,
+                    new AbortController().signal,
+                ),
+            ).rejects.toThrow(RangeError);
+            expect(worker).not.toHaveBeenCalled();
+        },
+    );
+
+    it("accepts the search ceiling and reports it when exceeded", async () => {
+        const signal = new AbortController().signal;
+        const worker = async (item: string) => item;
+        await expect(
+            mapTrackSearches(["a"], MAX_SEARCH_WORKERS_CEILING, worker, signal),
+        ).resolves.toEqual(["a"]);
+        await expect(
+            mapTrackSearches(
+                ["a"],
+                MAX_SEARCH_WORKERS_CEILING + 1,
+                worker,
+                signal,
+            ),
+        ).rejects.toThrow(
+            `Search concurrency must be an integer from 1 to ${MAX_SEARCH_WORKERS_CEILING}`,
+        );
+    });
+
+    it("honors a single search worker", async () => {
+        const gate = latch();
+        const worker = jest.fn(async (item: string) => {
+            await gate.promise;
+            return item;
+        });
+        const work = mapTrackSearches(
+            ["a", "b"],
+            1,
+            worker,
+            new AbortController().signal,
+        );
+        const started = worker.mock.calls.length;
+        gate.release();
+        await expect(work).resolves.toEqual(["a", "b"]);
+        expect(started).toBe(1);
+    });
+
     it("refuses missing runtime concurrency without returning an unfilled array", async () => {
         const worker = jest.fn();
         await expect(

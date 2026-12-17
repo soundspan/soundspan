@@ -41,6 +41,25 @@ export function canCancelDownload(item: Item) {
     );
 }
 
+/** A library job a worker has started. Dismissing it hides it and keeps it running. */
+export function isRunningLibraryJob(item: {
+    status: string;
+    startedAt?: string | null;
+}) {
+    return (
+        item.status === "processing" ||
+        (item.status === "pending" && !!item.startedAt)
+    );
+}
+
+function canDismiss(item: Item) {
+    if (item.metadata?.ytSidecarJob === true) return false;
+    return (
+        isRunningLibraryJob(item) ||
+        ["completed", "failed", "exhausted"].includes(item.status)
+    );
+}
+
 async function requestStop(item: Item): Promise<Outcome> {
     if (item.metadata?.ytSidecarJob === true) {
         const job = await api.cancelYouTubeDownload(item.id);
@@ -95,13 +114,7 @@ async function performAction(
 ): Promise<Outcome> {
     try {
         if (action === "cancel") return await requestStop(item);
-        if (
-            item.metadata?.ytSidecarJob === true ||
-            !["processing", "completed", "failed", "exhausted"].includes(
-                item.status,
-            )
-        )
-            return "failed";
+        if (!canDismiss(item)) return "failed";
         const result = await api.clearDownloadFromHistory(item.id);
         return result?.success === true ? "dismissed" : "failed";
     } catch (error) {

@@ -18,6 +18,8 @@ export interface DownloadJob {
     targetMbid: string;
     status: "pending" | "processing" | "completed" | "failed";
     createdAt: string;
+    /** Set once a worker has picked the job up, even while it stays pending. */
+    startedAt?: string | null;
     completedAt?: string;
     error?: string;
     metadata?: {
