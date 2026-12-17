@@ -122,6 +122,27 @@ describe("youtubeLibraryDownload", () => {
         mockGetExpectedTrackCount.mockResolvedValue(9);
     });
 
+    it("retires an expired TIDAL submission before starting YouTube", async () => {
+        mockFindUnique.mockResolvedValueOnce({
+            targetMbid: "rg-1",
+            metadata: {
+                currentSource: "tidal",
+                tidalAlbumId: 123,
+                albumSubmittedAt: new Date(0).toISOString(),
+            },
+        });
+        await processYoutubeDownload("job-1", "Artist", "Album", "user-1");
+        expect(mockStartAlbum).toHaveBeenCalledTimes(1);
+        expect(mockUpdate.mock.invocationCallOrder[0]).toBeLessThan(
+            mockSearch.mock.invocationCallOrder[0],
+        );
+        expect(mockUpdate.mock.calls[0][0].data.metadata).not.toHaveProperty(
+            "albumSubmittedAt",
+        );
+        for (const [write] of mockUpdate.mock.calls)
+            expect(write.data.metadata).not.toHaveProperty("tidalAlbumId");
+    });
+
     it("reserves the album before submission and stores the receipt before polling", async () => {
         await processYoutubeDownload("job-1", "Artist", "Album", "user-1");
 

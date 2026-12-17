@@ -56,12 +56,18 @@ rules:
   # ── TDD and testing ────────────────────────────────────────────────
 
   - id: rule_tdd_default
-    summary: Write or update failing tests before implementing executable changes.
+    summary: Write a failing test before implementing a change to observable behavior.
     content: |
-      For code, schema, or behavior changes, write or update a failing test
-      first, then implement until it passes. Deviations require explicit user
-      approval. Non-executable work (docs, config review, planning, workflow
-      governance) is exempt.
+      A change to observable behavior needs a test that fails without it.
+      Observable behavior is an API response, persisted data, an authorization
+      or security decision, input parsing, concurrency, a migration, or an
+      external integration. Write that test first, then implement until it
+      passes. Cover the negative and error paths at those boundaries. Skipping
+      the test for such a change requires explicit user approval. A refactor
+      that keeps behavior needs no new test. Non-executable work (docs, config
+      review, planning, workflow governance) is exempt. Extend the suite that
+      already proves a rule; do not add a test that exists only to raise
+      coverage.
     enforcement: hard
     tags: [testing, workflow]
 

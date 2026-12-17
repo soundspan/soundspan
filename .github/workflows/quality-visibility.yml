@@ -80,7 +80,6 @@ jobs:
     name: Backend PostgreSQL Integration
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    continue-on-error: ${{ vars.CI_NON_BLOCKING_TEST_VISIBILITY != 'false' }}
     env:
       NPM_CONFIG_CACHE: ${{ github.workspace }}/.npm
       INTEGRATION_DATABASE_URL: postgresql://soundspan:soundspan@127.0.0.1:5432/soundspan
@@ -247,9 +246,9 @@ jobs:
         working-directory: frontend
         run: npm run build
 
-      - name: Run frontend targeted unit coverage
+      - name: Run frontend unit tests
         working-directory: frontend
-        run: npm run test:coverage
+        run: npm run test:unit
 
       - name: Run frontend component tests
         working-directory: frontend
@@ -275,7 +274,7 @@ jobs:
             echo "| --- | ---: |"
             echo "| Lint | ✅ Passed |"
             echo "| Build | ✅ Passed |"
-            echo "| Unit Coverage (targeted social/history modules) | ✅ Passed (100% lines/branches/functions) |"
+            echo "| Unit tests | ✅ Passed |"
             echo "| Component tests | ✅ Passed |"
             echo "| Frontend Source Files (app/components/features/hooks/lib/utils) | ${SRC_FILE_COUNT} |"
           } > frontend-quality-summary.md

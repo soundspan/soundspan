@@ -91,6 +91,7 @@ Individual assignments and backfills use the same score writer. Each transaction
 | `backend/src/services/download/downloadJobNotificationSubscriber.ts` | Notification-policy subscriber and delivery side effects |
 | `backend/src/services/download/lidarrQueueReconciler.ts` | Snapshot-based Lidarr library and queue reconciliation |
 | `backend/src/services/download/lidarrWebhookJobs.ts` | Transactional matching and replay handling for Lidarr callbacks |
+| `backend/src/services/download/notificationDismiss.ts` | Ownership and status filter for dismissing an Activity entry |
 | `backend/src/services/download/notificationRetry.ts` | Retry dispatch for owned Activity history and Spotify import fallback |
 | `backend/src/services/download/pendingTrackRetry.ts` | Playlist ownership checks, pending-track search and retry dispatch |
 | `backend/src/services/download/providerOwnership.ts` | Provider ownership predicates for reconciliation reads and writes |
@@ -265,7 +266,7 @@ Individual assignments and backfills use the same score writer. Each transaction
 | `backend/src/services/simpleDownloadManager.ts` | Core |
 | `backend/src/services/soulseek/albumCoherence.ts` | Pure Soulseek album-folder grouping, coherence eligibility, and peer-signal ranking |
 | `backend/src/services/soulseek/albumFolderDownload.ts` | Soulseek folder selection and per-track retry. Ordered outcomes drive acquisition results, album totals and notification retries |
-| `backend/src/services/soulseek/batchSearch.ts` | Process-wide batch search queue, per-track deadlines and cancellation |
+| `backend/src/services/soulseek/batchSearch.ts` | Process-wide batch search queue and its limits, per-track deadlines and cancellation |
 | `backend/src/services/soulseek/downloadErrorCategory.ts` | Pure Soulseek download-failure classification that decides whether a peer counts toward the failed-user circuit breaker |
 | `backend/src/services/soulseek/slskSession.ts` | slsk-client adapter for bounded session setup, credential tests and search result normalization |
 | `backend/src/services/soulseek/trackTitleNormalization.ts` | Pure track-title cleanup that strips live, remaster, and similar descriptors before a Soulseek search |
@@ -292,7 +293,7 @@ Individual assignments and backfills use the same score writer. Each transaction
 | `backend/src/services/tidalStreaming.ts` | Core |
 | `backend/src/services/trackMappingService.ts` | Core |
 | `backend/src/services/trackAlbumResolution.ts` | Bounded external-track to MusicBrainz release-group resolution |
-| `backend/src/services/trackBatch.ts` | Fixed worker pool for ordered playlist import and Soulseek track batches |
+| `backend/src/services/trackBatch.ts` | Fixed worker pools for ordered playlist import, Soulseek track batches and Soulseek batch searches |
 | `backend/src/services/trackDeletion.ts` | Transactional track deletion and former-album loudness refresh |
 | `backend/src/services/trackEmbeddings.ts` | Transactional vibe pgvector reads, writes, generation finalization, ANN queries, and embedding counts |
 | `backend/src/services/trackIdentityMatcher.ts` | Durable track move identity matching |

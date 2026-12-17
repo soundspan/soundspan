@@ -59,6 +59,11 @@ mock.module("@/lib/download-context", {
                         status: "processing",
                         cancelAction: "lidarr",
                     }),
+                    row("searching", {
+                        cancelAction: "unavailable",
+                        startedAt: new Date().toISOString(),
+                    }),
+                    row("queued", { cancelAction: "unavailable" }),
                 ],
                 recentDownloads: [
                     row("completed", { status: "completed" }),
@@ -444,6 +449,31 @@ test("only offers cancel for supported jobs and describes dismissal separately",
     assert.equal(element.querySelectorAll("button").length, 1);
     await click(element, "Dismiss Album external");
     assert.deepEqual(calls, ["dismiss external", "refresh"]);
+});
+
+test("a pending job its worker has started can be dismissed, a queued one cannot", async (t) => {
+    const { element } = await mount(t, [
+        row("searching", {
+            cancelAction: "unavailable",
+            startedAt: new Date().toISOString(),
+        }),
+        row("queued", { cancelAction: "unavailable", startedAt: null }),
+    ]);
+    assert.match(
+        element.textContent ?? "",
+        /Dismissing keeps the transfer running/,
+    );
+    assert.match(element.textContent ?? "", /Cancellation unavailable/);
+    assert.equal(element.querySelectorAll("button").length, 1);
+    await click(element, "Dismiss Album searching");
+    assert.deepEqual(calls, ["dismiss searching", "refresh"]);
+});
+
+test("the notification popup offers Dismiss for a started pending job only", async (t) => {
+    const element = await mountNotifications(t);
+    assert.throws(() => button(element, "Dismiss Album queued"));
+    await click(element, "Dismiss Album searching");
+    assert.deepEqual(calls, ["dismiss searching"]);
 });
 
 test("routes colliding bulk and library job IDs by row identity", async (t) => {

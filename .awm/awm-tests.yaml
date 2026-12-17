@@ -129,10 +129,10 @@ tests:
     expected:
       exit_code: 0
 
-  - id: frontend-targeted-coverage
-    summary: Run targeted frontend coverage checks
+  - id: frontend-unit-tests
+    summary: Run frontend unit tests
     command:
-      argv: ["npm", "--prefix", "frontend", "run", "test:coverage"]
+      argv: ["npm", "--prefix", "frontend", "run", "test:unit"]
     select:
       phases: ["execute", "review"]
       changed_paths_any: ["frontend/**", "packages/media-metadata-contract/**"]

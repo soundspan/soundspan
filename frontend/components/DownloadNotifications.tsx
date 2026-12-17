@@ -16,6 +16,7 @@ import { useDownloadContext } from "@/lib/download-context";
 import {
     activityDownloadKey,
     downloadActionsFor,
+    isRunningLibraryJob,
 } from "@/hooks/useDownloadActions";
 import { useIsMobile, useIsTablet } from "@/hooks/useMediaQuery";
 
@@ -407,7 +408,7 @@ function DownloadJobItem({
     const canDismiss =
         job.status === "completed" ||
         job.status === "failed" ||
-        job.status === "processing";
+        isRunningLibraryJob(job);
 
     return (
         <div className="px-4 py-3 hover:bg-white/5 transition-colors group">

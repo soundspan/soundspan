@@ -1,17 +1,18 @@
 import PQueue from "p-queue";
 import type { SearchTrackResult } from "../soulseek";
-import { mapWithConcurrency } from "../trackBatch";
+import { mapTrackSearches, MAX_SEARCH_WORKERS_CEILING } from "../trackBatch";
 import type { AlbumBatchSearch, AlbumBatchTrack } from "./albumFolderDownload";
 import { waitForSoulseek } from "./slskSession";
 
 // Keep background albums out of the interactive search queue. One process
 // owns this queue across all simultaneous acquisition and library batches.
-const MAX_ACTIVE = 4;
-const MAX_WAITING = 20;
-const searches = new PQueue({ concurrency: MAX_ACTIVE });
+const MAX_SEARCH_WORKERS = MAX_SEARCH_WORKERS_CEILING;
+const MAX_WAITING = 2_000;
+const searches = new PQueue({ concurrency: MAX_SEARCH_WORKERS });
 // Two 45-second collections, two 10-second logins and 10 seconds of overhead.
 const SEARCH_BUDGET_MS = 120_000;
-const QUEUE_BUDGET_MS = Math.ceil(MAX_WAITING / MAX_ACTIVE) * SEARCH_BUDGET_MS;
+const QUEUE_BUDGET_MS =
+    Math.ceil(MAX_WAITING / MAX_SEARCH_WORKERS) * SEARCH_BUDGET_MS;
 
 type Search = (
     track: AlbumBatchTrack,
@@ -102,10 +103,10 @@ export function searchAlbumBatch(
     tracks: readonly AlbumBatchTrack[],
     options: BatchOptions,
 ): Promise<AlbumBatchSearch[]> {
-    return mapWithConcurrency(
+    return mapTrackSearches(
         tracks,
-        MAX_ACTIVE,
+        MAX_SEARCH_WORKERS,
         (track) => searchTrack(track, options),
-        { signal: options.signal },
+        options.signal,
     );
 }
