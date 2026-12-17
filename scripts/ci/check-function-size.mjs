@@ -5,6 +5,7 @@ import {
     previousReviews,
     previousSource,
     reviewedFiles,
+    testSource,
 } from "./function-files.mjs";
 import { measureScript } from "./function-metrics.mjs";
 import { measurePython } from "./python-metrics.mjs";
@@ -23,11 +24,13 @@ function scan(base, file, from, records, prior) {
     const measure = language(file) === "python" ? measurePython : measureScript;
     const after = measure(file, text);
     validateReviews(file, from, after, records, prior);
+    const isTest = testSource(file);
+    const entersProduction = from && !isTest && testSource(from);
     const before =
-        from && !prior.generated.has(from)
+        from && !prior.generated.has(from) && !entersProduction
             ? measure(from, previousSource(base, from))
             : [];
-    return compareFunctions(file, before, after, records);
+    return compareFunctions(file, before, after, records, isTest);
 }
 
 function format(row) {

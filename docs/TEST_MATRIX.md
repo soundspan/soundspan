@@ -36,8 +36,7 @@ npm --prefix frontend run lint
 # Build check
 npm --prefix frontend run build
 
-# Coverage
-npm --prefix frontend run test:coverage
+# Component coverage report
 npm --prefix frontend run test:component:coverage
 ```
 

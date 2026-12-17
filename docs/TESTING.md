@@ -13,8 +13,8 @@ It defines:
 
 | Component                      | Framework                                                                            | Primary command(s)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | Notes                                                                                                                                                                                                                                                                                        |
 | ------------------------------ | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Backend (`backend/`)           | Jest + ts-jest                                                                       | `npm --prefix backend test`, `npm --prefix backend run test:coverage`                                                                                                                                                                                                                                                                                                                                                                                                                                        | Unit/integration/contract/runtime tests under `backend/src/**/__tests__`                                                                                                                                                                                                                     |
-| Frontend (`frontend/`)         | Node test runner (unit + component + coverage), Playwright (E2E), ESLint, TypeScript | `npm --prefix frontend run typecheck`, `npm --prefix frontend run test:unit`, `npm --prefix frontend run test:coverage`, `npm --prefix frontend run test:component`, `npm --prefix frontend run test:component:coverage`, `npm --prefix frontend run test:component:coverage:changed`, `npm --prefix frontend run test:coverage:social`, `npm --prefix frontend run test:config:runtime`, `npm --prefix frontend run test:e2e`, `npm --prefix frontend run test:predeploy`, `npm --prefix frontend run lint` | Standalone typecheck covers source and test files; unit specs live under `frontend/tests/unit`; component specs under `frontend/tests/component`; E2E specs under `frontend/tests/e2e`; the runtime-config smoke reloads production Next.js config after dependency pruning in the AIO image |
+| Backend (`backend/`)           | Jest + ts-jest                                                                       | `npm --prefix backend test`, `npm --prefix backend run test:coverage`                                                                                                                                                                                                                                                                                                                                                                                                                                        | Unit, contract and runtime tests under `backend/src/**/__tests__`; real-PostgreSQL suites under `backend/tests-integration/`                                                                                                                                                                                                                     |
+| Frontend (`frontend/`)         | Node test runner (unit + component), Playwright (E2E), ESLint, TypeScript            | `npm --prefix frontend run typecheck`, `npm --prefix frontend run test:unit`, `npm --prefix frontend run test:component`, `npm --prefix frontend run test:component:coverage`, `npm --prefix frontend run test:config:runtime`, `npm --prefix frontend run test:e2e`, `npm --prefix frontend run test:predeploy`, `npm --prefix frontend run lint` | Standalone typecheck covers source and test files; unit specs live under `frontend/tests/unit`; component specs under `frontend/tests/component`; E2E specs under `frontend/tests/e2e`; the runtime-config smoke reloads production Next.js config after dependency pruning in the AIO image |
 | Python sidecars (`services/*`) | `pytest`, Ruff, mypy                                                                 | [Isolated test and quality commands](#python-sidecars)                                                                                                                                                                                                                                                                                                                                                                                                | Test suites run through the `Python Sidecar Tests` matrix; blocking static-analysis and format checks run through `Python Quality`. Counts drift; see CI output for the current totals.                                                                                                      |
 
 ## Directory Structure (Canonical)
@@ -82,16 +82,24 @@ These scripts intentionally run outside Jest because they are operator diagnosti
 
 - `*.test.ts` under `frontend/tests/unit/`.
 - Keep tests focused on deterministic UI/domain logic helpers.
-- For targeted coverage gating, use `npm --prefix frontend run test:coverage`.
 
 ### Frontend component tests
 
 - `*.component.test.ts` under `frontend/tests/component/`.
 - Run `npm --prefix frontend run test:component` with Node.js 24 from `.nvmrc`; the command fails fast with upgrade guidance on an older runtime.
 - Use Node test runner with module-mock support and the existing `tsx` loader path.
-- For social-surface changed-line coverage gating, use:
-    - `npm --prefix frontend run test:component:coverage:changed`
-    - Optional base override: `SOCIAL_COVERAGE_BASE=<git-ref> npm --prefix frontend run test:component:coverage:changed`
+
+## What to Test
+
+A test exists to catch a wrong behavior. Coverage is a side effect, not a target.
+
+- Add a test for a change to observable behavior: an API response, persisted data, an authorization or security decision, input parsing, concurrency, a migration, or an external integration. Include the negative and error paths.
+- A refactor that keeps behavior needs no new test. The existing tests are its proof.
+- Give each rule one home. Extend the suite that already proves the rule. Do not repeat the rule through each caller.
+- Prove database behavior in the [PostgreSQL integration suite](#backend-postgresql-integration). Constraints, locks, transactions and raw SQL need a real PostgreSQL. Do not keep a mocked copy of an integration test in the unit suites.
+- Assert results. A test that can fail only when its own mocks change proves nothing.
+- Do not pin file layout, module wiring or exact log wording. A test that a secret is masked in a log line asserts a result and is welcome.
+- Do not add a suite to reach uncovered branches. The existing `*BranchCoverage` and `*edgeCases` files are not a pattern to copy.
 
 ## Running Tests Locally
 
@@ -127,6 +135,9 @@ Push and manual checks compare the tip to its first parent.
 The check uses the backend TypeScript compiler and the Python standard library.
 Install `python3` for Python inputs. CI uses Python 3.14.
 Source includes tests and tooling.
+Test source is measured and reported, but its result stops at `review`.
+A path is test source when a directory in it is named `__tests__`, `tests`, `test`, `tests-integration` or `tests-scale`.
+A file named `*.test.<ext>`, `*.spec.<ext>`, `test_*.py` or `conftest.py` is also test source.
 Every changed implementation gets a qualified name where available, a line number, and separate before and after measurements.
 
 | Result | Review action |
@@ -134,7 +145,7 @@ Every changed implementation gets a qualified name where available, a line numbe
 | `ok` | Check one responsibility, inputs, error handling, cleanup and targeted tests. |
 | `review` | For 31–60 statements, split distinct decisions or explain why the unit is cohesive. |
 | `inspect` | A short statement count spans more than 60 physical lines. Inspect JSX, compound expressions, deeply nested calls and large data literals. |
-| `block` | Split units above 60 statements. Existing oversized implementations cannot grow. |
+| `block` | Split units above 60 statements. Existing oversized implementations cannot grow. Production source and tooling only. |
 | `exception` | Verify the specific reason and test evidence with the owner. |
 
 The [TypeScript](https://github.com/BonzTM/coding-handbook/blob/main/typescript/foundations/style-and-review.md) and [Python](https://github.com/BonzTM/coding-handbook/blob/main/python/foundations/style-and-review.md) handbooks set the targets.
@@ -219,11 +230,8 @@ npm --prefix frontend run lint
 npm --prefix frontend run typecheck
 npm --prefix frontend run build
 npm --prefix frontend run test:unit
-npm --prefix frontend run test:coverage
 npm --prefix frontend run test:component
 npm --prefix frontend run test:component:coverage
-npm --prefix frontend run test:component:coverage:changed
-npm --prefix frontend run test:coverage:social
 npm --prefix frontend run test:config:runtime
 npm --prefix frontend run test:e2e
 npm --prefix frontend run test:predeploy
@@ -231,8 +239,7 @@ npm --prefix frontend run test:predeploy
 
 Notes:
 
-- `test:coverage` runs the entire unit suite with `tsx`. It then runs the activity tab, social navigation and playback history tests with `tsx/esm`. This keeps CommonJS helper code out of the measured modules and avoids source map differences across checkout paths.
-- `test:coverage:raw` runs the three measured suites. Each module must reach 100% line, branch and function coverage. The coverage check also requires the named branch cases to pass.
+- `test:component:coverage` prints a coverage report for the layout and playback-history components. It enforces no threshold.
 - `typecheck` disables incremental state so local verification matches a clean CI checkout and includes standalone `tests/**` files.
 - `lint` enforces the ESLint warning budget with `--max-warnings=164`.
 - `lint:hex` blocks increases above the 130-use baseline for arbitrary hardcoded
@@ -419,8 +426,9 @@ Quality visibility workflow:
 | CI job                                 | Blocking     | Checks                                                                                                                                                                                                                                                                                                                |
 | -------------------------------------- | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Backend Tests + Coverage               | **Yes**      | Backend Jest tests plus coverage summary and artifacts. The summary step fails the job below the `COVERAGE_*_MIN` floors unless `CI_ENFORCE_TEST_GATE` is `false`.                                                                                                                                                    |
-| Backend PostgreSQL Integration         | Configurable | The analyzer queue-claim PostgreSQL test, a typecheck of `backend/tests-integration/`, and the backend real-PostgreSQL Jest suites, all against a pgvector service container. See [Backend PostgreSQL integration](#backend-postgresql-integration).                                                                  |
-| Frontend Quality Visibility            | **PRs** | ESLint with the enforced 164-warning ceiling, Next build, targeted unit coverage, component tests and [required Chromium journeys](#required-chromium-journeys). Pushes and manual runs follow the configurable setting. |
+| Backend PostgreSQL Integration         | **Yes**      | The analyzer queue-claim PostgreSQL test, a typecheck of `backend/tests-integration/`, and the backend real-PostgreSQL Jest suites, all against a pgvector service container. See [Backend PostgreSQL integration](#backend-postgresql-integration).                                                                  |
+| Backup Restore Smoke                   | Configurable | Builds the backend and runs `npm --prefix backend run smoke:backup-restore` against PostgreSQL and Redis service containers. |
+| Frontend Quality Visibility            | **PRs** | ESLint with the enforced 164-warning ceiling, Next build, unit tests, component tests and [required Chromium journeys](#required-chromium-journeys). Pushes and manual runs follow the configurable setting. |
 | Python Sidecar Tests (matrix)          | Configurable | The four sidecar `pytest` suites. The shared helper suite and the root AIO image-hardening suite run in Python Quality. Local `npm run verify:python` includes both.                                                                                                                                                                    |
 | Backend Typecheck / Frontend Typecheck | **Yes**      | Standalone TypeScript checks.                                                                                                                                                                                                                                                                                         |
 | Helm Chart Visibility                  | Configurable | Helm lint and render assertions.                                                                                                                                                                                                                                                                                      |
@@ -432,6 +440,21 @@ Configurable jobs set `continue-on-error` unless the repository variable
 any other value, their failures do not fail the workflow. The jobs marked
 **Yes** and `Enforcement Gates Build` do not use `continue-on-error`; their
 failures always fail the workflow.
+
+Branch protection on `main` decides which checks must pass before a merge. Its
+required list must include every **Yes** and **PRs** row.
+
+### Coverage floors
+
+The `COVERAGE_*_MIN` repository variables are a backstop against a large
+untested change. They are not a target.
+
+- Do not raise a floor to match the measured number.
+- The measured number counts the unit lane only. The PostgreSQL integration
+  lane collects no coverage.
+- When a mocked unit test repeats an integration test, remove the mocked test.
+  If the measured number then falls under a floor, ask the owner to lower the
+  floor. Do not add a test to hold the number.
 
 ### Enforced ratchets
 
@@ -478,7 +501,7 @@ Promoted AWM verify quality gates:
 - `bash scripts/awm-backend-targeted-verify.sh --help` (when the targeted backend verify surface changes)
 - `npm --prefix frontend run lint`
 - `npm --prefix frontend run build`
-- `npm --prefix frontend run test:coverage`
+- `npm --prefix frontend run test:unit`
 - `./scripts/helm-chart-render-check.sh`
 
 Recommended local AWM validation:
