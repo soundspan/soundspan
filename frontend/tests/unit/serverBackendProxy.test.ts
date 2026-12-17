@@ -118,7 +118,7 @@ test("proxy error handler responds with the structured 503 JSON contract", () =>
     const res = createFakeResponse();
 
     handler(
-        new Error("error-marker"),
+        Object.assign(new Error("error-marker"), { code: "ECONNREFUSED" }),
         { method: "GET", url: "/api/share/path-marker?token=query-marker" },
         res,
     );
@@ -137,8 +137,38 @@ test("proxy error handler responds with the structured 503 JSON contract", () =>
     assert.deepEqual(logger.errors[0], {
         scope: "api-proxy",
         message: "Upstream unavailable",
-        fields: { status: 503, code: "API_PROXY_UNAVAILABLE" },
+        fields: {
+            status: 503,
+            code: "API_PROXY_UNAVAILABLE",
+            reason: "ECONNREFUSED",
+        },
     });
+});
+
+test("proxy error handler reports only a short system code as the reason", () => {
+    for (const code of [undefined, 42, "has spaces marker", "x".repeat(41)]) {
+        const logger = createFakeLogger();
+        const handler = createProxyErrorHandler({
+            name: "api-proxy",
+            logger,
+            errorMessage: "API backend unavailable",
+            errorCode: "API_PROXY_UNAVAILABLE",
+        });
+        handler(
+            Object.assign(new Error("m"), { code }),
+            {},
+            createFakeResponse(),
+        );
+        assert.deepEqual(logger.errors[0], {
+            scope: "api-proxy",
+            message: "Upstream unavailable",
+            fields: {
+                status: 503,
+                code: "API_PROXY_UNAVAILABLE",
+                reason: "unknown",
+            },
+        });
+    }
 });
 
 test("proxy error handler does not write once headers were already sent", () => {

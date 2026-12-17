@@ -28,10 +28,10 @@ type Options = { enabled?: boolean };
 
 function retryBrowse(count: number, error: unknown) {
     if (count >= 1) return false;
-    // The API client owns timeouts. Only retry transport and transient server failures.
+    // Retry a browser timeout, a transport failure or a transient server failure.
     return (
         error instanceof TypeError ||
-        [500, 502, 503].some((status) => hasApiErrorStatus(error, status))
+        [408, 500, 502, 503].some((status) => hasApiErrorStatus(error, status))
     );
 }
 
@@ -41,14 +41,14 @@ function usePersonalBrowse<T>(
     enabled = true,
 ) {
     const provider = page[1] === "tidal" ? "tidal" : "youtube";
-    const { userId, available, checkedAt, isStatusResolved } =
-        useProviderStatus(provider, { enabled, requireLink: true });
+    const { userId, available, isStatusResolved } = useProviderStatus(
+        provider,
+        { enabled, requireLink: true },
+    );
     const linked = enabled && !!userId && isStatusResolved && available;
     const result = useQuery<T[]>({
-        queryKey: queryKeys.personalBrowse(
-            page,
-            linked ? { userId, checkedAt } : null,
-        ),
+        // Relinking removes these queries, so a confirmed link can reuse them.
+        queryKey: queryKeys.personalBrowse(page, linked ? { userId } : null),
         enabled: linked,
         queryFn: linked
             ? async ({ signal }) => {

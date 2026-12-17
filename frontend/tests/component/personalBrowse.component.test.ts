@@ -235,6 +235,31 @@ test("an unavailable personal page supports an explicit retry", async (t) => {
     await until(() => read().labels[5] === "recovered");
 });
 
+test("a status re-check with an unchanged link reuses warm shelves and mixes", async (t) => {
+    const { client, read } = await mount(t);
+    await until(() => read().labels.every((value) => value === "a-one"));
+    assert.equal(pageCalls().length, 6);
+    const next = Promise.withResolvers<void>();
+    checking = next.promise;
+    let refresh!: Promise<void>;
+    await React.act(async () => {
+        refresh = client.refetchQueries({
+            predicate: ({ queryKey }) => String(queryKey[0]).endsWith("status"),
+        });
+    });
+    await until(() => read().labels.every((value) => value === undefined));
+    await React.act(async () => {
+        next.resolve();
+        await refresh;
+    });
+    await until(
+        () =>
+            !client.isFetching() &&
+            read().labels.every((value) => value === "a-one"),
+    );
+    assert.equal(pageCalls().length, 6);
+});
+
 test("YouTube Music hides a warm mix during reconfirmation even when playback stays available", async (t) => {
     const { client, read } = await mount(t);
     await until(() => read().labels[5] === "a-one");
