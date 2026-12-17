@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { testSource } from "../function-files.mjs";
 import { measureScript } from "../function-metrics.mjs";
 import {
     compareFunctions,
@@ -28,7 +29,7 @@ const review = {
 
 function changes(before, after, exceptions = []) {
     const records = readReviews({ exceptions, generated: [] });
-    return compareFunctions(file, before, after, records);
+    return compareFunctions(file, before, after, records, false);
 }
 
 test("reports target and review gates independently of long physical spans", () => {
@@ -169,4 +170,63 @@ test("a generated-looking filename alone never exempts code from review", () => 
             }),
         /review/i,
     );
+});
+
+test("classifies test directories and basenames case-sensitively", () => {
+    for (const [path, expected] of [
+        ["src/__tests__/helpers.ts", true],
+        ["frontend/tests/componentTestEnv.ts", true],
+        ["test/helpers.js", true],
+        ["backend/tests-integration/setupEnv.ts", true],
+        ["services/audio/tests-scale/setup.py", true],
+        ["packages/media-metadata-contract/test/index.test.js", true],
+        ["scripts/ci/dockerfile-hygiene.test.mjs", true],
+        ["thing.spec.tsx", true],
+        ["services/conftest.py", true],
+        ["scripts/test_awm_cross_review.py", true],
+        ["backend/src/utils/latest.ts", false],
+        ["backend/src/latest/x.ts", false],
+        ["backend/src/contests/x.ts", false],
+        ["backend/src/mytests-integration/x.ts", false],
+        ["backend/src/services/contest.ts", false],
+        ["backend/src/services/testing.ts", false],
+        ["src/Tests/setup.ts", false],
+        ["src/tests-extra/setup.ts", false],
+        ["thing.test.helper.ts", false],
+        ["thing.spec.ts/helper.ts", false],
+        ["test_helper.ts", false],
+        ["myconftest.py", false],
+    ]) {
+        assert.equal(testSource(path), expected, path);
+    }
+});
+
+test("only test callbacks cap new and grown oversized bodies at review", () => {
+    const records = readReviews({ exceptions: [], generated: [] });
+    const before = [unit(61, "grown", 1)];
+    const after = [
+        unit(61, "added"),
+        unit(62, "grown", 2),
+        unit(31, "medium"),
+        unit(3, "small"),
+        { ...unit(2, "long"), end: 100 },
+    ];
+    const decisions = (isTest) =>
+        compareFunctions(file, before, after, records, isTest).map(
+            (row) => row.decision,
+        );
+    assert.deepEqual(decisions(true), [
+        "review",
+        "review",
+        "review",
+        "ok",
+        "inspect",
+    ]);
+    assert.deepEqual(decisions(false), [
+        "block",
+        "block",
+        "review",
+        "ok",
+        "inspect",
+    ]);
 });
