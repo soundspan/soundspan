@@ -37,6 +37,9 @@ export function subscribedEpisode(
 
 type EpisodeAccess = NonNullable<ReturnType<typeof subscribedEpisode>>;
 
+/** A download transaction failed before commit or was explicitly rolled back. */
+export class DownloadSaveAborted extends Error {}
+
 // A rejected callback cannot request a commit. A returned callback needs proof of rollback.
 async function commitListenerState<T>(
     operation: (tx: Prisma.TransactionClient) => Promise<T>,
@@ -54,16 +57,18 @@ async function commitListenerState<T>(
                 { isolationLevel: "Serializable" },
             );
         } catch (error) {
-            if (attempt === MAX_ATTEMPTS) throw error;
-            if (!isRetryableTransactionAbort(error)) {
-                if (
-                    policy !== "download" ||
-                    commitRequested ||
-                    !isRetryablePrismaError(error, "engine-only")
-                )
-                    throw error;
-                await reconnectForRetry(error);
+            const rolledBack = isRetryableTransactionAbort(error);
+            const beforeCommit = policy === "download" && !commitRequested;
+            const reconnect =
+                beforeCommit &&
+                !rolledBack &&
+                isRetryablePrismaError(error, "engine-only");
+            if (attempt === MAX_ATTEMPTS || (!rolledBack && !reconnect)) {
+                if (beforeCommit || (policy === "download" && rolledBack))
+                    throw new DownloadSaveAborted();
+                throw error;
             }
+            if (reconnect) await reconnectForRetry(error);
             await delay(RETRY_DELAY_MS * attempt);
         }
     }

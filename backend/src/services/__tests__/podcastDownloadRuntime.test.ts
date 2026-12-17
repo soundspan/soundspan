@@ -26,6 +26,7 @@ function storageMocks() {
             })),
         },
         podcastDownload: {
+            count: jest.fn(async () => 0),
             findFirst: jest.fn(async () => ({
                 id: "dl-1",
                 userId: "user-1",
@@ -729,12 +730,35 @@ describe("podcast download cache and queue", () => {
         expect(service.isDownloading("owned")).toBe(false);
     });
 
+    it.each(["shared", "unknown"])(
+        "keeps a %s file after refused publication",
+        async (state) => {
+            const { service, start, prisma, txEpisode, fsPromises } =
+                cachedDownload();
+            txEpisode.mockResolvedValueOnce(null);
+            const count = prisma.podcastDownload.count;
+            if (state === "shared") count.mockResolvedValueOnce(1);
+            else count.mockRejectedValueOnce(new Error("offline"));
+            expect(start()).toBe(true);
+            await service.drainAutoCacheDownloadQueue();
+            expect(count).toHaveBeenCalledWith({
+                where: { episodeId: "owned" },
+            });
+            expect(fsPromises.unlink).not.toHaveBeenCalledWith(
+                (fsPromises.rename as jest.Mock).mock.calls[0][1],
+            );
+        },
+    );
+
     it("uses the same subscribed episode at publication without repeating the transfer", async () => {
-        const { service, start, prisma, txEpisode, axiosGet } =
+        const { service, start, prisma, txEpisode, axiosGet, fsPromises } =
             cachedDownload();
         txEpisode.mockResolvedValueOnce(null);
         expect(start()).toBe(true);
         await service.drainAutoCacheDownloadQueue();
+        expect(fsPromises.unlink).toHaveBeenCalledWith(
+            (fsPromises.rename as jest.Mock).mock.calls[0][1],
+        );
         expect(txEpisode).toHaveBeenCalledWith({
             where: {
                 id: "owned",
@@ -746,6 +770,40 @@ describe("podcast download cache and queue", () => {
         expect(prisma.podcastDownload.upsert).not.toHaveBeenCalled();
         expect(axiosGet).toHaveBeenCalledTimes(1);
         expect(service.getDownloadProgress("owned")).toBeNull();
+    });
+
+    it("reports failed cleanup without masking a refused save", async () => {
+        const { service, start, txEpisode, fsPromises, logger } =
+            cachedDownload();
+        txEpisode.mockResolvedValueOnce(null);
+        fsPromises.unlink
+            .mockResolvedValueOnce(undefined)
+            .mockRejectedValueOnce(new Error("private-fixture"));
+        expect(start()).toBe(true);
+        await service.drainAutoCacheDownloadQueue();
+        expect(logger.warn).toHaveBeenCalledWith(
+            "Could not remove unpublished episode",
+        );
+        expect(logger.error).toHaveBeenCalledWith(
+            "Background download failed",
+            { reason: "authorization" },
+        );
+    });
+
+    it("removes a published file if authorization lookup fails before the write", async () => {
+        const { service, start, txEpisode, prisma, fsPromises, logger } =
+            cachedDownload();
+        txEpisode.mockRejectedValueOnce(new Error("failed read"));
+        expect(start()).toBe(true);
+        await service.drainAutoCacheDownloadQueue();
+        expect(prisma.podcastDownload.upsert).not.toHaveBeenCalled();
+        expect(fsPromises.unlink).toHaveBeenCalledWith(
+            (fsPromises.rename as jest.Mock).mock.calls[0][1],
+        );
+        expect(logger.error).toHaveBeenCalledWith(
+            "Background download failed",
+            { reason: "metadata" },
+        );
     });
 
     it("never replays an uncertain metadata commit or the file transfer", async () => {
@@ -769,6 +827,9 @@ describe("podcast download cache and queue", () => {
         expect(prisma.$connect).not.toHaveBeenCalled();
         expect(axiosGet).toHaveBeenCalledTimes(1);
         expect(fsPromises.rename).toHaveBeenCalledTimes(1);
+        expect(fsPromises.unlink).not.toHaveBeenCalledWith(
+            (fsPromises.rename as jest.Mock).mock.calls[0][1],
+        );
         expect(logger.error).toHaveBeenCalledWith(
             "Background download failed",
             { reason: "metadata" },

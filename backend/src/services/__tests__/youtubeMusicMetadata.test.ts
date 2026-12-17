@@ -282,7 +282,7 @@ const matchTrack = () =>
     ytMusicService.findMatchForTrack(listener, MARKER, "Title", "Album");
 const expectedEmpty = tracks.map(() => null);
 
-it.each([429, 503])(
+it.each([429, 503, 401, 403])(
     "stops an album when a %i pause does not fit",
     async (status) => {
         mockPost.mockRejectedValue(rejected(status, "300"));
@@ -293,7 +293,7 @@ it.each([429, 503])(
     },
 );
 
-it.each([429, 503])(
+it.each([429, 503, 401, 403])(
     "honors %i retry guidance even on the fourth attempt",
     async (status) => {
         mockPost
@@ -318,22 +318,106 @@ it.each([429, 503, 401, 403])(
         expect(JSON.stringify(mockLog.mock.calls)).not.toContain(MARKER);
     },
 );
-it("stops on a batch timeout without retrying every track individually", async () => {
-    mockPost.mockImplementationOnce(
-        (_url: string, _payload: unknown, config: { signal: AbortSignal }) =>
+it("stops a hung 50-track album within 4 calls and 377500 ms even without transport timeouts", async () => {
+    mockPost.mockImplementation(
+        (_url, _body, { signal }) =>
             new Promise((_resolve, reject) => {
-                config.signal.addEventListener(
-                    "abort",
-                    () => reject(new Error(MARKER)),
-                    { once: true },
-                );
+                signal.addEventListener("abort", () => reject(signal.reason), {
+                    once: true,
+                });
             }),
     );
     const pending = matchAlbum();
-    await jest.advanceTimersByTimeAsync(248750);
+    await jest.runAllTimersAsync();
     await expect(pending).resolves.toEqual(expectedEmpty);
-    expect(mockPost).toHaveBeenCalledTimes(1);
+    expect(mockPost).toHaveBeenCalledTimes(4);
+    expect(Date.now() - now).toBeLessThanOrEqual(377500);
     expect(jest.getTimerCount()).toBe(0);
+});
+
+it("stops a 50-track album after 4 transport timeouts within 90000 ms", async () => {
+    mockPost.mockImplementation(
+        (_url, _body, { timeout }) =>
+            new Promise((_resolve, reject) => {
+                setTimeout(() => reject({ code: "ECONNABORTED" }), timeout);
+            }),
+    );
+    const pending = matchAlbum();
+    await jest.runAllTimersAsync();
+    await expect(pending).resolves.toEqual(expectedEmpty);
+    expect(mockPost).toHaveBeenCalledTimes(4);
+    expect(Date.now() - now).toBe(90000);
+});
+
+it.each(["ECONNRESET", "ECONNREFUSED"])(
+    "bounds album fallback on %s and preserves completed matches",
+    async (code) => {
+        mockPost.mockImplementation(async (path, body) => {
+            if (path === "/search/batch") throw rejected(500);
+            if (body.query === "Artist Track 1")
+                return {
+                    data: {
+                        results: [
+                            {
+                                videoId: VIDEO,
+                                artist: "Artist",
+                                title: "Track 1",
+                                duration: 120,
+                            },
+                        ],
+                    },
+                };
+            throw { code };
+        });
+        const pending = matchAlbum();
+        await jest.runAllTimersAsync();
+        const expected: unknown[] = [...expectedEmpty];
+        expected[1] = { title: "Track 1", videoId: VIDEO, duration: 120 };
+        await expect(pending).resolves.toEqual(expected);
+        expect(mockPost.mock.calls.length).toBeLessThanOrEqual(39);
+    },
+);
+
+it.each(["ECONNRESET", "ECONNREFUSED", "404"])(
+    "measures 50 tracks after batch 500 with %s",
+    async (code) => {
+        mockPost.mockImplementation(async (path) => {
+            if (path === "/search/batch") throw rejected(500);
+            if (code === "404") throw rejected(404);
+            throw { code };
+        });
+        const pending = matchAlbum();
+        await jest.runAllTimersAsync();
+        await expect(pending).resolves.toEqual(expectedEmpty);
+        if (code === "404") expect(mockPost).toHaveBeenCalledTimes(154);
+        else expect(mockPost.mock.calls.length).toBeLessThanOrEqual(38);
+    },
+);
+
+it("bounds 50 tracks on repeated 500s to 38 calls and 28000 ms with midpoint jitter", async () => {
+    mockPost.mockRejectedValue(rejected(500));
+    const pending = matchAlbum();
+    await jest.runAllTimersAsync();
+    await expect(pending).resolves.toEqual(expectedEmpty);
+    // The first exhausted worker cancels the two sibling backoffs.
+    expect(mockPost).toHaveBeenCalledTimes(38);
+    expect(Date.now() - now).toBe(28000);
+});
+
+it("stops after a single track timeout on tier one", async () => {
+    mockPost.mockRejectedValue({ code: "ECONNABORTED" });
+    const pending = matchTrack();
+    await jest.runAllTimersAsync();
+    await expect(pending).resolves.toBeNull();
+    expect(mockPost).toHaveBeenCalledTimes(1);
+});
+
+it("does not retry a timed-out stream info read", async () => {
+    mockGet.mockRejectedValueOnce({ code: "ECONNABORTED" });
+    const pending = load().catch((error) => error);
+    await jest.runAllTimersAsync();
+    await expect(pending).resolves.toMatchObject({ response: { status: 504 } });
+    expect(mockGet).toHaveBeenCalledTimes(1);
 });
 
 it("bounds individual fallback and stops starting work when one search asks for a long pause", async () => {
@@ -374,7 +458,7 @@ it("keeps the matching title out of diagnostics when all tiers fail", async () =
     expect(JSON.stringify(mockLog.mock.calls)).not.toContain(MARKER);
 });
 
-it.each(["ECONNABORTED", "ECONNREFUSED", "EAI_AGAIN", "ERR_CANCELED"])(
+it.each(["ECONNREFUSED", "EAI_AGAIN", "ERR_CANCELED"])(
     "does not issue individual searches after transport failure %s",
     async (code) => {
         mockPost.mockRejectedValue({ code, config: { data: MARKER } });
@@ -538,3 +622,83 @@ it.each([400, 404, 405])(
         ]);
     },
 );
+
+it.each([500, 504])(
+    "uses the unfiltered query after four filtered HTTP %i responses",
+    async (status) => {
+        const song = {
+            videoId: VIDEO,
+            artist: MARKER,
+            title: "Title",
+            duration: 200,
+        };
+        mockPost.mockImplementation(async (_path, body) => {
+            if (body.filter) throw rejected(status);
+            return { data: { results: [song], total: 1 } };
+        });
+        const pending = matchTrack();
+        await jest.advanceTimersByTimeAsync(7000);
+        await expect(pending).resolves.toMatchObject({ videoId: VIDEO });
+        expect(mockPost).toHaveBeenCalledTimes(5);
+        expect(mockPost.mock.calls[4][1]).toEqual({
+            query: MARKER + " Title",
+            filter: undefined,
+        });
+    },
+);
+
+it("fills all 50 positions individually after a first batch 500", async () => {
+    mockPost.mockImplementation(async (path, body) => {
+        if (path === "/search/batch") throw rejected(500);
+        const title = body.query.slice("Artist ".length);
+        return {
+            data: {
+                results: [
+                    { videoId: VIDEO, artist: "Artist", title, duration: 120 },
+                ],
+            },
+        };
+    });
+    const pending = matchAlbum();
+    await jest.runAllTimersAsync();
+    await expect(pending).resolves.toEqual(
+        tracks.map(({ title }) => ({ title, videoId: VIDEO, duration: 120 })),
+    );
+    expect(mockPost).toHaveBeenCalledTimes(54);
+});
+
+it("keeps gaps without individual calls after a second batch 500", async () => {
+    const first = {
+        videoId: VIDEO,
+        artist: "Artist",
+        title: "Track 0",
+        duration: 120,
+    };
+    mockPost
+        .mockResolvedValueOnce({
+            data: { results: [{ results: [first] }, { results: [] }] },
+        })
+        .mockRejectedValue(rejected(500));
+    const pending = ytMusicService.findMatchesForAlbum(
+        listener,
+        tracks.slice(0, 2),
+    );
+    await jest.runAllTimersAsync();
+    await expect(pending).resolves.toMatchObject([{ videoId: VIDEO }, null]);
+    expect(mockPost).toHaveBeenCalledTimes(5);
+    expect(
+        mockPost.mock.calls.every(([path]) => path === "/search/batch"),
+    ).toBe(true);
+});
+
+it("continues single-track tiers after a transport failure", async () => {
+    mockPost.mockRejectedValueOnce({ code: "ECONNREFUSED" });
+    await expect(matchTrack()).resolves.toBeNull();
+    expect(mockPost).toHaveBeenCalledTimes(3);
+});
+
+it("stops single-track tiers on cancellation", async () => {
+    mockPost.mockRejectedValueOnce({ code: "ERR_CANCELED" });
+    await expect(matchTrack()).resolves.toBeNull();
+    expect(mockPost).toHaveBeenCalledTimes(1);
+});

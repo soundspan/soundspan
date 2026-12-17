@@ -30,6 +30,8 @@ import {
 import { tidalStoredCredentials } from "../services/tidalAuthResponses";
 import { InvalidTidalTokenResponse } from "../services/tidalDeviceAuth";
 import {
+    tidalTransportUnavailable,
+    TidalUnavailableError,
     clearTidalUserOAuth,
     failedTidalExchange,
     getTidalListenerStatus,
@@ -52,26 +54,44 @@ const router = Router();
 const authLog = logger.child("TidalStreaming");
 
 // A credential operation reserves its order before it runs this check.
-function checkAccess(res: Response, signal?: AbortSignal) {
+function checkAccess(res: Response, signal?: AbortSignal, setup = false) {
     return async () => {
         const closed = () =>
             Boolean(signal?.aborted || res.destroyed || res.writableEnded);
-        const access = await tidalAccess(closed);
+        const access = await tidalAccess(closed, setup);
         if (closed()) return false;
         if (access === "disabled")
             sendRouteError(res, 404, "TIDAL streaming is not enabled");
-        if (access === "unavailable")
-            sendRouteError(res, 503, "TIDAL service is not available");
+        if (access === "unavailable") unavailable(res);
         return access === "ready";
     };
 }
 
 const requireTidalStreamingEnabled = asyncHandler(async (_req, res, next) => {
-    const ready = checkAccess(res);
+    const ready = checkAccess(res, undefined, true);
     if (await ready()) next();
 });
 
-function disconnected(res: Response) {
+function unavailable(res: Response) {
+    if (!res.headersSent && !res.destroyed && !res.writableEnded)
+        sendRouteError(res, 503, "TIDAL service is not available");
+}
+
+async function checkTidalTransport(error: unknown) {
+    if (await tidalTransportUnavailable(error))
+        throw new TidalUnavailableError();
+}
+
+async function handleOutage(res: Response, error: unknown) {
+    if (res.headersSent || res.destroyed || res.writableEnded) return false;
+    if (!(await tidalTransportUnavailable(error))) return false;
+    unavailable(res);
+    return true;
+}
+
+async function disconnected(res: Response) {
+    if (res.headersSent || res.destroyed || res.writableEnded) return;
+    if (!(await tidalStreamingService.isAvailable())) return unavailable(res);
     if (res.headersSent || res.destroyed || res.writableEnded) return;
     return sendRouteError(res, 401, "Not authenticated to TIDAL");
 }
@@ -251,7 +271,7 @@ router.post(
             const result = await pollTidalOAuth(
                 userId,
                 parsed.data.deviceCode,
-                checkAccess(res),
+                checkAccess(res, undefined, true),
             );
             if (result !== null) res.json(result);
         } catch (error) {
@@ -323,7 +343,7 @@ router.post(
             const success = await saveTidalOAuth(
                 userId,
                 parsed.data.oauthJson,
-                checkAccess(res),
+                checkAccess(res, undefined, true),
             );
             if (success !== null) res.json({ success });
         } catch {
@@ -428,7 +448,8 @@ router.post(
             );
             if (!result) return disconnected(res);
             res.json(result.data);
-        } catch {
+        } catch (error) {
+            if (await handleOutage(res, error)) return;
             authLog.error("Search failed");
             sendInternalRouteError(res, "TIDAL search failed");
         }
@@ -532,12 +553,14 @@ router.post(
                         albumTitle,
                         duration,
                         isrc,
+                        checkTidalTransport,
                     ),
                 }),
             );
             if (!result) return disconnected(res);
             res.json(result);
-        } catch {
+        } catch (error) {
+            if (await handleOutage(res, error)) return;
             authLog.error("Match failed");
             sendInternalRouteError(res, "TIDAL match failed");
         }
@@ -609,12 +632,18 @@ router.post(
             const matches = await readTidalSession(
                 userId,
                 checkAccess(res),
-                () => tidalStreamingService.findMatchesForAlbum(userId, tracks),
+                () =>
+                    tidalStreamingService.findMatchesForAlbum(
+                        userId,
+                        tracks,
+                        checkTidalTransport,
+                    ),
             );
             if (!matches) return disconnected(res);
             void saveMatches(tracks, matches);
             res.json({ matches });
-        } catch {
+        } catch (error) {
+            if (await handleOutage(res, error)) return;
             authLog.error("Batch match failed");
             sendInternalRouteError(res, "TIDAL batch match failed");
         }
@@ -775,8 +804,9 @@ router.get(
             if (signal.aborted || res.destroyed || res.writableEnded) return;
             if (!info) return disconnected(res);
             res.json(info);
-        } catch {
+        } catch (error) {
             if (signal.aborted || res.destroyed || res.writableEnded) return;
+            if (await handleOutage(res, error)) return;
             authLog.error("Stream info failed");
             sendInternalRouteError(res, "Failed to get stream info");
         } finally {
@@ -856,8 +886,9 @@ router.get(
             }
             if (stream) return forwardStream(stream, res);
             return disconnected(res);
-        } catch {
+        } catch (error) {
             if (signal.aborted || res.destroyed || res.writableEnded) return;
+            if (await handleOutage(res, error)) return;
             authLog.error("Stream proxy failed");
             if (res.headersSent) return terminateCommittedStream(res);
             sendInternalRouteError(res, "Stream failed");

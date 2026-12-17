@@ -13,13 +13,14 @@ import axios, { AxiosInstance } from "axios";
 import type { Readable } from "node:stream";
 import { requireTidalTrackId } from "./remoteProviders/streamInput";
 import { readTidalStreamInfo } from "./remoteProviders/tidalStreamInfo";
-import { streamError } from "./remoteProviders/response";
+import { getHttpErrorStatus, streamError } from "./remoteProviders/response";
 import { BrowseCacheBusy } from "./browseResultCache";
 import { isV2Envelope } from "../utils/encryptedColumns";
 import http from "node:http";
 import https from "node:https";
 import type { z } from "zod";
 import { config } from "../config";
+import { asPlainObject } from "../utils/plainObject";
 import { logger } from "../utils/logger";
 import { prisma } from "../utils/db";
 import { decrypt, encrypt } from "../utils/encryption";
@@ -226,6 +227,56 @@ export type TidalBrowseTrack = TidalPlaylistDetail["tracks"][number];
 export type TidalPlaylistDetail = z.output<typeof browse.trackList>;
 
 // ── Service ────────────────────────────────────────────────────────
+
+function tidalStreamError(error: unknown) {
+    const safe = streamError("TIDAL", error);
+    if (
+        error &&
+        typeof error === "object" &&
+        !("response" in safe) &&
+        !("code" in error && error.code === "ERR_CANCELED") &&
+        ("code" in error || "request" in error)
+    )
+        safe.name = "TidalTransportError";
+    return safe;
+}
+
+async function withStreamDeadline<T>(
+    caller: AbortSignal | undefined,
+    request: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+    caller?.throwIfAborted();
+    const deadline = new AbortController();
+    const active = caller
+        ? AbortSignal.any([caller, deadline.signal])
+        : deadline.signal;
+    const timer = setTimeout(() => deadline.abort(), SIDECAR_TIMEOUT_MS);
+    try {
+        return await request(active);
+    } catch (error) {
+        const safe = tidalStreamError(error);
+        if (caller?.aborted) safe.name = "AbortError";
+        else if (deadline.signal.aborted) safe.name = "TidalTransportError";
+        throw safe;
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+function warnMatchFailure(
+    operation: "Track match failed" | "Album match failed",
+    error: unknown,
+) {
+    const { code } = asPlainObject(error);
+    authLog.warn(operation, {
+        errorClass: error instanceof Error ? error.constructor.name : "Unknown",
+        code:
+            typeof code === "string" && /^[A-Z0-9_]+$/.test(code)
+                ? code
+                : undefined,
+        status: getHttpErrorStatus(error),
+    });
+}
 
 class TidalStreamingService {
     private client: AxiosInstance;
@@ -474,20 +525,16 @@ class TidalStreamingService {
         quality?: string,
         signal?: AbortSignal,
     ): Promise<TidalStreamInfo> {
-        const deadline = AbortSignal.timeout(SIDECAR_TIMEOUT_MS);
-        const active = signal ? AbortSignal.any([signal, deadline]) : deadline;
-        active.throwIfAborted();
-        const res = await this.client
-            .get<unknown>(`/user/stream-info/${streamTrackSegment(trackId)}`, {
+        const path = `/user/stream-info/${streamTrackSegment(trackId)}`;
+        const res = await withStreamDeadline(signal, (active) =>
+            this.client.get<unknown>(path, {
                 ...streamOptions(userId, quality),
                 signal: active,
                 // Apply the same JSON ceiling as YouTube Music detail reads.
                 maxContentLength: 8 * 1024 * 1024,
-            })
-            .catch((error: unknown) => {
-                throw streamError("TIDAL", error);
-            });
-        active.throwIfAborted();
+            }),
+        );
+        signal?.throwIfAborted();
         return readTidalStreamInfo(trackId, res.data);
     }
 
@@ -509,17 +556,16 @@ class TidalStreamingService {
         const headers: Record<string, string> = {};
         if (rangeHeader) headers["Range"] = rangeHeader;
 
-        const res = await this.client
-            .get<Readable>(`/user/stream/${streamTrackSegment(trackId)}`, {
+        const path = `/user/stream/${streamTrackSegment(trackId)}`;
+        const res = await withStreamDeadline(signal, (active) =>
+            this.client.get<Readable>(path, {
                 ...streamOptions(userId, quality),
                 responseType: "stream",
                 headers,
-                signal,
-                timeout: 300000, // 5 min for long streams
-            })
-            .catch((error: unknown) => {
-                throw streamError("TIDAL", error);
-            });
+                signal: active,
+                timeout: 300000, // 5 min idle timeout for the body
+            }),
+        );
 
         return {
             data: res.data,
@@ -809,6 +855,7 @@ class TidalStreamingService {
         albumTitle?: string,
         duration?: number,
         isrc?: string,
+        onFailure?: (error: unknown) => Promise<void>,
     ): Promise<TidalMatchResult | null> {
         try {
             const cleanArtist = this.sanitizeQuery(artist);
@@ -829,10 +876,8 @@ class TidalStreamingService {
             );
             return match ? this.toMatchResult(match) : null;
         } catch (err) {
-            logger.debug(
-                `[TIDAL-STREAM] Match failed for "${artist} - ${title}":`,
-                err,
-            );
+            warnMatchFailure("Track match failed", err);
+            await onFailure?.(err);
             return null;
         }
     }
@@ -844,6 +889,7 @@ class TidalStreamingService {
     async findMatchesForAlbum(
         userId: string,
         tracks: TidalMatchInput[],
+        onFailure?: (error: unknown) => Promise<void>,
     ): Promise<Array<TidalMatchResult | null>> {
         try {
             const queries = tracks.map((t) => ({
@@ -861,7 +907,8 @@ class TidalStreamingService {
                 return match ? this.toMatchResult(match) : null;
             });
         } catch (err) {
-            logger.error("[TIDAL-STREAM] Batch match failed:", err);
+            warnMatchFailure("Album match failed", err);
+            await onFailure?.(err);
             return tracks.map(() => null);
         }
     }

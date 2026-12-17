@@ -1113,7 +1113,76 @@ describe("tidal streaming route runtime", () => {
         });
     });
 
+    it("returns 503 for a stream-info transport deadline during an outage", async () => {
+        tidalStreamingService.isAvailable.mockResolvedValueOnce(false);
+        tidalStreamingService.getStreamInfo.mockRejectedValueOnce(
+            Object.assign(new Error(), { name: "TidalTransportError" }),
+        );
+        const res = createRes();
+        await streamInfoHandler(
+            {
+                user: { id: "outage" },
+                params: { trackId: "1" },
+                headers: {},
+                query: {},
+            },
+            res,
+        );
+        expect(res.statusCode).toBe(503);
+        expect(res.body).toEqual({ error: "TIDAL service is not available" });
+    });
+
+    const track = { artist: "A", title: "T" };
+    it.each([
+        [searchHandler, { query: "test" }, tidalStreamingService.search],
+        [matchHandler, track, tidalStreamingService.findMatchForTrack],
+        [
+            matchBatchHandler,
+            { tracks: [track] },
+            tidalStreamingService.findMatchesForAlbum,
+        ],
+        [streamInfoHandler, {}, tidalStreamingService.getStreamInfo],
+        [streamHandler, {}, tidalStreamingService.getStreamProxy],
+    ] as const)(
+        "checks availability only after session or transport failure %#",
+        async (handler, body, load) => {
+            const req = {
+                user: { id: "outage" },
+                body,
+                params: { trackId: "1" },
+                headers: {},
+                query: {},
+            };
+            tidalStreamingService.isAvailable.mockResolvedValue(false);
+            prisma.userSettings.findUnique.mockResolvedValueOnce(null);
+            const down = createRes();
+            await handler(req, down);
+            expect(down.statusCode).toBe(503);
+            expect(down.body).toEqual({
+                error: "TIDAL service is not available",
+            });
+            load.mockRejectedValueOnce({ code: "ECONNREFUSED" });
+            const failed = createRes();
+            await handler(req, failed);
+            expect(failed.statusCode).toBe(503);
+            tidalStreamingService.isAvailable.mockResolvedValue(true);
+            prisma.userSettings.findUnique.mockResolvedValueOnce(null);
+            const up = createRes();
+            await handler(req, up);
+            expect(up.statusCode).toBe(401);
+            expect(tidalStreamingService.isAvailable).toHaveBeenCalledTimes(3);
+            tidalStreamingService.isAvailable.mockClear();
+            const success = createRes();
+            await handler(req, success);
+            expect(success.statusCode).toBe(
+                handler === streamHandler ? 206 : 200,
+            );
+            expect(tidalStreamingService.isAvailable).not.toHaveBeenCalled();
+        },
+    );
+
     it("requires a valid request and a linked listener for search", async () => {
+        tidalStreamingService.isAvailable.mockResolvedValue(false);
         const invalidSearchReq = { user: { id: "u1" }, body: {} } as any;
         const invalidSearchRes = createRes();
         await searchHandler(invalidSearchReq, invalidSearchRes);
@@ -1126,7 +1195,7 @@ describe("tidal streaming route runtime", () => {
         } as any;
         const noAuthRes = createRes();
         await searchHandler(noAuthReq, noAuthRes);
-        expect(noAuthRes.statusCode).toBe(401);
+        expect(noAuthRes.statusCode).toBe(503);
 
         tidalStreamingService.checkSidecarAuthStatus.mockResolvedValueOnce(
             true,
@@ -1142,6 +1211,7 @@ describe("tidal streaming route runtime", () => {
     });
 
     it("validates a single track before matching", async () => {
+        tidalStreamingService.isAvailable.mockResolvedValue(false);
         const invalidMatchReq = {
             user: { id: "u1" },
             body: {},
@@ -1161,6 +1231,7 @@ describe("tidal streaming route runtime", () => {
     });
 
     it("validates a batch before matching", async () => {
+        tidalStreamingService.isAvailable.mockResolvedValue(false);
         const invalidBatchReq = { user: { id: "u1" }, body: {} } as any;
         const invalidBatchRes = createRes();
         await matchBatchHandler(invalidBatchReq, invalidBatchRes);
@@ -1735,12 +1806,39 @@ describe("tidal streaming route runtime", () => {
         expect(res.json).not.toHaveBeenCalled();
     });
 
+    it.each([true, false])(
+        "ignores failed health for playback with enabled=%s",
+        async (enabled) => {
+            tidalStreamingService.isAvailable.mockResolvedValue(false);
+            tidalStreamingService.isEnabled.mockResolvedValue(enabled);
+            const data = { on: jest.fn(), pipe: jest.fn() };
+            tidalStreamingService.getStreamProxy.mockResolvedValue({
+                data,
+                headers: {},
+                status: 200,
+            });
+            const res = createRes();
+            await streamHandler(
+                {
+                    user: { id: "health-check" },
+                    params: { trackId: "31" },
+                    query: {},
+                    headers: {},
+                },
+                res,
+            );
+            expect(res.statusCode).toBe(enabled ? 200 : 404);
+            expect(data.pipe).toHaveBeenCalledTimes(enabled ? 1 : 0);
+            expect(tidalStreamingService.isAvailable).not.toHaveBeenCalled();
+        },
+    );
+
     it("rejects playback when the administrator disables TIDAL", async () => {
         const app = listenerRouter("disabled");
-        tidalStreamingService.isEnabled.mockResolvedValueOnce(false);
+        tidalStreamingService.isEnabled.mockResolvedValue(false);
         const data = new PassThrough();
         data.end("fixture");
-        tidalStreamingService.getStreamProxy.mockResolvedValueOnce({
+        tidalStreamingService.getStreamProxy.mockResolvedValue({
             data,
             headers: {},
             status: 200,
