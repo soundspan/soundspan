@@ -1,4 +1,5 @@
-import { useQuery, skipToken } from "@tanstack/react-query";
+import { useEffect } from "react";
+import { useQuery, useQueryClient, skipToken } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { hasApiErrorStatus } from "@/lib/api/core";
 import { queryKeys, type BrowsePage } from "@/lib/queryKeys";
@@ -28,10 +29,10 @@ type Options = { enabled?: boolean };
 
 function retryBrowse(count: number, error: unknown) {
     if (count >= 1) return false;
-    // The API client owns timeouts. Only retry transport and transient server failures.
+    // Retry a browser timeout, a transport failure or a transient server failure.
     return (
         error instanceof TypeError ||
-        [500, 502, 503].some((status) => hasApiErrorStatus(error, status))
+        [408, 500, 502, 503].some((status) => hasApiErrorStatus(error, status))
     );
 }
 
@@ -41,14 +42,27 @@ function usePersonalBrowse<T>(
     enabled = true,
 ) {
     const provider = page[1] === "tidal" ? "tidal" : "youtube";
-    const { userId, available, checkedAt, isStatusResolved } =
-        useProviderStatus(provider, { enabled, requireLink: true });
+    const { userId, available, isStatusResolved } = useProviderStatus(
+        provider,
+        { enabled, requireLink: true },
+    );
     const linked = enabled && !!userId && isStatusResolved && available;
+    const dropped = enabled && !!userId && isStatusResolved && !available;
+    const client = useQueryClient();
+    useEffect(() => {
+        // The next link may be another account, so forget this one's pages.
+        if (!dropped) return;
+        client.removeQueries({
+            queryKey:
+                provider === "tidal"
+                    ? queryKeys.browseTidalAll()
+                    : queryKeys.browseYtMusicMixes(),
+        });
+    }, [client, dropped, provider]);
     const result = useQuery<T[]>({
-        queryKey: queryKeys.personalBrowse(
-            page,
-            linked ? { userId, checkedAt } : null,
-        ),
+        // A confirmed link reuses its pages. This tab cannot see a relink
+        // made elsewhere while the link stays confirmed here.
+        queryKey: queryKeys.personalBrowse(page, linked ? { userId } : null),
         enabled: linked,
         queryFn: linked
             ? async ({ signal }) => {
