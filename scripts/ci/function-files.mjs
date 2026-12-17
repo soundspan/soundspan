@@ -58,6 +58,19 @@ export function language(file) {
     return path.endsWith(".py") ? "python" : "script";
 }
 
+/** Identify test sources by directory segment or basename. */
+export function testSource(file) {
+    const name = file.slice(file.lastIndexOf("/") + 1);
+    return (
+        /(?:^|\/)(?:__tests__|tests?|tests-integration|tests-scale)\//.test(
+            file,
+        ) ||
+        /\.(?:test|spec)\.[^.]+$/.test(name) ||
+        name === "conftest.py" ||
+        (name.startsWith("test_") && name.endsWith(".py"))
+    );
+}
+
 function listed(args) {
     const text = git(args);
     if (!text) return [];

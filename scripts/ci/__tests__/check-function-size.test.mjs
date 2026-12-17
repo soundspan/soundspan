@@ -133,6 +133,26 @@ test("compares renamed and unstaged functions, including unchanged oversized nei
     assert.doesNotMatch(result.stdout, /legacy/);
 });
 
+test("blocks an unchanged oversized helper only when it leaves test source", (t) => {
+    const { cwd, git, run, write } = repo(t);
+    mkdirSync(join(cwd, "src/__tests__"), { recursive: true });
+    const original = "src/__tests__/helper.ts";
+    const moved = "src/__tests__/moved.ts";
+    write(original, oversized);
+    git("add", original);
+    const args = ["--base", git("write-tree")];
+
+    git("mv", original, moved);
+    const tests = run(args);
+    assert.equal(tests.status, 0, tests.stderr);
+    assert.doesNotMatch(tests.stdout, /legacy/);
+
+    git("mv", moved, "src/helper.ts");
+    const production = run(args);
+    assert.equal(production.status, 1, production.stdout);
+    assert.match(production.stdout, /\[block\] src\/helper\.ts:.*new -> 61/);
+});
+
 test("blocks edits of equal size and growth, and checks untracked test code", (t) => {
     const { run, write } = repo(t);
     write("source.ts", oversized.replace("emit()", "change()"));
@@ -199,4 +219,22 @@ test("refuses linked files and expired exceptions", (t) => {
     const result = run();
     assert.equal(result.status, 1);
     assert.match(result.stderr, /stale/i);
+});
+
+test("reviews an oversized test callback and blocks the same production body", (t) => {
+    const { cwd, run, write } = repo(t);
+    const body = 'describe("thing", () => {' + "emit();".repeat(61) + "});";
+    mkdirSync(join(cwd, "src/__tests__"), { recursive: true });
+    write("src/__tests__/thing.test.ts", body);
+    const tests = run();
+    assert.equal(tests.status, 0, tests.stderr);
+    assert.match(
+        tests.stdout,
+        /\[review\] src\/__tests__\/thing\.test\.ts:.*new -> 61/,
+    );
+
+    write("source.ts", body);
+    const production = run();
+    assert.equal(production.status, 1);
+    assert.match(production.stdout, /\[block\] source\.ts:.*new -> 61/);
 });

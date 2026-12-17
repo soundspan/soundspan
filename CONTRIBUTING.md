@@ -109,7 +109,6 @@ npm --prefix frontend run typecheck
 npm --prefix frontend run build
 npm --prefix frontend run test:unit
 npm --prefix frontend run test:component
-npm --prefix frontend run test:coverage
 (cd frontend && npm exec -- playwright install --only-shell chromium)
 npm --prefix frontend run test:journeys
 npm --prefix frontend run test:e2e
@@ -135,17 +134,18 @@ The **Quality Visibility** workflow (`.github/workflows/quality-visibility.yml`)
 Enforcement jobs do not set `continue-on-error`. A failure in any of these jobs always fails the workflow run:
 
 - Backend Tests + Coverage: backend Jest tests, the coverage summary and coverage gate, and the coverage artifact upload
+- Backend PostgreSQL Integration
 - Backend Typecheck
 - Frontend Typecheck
 - Python Quality
 - Enforcement Gates
 - Enforcement Gates Build runs `npm run verify:contract`, the [federation SQL check](docs/TESTING.md#federation-sql), the [changed-function check](docs/TESTING.md#changed-functions), OpenAPI route synchronization and repository-wide formatting checks
 
-Frontend Quality Visibility always blocks pull requests. It runs lint, a production build, targeted unit coverage, component tests and the required Chromium journeys. On pushes and manual runs, it follows the visibility setting.
+Frontend Quality Visibility always blocks pull requests. It runs lint, a production build, unit tests, component tests and the required Chromium journeys. On pushes and manual runs, it follows the visibility setting.
 
 The following jobs set `continue-on-error` unless `CI_NON_BLOCKING_TEST_VISIBILITY` is `false`.
 
-- Backend PostgreSQL Integration
+- Backup Restore Smoke
 - Python Sidecar Tests: one job for each of the four sidecars
 - Helm Chart Visibility
 

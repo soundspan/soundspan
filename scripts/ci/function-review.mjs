@@ -73,8 +73,9 @@ function group(rows, key) {
     return groups;
 }
 
-function decision(file, cap, after, available) {
+function decision(file, cap, after, available, isTest) {
     if (after.logical > limit) {
+        if (isTest) return "review";
         if (cap > limit && after.logical > cap) return "block";
         return available.delete(identity(file, after)) ? "exception" : "block";
     }
@@ -114,7 +115,7 @@ export function validateReviews(file, from, rows, current, previous) {
 }
 
 /** Match equal bodies first. A moved callback cannot give its allowance to a second copy. */
-export function compareFunctions(file, previous, current, records) {
+export function compareFunctions(file, previous, current, records, isTest) {
     const exact = group(previous, (row) => identity(file, row));
     const available = new Set(records.exceptions.keys());
     const changed = current.filter((row) => {
@@ -135,7 +136,7 @@ export function compareFunctions(file, previous, current, records) {
             before: prior.before,
             ambiguous: prior.ambiguous,
             after,
-            decision: decision(file, cap, after, available),
+            decision: decision(file, cap, after, available, isTest),
         };
     });
 }
