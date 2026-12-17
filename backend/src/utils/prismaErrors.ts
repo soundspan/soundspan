@@ -39,20 +39,18 @@ const diagnosticKeys = [
     "cause",
 ];
 
-// PostgreSQL echoes unescaped values. Mask through the last matching quote per line.
-function maskLine(line: string, open: string) {
-    let cursor = open ? -1 : 0;
+// PostgreSQL echoes unescaped values. On one line, mask through the last matching quote.
+// A value left open at a line break runs through the last matching quote in the message.
+const literalQuote = /"|(?<!\p{L})'|'(?!\p{L})/gu;
+
+function maskLine(line: string) {
+    let cursor = 0;
     const spans = new Map<string, { start: number; last: number }>();
-    for (const match of line.matchAll(/"|(?<!\p{L})'|'(?!\p{L})/gu)) {
-        if (cursor < 0) {
-            if (match[0] === open) cursor = match.index + 1;
-            continue;
-        }
+    for (const match of line.matchAll(literalQuote)) {
         const span = spans.get(match[0]);
         if (span) span.last = match.index;
         else spans.set(match[0], { start: match.index, last: match.index });
     }
-    if (cursor < 0) return { result: "", open };
     let result = "";
     for (const [quote, { start, last }] of spans) {
         if (start >= cursor) {
@@ -65,13 +63,30 @@ function maskLine(line: string, open: string) {
 }
 
 function maskLiterals(input: string) {
+    const capped = input.slice(0, 4000);
+    const message = capped.replace(/\r\n/g, "\n");
+    // A truncated message cannot establish the end of a multiline value.
+    const last = new Map<string, number>();
+    if (input.length === capped.length) {
+        for (const match of message.matchAll(literalQuote)) {
+            last.set(match[0], match.index);
+        }
+    }
     const parts: string[] = [];
-    let open = "";
-    for (const line of input.slice(0, 4000).split(/\r?\n/)) {
-        if (!open && parts.length) parts.push("\n");
-        const masked = maskLine(line, open);
-        parts.push(masked.result);
-        open = masked.open;
+    for (let start = 0; start < message.length;) {
+        const end = message.indexOf("\n", start);
+        const line = message.slice(start, end < 0 ? undefined : end);
+        const { result, open } = maskLine(line);
+        parts.push(result);
+        if (end < 0) break;
+        if (open) {
+            const close = last.get(open);
+            if (close === undefined || close <= end) break;
+            start = close + 1;
+        } else {
+            parts.push("\n");
+            start = end + 1;
+        }
     }
     return parts.join("");
 }

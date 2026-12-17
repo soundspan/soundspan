@@ -312,6 +312,36 @@ it.each(['"', "'"])("masks a multiline value delimited by %s", (quote) => {
     );
 });
 
+it.each([
+    ['"first\n"SECRET"', '"[value]"'],
+    ['"first\nSECRET"', '"[value]"'],
+    ['"a\nb"c"d" tail', '"[value]" tail'],
+    [`'first\n"inner" 'SECRET' tail`, "'[value]' tail"],
+    ['"first\nmiddle\nlast" tail', '"[value]" tail'],
+])(
+    "masks through the last matching continuation quote %#",
+    (input, expected) => {
+        const prefix = "invalid input syntax for type uuid: ";
+        expect(prismaLogMessage(prefix + input)).toBe(prefix + expected);
+    },
+);
+
+it.each([
+    ['"a\n"SECRET\n"SECRET2"', '"[value]"'],
+    ['"a\n"SECRET\n"SECRET2" tail "x"', '"[value]"'],
+    [`"a\n"SECRET\n"SECRET2" tail 'x'`, `"[value]" tail '[value]'`],
+    [`"a\nx" 'b" c 'SECRET`, `"[value]" c '[value]'`],
+    [`'first\n"inner" 'SECRET\n"more" end' tail`, "'[value]' tail"],
+    ['"first\nA"SECRET' + "y".repeat(4000) + '"', '"[value]"'],
+    ['"a\n"SECRET" tail '.padEnd(3997, "y"), '"[value]"'],
+    [
+        'invalid input syntax for type uuid: "x"\nDetail: "y"',
+        'invalid input syntax for type uuid: "[value]" Detail: "[value]"',
+    ],
+])("masks quoted values across the capped message %#", (input, expected) => {
+    expect(prismaLogMessage("bad " + input)).toBe("bad " + expected);
+});
+
 it("masks an unterminated value through the last line", () => {
     expect(prismaLogMessage('bad "SECRET\nG_TAIL\nmore')).toBe('bad "[value]"');
 });
