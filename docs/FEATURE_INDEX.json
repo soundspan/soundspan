@@ -210,7 +210,7 @@
                     "ioredisErrors.test.ts",
                     "schedulerClaimConnection.test.ts",
                     "schedulerClaimRecovery.test.ts",
-                    "schedulerClaim.scale.integration.test.ts"
+                    "schedulerClaimRedis.integration.test.ts"
                 ]
             }
         },

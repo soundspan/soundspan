@@ -143,7 +143,7 @@ Programmatic playlist service behavior is covered by
 
 - `npm --prefix backend test -- --runInBand unifiedEnrichmentRuntime.test.ts enrichmentQueue.test.ts` covers queue limits, lost admission replies, read recovery, incomplete progress and shutdown during a batch.
 - `npm --prefix backend test -- --runInBand enrichmentState.test.ts enrichmentSnapshot.test.ts enrichmentCommit.test.ts` covers transition decisions, parallel updates and lost acknowledgements.
-- Use a [disposable Redis database](TESTING.md#scale-smoke-tier) with a nonzero database number in `INTEGRATION_REDIS_URL`. Run `npm --prefix backend run test:scale -- --runTestsByPath tests-integration/enrichmentCommit.scale.integration.test.ts` for the stored state and the order of notifications on both channels.
+- Use a [disposable Redis database](TESTING.md#backend-postgresql-integration) with a nonzero database number in `INTEGRATION_REDIS_URL`. Run `npm --prefix backend run test:integration -- --runTestsByPath tests-integration/enrichmentCommitRedis.integration.test.ts` for the stored state and the order of notifications on both channels.
 
 ### Mood assignments
 
@@ -160,7 +160,7 @@ Programmatic playlist service behavior is covered by
 
 - `npm --prefix backend test -- --runInBand schedulerClaimRecovery.test.ts indexRuntime.test.ts` covers shared connection recovery, lost replies, shutdown and reconciliation writes. The Redis integration suite checks owner changes during acquisition and shutdown.
 - `npm --prefix backend test -- --runInBand schedulerClaimConnection.test.ts unifiedEnrichmentRuntime.test.ts moodBucketWorker.test.ts discoverProcessor.test.ts` covers worker ownership, contention and shutdown order.
-- Use a [disposable Redis database](TESTING.md#scale-smoke-tier) with a nonzero database number in `INTEGRATION_REDIS_URL`. Run `npm --prefix backend run test:scale -- --runTestsByPath tests-integration/schedulerClaim.scale.integration.test.ts` for lease ownership, renewal and release.
+- Use a [disposable Redis database](TESTING.md#backend-postgresql-integration) with a nonzero database number in `INTEGRATION_REDIS_URL`. Run `npm --prefix backend run test:integration -- --runTestsByPath tests-integration/schedulerClaimRedis.integration.test.ts` for lease ownership, renewal and release.
 
 ### Podcast subscriptions, playback and refresh
 

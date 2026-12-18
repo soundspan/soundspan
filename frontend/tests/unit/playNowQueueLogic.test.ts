@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { computePlayNowInsertion } from "../../lib/queue-utils";
+import {
+    computePlayNowInsertion,
+    insertNextIntoShuffleOrder,
+} from "../../lib/queue-utils";
 
 test("inserts track after current index in a non-shuffle queue", () => {
     const result = computePlayNowInsertion({
@@ -112,4 +115,23 @@ test("supports sentinel currentIndex=-1 by inserting at queue start and shifting
     assert.equal(result.insertAt, 0);
     assert.equal(result.newCurrentIndex, 0);
     assert.deepEqual(result.newShuffleIndices, [0, 1, 3, 2]);
+});
+
+// playNext applies this helper inside a state updater, so the shuffle order
+// it returns must be correct on its own, without the play-now wrapper.
+test("queues the next item directly after the current one in shuffle order", () => {
+    // Queue [A, B, C, D], current B (index 1), shuffle order C, B, A, D.
+    const order = [2, 1, 0, 3];
+
+    const next = insertNextIntoShuffleOrder(order, 1);
+
+    // The new item sits at queue index 2; old indices 2 and 3 move up.
+    assert.deepEqual(next, [3, 1, 2, 0, 4]);
+    assert.deepEqual(order, [2, 1, 0, 3], "the input order is not mutated");
+});
+
+test("leaves an empty shuffle order unchanged so no state update happens", () => {
+    const order: number[] = [];
+
+    assert.equal(insertNextIntoShuffleOrder(order, 0), order);
 });

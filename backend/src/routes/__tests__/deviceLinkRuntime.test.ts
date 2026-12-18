@@ -404,11 +404,28 @@ describe("deviceLink routes runtime", () => {
         });
     });
 
+    it("hides another user's used code just like a missing code", async () => {
+        const row = { userId: "u1", usedAt: new Date(), deviceName: "Phone" };
+        mockDeviceCodeFindUnique.mockImplementationOnce(async ({ where }) =>
+            where.userId && where.userId !== row.userId ? null : row,
+        );
+        const res = createRes();
+        await getStatus(
+            { user: { id: "u2" }, params: { code: "abc123" } },
+            res,
+        );
+        expect(res.statusCode).toBe(404);
+        expect(res.body).toEqual({ error: "Invalid code" });
+    });
+
     it("returns code status across pending/used/expired/not-found and handles failures", async () => {
         mockDeviceCodeFindUnique.mockResolvedValueOnce(null);
-        const invalidReq = { params: { code: "abc123" } } as any;
+        const invalidReq = { user: { id: "u1" }, params: { code: "abc123" } };
         const invalidRes = createRes();
         await getStatus(invalidReq, invalidRes);
+        expect(mockDeviceCodeFindUnique).toHaveBeenCalledWith({
+            where: { code: "ABC123", userId: "u1" },
+        });
         expect(invalidRes.statusCode).toBe(404);
         expect(invalidRes.body).toEqual({ error: "Invalid code" });
 

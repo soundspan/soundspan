@@ -8,7 +8,14 @@ import {
 } from "./brand";
 import { resolveAppVersion } from "./appVersion";
 
-const ANONYMOUS_OPERATIONS = [
+/** Operations that override the default bearer/API-key requirement. */
+export const ANONYMOUS_OPERATIONS = [
+    ["/api/auth/config", "get"],
+    ["/api/auth/oidc/login", "get"],
+    ["/api/auth/oidc/callback", "get"],
+    ["/api/auth/oidc/exchange", "post"],
+    ["/api/auth/oidc/confirm-link", "post"],
+    ["/api/auth/oidc/redeem-invite", "post"],
     ["/api/auth/login", "post"],
     ["/api/auth/logout", "post"],
     ["/api/auth/refresh", "post"],
@@ -21,7 +28,6 @@ const ANONYMOUS_OPERATIONS = [
     ["/api/restore/uploads/{uploadId}/complete", "post"],
     ["/api/restore/uploads/{uploadId}", "delete"],
     ["/api/device-link/verify", "post"],
-    ["/api/device-link/status/{code}", "get"],
     ["/api/share-links/access/{token}", "get"],
     ["/api/share-links/access/{token}/stream/{trackId}", "get"],
     ["/api/share-links/access/{token}/zip", "get"],
@@ -32,10 +38,6 @@ const ANONYMOUS_OPERATIONS = [
     ["/api/health", "get"],
     ["/api/health/live", "get"],
     ["/api/health/ready", "get"],
-    ["/api/podcasts/{id}/cover", "options"],
-    ["/api/podcasts/{id}/cover", "get"],
-    ["/api/podcasts/episodes/{episodeId}/cover", "options"],
-    ["/api/podcasts/episodes/{episodeId}/cover", "get"],
     ["/api/webhooks/lidarr/verify", "get"],
 ] as const;
 
