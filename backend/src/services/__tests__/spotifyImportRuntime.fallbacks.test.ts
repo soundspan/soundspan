@@ -781,6 +781,12 @@ describe("spotify import runtime behavior", () => {
 
         expect(preview.summary.inLibrary).toBe(1);
         expect(preview.albumsToDownload).toHaveLength(0);
+        expect(preview.summary).toEqual({
+            total: 1,
+            inLibrary: 1,
+            downloadable: 0,
+            notFound: 0,
+        });
     });
 
     it("buildPreviewFromTracklist covers pre-resolved and unresolved album metadata fallbacks", async () => {

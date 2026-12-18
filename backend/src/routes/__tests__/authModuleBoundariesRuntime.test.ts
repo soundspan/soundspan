@@ -45,9 +45,6 @@ jest.mock("../../middleware/rateLimiter", () => ({
 }));
 
 const prisma = {
-    appPassword: { findMany: jest.fn() },
-    externalIdentity: { findMany: jest.fn() },
-    inviteCode: { findMany: jest.fn() },
     user: { findUnique: jest.fn() },
 };
 
@@ -109,11 +106,11 @@ jest.mock("../../services/listenTogetherUserCleanup", () => {
 });
 
 import registerOidcRoutes from "../auth/oidc";
-import registerLocalCredentialRoutes from "../auth/localCredentials";
+import "../auth/localCredentials";
 import { registerSecondFactorAndSubsonicRoutes } from "../auth/accountSecurity";
-import registerAppPasswordRoutes from "../auth/appPasswords";
-import registerLinkedIdentityRoutes from "../auth/linkedIdentities";
-import registerAdminUserInviteRoutes from "../auth/adminUserInvites";
+import "../auth/appPasswords";
+import "../auth/linkedIdentities";
+import "../auth/adminUserInvites";
 
 const cleanupModuleImportCalls = mockCleanupModuleEvaluated.mock.calls.length;
 
@@ -210,9 +207,6 @@ async function executeRoute(
 describe("auth concern module boundaries", () => {
     beforeEach(() => {
         jest.clearAllMocks();
-        prisma.appPassword.findMany.mockResolvedValue([]);
-        prisma.externalIdentity.findMany.mockResolvedValue([]);
-        prisma.inviteCode.findMany.mockResolvedValue([]);
         prisma.user.findUnique.mockResolvedValue({ twoFactorEnabled: false });
     });
 
@@ -235,17 +229,6 @@ describe("auth concern module boundaries", () => {
         });
     });
 
-    it("serves the local credential logout route", async () => {
-        const response = await executeRoute(
-            registerLocalCredentialRoutes,
-            "post",
-            "/logout",
-        );
-
-        expect(response.statusCode).toBe(200);
-        expect(response.body).toEqual({ message: "Logged out" });
-    });
-
     it("serves the account-security status route", async () => {
         const response = await executeRoute(
             registerSecondFactorAndSubsonicRoutes,
@@ -255,38 +238,5 @@ describe("auth concern module boundaries", () => {
 
         expect(response.statusCode).toBe(200);
         expect(response.body).toEqual({ enabled: false });
-    });
-
-    it("serves the app-password listing route", async () => {
-        const response = await executeRoute(
-            registerAppPasswordRoutes,
-            "get",
-            "/app-passwords",
-        );
-
-        expect(response.statusCode).toBe(200);
-        expect(response.body).toEqual({ appPasswords: [] });
-    });
-
-    it("serves the linked-identity listing route", async () => {
-        const response = await executeRoute(
-            registerLinkedIdentityRoutes,
-            "get",
-            "/identities",
-        );
-
-        expect(response.statusCode).toBe(200);
-        expect(response.body).toEqual({ identities: [] });
-    });
-
-    it("serves the admin invite listing route", async () => {
-        const response = await executeRoute(
-            registerAdminUserInviteRoutes,
-            "get",
-            "/invite-codes",
-        );
-
-        expect(response.statusCode).toBe(200);
-        expect(response.body).toEqual([]);
     });
 });

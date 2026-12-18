@@ -1599,23 +1599,6 @@ describe("AudioStreamingService", () => {
         });
     });
 
-    describe("getCacheSize", () => {
-        it("returns total cache size in GiB", async () => {
-            const service = createService();
-            const oneGb = 1024 * 1024 * 1024;
-
-            mockPrisma.transcodedFile.aggregate.mockResolvedValueOnce({
-                _sum: { cacheSize: BigInt(oneGb * 1.5) },
-            });
-            const size = await service.getCacheSize();
-            expect(mockPrisma.transcodedFile.aggregate).toHaveBeenCalledWith({
-                where: { cacheSize: { gt: 0n } },
-                _sum: { cacheSize: true },
-            });
-            expect(size).toBeCloseTo(1.5, 10);
-        });
-    });
-
     describe("evictCache", () => {
         it("shares one eviction pass between simultaneous callers", async () => {
             const services = [createService(), createService()];

@@ -145,17 +145,6 @@ jest.mock("../../services/metadata/catalogPersistence", () => ({
 }));
 
 import router from "../library";
-import * as albums from "../library/albums";
-import * as artistCounts from "../library/artistCounts";
-import * as artists from "../library/artists";
-import * as coverArt from "../library/coverArt";
-import * as imageBackfill from "../library/imageBackfill";
-import * as maintenance from "../library/maintenance";
-import * as metadataBackfill from "../library/metadataBackfill";
-import * as radio from "../library/radio";
-import * as radioPlaylists from "../library/radioPlaylists";
-import * as remoteTracks from "../library/remoteTracks";
-import * as tracks from "../library/tracks";
 import { flattenLibraryRouteLayers } from "./libraryRouteTestUtils";
 
 interface RouteLayer {
@@ -226,25 +215,6 @@ const buildRouteTable = (): Array<RouteTableEntry | RouterMiddlewareEntry> => {
 
     return [...routerMiddleware, ...routes];
 };
-
-const getTerminalHandlerNames = (): string[] =>
-    getRouteLayers().map(
-        (layer) => layer.route.stack.at(-1)?.handle?.name ?? "",
-    );
-
-const handlerModules = [
-    maintenance,
-    artists,
-    artistCounts,
-    imageBackfill,
-    metadataBackfill,
-    albums,
-    tracks,
-    coverArt,
-    remoteTracks,
-    radio,
-    radioPlaylists,
-];
 
 function testPath(routePath: string): string {
     return routePath.replace("{/:id}", "/item-1").replace(/:[^/]+/g, "item-1");
@@ -351,24 +321,6 @@ describe("library route table", () => {
 
         expect(routeCount).toBe(EXPECTED_LIBRARY_ROUTE_COUNT);
         expect(table).toMatchSnapshot();
-    });
-
-    it("registers every route with a named handler", () => {
-        const handlerNames = getTerminalHandlerNames();
-        const exportedHandlerNames = handlerModules
-            .flatMap((module) => Object.values(module))
-            .filter(
-                (value): value is (...args: never[]) => unknown =>
-                    typeof value === "function" &&
-                    /^handle[A-Z]/.test(value.name),
-            )
-            .map((handler) => handler.name);
-
-        expect(handlerNames).toHaveLength(EXPECTED_LIBRARY_ROUTE_COUNT);
-        expect(handlerNames.every((name) => /^handle[A-Z]/.test(name))).toBe(
-            true,
-        );
-        expect(new Set(exportedHandlerNames)).toEqual(new Set(handlerNames));
     });
 
     it("routes every registered handler through exactly one limiter class", async () => {

@@ -6,9 +6,10 @@ import { beforeEach, mock, test } from "node:test";
  * dynamic re-import both only take effect the first time a given specifier is
  * resolved), so each mocked method here is a stable wrapper that delegates to
  * a per-test-mutable `state` object — the same indirection pattern used by
- * the component tests (e.g. playlistRename.component.test.ts) for api calls
- * whose behaviour needs to vary test-to-test. `@/lib/logger` is mocked the
- * same way so partial-save observability (the logged warnings) is assertable.
+ * the component tests (e.g.
+ * playlistDetailProviderPlayability.component.test.ts) for api calls whose
+ * behaviour needs to vary test-to-test. `@/lib/logger` is mocked the same way
+ * so partial-save observability (the logged warnings) is assertable.
  */
 
 const state: {

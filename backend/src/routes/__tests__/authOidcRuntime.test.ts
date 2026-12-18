@@ -1137,6 +1137,7 @@ describe("OIDC auth routes", () => {
             },
             orderBy: { createdAt: "desc" },
         });
+        expect(listed.statusCode).toBe(200);
         expect(listed.body).toEqual({
             appPasswords: [
                 {
@@ -1219,6 +1220,7 @@ describe("OIDC auth routes", () => {
         ]);
         const listed = createRes();
         await getHandler("/identities", "get")({ user: { id: "u1" } }, listed);
+        expect(listed.statusCode).toBe(200);
         expect(listed.body).toEqual({
             identities: [
                 {

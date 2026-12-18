@@ -334,6 +334,11 @@ describe("libraryDownloadProcessor", () => {
         expect(completedUpdate.data.metadata).not.toHaveProperty("failedAt");
         expect(completedUpdate.data.metadata).not.toHaveProperty("partial");
         expect(mockScan).toHaveBeenCalledWith("user-1", "fake-download");
+        const searchingUpdate = mockUpdate.mock.calls.find(
+            ([call]) =>
+                call.data?.metadata?.statusText === "Searching Fake Music...",
+        )?.[0];
+        expect(searchingUpdate.data.error).toBeNull();
     });
 
     it("fails a partial download and persists its completeness metadata", async () => {

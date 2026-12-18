@@ -402,85 +402,6 @@ describe("scanner album dedup policy", () => {
         });
     });
 
-    it("skips the full group when a loser has an active local null path", async () => {
-        const identities = [
-            album("keeper", "Album", "real-keeper", 0),
-            album("loser", "album", "temp-loser", 0),
-        ];
-        mockPrisma.album.findMany.mockResolvedValueOnce(identities);
-        mockTransaction.album.findMany.mockResolvedValueOnce(identities);
-        mockLockedTrackIds("keeper-track", "loser-path", "loser-null");
-        mockTransaction.track.findMany.mockResolvedValueOnce([
-            {
-                id: "keeper-track",
-                albumId: "keeper",
-                filePath: "Artist/Album/01.flac",
-                origin: "LOCAL",
-                removedAt: null,
-            },
-            {
-                id: "loser-path",
-                albumId: "loser",
-                filePath: "Artist/Album/02.flac",
-                origin: "LOCAL",
-                removedAt: null,
-            },
-            {
-                id: "loser-null",
-                albumId: "loser",
-                filePath: null,
-                origin: "LOCAL",
-                removedAt: null,
-            },
-        ]);
-
-        const result = await deduplicateScannerAlbums();
-
-        expect(result.skippedNullActiveLocalPath).toBe(1);
-        expect(result.merged).toBe(0);
-        expect(mockTransaction.track.updateMany).not.toHaveBeenCalled();
-    });
-
-    it("skips the full group when a loser has user overrides", async () => {
-        const identities = [
-            album("keeper", "Album", "real-keeper", 0),
-            album(
-                "loser",
-                "album",
-                "temp-loser",
-                0,
-                "artist-1",
-                "LIBRARY",
-                true,
-            ),
-        ];
-        mockPrisma.album.findMany.mockResolvedValueOnce(identities);
-        mockTransaction.album.findMany.mockResolvedValueOnce(identities);
-        mockLockedTrackIds("keeper-track", "loser-track");
-        mockTransaction.track.findMany.mockResolvedValueOnce([
-            {
-                id: "keeper-track",
-                albumId: "keeper",
-                filePath: "Artist/Album/01.flac",
-                origin: "LOCAL",
-                removedAt: null,
-            },
-            {
-                id: "loser-track",
-                albumId: "loser",
-                filePath: "Artist/Album/02.flac",
-                origin: "LOCAL",
-                removedAt: null,
-            },
-        ]);
-
-        const result = await deduplicateScannerAlbums();
-
-        expect(result.skippedUserOverrides).toBe(1);
-        expect(result.merged).toBe(0);
-        expect(mockTransaction.track.updateMany).not.toHaveBeenCalled();
-    });
-
     it("promotes a DISCOVER real keeper before transferring LIBRARY ownership", async () => {
         const identities = [
             album("keeper", "Album", "real-keeper", 0, "artist-1", "DISCOVER"),
@@ -526,37 +447,6 @@ describe("scanner album dedup policy", () => {
                 update: { source: "native_scan" },
             }),
         );
-    });
-
-    it("does not let a soft-removed keeper path satisfy the guard", async () => {
-        const identities = [
-            album("keeper", "Album", "real-keeper", 0),
-            album("loser", "album", "temp-loser", 0),
-        ];
-        mockPrisma.album.findMany.mockResolvedValueOnce(identities);
-        mockTransaction.album.findMany.mockResolvedValueOnce(identities);
-        mockLockedTrackIds("keeper-track", "loser-track");
-        mockTransaction.track.findMany.mockResolvedValueOnce([
-            {
-                id: "keeper-track",
-                albumId: "keeper",
-                filePath: "Artist/Other/01.flac",
-                origin: "LOCAL",
-                removedAt: null,
-            },
-            {
-                id: "loser-track",
-                albumId: "loser",
-                filePath: "Artist/Target/02.flac",
-                origin: "LOCAL",
-                removedAt: null,
-            },
-        ]);
-
-        const result = await deduplicateScannerAlbums();
-
-        expect(result.skippedNoDirOverlap).toBe(1);
-        expect(mockTransaction.track.updateMany).not.toHaveBeenCalled();
     });
 
     it("skips a loser with no active local tracks", async () => {

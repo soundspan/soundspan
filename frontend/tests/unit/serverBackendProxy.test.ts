@@ -305,6 +305,14 @@ test("resolveProxyTimeoutMs honors PROXY_REQUEST_TIMEOUT_MS and PROXY_IMPORT_PRE
         }),
         20_000,
     );
+    // An invalid preview override falls back to max(global, preview default).
+    assert.equal(
+        resolveProxyTimeoutMs("/api/import/preview", {
+            PROXY_REQUEST_TIMEOUT_MS: "120000",
+            PROXY_IMPORT_PREVIEW_TIMEOUT_MS: "invalid",
+        }),
+        120_000,
+    );
     assert.equal(
         resolveProxyTimeoutMs("/api/library", {
             PROXY_REQUEST_TIMEOUT_MS: "-1",

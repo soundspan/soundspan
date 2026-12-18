@@ -441,7 +441,39 @@ test("playlist detail renders consolidated action bar buttons", async () => {
     assert.match(html, /title="Add all to queue"/);
     assert.match(html, /title="Like all tracks"/);
     assert.match(html, /title="Start playlist radio"/);
+    assert.match(html, /Mixed Playlist/);
 });
+
+async function renderPlaylistPage() {
+    const mod = await import("../../app/playlist/[id]/page");
+    return renderToStaticMarkup(
+        React.createElement(
+            QueryClientProvider,
+            { client: new QueryClient() },
+            React.createElement(mod.default),
+        ),
+    );
+}
+
+test("playlist detail shows the rename button with its icon to the owner", async () => {
+    const html = await renderPlaylistPage();
+
+    const button = html.match(
+        /<button[^>]*aria-label="Rename playlist"[^>]*>[\s\S]*?<\/button>/,
+    );
+    assert.ok(button, "owner should see a rename button");
+    assert.match(button[0], /<svg/);
+});
+
+for (const isOwner of [false, undefined]) {
+    test(`playlist detail hides the rename button when isOwner is ${isOwner}`, async () => {
+        state.playlist = { ...state.playlist, isOwner };
+
+        const html = await renderPlaylistPage();
+
+        assert.doesNotMatch(html, /aria-label="Rename playlist"/);
+    });
+}
 
 test("generated radio playlist detail adds append and regenerate actions", async () => {
     const playlist = state.playlist;

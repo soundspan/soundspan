@@ -434,6 +434,10 @@ describe("spotify import runtime behavior", () => {
             "j-newer",
             "j-older",
         ]);
+        expect(prisma.spotifyImportJob.findMany).toHaveBeenCalledWith({
+            where: { userId: "u1" },
+            orderBy: { createdAt: "desc" },
+        });
     });
 
     it("loads job state from database on cache miss and repopulates redis cache", async () => {
@@ -1106,6 +1110,9 @@ describe("spotify import runtime behavior", () => {
         expect(prisma.playlist.create).toHaveBeenCalledWith(
             expect.objectContaining({
                 data: expect.objectContaining({
+                    userId: "u1",
+                    name: "After Scan Build",
+                    isPublic: false,
                     spotifyPlaylistId: "sp-10",
                     items: {
                         create: [{ trackId: "track-pre-1", sort: 0 }],

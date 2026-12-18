@@ -216,6 +216,12 @@ describe("withPrismaRetry", () => {
             "private connection details",
         );
         expect(mockConnect).toHaveBeenCalledTimes(1);
+        expect(operation.mock.invocationCallOrder[0]).toBeLessThan(
+            mockConnect.mock.invocationCallOrder[0],
+        );
+        expect(mockConnect.mock.invocationCallOrder[0]).toBeLessThan(
+            operation.mock.invocationCallOrder[1],
+        );
         jest.useRealTimers();
     });
 

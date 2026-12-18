@@ -246,6 +246,10 @@ describe("ProgrammaticPlaylistService behavior coverage", () => {
         );
     });
 
+    it("orchestrates the focused generators through the facade", async () => {
+        await expect(service.generateAllMixes("user-1")).resolves.toEqual([]);
+    });
+
     it("excludes removed tracks from generated candidate pools", async () => {
         await service.generateKeyJourney("user-1", "2026-02-17");
 

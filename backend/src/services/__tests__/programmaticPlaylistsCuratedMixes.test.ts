@@ -169,6 +169,16 @@ describe("ProgrammaticPlaylistService curated and mood-on-demand methods", () =>
         (mockPrisma.track.count as jest.Mock).mockResolvedValue(0);
     });
 
+    it("returns null for vocal detox below the track threshold", async () => {
+        (mockPrisma.track.findMany as jest.Mock).mockResolvedValueOnce(
+            makeTracks(14, "vocal-detox-small"),
+        );
+
+        await expect(
+            service.generateVocalDetox("user-1", "2026-08-16"),
+        ).resolves.toBeNull();
+    });
+
     it("generates high-energy and late-night mixes with fallback behavior", async () => {
         (mockPrisma.track.findMany as jest.Mock)
             .mockResolvedValueOnce(makeTracks(24, "high-energy"))

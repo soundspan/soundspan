@@ -115,9 +115,8 @@ component contract is covered by
 Programmatic playlist service behavior is covered by
 `src/services/__tests__/programmaticPlaylistsBehavior.test.ts`,
 `src/services/__tests__/programmaticPlaylistsCuratedMixes.test.ts`,
-`src/services/__tests__/programmaticPlaylistsDataDriven.test.ts`,
-`src/services/__tests__/programmaticPlaylistsPriorityMixes.test.ts`, and
-`src/services/__tests__/programmaticPlaylistsModuleBoundariesRuntime.test.ts`.
+`src/services/__tests__/programmaticPlaylistsDataDriven.test.ts`, and
+`src/services/__tests__/programmaticPlaylistsPriorityMixes.test.ts`.
 
 | Domain                   | Test Files                                                                                                                                                                                                                   |
 | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -128,8 +127,8 @@ Programmatic playlist service behavior is covered by
 | Authorization / Security | `artistsRouteAuthz.test.ts`, `audiobooksCoverAuthz.test.ts`, `configBoundary.guard.test.ts`, `enrichmentRouteAuthz.test.ts`, `listenTogetherEndGroupAuthz.test.ts`                                                          |
 | Backup and Restore       | `src/services/backup/__tests__/*.test.ts`, `backupRuntime.test.ts`, `restoreRuntime.test.ts`, `onboardingRuntime.test.ts`, `nativeCoverHealing.test.ts`; real PostgreSQL: `tests-integration/backupRestorePostgres.integration.test.ts`; end to end: `npm run smoke:backup-restore` |
 | Config                   | `config.test.ts`                                                                                                                                                                                                             |
-| Data Integrity           | `dataIntegrityPrismaRetryContract.test.ts`                                                                                                                                                                                   |
-| Dependencies             | `dependencyReadinessContract.test.ts`                                                                                                                                                                                        |
+| Data Integrity           | `src/workers/__tests__/dataIntegrity.test.ts`, `src/utils/__tests__/prismaRetry.test.ts`                                                                                                                                     |
+| Dependencies             | `src/utils/__tests__/dependencyReadinessBehavior.test.ts`                                                                                                                                                                    |
 | Discovery                | `src/workers/processors/__tests__/discoverProcessor.test.ts`, `discoverQueueHandlerContract.test.ts`                                                                                                                                       |
 | Enrichment               | `src/workers/__tests__/unifiedEnrichmentRuntime.test.ts`, `src/workers/__tests__/moodBucketWorker.test.ts`, `src/services/__tests__/enrichmentState.test.ts`, `src/services/__tests__/enrichmentSnapshot.test.ts`, `src/services/__tests__/enrichmentCommit.test.ts`, `src/utils/__tests__/ioredis.test.ts`, `src/utils/__tests__/ioredisErrors.test.ts`, `artistEnrichmentMbidConflict.test.ts`                                                                                                  |
 | Health                   | `apiEntrypointRuntime.test.ts` (health routes and their mount order)                                                                                                                                                                                             |

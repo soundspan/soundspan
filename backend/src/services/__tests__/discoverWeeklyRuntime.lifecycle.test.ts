@@ -1825,5 +1825,8 @@ describe("discover weekly runtime behavior", () => {
         expect(__discoverWeeklyTestables.getTierFromSimilarity(0.1)).toBe(
             "wildcard",
         );
+        expect(__discoverWeeklyTestables.getTierFromSimilarity(0.7)).toBe(
+            "high",
+        );
     });
 });
