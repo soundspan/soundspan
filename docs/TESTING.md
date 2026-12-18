@@ -275,23 +275,31 @@ type checks and the broader service-tree check with its module exclusions.
 
 The `Backend PostgreSQL Integration` CI job runs the real-PostgreSQL suites in
 `backend/tests-integration/` and the analyzer queue-claim test
-`services/audio-analyzer/tests/test_queue_claim_postgres_integration.py`. No
-`verify:*` script runs them against a database: without
-`INTEGRATION_DATABASE_URL`, the backend suites skip, and without
+`services/audio-analyzer/tests/test_queue_claim_postgres_integration.py`. The
+same job runs `listenTogetherRedisScriptsRedis.integration.test.ts`, which
+executes the Listen Together Lua scripts on a real Redis and checks that the
+in-memory Redis model used by the unit suites returns the same replies. No
+`verify:*` script runs these suites against real services: without
+`INTEGRATION_DATABASE_URL`, the PostgreSQL suites skip, without
+`INTEGRATION_REDIS_URL`, the Redis suite skips, and without
 `TEST_DATABASE_URL`, the analyzer test skips.
 
 > **Warning:** Use throwaway local infrastructure only. The backend suites
 > create and force-drop uniquely named databases on the server named by
 > `INTEGRATION_DATABASE_URL`. The analyzer test creates and drops a schema in
-> the `TEST_DATABASE_URL` database. Never point either URL at shared or
-> production services.
+> the `TEST_DATABASE_URL` database. The Redis suite writes and deletes keys
+> under a unique `test:listen-together:` prefix in the logical database named by
+> `INTEGRATION_REDIS_URL`, and it refuses a URL without a nonzero `/db-index`
+> suffix. Every integration suite also receives this URL as `REDIS_URL`. Never
+> point any of these URLs at shared or production services.
 
-Start the local PostgreSQL on its +1 port from `docker-compose.local.yml`, then
-run the same steps as the CI job:
+Start the local PostgreSQL and Redis on their +1 ports from
+`docker-compose.local.yml`, then run the same steps as the CI job:
 
 ```bash
-docker compose -f docker-compose.local.yml up -d postgres-local
+docker compose -f docker-compose.local.yml up -d postgres-local redis-local
 export INTEGRATION_DATABASE_URL=postgresql://soundspan:soundspan@127.0.0.1:5433/soundspan
+export INTEGRATION_REDIS_URL=redis://127.0.0.1:6380/13
 export TEST_DATABASE_URL="$INTEGRATION_DATABASE_URL"
 pytest services/audio-analyzer/tests/test_queue_claim_postgres_integration.py -q
 npm --prefix backend run pretest:integration
@@ -426,7 +434,7 @@ Quality visibility workflow:
 | CI job                                 | Blocking     | Checks                                                                                                                                                                                                                                                                                                                |
 | -------------------------------------- | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Backend Tests + Coverage               | **Yes**      | Backend Jest tests plus coverage summary and artifacts. The summary step fails the job below the `COVERAGE_*_MIN` floors unless `CI_ENFORCE_TEST_GATE` is `false`.                                                                                                                                                    |
-| Backend PostgreSQL Integration         | **Yes**      | The analyzer queue-claim PostgreSQL test, a typecheck of `backend/tests-integration/`, and the backend real-PostgreSQL Jest suites, all against a pgvector service container. See [Backend PostgreSQL integration](#backend-postgresql-integration).                                                                  |
+| Backend PostgreSQL Integration         | **Yes**      | The analyzer queue-claim PostgreSQL test, a typecheck of `backend/tests-integration/`, and the backend real-PostgreSQL and real-Redis Jest suites, against pgvector and Redis service containers. See [Backend PostgreSQL integration](#backend-postgresql-integration).                                                                  |
 | Backup Restore Smoke                   | Configurable | Builds the backend and runs `npm --prefix backend run smoke:backup-restore` against PostgreSQL and Redis service containers. |
 | Frontend Quality Visibility            | **PRs** | ESLint with the enforced 164-warning ceiling, Next build, unit tests, component tests and [required Chromium journeys](#required-chromium-journeys). Pushes and manual runs follow the configurable setting. |
 | Python Sidecar Tests (matrix)          | Configurable | The four sidecar `pytest` suites. The shared helper suite and the root AIO image-hardening suite run in Python Quality. Local `npm run verify:python` includes both.                                                                                                                                                                    |

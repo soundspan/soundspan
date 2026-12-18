@@ -83,6 +83,7 @@ jobs:
     env:
       NPM_CONFIG_CACHE: ${{ github.workspace }}/.npm
       INTEGRATION_DATABASE_URL: postgresql://soundspan:soundspan@127.0.0.1:5432/soundspan
+      INTEGRATION_REDIS_URL: redis://127.0.0.1:6379/13
       TEST_DATABASE_URL: postgresql://soundspan:soundspan@127.0.0.1:5432/soundspan
     services:
       postgres:
@@ -95,6 +96,15 @@ jobs:
           - 5432:5432
         options: >-
           --health-cmd "pg_isready -U soundspan -d soundspan"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine@sha256:e7723ff73d963f5cc6d9c4643ea3d989527a402a319239054e9472a7fb9219a2
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10

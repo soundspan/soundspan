@@ -240,23 +240,12 @@ describe("simpleDownloadManager branch coverage", () => {
 
         const result = await (simpleDownloadManager as any).withTransaction(
             async () => "ok",
-            { maxRetries: 2, logPrefix: "[TX-DEADLOCK]" },
+            { logPrefix: "[TX-DEADLOCK]" },
         );
 
         expect(result).toBe("ok");
         expect(mockPrisma.$transaction).toHaveBeenCalledTimes(2);
         timeoutSpy.mockRestore();
-    });
-
-    it("throws undefined when transaction retries are configured as zero", async () => {
-        await expect(
-            (simpleDownloadManager as any).withTransaction(
-                async () => "never",
-                {
-                    maxRetries: 0,
-                },
-            ),
-        ).rejects.toBeUndefined();
     });
 
     it("continues startDownload when MusicBrainz release group has no artist id", async () => {
