@@ -534,6 +534,48 @@ describe("audiobookshelf service behavior", () => {
         );
     });
 
+    it("keeps an audiobook id inside one path segment", async () => {
+        const client = createClient();
+        const svc = audiobookshelfService as any;
+        svc.client = client;
+        svc.baseUrl = "http://abs.local";
+        svc.initialized = true;
+        client.get.mockResolvedValueOnce({ data: {} });
+        client.patch.mockResolvedValueOnce({ data: {} });
+
+        await audiobookshelfService.getAudiobook("../../me?x=1#y");
+        await audiobookshelfService.updateProgress("../users", 1, 2);
+
+        expect(client.get).toHaveBeenCalledWith(
+            "/api/items/..%2F..%2Fme%3Fx%3D1%23y?expanded=1",
+        );
+        expect(client.patch).toHaveBeenCalledWith(
+            "/api/me/progress/..%2Fusers",
+            { currentTime: 1, duration: 2, isFinished: false },
+        );
+    });
+
+    it.each(["", ".", ".."])(
+        "rejects the audiobook id %p before any request",
+        async (id) => {
+            const client = createClient();
+            const svc = audiobookshelfService as any;
+            svc.client = client;
+            svc.baseUrl = "http://abs.local";
+            svc.initialized = true;
+
+            await expect(
+                audiobookshelfService.getAudiobook(id),
+            ).rejects.toThrow("Invalid Audiobookshelf item id");
+            await expect(
+                audiobookshelfService.updateProgress(id, 1, 2),
+            ).rejects.toThrow("Invalid Audiobookshelf item id");
+
+            expect(client.get).not.toHaveBeenCalled();
+            expect(client.patch).not.toHaveBeenCalled();
+        },
+    );
+
     it("streams audiobooks with range support and validates track availability", async () => {
         const client = createClient();
         const svc = audiobookshelfService as any;

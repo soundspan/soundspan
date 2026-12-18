@@ -19,6 +19,17 @@ const MAX_LIBRARY_ITEM_PAGE_REQUESTS = 1_000;
 const UNSAFE_AUDIO_TRACK_URL_ERROR =
     "Audiobookshelf returned an unsafe audio track URL";
 
+/**
+ * Encode an Audiobookshelf item id as exactly one URL path segment, so the id
+ * cannot select another Audiobookshelf endpoint or add query parameters.
+ */
+function encodeItemIdPathSegment(itemId: string): string {
+    if (itemId === "" || itemId === "." || itemId === "..") {
+        throw new TypeError("Invalid Audiobookshelf item id");
+    }
+    return encodeURIComponent(itemId);
+}
+
 const audiobookTrackSchema = z.looseObject({
     contentUrl: z.string().min(1).max(8192),
     mimeType: z.string().min(1).max(255).nullish(),
@@ -725,7 +736,7 @@ class AudiobookshelfService {
      */
     async getAudiobook(audiobookId: string, signal?: AbortSignal) {
         await this.ensureInitialized();
-        const path = `/api/items/${audiobookId}?expanded=1`;
+        const path = `/api/items/${encodeItemIdPathSegment(audiobookId)}?expanded=1`;
         const response = signal
             ? await this.client!.get(path, { signal })
             : await this.client!.get(path);
@@ -743,7 +754,7 @@ class AudiobookshelfService {
     ) {
         await this.ensureInitialized();
         const response = await this.client!.patch(
-            `/api/me/progress/${audiobookId}`,
+            `/api/me/progress/${encodeItemIdPathSegment(audiobookId)}`,
             {
                 currentTime,
                 duration,
