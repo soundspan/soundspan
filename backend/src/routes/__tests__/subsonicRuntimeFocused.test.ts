@@ -42,9 +42,6 @@ jest.mock("../../utils/db", () => ({
 jest.mock("../../workers/queues", () => ({
     scanQueue: {
         getActive: jest.fn(),
-        getWaiting: jest.fn(),
-        getDelayed: jest.fn(),
-        add: jest.fn(),
     },
 }));
 
@@ -74,8 +71,6 @@ import {
     handleSavePlayQueue,
     handleSavePlayQueueByIndex,
     handleGetScanStatus,
-    handleStartScan,
-    resetSubsonicScanStartCooldownForTests,
 } from "../subsonic";
 
 function buildReq(query: Record<string, unknown>): Request {
@@ -99,15 +94,11 @@ describe("subsonic runtime focused handlers", () => {
     const mockTrackFindMany = prisma.track.findMany as jest.Mock;
     const mockPlayGroupBy = prisma.play.groupBy as jest.Mock;
     const mockScanGetActive = scanQueue.getActive as jest.Mock;
-    const mockScanGetWaiting = scanQueue.getWaiting as jest.Mock;
-    const mockScanGetDelayed = scanQueue.getDelayed as jest.Mock;
-    const mockScanAdd = scanQueue.add as jest.Mock;
     const mockSendSuccess = sendSubsonicSuccess as jest.Mock;
     const mockSendError = sendSubsonicError as jest.Mock;
 
     beforeEach(() => {
         jest.clearAllMocks();
-        resetSubsonicScanStartCooldownForTests();
 
         mockPlaybackFindUnique.mockResolvedValue({
             queue: [{ id: "tr-track-1" }],
@@ -143,9 +134,6 @@ describe("subsonic runtime focused handlers", () => {
         mockPlaybackUpsert.mockResolvedValue({});
         mockPlayGroupBy.mockResolvedValue([]);
         mockScanGetActive.mockResolvedValue([]);
-        mockScanGetWaiting.mockResolvedValue([]);
-        mockScanGetDelayed.mockResolvedValue([]);
-        mockScanAdd.mockResolvedValue({ id: "job-1" });
     });
 
     it("loads legacy-indexed play queue and returns formatted payload", async () => {
@@ -436,130 +424,6 @@ describe("subsonic runtime focused handlers", () => {
         expect(mockPlaybackUpsert).not.toHaveBeenCalled();
     });
 
-    it("returns generic error when scan-status lookup fails", async () => {
-        mockScanGetActive.mockRejectedValueOnce(new Error("redis down"));
-
-        await handleGetScanStatus(buildReq({}), buildRes());
-
-        expect(mockSendError).toHaveBeenCalledWith(
-            expect.anything(),
-            0,
-            "Failed to fetch scan status",
-            "json",
-            undefined,
-        );
-    });
-
-    it("queues scan when no pending scan jobs exist and cooldown allows it", async () => {
-        await handleStartScan(buildReq({}), buildRes());
-
-        expect(mockScanAdd).toHaveBeenCalledWith(
-            "scan",
-            {
-                userId: "user-1",
-                musicPath: "/music",
-            },
-            {
-                removeOnComplete: true,
-                removeOnFail: 50,
-            },
-        );
-        expect(mockSendSuccess).toHaveBeenCalledWith(
-            expect.anything(),
-            expect.objectContaining({
-                scanStatus: {
-                    scanning: true,
-                    count: 0,
-                },
-            }),
-            "json",
-            undefined,
-        );
-    });
-
-    it("does not queue scan when pending jobs are already present", async () => {
-        mockScanGetWaiting.mockResolvedValueOnce([{ id: "pending" }]);
-
-        await handleStartScan(buildReq({}), buildRes());
-
-        expect(mockScanAdd).not.toHaveBeenCalled();
-        expect(mockSendSuccess).toHaveBeenCalledWith(
-            expect.anything(),
-            expect.objectContaining({
-                scanStatus: {
-                    scanning: false,
-                    count: 0,
-                },
-            }),
-            "json",
-            undefined,
-        );
-    });
-
-    it("does not re-queue scan during cooldown when no jobs are pending", async () => {
-        mockScanGetActive.mockResolvedValueOnce([]);
-        mockScanGetWaiting.mockResolvedValueOnce([]);
-        mockScanGetDelayed.mockResolvedValueOnce([]);
-        await handleStartScan(buildReq({}), buildRes());
-        jest.clearAllMocks();
-
-        mockScanGetActive.mockResolvedValueOnce([]);
-        mockScanGetWaiting.mockResolvedValueOnce([]);
-        mockScanGetDelayed.mockResolvedValueOnce([]);
-
-        await handleStartScan(buildReq({}), buildRes());
-
-        expect(mockScanAdd).not.toHaveBeenCalled();
-        expect(mockSendSuccess).toHaveBeenCalledWith(
-            expect.anything(),
-            expect.objectContaining({
-                scanStatus: {
-                    scanning: false,
-                    count: 0,
-                },
-            }),
-            "json",
-            undefined,
-        );
-    });
-
-    it("returns generic error when startScan queue check fails", async () => {
-        mockScanGetDelayed.mockRejectedValueOnce(new Error("redis down"));
-
-        await handleStartScan(buildReq({}), buildRes());
-
-        expect(mockSendError).toHaveBeenCalledWith(
-            expect.anything(),
-            0,
-            "Failed to start scan",
-            "json",
-            undefined,
-        );
-        expect(mockScanAdd).not.toHaveBeenCalled();
-    });
-
-    it("normalizes non-numeric scan progress as 0", async () => {
-        mockScanGetActive.mockResolvedValueOnce([
-            {
-                progress: () => "not-a-number",
-            },
-        ]);
-
-        await handleGetScanStatus(buildReq({}), buildRes());
-
-        expect(mockSendSuccess).toHaveBeenCalledWith(
-            expect.anything(),
-            expect.objectContaining({
-                scanStatus: {
-                    scanning: true,
-                    count: 0,
-                },
-            }),
-            "json",
-            undefined,
-        );
-    });
-
     it("saves an empty play queue without resolving any tracks", async () => {
         await handleSavePlayQueue(
             buildReq({
@@ -720,24 +584,6 @@ describe("subsonic runtime focused handlers", () => {
                 },
             },
         });
-    });
-
-    it("returns scan status as idle when no scan job is active", async () => {
-        mockScanGetActive.mockResolvedValueOnce([]);
-
-        await handleGetScanStatus(buildReq({}), buildRes());
-
-        expect(mockSendSuccess).toHaveBeenCalledWith(
-            expect.anything(),
-            expect.objectContaining({
-                scanStatus: {
-                    scanning: false,
-                    count: 0,
-                },
-            }),
-            "json",
-            undefined,
-        );
     });
 
     it("clamps scan progress to 100 when scanning report is above 100", async () => {

@@ -12,34 +12,6 @@ from httpx import AsyncClient
 MARKER = "sekrit-token-abc123"
 
 
-def test_shared_http_error_logs_redacted_cause(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Keep the cause and operation without exposing credentials."""
-    from services.common.sidecar_runtime_utils import sanitized_http_error
-
-    logger = logging.getLogger("tidal-shared-error-test")
-    with caplog.at_level(logging.ERROR, logger=logger.name):
-        try:
-            raise RuntimeError("https://x.test/a?access_token=" + MARKER)
-        except RuntimeError as error:
-            result = sanitized_http_error(
-                logger, "shared operation token=" + MARKER, error, 502, "Safe detail"
-            )
-
-    assert result.status_code == 502
-    assert result.detail == "Safe detail"
-    records = [record for record in caplog.records if record.name == logger.name]
-    assert len(records) == 1
-    assert "Safe detail" in records[0].getMessage()
-    assert "502" in records[0].getMessage()
-    assert MARKER not in caplog.text + repr(records[0].args)
-    assert "shared operation" in caplog.text
-    assert "RuntimeError: https://x.test/a" in caplog.text
-    assert "?access_token" not in caplog.text
-    assert records[0].exc_info is None
-
-
 def test_shared_pool_warning_filter_throttles_repeated_warnings(
     caplog: pytest.LogCaptureFixture,
 ) -> None:

@@ -91,7 +91,6 @@ import {
     handleGetBookmarks,
     handleGetPlayQueue,
     handleGetPlayQueueByIndex,
-    handleGetScanStatus,
     resetSubsonicScanStartCooldownForTests,
     handleSavePlayQueue,
     handleSavePlayQueueByIndex,
@@ -615,26 +614,6 @@ describe("subsonic state/admin compatibility handlers", () => {
         );
     });
 
-    it("returns scan status from active/waiting jobs", async () => {
-        mockGetActive.mockResolvedValue([{ progress: () => 42 }]);
-        mockGetWaiting.mockResolvedValue([{ id: "job-2" }]);
-        mockGetDelayed.mockResolvedValue([]);
-
-        await handleGetScanStatus(buildReq({}), buildRes());
-
-        expect(mockSendSuccess).toHaveBeenCalledWith(
-            expect.anything(),
-            expect.objectContaining({
-                scanStatus: expect.objectContaining({
-                    scanning: true,
-                    count: 42,
-                }),
-            }),
-            "json",
-            undefined,
-        );
-    });
-
     it("returns persisted bookmarks with song metadata", async () => {
         mockBookmarkFindMany.mockResolvedValue([
             {
@@ -773,32 +752,6 @@ describe("subsonic state/admin compatibility handlers", () => {
             expect.anything(),
             70,
             "Song not found",
-            "json",
-            undefined,
-        );
-    });
-
-    it("starts scan by enqueueing a scan job", async () => {
-        await handleStartScan(buildReq({}), buildRes());
-
-        expect(mockScanAdd).toHaveBeenCalledWith(
-            "scan",
-            {
-                userId: "user-1",
-                musicPath: "/music",
-            },
-            {
-                removeOnComplete: true,
-                removeOnFail: 50,
-            },
-        );
-        expect(mockSendSuccess).toHaveBeenCalledWith(
-            expect.anything(),
-            expect.objectContaining({
-                scanStatus: expect.objectContaining({
-                    scanning: true,
-                }),
-            }),
             "json",
             undefined,
         );

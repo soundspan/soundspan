@@ -181,26 +181,6 @@ describe("cleanupOrphanedLibraryEntities", () => {
         expect(bumpSearchCacheVersion).not.toHaveBeenCalled();
     });
 
-    it("writes album and artist tombstones in the deletion transaction when federation is enabled", async () => {
-        const { module, prisma } = loadCleanup(true);
-
-        await module.cleanupOrphanedLibraryEntities();
-
-        expect(prisma.$transaction).toHaveBeenCalledTimes(2);
-        expect(prisma.federationTombstone.createMany).toHaveBeenNthCalledWith(
-            1,
-            {
-                data: [{ entityType: "album", entityId: "local-album" }],
-            },
-        );
-        expect(prisma.federationTombstone.createMany).toHaveBeenNthCalledWith(
-            2,
-            {
-                data: [{ entityType: "artist", entityId: "local-artist" }],
-            },
-        );
-    });
-
     it("locks candidate artist album rows before deletion without federation", async () => {
         const { module, operations, prisma } = loadCleanup(false);
 

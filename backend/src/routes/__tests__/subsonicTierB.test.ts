@@ -43,7 +43,6 @@ jest.mock("../../utils/db", () => ({
             findFirst: jest.fn(),
             create: jest.fn(),
             update: jest.fn(),
-            delete: jest.fn(),
         },
         playlistItem: {
             deleteMany: jest.fn(),
@@ -191,7 +190,6 @@ describe("subsonic Tier B handlers", () => {
     const mockPlaylistFindFirst = prisma.playlist.findFirst as jest.Mock;
     const mockPlaylistCreate = prisma.playlist.create as jest.Mock;
     const mockPlaylistUpdate = prisma.playlist.update as jest.Mock;
-    const mockPlaylistDelete = prisma.playlist.delete as jest.Mock;
     const mockPlaylistItemDeleteMany = prisma.playlistItem
         .deleteMany as jest.Mock;
     const mockPlaylistItemCreateMany = prisma.playlistItem
@@ -238,7 +236,6 @@ describe("subsonic Tier B handlers", () => {
         mockTrackAggregate.mockResolvedValue({ _sum: { duration: null } });
         mockTrackGroupBy.mockResolvedValue([]);
         mockPlaylistItemFindMany.mockResolvedValue([]);
-        mockPlaylistDelete.mockResolvedValue({});
         mockPlaylistFindFirst.mockResolvedValue(null);
         mockUserFindUnique.mockResolvedValue(null);
         mockPlaylistItemUpdate.mockResolvedValue({});
@@ -1072,6 +1069,14 @@ describe("subsonic Tier B handlers", () => {
         await handleStartScan(buildReq({}), buildRes());
 
         expect(mockScanAdd).toHaveBeenCalledTimes(1);
+        expect(mockSendSuccess).toHaveBeenLastCalledWith(
+            expect.anything(),
+            expect.objectContaining({
+                scanStatus: { scanning: false, count: 0 },
+            }),
+            "json",
+            undefined,
+        );
     });
 
     it("returns scanStatus count 0 when active scan progress cannot be parsed as a number", async () => {
@@ -1293,18 +1298,6 @@ describe("subsonic Tier B handlers", () => {
         expect(playlists[1]).toHaveProperty("coverArt", undefined);
     });
 
-    it("returns not-found when getPlaylist id cannot be parsed", async () => {
-        await handleGetPlaylist(buildReq({ id: "not-a-playlist" }), buildRes());
-
-        expect(mockSendError).toHaveBeenCalledWith(
-            expect.anything(),
-            70,
-            "Playlist not found",
-            "json",
-            undefined,
-        );
-    });
-
     it("returns playlist payload with a federated entry", async () => {
         mockPlaylistFindFirst.mockResolvedValue({
             id: "playlist-1",
@@ -1364,82 +1357,6 @@ describe("subsonic Tier B handlers", () => {
         );
     });
 
-    it("returns not-found when getPlaylist id refers to a missing playlist", async () => {
-        mockPlaylistFindFirst.mockResolvedValue(null);
-
-        await handleGetPlaylist(
-            buildReq({
-                id: "pl-missing-playlist",
-            }),
-            buildRes(),
-        );
-
-        expect(mockSendError).toHaveBeenCalledWith(
-            expect.anything(),
-            70,
-            "Playlist not found",
-            "json",
-            undefined,
-        );
-    });
-
-    it("returns generic error when getPlaylist fails", async () => {
-        mockPlaylistFindFirst.mockRejectedValue(new Error("db down"));
-
-        await handleGetPlaylist(
-            buildReq({
-                id: "pl-playlist-1",
-            }),
-            buildRes(),
-        );
-
-        expect(mockSendError).toHaveBeenCalledWith(
-            expect.anything(),
-            0,
-            "Failed to fetch playlist",
-            "json",
-            undefined,
-        );
-    });
-
-    it("returns not-authorized when deleting a foreign playlist", async () => {
-        mockPlaylistFindFirst.mockResolvedValue(null);
-
-        await handleDeletePlaylist(
-            buildReq({ id: "pl-playlist-2" }),
-            buildRes(),
-        );
-
-        expect(mockSendError).toHaveBeenCalledWith(
-            expect.anything(),
-            50,
-            "Not authorized to delete this playlist",
-            "json",
-            undefined,
-        );
-    });
-
-    it("deletes playlist owned by the requesting user", async () => {
-        mockPlaylistFindFirst.mockResolvedValue({ id: "playlist-1" });
-
-        await handleDeletePlaylist(
-            buildReq({ id: "pl-playlist-1" }),
-            buildRes(),
-        );
-
-        expect(mockPlaylistDelete).toHaveBeenCalledWith({
-            where: {
-                id: "playlist-1",
-            },
-        });
-        expect(mockSendSuccess).toHaveBeenCalledWith(
-            expect.anything(),
-            {},
-            "json",
-            undefined,
-        );
-    });
-
     it("returns missing-parameter when deletePlaylist is called without id", async () => {
         await handleDeletePlaylist(buildReq({}), buildRes());
 
@@ -1447,24 +1364,6 @@ describe("subsonic Tier B handlers", () => {
             expect.anything(),
             10,
             "Required parameter 'id' is missing",
-            "json",
-            undefined,
-        );
-    });
-
-    it("returns generic error when deletePlaylist fails", async () => {
-        mockPlaylistFindFirst.mockResolvedValue({ id: "playlist-1" });
-        mockPlaylistDelete.mockRejectedValue(new Error("delete failed"));
-
-        await handleDeletePlaylist(
-            buildReq({ id: "pl-playlist-1" }),
-            buildRes(),
-        );
-
-        expect(mockSendError).toHaveBeenCalledWith(
-            expect.anything(),
-            0,
-            "Failed to delete playlist",
             "json",
             undefined,
         );

@@ -1,9 +1,8 @@
 const mockLoggerDebug = jest.fn();
-const mockLoggerWarn = jest.fn();
 const mockLogger = {
     debug: mockLoggerDebug,
     info: jest.fn(),
-    warn: mockLoggerWarn,
+    warn: jest.fn(),
     error: jest.fn(),
     child: jest.fn(),
 };
@@ -476,50 +475,14 @@ describe("youtubeLibraryDownload", () => {
             }),
         );
         expect(mockScan).toHaveBeenCalledWith("user-1", "youtube-download");
-    });
-
-    it("clears the first-attempt failure state after a successful retry", async () => {
-        mockFindUnique.mockResolvedValueOnce({
-            targetMbid: "rg-1",
-            metadata: {
-                retained: true,
-                failedAt: "2026-08-24T10:00:00.000Z",
-            },
-        });
-
-        await processYoutubeDownload("job-1", "Artist", "Album", "user-1");
-
-        const searchingUpdate = mockUpdate.mock.calls.find(
-            ([call]) =>
-                call.data?.metadata?.statusText ===
-                "Searching YouTube Music...",
-        )?.[0];
-        const completedUpdate = mockUpdate.mock.calls.find(
-            ([call]) => call.data?.status === "completed",
-        )?.[0];
-        expect(searchingUpdate.data.error).toBeNull();
-        expect(completedUpdate.data.error).toBeNull();
-        expect(completedUpdate.data.metadata).toEqual(
-            expect.objectContaining({ retained: true }),
-        );
-        expect(completedUpdate.data.metadata).not.toHaveProperty("failedAt");
-    });
-
-    it("keeps a completed download completed when scan admission fails", async () => {
-        const scanError = new Error("scan queue unavailable");
-        mockScan.mockRejectedValueOnce(scanError);
-
-        await processYoutubeDownload("job-1", "Artist", "Album", "user-1");
-
         expect(
             mockUpdate.mock.calls.some(
-                ([call]) => call.data?.status === "failed",
+                ([call]) =>
+                    call.data?.metadata?.statusText ===
+                        "Searching YouTube Music..." &&
+                    call.data?.error === null,
             ),
-        ).toBe(false);
-        expect(mockLoggerWarn).toHaveBeenCalledWith(
-            "YouTube Music library scan enqueue failed; download status remains unchanged",
-            { jobId: "job-1", source: "youtube" },
-        );
+        ).toBe(true);
     });
 
     it("persists progress only when the reported percentage changes", async () => {

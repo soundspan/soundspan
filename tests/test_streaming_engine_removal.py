@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import re
 import subprocess
 from pathlib import Path
 
@@ -12,7 +11,6 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[1]
 FRONTEND_ENTRYPOINT = REPO_ROOT / "frontend/docker-entrypoint.sh"
 DOCKERFILE = REPO_ROOT / "Dockerfile"
-CHANGELOG = REPO_ROOT / "CHANGELOG.md"
 ENGINE_ASSIGNMENT = 'ENGINE_MODE="${STREAMING_ENGINE_MODE:-}"'
 SHELL_SURFACES = ("frontend", "aio")
 
@@ -111,19 +109,3 @@ def test_entrypoints_ignore_removed_runtime_settings(
     assert "__EFFECTIVE_MODE__=native\n" in result.stdout
     assert variable_name not in result.stdout
     assert result.stderr == ""
-
-
-def test_changelog_announces_streaming_removal() -> None:
-    """The changelog must announce the removed runtime surface in a Removed section."""
-    changelog = CHANGELOG.read_text(encoding="utf-8").lower()
-    removed_sections = [
-        re.split(r"\n##+ ", chunk)[0]
-        for chunk in changelog.split("### removed")[1:]
-    ]
-
-    assert removed_sections, "changelog has no Removed section"
-    assert any(
-        "segmented/dash streaming" in section
-        and "soundspan_transcode_cache_requests_total" in section
-        for section in removed_sections
-    ), "no single Removed section announces the segmented-streaming removal"

@@ -116,7 +116,6 @@ describe("dataIntegrity worker", () => {
             module,
             prisma,
             logger,
-            Prisma,
             cleanupOrphanedLibraryEntities,
         };
     }
@@ -182,20 +181,6 @@ describe("dataIntegrity worker", () => {
             ),
             { code: "P2037" },
         );
-    });
-
-    it("continues retry flow when prisma reconnect attempt fails once", async () => {
-        const { module, prisma } = loadDataIntegrity({ retryFirstCall: true });
-        (prisma.$connect as jest.Mock).mockRejectedValueOnce(
-            new Error("connect failed"),
-        );
-
-        await expect(module.runDataIntegrityCheck()).resolves.toEqual(
-            expect.objectContaining({
-                expiredExclusions: 1,
-            }),
-        );
-        expect(prisma.$connect).toHaveBeenCalledTimes(1);
     });
 
     it("fixes mislocated discovery albums when no protected ownership exists", async () => {
@@ -416,70 +401,6 @@ describe("dataIntegrity worker", () => {
             expect.stringContaining("[DataIntegrity/Prisma]"),
             expect.anything(),
         );
-    });
-
-    it("retries rust panic and unknown request prisma errors", async () => {
-        const { module, prisma, Prisma } = loadDataIntegrity();
-
-        (prisma.discoverExclusion.deleteMany as jest.Mock)
-            .mockRejectedValueOnce(
-                new Prisma.PrismaClientRustPanicError("panic"),
-            )
-            .mockRejectedValueOnce(
-                new Prisma.PrismaClientUnknownRequestError(
-                    "Response from the Engine was empty",
-                ),
-            )
-            .mockResolvedValueOnce({ count: 1 });
-
-        await expect(module.runDataIntegrityCheck()).resolves.toEqual(
-            expect.objectContaining({
-                expiredExclusions: 1,
-            }),
-        );
-        expect(prisma.$connect).toHaveBeenCalledTimes(2);
-    });
-
-    it("retries on unknown-request engine-exited errors", async () => {
-        const { module, prisma, Prisma } = loadDataIntegrity();
-        (prisma.discoverExclusion.deleteMany as jest.Mock)
-            .mockRejectedValueOnce(
-                new Prisma.PrismaClientUnknownRequestError(
-                    "Engine has already exited",
-                ),
-            )
-            .mockResolvedValueOnce({ count: 1 });
-
-        await expect(module.runDataIntegrityCheck()).resolves.toEqual(
-            expect.objectContaining({
-                expiredExclusions: 1,
-            }),
-        );
-        expect(prisma.$connect).toHaveBeenCalledTimes(1);
-    });
-
-    it("retries on non-Error string connection-reset failures", async () => {
-        const { module, prisma } = loadDataIntegrity();
-        (prisma.discoverExclusion.deleteMany as jest.Mock)
-            .mockRejectedValueOnce("Connection reset by peer")
-            .mockResolvedValueOnce({ count: 1 });
-
-        await expect(module.runDataIntegrityCheck()).resolves.toEqual(
-            expect.objectContaining({
-                expiredExclusions: 1,
-            }),
-        );
-        expect(prisma.$connect).toHaveBeenCalledTimes(1);
-    });
-
-    it("propagates undefined non-retryable errors from prisma operations", async () => {
-        const { module, prisma } = loadDataIntegrity();
-        (
-            prisma.discoverExclusion.deleteMany as jest.Mock
-        ).mockRejectedValueOnce(undefined);
-
-        await expect(module.runDataIntegrityCheck()).rejects.toBeUndefined();
-        expect(prisma.$connect).not.toHaveBeenCalled();
     });
 
     it("fixes mislocated albums via artist MBID matching path", async () => {

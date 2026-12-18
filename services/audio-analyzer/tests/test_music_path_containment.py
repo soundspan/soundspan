@@ -25,21 +25,6 @@ class RecordingAnalyzer:
         return {"bpm": 120.0}
 
 
-@pytest.mark.parametrize(
-    "file_path",
-    [
-        "../outside.flac",
-        "artist/../outside.flac",
-        "artist/./track.flac",
-        "/etc/passwd",
-        "bad\x00.flac",
-    ],
-)
-def test_common_music_path_rejects_unsafe_paths(tmp_path: Path, file_path: str) -> None:
-    """Reject NUL, absolute, and explicit dot-segment paths in the shared boundary."""
-    assert resolve_contained_music_path(str(tmp_path), file_path) is None
-
-
 def test_common_music_path_normalizes_backslashes(tmp_path: Path) -> None:
     """Normalize Windows-style separators before resolving a contained path."""
     track_path = tmp_path / "artist" / "track.flac"

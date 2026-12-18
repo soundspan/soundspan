@@ -92,6 +92,10 @@ describe("scheduler connection recovery", () => {
         Object.assign(new Error("failed"), {
             name: "MaxRetriesPerRequestError",
         }),
+        "Connection is in closing state",
+        "ECONNRESET",
+        "ETIMEDOUT",
+        "EPIPE",
     ])("recovers a lost command reply", async (error) => {
         const { original, replacement, acquire } = await fixture();
         original.set.mockRejectedValueOnce(error);

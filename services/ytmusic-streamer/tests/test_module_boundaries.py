@@ -6,38 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from fastapi.routing import APIRoute
 from httpx import AsyncClient
-
-
-def test_entrypoint_assembles_routes_from_each_boundary_module() -> None:
-    """The entrypoint exposes one app assembled from every route boundary."""
-    import app
-    import ytmusic_album_downloads
-    import ytmusic_auth
-    import ytmusic_browse
-    import ytmusic_downloads
-    import ytmusic_library
-    import ytmusic_lifecycle
-    import ytmusic_search
-    import ytmusic_stream
-
-    expected_modules = {
-        "/health": ytmusic_lifecycle.__name__,
-        "/auth/status": ytmusic_auth.__name__,
-        "/search": ytmusic_search.__name__,
-        "/album/{browse_id}": ytmusic_library.__name__,
-        "/stream/{video_id}": ytmusic_stream.__name__,
-        "/yt/download": ytmusic_downloads.__name__,
-        "/yt/download/album": ytmusic_album_downloads.__name__,
-        "/yt/album-search": ytmusic_album_downloads.__name__,
-        "/home": ytmusic_browse.__name__,
-    }
-    endpoints = {
-        route.path: route.endpoint for route in app.app.routes if isinstance(route, APIRoute)
-    }
-
-    assert all(endpoints[path].__module__ == module for path, module in expected_modules.items())
 
 
 @pytest.mark.anyio

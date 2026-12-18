@@ -318,7 +318,6 @@
                     "recommendationsRuntime.test.ts"
                 ],
                 "backend_contract": [
-                    "discoverWeeklyModuleBoundariesRuntime.test.ts",
                     "discoverWeeklyPrefilterParity.test.ts",
                     "discoverWeeklyPrismaRetryRuntime.test.ts",
                     "discoverWeeklyRuntime.test.ts",
@@ -327,7 +326,6 @@
                     "programmaticPlaylistsBehavior.test.ts",
                     "programmaticPlaylistsCuratedMixes.test.ts",
                     "programmaticPlaylistsDataDriven.test.ts",
-                    "programmaticPlaylistsModuleBoundariesRuntime.test.ts",
                     "programmaticPlaylistsPriorityMixes.test.ts",
                     "moodBucketService.test.ts",
                     "moodBucketWritesPostgres.integration.test.ts",
@@ -436,7 +434,6 @@
                 "backend_contract": [
                     "programmaticPlaylistArtistCap.test.ts",
                     "spotifyImportMatchConcurrency.test.ts",
-                    "spotifyImportModuleBoundariesRuntime.test.ts",
                     "spotifyImportResilienceContract.test.ts",
                     "spotifyImportRuntime.test.ts"
                 ]

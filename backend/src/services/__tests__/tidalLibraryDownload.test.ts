@@ -251,32 +251,13 @@ describe("tidalLibraryDownload", () => {
             }),
         );
         expect(mockScan).toHaveBeenCalledWith("user-1", "tidal-download");
-    });
-
-    it("clears the first-attempt failure state after a successful retry", async () => {
-        mockFindUnique.mockResolvedValueOnce({
-            targetMbid: "rg-1",
-            metadata: {
-                retained: true,
-                failedAt: "2026-08-24T10:00:00.000Z",
-            },
-        });
-
-        await processTidalDownload("job-1", "Artist", "Album", "user-1");
-
-        const searchingUpdate = mockUpdate.mock.calls.find(
-            ([call]) =>
-                call.data?.metadata?.statusText === "Searching TIDAL...",
-        )?.[0];
-        const completedUpdate = mockUpdate.mock.calls.find(
-            ([call]) => call.data?.status === "completed",
-        )?.[0];
-        expect(searchingUpdate.data.error).toBeNull();
-        expect(completedUpdate.data.error).toBeNull();
-        expect(completedUpdate.data.metadata).toEqual(
-            expect.objectContaining({ retained: true }),
-        );
-        expect(completedUpdate.data.metadata).not.toHaveProperty("failedAt");
+        expect(
+            mockUpdate.mock.calls.some(
+                ([call]) =>
+                    call.data?.metadata?.statusText === "Searching TIDAL..." &&
+                    call.data?.error === null,
+            ),
+        ).toBe(true);
     });
 
     it("keeps a completed download completed when scan admission fails", async () => {

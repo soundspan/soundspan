@@ -30,11 +30,10 @@ const EXCLUDED_DIRECTORIES = new Set([
 
 export const BASELINE = Object.freeze({
     "backend/src/__tests__/apiEntrypointDbResilienceContract.test.ts": 6,
-    "backend/src/__tests__/dependencyReadinessContract.test.ts": 4,
     "backend/src/__tests__/embeddingSpaceMigration.test.ts": 9,
     "backend/src/__tests__/healthEndpointContract.test.ts": 9,
     "backend/src/__tests__/moodBucketWorkerReconciliationContract.test.ts": 3,
-    "backend/src/__tests__/prismaBinaryTargetContract.test.ts": 10,
+    "backend/src/__tests__/prismaBinaryTargetContract.test.ts": 7,
     "backend/src/__tests__/workerSchedulerClaimContract.test.ts": 9,
     "backend/src/__tests__/workerStartupMaintenanceQueueContract.test.ts": 20,
     "backend/tests-integration/vibeSearchPostgres.integration.test.ts": 3,

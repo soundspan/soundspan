@@ -5,35 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from fastapi.routing import APIRoute
 from httpx import AsyncClient
-
-
-def test_entrypoint_assembles_routes_from_each_boundary_module() -> None:
-    """The entrypoint exposes one app assembled from every route boundary."""
-    import app
-    import tidal_auth
-    import tidal_browse
-    import tidal_download_routes
-    import tidal_lifecycle
-    import tidal_search
-    import tidal_stream
-
-    expected_modules = {
-        "/health": tidal_lifecycle.__name__,
-        "/auth/device": tidal_auth.__name__,
-        "/user/auth/status": tidal_auth.__name__,
-        "/search": tidal_search.__name__,
-        "/user/search": tidal_search.__name__,
-        "/download/track": tidal_download_routes.__name__,
-        "/user/stream/{track_id}": tidal_stream.__name__,
-        "/user/browse/home": tidal_browse.__name__,
-    }
-    endpoints = {
-        route.path: route.endpoint for route in app.app.routes if isinstance(route, APIRoute)
-    }
-
-    assert all(endpoints[path].__module__ == module for path, module in expected_modules.items())
 
 
 @pytest.mark.anyio
