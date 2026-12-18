@@ -1,5 +1,6 @@
 import { isQueueDashboardPath } from "../../middleware/queueDashboardPath";
 import express from "express";
+import rateLimit from "express-rate-limit";
 import request from "supertest";
 import { prisma } from "../../utils/db";
 
@@ -39,14 +40,25 @@ beforeAll(() => {
         cookie = "soundspan-queues=" + auth.generateQueueDashboardToken(user);
         bearer = auth.generateToken(user);
         app.set("trust proxy", true);
-        app.use("/api/admin", admin);
-        withoutBoard.use("/api/admin", admin);
+        // index.ts applies one admin limiter at both mounts. Mirror it.
+        const limiter = rateLimit({
+            windowMs: 60_000,
+            limit: 10_000,
+            validate: false,
+        });
+        app.use("/api/admin", limiter, admin);
+        withoutBoard.use("/api/admin", limiter, admin);
         const board = express.Router();
         board.use((_req, res) => {
             reachedBoard();
             res.sendStatus(200);
         });
-        app.use("/api/admin/queues", auth.requireQueueDashboardAccess, board);
+        app.use(
+            "/api/admin/queues",
+            limiter,
+            auth.requireQueueDashboardAccess,
+            board,
+        );
     } finally {
         env.restore();
     }
