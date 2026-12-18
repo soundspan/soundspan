@@ -3,6 +3,8 @@ import request from "supertest";
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
+// Only the operation list is needed here. The spec contract suite builds the document.
+jest.mock("swagger-jsdoc", () => () => ({}));
 jest.mock("dotenv", () => ({ config: jest.fn() }));
 jest.mock("../services/audioStreaming", () => ({}));
 jest.mock("music-metadata", () => ({}));
@@ -159,12 +161,17 @@ function loadRoutes() {
         SESSION_SECRET: "x".repeat(48),
     });
     try {
-        return discover();
+        const routes = discover();
+        const { ANONYMOUS_OPERATIONS } =
+            jest.requireActual<typeof import("../config/swagger")>(
+                "../config/swagger",
+            );
+        return { routes, ANONYMOUS_OPERATIONS };
     } finally {
         env.restore();
     }
 }
-const routes = loadRoutes();
+const { routes, ANONYMOUS_OPERATIONS } = loadRoutes();
 
 type Expected = { status: number; body: object };
 type Exception = { reason: string; gate?: Expected };
@@ -175,44 +182,34 @@ function allow(key: string, reason: string, gate?: Expected) {
     }
     exceptions.set(key, { reason, gate });
 }
-allow("GET /api/auth/config", "Advertise login methods");
-allow("GET /api/auth/oidc/login", "Public OIDC login");
-allow("GET /api/auth/oidc/callback", "Public OIDC callback");
-allow("POST /api/auth/oidc/exchange", "Login code required");
-allow("POST /api/auth/oidc/confirm-link", "Link credentials required");
-allow("POST /api/auth/oidc/redeem-invite", "Pending invite required");
-allow("POST /api/auth/login", "Login credentials required");
-allow("POST /api/auth/logout", "Client discards its JWT");
-allow("POST /api/auth/refresh", "Refresh token required");
-allow("POST /api/auth/register", "Invite registration requires input");
+// These six probes are mounted directly on the app, outside router discovery.
+function isHealthProbe(path: string, method: string) {
+    return (
+        method === "get" &&
+        /^(?:\/api)?\/health(?:\/(?:live|ready))?$/.test(path)
+    );
+}
+
+function publicGate(key: string): Expected | undefined {
+    if (/^(POST|PUT) \/api\/restore\/uploads(?:\/|$)/.test(key)) {
+        return { status: 403, body: { code: "RESTORE_UNAVAILABLE" } };
+    }
+    if (key.startsWith("GET /api/share-links/access/:token")) {
+        return { status: 404, body: { error: "Share link not found" } };
+    }
+}
+
+for (const [path, method] of ANONYMOUS_OPERATIONS) {
+    if (isHealthProbe(path, method)) continue;
+    const key = method.toUpperCase() + " " + path.replace(/\{(\w+)\}/g, ":$1");
+    allow(key, "Anonymous OpenAPI operation", publicGate(key));
+}
+
+// These operations require their own credentials instead of bearer auth.
 allow("GET /api/backup/download", "Single-use download session", {
     status: 401,
     body: { error: "Backup session is invalid" },
 });
-allow("POST /api/device-link/verify", "Device code required");
-allow("GET /api/device-link/status/:code", "Device polls by code");
-allow("POST /api/onboarding/register", "First admin setup");
-allow("GET /api/onboarding/status", "Public setup probe");
-allow("GET /api/restore/status", "Pre-login probe");
-allow("DELETE /api/restore/uploads/:uploadId", "Cancel by upload ID");
-for (const key of [
-    "POST /api/restore/uploads",
-    "PUT /api/restore/uploads/:uploadId/chunks/:index",
-    "POST /api/restore/uploads/:uploadId/complete",
-]) {
-    allow(key, "Fresh install only", {
-        status: 403,
-        body: { code: "RESTORE_UNAVAILABLE" },
-    });
-}
-for (const suffix of ["", "/stream/:trackId", "/zip", "/cover"]) {
-    const key = "GET /api/share-links/access/:token" + suffix;
-    allow(key, "Unknown public token", {
-        status: 404,
-        body: { error: "Share link not found" },
-    });
-}
-allow("GET /api/webhooks/lidarr/verify", "Public Lidarr connection probe");
 allow("POST /api/webhooks/lidarr", "Configured webhook secret required", {
     status: 401,
     body: { error: "Unauthorized - Invalid webhook secret" },

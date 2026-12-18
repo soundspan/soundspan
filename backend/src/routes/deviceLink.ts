@@ -222,6 +222,9 @@ router.post("/verify", async (req, res) => {
  *   get:
  *     summary: Poll for device link code usage status
  *     tags: [Device Link]
+ *     security:
+ *       - bearerAuth: []
+ *       - apiKeyAuth: []
  *     parameters:
  *       - in: path
  *         name: code
@@ -232,46 +235,52 @@ router.post("/verify", async (req, res) => {
  *     responses:
  *       200:
  *         description: "Code status (pending, used, or expired)"
+ *       401:
+ *         description: Not authenticated
  *       404:
  *         description: Invalid code
  */
-// GET /device-link/status/:code - Poll for code usage status (no auth required)
-router.get("/status/:code", async (req, res) => {
-    try {
-        const { code } = req.params;
+// GET /device-link/status/:code - Poll for an owned code
+router.get<{ code: string }>(
+    "/status/:code",
+    requireAuthOrToken,
+    async (req, res) => {
+        try {
+            const { code } = req.params;
 
-        const linkCode = await prisma.deviceLinkCode.findUnique({
-            where: { code: code.toUpperCase() },
-        });
+            const linkCode = await prisma.deviceLinkCode.findUnique({
+                where: { code: code.toUpperCase(), userId: req.user!.id },
+            });
 
-        if (!linkCode) {
-            return res.status(404).json({ error: "Invalid code" });
-        }
+            if (!linkCode) {
+                return res.status(404).json({ error: "Invalid code" });
+            }
 
-        if (new Date() > linkCode.expiresAt && !linkCode.usedAt) {
-            return res.json({
-                status: "expired",
+            if (new Date() > linkCode.expiresAt && !linkCode.usedAt) {
+                return res.json({
+                    status: "expired",
+                    expiresAt: linkCode.expiresAt,
+                });
+            }
+
+            if (linkCode.usedAt) {
+                return res.json({
+                    status: "used",
+                    usedAt: linkCode.usedAt,
+                    deviceName: linkCode.deviceName,
+                });
+            }
+
+            res.json({
+                status: "pending",
                 expiresAt: linkCode.expiresAt,
             });
+        } catch (error) {
+            logger.error("Check device link status error:", error);
+            res.status(500).json({ error: "Failed to check status" });
         }
-
-        if (linkCode.usedAt) {
-            return res.json({
-                status: "used",
-                usedAt: linkCode.usedAt,
-                deviceName: linkCode.deviceName,
-            });
-        }
-
-        res.json({
-            status: "pending",
-            expiresAt: linkCode.expiresAt,
-        });
-    } catch (error) {
-        logger.error("Check device link status error:", error);
-        res.status(500).json({ error: "Failed to check status" });
-    }
-});
+    },
+);
 
 /**
  * @openapi

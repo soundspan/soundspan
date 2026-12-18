@@ -5,78 +5,31 @@ type HttpMethod = "get" | "post" | "delete" | "options";
 interface AuthExpectation {
     method: HttpMethod;
     path: string;
-    anonymous: boolean;
 }
 
 const AUTH_MATRIX: AuthExpectation[] = [
-    { method: "post", path: "/api/auth/login", anonymous: true },
-    { method: "post", path: "/api/auth/logout", anonymous: true },
-    { method: "post", path: "/api/auth/refresh", anonymous: true },
-    { method: "post", path: "/api/auth/register", anonymous: true },
-    { method: "post", path: "/api/onboarding/register", anonymous: true },
-    { method: "get", path: "/api/onboarding/status", anonymous: true },
-    {
-        method: "get",
-        path: "/api/share-links/access/{token}",
-        anonymous: true,
-    },
-    {
-        method: "get",
-        path: "/api/share-links/access/{token}/stream/{trackId}",
-        anonymous: true,
-    },
-    {
-        method: "get",
-        path: "/api/share-links/access/{token}/zip",
-        anonymous: true,
-    },
-    {
-        method: "get",
-        path: "/api/share-links/access/{token}/cover",
-        anonymous: true,
-    },
-    { method: "post", path: "/api/device-link/verify", anonymous: true },
-    {
-        method: "get",
-        path: "/api/device-link/status/{code}",
-        anonymous: true,
-    },
-    { method: "get", path: "/health", anonymous: true },
-    { method: "get", path: "/health/live", anonymous: true },
-    { method: "get", path: "/health/ready", anonymous: true },
-    { method: "get", path: "/api/health", anonymous: true },
-    { method: "get", path: "/api/health/live", anonymous: true },
-    { method: "get", path: "/api/health/ready", anonymous: true },
+    { method: "get", path: "/api/device-link/status/{code}" },
     {
         method: "options",
         path: "/api/podcasts/{id}/cover",
-        anonymous: true,
     },
     {
         method: "get",
         path: "/api/podcasts/{id}/cover",
-        anonymous: true,
     },
     {
         method: "options",
         path: "/api/podcasts/episodes/{episodeId}/cover",
-        anonymous: true,
     },
     {
         method: "get",
         path: "/api/podcasts/episodes/{episodeId}/cover",
-        anonymous: true,
     },
-    {
-        method: "get",
-        path: "/api/webhooks/lidarr/verify",
-        anonymous: true,
-    },
-    { method: "get", path: "/api/federation/v1/manifest", anonymous: false },
-    { method: "get", path: "/api/auth/me", anonymous: false },
-    { method: "post", path: "/api/api-keys", anonymous: false },
-    { method: "post", path: "/api/onboarding/complete", anonymous: false },
-    { method: "post", path: "/api/share-links", anonymous: false },
+    { method: "get", path: "/api/federation/v1/manifest" },
+    { method: "get", path: "/api/auth/me" },
+    { method: "post", path: "/api/api-keys" },
+    { method: "post", path: "/api/onboarding/complete" },
+    { method: "post", path: "/api/share-links" },
 ];
 
 const INTERACTIVE_MANAGEMENT_OPERATIONS = [
@@ -104,15 +57,34 @@ describe("OpenAPI authentication contract", () => {
     });
 
     test("matches the runtime anonymous/protected operation matrix", () => {
-        const { swaggerSpec } = require("../swagger");
-
-        for (const expectation of AUTH_MATRIX) {
-            const security = operationSecurity(swaggerSpec, expectation);
-            if (expectation.anonymous) {
-                expect(security).toEqual([]);
-            } else {
-                expect(security).not.toEqual([]);
+        const { swaggerSpec, ANONYMOUS_OPERATIONS } = require("../swagger");
+        for (const [path, method] of ANONYMOUS_OPERATIONS) {
+            expect(swaggerSpec.paths[path]?.[method]?.security).toEqual([]);
+        }
+        for (const [path, item] of Object.entries(swaggerSpec.paths)) {
+            for (const [method, operation] of Object.entries(
+                item as Record<string, { security?: unknown }>,
+            )) {
+                if (
+                    Array.isArray(operation.security) &&
+                    operation.security.length === 0
+                ) {
+                    expect(ANONYMOUS_OPERATIONS).toContainEqual([path, method]);
+                }
             }
+        }
+        for (const path of [
+            "/health",
+            "/health/live",
+            "/health/ready",
+            "/api/health",
+            "/api/health/live",
+            "/api/health/ready",
+        ]) {
+            expect(swaggerSpec.paths[path]?.get?.security).toEqual([]);
+        }
+        for (const expectation of AUTH_MATRIX) {
+            expect(operationSecurity(swaggerSpec, expectation)).not.toEqual([]);
         }
     });
 

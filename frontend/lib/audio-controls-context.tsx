@@ -40,6 +40,7 @@ import { applyVibeQueue } from "./audio/vibeQueue";
 import {
     computePlayNowInsertion,
     computePodcastContextPlacement,
+    insertNextIntoShuffleOrder,
     moveItemInList,
     remapShuffleIndicesForMove,
 } from "./queue-utils";
@@ -1231,24 +1232,10 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                 return newQueue;
             });
 
-            // Update shuffle indices if shuffle is on
             if (state.isShuffle) {
-                state.setShuffleIndices((prevIndices) => {
-                    if (prevIndices.length === 0) return prevIndices;
-                    // Shift all indices >= insertAt up by 1
-                    const shifted = prevIndices.map((i) =>
-                        i >= insertAt ? i + 1 : i,
-                    );
-                    // Insert the new track index right after the current track in shuffle order
-                    const currentShufflePos = shifted.indexOf(
-                        state.currentIndex,
-                    );
-                    const shuffleInsertPos =
-                        currentShufflePos >= 0 ? currentShufflePos + 1 : 0;
-                    const newIndices = [...shifted];
-                    newIndices.splice(shuffleInsertPos, 0, insertAt);
-                    return newIndices;
-                });
+                state.setShuffleIndices((prevIndices) =>
+                    insertNextIntoShuffleOrder(prevIndices, state.currentIndex),
+                );
             }
 
             toast.success(`Playing "${track.title}" next`);

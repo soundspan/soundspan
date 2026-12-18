@@ -75,6 +75,7 @@ import {
 } from "./services/listenTogether";
 import { createServer } from "http";
 import type { Socket } from "net";
+import { restrictCorsPreflight } from "./middleware/corsPreflight";
 import { errorHandler } from "./middleware/errorHandler";
 import { createFeatureDisabledHandler } from "./utils/featureGate";
 import { requireAuth, requireQueueDashboardAccess } from "./middleware/auth";
@@ -152,11 +153,12 @@ app.use(
         crossOriginResourcePolicy: { policy: "cross-origin" },
     }),
 );
+app.use(restrictCorsPreflight);
 app.use(
     cors({
         origin: (origin, callback) => {
-            // Self-hosted default is permissive (no allowlist → allow all), but
-            // when ALLOWED_ORIGINS is explicitly configured it is enforced.
+            // Allow development and requests without Origin. Otherwise enforce
+            // ALLOWED_ORIGINS, or deny by default unless CORS_ALLOW_ALL=true.
             const allowed = isOriginAllowed(
                 origin,
                 config.allowedOrigins,

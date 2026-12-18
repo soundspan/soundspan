@@ -26,24 +26,34 @@ export function computePlayNowInsertion(
     const { currentIndex, isShuffle, shuffleIndices } = input;
     const insertAt = currentIndex + 1;
 
-    let newShuffleIndices: number[] = [];
-
-    if (isShuffle && shuffleIndices.length > 0) {
-        // Shift all indices >= insertAt up by 1
-        const shifted = shuffleIndices.map((i) => (i >= insertAt ? i + 1 : i));
-        // Find current track's position in shuffle order and insert right after it
-        const currentShufflePos = shifted.indexOf(currentIndex);
-        const shuffleInsertPos =
-            currentShufflePos >= 0 ? currentShufflePos + 1 : 0;
-        newShuffleIndices = [...shifted];
-        newShuffleIndices.splice(shuffleInsertPos, 0, insertAt);
-    }
-
     return {
         insertAt,
         newCurrentIndex: insertAt,
-        newShuffleIndices,
+        newShuffleIndices: isShuffle
+            ? insertNextIntoShuffleOrder(shuffleIndices, currentIndex)
+            : [],
     };
+}
+
+/**
+ * Updates the shuffle order for an item inserted into the queue directly
+ * after the current position (`currentIndex + 1`).
+ *
+ * Queue indices at or after the insertion point move up by one. The inserted
+ * item plays directly after the current item in shuffle order, or first when
+ * the current index is not in the order. An empty order is returned unchanged:
+ * no shuffle order exists to extend.
+ */
+export function insertNextIntoShuffleOrder(
+    shuffleIndices: number[],
+    currentIndex: number,
+): number[] {
+    if (shuffleIndices.length === 0) return shuffleIndices;
+    const insertAt = currentIndex + 1;
+    const shifted = shuffleIndices.map((i) => (i >= insertAt ? i + 1 : i));
+    const currentShufflePos = shifted.indexOf(currentIndex);
+    shifted.splice(currentShufflePos + 1, 0, insertAt);
+    return shifted;
 }
 
 /** Minimal queue entry shape used for podcast context placement. */

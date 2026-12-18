@@ -276,20 +276,21 @@ type checks and the broader service-tree check with its module exclusions.
 The `Backend PostgreSQL Integration` CI job runs the real-PostgreSQL suites in
 `backend/tests-integration/` and the analyzer queue-claim test
 `services/audio-analyzer/tests/test_queue_claim_postgres_integration.py`. The
-same job runs `listenTogetherRedisScriptsRedis.integration.test.ts`, which
-executes the Listen Together Lua scripts on a real Redis and checks that the
-in-memory Redis model used by the unit suites returns the same replies. No
+same job runs the real-Redis suites, named `*Redis.integration.test.ts`. They
+execute the scheduler-claim, enrichment-commit and Listen Together Lua scripts
+on a real Redis. The Listen Together suite also checks that the in-memory Redis
+model used by the unit suites returns the same replies. No
 `verify:*` script runs these suites against real services: without
 `INTEGRATION_DATABASE_URL`, the PostgreSQL suites skip, without
-`INTEGRATION_REDIS_URL`, the Redis suite skips, and without
+`INTEGRATION_REDIS_URL`, the Redis suites skip, and without
 `TEST_DATABASE_URL`, the analyzer test skips.
 
 > **Warning:** Use throwaway local infrastructure only. The backend suites
 > create and force-drop uniquely named databases on the server named by
 > `INTEGRATION_DATABASE_URL`. The analyzer test creates and drops a schema in
-> the `TEST_DATABASE_URL` database. The Redis suite writes and deletes keys
-> under a unique `test:listen-together:` prefix in the logical database named by
-> `INTEGRATION_REDIS_URL`, and it refuses a URL without a nonzero `/db-index`
+> the `TEST_DATABASE_URL` database. The Redis suites write and delete keys
+> under unique `test:` prefixes in the logical database named by
+> `INTEGRATION_REDIS_URL`, and they refuse a URL without a nonzero `/db-index`
 > suffix. Every integration suite also receives this URL as `REDIS_URL`. Never
 > point any of these URLs at shared or production services.
 

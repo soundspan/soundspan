@@ -9,6 +9,7 @@ import {
     queueDashboardCookieName,
     queueDashboardCookieOptions,
 } from "../middleware/queueDashboardCookie";
+import { isQueueDashboardPath } from "../middleware/queueDashboardPath";
 import { asyncHandler } from "../middleware/asyncHandler";
 import { prisma } from "../utils/db";
 import { logger } from "../utils/logger";
@@ -30,6 +31,10 @@ import {
 
 const router = Router();
 
+router.use((req, _res, next) => {
+    if (isQueueDashboardPath(req.path)) return next("router");
+    next();
+});
 router.use(requireAuth, requireAdmin);
 
 async function createQueueDashboardSession(

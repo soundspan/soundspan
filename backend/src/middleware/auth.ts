@@ -5,6 +5,7 @@ import { findApiKeyRecord, isApiKeyExpired } from "../utils/apiKeyHash";
 import jwt from "jsonwebtoken";
 import { sendRouteError } from "../utils/routeErrorResponse";
 import { readCookie } from "../utils/cookies";
+import { allowsQueueDashboardRequest } from "./queueDashboardCsrf";
 import { queueDashboardCookieName } from "./queueDashboardCookie";
 
 /** Purpose claim required for queue-dashboard session tokens. */
@@ -246,7 +247,9 @@ async function authenticateQueueDashboardCookie(req: Request) {
 
 async function authenticateQueueDashboardRequest(req: Request) {
     const headerUser = await authenticateRequest(req);
-    return headerUser ?? authenticateQueueDashboardCookie(req);
+    if (headerUser) return { user: headerUser, source: "header" as const };
+    const user = await authenticateQueueDashboardCookie(req);
+    return user ? { user, source: "cookie" as const } : null;
 }
 
 function sendAuthBackendUnavailable(res: Response, cause: unknown): Response {
@@ -436,29 +439,45 @@ export async function requireAuthOrToken(
  * Authorize the Bull Board mount through normal header auth or its dedicated
  * cookie. The cookie is path-scoped, SameSite=Strict, 15-minute,
  * purpose-bound, and HttpOnly, so it reaches only Bull Board's same-origin UI
- * and XHR rather than becoming a general application credential.
+ * and XHR rather than becoming a general application credential. SameSite
+ * still admits same-site origins, so cookie-authenticated writes must also
+ * pass the same-origin check in queueDashboardCsrf.ts.
  */
 export async function requireQueueDashboardAccess(
     req: Request,
     res: Response,
     next: NextFunction,
 ) {
-    let user;
+    let auth;
     try {
-        user = await authenticateQueueDashboardRequest(req);
+        auth = await authenticateQueueDashboardRequest(req);
     } catch (cause) {
         if (cause instanceof AuthBackendUnavailableError) {
             return sendAuthBackendUnavailable(res, cause);
         }
         throw cause;
     }
-    if (!user) {
+    if (!auth) {
         return sendRouteError(res, 401, "Not authenticated", {
             code: "AUTH_REQUIRED",
         });
     }
+    const { user, source } = auth;
     if (user.role !== "admin") {
         return sendRouteError(res, 403, "Admin access required");
+    }
+    if (
+        !allowsQueueDashboardRequest(
+            source,
+            req.method,
+            req.headers["sec-fetch-site"],
+            req.headers.origin,
+            req.host,
+        )
+    ) {
+        return sendRouteError(res, 403, "Cross-origin request denied", {
+            code: "CROSS_ORIGIN_REQUEST",
+        });
     }
     req.user = user;
     return next();

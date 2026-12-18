@@ -33,6 +33,7 @@ type AuthModule = typeof import("../auth");
 let authModule: AuthModule;
 
 type TestRequest = {
+    method: string;
     headers: Record<string, string>;
     query: Record<string, string>;
     user?: { id: string; username: string; role: string };
@@ -53,7 +54,7 @@ const adminUser = {
 };
 
 function createReq(headers: Record<string, string> = {}): TestRequest {
-    return { headers, query: {} };
+    return { method: "GET", headers, query: {} };
 }
 
 function createRes(): TestResponse {
@@ -249,6 +250,21 @@ describe("queue dashboard access", () => {
         expect(result.req.user?.id).toBe(bearerUser.id);
         expect(result.next).toHaveBeenCalledTimes(1);
         expect(mockUserFindUnique).toHaveBeenCalledTimes(1);
+    });
+
+    it("checks cookie writes after an invalid bearer falls back to the cookie", async () => {
+        const req = createReq({
+            authorization: "Bearer invalid",
+            cookie: queueCookie(
+                authModule.generateQueueDashboardToken(adminUser),
+            ),
+            "sec-fetch-site": "same-site",
+        });
+        req.method = "POST";
+        const result = await runQueueAccess(req);
+        expect(result.next).not.toHaveBeenCalled();
+        expect(result.res.statusCode).toBe(403);
+        expect(result.res.body).toMatchObject({ code: "CROSS_ORIGIN_REQUEST" });
     });
 
     it("rejects a dashboard token presented as a general Bearer credential", async () => {
