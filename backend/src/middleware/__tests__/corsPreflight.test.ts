@@ -36,7 +36,7 @@ describe("filterPreflightHeaders", () => {
 describe("CORS preflight forwarding headers", () => {
     const app = express();
     app.use(restrictCorsPreflight);
-    app.use(cors({ origin: true, credentials: true }));
+    app.use(cors({ origin: "https://client.example", credentials: true }));
     app.get("/", (req, res) => {
         res.json({
             host: req.get("X-Forwarded-Host"),
