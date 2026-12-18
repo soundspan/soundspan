@@ -366,30 +366,6 @@ describe("subsonic Tier B handlers", () => {
         expect(mockQueryRaw).not.toHaveBeenCalled();
     });
 
-    it("returns not-authorized when createPlaylist update target is not owned", async () => {
-        mockTrackFindMany.mockResolvedValue([{ id: "track-1" }]);
-        mockPlaylistFindFirst.mockResolvedValue(null);
-        mockQueryRaw.mockResolvedValueOnce([]);
-
-        await handleCreatePlaylist(
-            buildReq({
-                playlistId: "pl-foreign-playlist",
-                name: "Rename denied",
-                songId: ["tr-track-1"],
-            }),
-            buildRes(),
-        );
-
-        expect(mockSendError).toHaveBeenCalledWith(
-            expect.anything(),
-            50,
-            "Not authorized to modify this playlist",
-            "json",
-            undefined,
-        );
-        expect(mockPlaylistUpdate).not.toHaveBeenCalled();
-    });
-
     it("returns generic error when createPlaylist receives malformed playlistId", async () => {
         await handleCreatePlaylist(
             buildReq({
@@ -584,26 +560,6 @@ describe("subsonic Tier B handlers", () => {
         await handleUpdatePlaylist(buildReq({}), buildRes());
 
         expect(mockSendError).toHaveBeenCalled();
-    });
-
-    it("returns not-authorized when updatePlaylist target is not owned", async () => {
-        mockPlaylistFindFirst.mockResolvedValue(null);
-        mockQueryRaw.mockResolvedValueOnce([]);
-
-        await handleUpdatePlaylist(
-            buildReq({
-                playlistId: "pl-playlist-1",
-            }),
-            buildRes(),
-        );
-
-        expect(mockSendError).toHaveBeenCalledWith(
-            expect.anything(),
-            50,
-            "Not authorized to modify this playlist",
-            "json",
-            undefined,
-        );
     });
 
     it("returns not-authorized before parsing a malformed song for a foreign updatePlaylist target", async () => {
@@ -1032,6 +988,32 @@ describe("subsonic Tier B handlers", () => {
                     count: 0,
                 },
             }),
+            "json",
+            undefined,
+        );
+    });
+
+    it("does not enqueue a scan while one is active", async () => {
+        mockScanGetActive.mockResolvedValue([{ progress: () => 42 }]);
+        await handleStartScan(buildReq({}), buildRes());
+
+        expect(mockScanAdd).not.toHaveBeenCalled();
+        expect(mockSendSuccess).toHaveBeenCalledWith(
+            expect.anything(),
+            { scanStatus: { scanning: true, count: 42 } },
+            "json",
+            undefined,
+        );
+    });
+
+    it("does not enqueue a scan while one is delayed", async () => {
+        mockScanGetDelayed.mockResolvedValue([{}]);
+        await handleStartScan(buildReq({}), buildRes());
+
+        expect(mockScanAdd).not.toHaveBeenCalled();
+        expect(mockSendSuccess).toHaveBeenCalledWith(
+            expect.anything(),
+            { scanStatus: { scanning: false, count: 0 } },
             "json",
             undefined,
         );

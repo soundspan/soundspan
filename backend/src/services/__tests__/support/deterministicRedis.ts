@@ -285,9 +285,11 @@ export class DeterministicRedisServer {
             const existing = JSON.parse(existingRaw) as {
                 playback?: { stateVersion?: unknown; serverTime?: unknown };
             };
-            return Number(existing.playback?.stateVersion) ===
-                Number(versionRaw) &&
-                Number(existing.playback?.serverTime) === Number(serverTimeRaw)
+            if (!existing.playback) return 0;
+            return (Number(existing.playback.stateVersion) || 0) ===
+                (Number(versionRaw) || 0) &&
+                (Number(existing.playback.serverTime) || 0) ===
+                    (Number(serverTimeRaw) || 0)
                 ? 1
                 : 0;
         } catch {

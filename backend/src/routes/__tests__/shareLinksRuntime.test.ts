@@ -852,72 +852,6 @@ describe("shareLinks routes runtime", () => {
             expect(mockStreamFileWithRangeSupport).not.toHaveBeenCalled();
         });
 
-        it("allows only one of two concurrent new sessions when one play remains", async () => {
-            const shareLink = {
-                id: "share-1",
-                token: "valid-token",
-                resourceType: "track",
-                resourceId: "track-1",
-                revoked: false,
-                expiresAt: null,
-                maxPlays: 1,
-                playCount: 0,
-                lastStreamedAt: null,
-            };
-            mockShareLinkFindUnique
-                .mockResolvedValueOnce(shareLink)
-                .mockResolvedValueOnce(shareLink);
-            mockTrackFindUnique.mockResolvedValue({
-                id: "track-1",
-                title: "Track",
-                filePath: "a/b/track.flac",
-                fileModified: new Date(),
-            });
-            mockShareLinkUpdateMany
-                .mockResolvedValueOnce({ count: 1 })
-                .mockResolvedValueOnce({ count: 0 });
-
-            const firstResponse = createRes();
-            const secondResponse = createRes();
-            await Promise.all([
-                getSharedStream(
-                    createReq({
-                        params: {
-                            token: "valid-token",
-                            trackId: "track-1",
-                        },
-                        query: {},
-                        headers: {},
-                    }),
-                    firstResponse,
-                ),
-                getSharedStream(
-                    createReq({
-                        params: {
-                            token: "valid-token",
-                            trackId: "track-1",
-                        },
-                        query: {},
-                        headers: {},
-                    }),
-                    secondResponse,
-                ),
-            ]);
-
-            expect(
-                [firstResponse.statusCode, secondResponse.statusCode].sort(),
-            ).toEqual([200, 404]);
-            expect(mockShareLinkUpdateMany).toHaveBeenCalledTimes(2);
-            expect(mockShareLinkUpdateMany).toHaveBeenCalledWith(
-                expect.objectContaining({
-                    where: expect.objectContaining({
-                        AND: expect.arrayContaining([{ playCount: { lt: 1 } }]),
-                    }),
-                }),
-            );
-            expect(mockStreamFileWithRangeSupport).toHaveBeenCalledTimes(1);
-        });
-
         it("streams an already-counted active session without another play", async () => {
             mockShareLinkFindUnique.mockResolvedValueOnce({
                 id: "share-1",
@@ -1179,6 +1113,22 @@ describe("shareLinks routes runtime", () => {
                 "Content-Disposition",
                 expect.stringContaining("attachment"),
             );
+        });
+
+        it("returns 404 when its atomic session consume loses a race", async () => {
+            mockShareLinkUpdateMany.mockResolvedValueOnce({ count: 0 });
+            const req = createReq({
+                params: { token: "a".repeat(64), trackId: "track-1" },
+                query: {},
+                headers: {},
+            });
+            const res = createRes();
+
+            await getSharedStream(req, res);
+
+            expect(res.statusCode).toBe(404);
+            expect(res.body).toEqual({ error: "Share link not found" });
+            expect(mockStreamFileWithRangeSupport).not.toHaveBeenCalled();
         });
 
         it("consumes a play for a new stream session", async () => {

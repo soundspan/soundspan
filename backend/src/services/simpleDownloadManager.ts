@@ -45,6 +45,8 @@ import {
     syncWithLidarrQueue,
 } from "./download/lidarrQueueReconciler";
 
+const MAX_TRANSACTION_ATTEMPTS = 3;
+
 // Type for transactional prisma client
 type TransactionClient = Omit<
     PrismaClient,
@@ -80,41 +82,43 @@ class SimpleDownloadManager {
      */
     private async withTransaction<T>(
         operation: (tx: TransactionClient) => Promise<T>,
-        options?: { maxRetries?: number; logPrefix?: string },
+        options?: { logPrefix?: string },
     ): Promise<T> {
-        const maxRetries = options?.maxRetries ?? 3;
         const logPrefix = options?.logPrefix ?? "[TX]";
-        let lastError: Error | undefined;
-
-        for (let attempt = 1; attempt <= maxRetries; attempt++) {
+        for (let attempt = 1; attempt < MAX_TRANSACTION_ATTEMPTS; attempt++) {
             try {
-                return await prisma.$transaction(operation, {
-                    isolationLevel:
-                        Prisma.TransactionIsolationLevel.Serializable,
-                    maxWait: 5000,
-                    timeout: 10000,
-                });
-            } catch (error: any) {
-                // Check for serialization failure
-                const isSerializationError =
-                    error.code === "P2034" ||
-                    error.message?.includes("could not serialize") ||
-                    error.message?.includes("deadlock");
-
-                if (isSerializationError && attempt < maxRetries) {
-                    lastError = error;
-                    const delay = Math.pow(2, attempt) * 100; // 200ms, 400ms, 800ms
-                    logger.debug(
-                        `${logPrefix} Serialization conflict, retry ${attempt}/${maxRetries} after ${delay}ms`,
-                    );
-                    await new Promise((resolve) => setTimeout(resolve, delay));
-                    continue;
-                }
-                throw error;
+                return await this.runTransaction(operation);
+            } catch (error) {
+                if (!this.isSerializationFailure(error)) throw error;
+                const delay = Math.pow(2, attempt) * 100;
+                logger.debug(
+                    `${logPrefix} Serialization conflict, retry ${attempt}/${MAX_TRANSACTION_ATTEMPTS} after ${delay}ms`,
+                );
+                await new Promise((resolve) => setTimeout(resolve, delay));
             }
         }
+        return this.runTransaction(operation);
+    }
 
-        throw lastError;
+    private isSerializationFailure(error: unknown): boolean {
+        if (!error || typeof error !== "object") return false;
+        if ("code" in error && error.code === "P2034") return true;
+        if (!("message" in error) || typeof error.message !== "string")
+            return false;
+        return (
+            error.message.includes("could not serialize") ||
+            error.message.includes("deadlock")
+        );
+    }
+
+    private runTransaction<T>(
+        operation: (tx: TransactionClient) => Promise<T>,
+    ): Promise<T> {
+        return prisma.$transaction(operation, {
+            isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+            maxWait: 5000,
+            timeout: 10000,
+        });
     }
 
     /**

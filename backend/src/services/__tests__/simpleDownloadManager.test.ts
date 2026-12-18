@@ -1100,7 +1100,7 @@ describe("simpleDownloadManager", () => {
 
         const result = await (simpleDownloadManager as any).withTransaction(
             async () => "ok",
-            { maxRetries: 3, logPrefix: "[TX-TEST]" },
+            { logPrefix: "[TX-TEST]" },
         );
 
         expect(result).toBe("ok");
@@ -1108,12 +1108,45 @@ describe("simpleDownloadManager", () => {
         timeoutSpy.mockRestore();
     });
 
+    it("gives up after three serialization failures and surfaces the last error", async () => {
+        const [first, second, third] = [1, 2, 3].map((attempt) =>
+            Object.assign(new Error(`Conflict ${attempt}`), { code: "P2034" }),
+        );
+        mockPrisma.$transaction
+            .mockRejectedValueOnce(first)
+            .mockRejectedValueOnce(second)
+            .mockRejectedValueOnce(third);
+
+        const timeoutSpy = jest
+            .spyOn(global, "setTimeout")
+            .mockImplementation(((cb: (...args: any[]) => void) => {
+                cb();
+                return 0 as any;
+            }) as any);
+
+        try {
+            await expect(
+                (simpleDownloadManager as any).withTransaction(
+                    async () => "ok",
+                    {
+                        logPrefix: "[TX-TEST]",
+                    },
+                ),
+            ).rejects.toBe(third);
+            expect(mockPrisma.$transaction).toHaveBeenCalledTimes(3);
+            expect(timeoutSpy.mock.calls.map(([, delay]) => delay)).toEqual([
+                200, 400,
+            ]);
+        } finally {
+            timeoutSpy.mockRestore();
+        }
+    });
+
     it("does not retry non-serialization transaction errors", async () => {
         mockPrisma.$transaction.mockRejectedValueOnce(new Error("boom"));
 
         await expect(
             (simpleDownloadManager as any).withTransaction(async () => "ok", {
-                maxRetries: 3,
                 logPrefix: "[TX-TEST]",
             }),
         ).rejects.toThrow("boom");
@@ -1873,7 +1906,7 @@ describe("simpleDownloadManager", () => {
             async () => {
                 return "retried";
             },
-            { maxRetries: 2, logPrefix: "[SDM]" },
+            { logPrefix: "[SDM]" },
         );
 
         expect(result).toBe("retried");
