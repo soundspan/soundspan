@@ -1,6 +1,7 @@
 import express from "express";
 import type { Client } from "pg";
 import request from "supertest";
+import subsonicRoutes from "../src/routes/subsonic";
 import { prisma } from "../src/utils/db";
 import {
     applyScaleMigrations,
@@ -8,24 +9,37 @@ import {
     dropScaleDatabase,
 } from "./scaleTestDatabase";
 
-import {
-    handleCreatePlaylist,
-    handleDeletePlaylist,
-    handleUpdatePlaylist,
-} from "../src/routes/subsonic/playlists";
+jest.mock("../src/middleware/subsonicAuth", () => ({
+    requireSubsonicAuth: (
+        req: express.Request,
+        _res: express.Response,
+        next: express.NextFunction,
+    ) => {
+        const id = req.get("x-test-user");
+        if (!id) throw new Error("Missing x-test-user");
+        req.user = { id, username: id, role: "user" };
+        next();
+    },
+    subsonicRateLimiter: (
+        _req: express.Request,
+        _res: express.Response,
+        next: express.NextFunction,
+    ) => next(),
+}));
+jest.mock("../src/workers/queues", () => ({}));
+jest.mock("../src/utils/redis", () => ({ redisClient: {} }));
+jest.mock("../src/services/audioStreaming", () => ({}));
 
 const integrationUrl = process.env.INTEGRATION_DATABASE_URL;
 const databaseName = process.env.VIBE_INTEGRATION_DATABASE;
 const describeWithPostgres =
     integrationUrl && databaseName ? describe : describe.skip;
 const app = express();
-app.use("/:listener", (req, _res, next) => {
-    Object.assign(req, { user: { id: req.params.listener } });
-    next();
-});
-app.get("/:listener/createPlaylist", handleCreatePlaylist);
-app.get("/:listener/deletePlaylist", handleDeletePlaylist);
-app.get("/:listener/updatePlaylist", handleUpdatePlaylist);
+app.use(
+    "/rest",
+    express.urlencoded({ extended: false, limit: "1mb" }),
+    subsonicRoutes,
+);
 
 describeWithPostgres("Subsonic playlist row ownership", () => {
     let admin: Client | undefined;
@@ -56,7 +70,8 @@ describeWithPostgres("Subsonic playlist row ownership", () => {
                 name: "Renamed",
             };
             const foreign = await request(app)
-                .get(`/other/${method}`)
+                .get(`/rest/${method}`)
+                .set("x-test-user", "other")
                 .query(query)
                 .expect(200);
             expect(foreign.body["subsonic-response"]).toMatchObject({
@@ -68,7 +83,8 @@ describeWithPostgres("Subsonic playlist row ownership", () => {
             ).toMatchObject({ name: "Original" });
 
             const owner = await request(app)
-                .get(`/owner/${method}`)
+                .get(`/rest/${method}`)
+                .set("x-test-user", "owner")
                 .query(query)
                 .expect(200);
             expect(owner.body["subsonic-response"].status).toBe("ok");
@@ -84,7 +100,8 @@ describeWithPostgres("Subsonic playlist row ownership", () => {
         });
         const query = { f: "json", id: `pl-${id}` };
         const foreign = await request(app)
-            .get("/other/deletePlaylist")
+            .get("/rest/deletePlaylist")
+            .set("x-test-user", "other")
             .query(query)
             .expect(200);
         expect(foreign.body["subsonic-response"]).toMatchObject({
@@ -96,7 +113,8 @@ describeWithPostgres("Subsonic playlist row ownership", () => {
         ).not.toBeNull();
 
         const owner = await request(app)
-            .get("/owner/deletePlaylist")
+            .get("/rest/deletePlaylist")
+            .set("x-test-user", "owner")
             .query(query)
             .expect(200);
         expect(owner.body["subsonic-response"].status).toBe("ok");
