@@ -7,4 +7,4 @@ httpx>=0.29.0
 # The SDK uses Requests. Distinguish a socket timeout from rejected credentials.
 requests>=2.34.2,<3
 # Requests wraps urllib3 response-body timeouts as generic connection errors.
-urllib3>=2.8.0,<3
+urllib3>=2.8.1,<3
