@@ -1,4 +1,4 @@
-fastapi>=0.166.0
+fastapi>=0.168.1
 uvicorn>=0.56.0
 tiddl>=3.4.4
 tidalapi>=0.9.0,<1.0.0
