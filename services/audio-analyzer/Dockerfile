@@ -21,7 +21,8 @@ ENV TF_NUM_INTRAOP_THREADS=1 \
     THREADS_PER_WORKER=1
 
 # Install system dependencies
-RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
+ARG DEBIAN_REFRESH
+RUN apt-get update --error-on=any && apt-get upgrade -y && apt-get install -y --no-install-recommends \
     ffmpeg \
     libchromaprint-tools \
     curl \

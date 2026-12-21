@@ -1,5 +1,5 @@
 import type { NextFunction, Request, RequestHandler, Response } from "express";
-import rateLimit from "express-rate-limit";
+import { rateLimit } from "express-rate-limit";
 import { isLibraryMediaPath } from "../../middleware/libraryRateLimitPaths";
 
 const METADATA_TEST_MAX = 2;

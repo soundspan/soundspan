@@ -15,7 +15,8 @@ ENV TZ=UTC
 # ffmpeg: required by yt-dlp for stream extraction
 # curl: healthcheck probe
 # tini: PID 1 signal handling (K8s SIGTERM)
-RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
+ARG DEBIAN_REFRESH
+RUN apt-get update --error-on=any && apt-get upgrade -y && apt-get install -y --no-install-recommends \
     ffmpeg \
     curl \
     tini \

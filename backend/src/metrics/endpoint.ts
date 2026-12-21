@@ -5,7 +5,7 @@ import {
     type Request,
     type Response,
 } from "express";
-import rateLimit from "express-rate-limit";
+import { rateLimit } from "express-rate-limit";
 import type { Registry } from "prom-client";
 import { createRedisRateLimitOptions } from "../middleware/rateLimitStore";
 

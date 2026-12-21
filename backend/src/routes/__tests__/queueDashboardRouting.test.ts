@@ -1,6 +1,6 @@
 import { isQueueDashboardPath } from "../../middleware/queueDashboardPath";
 import express from "express";
-import rateLimit from "express-rate-limit";
+import { rateLimit } from "express-rate-limit";
 import request from "supertest";
 import { prisma } from "../../utils/db";
 

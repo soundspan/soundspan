@@ -61,7 +61,7 @@ describe("rateLimiter middleware config", () => {
 
         jest.doMock("express-rate-limit", () => ({
             __esModule: true,
-            default: (options: RateLimitOptions) => mockRateLimit(options),
+            rateLimit: (options: RateLimitOptions) => mockRateLimit(options),
         }));
         jest.doMock("../rateLimitStore", () => ({
             createRedisRateLimitOptions: mockCreateRedisRateLimitOptions,

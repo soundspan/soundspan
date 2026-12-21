@@ -5,11 +5,12 @@
 FROM node:24-bookworm-slim@sha256:01d566e8d94d8c619591d78652babfccd3c6992a3dffa9ed5ab39e11cf6c70e9
 
 # Add the PostgreSQL 16 repository and install runtime dependencies in one layer.
-RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
+ARG DEBIAN_REFRESH
+RUN apt-get update --error-on=any && apt-get upgrade -y && apt-get install -y --no-install-recommends \
     gnupg lsb-release curl ca-certificates && \
     echo "deb http://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" > /etc/apt/sources.list.d/pgdg.list && \
     curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | gpg --dearmor -o /etc/apt/trusted.gpg.d/postgresql.gpg && \
-    apt-get update && apt-get install -y --no-install-recommends \
+    apt-get update --error-on=any && apt-get install -y --no-install-recommends \
     postgresql-16 \
     postgresql-contrib-16 \
     postgresql-16-pgvector \

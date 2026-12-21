@@ -50,7 +50,8 @@ WORKDIR /app
 
 # ffmpeg is required by durable track identity (#457): scanner and audio-hash
 # backfill stream hashing run in the worker process.
-RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
+ARG DEBIAN_REFRESH
+RUN apt-get update --error-on=any && apt-get upgrade -y && apt-get install -y --no-install-recommends \
     tini \
     openssl \
     ffmpeg \
@@ -93,7 +94,8 @@ FROM node:24-bookworm-slim@sha256:01d566e8d94d8c619591d78652babfccd3c6992a3dffa9
 WORKDIR /app
 
 # ffmpeg is required by API runtime (transcoding/audio paths).
-RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
+ARG DEBIAN_REFRESH
+RUN apt-get update --error-on=any && apt-get upgrade -y && apt-get install -y --no-install-recommends \
     tini \
     openssl \
     ffmpeg \

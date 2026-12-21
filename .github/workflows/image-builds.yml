@@ -314,6 +314,11 @@ jobs:
               run: |
                   {
                     echo "build_args<<EOF"
+                    # Change the cache key at the first apt layer on every release.
+                    # Preserve the Node build cache and ordinary push builds.
+                    if [ "$GITHUB_EVENT_NAME" = "release" ]; then
+                      echo "DEBIAN_REFRESH=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+                    fi
                     if [ "${{ matrix.include_frontend_build_args }}" = "true" ]; then
                       echo "NEXT_PUBLIC_BUILD_TYPE=${{ steps.tag-config.outputs.frontend_build_type }}"
                       echo "NEXT_PUBLIC_APP_VERSION=${{ steps.tag-config.outputs.frontend_app_version }}"

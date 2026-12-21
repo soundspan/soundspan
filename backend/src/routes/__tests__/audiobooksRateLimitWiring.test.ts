@@ -4,7 +4,7 @@ import {
     type RequestHandler,
     type Response,
 } from "express";
-import rateLimit from "express-rate-limit";
+import { rateLimit } from "express-rate-limit";
 
 const API_TEST_MAX = 2;
 const STREAMING_TEST_MAX = 10;
