@@ -412,6 +412,53 @@ class TestLibraryPlaylists:
         assert "Episodes for Later" not in titles
 
     @pytest.mark.anyio
+    async def test_mixes_retry_message_only_sdk_rejection(self, client: AsyncClient) -> None:
+        """A ytmusicapi 1.12.4 rejection carries the status in the message only."""
+        import app
+
+        native, tv = MagicMock(), MagicMock()
+        native.get_library_playlists.side_effect = YTMusicServerError(
+            "Server returned HTTP 400: Bad Request.\nRequest contains an invalid argument."
+        )
+        tv.get_library_playlists.return_value = _SAMPLE_PLAYLISTS
+        with (
+            patch("app.SEARCH_MODE", "auto"),
+            patch("app._get_ytmusic", side_effect=[native, tv]),
+        ):
+            response = await client.get(
+                "/library/playlists", params={"user_id": "listener", "mixes_only": "true"}
+            )
+
+        assert response.status_code == 200
+        assert response.json()["playlists"][0]["title"] == "My Supermix"
+        assert app._ytmusic_auto_tv_fallback_users == {"listener"}
+        native.get_library_playlists.assert_called_once_with(25)
+        tv.get_library_playlists.assert_called_once_with(25)
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize(
+        ("message", "status"),
+        [
+            ("Server returned HTTP 400: Bad Request.\nUnknown playlist.", 502),
+            ("Server returned HTTP 500: Server Error.\nRequest contains an invalid argument.", 500),
+        ],
+    )
+    async def test_unrelated_sdk_errors_keep_native_client(
+        self, client: AsyncClient, message: str, status: int
+    ) -> None:
+        """Do not switch clients on unrelated errors."""
+        import app
+
+        native = MagicMock()
+        native.get_library_playlists.side_effect = YTMusicServerError(message)
+        with patch("app.SEARCH_MODE", "auto"), patch("app._get_ytmusic", return_value=native):
+            response = await client.get("/library/playlists", params={"user_id": "listener"})
+
+        assert response.status_code == status
+        assert not app._ytmusic_auto_tv_fallback_users
+        native.get_library_playlists.assert_called_once_with(25)
+
+    @pytest.mark.anyio
     async def test_negative_caches_upstream_400_per_request_shape(
         self, client: AsyncClient
     ) -> None:
