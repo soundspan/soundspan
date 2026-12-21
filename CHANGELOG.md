@@ -21,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Audiobook search finds indexed books in the libraries available to the configured [Audiobookshelf API key](docs/INTEGRATIONS.md#audiobookshelf).
+- The standalone backend image includes the Prisma engine required for startup migrations without Internet access.
+
 - **Playback.** Pause and resume respect the latest action and saved position during buffering, seeks, retries and podcast progress lookups. Switching tracks cancels pending work. Audiobooks and podcasts retry temporary progress failures and preserve completion when advancing.
 - **Player controls.** Volume and stream details support touch and keyboard controls. Stream details stay visible on narrow screens. Shortcuts respect focused controls. Mobile panels restore focus on close, browsers allow zoom and podcast results support keyboard navigation.
 - **Queues and radio.** Shuffle preloads the correct track. Shuffle and generated playlists avoid consecutive tracks by the same artist when possible. Favorites and Discovery radio use each listener’s history. Radio skips unplayable tracks. Artist radio keeps the queue when it finds no other songs and reports success only after a queue change. Playlist radio preserves loudness measurements. Match Vibe keeps track and album loudness for upcoming songs.

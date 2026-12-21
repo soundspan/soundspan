@@ -500,16 +500,14 @@ describe("audiobookshelf service behavior", () => {
         );
     });
 
-    it("fetches an audiobook, updates progress, and encodes search terms", async () => {
+    it("fetches an audiobook and updates progress", async () => {
         const client = createClient();
         const svc = audiobookshelfService as any;
         svc.client = client;
         svc.baseUrl = "http://abs.local";
         svc.initialized = true;
 
-        client.get
-            .mockResolvedValueOnce({ data: { id: "book-1" } })
-            .mockResolvedValueOnce({ data: { book: [{ id: "search-1" }] } });
+        client.get.mockResolvedValueOnce({ data: { id: "book-1" } });
         client.patch.mockResolvedValueOnce({ data: { ok: true } });
 
         await expect(
@@ -520,18 +518,133 @@ describe("audiobookshelf service behavior", () => {
         await expect(
             audiobookshelfService.updateProgress("book-1", 120, 3600, true),
         ).resolves.toEqual({ ok: true });
-        await expect(
-            audiobookshelfService.searchAudiobooks("rock & roll"),
-        ).resolves.toEqual([{ id: "search-1" }]);
-
         expect(client.patch).toHaveBeenCalledWith("/api/me/progress/book-1", {
             currentTime: 120,
             duration: 3600,
             isFinished: true,
         });
-        expect(client.get).toHaveBeenLastCalledWith(
-            "/api/search/books?q=rock%20%26%20roll",
-        );
+    });
+
+    function searchClient(libraries = [{ id: "books", mediaType: "book" }]) {
+        const client = createClient();
+        mockAxiosCreate.mockReturnValue(client);
+        mockGetSystemSettings.mockResolvedValue({
+            audiobookshelfEnabled: true,
+            audiobookshelfUrl: "http://abs.local",
+            audiobookshelfApiKey: "test-key",
+        });
+        client.get.mockResolvedValueOnce({ data: { libraries } });
+        return client;
+    }
+
+    function bookHit(id = "item-1", libraryId = "books") {
+        return {
+            libraryItem: {
+                id,
+                libraryId,
+                mediaType: "book",
+                path: "/private/book",
+                media: {
+                    id: "media-id",
+                    duration: 12,
+                    coverPath: "/private/cover.jpg",
+                    metadata: {
+                        title: "Orbit Marker",
+                        authorName: "Test Author",
+                        narratorName: "Reader",
+                        description: "Test description",
+                        genres: ["Space"],
+                        series: [{ name: "Voyage", sequence: "2" }],
+                    },
+                },
+            },
+        };
+    }
+
+    it("searches the key's book libraries and exposes only audiobook list fields", async () => {
+        const client = searchClient([
+            { id: "books", mediaType: "book" },
+            { id: "podcasts", mediaType: "podcast" },
+            { id: "more", mediaType: "book" },
+        ]);
+        client.get
+            .mockResolvedValueOnce({
+                data: { book: [bookHit()], authors: [{}] },
+            })
+            .mockResolvedValueOnce({
+                data: { book: [bookHit("item-2", "more")] },
+            });
+        const results =
+            await audiobookshelfService.searchAudiobooks("Orbit & #1");
+        expect(client.get.mock.calls.map(([path]) => path)).toEqual([
+            "/api/libraries",
+            "/api/libraries/books/search?q=Orbit%20%26%20%231",
+            "/api/libraries/more/search?q=Orbit%20%26%20%231",
+        ]);
+        const options = client.get.mock.calls.map(([, config]) => config);
+        expect(options[0].signal).toBeInstanceOf(AbortSignal);
+        for (const option of options) {
+            expect(option.signal).toBe(options[0].signal);
+            expect(option.maxRedirects).toBe(0);
+        }
+        expect(results).toEqual([
+            {
+                id: "item-1",
+                title: "Orbit Marker",
+                author: "Test Author",
+                narrator: "Reader",
+                description: "Test description",
+                genres: ["Space"],
+                libraryId: "books",
+                coverUrl: "/audiobooks/item-1/cover",
+                duration: 12,
+                series: { name: "Voyage", sequence: "2" },
+                progress: null,
+            },
+            expect.objectContaining({ id: "item-2", libraryId: "more" }),
+        ]);
+    });
+
+    it("returns an empty list when there are no accessible book libraries", async () => {
+        const client = searchClient([]);
+        await expect(
+            audiobookshelfService.searchAudiobooks("Orbit"),
+        ).resolves.toEqual([]);
+        expect(client.get).toHaveBeenCalledTimes(1);
+    });
+
+    it("ignores related author matches when the book list is empty", async () => {
+        searchClient().get.mockResolvedValueOnce({
+            data: { book: [], authors: [{ name: "Orbit" }] },
+        });
+        await expect(
+            audiobookshelfService.searchAudiobooks("Orbit"),
+        ).resolves.toEqual([]);
+    });
+
+    it.each([
+        { book: [bookHit("item", "another")] },
+        { book: [bookHit("../invalid")] },
+        { book: [{ id: "metadata-only" }] },
+        {},
+    ])("rejects malformed or out-of-library hits %#", async (data) => {
+        searchClient().get.mockResolvedValueOnce({ data });
+        await expect(
+            audiobookshelfService.searchAudiobooks("Orbit"),
+        ).rejects.toThrow("Invalid Audiobookshelf search response");
+    });
+
+    it("fails a partial search without leaking upstream errors", async () => {
+        const client = searchClient([
+            { id: "books", mediaType: "book" },
+            { id: "other", mediaType: "book" },
+        ]);
+        client.get
+            .mockResolvedValueOnce({ data: { book: [bookHit()] } })
+            .mockRejectedValueOnce(new Error("private upstream details"));
+        await expect(
+            audiobookshelfService.searchAudiobooks("Orbit"),
+        ).rejects.toThrow("Audiobookshelf search failed");
     });
 
     it("keeps an audiobook id inside one path segment", async () => {

@@ -21,6 +21,10 @@ COPY prisma ./prisma/
 COPY prisma.config.ts ./
 COPY databaseUrl.js ./
 
+# Let Prisma detect the same OpenSSL ABI as the API runtime during install.
+RUN apt-get update --error-on=any && apt-get install -y --no-install-recommends openssl \
+    && rm -rf /var/lib/apt/lists/*
+
 # Install all deps (includes dev deps needed for tsx/prisma CLI)
 RUN npm ci && \
     npm cache clean --force
@@ -123,6 +127,9 @@ RUN mkdir -p /app/cache/covers /app/cache/transcodes /app/logs && \
     rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
 
 USER node
+
+# Startup migrations must work without downloading a schema engine.
+RUN --network=none ./node_modules/.bin/prisma -v
 
 EXPOSE 3006
 
