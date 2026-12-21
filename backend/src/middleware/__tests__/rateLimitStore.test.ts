@@ -1,5 +1,6 @@
 import express from "express";
-import rateLimit, {
+import {
+    rateLimit,
     type Options as ExpressRateLimitOptions,
     type Store,
 } from "express-rate-limit";

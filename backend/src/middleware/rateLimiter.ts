@@ -1,4 +1,4 @@
-import rateLimit from "express-rate-limit";
+import { rateLimit } from "express-rate-limit";
 import { logger } from "../utils/logger";
 import { isLibraryMediaPath } from "./libraryRateLimitPaths";
 import { createRedisRateLimitOptions } from "./rateLimitStore";

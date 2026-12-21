@@ -39,6 +39,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **Container images.** Release builds refresh Debian packages in all eight images to pick up security fixes for the account tools and Expat. Builds stop if a package index fails to download.
+- **Dependencies.** The frontend uses Next.js 16.5.2 and Framer Motion 15.0.3. The streaming services use FastAPI 0.168.4 and Uvicorn 0.58.0. Python images that include urllib3 use 2.8.1 for redirect and response handling fixes.
 - **Shared browsers.** Queues, selections and resume positions belong to the signed-in listener. Unsynced queues without an owner may disappear from the player. Volume stays device-wide. Signing out clears local credentials and account data even when the server is unreachable.
 - **Account access.** Listener settings exclude provider credentials. Sign-in, token renewal and retries check the active account. Personal playlists, mixes and browse results stay with their owner. The YouTube Music sidecar rejects linked credential files.
 - **Queue dashboard.** Changes made with the dashboard cookie must come from the dashboard's own origin. On plain HTTP behind a reverse proxy, the proxy must forward the browser's host and port, and `TRUST_PROXY_HOPS` must not be `0`; see [Configuration and Security](docs/CONFIGURATION_AND_SECURITY.md). CORS preflights no longer approve `Forwarded`, `X-Real-IP` or `X-Forwarded-*` request headers.

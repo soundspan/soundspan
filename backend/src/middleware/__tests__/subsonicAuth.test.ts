@@ -28,7 +28,7 @@ const mockCreateRedisRateLimitOptions = jest.fn(
 
 jest.mock("express-rate-limit", () => ({
     __esModule: true,
-    default: mockRateLimit,
+    rateLimit: mockRateLimit,
     ipKeyGenerator: mockIpKeyGenerator,
 }));
 

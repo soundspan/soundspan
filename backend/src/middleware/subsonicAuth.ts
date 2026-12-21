@@ -3,7 +3,7 @@ import { createHash } from "crypto";
 import bcrypt from "bcrypt";
 import { timingSafeCompare } from "../utils/timingSafe";
 import { runDummyBcrypt } from "../utils/dummyCredential";
-import rateLimit, { ipKeyGenerator } from "express-rate-limit";
+import { rateLimit, ipKeyGenerator } from "express-rate-limit";
 import { prisma } from "../utils/db";
 import { decrypt } from "../utils/encryption";
 import { APP_PASSWORD_SECRET_PREFIX } from "../utils/appPasswords";
