@@ -9,11 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+### Changed
+
+### Fixed
+
+## [2.8.0] - 2026-12-21
+
+### Added
+
 - The Imports tab in Activity shows each admin’s background playlist imports on desktop and mobile.
 
 ### Changed
 
-- **Database upgrade requires downtime.** Scans, seeking, transcoding and federation support files over 2 GiB. [Back up the database and schedule downtime](docs/UPGRADING.md#recording-size-migration) for the table rewrites. Upgrade receiving peers before syncing large files.
+- **Automatic database upgrade for files over 2 GiB.** Back up first and plan for a longer first startup. All-in-One users can stop the container, update the image and start it again. Soundspan runs the migration automatically. Split deployments must stop all old instances and start one upgraded backend first. See the [upgrade guide](docs/UPGRADING.md#recording-size-migration) for disk space, downtime and federation requirements.
 - Database constraints protect provider links. The periodic repair scan is retired. Remove the unused `TRACK_MAPPING_STALENESS_INTERVAL_MS` setting. Track reconciliation and provider retention still run.
 - The combined server uses its documented 12-connection pool when the process role is unset. Compose forwards explicit pool size and timeout settings to each backend process. Numeric settings reject partial values and timer overflows. Database retries reject unsafe delays and attempt counts.
 - Playlist previews reuse one matching index. Playlist matching and Soulseek downloads use bounded workers for batches of up to 100,000 entries. Each backend process runs up to 64 Soulseek batch searches at a time and queues the rest. Provider and upload limits still apply.
@@ -23,7 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Audiobook search finds indexed books in the libraries available to the configured [Audiobookshelf API key](docs/INTEGRATIONS.md#audiobookshelf).
 - The standalone backend image includes the Prisma engine required for startup migrations without Internet access.
-
+- YouTube Music in automatic mode retries with the TV client when the native client reports the known invalid-argument error while loading mixes.
 - **Playback.** Pause and resume respect the latest action and saved position during buffering, seeks, retries and podcast progress lookups. Switching tracks cancels pending work. Audiobooks and podcasts retry temporary progress failures and preserve completion when advancing.
 - **Player controls.** Volume and stream details support touch and keyboard controls. Stream details stay visible on narrow screens. Shortcuts respect focused controls. Mobile panels restore focus on close, browsers allow zoom and podcast results support keyboard navigation.
 - **Queues and radio.** Shuffle preloads the correct track. Shuffle and generated playlists avoid consecutive tracks by the same artist when possible. Favorites and Discovery radio use each listener’s history. Radio skips unplayable tracks. Artist radio keeps the queue when it finds no other songs and reports success only after a queue change. Playlist radio preserves loudness measurements. Match Vibe keeps track and album loudness for upcoming songs.

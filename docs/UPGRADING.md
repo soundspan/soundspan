@@ -17,23 +17,31 @@ here for anything newer.
 
 ## The short version for most installs
 
-**Check for the [recording size migration](#recording-size-migration)
-before starting an upgrade.** It requires a maintenance window.
+**Upgrading from 2.7.x to 2.8.0?** You can upgrade directly from 2.7.0
+or 2.7.5. Soundspan runs one database migration automatically on first
+startup to support files over 2 GiB. No manual SQL is required with the
+default settings. Back up first and allow extra time for startup. Soundspan
+will be unavailable during the migration.
 
-Most people run the **All-in-One (AIO) image** with docker compose. For almost
-every release, the whole upgrade is:
+**All-in-One (AIO)** users can follow the usual stop, update and start
+procedure. Check [disk space and recovery requirements](#recording-size-migration)
+before stopping. Save a backup from **Admin → Backup** or copy the data
+volume while the container is stopped. Keep the existing volume.
 
-```bash
-docker compose -f docker-compose.aio.yml down
-docker compose -f docker-compose.aio.yml pull
-docker compose -f docker-compose.aio.yml up -d
-```
+1. Stop the container with `docker compose -f docker-compose.aio.yml down`.
+2. If you pin the image version, set `VERSION=2.8.0` in your Compose `.env` file.
+3. Pull the image with `docker compose -f docker-compose.aio.yml pull`.
+4. Start the container with `docker compose -f docker-compose.aio.yml up -d`.
+5. Wait for startup to finish before checking your library and playback.
 
-Before any upgrade that this file marks **Breaking**, also back up your
-database first. For the AIO image, the simplest full backup is copying the
-data volume while the container is stopped. On any install, `Admin → Backup`
-downloads a backup that a fresh install of the same or a newer version can
-restore; see [`BACKUP_AND_RESTORE.md`](BACKUP_AND_RESTORE.md).
+**Split Compose and Kubernetes/Helm** users must stop all old application
+instances, workers and analyzers before starting one upgraded backend.
+Follow the [migration procedure](#recording-size-migration) before starting
+the other services. Avoid a rolling update across this migration.
+
+For any upgrade marked **Breaking**, save a verified database backup
+first. The [backup and restore guide](BACKUP_AND_RESTORE.md) explains
+how to restore an admin backup on a fresh installation.
 
 ## Audiobookshelf credentials
 
@@ -45,8 +53,8 @@ connection and verify library access after the upgrade.
 
 ## Recording size migration
 
-**Schedule downtime before applying
-`20261216143000_widen_recording_byte_counts`.** A rolling restart can
+The 2.8.0 migration `20261216143000_widen_recording_byte_counts` widens
+two file size fields from 32 to 64 bits. A rolling restart can
 leave older workers writing 32-bit sizes. Upgrade any peer that receives
 recordings above 2,147,483,647 bytes before syncing those recordings.
 The federation payload keeps numeric byte counts. Older receivers can
@@ -103,7 +111,7 @@ version cannot restore a backup that includes this migration.
 
 | Upgrading across | Action needed? |
 | ---------------- | -------------- |
-| [Recording size migration](#recording-size-migration) | Back up first. Stop older instances and allow time and disk space for both table rewrites. |
+| [**2.8.0**](#recording-size-migration) | Automatic migration at startup. Back up first. Allow downtime and disk space for table rewrites. Stop old workers before upgrading. |
 | **2.7.5** | From 2.7.3 or the withdrawn 2.7.4, update the chart or all image pins to 2.7.5. Restart and reload open player tabs. No database migration or settings change is required. |
 | **2.7.4** | **Withdrawn.** Skip this version. If you installed it, replace all 2.7.4 pins with a supported release. You can return to 2.7.3 without reverting a database migration or changing settings. |
 | **2.7.3** | None — plain rolling update; no database migrations and no new settings. Security release: fixes a way for a signed-in user to stall the server with an oversized track-match request, and moves the images to patched dependencies and current Debian security updates. |
