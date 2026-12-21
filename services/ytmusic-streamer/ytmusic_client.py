@@ -20,6 +20,7 @@ from ytmusic_credentials import (
 )
 from ytmusic_runtime import DATA_PATH, log
 from ytmusicapi import YTMusic
+from ytmusicapi.exceptions import YTMusicServerError
 
 from services.common.logging_utils import log_credential_failure, private_exception
 
@@ -392,6 +393,11 @@ def _is_issue_813_invalid_argument_error(err: Exception) -> bool:
         response_text = str(getattr(response, "text", "") or "")
 
     message = f"{err} {response_text}".lower()
+    # ytmusicapi 1.12.4 discards the response when raising YTMusicServerError.
+    if response is None and isinstance(err, YTMusicServerError):
+        return message.startswith("server returned http 400:") and (
+            "request contains an invalid argument" in message
+        )
     if response_status != 400:
         return False
     markers = (
