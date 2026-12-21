@@ -30,6 +30,97 @@ function encodeItemIdPathSegment(itemId: string): string {
     return encodeURIComponent(itemId);
 }
 
+const librarySearchSchema = z
+    .array(
+        z.object({
+            id: z.string().trim().min(1).max(255),
+            mediaType: z.string(),
+        }),
+    )
+    .max(1000);
+
+const searchItemSchema = z.object({
+    id: z
+        .string()
+        .max(255)
+        .regex(/^[A-Za-z0-9_-][A-Za-z0-9._-]*$/),
+    libraryId: z.string(),
+    mediaType: z.literal("book"),
+    media: z.object({
+        coverPath: z.string().nullish(),
+        duration: z.number().nonnegative().nullish(),
+        metadata: z.object({
+            title: z.string().trim().min(1),
+            authorName: z.string().nullish(),
+            narratorName: z.string().nullish(),
+            description: z.string().nullish(),
+            genres: z.array(z.string()).nullish(),
+            series: z
+                .array(
+                    z.object({
+                        name: z.string(),
+                        sequence: z.union([z.string(), z.number()]).nullish(),
+                    }),
+                )
+                .nullish(),
+        }),
+    }),
+});
+
+function searchBook({
+    id,
+    libraryId,
+    media,
+}: z.infer<typeof searchItemSchema>) {
+    const metadata = media.metadata;
+    const series = metadata.series?.[0];
+    return {
+        id,
+        libraryId,
+        title: metadata.title,
+        author: metadata.authorName || "Unknown Author",
+        narrator: metadata.narratorName || null,
+        description: metadata.description || null,
+        coverUrl: media.coverPath ? `/audiobooks/${id}/cover` : null,
+        duration: media.duration ?? 0,
+        series: series
+            ? { name: series.name, sequence: String(series.sequence ?? "1") }
+            : null,
+        genres: metadata.genres ?? [],
+        progress: null,
+    };
+}
+
+const searchResponseSchema = z.object({
+    book: z.array(z.object({ libraryItem: searchItemSchema })).max(100),
+});
+
+function searchOptions(signal: AbortSignal) {
+    return { signal, maxRedirects: 0, maxContentLength: 8 * 1024 * 1024 };
+}
+
+async function searchLibrary(
+    client: AxiosInstance,
+    libraryId: string,
+    query: string,
+    signal: AbortSignal,
+) {
+    const path = `/api/libraries/${encodeItemIdPathSegment(libraryId)}/search?q=${encodeURIComponent(query)}`;
+    const response = await client
+        .get<unknown>(path, searchOptions(signal))
+        .catch(() => {
+            throw new Error("Audiobookshelf search failed");
+        });
+    const result = searchResponseSchema.safeParse(response.data);
+    if (
+        !result.success ||
+        result.data.book.some((hit) => hit.libraryItem.libraryId !== libraryId)
+    ) {
+        throw new Error("Invalid Audiobookshelf search response");
+    }
+    return result.data.book.map((hit) => searchBook(hit.libraryItem));
+}
+
 const audiobookTrackSchema = z.looseObject({
     contentUrl: z.string().min(1).max(8192),
     mimeType: z.string().min(1).max(255).nullish(),
@@ -552,9 +643,11 @@ class AudiobookshelfService {
     /**
      * Get all libraries from Audiobookshelf
      */
-    async getLibraries() {
+    async getLibraries(signal?: AbortSignal) {
         await this.ensureInitialized();
-        const response = await this.client!.get("/api/libraries");
+        const response = signal
+            ? await this.client!.get("/api/libraries", searchOptions(signal))
+            : await this.client!.get("/api/libraries");
         const libraries = response.data?.libraries;
         if (!Array.isArray(libraries)) {
             throw new Error(
@@ -1104,15 +1197,27 @@ class AudiobookshelfService {
         }
     }
 
-    /**
-     * Search audiobooks
-     */
+    /** Search the configured user's indexed books under one request deadline. */
     async searchAudiobooks(query: string) {
-        await this.ensureInitialized();
-        const response = await this.client!.get(
-            `/api/search/books?q=${encodeURIComponent(query)}`,
-        );
-        return response.data.book || [];
+        const signal = AbortSignal.timeout(30_000);
+        const libraries = await this.getLibraries(signal).catch(() => {
+            throw new Error("Audiobookshelf search failed");
+        });
+        const parsed = librarySearchSchema.safeParse(libraries);
+        if (!parsed.success)
+            throw new Error("Invalid Audiobookshelf libraries response");
+        const books = [];
+        for (const library of parsed.data) {
+            if (library.mediaType !== "book") continue;
+            const hits = await searchLibrary(
+                this.client!,
+                library.id,
+                query,
+                signal,
+            );
+            books.push(...hits);
+        }
+        return books;
     }
 }
 

@@ -65,11 +65,24 @@ byte-addressable audiobook resource.
 
 ### Setup
 
-1. Open **Admin** → **Media Servers**
-2. Turn on **Enable Audiobookshelf**
-3. Set **Server URL** (for example `http://audiobookshelf:13378`)
-4. Set **API Key** from the Audiobookshelf user settings
-5. Test and save
+The configured user's library permissions apply to soundspan searches and
+syncs. Choose a user with access only to the book libraries you want to share.
+Keep the key private. Omit it from screenshots and support reports.
+
+1. Sign in to Audiobookshelf as an administrator.
+2. Open **Settings → API Keys**.
+3. Create an active key for the selected user.
+4. Copy the key when Audiobookshelf displays it.
+5. In soundspan, open **Admin → Media Servers**.
+6. Turn on **Enable Audiobookshelf**.
+7. Set **Server URL** to the address reachable from the backend, such as `http://audiobookshelf:13378`.
+8. Paste the key into **API Key**.
+9. Select **Test Connection**.
+10. Save the settings after the test succeeds.
+11. After sync, verify that books from the intended libraries appear.
+
+Audiobook search queries the accessible book libraries' indexes directly.
+It does not send search terms to external metadata providers.
 
 ## Soulseek
 

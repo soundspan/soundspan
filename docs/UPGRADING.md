@@ -35,6 +35,14 @@ data volume while the container is stopped. On any install, `Admin → Backup`
 downloads a backup that a fresh install of the same or a newer version can
 restore; see [`BACKUP_AND_RESTORE.md`](BACKUP_AND_RESTORE.md).
 
+## Audiobookshelf credentials
+
+[Audiobookshelf 3.0.0](https://github.com/advplyr/audiobookshelf/releases/tag/v3.0.0)
+removes legacy user tokens. If soundspan uses a legacy user token, replace it
+with an active [Audiobookshelf API key](INTEGRATIONS.md#audiobookshelf)
+before upgrading Audiobookshelf. Keep an existing valid API key. Test the
+connection and verify library access after the upgrade.
+
 ## Recording size migration
 
 **Schedule downtime before applying
