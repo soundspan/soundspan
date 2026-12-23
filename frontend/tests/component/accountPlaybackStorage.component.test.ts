@@ -1433,3 +1433,93 @@ test("a save reports how long ago this tab played its queue", async (t) => {
     await act(async () => player.read().controls.pause());
     assert.equal(age(), undefined);
 });
+
+const pageHide = () =>
+    act(async () => {
+        window.dispatchEvent(new Event("pagehide"));
+    });
+
+/** Play [track, older] long enough to count, then pause. */
+async function hearQueue(userId: string) {
+    await player.open(userId);
+    await act(async () => player.read().controls.playTracks([track, older]));
+    await act(async () =>
+        player.read().status.setCurrentTimeFromEngine(1, track.id),
+    );
+    await act(async () => player.read().controls.pause());
+}
+
+async function reload(userId: string) {
+    await player.unmount();
+    player = await createPlayer();
+    await player.open(userId);
+}
+
+test("a reload and a later page close keep the real age of the paused queue", async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-05-02") });
+    await hearQueue("one");
+    t.mock.timers.tick(60_000);
+    await reload("one");
+    await pageHide();
+    assert.equal(lastSave().lastHeardAgoSeconds, 60);
+    t.mock.timers.tick(2 * 60 * 60 * 1000);
+    await pageHide();
+    assert.equal(lastSave().lastHeardAgoSeconds, 7260);
+});
+
+test("playback that a browser blocks after a reload keeps the time of the page exit", async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-05-02") });
+    await hearQueue("one");
+    await act(async () => player.read().controls.play());
+    t.mock.timers.tick(90_000);
+    await act(async () =>
+        player.read().status.setCurrentTimeFromEngine(2, track.id),
+    );
+    await pageHide();
+    await reload("one");
+    // Play is requested, but no engine progress ever arrives.
+    await act(async () => player.read().controls.play());
+    t.mock.timers.tick(600_000);
+    await act(async () => player.read().controls.pause());
+    assert.equal(lastSave().lastHeardAgoSeconds, 600);
+});
+
+test("a queue stored by another tab does not inherit this tab's time", async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-05-02") });
+    await hearQueue("one");
+    await pageHide();
+    const { QUEUE } = createPlaybackStorageKeys("one");
+    assert.ok(QUEUE);
+    // Another tab holds other music in memory and stores its own queue.
+    localStorage.setItem(QUEUE.current, JSON.stringify([track]));
+    t.mock.timers.tick(30_000);
+    await pageHide();
+    assert.equal(lastSave().lastHeardAgoSeconds, 30);
+    localStorage.setItem(QUEUE.current, JSON.stringify([track]));
+
+    // Unmounting this tab writes nothing more, so the other queue is loaded.
+    player = await createPlayer();
+    await player.open("one");
+    assert.equal(player.read().state.queue.length, 1);
+    await pageHide();
+    assert.equal(lastSave().lastHeardAgoSeconds, undefined);
+});
+
+test("another account with the same queue does not see the heard time", async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-05-02") });
+    await hearQueue("one");
+    await player.open("two");
+    await act(async () => {
+        const { state } = player.read();
+        state.setQueue([track, older]);
+        state.setCurrentTrack(track);
+        state.setPlaybackType("track");
+    });
+    await pageHide();
+    assert.equal(lastSave().trackId, track.id);
+    assert.equal(lastSave().lastHeardAgoSeconds, undefined);
+    t.mock.timers.tick(45_000);
+    await player.open("one");
+    await pageHide();
+    assert.equal(lastSave().lastHeardAgoSeconds, 45);
+});

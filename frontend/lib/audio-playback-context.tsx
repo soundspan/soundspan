@@ -145,6 +145,7 @@ export function AudioPlaybackProvider({ children }: { children: ReactNode }) {
     });
     // Registered before the save effects, which report its result.
     const { noteProgress, secondsSinceHeard } = useLastHeard(
+        STORAGE_KEYS,
         state.queue,
         isPlaying,
     );
