@@ -227,7 +227,7 @@ When you sign out, soundspan asks what to do with saved music:
 - `Remove from this device` deletes it, together with plays that were not sent yet.
 - `Keep for my next sign-in` locks it. Only your account can open it again.
 
-soundspan also asks when it cannot check what is stored on the device. It asks nothing when the device holds no music of yours.
+soundspan also asks when it cannot check what is stored on the device. It asks nothing when the device holds no music of yours. If the browser cannot remove the music, soundspan signs you out and shows a warning. Clear the site data of soundspan in your browser settings in that case.
 
 Another account on the same browser never sees your saved music. If your session expires or your account is removed, your music locks at once. It is deleted when soundspan opens 30 days later without a new sign-in.
 

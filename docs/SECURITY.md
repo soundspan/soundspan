@@ -4,7 +4,7 @@
 
 The web app can save library tracks in the browser for offline playback. The [design](designs/device-library.md) describes the mechanism.
 
-**What the browser holds.** IndexedDB holds audio files, covers, track details, the account's id, names and role, and plays that wait for the server. Local storage holds the access and refresh tokens of the web app. Cache Storage holds one page without user data. The service worker also caches library artwork, and accounts in one browser profile share that artwork cache. The cache holds no credentials: requests with a bearer token go past it, and its keys are bare URLs.
+**What the browser holds.** IndexedDB holds audio files, covers, track details, the account's id, names and role, and plays that wait for the server. Local storage holds the access and refresh tokens of the web app. Cache Storage holds one page without user data. The service worker also caches library artwork, and accounts in one browser profile share that artwork cache. The cache holds no credentials: requests with a bearer token go past it, and its keys are bare URLs. The app sends such a request only after the active service worker confirmed this.
 
 **What is not protected.** The browser does not encrypt this data. A person with access to the browser profile or an unlocked device can extract the files, also while soundspan shows them as locked. The lock controls what the app opens. It is not a barrier against that person. Script injection into the web origin could read the same data, which is why the [Content Security Policy](CONFIGURATION_AND_SECURITY.md#browser-content-security-policy) matters.
 
@@ -13,7 +13,7 @@ The web app can save library tracks in the browser for offline playback. The [de
 - Each record belongs to one web origin, API base and user. The app reads one account at a time.
 - Without a server, saved music opens only for the account of the stored session on the same server address, and only for 30 days after the server last confirmed it. That is the lifetime of a refresh token.
 - A rejected session locks the music at once when the device is online. A device that stays offline learns of a revoked account only when it reconnects, or when the 30 days end.
-- A sign-out asks before it deletes music. It also asks when the browser cannot read its storage, and then suggests to keep the music. Kept music stays locked.
+- A sign-out asks before it deletes music. It also asks when the browser cannot read its storage, and then suggests to keep the music. Kept music stays locked. If the browser refuses to delete music, the sign-out still completes, and a warning says to clear the site data.
 - Music of a rejected account is deleted at the first launch after 30 days without a new sign-in. The server cannot delete it from a device that never opens soundspan again.
 
 **What the server checks.** Each prepare, part and reconcile request authenticates and authorizes again. The URLs carry no token. The routes serve only visible tracks that the server stores.
