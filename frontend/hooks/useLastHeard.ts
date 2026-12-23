@@ -26,24 +26,25 @@ function useHeardTime(keys: PlaybackStorageKeys, queue: readonly QueueItem[]) {
         const fingerprint = fingerprintQueue(queue);
         return { fingerprint, heardAtMs: readHeardAt(keys, fingerprint) };
     });
-    const heardAtMs = useRef(loaded.heardAtMs);
+    const heardAtRef = useRef(loaded.heardAtMs);
     const fingerprint = useRef(loaded.fingerprint);
     const knownQueue = useRef(queue);
 
     const save = useCallback(() => {
-        if (heardAtMs.current !== null)
-            saveHeardAt(keys, fingerprint.current, heardAtMs.current);
+        if (heardAtRef.current !== null)
+            saveHeardAt(keys, fingerprint.current, heardAtRef.current);
     }, [keys]);
 
     useEffect(() => {
         if (knownQueue.current === queue) return;
-        if (!isEditedQueue(knownQueue.current, queue)) heardAtMs.current = null;
+        if (!isEditedQueue(knownQueue.current, queue))
+            heardAtRef.current = null;
         knownQueue.current = queue;
         fingerprint.current = fingerprintQueue(queue);
         save();
     }, [queue, save]);
 
-    return { heardAtMs, save };
+    return { heardAtRef, save };
 }
 
 /**
@@ -56,7 +57,7 @@ export function useLastHeard(
     queue: readonly QueueItem[],
     isPlaying: boolean,
 ) {
-    const { heardAtMs, save } = useHeardTime(keys, queue);
+    const { heardAtRef, save } = useHeardTime(keys, queue);
     const playing = useRef(isPlaying);
     const savedAtMs = useRef(0);
     /** A browser can block playback, so play alone proves no sound. */
@@ -68,8 +69,8 @@ export function useLastHeard(
         if (!isPlaying) return;
         const endPlayback = () => {
             // Browsers freeze progress on a locked screen, so the pause ends it.
-            if (progressed.current && heardAtMs.current !== null)
-                heardAtMs.current = Date.now();
+            if (progressed.current && heardAtRef.current !== null)
+                heardAtRef.current = Date.now();
             save();
         };
         window.addEventListener("pagehide", endPlayback);
@@ -77,27 +78,30 @@ export function useLastHeard(
             window.removeEventListener("pagehide", endPlayback);
             endPlayback();
         };
-    }, [isPlaying, heardAtMs, save]);
+    }, [isPlaying, heardAtRef, save]);
 
     const noteProgress = useCallback(() => {
         const now = Date.now();
         const isRecent =
-            heardAtMs.current !== null && now - heardAtMs.current < 1000;
+            heardAtRef.current !== null && now - heardAtRef.current < 1000;
         if (!playing.current || isRecent || isListenTogetherActiveOrPending())
             return;
-        heardAtMs.current = now;
+        heardAtRef.current = now;
         progressed.current = true;
         if (now - savedAtMs.current < SAVE_INTERVAL_MS) return;
         savedAtMs.current = now;
         save();
-    }, [heardAtMs, save]);
+    }, [heardAtRef, save]);
 
     /** Whole seconds, or undefined when the queue was not played here. */
     const secondsSinceHeard = useCallback(() => {
         if (playing.current) return 0;
-        if (heardAtMs.current === null) return undefined;
-        return Math.max(0, Math.floor((Date.now() - heardAtMs.current) / 1000));
-    }, [heardAtMs]);
+        if (heardAtRef.current === null) return undefined;
+        return Math.max(
+            0,
+            Math.floor((Date.now() - heardAtRef.current) / 1000),
+        );
+    }, [heardAtRef]);
 
     return { noteProgress, secondsSinceHeard };
 }
