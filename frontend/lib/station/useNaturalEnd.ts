@@ -35,26 +35,30 @@ export function useNaturalEnd(
     const playerRef = useLatestRef(player);
     const controlsRef = useLatestRef(controls);
     const endedOccurrence = useRef<number | null>(null);
-    const isSupplied = useRef(false);
+    // The occurrence that was playing when a refill brought songs. It stays
+    // set until those songs are in the queue, whichever event came first.
+    const suppliedOccurrence = useRef<number | null>(null);
     const forget = useCallback(() => {
         endedOccurrence.current = null;
     }, []);
     const mark = useCallback(() => {
         const live = playerRef.current;
         endedOccurrence.current = hasNext(live) ? null : live.playOccurrence;
-        isSupplied.current = false;
     }, [playerRef]);
     const supply = useCallback(() => {
-        isSupplied.current = endedOccurrence.current !== null;
-    }, []);
+        suppliedOccurrence.current = playerRef.current.playOccurrence;
+    }, [playerRef]);
 
     useEffect(() => {
+        const isSupplied = suppliedOccurrence.current === player.playOccurrence;
+        const canGoOn = isSupplied && hasNext(player);
+        if (canGoOn) suppliedOccurrence.current = null;
         if (endedOccurrence.current === null) return;
         if (!session || endedOccurrence.current !== player.playOccurrence) {
             forget();
             return;
         }
-        if (!isSupplied.current || !hasNext(player)) return;
+        if (!canGoOn) return;
         forget();
         controlsRef.current.advanceQueue(null);
     }, [session, player, controlsRef, forget]);
