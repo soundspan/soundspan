@@ -5,7 +5,6 @@
  * No React, no DOM — unit-testable in isolation.
  */
 
-import { vibeErrorMessage } from "@/lib/api/vibe";
 import type { Ingredient, SeedPolarity } from "./vibeModeMachine";
 
 const MIN_BLEND_INGREDIENTS = 2;
@@ -65,21 +64,18 @@ function missingTrackIds(error: object): string[] {
 }
 
 /**
- * Turn a failed blend into listener copy. The server names missing tracks by
- * id, so a 404 is rewritten with titles. Failures without an HTTP status carry
- * browser wording and use the fallback.
+ * Turn a failed blend into listener copy. The server's message is shown as is,
+ * except that missing embeddings are named by title instead of by id. Failures
+ * without an HTTP status carry browser wording and use the fallback.
  */
 export function blendErrorMessage(error: unknown, tracks: TitleSource): string {
     if (!(error instanceof Error) || !("status" in error)) {
         return BLEND_FALLBACK_ERROR;
-    }
-    if (error.status !== 404) {
-        return vibeErrorMessage(error, BLEND_FALLBACK_ERROR);
     }
     const titles = missingTrackIds(error).map(
         (id) => `“${ingredientTitle(id, tracks)}”`,
     );
     return titles.length > 0
         ? `No vibe data yet for ${titles.join(", ")}. Remove what is missing, then blend again.`
-        : BLEND_FALLBACK_ERROR;
+        : error.message;
 }

@@ -15,7 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- `POST /api/vibe/alchemy` rounds a fractional `limit` down and uses the default when `limit` is not a number.
+- `POST /api/vibe/alchemy` converts `limit` to a whole number: `"12"` counts as 12 and 7.9 as 7. A value that cannot be parsed as a number means the default of 20.
+- **Vibe Map.** Adding a track that is already in an Alchemy blend, or one over the limit of 10, keeps the blend results on screen. The weight sliders and `Play blend` have larger touch targets.
 
 ## [2.8.0] - 2026-12-21
 

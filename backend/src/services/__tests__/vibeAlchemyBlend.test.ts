@@ -104,6 +104,32 @@ describe("blendAlchemySeeds steering", () => {
         expect(vector[1] / vector[0]).toBeCloseTo(-MAX_STEER / 4, 12);
     });
 
+    it.each([Number.MIN_VALUE, 1e-300, 1e300])(
+        "depends on weight ratios, not on their scale (%p)",
+        (scale) => {
+            const seedsAt = (factor: number) => [
+                seed([1, 0, 0], "more", factor),
+                seed([0, 1, 0], "more", 3 * factor),
+                seed([0, 0.6, 0.8], "less", 2 * factor),
+                seed([0, 0, 1], "less", factor),
+            ];
+            const expected = blend(seedsAt(1));
+
+            blend(seedsAt(scale)).forEach((value, i) =>
+                expect(value).toBeCloseTo(expected[i], 12),
+            );
+        },
+    );
+
+    it("keeps the full strength for equal weights at the smallest scale", () => {
+        const vector = blend([
+            seed([1, 0], "more", Number.MIN_VALUE),
+            seed([0, 1], "less", Number.MIN_VALUE),
+        ]);
+
+        expect(vector[1] / vector[0]).toBeCloseTo(-MAX_STEER / 2, 12);
+    });
+
     it("still points toward a more seed that the less seed duplicates", () => {
         const vector = blend([
             seed([1, 0], "more", 1e-6),

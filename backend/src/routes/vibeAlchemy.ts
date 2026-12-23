@@ -124,29 +124,55 @@ function buildAlchemyQuery(
  *       content:
  *         application/json:
  *           schema:
- *             type: object
- *             required: [trackIds]
- *             properties:
- *               trackIds:
- *                 type: array
- *                 items: { type: string }
- *                 minItems: 2
- *                 maxItems: 10
- *                 description: Tracks to blend. Must be unique when `directions` is present.
- *               directions:
- *                 type: array
- *                 items: { type: string, enum: [more, less] }
- *                 description: One direction for each track ID. At least one "more" track needs a weight above 0.
- *               weights:
- *                 type: array
- *                 items: { type: number, minimum: 0 }
- *                 description: One weight for each track ID. Defaults to equal weights. A weight of 0 has no influence.
- *               limit:
- *                 type: integer
- *                 default: 20
- *                 minimum: 1
- *                 maximum: 100
- *                 description: Number of results. Out-of-range values are bounded and fractions are cut off.
+ *             oneOf:
+ *               - title: Positive-only blend
+ *                 type: object
+ *                 required: [trackIds]
+ *                 not: { required: [directions] }
+ *                 properties:
+ *                   trackIds:
+ *                     type: array
+ *                     items: { type: string }
+ *                     minItems: 2
+ *                     maxItems: 10
+ *                     description: Tracks to blend. A repeated ID counts once for each occurrence.
+ *                   weights:
+ *                     type: array
+ *                     items: { type: number }
+ *                     description: >-
+ *                       One weight for each track ID. A negative weight counts as 0. An array of another length
+ *                       means equal weights. The sum must be positive.
+ *                   limit:
+ *                     type: number
+ *                     default: 20
+ *                     description: Number of results. Bounded to 1 through 100, and fractions are cut off.
+ *               - title: Directional blend
+ *                 type: object
+ *                 required: [trackIds, directions]
+ *                 properties:
+ *                   trackIds:
+ *                     type: array
+ *                     items: { type: string, minLength: 1 }
+ *                     minItems: 2
+ *                     maxItems: 10
+ *                     uniqueItems: true
+ *                     description: Tracks to blend, across both directions
+ *                   directions:
+ *                     type: array
+ *                     items: { type: string, enum: [more, less] }
+ *                     minItems: 2
+ *                     maxItems: 10
+ *                     description: One direction for each track ID. At least one "more" track needs a weight above 0.
+ *                   weights:
+ *                     type: array
+ *                     items: { type: number, minimum: 0 }
+ *                     minItems: 2
+ *                     maxItems: 10
+ *                     description: One weight for each track ID. Defaults to equal weights. A weight of 0 has no influence.
+ *                   limit:
+ *                     type: number
+ *                     default: 20
+ *                     description: Number of results. Bounded to 1 through 100, and fractions are cut off.
  *     responses:
  *       200:
  *         description: Tracks nearest to the blend, closest first. The list is empty when nothing else is analyzed.
@@ -213,6 +239,14 @@ function buildAlchemyQuery(
  *                 error: { type: string }
  *       401:
  *         description: Not authenticated
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               required: [error, code]
+ *               properties:
+ *                 error: { type: string, example: Not authenticated }
+ *                 code: { type: string, enum: [AUTH_REQUIRED] }
  *       404:
  *         description: One or more tracks have no embedding in the active space
  *         content:
@@ -245,6 +279,16 @@ function buildAlchemyQuery(
  *               required: [error]
  *               properties:
  *                 error: { type: string }
+ *       503:
+ *         description: The authentication backend is unavailable, so the request could not be checked
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               required: [error, code]
+ *               properties:
+ *                 error: { type: string, example: Authentication service unavailable }
+ *                 code: { type: string, enum: [AUTH_BACKEND_UNAVAILABLE] }
  */
 export async function handleAlchemy(req: Request, res: Response) {
     try {
@@ -253,7 +297,7 @@ export async function handleAlchemy(req: Request, res: Response) {
         const request = parsed.value;
 
         // One space id for the seeds and the search: a cutover between the two
-        // would otherwise compare vectors from different models.
+        // would otherwise compare vectors from different embedding spaces.
         const { id: spaceId } = await getActiveSpace();
         const seeds = await loadSeedEmbeddings(request.trackIds, spaceId);
         if (!seeds.ok) {

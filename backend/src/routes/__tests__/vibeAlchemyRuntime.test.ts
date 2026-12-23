@@ -227,6 +227,7 @@ describe("alchemy without directions", () => {
         [7.9, 7],
         ["many", 20],
         [{}, 20],
+        [{ toString: null }, 20],
     ])("bounds limit %p to %p", async (limit, expected) => {
         await postAlchemy({ trackIds: ["a", "b"], limit });
 

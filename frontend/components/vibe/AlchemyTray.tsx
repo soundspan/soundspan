@@ -123,7 +123,7 @@ function IngredientRows({ view }: { view: AlchemyView }) {
                                     parseFloat(event.target.value),
                                 )
                             }
-                            className="w-16 h-1.5 accent-fuchsia-400"
+                            className="w-16 h-10 -my-2 accent-fuchsia-400"
                         />
                         <span className="w-6 shrink-0 text-xs tabular-nums text-gray-400">
                             {ingredient.weight.toFixed(1)}
@@ -217,7 +217,7 @@ function BlendResults({ view }: { view: AlchemyView }) {
                 <button
                     type="button"
                     onClick={view.play}
-                    className="inline-flex items-center gap-1 min-h-[36px] px-2 rounded-lg text-xs text-fuchsia-300 hover:text-white hover:bg-white/5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/60"
+                    className="inline-flex items-center gap-1 min-h-[40px] px-2 rounded-lg text-xs text-fuchsia-300 hover:text-white hover:bg-white/5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/60"
                 >
                     <Play className="w-3.5 h-3.5" /> Play blend
                 </button>

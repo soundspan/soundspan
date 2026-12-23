@@ -61,26 +61,24 @@ test("missing tracks are named by title and never by id", () => {
     assert.doesNotMatch(message, /clx-gone|t2/);
 });
 
-test("a 404 without a usable id list hides the server text", () => {
-    for (const data of [undefined, {}, { missingTrackIds: "t2" }]) {
-        assert.equal(
-            blendErrorMessage(
-                apiError(404, "Track t2 has no embedding", data),
-                tracks,
-            ),
-            "Couldn't blend those tracks",
-        );
-    }
-});
-
 test("server messages pass through and transport failures use the fallback", () => {
     assert.equal(
         blendErrorMessage(apiError(422, "The tracks cancel out."), tracks),
         "The tracks cancel out.",
     );
-    assert.match(
-        blendErrorMessage(apiError(503, "down"), tracks),
-        /Vibe matching is unavailable/,
+    assert.equal(
+        blendErrorMessage(
+            apiError(503, "Authentication service unavailable"),
+            tracks,
+        ),
+        "Authentication service unavailable",
+    );
+    assert.equal(
+        blendErrorMessage(
+            apiError(404, "feature disabled", { code: "FEATURE_DISABLED" }),
+            tracks,
+        ),
+        "feature disabled",
     );
     for (const failure of [new TypeError("Failed to fetch"), "boom"]) {
         assert.equal(

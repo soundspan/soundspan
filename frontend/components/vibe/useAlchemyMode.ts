@@ -13,7 +13,12 @@ import {
     buildBlendRequest,
     ingredientTitle,
 } from "./alchemyBlend";
-import type { ModeAction, ModeState, SeedPolarity } from "./vibeModeMachine";
+import {
+    vibeModeReducer,
+    type ModeAction,
+    type ModeState,
+    type SeedPolarity,
+} from "./vibeModeMachine";
 import type { VibeControls } from "./useVibeMode";
 
 const BLEND_LIMIT = 20;
@@ -122,7 +127,10 @@ function ingredientViews(
     });
 }
 
-/** Ingredient edits. Each one retires the blend it no longer describes. */
+/**
+ * Ingredient edits. An edit retires the blend it no longer describes. An edit
+ * that changes nothing, such as adding a track twice, keeps the results.
+ */
 function useIngredientActions(
     { state, dispatch }: UseAlchemyModeArgs,
     invalidate: () => void,
@@ -130,9 +138,9 @@ function useIngredientActions(
     const edit = useCallback(
         (action: ModeAction) => {
             dispatch(action);
-            invalidate();
+            if (vibeModeReducer(state, action) !== state) invalidate();
         },
-        [dispatch, invalidate],
+        [state, dispatch, invalidate],
     );
     const addIngredient = useCallback(
         (id: string) => edit({ type: "ADD_ALCHEMY", id }),
@@ -141,13 +149,8 @@ function useIngredientActions(
     const remove = (id: string) => edit({ type: "REMOVE_ALCHEMY", id });
     const setWeight = (id: string, weight: number) =>
         edit({ type: "SET_WEIGHT", id, weight });
-    const setPolarity = (id: string, polarity: SeedPolarity) => {
-        const current =
-            state.mode === "alchemy" &&
-            state.ingredients.find((item) => item.id === id)?.polarity;
-        // Pressing the active option again is not a change: keep the results.
-        if (current !== polarity) edit({ type: "SET_POLARITY", id, polarity });
-    };
+    const setPolarity = (id: string, polarity: SeedPolarity) =>
+        edit({ type: "SET_POLARITY", id, polarity });
     return { addIngredient, remove, setWeight, setPolarity };
 }
 

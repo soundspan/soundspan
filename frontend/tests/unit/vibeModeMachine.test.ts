@@ -7,6 +7,7 @@ import {
     MAX_JOURNEY_STEPS,
     MIN_WEIGHT,
     MAX_WEIGHT,
+    type ModeAction,
     type ModeState,
 } from "../../components/vibe/vibeModeMachine";
 
@@ -129,6 +130,19 @@ test("alchemy: ingredients start as more, and SET_POLARITY changes only its targ
             { id: "t2", weight: 2, polarity: "less" },
         ],
     });
+});
+
+test("alchemy: an edit without a change keeps the state reference", () => {
+    const state = enterAlchemy("t1");
+    const edits: ModeAction[] = [
+        { type: "ADD_ALCHEMY", id: "t1" },
+        { type: "SET_WEIGHT", id: "t1", weight: 1 },
+        { type: "SET_POLARITY", id: "t1", polarity: "more" },
+        { type: "SET_POLARITY", id: "gone", polarity: "less" },
+    ];
+    for (const edit of edits) {
+        assert.equal(vibeModeReducer(state, edit), state);
+    }
 });
 
 test("mode-scoped actions are no-ops outside their mode", () => {

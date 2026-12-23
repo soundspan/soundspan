@@ -131,10 +131,16 @@ function updateIngredient(
     id: string,
     change: Partial<Omit<Ingredient, "id">>,
 ): ModeState {
+    const current = state.ingredients.find((item) => item.id === id);
+    if (!current) return state;
+    const next = { ...current, ...change };
+    if (next.weight === current.weight && next.polarity === current.polarity) {
+        return state;
+    }
     return {
         mode: "alchemy",
         ingredients: state.ingredients.map((ingredient) =>
-            ingredient.id === id ? { ...ingredient, ...change } : ingredient,
+            ingredient.id === id ? next : ingredient,
         ),
     };
 }

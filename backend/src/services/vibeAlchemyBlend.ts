@@ -108,7 +108,7 @@ export function blendAlchemySeeds(
     const less = centroidOf(lessSeeds);
     if (cancels(less)) return { ok: false, reason: "less_cancels" };
     const lessWeight = sumWeights(lessSeeds);
-    const strength =
-        (MAX_STEER * lessWeight) / (sumWeights(moreSeeds) + lessWeight);
-    return { ok: true, vector: steerAway(more, less, strength) };
+    // Take the ratio first: scaling a subnormal weight would round it away.
+    const lessShare = lessWeight / (sumWeights(moreSeeds) + lessWeight);
+    return { ok: true, vector: steerAway(more, less, MAX_STEER * lessShare) };
 }

@@ -47,13 +47,20 @@ function reject(error: string): { ok: false; error: string } {
     return { ok: false, error };
 }
 
-/** Bound the result count. A value that is not a number means the default. */
+/** Coerce like `Number`, but return NaN for objects that refuse coercion. */
+function coerceNumber(value: unknown): number {
+    try {
+        return Number(value);
+    } catch {
+        return Number.NaN;
+    }
+}
+
+/** Bound the result count. Zero and values without a number mean the default. */
 function resolveLimit(requested: unknown): number {
-    const bounded = Math.min(
-        Math.max(1, (requested as number) || DEFAULT_ALCHEMY_LIMIT),
-        MAX_ALCHEMY_LIMIT,
-    );
-    return Number.isNaN(bounded) ? DEFAULT_ALCHEMY_LIMIT : Math.trunc(bounded);
+    const limit = coerceNumber(requested || DEFAULT_ALCHEMY_LIMIT);
+    if (Number.isNaN(limit)) return DEFAULT_ALCHEMY_LIMIT;
+    return Math.trunc(Math.min(Math.max(1, limit), MAX_ALCHEMY_LIMIT));
 }
 
 function resolvePermissiveWeights(count: number, weights: unknown): number[] {

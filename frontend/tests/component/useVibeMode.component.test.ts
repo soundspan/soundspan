@@ -144,7 +144,10 @@ function mapTrack(id: string) {
 }
 
 const trackById = new Map(
-    ["t1", "t2", "t3", "t4"].map((id) => [id, mapTrack(id)]),
+    Array.from({ length: 12 }, (_, i) => `t${i + 1}`).map((id) => [
+        id,
+        mapTrack(id),
+    ]),
 );
 
 const currentTrack = {
@@ -531,6 +534,26 @@ test("alchemy drops shown results and a stale response when a direction changes"
     await settleBlend(h, { tracks: [alchemyResult("stale")] });
     assert.deepEqual(h.latest().alchemy?.results, []);
     assert.equal(h.latest().alchemy?.hasBlended, false);
+    await h.unmount();
+});
+
+test("alchemy keeps its results when an added track changes nothing", async () => {
+    const h = await mountVibe();
+    const add = (id: string) =>
+        h.act(() =>
+            h.latest().onDotClick(id, { ctrlOrMeta: true, shift: false }),
+        );
+    for (let i = 1; i <= 10; i++) await add(`t${i}`);
+    await h.act(() => h.latest().alchemy?.blend());
+    await settleBlend(h, { tracks: [alchemyResult("r1")] });
+
+    await add("t2"); // already in the blend
+    await add("t11"); // over the cap
+    assert.equal(h.latest().alchemy?.results.length, 1);
+    assert.equal(h.latest().alchemy?.ingredients.length, 10);
+
+    await h.act(() => h.latest().alchemy?.remove("t10"));
+    assert.deepEqual(h.latest().alchemy?.results, []);
     await h.unmount();
 });
 
