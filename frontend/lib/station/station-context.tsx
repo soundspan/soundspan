@@ -17,15 +17,9 @@ import {
     AudioControlsContext,
     useAudioControls,
 } from "@/lib/audio-controls-context";
-import { setPendingTrackStart } from "@/lib/audio/pendingTrackStart";
-import {
-    resolveQueueAdvance,
-    type QueueAdvanceAction,
-} from "@/lib/audio/queue-advance-policy";
 import { useAudioState } from "@/lib/audio-state-context";
 import { isListenTogetherActiveOrPending } from "@/lib/listen-together-session";
 import { usePlaybackStorage } from "@/lib/playbackStorage";
-import { isEpisodeQueueItem } from "@/lib/queue-item";
 import { withStationRules } from "./stationControls";
 import {
     showGroupRefusal,
@@ -46,6 +40,7 @@ import {
 } from "./stationSession";
 import { createTuningGate } from "./tuningGate";
 import { useAppliedSources } from "./useAppliedSources";
+import { useNaturalEnd } from "./useNaturalEnd";
 import { useStationLoader } from "./useStationLoader";
 import { useStationRefill } from "./useStationRefill";
 import { useStationSession } from "./useStationSession";
@@ -182,34 +177,6 @@ function useStationRetune(
     );
 }
 
-/**
- * A tiny library can put one song twice in a row. The player keeps a loaded
- * source, so tell it to play the second entry from the beginning.
- */
-function usePrepareMove(engine: StationEngine) {
-    const playerRef = useLatestRef(engine.player);
-    return useCallback(
-        (action: QueueAdvanceAction) => {
-            const player = playerRef.current;
-            // Repeat one restarts the song itself, without a new entry.
-            if (player.repeatMode === "one") return;
-            const target = resolveQueueAdvance({ ...player, action });
-            if (target.kind !== "track") return;
-            const item = player.queue[target.index];
-            if (isEpisodeQueueItem(item) || !item.stationId) return;
-            if (item.id !== player.currentTrack?.id) return;
-            setPendingTrackStart(
-                {
-                    trackId: item.id,
-                    playOccurrence: player.playOccurrence + 1,
-                },
-                0,
-            );
-        },
-        [playerRef],
-    );
-}
-
 /** Forget the stored session when the listener signs out. */
 function useEndOnSignOut() {
     const storage = usePlaybackStorage();
@@ -238,20 +205,20 @@ export function StationProvider({
     const retunesRef = useRef(0);
     const start = useStationStart(engine, retunesRef);
     const retune = useStationRetune(engine, retunesRef);
-    const prepareMove = usePrepareMove(engine);
     useEndOnSignOut();
-    const { store, refill, gate, isStarting } = engine;
+    const { player, store, refill, gate, isStarting } = engine;
     const { session, current } = store;
     const { end, notice } = refill;
+    const naturalEnd = useNaturalEnd(player, session, controls);
 
     const stationControls = useMemo(
         () =>
             withStationRules(controls, {
                 isActive: () => current() !== null,
                 end,
-                prepareMove,
+                naturalEnd,
             }),
-        [controls, current, end, prepareMove],
+        [controls, current, end, naturalEnd],
     );
     const running: StationStatus = session ? (notice ?? "playing") : "off";
     const status: StationStatus = isStarting ? "starting" : running;

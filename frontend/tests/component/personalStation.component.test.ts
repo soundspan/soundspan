@@ -10,10 +10,6 @@ import type {
     StationBatchRequest,
     StationSettings,
 } from "../../lib/api/station";
-import {
-    readPendingTrackStart,
-    settlePendingTrackStart,
-} from "../../lib/audio/pendingTrackStart";
 import type { Track } from "../../lib/audio-state-context";
 import type { Episode } from "../../features/podcast/types";
 
@@ -399,25 +395,56 @@ test("refills and tuning changes do not start another play", async () => {
     assert.equal(view.read().state.playOccurrence, playOccurrence);
 });
 
-/** Where the player must start the selected entry. Null keeps its own rule. */
-const requestedStart = () => {
-    const { currentTrack, playOccurrence } = view.read().state;
-    return readPendingTrackStart({ trackId: currentTrack?.id, playOccurrence });
-};
-
-test("a song that follows itself starts from the beginning", async () => {
-    answerOnce([song("only"), song("only"), song("only"), song("else")]);
-    await run(({ station }) => station.start());
-    const first = view.read().state.playOccurrence;
+/** End the last song while the refill is still loading. */
+async function endWhileLoading() {
+    const release = holdAnswers();
+    await run(({ station }) => void station.start());
+    await release(reply(songs("a", 2)));
+    await settle();
+    await skip(1);
     await run(({ controls }) => controls.advanceQueue(null));
-    assert.equal(view.read().state.playOccurrence, first + 1);
-    assert.equal(requestedStart(), 0);
-    settlePendingTrackStart({ trackId: "only", playOccurrence: first + 1 });
+    assert.equal(view.read().state.currentTrack?.id, "a1");
+    return release;
+}
+
+test("songs that arrive after the last one ended play on", async () => {
+    const release = await endWhileLoading();
+    await release(reply(songs("b", 10)));
+    await settle();
+    assert.equal(view.read().state.currentTrack?.id, "b0");
+    assert.equal(view.read().status.isPlaying, true);
+});
+
+const decisions: [string, (now: ReturnType<typeof view.read>) => unknown][] = [
+    ["a pause", ({ controls }) => controls.pause()],
+    ["playing the last song again", ({ controls }) => controls.play()],
+    ["turning the station off", ({ station }) => station.stop()],
+    ["other music", ({ controls }) => controls.playTrack(song("other"))],
+];
+for (const [name, decide] of decisions) {
+    test(`${name} after the last song keeps late songs from starting`, async () => {
+        const release = await endWhileLoading();
+        await run(decide);
+        const { currentTrack } = view.read().state;
+        const { isPlaying } = view.read().status;
+        await release(reply(songs("b", 10)));
+        await settle();
+        assert.equal(view.read().state.currentTrack?.id, currentTrack?.id);
+        assert.equal(view.read().status.isPlaying, isPlaying);
+    });
+}
+
+test("a song that is still playing is not cut off by late songs", async () => {
+    const release = holdAnswers();
+    await run(({ station }) => void station.start());
+    await release(reply(songs("a", 2)));
+    await settle();
     await skip(1);
-    assert.equal(requestedStart(), 0);
+    // Next has nowhere to go yet. That is not an end.
     await skip(1);
-    assert.equal(view.read().state.currentTrack?.id, "else");
-    assert.equal(requestedStart(), null);
+    await release(reply(songs("b", 10)));
+    await settle();
+    assert.equal(view.read().state.currentTrack?.id, "a1");
 });
 
 test("a queued episode ends the station when it starts to play", async () => {

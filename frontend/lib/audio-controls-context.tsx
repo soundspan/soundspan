@@ -903,6 +903,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
             // Handle repeat one
             if (state.repeatMode === "one" && state.repeatOneCount === 0) {
                 state.setRepeatOneCount(1);
+                state.selectQueueIndex(state.currentIndex);
                 playbackState.setCurrentTime(0);
                 playbackState.setIsPlaying(false);
                 // Clear any existing timeout before setting a new one

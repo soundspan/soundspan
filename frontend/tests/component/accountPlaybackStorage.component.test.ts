@@ -1382,6 +1382,41 @@ test("only selecting an entry starts a new occurrence of the current song", asyn
     assert.equal(occurrence(), replayed);
 });
 
+test("moving between entries of one song starts a new occurrence each time", async () => {
+    await player.open("one");
+    await act(async () =>
+        player.read().controls.playTracks([track, track, older, track], 1),
+    );
+    const moves: Record<string, () => void> = {
+        "0 previous": () => player.read().controls.previous(),
+        "1 next": () => player.read().controls.next(),
+        "3 drawer": () => player.read().controls.playQueueIndex(3),
+        "4 play now": () => player.read().controls.playNow(track),
+    };
+    for (const [name, move] of Object.entries(moves)) {
+        const before = player.read().state.playOccurrence;
+        await act(async () => player.read().status.setCurrentTime(42));
+        await act(async () => move());
+        const { state, progress } = player.read();
+        assert.equal(state.currentIndex, Number(name[0]), name);
+        assert.equal(state.currentTrack?.id, track.id, name);
+        assert.equal(state.playOccurrence, before + 1, name);
+        assert.equal(progress.currentTime, 0, name);
+    }
+});
+
+test("Next with repeat one restarts the song as a new occurrence", async () => {
+    await player.open("one");
+    await act(async () => player.read().controls.playTracks([track, older]));
+    await act(async () => player.read().state.setRepeatMode("one"));
+    const before = player.read().state.playOccurrence;
+    await act(async () => player.read().controls.next());
+    assert.equal(player.read().state.currentIndex, 0);
+    assert.equal(player.read().state.playOccurrence, before + 1);
+    await act(async () => player.read().controls.next());
+    assert.equal(player.read().state.currentIndex, 1);
+});
+
 test("a group host keeps the occurrence on rewind and starts one on navigation", async (t) => {
     await player.open("one");
     await act(async () => player.read().controls.playTracks([track, track], 0));
