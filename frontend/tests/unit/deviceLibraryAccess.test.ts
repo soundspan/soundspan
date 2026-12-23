@@ -7,6 +7,7 @@ import {
     remainingOfflineAccess,
     toScopeKey,
 } from "../../lib/deviceLibrary/scope";
+import { DeviceStorageFullError } from "../../lib/deviceLibrary/storage";
 import { findUnsupportedReason } from "../../lib/deviceLibrary/support";
 import { makeFile, MemoryDeviceStorage } from "../fixtures/deviceLibrary";
 
@@ -82,6 +83,20 @@ test("sign-out deletes the music or keeps it locked", async () => {
         assert.equal(session.marker, null);
         assert.equal(await access.findOfflineAccount(), null);
     }
+});
+
+test("a full device keeps saved music available", async () => {
+    const { access, storage, saveMusic } = setUp();
+    const scope = await access.confirm(scopeOf("alice"), alice);
+    saveMusic(scope);
+    storage.writeProfile = async () => {
+        throw new DeviceStorageFullError(null);
+    };
+    assert.equal(await access.confirm(scopeOf("alice"), alice), scope);
+    await assert.rejects(
+        access.confirm(scopeOf("bob"), { ...alice, id: "bob" }),
+        DeviceStorageFullError,
+    );
 });
 
 test("a clock set back does not extend offline access", () => {

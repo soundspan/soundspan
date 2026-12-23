@@ -8,7 +8,11 @@ import {
     toFailureReason,
 } from "./transferPolicy";
 import { transferTrack, type TransferDependencies } from "./transferRunner";
-import { TransferRemovedError, type DeviceStorage } from "./storage";
+import {
+    DeviceStorageFullError,
+    TransferRemovedError,
+    type DeviceStorage,
+} from "./storage";
 import type {
     DeviceFileKey,
     DeviceProfile,
@@ -16,6 +20,7 @@ import type {
     DeviceTransfer,
     LibraryStatus,
     SavedFile,
+    TransferFailureReason,
 } from "./types";
 
 /** Most files that one comparison with the server can name. */
@@ -106,6 +111,8 @@ export class DeviceLibrary {
     private isPumping = false;
     /** Set after a failure that the next track would repeat. */
     private isStopped = false;
+    /** Failures that a full device could not store. */
+    private readonly unsavedFailures = new Map<string, TransferFailureReason>();
 
     constructor(private readonly deps: DeviceLibraryDependencies) {}
 
@@ -145,6 +152,7 @@ export class DeviceLibrary {
         this.session?.abort();
         this.session = null;
         this.running?.controller.abort();
+        this.unsavedFailures.clear();
         this.publish(CLOSED);
     }
 
@@ -170,11 +178,18 @@ export class DeviceLibrary {
                 quality: profile.quality,
             },
             files: files.sort((a, b) => a.savedAt - b.savedAt),
-            transfers: transfers.sort((a, b) => a.addedAt - b.addedAt),
+            transfers: transfers
+                .map((transfer) => this.withFailure(transfer))
+                .sort((a, b) => a.addedAt - b.addedAt),
             space,
             isPersistent: persistent,
         });
         this.deps.onContentChange(files.length > 0);
+    }
+
+    private withFailure(transfer: DeviceTransfer): DeviceTransfer {
+        const unsaved = this.unsavedFailures.get(toKeyText(transfer));
+        return unsaved ? { ...transfer, failure: unsaved } : transfer;
     }
 
     private async changed(): Promise<void> {
@@ -232,6 +247,7 @@ export class DeviceLibrary {
     /** Ends transfers and deletes their parts. */
     async cancel(keys: readonly DeviceFileKey[]): Promise<void> {
         const cancelled = new Set(keys.map(toKeyText));
+        cancelled.forEach((key) => this.unsavedFailures.delete(key));
         await this.deps.storage.deleteTransfers(keys);
         if (this.running && cancelled.has(this.running.key)) {
             this.running.controller.abort();
@@ -250,6 +266,7 @@ export class DeviceLibrary {
         );
         for (const transfer of stopped) {
             await this.updateTransfer({ ...transfer, failure: null });
+            this.unsavedFailures.delete(toKeyText(transfer));
         }
         if (stopped.length > 0) await this.changed();
         this.restartQueue();
@@ -440,7 +457,13 @@ export class DeviceLibrary {
         try {
             await this.deps.storage.updateTransfer(transfer);
         } catch (error) {
-            if (!(error instanceof TransferRemovedError)) throw error;
+            const isFull = error instanceof DeviceStorageFullError;
+            if (!isFull && !(error instanceof TransferRemovedError)) {
+                throw error;
+            }
+            if (isFull && transfer.failure) {
+                this.unsavedFailures.set(toKeyText(transfer), transfer.failure);
+            }
         }
     }
 

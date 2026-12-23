@@ -1,6 +1,6 @@
 // soundspan Service Worker
-/* global handleShellMessage, isShellCache, respondFromDeviceShell */
 importScripts("/sw-device-shell.js");
+const { deviceShell } = self;
 
 const CACHE_NAME = "soundspan-v1";
 const IMAGE_CACHE_NAME = "soundspan-images-v3";
@@ -172,7 +172,7 @@ self.addEventListener("message", (event) => {
     if (event.data?.type === "SKIP_WAITING") {
         self.skipWaiting();
     }
-    const shellWork = handleShellMessage(event.data?.type);
+    const shellWork = deviceShell.handleMessage(event.data?.type);
     if (shellWork) event.waitUntil(shellWork);
 });
 
@@ -187,7 +187,7 @@ self.addEventListener("activate", (event) => {
                             name !== CACHE_NAME &&
                             name !== IMAGE_CACHE_NAME &&
                             name !== IMAGE_METADATA_CACHE_NAME &&
-                            !isShellCache(name),
+                            !deviceShell.isCache(name),
                     )
                     .map((name) => caches.delete(name)),
             );
@@ -213,7 +213,7 @@ self.addEventListener("fetch", (event) => {
 
     // A device with saved music can open its offline page and that page's
     // files. Every other request keeps the paths below.
-    const shellResponse = respondFromDeviceShell(request, url);
+    const shellResponse = deviceShell.respond(request, url);
     if (shellResponse) {
         event.respondWith(shellResponse);
         return;

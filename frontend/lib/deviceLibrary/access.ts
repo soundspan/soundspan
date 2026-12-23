@@ -1,6 +1,6 @@
 import { remainingOfflineAccess, toScopeKey, type DeviceScope } from "./scope";
 import { DEFAULT_BUDGET_BYTES } from "./transferPolicy";
-import type { DeviceStorage } from "./storage";
+import { DeviceStorageFullError, type DeviceStorage } from "./storage";
 import type { DeviceProfile } from "./types";
 
 /** Account fields that the app needs to run without the server. */
@@ -65,11 +65,18 @@ export function createDeviceAccess({
                 { id, username, displayName, role },
                 now(),
             );
-            await storage.writeProfile({
+            const confirmed = {
                 ...profile,
                 budgetBytes: known?.budgetBytes ?? profile.budgetBytes,
                 quality: known?.quality ?? profile.quality,
-            });
+            };
+            try {
+                await storage.writeProfile(confirmed);
+            } catch (error) {
+                // A full device must not lock music that is already saved.
+                const isFull = error instanceof DeviceStorageFullError;
+                if (!known || !isFull) throw error;
+            }
             return key;
         },
 

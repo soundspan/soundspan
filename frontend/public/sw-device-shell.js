@@ -26,8 +26,8 @@ const NAVIGATION_TIMEOUT_MS = 10_000;
 const SILENCE_MS = 15_000;
 
 // undefined: not read yet. null: this device keeps no offline page.
-let deviceShell;
-let deviceShellWork = Promise.resolve();
+let currentShell;
+let shellWork = Promise.resolve();
 let silentUntil = 0;
 
 function isServerSilent() {
@@ -35,13 +35,13 @@ function isServerSilent() {
 }
 
 async function loadDeviceShell() {
-    if (deviceShell !== undefined) return deviceShell;
+    if (currentShell !== undefined) return currentShell;
     const index = await caches.open(SHELL_INDEX_CACHE);
     const entry = await index.match(SHELL_INDEX_KEY);
     const stored = entry ? await entry.json() : null;
     // A swap can finish while this read waits.
-    if (deviceShell === undefined) deviceShell = stored;
-    return deviceShell;
+    if (currentShell === undefined) currentShell = stored;
+    return currentShell;
 }
 
 function findAssetPaths(text) {
@@ -118,7 +118,7 @@ async function buildDeviceShell(page, required, fingerprint) {
         const next = { cacheName, fingerprint, paths };
         const index = await caches.open(SHELL_INDEX_CACHE);
         await index.put(SHELL_INDEX_KEY, Response.json(next));
-        deviceShell = next;
+        currentShell = next;
     } catch (error) {
         await caches.delete(cacheName);
         throw error;
@@ -144,7 +144,7 @@ async function updateDeviceShell() {
 }
 
 async function dropDeviceShell() {
-    deviceShell = null;
+    currentShell = null;
     await caches.delete(SHELL_INDEX_CACHE);
     await deleteOtherShells(null);
 }
@@ -158,8 +158,8 @@ function handleShellMessage(type) {
               ? dropDeviceShell
               : null;
     if (!work) return null;
-    deviceShellWork = deviceShellWork.then(work).catch(() => undefined);
-    return deviceShellWork;
+    shellWork = shellWork.then(work).catch(() => undefined);
+    return shellWork;
 }
 
 function isShellCache(name) {
@@ -220,7 +220,7 @@ async function openShellAsset(request, url) {
  * Returns null when the request must take its normal path.
  */
 function respondFromDeviceShell(request, url) {
-    if (deviceShell === null || url.origin !== self.location.origin) {
+    if (currentShell === null || url.origin !== self.location.origin) {
         return null;
     }
     if (request.mode === "navigate") {
@@ -231,9 +231,15 @@ function respondFromDeviceShell(request, url) {
     const isSilentExtra =
         isServerSilent() && SHELL_EXTRA_PATHS.includes(url.pathname);
     if (!isStaticAsset && !isSilentExtra) return null;
-    if (deviceShell && !deviceShell.paths.includes(url.pathname)) return null;
+    if (currentShell && !currentShell.paths.includes(url.pathname)) return null;
     return openShellAsset(request, url);
 }
+
+self.deviceShell = {
+    handleMessage: handleShellMessage,
+    isCache: isShellCache,
+    respond: respondFromDeviceShell,
+};
 
 // Read the index early, so that most requests are decided without a wait.
 void loadDeviceShell().catch(() => undefined);

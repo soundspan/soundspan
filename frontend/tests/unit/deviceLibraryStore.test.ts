@@ -4,6 +4,7 @@ import {
     DeviceLibrary,
     type DeviceLibraryDependencies,
 } from "../../lib/deviceLibrary/library";
+import { DeviceStorageFullError } from "../../lib/deviceLibrary/storage";
 import {
     makeDescription,
     makeFile,
@@ -133,6 +134,29 @@ test("a full device frees the partial data of the failed track", async () => {
     assert.equal(transfer.failure, "space");
     assert.equal(transfer.file, null);
     assert.equal(storage.parts.size, 0);
+});
+
+test("a device too full to store the failure still shows it", async () => {
+    let usageBytes = 999;
+    const { library, storage } = await setUp({
+        readSpace: async () => ({ usageBytes, quotaBytes: 1_000 }),
+    });
+    const { updateTransfer } = storage;
+    storage.updateTransfer = async (transfer) => {
+        if (usageBytes > 0) throw new DeviceStorageFullError(null);
+        return updateTransfer(transfer);
+    };
+    await library.save([makeTrack("one"), makeTrack("two")]);
+    for (let turn = 0; turn < 50; turn += 1) {
+        await new Promise((resolve) => setImmediate(resolve));
+    }
+    const failures = () =>
+        library.getState().transfers.map(({ failure }) => failure);
+    assert.deepEqual(failures(), ["space", null]);
+    usageBytes = 0;
+    await library.retry();
+    await settled(library);
+    assert.deepEqual(ids(library.getState().files), ["one", "two"]);
 });
 
 test("cancelling a running transfer removes it and starts the next", async () => {
