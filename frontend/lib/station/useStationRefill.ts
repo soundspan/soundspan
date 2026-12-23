@@ -23,6 +23,7 @@ import {
     tidyStationQueue,
     type StationSession,
 } from "./stationSession";
+import { isPermanent } from "./stationRefill";
 import type { StationLoader } from "./useStationLoader";
 import type { StationSessionStore } from "./useStationSession";
 
@@ -69,21 +70,31 @@ function useRefillPause() {
     const [notice, setNotice] = useState<StationNotice | null>(null);
     const shown = useRef<StationNotice | null>(null);
     const pausedAt = useRef<number | null>(null);
+    /** A lost connection caused the pause, so a reconnect can end it. */
+    const isConnectionLoss = useRef(false);
     const clear = useCallback(() => {
         shown.current = null;
         pausedAt.current = null;
+        isConnectionLoss.current = false;
         setNotice(null);
     }, []);
-    const pause = useCallback((reason: StationNotice, at: number) => {
-        if (shown.current !== reason) showStationNotice(reason);
-        shown.current = reason;
-        pausedAt.current = at;
-        setNotice(reason);
-    }, []);
+    const pause = useCallback(
+        (reason: StationNotice, at: number, wasConnectionLost = false) => {
+            if (shown.current !== reason) showStationNotice(reason);
+            shown.current = reason;
+            pausedAt.current = at;
+            isConnectionLoss.current = wasConnectionLost;
+            setNotice(reason);
+        },
+        [],
+    );
+    const clearConnectionLoss = useCallback(() => {
+        if (isConnectionLoss.current) clear();
+    }, [clear]);
     const isPausedAt = useCallback((at: number) => pausedAt.current === at, []);
     return useMemo(
-        () => ({ notice, clear, pause, isPausedAt }),
-        [notice, clear, pause, isPausedAt],
+        () => ({ notice, clear, clearConnectionLoss, pause, isPausedAt }),
+        [notice, clear, clearConnectionLoss, pause, isPausedAt],
     );
 }
 
@@ -114,7 +125,11 @@ function useLoadMore(
             return;
         const live = latest.current;
         if (result.kind === "failed") {
-            refillPause.pause("failed", live.playOccurrence);
+            refillPause.pause(
+                "failed",
+                live.playOccurrence,
+                !isPermanent(result.error),
+            );
             return;
         }
         const { batch } = result;
@@ -153,6 +168,12 @@ export function useStationRefill(options: StationRefillOptions) {
     }, [loader, refillPause, store]);
     const { session } = store;
     const isUnreachable = useServerUnreachable();
+    const { clearConnectionLoss } = refillPause;
+
+    // Runs before the refill below, which then sees no pause.
+    useEffect(() => {
+        if (!isUnreachable) clearConnectionLoss();
+    }, [isUnreachable, clearConnectionLoss]);
 
     useEffect(() => {
         if (!session) return;

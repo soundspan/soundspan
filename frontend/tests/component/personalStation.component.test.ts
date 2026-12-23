@@ -616,6 +616,50 @@ test("the station asks nothing of an unreachable server and refills later", asyn
     assert.equal(queueIds().length, 20);
 });
 
+test("a refill that a lost connection ended continues after a reconnect", async (t) => {
+    const { setOfflineLibrary } =
+        await import("../../lib/deviceLibrary/connection");
+    t.after(() => setOfflineLibrary(false));
+    await startStation();
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    /** `settle` would wait for a timer that never fires here. */
+    const step = (work: () => void) =>
+        act(async () => {
+            work();
+            await new Promise((resolve) => setImmediate(resolve));
+        });
+    answer = () => Promise.reject(new TypeError("Failed to fetch"));
+    for (let count = 0; count < 4; count += 1) {
+        await step(() => view.read().controls.next());
+    }
+    await step(() => setOfflineLibrary(true));
+    await step(() => t.mock.timers.tick(1_000));
+    await step(() => t.mock.timers.tick(4_000));
+    assert.equal(status(), "failed");
+    assert.equal(next.mock.callCount(), 4);
+
+    answer = async () => reply(songs("b", 10));
+    await step(() => setOfflineLibrary(false));
+    assert.equal(next.mock.callCount(), 5);
+    assert.equal(status(), "playing");
+    assert.equal(queueIds().length, 20);
+});
+
+test("a reconnect does not repeat a request that the server refused", async (t) => {
+    const { setOfflineLibrary } =
+        await import("../../lib/deviceLibrary/connection");
+    t.after(() => setOfflineLibrary(false));
+    await startStation();
+    answer = () =>
+        Promise.reject(Object.assign(new Error("refused"), { status: 400 }));
+    await skip(4);
+    await act(async () => setOfflineLibrary(true));
+    await act(async () => setOfflineLibrary(false));
+    await settle();
+    assert.equal(next.mock.callCount(), 2);
+    assert.equal(status(), "failed");
+});
+
 test("the station refuses to start in a group", async () => {
     localStorage.setItem(pendingGroupKey, "1");
     await run(({ station }) => station.start());
