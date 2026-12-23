@@ -17,6 +17,11 @@ import {
     AudioControlsContext,
     useAudioControls,
 } from "@/lib/audio-controls-context";
+import { setPendingTrackStart } from "@/lib/audio/pendingTrackStart";
+import {
+    resolveQueueAdvance,
+    type QueueAdvanceAction,
+} from "@/lib/audio/queue-advance-policy";
 import { useAudioState } from "@/lib/audio-state-context";
 import { isListenTogetherActiveOrPending } from "@/lib/listen-together-session";
 import { usePlaybackStorage } from "@/lib/playbackStorage";
@@ -141,6 +146,34 @@ function useStationRetune(
     );
 }
 
+/**
+ * A tiny library can put one song twice in a row. The player keeps a loaded
+ * source, so tell it to play the second entry from the beginning.
+ */
+function usePrepareMove(engine: StationEngine) {
+    const latest = useLatestRef(engine.player);
+    return useCallback(
+        (action: QueueAdvanceAction) => {
+            const player = latest.current;
+            // Repeat one restarts the song itself, without a new entry.
+            if (player.repeatMode === "one") return;
+            const target = resolveQueueAdvance({ ...player, action });
+            if (target.kind !== "track") return;
+            const item = player.queue[target.index];
+            if (isEpisodeQueueItem(item) || !item.stationId) return;
+            if (item.id !== player.currentTrack?.id) return;
+            setPendingTrackStart(
+                {
+                    trackId: item.id,
+                    playOccurrence: player.playOccurrence + 1,
+                },
+                0,
+            );
+        },
+        [latest],
+    );
+}
+
 /** Forget the stored session when the listener signs out. */
 function useEndOnSignOut() {
     const storage = usePlaybackStorage();
@@ -163,6 +196,7 @@ export function StationProvider({ children }: { children: ReactNode }) {
     const retunesRef = useRef(0);
     const start = useStationStart(engine, retunesRef);
     const retune = useStationRetune(engine, retunesRef);
+    const prepareMove = usePrepareMove(engine);
     useEndOnSignOut();
     const { store, refill, isStarting } = engine;
     const { session, current } = store;
@@ -173,8 +207,9 @@ export function StationProvider({ children }: { children: ReactNode }) {
             withStationRules(controls, {
                 isActive: () => current() !== null,
                 end,
+                prepareMove,
             }),
-        [controls, current, end],
+        [controls, current, end, prepareMove],
     );
     const running: StationStatus = session ? (notice ?? "playing") : "off";
     const status: StationStatus = isStarting ? "starting" : running;

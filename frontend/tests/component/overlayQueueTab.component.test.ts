@@ -11,6 +11,10 @@ GlobalRegistrator.register();
 const Icon = (props: Record<string, unknown>) =>
     React.createElement("svg", props);
 
+mock.module("@/components/player/ContinueFromDevice", {
+    namedExports: { ContinueFromDeviceButton: () => null },
+});
+
 mock.module("lucide-react", {
     namedExports: {
         ListMusic: Icon,

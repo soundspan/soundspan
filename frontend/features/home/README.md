@@ -17,6 +17,7 @@ Start-here guide for `frontend/features/home`.
 | --- | --- |
 | `components/ArtistsGrid.tsx` | components |
 | `components/AudiobooksGrid.tsx` | components |
+| `components/ContinueFromDeviceRow.tsx` | components |
 | `components/ContinueListening.tsx` | components |
 | `components/FeaturedPlaylistsGrid.tsx` | components |
 | `components/HomeHero.tsx` | components |

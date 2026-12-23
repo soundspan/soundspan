@@ -75,6 +75,10 @@ mock.module("@/lib/features-context", {
     },
 });
 
+mock.module("@/features/home/components/ContinueFromDeviceRow", {
+    namedExports: { ContinueFromDeviceRow: () => null },
+});
+
 mock.module("@/features/home/hooks/useHomeData", {
     namedExports: {
         useHomeData: () => ({

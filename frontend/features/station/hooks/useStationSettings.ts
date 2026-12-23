@@ -24,6 +24,8 @@ function useSaveSettings(userId: string, onSettled: () => void) {
     return useMutation({
         mutationKey: queryKeys.stationSettingsWrite(userId),
         scope: { id: `station-settings:${userId}` },
+        // Fail at once while offline. A paused save would replay old tuning.
+        networkMode: "always",
         onMutate: () => ({ isCurrent: api.captureSession() }),
         mutationFn: (settings: StationSettings) =>
             api.saveStationSettings(settings),

@@ -1,6 +1,10 @@
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, type RefObject } from "react";
 import { api } from "@/lib/api";
 import { audioSeekEmitter } from "@/lib/audio-seek-emitter";
+import {
+    setPendingTrackStart,
+    type QueueOccurrence,
+} from "@/lib/audio/pendingTrackStart";
 import { AUDIO_LOAD_TIMEOUT_MS } from "@/lib/audio-engine/audioPlaybackOrchestratorConstants";
 import { isSeekWithinTolerance } from "@/lib/audio-engine/playbackRecoveryPolicy";
 import {
@@ -12,13 +16,17 @@ import type { PlaybackOrchestratorRefs } from "./usePlaybackOrchestratorRefs";
 
 type SeekRefs = Pick<
     PlaybackOrchestratorRefs,
-    "isSeekingRef" | "seekReloadInProgressRef" | "lastPlayingStateRef"
+    | "isLoadingRef"
+    | "isSeekingRef"
+    | "seekReloadInProgressRef"
+    | "lastPlayingStateRef"
 >;
 
 interface UsePodcastSeekingOptions {
     refs: SeekRefs;
     playbackType: "track" | "audiobook" | "podcast" | null;
     mediaId: string | null;
+    liveOccurrenceRef: RefObject<QueueOccurrence>;
     setIsPlaying: (isPlaying: boolean) => void;
 }
 
@@ -143,8 +151,19 @@ function seekDirect(seek: Seek) {
     }
 }
 
+/**
+ * Hand a seek to the load that is still running. Engines apply their own
+ * queued seeks before or after the load callback, so none may be queued.
+ */
+function moveLoadingTrack(refs: SeekRefs, live: QueueOccurrence, time: number) {
+    if (!refs.isLoadingRef.current || !live.trackId) return false;
+    setPendingTrackStart(live, time);
+    return true;
+}
+
 function watchSeeks(
     refs: SeekRefs,
+    liveOccurrenceRef: RefObject<QueueOccurrence>,
     podcast: string | null,
     onResume: () => void,
 ) {
@@ -152,6 +171,7 @@ function watchSeeks(
     let previousTime = audioEngine.getCurrentTime();
     const unsubscribe = audioSeekEmitter.subscribe((time) => {
         if (!Number.isFinite(time) || time < 0) return;
+        if (moveLoadingTrack(refs, liveOccurrenceRef.current, time)) return;
         // A reload temporarily stops the engine. Keep the original play intent
         // and deliver only the latest target when that same episode loads.
         if (active && refs.seekReloadInProgressRef.current) {
@@ -191,27 +211,37 @@ export function usePodcastSeeking({
     refs,
     playbackType,
     mediaId,
+    liveOccurrenceRef,
     setIsPlaying,
 }: UsePodcastSeekingOptions): void {
     const publish = useRef(setIsPlaying);
     useLayoutEffect(() => {
         publish.current = setIsPlaying;
     }, [setIsPlaying]);
-    const { isSeekingRef, seekReloadInProgressRef, lastPlayingStateRef } = refs;
+    const {
+        isLoadingRef,
+        isSeekingRef,
+        seekReloadInProgressRef,
+        lastPlayingStateRef,
+    } = refs;
     useLayoutEffect(() => {
         if (!mediaId || !playbackType) return;
         return watchSeeks(
             {
+                isLoadingRef,
                 isSeekingRef,
                 seekReloadInProgressRef,
                 lastPlayingStateRef,
             },
+            liveOccurrenceRef,
             playbackType === "podcast" ? mediaId : null,
             () => publish.current(true),
         );
     }, [
         mediaId,
         playbackType,
+        liveOccurrenceRef,
+        isLoadingRef,
         isSeekingRef,
         seekReloadInProgressRef,
         lastPlayingStateRef,

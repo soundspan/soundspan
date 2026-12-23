@@ -63,8 +63,9 @@ Each level only fills places that the levels before it left open.
 - The player asks for ten songs when five or fewer are left in play order, shuffle included. One request runs at a time. A failed request retries after 1 and 4 seconds, then waits for the next song.
 - A refill appends songs. It never changes the play state, the current song or the position.
 - A tuning change replaces station songs that did not play. The current song and songs the listener queued stay. A song that the listener queues loses the station id.
+- A refill keeps the play occurrence, so it never starts a second play of the current song. When one song follows itself, the second entry plays from the beginning and counts as its own play.
 - Replies are dropped after a tuning, queue or account change.
-- Replacing or clearing the queue, Match Vibe, an audiobook, a podcast, a Listen Together group and signing out end the station. A restored queue without station ids also ends it.
+- Replacing or clearing the queue, a queue continued from another device, Match Vibe, an audiobook, a podcast, a Listen Together group and signing out end the station. A restored queue without station ids also ends it.
 - Automatic Match Vibe waits while a station is on.
 - An older server answers 404 during a rolling update. The player then says that the server does not support stations. An older player ignores the endpoint.
 

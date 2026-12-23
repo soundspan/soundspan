@@ -20,6 +20,7 @@ export function createPlaybackStorageKeys(userId: string | null | undefined) {
         CURRENT_PODCAST: key("current_podcast"),
         PLAYBACK_TYPE: key("playback_type"),
         QUEUE: key("queue"),
+        LAST_HEARD: key("last_heard"),
         CURRENT_INDEX: key("current_index"),
         IS_SHUFFLE: key("is_shuffle"),
         REPEAT_MODE: key("repeat_mode"),

@@ -5,6 +5,10 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { act, createElement, useEffect, type ReactNode } from "react";
 import { toast } from "sonner";
 import type { StationBatchRequest } from "../../lib/api/station";
+import {
+    readPendingTrackStart,
+    settlePendingTrackStart,
+} from "../../lib/audio/pendingTrackStart";
 import type { Track } from "../../lib/audio-state-context";
 
 GlobalRegistrator.register({ url: "http://localhost/radio" });
@@ -269,11 +273,19 @@ const podcast = {
     duration: 60,
 };
 type Controls = ReturnType<typeof view.read>["controls"];
+const restore = {
+    queue: songs("other", 2),
+    currentIndex: 1,
+    position: 30,
+    isShuffle: false,
+    shuffleOrder: [],
+};
 const endings: [string, (controls: Controls) => unknown][] = [
     ["playing one of its own songs alone", (c) => c.playTrack(song("a3"))],
     ["clearing the queue", (c) => c.clearQueue()],
     ["an audiobook", (c) => c.playAudiobook(audiobook)],
     ["a podcast", (c) => c.playPodcast(podcast)],
+    ["a queue from another device", (c) => c.restoreQueue(restore)],
     ["Match Vibe", (c) => c.startVibeMode()],
     ["song radio", (c) => c.setUpcoming(songs("radio", 3))],
 ];
@@ -287,6 +299,39 @@ for (const [name, action] of endings) {
         assert.equal(next.mock.callCount(), 1);
     });
 }
+
+test("refills and tuning changes do not start another play", async () => {
+    await startStation();
+    const release = holdAnswers();
+    await skip(4);
+    const { playOccurrence } = view.read().state;
+    await release(reply(songs("b", 10)));
+    await run(({ station }) => station.retune("ALL"));
+    await release(reply(songs("c", 10)));
+    assert.equal(queueIds().at(-1), "c9");
+    assert.equal(view.read().state.playOccurrence, playOccurrence);
+});
+
+/** Where the player must start the selected entry. Null keeps its own rule. */
+const requestedStart = () => {
+    const { currentTrack, playOccurrence } = view.read().state;
+    return readPendingTrackStart({ trackId: currentTrack?.id, playOccurrence });
+};
+
+test("a song that follows itself starts from the beginning", async () => {
+    answerOnce([song("only"), song("only"), song("only"), song("else")]);
+    await run(({ station }) => station.start());
+    const first = view.read().state.playOccurrence;
+    await run(({ controls }) => controls.advanceQueue(null));
+    assert.equal(view.read().state.playOccurrence, first + 1);
+    assert.equal(requestedStart(), 0);
+    settlePendingTrackStart({ trackId: "only", playOccurrence: first + 1 });
+    await skip(1);
+    assert.equal(requestedStart(), 0);
+    await skip(1);
+    assert.equal(view.read().state.currentTrack?.id, "else");
+    assert.equal(requestedStart(), null);
+});
 
 test("Next, Play next and Play now keep the station running", async () => {
     await startStation();

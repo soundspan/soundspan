@@ -4,12 +4,15 @@
  * belong to the listener.
  */
 import type { AudioControlsContextType } from "@/lib/audio-controls-types";
+import type { QueueAdvanceAction } from "@/lib/audio/queue-advance-policy";
 import { claimTrack } from "./stationQueue";
 
 /** The session operations that player actions need. */
 export interface StationGate {
     isActive: () => boolean;
     end: () => void;
+    /** Prepare a move to a queue entry that repeats the current song. */
+    prepareMove: (action: QueueAdvanceAction) => void;
 }
 
 type ReplacingActions = Pick<
@@ -20,6 +23,7 @@ type ReplacingActions = Pick<
     | "playPodcast"
     | "clearQueue"
     | "setUpcoming"
+    | "restoreQueue"
     | "startVibeMode"
 >;
 type AddingActions = Pick<
@@ -61,6 +65,11 @@ function replacingActions(
             if (changed) end();
             return changed;
         },
+        restoreQueue: (restore) => {
+            const restored = controls.restoreQueue(restore);
+            if (restored) end();
+            return restored;
+        },
         startVibeMode: async (options) => {
             // The station owns the end of the queue, even with nothing to add.
             if (options?.automatic && isActive()) {
@@ -85,6 +94,26 @@ function addingActions(controls: AudioControlsContextType): AddingActions {
     };
 }
 
+function movingActions(
+    controls: AudioControlsContextType,
+    { prepareMove }: StationGate,
+): Pick<AudioControlsContextType, "next" | "advanceQueue" | "previous"> {
+    return {
+        next: () => {
+            prepareMove("next");
+            controls.next();
+        },
+        advanceQueue: (origin) => {
+            prepareMove("next");
+            controls.advanceQueue(origin);
+        },
+        previous: () => {
+            prepareMove("previous");
+            controls.previous();
+        },
+    };
+}
+
 /** Wrap the player actions with the station rules. */
 export function withStationRules(
     controls: AudioControlsContextType,
@@ -94,5 +123,6 @@ export function withStationRules(
         ...controls,
         ...replacingActions(controls, gate),
         ...addingActions(controls),
+        ...movingActions(controls, gate),
     };
 }
