@@ -251,11 +251,30 @@ describe("recommendations routes runtime", () => {
             ]);
         });
 
-        it("ignores saved artists once three artists are played or the weight is zero", async () => {
+        it.each([
+            [1, 3],
+            [0.5, 2],
+            [0.02, 0],
+            [0, 0],
+        ])(
+            "at weight %d lets saved artists fill %i open seeds",
+            async (weight, filled) => {
+                expect(await seedsFor([], weight)).toHaveLength(filled);
+            },
+        );
+
+        it("ignores saved artists once three artists are played", async () => {
             const three = playsOf("a", "b", "c", "d");
             expect(await seedsFor(three, 1)).toEqual(["a", "b", "c"]);
-            mockSimilarArtistFindMany.mockClear();
-            expect(await seedsFor(playsOf("a"), 0)).toEqual(["a"]);
+        });
+
+        it("counts artists from the whole history, not only recent plays", async () => {
+            mockArtistFindMany.mockResolvedValue([
+                { id: "a" },
+                { id: "old-1" },
+                { id: "old-2" },
+            ]);
+            expect(await seedsFor(playsOf("a", "a"), 1)).toEqual(["a"]);
         });
     });
 

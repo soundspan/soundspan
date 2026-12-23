@@ -268,7 +268,10 @@ async function handleArtists(req: Request, res: Response) {
  * /api/listening-preferences/genres:
  *   get:
  *     summary: Search the genres a listener can choose
- *     description: Lists every genre with a visible track. Genres stored on this server come first, then the most used.
+ *     description: >-
+ *       Lists every genre with a visible track. Genres stored on this server
+ *       come first, then the most used. Two kinds of tag are left out: tags
+ *       that equal an artist name, and tags longer than 100 characters.
  *     tags: [Listening Preferences]
  *     security:
  *       - apiKeyAuth: []
@@ -368,11 +371,7 @@ async function handleGenres(req: Request, res: Response) {
 async function handlePreview(req: Request, res: Response) {
     const parsed = parseListeningChoices(req.body);
     if (!parsed.ok) return sendRouteError(res, 400, parsed.error);
-    const { artists, genres } = parsed.value;
-    const tracks = await previewTasteTracks(req.user!.id, {
-        artistIds: artists.flatMap((choice) => choice.artistId ?? []),
-        genres,
-    });
+    const tracks = await previewTasteTracks(req.user!.id, parsed.value);
     return res.json({ tracks });
 }
 

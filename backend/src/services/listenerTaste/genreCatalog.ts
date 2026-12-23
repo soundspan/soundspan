@@ -11,11 +11,13 @@ import {
     VISIBLE_TRACK_SQL,
 } from "../../utils/libraryRadioPredicates";
 import { LIBRARY_SURFACE_ALBUM_LOCATIONS } from "../../utils/librarySorting";
-import { loadVersionedLibraryValue } from "../libraryRadioCache";
-import { compareGenres, type CatalogGenre } from "./pickerPages";
+import { escapeLikePattern } from "../../utils/likePattern";
+import type { CatalogGenre, GenreCursor, PickerQuery } from "./pickerPages";
 import { MAX_GENRE_LENGTH, normalizeGenre } from "./tastePolicy";
 
-const MAX_CATALOG_GENRES = 20_000;
+/** The characters that JavaScript `trim` removes, so both sides agree. */
+const TRIMMED_CHARACTERS =
+    " \t\n\v\f\r\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff";
 
 const catalogSchema: z.ZodType<CatalogGenre[]> = z.array(
     z.object({
@@ -32,12 +34,26 @@ const jsonGenres = (column: Prisma.Sql) => Prisma.sql`
              THEN ${column}::jsonb ELSE '[]'::jsonb END
     )`;
 
+/** Which catalog rows to read. */
+interface CatalogSelection {
+    /** Predicate over the trimmed tag column `label`. */
+    label: Prisma.Sql;
+    /** Predicate over the grouped columns `local`, `weight` and `genre`. */
+    position: Prisma.Sql;
+    limit: number;
+}
+
 /**
  * Builds the genre catalog query. Spellings that differ only by case share one
- * row and keep the most used spelling as the label. Artist names used as tags
- * are left out, as in the library genre list. Local genres sort first.
+ * row and keep the most used spelling as the label. Local genres sort first.
+ * Two kinds of tag are left out: artist names used as tags, as in the library
+ * genre list, and tags longer than a listener can save.
  */
-export function buildGenreCatalogQuery(): Prisma.Sql {
+export function buildGenreCatalogQuery({
+    label,
+    position,
+    limit,
+}: CatalogSelection): Prisma.Sql {
     return Prisma.sql`
         WITH visible AS (
             SELECT a."artistId", t."lastfmTags", t."essentiaGenres",
@@ -65,11 +81,15 @@ export function buildGenreCatalogQuery(): Prisma.Sql {
             FROM artist_tracks own
             JOIN "Artist" ar ON ar.id = own."artistId"
             CROSS JOIN LATERAL ${jsonGenres(Prisma.sql`ar."userGenres"`)} AS ug(name)
-        ), spellings AS (
-            SELECT TRIM(name) AS label, SUM(tracks) AS tracks, BOOL_OR(is_local) AS is_local
+        ), trimmed AS (
+            SELECT BTRIM(name, ${TRIMMED_CHARACTERS}) AS label, tracks, is_local
             FROM tagged
-            WHERE TRIM(name) <> '' AND LENGTH(name) <= ${MAX_GENRE_LENGTH}
-            GROUP BY TRIM(name)
+        ), spellings AS (
+            SELECT label, SUM(tracks) AS tracks, BOOL_OR(is_local) AS is_local
+            FROM trimmed
+            WHERE label <> '' AND LENGTH(label) <= ${MAX_GENRE_LENGTH}
+              AND ${label}
+            GROUP BY label
         ), genres AS (
             SELECT LOWER(label) AS genre,
                    (ARRAY_AGG(label ORDER BY tracks DESC, label))[1] AS label,
@@ -80,40 +100,58 @@ export function buildGenreCatalogQuery(): Prisma.Sql {
         )
         SELECT genre, label, weight, local
         FROM genres
-        WHERE NOT EXISTS (
+        WHERE ${position}
+          AND NOT EXISTS (
                   SELECT 1 FROM "Artist" named WHERE LOWER(named.name) = genre
               )
           AND NOT EXISTS (
                   SELECT 1 FROM "Artist" named WHERE LOWER(named."normalizedName") = genre
               )
-        ORDER BY local DESC, weight DESC, genre ASC
-        LIMIT ${MAX_CATALOG_GENRES}
+        ORDER BY local DESC, weight DESC, genre COLLATE "C" ASC
+        LIMIT ${limit}
     `;
 }
 
-function toCatalog(rows: readonly CatalogGenre[]): CatalogGenre[] {
-    const byGenre = new Map<string, CatalogGenre>();
-    for (const row of rows) {
-        const genre = normalizeGenre(row.genre);
-        if (genre && !byGenre.has(genre)) byGenre.set(genre, { ...row, genre });
-    }
-    return [...byGenre.values()].sort(compareGenres);
+function afterGenre(cursor: GenreCursor | null): Prisma.Sql {
+    if (!cursor) return Prisma.sql`TRUE`;
+    const { local, weight, genre } = cursor;
+    return Prisma.sql`(
+        local < ${local}::boolean
+        OR (local = ${local}::boolean AND (
+            weight < ${weight}::float8
+            OR (weight = ${weight}::float8 AND genre COLLATE "C" > ${genre}::text)
+        ))
+    )`;
 }
 
-function isCatalog(value: unknown): value is CatalogGenre[] {
-    return catalogSchema.safeParse(value).success;
-}
-
-/** Loads the genre catalog through the short-lived library radio cache. */
-export function loadGenreCatalog(): Promise<CatalogGenre[]> {
-    return loadVersionedLibraryValue(
-        "library:genre-catalog",
-        isCatalog,
-        async () =>
-            toCatalog(
-                catalogSchema.parse(
-                    await prisma.$queryRaw(buildGenreCatalogQuery()),
-                ),
-            ),
+async function readCatalog(selection: CatalogSelection) {
+    return catalogSchema.parse(
+        await prisma.$queryRaw(buildGenreCatalogQuery(selection)),
     );
+}
+
+/** Reads the genres after the cursor whose name contains the search text. */
+export function searchCatalogGenres({
+    q,
+    limit,
+    cursor,
+}: PickerQuery<GenreCursor>): Promise<CatalogGenre[]> {
+    const pattern = `%${escapeLikePattern(normalizeGenre(q))}%`;
+    return readCatalog({
+        label: Prisma.sql`LOWER(label) LIKE ${pattern} ESCAPE '\\'`,
+        position: afterGenre(cursor),
+        limit,
+    });
+}
+
+/** Finds the given case-folded genres. An empty list reads nothing. */
+export async function findCatalogGenres(
+    genres: string[],
+): Promise<CatalogGenre[]> {
+    if (genres.length === 0) return [];
+    return readCatalog({
+        label: Prisma.sql`LOWER(label) IN (${Prisma.join(genres)})`,
+        position: Prisma.sql`TRUE`,
+        limit: genres.length,
+    });
 }

@@ -6,11 +6,13 @@
  * WARNING: Do not feed these hints to Discover Weekly or to any other path
  * that can acquire music.
  */
+import type { Prisma } from "@prisma/client";
 import { config } from "../../config";
 import { prisma } from "../../utils/db";
 import {
     TRACK_BROWSE_WHERE,
     TRACK_VISIBLE_WHERE,
+    trackPlayableNowWhere,
 } from "../../utils/librarySorting";
 import {
     loadGenreCandidateIds,
@@ -96,6 +98,17 @@ export async function loadTasteHints(
     };
 }
 
+/** Visible tracks that can start playing now. */
+function selectableTrackWhere(): Prisma.TrackWhereInput {
+    return {
+        ...TRACK_VISIBLE_WHERE,
+        AND: [
+            ...TRACK_BROWSE_WHERE.AND,
+            trackPlayableNowWhere(config.features.federation),
+        ],
+    };
+}
+
 async function loadArtistLanes(
     client: RadioSelectionClient,
     artistIds: string[],
@@ -103,8 +116,7 @@ async function loadArtistLanes(
     if (artistIds.length === 0) return [];
     const rows = await client.track.findMany({
         where: {
-            ...TRACK_BROWSE_WHERE,
-            ...TRACK_VISIBLE_WHERE,
+            ...selectableTrackWhere(),
             album: {
                 ...TRACK_VISIBLE_WHERE.album,
                 artistId: { in: artistIds },
@@ -136,7 +148,7 @@ async function loadGenreLanes(
     return lanes;
 }
 
-/** Drop tracks the listener dislikes or cannot see, and attach artist ids. */
+/** Drop tracks the listener dislikes or cannot play now, and attach artist ids. */
 async function loadAllowedCandidates(
     client: RadioSelectionClient,
     userId: string,
@@ -147,8 +159,7 @@ async function loadAllowedCandidates(
     const [rows, scores] = await Promise.all([
         client.track.findMany({
             where: {
-                ...TRACK_VISIBLE_WHERE,
-                ...TRACK_BROWSE_WHERE,
+                ...selectableTrackWhere(),
                 id: { in: ids },
             },
             select: { id: true, album: { select: { artistId: true } } },
@@ -177,8 +188,8 @@ export interface TasteTrackSelection {
 }
 
 /**
- * Select at most `limit` playable track ids from the choices. Disliked tracks
- * never appear, filler included, and one artist cannot exceed the configured
+ * Select at most `limit` track ids that can play now. Disliked tracks and
+ * tracks of an offline peer never appear, filler included, and one artist cannot exceed the configured
  * share. Without filler, choices that have no allowed track select nothing.
  */
 export async function selectTasteTrackIds(

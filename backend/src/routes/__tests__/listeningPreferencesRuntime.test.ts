@@ -110,6 +110,19 @@ describe("listener scope", () => {
     });
 });
 
+describe("preview", () => {
+    it("passes saved-artist references with the authenticated listener", async () => {
+        previewTasteTracks.mockResolvedValue([]);
+        const body = { artists: [{ preferenceId: "row" }], genres: [] };
+        const reply = await request(app)
+            .post("/prefs/preview")
+            .set("x-listener", "alice")
+            .send(body);
+        expect(reply.body).toEqual({ tracks: [] });
+        expect(previewTasteTracks).toHaveBeenCalledWith("alice", body);
+    });
+});
+
 describe("save failures", () => {
     it("names the choices that left the library", async () => {
         const rejected = { artistIds: ["a"], preferenceIds: [], genres: [] };

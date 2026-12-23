@@ -6,7 +6,7 @@
 import type { ListenerTasteStatus, Prisma } from "@prisma/client";
 import { prisma } from "../../utils/db";
 import type { RadioSelectionClient } from "../libraryRadioGenreCandidates";
-import { loadGenreCatalog } from "./genreCatalog";
+import { findCatalogGenres } from "./genreCatalog";
 import {
     loadArtistsForSavedRows,
     loadPlayableArtists,
@@ -19,7 +19,7 @@ import {
     type PlannedGenreRow,
     type RejectedChoices,
 } from "./preferencePlan";
-import { resolveSavedArtists } from "./tastePolicy";
+import { normalizeGenre, resolveSavedArtists } from "./tastePolicy";
 
 /** A saved artist as its listener sees it. */
 export interface SavedArtistView {
@@ -129,7 +129,7 @@ export async function saveListeningPreferences(
     userId: string,
     input: ListeningPreferencesInput,
 ): Promise<ListeningPreferences> {
-    const catalog = await loadGenreCatalog();
+    const catalog = await findCatalogGenres(input.genres.map(normalizeGenre));
     await prisma.$transaction(async (tx) => {
         // Writing the profile first locks it, so concurrent saves take turns.
         await setStatus(tx, userId, "COMPLETED");

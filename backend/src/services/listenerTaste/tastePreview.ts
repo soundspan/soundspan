@@ -7,8 +7,11 @@ import {
 import { separateArtists } from "../../utils/separateArtists";
 import { transformRadioTrack } from "../libraryRadioTrackResponse";
 import { withFederatedTrackPlayback } from "../federatedTrackPayload";
-import { selectTasteTrackIds, type TasteChoices } from "./tasteHints";
-import { normalizeGenre } from "./tastePolicy";
+import type { ListeningPreferencesInput } from "./listeningPreferences";
+import { loadArtistsForSavedRows } from "./playableArtists";
+import type { ArtistChoiceInput } from "./preferencePlan";
+import { selectTasteTrackIds } from "./tasteHints";
+import { normalizeGenre, resolveSavedArtists } from "./tastePolicy";
 
 /** Most tracks one preview returns. */
 export const TASTE_PREVIEW_LIMIT = 20;
@@ -41,16 +44,41 @@ function toPreviewTrack(row: PreviewRow) {
     );
 }
 
+/**
+ * Resolve choices to artist ids. A saved row counts only when it belongs to
+ * this listener. An unknown or unavailable artist adds nothing.
+ */
+async function resolveArtistIds(
+    userId: string,
+    choices: readonly ArtistChoiceInput[],
+): Promise<string[]> {
+    const preferenceIds = choices.flatMap(
+        (choice) => choice.preferenceId ?? [],
+    );
+    const rows =
+        preferenceIds.length === 0
+            ? []
+            : await prisma.listenerArtistPreference.findMany({
+                  where: { userId, id: { in: preferenceIds } },
+              });
+    const playable = await loadArtistsForSavedRows(prisma, rows);
+    const saved = resolveSavedArtists(rows, playable).flatMap(({ artist }) =>
+        artist ? [artist.id] : [],
+    );
+    const direct = choices.flatMap((choice) => choice.artistId ?? []);
+    return [...new Set([...direct, ...saved])];
+}
+
 /** Sample at most 20 tracks for the choices, without the listener's dislikes. */
 export async function previewTasteTracks(
     userId: string,
-    choices: TasteChoices,
+    input: ListeningPreferencesInput,
 ) {
     const ids = await selectTasteTrackIds({
         userId,
         choices: {
-            artistIds: [...new Set(choices.artistIds)],
-            genres: [...new Set(choices.genres.map(normalizeGenre))],
+            artistIds: await resolveArtistIds(userId, input.artists),
+            genres: [...new Set(input.genres.map(normalizeGenre))],
         },
         limit: TASTE_PREVIEW_LIMIT,
     });

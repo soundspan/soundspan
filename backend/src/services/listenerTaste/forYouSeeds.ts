@@ -4,9 +4,11 @@ import {
     TRACK_VISIBLE_WHERE,
 } from "../../utils/librarySorting";
 import { loadTasteHints } from "./tasteHints";
+import { tasteSeedSlots } from "./tastePolicy";
 
 const SEED_ARTIST_COUNT = 3;
 const RECENT_PLAY_COUNT = 50;
+const playedTrackWhere = { ...TRACK_VISIBLE_WHERE, ...TRACK_BROWSE_WHERE };
 
 /** Rank artist ids by how often they occur, most frequent first. */
 function rankArtistIds(artistIds: string[]): string[] {
@@ -17,18 +19,10 @@ function rankArtistIds(artistIds: string[]): string[] {
         .map(([id]) => id);
 }
 
-/**
- * Pick the seed artists for "Recommended For You". Recently played artists
- * come first. Saved artists fill the remaining seeds while hints still count.
- */
-export async function loadForYouSeedArtistIds(
-    userId: string,
-): Promise<string[]> {
+/** Rank the artists behind the listener's most recent plays. */
+async function loadRecentArtistIds(userId: string): Promise<string[]> {
     const plays = await prisma.play.findMany({
-        where: {
-            userId,
-            track: { ...TRACK_VISIBLE_WHERE, ...TRACK_BROWSE_WHERE },
-        },
+        where: { userId, track: { is: playedTrackWhere } },
         orderBy: { playedAt: "desc" },
         take: RECENT_PLAY_COUNT,
         select: {
@@ -39,13 +33,47 @@ export async function loadForYouSeedArtistIds(
             },
         },
     });
-    const played = rankArtistIds(
+    return rankArtistIds(
         plays.flatMap((play) => play.track?.album.artist.id ?? []),
     );
-    if (played.length >= SEED_ARTIST_COUNT) {
-        return played.slice(0, SEED_ARTIST_COUNT);
+}
+
+/** Whether the whole history, not only recent plays, covers enough artists. */
+async function hasEnoughPlayedArtists(userId: string): Promise<boolean> {
+    const artists = await prisma.artist.findMany({
+        where: {
+            albums: {
+                some: {
+                    tracks: {
+                        some: {
+                            ...playedTrackWhere,
+                            plays: { some: { userId } },
+                        },
+                    },
+                },
+            },
+        },
+        select: { id: true },
+        take: SEED_ARTIST_COUNT,
+    });
+    return artists.length >= SEED_ARTIST_COUNT;
+}
+
+/**
+ * Pick the seed artists for "Recommended For You". Recently played artists
+ * come first. While the whole history covers fewer than three artists, saved
+ * artists fill a share of the open seeds that shrinks with the hint weight.
+ */
+export async function loadForYouSeedArtistIds(
+    userId: string,
+): Promise<string[]> {
+    const recent = await loadRecentArtistIds(userId);
+    const played = recent.slice(0, SEED_ARTIST_COUNT);
+    const openSlots = SEED_ARTIST_COUNT - played.length;
+    if (openSlots === 0 || (await hasEnoughPlayedArtists(userId))) {
+        return played;
     }
-    const hints = await loadTasteHints(userId);
-    const saved = hints.weight > 0 ? hints.artistIds : [];
-    return [...new Set([...played, ...saved])].slice(0, SEED_ARTIST_COUNT);
+    const { artistIds, weight } = await loadTasteHints(userId);
+    const saved = artistIds.filter((id) => !played.includes(id));
+    return [...played, ...saved.slice(0, tasteSeedSlots(openSlots, weight))];
 }

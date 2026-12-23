@@ -18,13 +18,16 @@ jest.mock("../src/utils/redis", () => ({
     },
 }));
 
+import { config } from "../src/config";
 import { selectGenreIds } from "../src/services/libraryRadioGenreCandidates";
 import { selectLibraryRadioStationTracks } from "../src/services/libraryRadioStationSelection";
 import { saveListeningPreferences } from "../src/services/listenerTaste/listeningPreferences";
 import type {
     ArtistCursor,
+    GenreCursor,
     PickerQuery,
 } from "../src/services/listenerTaste/pickerPages";
+import { loadForYouSeedArtistIds } from "../src/services/listenerTaste/forYouSeeds";
 import { loadTasteHints } from "../src/services/listenerTaste/tasteHints";
 import {
     listArtistChoices,
@@ -43,7 +46,15 @@ const seedListener = (id: string) =>
 
 async function seedPeer(id: string) {
     await prisma.federationPeer.create({
-        data: { id, name: "Peer", direction: "CONSUMER", createdById: "alice" },
+        data: {
+            id,
+            name: "Peer",
+            direction: "CONSUMER",
+            createdById: "alice",
+            baseUrl: "https://peer.example.test",
+            outboundToken: "synthetic",
+            outboundStatus: "ACTIVE",
+        },
     });
 }
 
@@ -62,6 +73,18 @@ async function readArtistPages(q: string, limit: number) {
         if (!cursor) return found;
     }
     throw new Error("Artist paging did not end");
+}
+
+async function readGenrePages(q: string, limit: number) {
+    const found: string[] = [];
+    let cursor: GenreCursor | null = null;
+    for (let page = 0; page < 20; page += 1) {
+        const result = await listGenreChoices({ q, limit, cursor });
+        found.push(...result.items.map((item) => item.genre));
+        cursor = result.nextCursor;
+        if (!cursor) return found;
+    }
+    throw new Error("Genre paging did not end");
 }
 
 const genreNames = async (q = "") =>
@@ -164,6 +187,150 @@ function testGenrePicker() {
     });
 }
 
+function testGenrePaging() {
+    it("walks every match once in one order on any page size", async () => {
+        await seedArtist({
+            id: "a",
+            genres: ["Rock", "ärock", "rock-steady", "Zrock"],
+        });
+        await seedArtist({ id: "b", tracks: 2, genres: ["Rock", "Jazz"] });
+        const expected = await readGenrePages("ROCK", 50);
+        expect(expected[0]).toBe("rock");
+        expect([...expected].sort()).toEqual(
+            ["rock", "rock-steady", "zrock", "ärock"].sort(),
+        );
+        for (const limit of [1, 2, 3]) {
+            expect(await readGenrePages("ROCK", limit)).toEqual(expected);
+        }
+    });
+
+    it("continues after a cursor whose genre left the library", async () => {
+        await seedArtist({ id: "a", genres: ["Jazz", "Soul"] });
+        const page = await listGenreChoices({
+            q: "",
+            limit: 5,
+            cursor: { local: true, weight: 1, genre: "kraut" },
+        });
+        expect(page.items.map((item) => item.genre)).toEqual(["soul"]);
+    });
+
+    it("treats wildcards as text and leaves out overlong tags", async () => {
+        await seedArtist({
+            id: "a",
+            genres: ["100% Dub", "x".repeat(100), "y".repeat(101)],
+        });
+        expect(await readGenrePages("%", 5)).toEqual(["100% dub"]);
+        expect(await readGenrePages("xx", 5)).toHaveLength(1);
+        expect(await readGenrePages("yy", 5)).toEqual([]);
+    });
+
+    it("saves a genre whose tag has stray whitespace", async () => {
+        await seedArtist({ id: "a", lastfmTags: ["\tDub\u00a0"] });
+        const saved = await saveListeningPreferences("alice", {
+            artists: [],
+            genres: await readGenrePages("dub", 5),
+        });
+        expect(saved.genres).toEqual([{ genre: "dub", label: "Dub" }]);
+    });
+}
+
+function testPlayableNow() {
+    const choices = { artists: [{ artistId: "far" }], genres: ["zouk"] };
+    const previewIds = async () =>
+        (await previewTasteTracks("alice", choices)).map((track) => track.id);
+    beforeEach(async () => {
+        jest.replaceProperty(config.features, "federation", true);
+        await seedPeer("peer");
+        await seedArtist({
+            id: "far",
+            peerId: "peer",
+            location: "FEDERATED",
+            genres: ["Zouk"],
+        });
+        await seedArtist({ id: "near" });
+    });
+    afterEach(() => jest.restoreAllMocks());
+
+    it.each([
+        ["offline", { outboundStatus: "OFFLINE" }],
+        ["revoked", { outboundStatus: "REVOKED" }],
+        ["without an address", { baseUrl: null }],
+        ["without a token", { outboundToken: "" }],
+    ] as const)(
+        "leaves out tracks of a peer that is %s",
+        async (_state, data) => {
+            expect(await previewIds()).toEqual(["far-0"]);
+            await prisma.federationPeer.update({ where: { id: "peer" }, data });
+            expect(await previewIds()).toEqual([]);
+        },
+    );
+
+    it("keeps an offline peer's artist available and out of Favorites", async () => {
+        await prisma.federationPeer.update({
+            where: { id: "peer" },
+            data: { outboundStatus: "OFFLINE" },
+        });
+        const saved = await saveListeningPreferences("alice", choices);
+        expect(saved.artists[0]).toMatchObject({ available: true });
+        const { tracks } = await selectLibraryRadioStationTracks({
+            type: "favorites",
+            limit: LIMIT,
+            userId: "alice",
+        });
+        expect(tracks.map((track) => track.id)).toEqual(["near-0"]);
+    });
+
+    it("leaves out peer tracks while federation is off", async () => {
+        jest.replaceProperty(config.features, "federation", false);
+        expect(await previewIds()).toEqual([]);
+    });
+}
+
+function testPreviewReferences() {
+    it("resolves a saved artist only for its own listener", async () => {
+        await seedListener("bob");
+        await seedArtist({ id: "old", name: "Same", mbid: "stable" });
+        const { artists } = await saveListeningPreferences("alice", {
+            artists: [{ artistId: "old" }],
+            genres: [],
+        });
+        await prisma.artist.delete({ where: { id: "old" } });
+        await seedArtist({ id: "new", name: "Same", mbid: "stable" });
+        const body = {
+            artists: [{ preferenceId: artists[0].preferenceId }],
+            genres: [],
+        };
+        const own = await previewTasteTracks("alice", body);
+        expect(own.map((track) => track.id)).toEqual(["new-0"]);
+        expect(await previewTasteTracks("bob", body)).toEqual([]);
+    });
+}
+
+function testForYouSeeds() {
+    it("lets saved artists fill seeds only until three artists were ever played", async () => {
+        for (const id of ["a", "b", "c", "wish"]) {
+            await seedArtist({ id, tracks: 2 });
+        }
+        await saveListeningPreferences("alice", {
+            artists: [{ artistId: "wish" }],
+            genres: [],
+        });
+        const play = (trackId: string, count: number, year: number) =>
+            prisma.play.createMany({
+                data: Array.from({ length: count }, () => ({
+                    userId: "alice",
+                    trackId,
+                    playedAt: new Date(Date.UTC(year, 0)),
+                })),
+            });
+        await play("a-0", 50, 2026);
+        await play("b-0", 1, 2020);
+        expect(await loadForYouSeedArtistIds("alice")).toEqual(["a", "wish"]);
+        await play("c-0", 1, 2020);
+        expect(await loadForYouSeedArtistIds("alice")).toEqual(["a"]);
+    });
+}
+
 /** 60 neutral artists come first in the random order. The favorite is last. */
 async function seedFixedLibrary() {
     for (let index = 0; index < 60; index += 1) {
@@ -219,11 +386,11 @@ function testInitialSelection() {
     );
 
     it("lets a later dislike win over a saved artist", async () => {
-        const choices = { artistIds: ["favorite"], genres: ["dub"] };
-        await saveListeningPreferences("alice", {
+        const choices = {
             artists: [{ artistId: "favorite" }],
             genres: ["dub"],
-        });
+        };
+        await saveListeningPreferences("alice", choices);
         await dislike("alice", ["favorite-0", "favorite-1", "favorite-2"]);
         expect(favoriteIds(await favoritesRadio("alice"))).toEqual([
             "favorite-3",
@@ -268,7 +435,7 @@ function testInitialSelection() {
                 prisma.downloadJob.count(),
             ]);
         await previewTasteTracks("alice", {
-            artistIds: ["favorite"],
+            artists: [{ artistId: "favorite" }],
             genres: ["dub"],
         });
         await saveListeningPreferences("alice", {
@@ -297,5 +464,9 @@ suite("listener taste selection", () => {
     });
     describe("artist picker", testArtistPicker);
     describe("genre picker", testGenrePicker);
+    describe("genre paging", testGenrePaging);
+    describe("tracks that can play now", testPlayableNow);
+    describe("preview references", testPreviewReferences);
+    describe("For You seeds", testForYouSeeds);
     describe("initial selection", testInitialSelection);
 });

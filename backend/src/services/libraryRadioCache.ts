@@ -186,7 +186,8 @@ async function readCache<T>(
         if (cached === null) return null;
         const parsed: unknown = JSON.parse(cached);
         if (validate(parsed)) return parsed;
-        cacheLogger.warn("Invalid library radio cache payload", { cacheKey });
+        // The key can hold a private listener choice, so it stays out of logs.
+        cacheLogger.warn("Invalid library radio cache payload");
     } catch (error) {
         cacheLogger.warn("Library radio cache read failed", { error });
     }
@@ -246,15 +247,6 @@ function loadCachedValue<T>(
         await writeCache(key, value);
         return value;
     });
-}
-
-/** Loads a named library snapshot under the shared version and cache lifetime. */
-export async function loadVersionedLibraryValue<T>(
-    name: string,
-    validate: (value: unknown) => value is T,
-    fill: () => Promise<T>,
-): Promise<T> {
-    return loadCachedValue(await cacheKey(name), validate, fill);
 }
 
 function normalizeCount(value: bigint): number {

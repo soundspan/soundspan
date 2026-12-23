@@ -1,5 +1,4 @@
-/** Pure picker page shapes and genre paging. */
-import { normalizeGenre } from "./tastePolicy";
+/** Pure picker page shapes. */
 
 /** One selectable genre with its sort weight. */
 export interface CatalogGenre {
@@ -51,34 +50,17 @@ export interface GenreChoice {
     local: boolean;
 }
 
-/** Catalog order: local first, then most tracks, then name. */
-export function compareGenres(
-    left: Omit<CatalogGenre, "label">,
-    right: Omit<CatalogGenre, "label">,
-): number {
-    if (left.local !== right.local) return left.local ? -1 : 1;
-    if (left.weight !== right.weight) return right.weight - left.weight;
-    if (left.genre === right.genre) return 0;
-    return left.genre < right.genre ? -1 : 1;
-}
-
-/** Select one page from a catalog sorted local first, then by track count. */
-export function pageGenreCatalog(
-    catalog: readonly CatalogGenre[],
-    { q, limit, cursor }: PickerQuery<GenreCursor>,
+/** Turn rows read with one extra row into a page and its next position. */
+export function toGenrePage(
+    rows: readonly CatalogGenre[],
+    limit: number,
 ): PickerPage<GenreChoice, GenreCursor> {
-    const needle = normalizeGenre(q);
-    const matches = catalog.filter(
-        (row) =>
-            row.genre.includes(needle) &&
-            (cursor === null || compareGenres(row, cursor) > 0),
-    );
-    const page = matches.slice(0, limit);
+    const page = rows.slice(0, limit);
     const last = page.at(-1);
     return {
         items: page.map(({ genre, label, local }) => ({ genre, label, local })),
         nextCursor:
-            last && matches.length > limit
+            last && rows.length > limit
                 ? { local: last.local, weight: last.weight, genre: last.genre }
                 : null,
     };

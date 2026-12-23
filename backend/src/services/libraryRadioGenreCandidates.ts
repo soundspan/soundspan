@@ -84,7 +84,8 @@ export async function selectGenreIds(
         limit,
     );
     const ids = [...new Set([...trackLevelIds, ...artistLevelIds])];
-    logger.debug(`Found ${ids.length} tracks for genre "${genre}"`);
+    // A genre can be a private listener choice, so log only the pool size.
+    logger.debug(`Found ${ids.length} genre station candidates`);
     return ids;
 }
 

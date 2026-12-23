@@ -2,9 +2,9 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../../utils/db";
 import { escapeLikePattern } from "../../utils/likePattern";
-import { loadGenreCatalog } from "./genreCatalog";
+import { searchCatalogGenres } from "./genreCatalog";
 import {
-    pageGenreCatalog,
+    toGenrePage,
     type ArtistChoice,
     type ArtistCursor,
     type GenreChoice,
@@ -99,5 +99,9 @@ export async function listArtistChoices({
 export async function listGenreChoices(
     query: PickerQuery<GenreCursor>,
 ): Promise<PickerPage<GenreChoice, GenreCursor>> {
-    return pageGenreCatalog(await loadGenreCatalog(), query);
+    const rows = await searchCatalogGenres({
+        ...query,
+        limit: query.limit + 1,
+    });
+    return toGenrePage(rows, query.limit);
 }
