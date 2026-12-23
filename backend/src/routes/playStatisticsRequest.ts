@@ -30,12 +30,12 @@ import {
  *           required: [isPlayable, reason, message]
  *           properties:
  *             isPlayable: { type: boolean }
- *             reason: { type: string, nullable: true, enum: [track_removed, peer_offline, recording_deleted, null] }
+ *             reason: { type: string, nullable: true, enum: [track_removed, peer_offline, provider_disconnected, recording_deleted, null] }
  *             message: { type: string, nullable: true }
  *         track:
  *           type: object
  *           nullable: true
- *           description: The copy to play, in the shape of GET /api/plays plus its peer. Null when no stored copy is left.
+ *           description: The copy to play, in the shape of GET /api/plays. Null when no stored copy is left.
  *     ListeningStatistics:
  *       type: object
  *       required: [period, history, totals, trend, sources, top, discoveries, coverage, dataQuality]
@@ -103,6 +103,7 @@ import {
  *                   lastPlayedAt: { type: string, format: date-time }
  *             albums:
  *               type: array
+ *               description: Counts each play for the album of the copy that was played
  *               items:
  *                 type: object
  *                 properties:

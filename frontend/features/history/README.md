@@ -13,6 +13,7 @@ year in review. Data comes from `/api/plays` and `/api/plays/statistics` through
 | `playedTracks.ts`                    | Pure mapping from played tracks to player tracks, queues and highlights                   |
 | `statisticsViewModel.ts`             | Pure labels, chart data and bar lengths                                                   |
 | `hooks/usePlayHistory.ts`            | Reads of recent plays and statistics, and the history clear used by Settings              |
+| `hooks/useGroupListening.ts`         | Blocks list playback while a Listen Together group is active, pending or loading          |
 | `components/MyHistoryView.tsx`       | Page frame and view switch                                                                |
 | `components/RecentPlaysView.tsx`     | Latest plays. Removed tracks stay listed without a play action                            |
 | `components/StatisticsView.tsx`      | Statistics for a rolling period, with library coverage                                    |
@@ -26,6 +27,7 @@ year in review. Data comes from `/api/plays` and `/api/plays/statistics` through
 
 - Statistics count plays. Never derive listening time from track durations.
 - The page is private. Add no share action, public link or presence signal.
+  Never send a ranking to a Listen Together group.
 - Every key sits under `queryKeys.playHistoryAll()`. Clearing history cancels
   running reads and resets that prefix, so no cached view shows a deleted play.
 
@@ -34,6 +36,6 @@ year in review. Data comes from `/api/plays` and `/api/plays/statistics` through
 ```bash
 cd frontend
 node --test --import tsx tests/unit/historyViewModels.test.ts tests/unit/playbackHistoryConfig.test.ts
-node --test --experimental-test-module-mocks --import tsx --import ./tests/componentTestEnv.ts tests/component/myHistory.component.test.ts tests/component/playbackHistorySection.component.test.ts
+node --test --experimental-test-module-mocks --import tsx --import ./tests/componentTestEnv.ts tests/component/myHistory.component.test.ts tests/component/historyClearRequest.component.test.ts tests/component/playbackHistorySection.component.test.ts
 npm run typecheck
 ```

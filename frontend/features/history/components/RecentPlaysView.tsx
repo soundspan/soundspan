@@ -62,7 +62,13 @@ function RemoteBadge({ track }: { track: PlayedTrack }) {
         return <RemoteSourceBadges sources={[source]} className="mt-1" />;
     }
     if (source !== "peer") return null;
-    return <PeerBadge peerName="Connected server" online className="mt-1" />;
+    return (
+        <PeerBadge
+            peerName={track.peer?.name ?? "Connected server"}
+            online={track.peer?.online ?? true}
+            className="mt-1"
+        />
+    );
 }
 
 function rowSlots(entry: PlayHistoryEntry): TrackRowSlots {
@@ -70,7 +76,11 @@ function rowSlots(entry: PlayHistoryEntry): TrackRowSlots {
         leadingColumn: null,
         titleBadges: isPlayableEntry(entry) ? undefined : (
             <UnplayableBadge
-                label="REMOVED"
+                label={
+                    entry.track.playback?.reason === "peer_offline"
+                        ? "OFFLINE"
+                        : "REMOVED"
+                }
                 title={entry.track.playback?.message}
                 variant="muted"
             />

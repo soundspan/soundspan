@@ -127,6 +127,16 @@ const toasts = { toast: { success: () => undefined } };
 mock.module("@/lib/toast-context", {
     namedExports: { useToast: () => toasts },
 });
+const together = { isInGroup: false, isLoading: false };
+mock.module("@/lib/listen-together-context", {
+    namedExports: { useListenTogether: () => together },
+});
+const session = { activeOrPending: false };
+mock.module("@/lib/listen-together-session", {
+    namedExports: {
+        isListenTogetherActiveOrPending: () => session.activeOrPending,
+    },
+});
 const audioState = { currentTrack: null };
 mock.module("@/lib/audio-state-context", {
     namedExports: { useAudioState: () => audioState },
@@ -300,6 +310,8 @@ beforeEach(() => {
     state.recentLimits = [];
     state.cleared = [];
     state.queues = [];
+    Object.assign(together, { isInGroup: false, isLoading: false });
+    session.activeOrPending = false;
 });
 
 afterEach(() => unmount());
@@ -350,6 +362,60 @@ test("a removed track stays listed but cannot be played", async () => {
     assert.deepEqual(state.queues, []);
     await React.act(async () => row("kept")?.click());
     assert.deepEqual(state.queues, [{ ids: ["kept"], startIndex: 0 }]);
+});
+
+test("a song of an offline peer names the peer and cannot be played", async () => {
+    const peer = (online: boolean) => ({
+        streamSource: "peer",
+        peer: { id: "p", name: "Attic", online },
+    });
+    const playback = {
+        isPlayable: false,
+        reason: "peer_offline",
+        message: "Offline",
+    };
+    state.recent = async () => [
+        play("p1", "offline", { ...peer(false), playback }),
+        play("p2", "online", peer(true)),
+    ];
+    const page = await mountPage();
+    await settle(() => page.text().includes("Title offline"));
+    const row = page.container.querySelector<HTMLElement>(
+        '[data-track-id="offline"]',
+    );
+
+    assert.match(row?.textContent ?? "", /OFFLINE.*Attic/);
+    await React.act(async () => row?.click());
+    assert.deepEqual(state.queues, []);
+    assert.equal(
+        page.container.querySelectorAll('[data-menu="offline"]').length,
+        0,
+    );
+});
+
+for (const [name, enter] of [
+    ["active", () => (together.isInGroup = true)],
+    ["loading", () => (together.isLoading = true)],
+    ["pending", () => (session.activeOrPending = true)],
+] as const) {
+    test(`highlights stay private while a group is ${name}`, async () => {
+        enter();
+        const page = await mountPage("view=year&year=2025");
+        await settle(() => page.text().includes("Your 2025"));
+
+        assert.equal(page.button("Play highlights")?.disabled, true);
+        assert.match(page.text(), /Not available in Listen Together/);
+        await page.click("Play Title one");
+        assert.deepEqual(state.queues, [{ ids: ["one"], startIndex: 0 }]);
+    });
+}
+
+test("highlights check for a group again when they are clicked", async () => {
+    const page = await mountPage("view=year&year=2025");
+    await settle(() => page.text().includes("Your 2025"));
+    session.activeOrPending = true;
+    await page.click("Play highlights");
+    assert.deepEqual(state.queues, []);
 });
 
 test("statistics show counts, a text table and no control for a deleted track", async () => {

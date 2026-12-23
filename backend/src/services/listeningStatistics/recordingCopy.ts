@@ -1,9 +1,10 @@
+import type { PlaybackBlock } from "../playbackBlock";
+
 /** Where a play came from. A gone library track may have been local or a peer's. */
 export type PlaySource = "local" | "peer" | "tidal" | "youtube" | "unknown";
 
-/** Why a recording cannot be played. */
-export type UnplayableReason =
-    "track_removed" | "peer_offline" | "recording_deleted";
+/** Why a recording cannot be played by this listener. */
+export type UnplayableReason = PlaybackBlock | "recording_deleted";
 
 /** One stored copy of a recording, or the snapshot of a deleted copy. */
 export interface RecordingCopy {

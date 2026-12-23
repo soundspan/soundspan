@@ -97,6 +97,7 @@ export function shareLabel(part: number, whole: number): string {
 const UNPLAYABLE_LABELS: Readonly<Record<string, string>> = {
     track_removed: "Removed from the library",
     peer_offline: "Server offline",
+    provider_disconnected: "Service not connected",
     recording_deleted: "Not stored any more",
 };
 

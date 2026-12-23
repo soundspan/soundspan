@@ -1,5 +1,9 @@
 import type { Prisma } from "@prisma/client";
 import { isLibrarySurfaceAlbumLocation } from "../../utils/librarySorting";
+import {
+    isPeerTrackPlayable,
+    type PlaybackAvailability,
+} from "../playbackBlock";
 import { playTrackKey } from "../playTrackKey";
 import type { GoneTrackTally } from "./playTallies";
 import type {
@@ -18,9 +22,9 @@ export const LIBRARY_COPY_SELECT = {
     audioHash: true,
     dedupOfTrackId: true,
     dedupOfTrack: { select: { removedAt: true } },
-    federationPeer: {
-        select: { outboundStatus: true, showDedupedCopies: true },
-    },
+    peerId: true,
+    remoteId: true,
+    federationPeer: { select: { showDedupedCopies: true } },
     album: {
         select: {
             id: true,
@@ -56,16 +60,18 @@ const libraryKey = (trackId: string) =>
 function libraryUnplayableReason(
     row: LibraryRow,
     isVisible: boolean,
+    playablePeerIds: ReadonlySet<string>,
 ): UnplayableReason | null {
     if (!isVisible) return "track_removed";
-    const isOffline =
-        row.origin === "FEDERATED" &&
-        row.federationPeer?.outboundStatus !== "ACTIVE";
-    return isOffline ? "peer_offline" : null;
+    if (row.origin === "LOCAL") return null;
+    return isPeerTrackPlayable(row, playablePeerIds) ? null : "peer_offline";
 }
 
 /** Describes a library track. Removed tracks keep their names but no links. */
-export function toLibraryCopy(row: LibraryRow): RecordingCopy {
+export function toLibraryCopy(
+    row: LibraryRow,
+    { playablePeerIds }: PlaybackAvailability,
+): RecordingCopy {
     const { album } = row;
     const isVisible =
         row.removedAt === null && isLibrarySurfaceAlbumLocation(album.location);
@@ -88,7 +94,11 @@ export function toLibraryCopy(row: LibraryRow): RecordingCopy {
             title: album.title,
             coverArt: album.coverUrl,
         },
-        unplayableReason: libraryUnplayableReason(row, isVisible),
+        unplayableReason: libraryUnplayableReason(
+            row,
+            isVisible,
+            playablePeerIds,
+        ),
         recordingMbid: row.recordingMbid,
         audioHash: row.audioHash,
         dedupOfKey: row.dedupOfTrackId ? libraryKey(row.dedupOfTrackId) : null,
@@ -101,6 +111,7 @@ export function toProviderCopy(
     key: string,
     source: "tidal" | "youtube",
     row: ProviderRow,
+    { providers }: PlaybackAvailability,
 ): RecordingCopy {
     return {
         ...NO_IDENTITY,
@@ -110,7 +121,7 @@ export function toProviderCopy(
         title: row.title,
         artist: { id: null, name: row.artist },
         album: { id: null, title: row.album, coverArt: null },
-        unplayableReason: null,
+        unplayableReason: providers[source] ? null : "provider_disconnected",
     };
 }
 

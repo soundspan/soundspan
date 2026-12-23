@@ -7,7 +7,9 @@ import { useAuth } from "@/lib/auth-context";
 import { queryKeys } from "@/lib/queryKeys";
 
 // Plays arrive while the page is hidden and history can be cleared elsewhere,
-// so every visit and every return to the tab reads again.
+// so every visit and every return to the tab reads again. Each read passes its
+// abort signal on: the API layer shares a request without one, so a read after
+// a clear could otherwise join a request that started before it.
 const ALWAYS_FRESH = { staleTime: 0, refetchOnWindowFocus: true } as const;
 
 /** Reads the listener's latest plays. */
@@ -16,7 +18,7 @@ export function useRecentPlays() {
     return useQuery({
         ...ALWAYS_FRESH,
         queryKey: queryKeys.recentPlays(user?.id, MAX_RECENT_PLAYS),
-        queryFn: () => api.getRecentPlays(MAX_RECENT_PLAYS),
+        queryFn: ({ signal }) => api.getRecentPlays(MAX_RECENT_PLAYS, signal),
         enabled: Boolean(user),
     });
 }
@@ -34,7 +36,8 @@ export function useListeningStatistics(query: StatisticsPeriodQuery) {
     return useQuery({
         ...ALWAYS_FRESH,
         queryKey: queryKeys.listeningStatistics(user?.id, query, timezone),
-        queryFn: () => api.getListeningStatistics(query, timezone),
+        queryFn: ({ signal }) =>
+            api.getListeningStatistics(query, timezone, signal),
         enabled: Boolean(user),
     });
 }

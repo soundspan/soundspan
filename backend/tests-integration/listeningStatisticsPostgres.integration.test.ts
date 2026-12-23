@@ -6,7 +6,10 @@ import playsRouter from "../src/routes/plays";
 import { getListeningStatistics } from "../src/services/listeningStatistics";
 import { recordPlay } from "../src/services/playRecorder";
 import type { StatisticsRequest } from "../src/services/listeningStatistics/statisticsPeriod";
+import { config } from "../src/config";
 import { prisma } from "../src/utils/db";
+import { encrypt } from "../src/utils/encryption";
+import { invalidateSystemSettingsCache } from "../src/utils/systemSettings";
 import {
     applyScaleMigrations,
     createScaleDatabase,
@@ -58,6 +61,7 @@ async function seedCatalog(): Promise<void> {
     for (const [id, outboundStatus] of [
         ["peer-on", "ACTIVE"],
         ["peer-off", "OFFLINE"],
+        ["peer-unpaired", "ACTIVE"],
     ] as const) {
         await prisma.federationPeer.create({
             data: {
@@ -66,10 +70,30 @@ async function seedCatalog(): Promise<void> {
                 direction: "CONSUMER",
                 scopes: ["library:read"],
                 outboundStatus,
+                baseUrl: "https://peer.example",
+                outboundToken: "test-token",
                 createdById: "alice",
             },
         });
     }
+}
+
+/** Connects Alice to TIDAL, or disconnects her. */
+async function setTidalConnected(connected: boolean): Promise<void> {
+    await prisma.systemSettings.upsert({
+        where: { id: "default" },
+        create: { id: "default", tidalEnabled: true },
+        update: { tidalEnabled: true },
+    });
+    const tidalOAuthJson = connected
+        ? encrypt(JSON.stringify({ access_token: "test" }))
+        : null;
+    await prisma.userSettings.upsert({
+        where: { userId: "alice" },
+        create: { userId: "alice", tidalOAuthJson },
+        update: { tidalOAuthJson },
+    });
+    invalidateSystemSettingsCache();
 }
 
 async function seedTracks(...tracks: TrackSeed[]): Promise<void> {
@@ -163,6 +187,10 @@ describeWithPostgres("listening statistics PostgreSQL behavior", () => {
         admin = await createScaleDatabase(url!, databaseName!);
         await applyScaleMigrations(process.env.DATABASE_URL!);
         await seedCatalog();
+        await prisma.federationPeer.update({
+            where: { id: "peer-unpaired" },
+            data: { outboundToken: "" },
+        });
     });
 
     beforeEach(async () => {
@@ -171,6 +199,8 @@ describeWithPostgres("listening statistics PostgreSQL behavior", () => {
         await prisma.track.deleteMany();
         await prisma.trackTidal.deleteMany();
         await prisma.trackYtMusic.deleteMany();
+        await setTidalConnected(true);
+        config.features.federation = true;
     });
 
     afterAll(async () => {
@@ -368,6 +398,121 @@ describeWithPostgres("listening statistics PostgreSQL behavior", () => {
         });
         expect(result.top.artists).toEqual([
             expect.objectContaining({ name: "Artist", plays: 4 }),
+        ]);
+    });
+
+    it("plays only what this listener can stream", async () => {
+        await seedTracks(
+            peerTrack("unpaired", "peer-unpaired"),
+            peerTrack("paired", "peer-on"),
+            { id: "local" },
+        );
+        await seedTidal("alone-row", 41);
+        await seedTidal("mapped-row", 42);
+        await prisma.trackMapping.create({
+            data: {
+                trackId: "local",
+                trackTidalId: "mapped-row",
+                confidence: 1,
+                source: "isrc",
+            },
+        });
+        await playTidal("alice", "alone-row", 41, "2026-06-01T10:00:00Z");
+        await playTidal("alice", "mapped-row", 42, "2026-06-02T10:00:00Z");
+        await playLibrary("alice", "unpaired", "2026-06-03T10:00:00Z");
+        await playLibrary("alice", "paired", "2026-06-04T10:00:00Z");
+        const playback = async () =>
+            (await statistics()).top.recordings.map(
+                ({ id, playback: { reason }, track }) => [
+                    id,
+                    reason,
+                    track?.id,
+                ],
+            );
+
+        expect(await playback()).toEqual([
+            ["library:paired", null, "paired"],
+            ["library:unpaired", "peer_offline", "unpaired"],
+            ["tidal:42", null, "tidal:42"],
+            ["tidal:41", null, "tidal:41"],
+        ]);
+
+        await setTidalConnected(false);
+        config.features.federation = false;
+        expect(await playback()).toEqual([
+            ["library:paired", "peer_offline", "paired"],
+            ["library:unpaired", "peer_offline", "unpaired"],
+            // The library copy stands in for the disconnected service.
+            ["tidal:42", null, "local"],
+            ["tidal:41", "provider_disconnected", "tidal:41"],
+        ]);
+    });
+
+    it("plays the edition that replaced a removed one", async () => {
+        const removedAt = new Date(0);
+        await seedTracks(
+            { id: "old-mbid", recordingMbid: "m", removedAt },
+            { id: "new-mbid", recordingMbid: "m", audioHash: "bridge" },
+            { id: "old-hash", audioHash: "h", removedAt },
+            { id: "new-hash", audioHash: "h" },
+            { id: "gone-too", audioHash: "h", removedAt },
+            { id: "lonely", audioHash: "x", removedAt },
+            { id: "bridged", audioHash: "bridge", removedAt },
+        );
+        await playLibrary("alice", "old-mbid", "2026-06-05T10:00:00Z");
+        await playLibrary("alice", "bridged", "2026-06-04T10:00:00Z");
+        await playLibrary("alice", "old-hash", "2026-06-03T10:00:00Z");
+        await playLibrary("alice", "lonely", "2026-06-02T10:00:00Z");
+
+        const result = await statistics();
+
+        expect(
+            result.top.recordings.map(({ id, plays, playback, track }) => [
+                id,
+                plays,
+                playback.isPlayable,
+                track?.id,
+            ]),
+        ).toEqual([
+            // An unplayed copy also joins the two copies it links.
+            ["library:bridged", 2, true, "new-mbid"],
+            ["library:old-hash", 1, true, "new-hash"],
+            ["library:lonely", 1, false, "lonely"],
+        ]);
+        // The listener has not played the new editions themselves.
+        expect(result.coverage).toEqual({ played: 0, total: 2 });
+    });
+
+    it("counts albums by the copy that was played", async () => {
+        await prisma.album.create({
+            data: {
+                id: "compilation",
+                rgMbid: "compilation",
+                title: "Compilation",
+                artistId: "artist",
+                primaryType: "Album",
+            },
+        });
+        await seedTracks(
+            { id: "original", recordingMbid: "m" },
+            { id: "again", recordingMbid: "m", albumId: "compilation" },
+        );
+        await playLibrary("alice", "original", "2026-06-01T10:00:00Z");
+        await playLibrary(
+            "alice",
+            "again",
+            "2026-06-02T10:00:00Z",
+            "2026-06-03T10:00:00Z",
+        );
+
+        const result = await statistics();
+
+        expect(result.totals).toMatchObject({ recordings: 1, albums: 2 });
+        expect(
+            result.top.albums.map(({ albumId, plays }) => [albumId, plays]),
+        ).toEqual([
+            ["compilation", 2],
+            ["album", 1],
         ]);
     });
 

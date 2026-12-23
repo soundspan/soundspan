@@ -1,11 +1,12 @@
 import type { Prisma } from "@prisma/client";
 import {
     HISTORY_TRACK_INCLUDE,
+    toHistoryLibraryTrack,
     toHistoryTrackShape,
 } from "../playHistoryTrack";
+import type { PlaybackAvailability } from "../playbackBlock";
 import { parsePlayTrackKey, playTrackKey } from "../playTrackKey";
 import {
-    normalizeLocalTrack,
     normalizeTidalTrack,
     normalizeYtMusicTrack,
 } from "../unifiedTrackResponse";
@@ -15,14 +16,13 @@ type TrackClient = Pick<
     "track" | "trackTidal" | "trackYtMusic"
 >;
 
-/** A track in the shape of `GET /api/plays`, plus the peer that shares it. */
-export type StatisticsTrack = ReturnType<typeof toHistoryTrackShape> & {
-    peer?: ReturnType<typeof normalizeLocalTrack>["peer"];
-};
+/** A track in the shape of `GET /api/plays`. */
+export type StatisticsTrack = ReturnType<typeof toHistoryTrackShape>;
 
 /** Loads the tracks behind a few track keys. Deleted tracks are left out. */
 export async function loadTracksByKey(
     client: TrackClient,
+    { playablePeerIds }: Pick<PlaybackAvailability, "playablePeerIds">,
     keys: readonly string[],
 ): Promise<Map<string, StatisticsTrack>> {
     const wanted = keys.map(parsePlayTrackKey);
@@ -55,12 +55,10 @@ export async function loadTracksByKey(
         },
     });
     return new Map<string, StatisticsTrack>([
-        ...local.map((row): [string, StatisticsTrack] => {
-            const track = normalizeLocalTrack(row);
-            const shape = toHistoryTrackShape(track, row.removedAt !== null);
-            const key = playTrackKey({ source: "local", trackId: row.id });
-            return [key, track.peer ? { ...shape, peer: track.peer } : shape];
-        }),
+        ...local.map((row): [string, StatisticsTrack] => [
+            playTrackKey({ source: "local", trackId: row.id }),
+            toHistoryLibraryTrack(row, playablePeerIds),
+        ]),
         ...tidal.map((row): [string, StatisticsTrack] => [
             playTrackKey({ source: "tidal", tidalTrackId: row.tidalId }),
             toHistoryTrackShape(normalizeTidalTrack(row)),

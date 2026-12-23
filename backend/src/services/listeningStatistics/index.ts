@@ -12,6 +12,8 @@ import {
     TRACK_BROWSE_WHERE,
     TRACK_VISIBLE_WHERE,
 } from "../../utils/librarySorting";
+import { loadPlaybackAvailability } from "../playbackAvailability";
+import type { PlaybackAvailability } from "../playbackBlock";
 import { resolveCopyPlays } from "./copyPlays";
 import { selectDiscoveries } from "./listeningInsights";
 import { buildListeningTrend } from "./listeningTrend";
@@ -45,13 +47,14 @@ async function loadListening(
     tx: Prisma.TransactionClient,
     userId: string,
     period: StatisticsPeriod,
+    availability: PlaybackAvailability,
 ): Promise<Listening> {
     const wholeHistory = { start: null, end: null };
     const allTallies = await loadPlayTallies(tx, userId, wholeHistory);
     const periodTallies = period.start
         ? await loadPlayTallies(tx, userId, period)
         : allTallies;
-    const catalog = await loadRecordingCatalog(tx, allTallies);
+    const catalog = await loadRecordingCatalog(tx, allTallies, availability);
     const { copies } = catalog;
     const groupOf = groupRecordings(copies.values(), catalog.mappedKeys);
     const { plays: allPlays } = resolveCopyPlays(catalog, allTallies);
@@ -73,16 +76,18 @@ async function loadStatistics(
     userId: string,
     request: StatisticsRequest,
     now: Date,
+    availability: PlaybackAvailability,
 ): Promise<ListeningStatistics> {
     await tx.$queryRaw`SELECT set_config('statement_timeout', ${String(STATEMENT_TIMEOUT_MS)}, true)`;
     const { timezone } = request;
     const calendar = createZoneCalendar(timezone);
     const period = resolveStatisticsPeriod(request, calendar, now);
     const days = await loadPlayCalendarDays(tx, userId, period, timezone);
-    const listening = await loadListening(tx, userId, period);
+    const listening = await loadListening(tx, userId, period, availability);
     const listed = selectListed(listening);
     const tracks = await loadTracksByKey(
         tx,
+        availability,
         [...listed.recordings, ...listed.discoveries].map(
             ({ copy }) => copy.key,
         ),
@@ -112,8 +117,9 @@ export async function getListeningStatistics(
     request: StatisticsRequest,
     now: Date,
 ): Promise<ListeningStatistics> {
+    const availability = await loadPlaybackAvailability(userId);
     return prisma.$transaction(
-        (tx) => loadStatistics(tx, userId, request, now),
+        (tx) => loadStatistics(tx, userId, request, now, availability),
         TRANSACTION_OPTIONS,
     );
 }

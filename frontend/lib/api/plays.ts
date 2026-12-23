@@ -136,14 +136,17 @@ export function WithPlays<TBase extends ApiClientConstructor>(Base: TBase) {
             });
         }
 
-        async getRecentPlays(limit = 50) {
-            return this.request<PlayHistoryEntry[]>(`/plays?limit=${limit}`);
+        async getRecentPlays(limit = 50, signal?: AbortSignal) {
+            return this.request<PlayHistoryEntry[]>(`/plays?limit=${limit}`, {
+                signal,
+            });
         }
 
         /** Count the listener's plays between local midnights of a time zone. */
         async getListeningStatistics(
             query: StatisticsPeriodQuery,
             timezone: string,
+            signal?: AbortSignal,
         ) {
             const params = new URLSearchParams({
                 period: query.period,
@@ -152,6 +155,7 @@ export function WithPlays<TBase extends ApiClientConstructor>(Base: TBase) {
             if (query.period === "year") params.set("year", `${query.year}`);
             return this.request<ListeningStatistics>(
                 `/plays/statistics?${params.toString()}`,
+                { signal },
             );
         }
 

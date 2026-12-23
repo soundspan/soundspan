@@ -1,5 +1,6 @@
 "use client";
 
+import { useId } from "react";
 import { CalendarDays, Play } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { ControlSelect } from "@/components/ui/ControlSelect";
@@ -7,6 +8,7 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import type { ListeningStatistics, StatisticsRecording } from "@/lib/api/plays";
 import type { Track } from "@/lib/audio-state-context";
 import { reviewYears } from "../historyRoute";
+import { useGroupListening } from "../hooks/useGroupListening";
 import { useListeningStatistics } from "../hooks/usePlayHistory";
 import { playableTracks } from "../playedTracks";
 import { countLabel, peakDatum, trendData } from "../statisticsViewModel";
@@ -32,11 +34,44 @@ interface RecapProps {
     onPlayAll: (tracks: Track[]) => void;
 }
 
+interface HighlightsProps {
+    tracks: Track[];
+    onPlayAll: (tracks: Track[]) => void;
+}
+
+/** Plays the ranking, but never into a Listen Together group. */
+function PlayHighlights({ tracks, onPlayAll }: HighlightsProps) {
+    const { isGroupListening, isGroupListeningNow } = useGroupListening();
+    const reasonId = useId();
+    if (tracks.length === 0) return null;
+    return (
+        <div className="mt-4">
+            <Button
+                variant="primary"
+                className="min-h-10"
+                disabled={isGroupListening}
+                aria-describedby={isGroupListening ? reasonId : undefined}
+                onClick={() => {
+                    if (!isGroupListeningNow()) onPlayAll(tracks);
+                }}
+            >
+                <Play className="mr-2 h-4 w-4 fill-current" />
+                Play highlights
+            </Button>
+            {isGroupListening && (
+                <p id={reasonId} className="mt-2 text-xs text-gray-400">
+                    Not available in Listen Together, because it would share
+                    your private ranking with the group.
+                </p>
+            )}
+        </div>
+    );
+}
+
 function RecapSummary({ year, statistics, onPlayAll }: RecapProps) {
     const { totals, top, trend } = statistics;
     const [artist] = top.artists;
     const busiest = peakDatum(trendData(trend));
-    const highlights = playableTracks(top.recordings);
     return (
         <Panel title={`Your ${year}`}>
             <ul className="space-y-2 text-sm text-gray-300">
@@ -57,16 +92,10 @@ function RecapSummary({ year, statistics, onPlayAll }: RecapProps) {
                     </li>
                 )}
             </ul>
-            {highlights.length > 0 && (
-                <Button
-                    variant="primary"
-                    className="mt-4 min-h-10"
-                    onClick={() => onPlayAll(highlights)}
-                >
-                    <Play className="mr-2 h-4 w-4 fill-current" />
-                    Play highlights
-                </Button>
-            )}
+            <PlayHighlights
+                tracks={playableTracks(top.recordings)}
+                onPlayAll={onPlayAll}
+            />
         </Panel>
     );
 }

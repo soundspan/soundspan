@@ -1108,6 +1108,7 @@
                 "services": [
                     "listeningStatistics/index.ts",
                     "playHistoryTrack.ts",
+                    "playbackAvailability.ts",
                     "playRecorder.ts",
                     "scrobbleForwarder.ts"
                 ],
@@ -1134,6 +1135,7 @@
                 "frontend": [
                     "historyViewModels.test.ts",
                     "myHistory.component.test.ts",
+                    "historyClearRequest.component.test.ts",
                     "playbackHistorySection.component.test.ts",
                     "playSession.test.ts",
                     "playRecorder.test.ts",

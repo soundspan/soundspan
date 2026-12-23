@@ -30,8 +30,8 @@ async function seedLibrary(database: Client): Promise<void> {
     `);
     // Every tenth recording also exists as a second copy with the same MBID.
     await database.query(
-        `INSERT INTO "Track" (id, "albumId", title, "trackNo", duration, "fileModified", "fileSize", "updatedAt", "recordingMbid")
-         SELECT 'track-' || n, 'album-' || (n % 8000), 'Track ' || n, 1, 240, now(), 1000, now(),
+        `INSERT INTO "Track" (id, "albumId", title, "trackNo", duration, "fileModified", "fileSize", "updatedAt", "audioHash", "recordingMbid")
+         SELECT 'track-' || n, 'album-' || (n % 8000), 'Track ' || n, 1, 240, now(), 1000, now(), 'sha256:' || n,
                 CASE WHEN n % 10 < 2 THEN 'mbid-' || (n / 10) END
          FROM generate_series(0, $1::int - 1) AS n`,
         [TRACK_COUNT],

@@ -13,10 +13,11 @@ import { z } from "zod";
 import { getListeningStatistics } from "../services/listeningStatistics";
 import {
     HISTORY_TRACK_INCLUDE,
+    toHistoryLibraryTrack,
     toHistoryTrackShape,
 } from "../services/playHistoryTrack";
+import { loadPlayablePeerIds } from "../services/playbackAvailability";
 import {
-    normalizeLocalTrack,
     normalizeTidalTrack,
     normalizeYtMusicTrack,
 } from "../services/unifiedTrackResponse";
@@ -546,7 +547,11 @@ router.post("/:playId/complete", async (req, res) => {
  *           maximum: 200
  *     responses:
  *       200:
- *         description: List of recent plays with track details
+ *         description: >-
+ *           List of recent plays with track details. A peer's track carries peer
+ *           with its current availability. A track that cannot be played carries
+ *           playback with isPlayable false and the reason track_removed or
+ *           peer_offline.
  *       401:
  *         description: Not authenticated
  */
@@ -567,20 +572,22 @@ router.get("/", async (req, res) => {
             },
         });
 
+        const hasPeerPlays = plays.some(({ track }) => track?.peerId);
+        const playablePeerIds = hasPeerPlays
+            ? await loadPlayablePeerIds()
+            : new Set<string>();
+
         res.json(
             plays
                 .map((play) => {
                     if (play.track) {
-                        const normalized = normalizeLocalTrack(
-                            play.track as any,
-                        );
                         return {
                             id: play.id,
                             playedAt: play.playedAt,
                             source: play.source,
-                            track: toHistoryTrackShape(
-                                normalized,
-                                Boolean(play.track.removedAt),
+                            track: toHistoryLibraryTrack(
+                                play.track,
+                                playablePeerIds,
                             ),
                         };
                     }

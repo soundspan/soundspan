@@ -225,6 +225,8 @@ Individual assignments and backfills use the same score writer. Each transaction
 | `backend/src/services/outboundAddressPolicy.ts` | Shared outbound IP address classification policy |
 | `backend/src/services/outboundUrlSafety.ts` | Core |
 | `backend/src/services/pinnedLookup.ts` | Per-connection DNS lookup restricted to one host and its approved addresses |
+| `backend/src/services/playbackAvailability.ts` | Providers and peers that one listener can stream from now |
+| `backend/src/services/playbackBlock.ts` | Pure reasons and messages for tracks that cannot be played now |
 | `backend/src/services/playHistoryTrack.ts` | Track shape shared by the play history and listening statistics responses |
 | `backend/src/services/playRecorder.ts` | Only writer of `Play` rows: metadata snapshots, idempotent plays, single-scrobble completion |
 | `backend/src/services/playTrackKey.ts` | Track identity stored with each play |

@@ -1,3 +1,4 @@
+import { PLAYBACK_BLOCK_MESSAGES } from "../playbackBlock";
 import {
     assessDataQuality,
     countPlayedLibraryRecordings,
@@ -26,10 +27,7 @@ const TOP_COUNT = 10;
 const DISCOVERY_COUNT = 5;
 
 const UNPLAYABLE_MESSAGES: Record<UnplayableReason, string> = {
-    track_removed:
-        "Playback is unavailable because this track was removed from the library.",
-    peer_offline:
-        "Playback is unavailable while the server that shares this track is offline.",
+    ...PLAYBACK_BLOCK_MESSAGES,
     recording_deleted:
         "Playback is unavailable because this track no longer exists.",
 };
@@ -149,7 +147,7 @@ export function toListeningStatistics(facts: {
     const toRecording = (recording: RankedRecording) =>
         toStatisticsRecording(recording, tracks);
     const artists = rankArtists(recordings);
-    const albums = rankAlbums(recordings);
+    const albums = rankAlbums(copies, plays);
     return {
         period: {
             kind: request.period,

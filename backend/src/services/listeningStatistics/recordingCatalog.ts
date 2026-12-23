@@ -1,5 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { chunkArray } from "../../utils/async";
+import { TRACK_VISIBLE_WHERE } from "../../utils/librarySorting";
+import type { PlaybackAvailability } from "../playbackBlock";
 import { parsePlayTrackKey, playTrackKey } from "../playTrackKey";
 import type { GoneTrackTally, PlayTallies } from "./playTallies";
 import type { RecordingCopy } from "./recordingCopy";
@@ -19,7 +21,16 @@ type CatalogClient = Pick<
     "track" | "trackTidal" | "trackYtMusic" | "trackMapping"
 >;
 
-/** Every copy that a listener played, and what links copies together. */
+/** A listener's copies while they load, and what the listener can stream. */
+interface CopyStore {
+    copies: Map<string, RecordingCopy>;
+    availability: PlaybackAvailability;
+}
+
+/**
+ * Every copy that a listener played, the library copies that can replace one,
+ * and what links copies together.
+ */
 export interface RecordingCatalog {
     copies: Map<string, RecordingCopy>;
     /** Track keys that one trusted provider mapping links. */
@@ -87,7 +98,7 @@ async function loadInBatches<Id, Row>(
 
 async function addLibraryCopies(
     client: CatalogClient,
-    copies: Map<string, RecordingCopy>,
+    { copies, availability }: CopyStore,
     trackIds: Iterable<string>,
 ): Promise<void> {
     const rows = await loadInBatches(trackIds, (batch) =>
@@ -97,14 +108,14 @@ async function addLibraryCopies(
         }),
     );
     for (const row of rows) {
-        const copy = toLibraryCopy(row);
+        const copy = toLibraryCopy(row, availability);
         copies.set(copy.key, copy);
     }
 }
 
 async function addTidalCopies(
     client: CatalogClient,
-    copies: Map<string, RecordingCopy>,
+    { copies, availability }: CopyStore,
     { tidalRowIds, tidalTrackIds }: WantedTracks,
 ): Promise<Map<string, string>> {
     const select = {
@@ -135,14 +146,14 @@ async function addTidalCopies(
             tidalTrackId: row.tidalId,
         });
         keys.set(row.id, key);
-        copies.set(key, toProviderCopy(key, "tidal", row));
+        copies.set(key, toProviderCopy(key, "tidal", row, availability));
     }
     return keys;
 }
 
 async function addYoutubeCopies(
     client: CatalogClient,
-    copies: Map<string, RecordingCopy>,
+    { copies, availability }: CopyStore,
     { youtubeRowIds, youtubeVideoIds }: WantedTracks,
 ): Promise<Map<string, string>> {
     const select = {
@@ -173,7 +184,7 @@ async function addYoutubeCopies(
             youtubeVideoId: row.videoId,
         });
         keys.set(row.id, key);
-        copies.set(key, toProviderCopy(key, "youtube", row));
+        copies.set(key, toProviderCopy(key, "youtube", row, availability));
     }
     return keys;
 }
@@ -249,6 +260,44 @@ function linkedTrackIds(
     return linked;
 }
 
+/**
+ * Adds visible library copies that share a MusicBrainz recording id or an
+ * audio hash with a copy already loaded. They let a replaced edition play, and
+ * join copies that only an unplayed one connects.
+ */
+async function addLibraryAlternatives(
+    client: CatalogClient,
+    store: CopyStore,
+): Promise<void> {
+    const loaded = [...store.copies.values()];
+    const find = (identity: Prisma.TrackWhereInput) =>
+        client.track.findMany({
+            where: { ...TRACK_VISIBLE_WHERE, ...identity },
+            select: { id: true },
+        });
+    const mbids = new Set(
+        loaded.map((copy) => copy.recordingMbid).filter(isPresent),
+    );
+    const hashes = new Set(
+        loaded.map((copy) => copy.audioHash).filter(isPresent),
+    );
+    const rows = [
+        ...(await loadInBatches(mbids, (batch) =>
+            find({ recordingMbid: { in: batch } }),
+        )),
+        ...(await loadInBatches(hashes, (batch) =>
+            find({ audioHash: { in: batch } }),
+        )),
+    ];
+    const missing = rows
+        .map(({ id }) => id)
+        .filter(
+            (trackId) =>
+                !store.copies.has(playTrackKey({ source: "local", trackId })),
+        );
+    await addLibraryCopies(client, store, new Set(missing));
+}
+
 function addGoneCopies(
     copies: Map<string, RecordingCopy>,
     gone: readonly GoneTrackTally[],
@@ -268,19 +317,22 @@ function addGoneCopies(
 export async function loadRecordingCatalog(
     client: CatalogClient,
     tallies: PlayTallies,
+    availability: PlaybackAvailability,
 ): Promise<RecordingCatalog> {
     const wanted = collectWantedTracks(tallies);
     const copies = new Map<string, RecordingCopy>();
-    await addLibraryCopies(client, copies, wanted.trackIds);
-    const tidalKeys = await addTidalCopies(client, copies, wanted);
-    const youtubeKeys = await addYoutubeCopies(client, copies, wanted);
+    const store = { copies, availability };
+    await addLibraryCopies(client, store, wanted.trackIds);
+    const tidalKeys = await addTidalCopies(client, store, wanted);
+    const youtubeKeys = await addYoutubeCopies(client, store, wanted);
     const mappings = await loadMappings(
         client,
         wanted.trackIds,
         tidalKeys.keys(),
         youtubeKeys.keys(),
     );
-    await addLibraryCopies(client, copies, linkedTrackIds(copies, mappings));
+    await addLibraryCopies(client, store, linkedTrackIds(copies, mappings));
+    await addLibraryAlternatives(client, store);
     addGoneCopies(copies, tallies.gone);
     return {
         copies,
