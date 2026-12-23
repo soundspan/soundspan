@@ -102,25 +102,25 @@ export async function loadTasteHints(
     };
 }
 
-/** Visible tracks that can start playing now. */
-export function selectableTrackWhere(): Prisma.TrackWhereInput {
+/** Visible tracks that can start playing now, from peers too unless excluded. */
+export function selectableTrackWhere(
+    includePeers = config.features.federation,
+): Prisma.TrackWhereInput {
     return {
         ...TRACK_VISIBLE_WHERE,
-        AND: [
-            ...TRACK_BROWSE_WHERE.AND,
-            trackPlayableNowWhere(config.features.federation),
-        ],
+        AND: [...TRACK_BROWSE_WHERE.AND, trackPlayableNowWhere(includePeers)],
     };
 }
 
 async function loadArtistLanes(
     client: RadioSelectionClient,
     artistIds: string[],
+    includePeers: boolean,
 ): Promise<string[][]> {
     if (artistIds.length === 0) return [];
     const rows = await client.track.findMany({
         where: {
-            ...selectableTrackWhere(),
+            ...selectableTrackWhere(includePeers),
             album: {
                 ...TRACK_VISIBLE_WHERE.album,
                 artistId: { in: artistIds },
@@ -144,8 +144,9 @@ async function loadGenreLanes(
     userId: string,
     genres: string[],
     limit: number,
+    includePeers: boolean,
 ): Promise<string[][]> {
-    const eligible = Prisma.sql`${trackPlayableNowSql(config.features.federation)}
+    const eligible = Prisma.sql`${trackPlayableNowSql(includePeers)}
         AND ${notDislikedSql(userId)}`;
     const lanes: string[][] = [];
     // One at a time: each read scans the library and can share a transaction.
@@ -192,6 +193,8 @@ export interface TasteTrackSelection {
     weight?: number;
     /** Neutral track ids that fill the remaining share. */
     fillerIds?: string[];
+    /** Take the choices from local files only. */
+    localOnly?: boolean;
 }
 
 /**
@@ -204,12 +207,19 @@ export async function selectTasteTrackIds(
     client: RadioSelectionClient = prisma,
 ): Promise<string[]> {
     const { userId, choices, limit, weight = 1, fillerIds = [] } = selection;
-    const artistLanes = await loadArtistLanes(client, choices.artistIds);
+    const includePeers =
+        config.features.federation && selection.localOnly !== true;
+    const artistLanes = await loadArtistLanes(
+        client,
+        choices.artistIds,
+        includePeers,
+    );
     const genreLanes = await loadGenreLanes(
         client,
         userId,
         choices.genres,
         limit,
+        includePeers,
     );
     const lanes = [...artistLanes, ...genreLanes].map((lane) =>
         sampleUniform(lane, limit * LANE_DEPTH),

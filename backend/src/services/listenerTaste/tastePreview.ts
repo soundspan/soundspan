@@ -45,6 +45,18 @@ function toPreviewTrack(row: PreviewRow) {
 }
 
 /**
+ * Load playback payloads for library tracks in the order of `trackIds`. Tracks
+ * that left the visible library are skipped.
+ */
+export async function loadPlayableTracks(trackIds: string[]) {
+    if (trackIds.length === 0) return [];
+    const order = new Map(trackIds.map((id, index) => [id, index]));
+    const rows = await loadPreviewRows(trackIds);
+    rows.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
+    return rows.map(toPreviewTrack);
+}
+
+/**
  * Resolve choices to artist ids. A saved row counts only when it belongs to
  * this listener. An unknown or unavailable artist adds nothing.
  */
@@ -82,12 +94,8 @@ export async function previewTasteTracks(
         },
         limit: TASTE_PREVIEW_LIMIT,
     });
-    if (ids.length === 0) return [];
-    const order = new Map(ids.map((id, index) => [id, index]));
-    const rows = await loadPreviewRows(ids);
-    rows.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
     return separateArtists(
-        rows.map(toPreviewTrack),
+        await loadPlayableTracks(ids),
         (track) => track.artist.id ?? track.id,
     );
 }

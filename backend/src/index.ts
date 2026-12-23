@@ -31,6 +31,7 @@ import socialRoutes from "./routes/social";
 import systemSettingsRoutes from "./routes/systemSettings";
 import listeningStateRoutes from "./routes/listeningState";
 import listeningPreferencesRoutes from "./routes/listeningPreferences";
+import stationRoutes from "./routes/station";
 import playbackStateRoutes from "./routes/playbackState";
 import offlineRoutes from "./routes/offline";
 import playlistsRoutes from "./routes/playlists";
@@ -318,6 +319,7 @@ app.use("/api/social", apiLimiter, socialRoutes);
 app.use("/api/system-settings", adminSurfaceLimiter, systemSettingsRoutes);
 app.use("/api/listening-state", apiLimiter, listeningStateRoutes);
 app.use("/api/listening-preferences", apiLimiter, listeningPreferencesRoutes);
+app.use("/api/station", apiLimiter, stationRoutes);
 // Playback-state routes use their dedicated high-volume limiter before auth.
 app.use("/api/playback-state", playbackStateRoutes);
 app.use("/api/offline", apiLimiter, offlineRoutes);
