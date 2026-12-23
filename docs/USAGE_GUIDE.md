@@ -50,6 +50,20 @@ Select `Skip` on the card, or `Skip for now` on the page, to hide the card on al
 
 `Reset` clears your saved choices. It does not bring the card back.
 
+### Blending songs with Alchemy
+
+Alchemy on the Vibe Map finds songs that match a mix of songs you pick. You can also add songs with a sound you want to avoid.
+
+1. Click or tap a song on the map. The song plays and the Travel panel opens.
+2. Press `Add to blend`. With a keyboard, you can `Ctrl`-click or `⌘`-click a song instead.
+3. Click or tap more songs. A blend takes 2 to 10 songs.
+4. Choose `More like` or `Less like` for each song. At least one song must be set to `More like`.
+5. Move a song's slider to change how much it counts.
+6. Press `Blend`.
+7. Press `Play blend` to play the results.
+
+The songs you picked never appear in the results. When you change a song, a slider or a direction, the results clear and you blend again. `Less like` affects only this blend. It does not dislike the song or change your recommendations. If the songs on one side cancel each other out, or a song has no vibe data yet, the panel says so and what to change.
+
 ### Sharing a song
 
 Every track's menu has `Copy link to song`. The link opens the album page with that song highlighted and starts playing it. On a brand-new device the browser may ask for one tap before audio starts.
