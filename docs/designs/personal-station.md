@@ -29,9 +29,9 @@ A personal station is a queue that keeps going. It mixes songs the listener know
 
 Except for the last-played and provider lanes, each lane reads tracks that can play now, are not disliked, were not served, and were not played in 24 hours. The fallback runs until four usable candidates exist per requested song, or for five pages of 100. When fewer usable candidates than requested songs remain, a second pass adds recent songs. Offline peers and disliked songs therefore cannot hide a shortage.
 
-Copies of one recording collapse into one candidate. The evidence is `dedupOfTrackId`, an active `TrackMapping` (one that joins TIDAL and YouTube Music without a library track also counts), `recordingMbid` or `audioHash`, directly or through another copy. Titles are never evidence, so live versions and remixes stay separate. The local copy wins, then a peer, then a provider.
+Copies of one recording collapse into one candidate. The evidence is `dedupOfTrackId`, an active `TrackMapping` (one that joins TIDAL and YouTube Music without a library track also counts), `recordingMbid` or `audioHash`, directly or through another copy. The server follows stored links for up to three rounds, also through copies outside the pool. Deduplication, dislikes and repeat checks use the same complete identities. Titles are never evidence, so live versions and remixes stay separate. The local copy wins, then a peer, then a provider.
 
-A disliked recording leaves the pool before ranking. The check covers all its copies, removed and hidden ones too. It follows stored links for up to three rounds, also through copies outside the pool. A like at least as recent as the dislike wins for the same track.
+A disliked recording leaves the pool before ranking. The check covers all its copies, removed and hidden ones too. A like at least as recent as the dislike wins for the same track.
 
 ## Ranking
 
@@ -54,7 +54,7 @@ Each level only fills places that the levels before it left open.
 | `artist_cap` | Raise the artist cap one song at a time. |
 | `repeats` | Allow repeats, except the most recent 20 songs or half the pool, whichever is smaller. Songs heard longest ago come first. |
 
-`exhausted: true` means that no eligible song exists. No level brings back a disliked recording.
+`exhausted: true` means that no eligible song exists. When a source failed and nothing else can play, the server answers a retryable 503 instead. No level brings back a disliked recording.
 
 ## Player session
 

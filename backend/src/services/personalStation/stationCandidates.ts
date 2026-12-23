@@ -4,7 +4,7 @@ import {
     calculateEnhancedArousal,
     hasReliableEnhanced,
 } from "../radioVibeEngine";
-import { groupByRecording, hasAnyKey } from "./recordingIdentity";
+import { groupByRecording } from "./recordingIdentity";
 import type { StationCandidate, StationTrackSource } from "./stationTypes";
 
 /** Analysis columns that describe the energy of a track. */
@@ -72,18 +72,5 @@ export function mergeRecordings(
         suppressedIds: candidates
             .map(({ id }) => id)
             .filter((id) => !kept.has(id)),
-    };
-}
-
-/** Candidates split by whether any copy of the recording is disliked. */
-export function splitDisliked(
-    candidates: readonly StationCandidate[],
-    dislikedKeys: ReadonlySet<string>,
-): { allowed: StationCandidate[]; disliked: StationCandidate[] } {
-    const isDisliked = (candidate: StationCandidate) =>
-        hasAnyKey(candidate, dislikedKeys);
-    return {
-        allowed: candidates.filter((candidate) => !isDisliked(candidate)),
-        disliked: candidates.filter(isDisliked),
     };
 }

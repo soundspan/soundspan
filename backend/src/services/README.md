@@ -44,7 +44,7 @@ WARNING: Do not feed the hints to Discover Weekly or to any other path that can 
 
 ## Personal station
 
-`backend/src/services/personalStation/personalStation.ts` serves the next batch. `stationPool.ts` coordinates the reads in `stationLibrary.ts`, `stationProviders.ts`, `stationHistory.ts` and `stationDislikes.ts`. `stationRanker.ts`, `stationBaseline.ts`, `stationCandidates.ts` and `recordingIdentity.ts` are pure. [The design](../../../docs/designs/personal-station.md) lists the pool, the ranking, the relaxation order and the rollout thresholds.
+`backend/src/services/personalStation/personalStation.ts` serves the next batch. `stationPool.ts` coordinates the reads in `stationLibrary.ts`, `stationProviders.ts`, `stationHistory.ts`, `stationDislikes.ts` and `recordingLinks.ts`. `stationRanker.ts`, `stationBaseline.ts`, `stationCandidates.ts` and `recordingIdentity.ts` are pure. [The design](../../../docs/designs/personal-station.md) lists the pool, the ranking, the relaxation order and the rollout thresholds.
 
 WARNING: Station pools are private to one listener. Do not store them in `libraryRadioCache.ts`.
 

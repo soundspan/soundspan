@@ -17,8 +17,10 @@ jest.mock("../../middleware/auth", () => ({
         next();
     },
 }));
+class MockUnavailableError extends Error {}
 jest.mock("../../services/personalStation/personalStation", () => ({
     nextStationTracks,
+    StationSourcesUnavailableError: MockUnavailableError,
 }));
 jest.mock("../../services/personalStation/stationSettings", () => ({
     loadStationTuning,
@@ -89,6 +91,14 @@ describe("next batch", () => {
             recentTracks,
             recentArtists: ["A"],
         });
+    });
+
+    it("asks for another try when sources failed", async () => {
+        nextStationTracks.mockRejectedValue(new MockUnavailableError());
+        const reply = await postNext({ limit: 1 });
+        expect(reply.status).toBe(503);
+        expect(reply.get("Retry-After")).toBe("5");
+        expect(reply.body.code).toBe("STATION_SOURCES_UNAVAILABLE");
     });
 
     it("needs only a limit", async () => {

@@ -6,8 +6,12 @@
  */
 import { logger as rootLogger } from "../../utils/logger";
 import { hasAnyKey } from "./recordingIdentity";
-import { mergeRecordings, splitDisliked } from "./stationCandidates";
-import { loadDislikedKeys } from "./stationDislikes";
+import {
+    createRecordingResolver,
+    type RecordingResolver,
+} from "./recordingLinks";
+import { mergeRecordings } from "./stationCandidates";
+import { withoutDisliked } from "./stationDislikes";
 import {
     loadLeastPlayedLane,
     loadLikedLane,
@@ -60,8 +64,7 @@ export interface StationPool {
     payloads: ProviderLane["payloads"];
     /** Copies left out because another copy of the recording stayed. */
     suppressedIds: Set<string>;
-    /** Identities of disliked recordings found so far. */
-    dislikedKeys: Set<string>;
+    recordings: RecordingResolver;
 }
 
 async function orWhenFailed<T>(
@@ -115,25 +118,14 @@ async function admit(
     pool: StationPool,
     rows: readonly StationCandidate[],
 ): Promise<StationPool> {
-    const merged = mergeRecordings([...pool.candidates, ...rows]);
-    const found = await loadDislikedKeys(userId, merged.candidates);
-    const { allowed, disliked } = splitDisliked(
-        merged.candidates,
-        new Set([...pool.dislikedKeys, ...found]),
+    const { candidates, suppressedIds } = mergeRecordings(
+        await pool.recordings.resolve([...pool.candidates, ...rows]),
     );
+    const allowed = await withoutDisliked(userId, candidates);
     return {
         ...pool,
         candidates: allowed.slice(0, STATION_POOL_LIMIT),
-        suppressedIds: new Set([
-            ...pool.suppressedIds,
-            ...merged.suppressedIds,
-        ]),
-        // Keep the links of dropped copies, so a later page cannot add another
-        // copy of the same recording.
-        dislikedKeys: new Set([
-            ...pool.dislikedKeys,
-            ...disliked.flatMap((track) => track.keys),
-        ]),
+        suppressedIds: new Set([...pool.suppressedIds, ...suppressedIds]),
     };
 }
 
@@ -184,7 +176,7 @@ export async function buildStationPool(
             candidates: [],
             payloads: providers.payloads,
             suppressedIds: new Set(),
-            dislikedKeys: new Set(),
+            recordings: createRecordingResolver(),
         },
         [...library, ...providers.candidates],
     );
