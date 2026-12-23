@@ -96,6 +96,8 @@ route file is intentionally incremental (per touched file), not a big-bang.
 | `backend/src/routes/mixes.ts`              | `/api/mixes`                                                                                          |
 | `backend/src/routes/notifications.ts`      | `/api/notifications`                                                                                  |
 | `backend/src/routes/offline.ts`            | `/api/offline`                                                                                        |
+| `backend/src/routes/offlineDevice.ts`      | Device transfer routes that `offline.ts` mounts under `/api/offline`                                  |
+| `backend/src/routes/offlineDeviceRequest.ts` | Device transfer request validation; not a router                                                    |
 | `backend/src/routes/onboarding.ts`         | `/api/onboarding`                                                                                     |
 | `backend/src/routes/openapiSupplement.ts`  | (doc-only: @openapi coverage for index.ts health/readiness and /api/docs.json endpoints; not mounted) |
 | `backend/src/routes/playbackState.ts`      | `/api/playback-state`                                                                                 |

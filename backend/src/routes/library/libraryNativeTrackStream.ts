@@ -5,7 +5,10 @@ import {
     type Quality,
 } from "../../services/audioStreaming";
 import { config } from "../../config";
-import { safeResolvePath } from "../../utils/safeResolvePath";
+import {
+    resolveMusicPath,
+    resolveServedFile,
+} from "../../services/localTrackFile";
 import { logger } from "../../utils/logger";
 import { AppError, ErrorCode } from "../../utils/errors";
 import {
@@ -23,42 +26,21 @@ async function streamNativeFile(input: {
     absolutePath: string;
     service: AudioStreamingService;
 }): Promise<void> {
-    try {
-        const streamFile = await input.service.getStreamFilePath(
-            input.track.id,
-            input.quality,
-            input.track.fileModified,
-            input.absolutePath,
-        );
-        await input.service.streamFileWithRangeSupport(
-            input.req,
-            input.res,
-            streamFile.filePath,
-            streamFile.mimeType,
-        );
-    } catch (error) {
-        if (
-            typeof error !== "object" ||
-            error === null ||
-            !("code" in error) ||
-            error.code !== ErrorCode.FFMPEG_NOT_FOUND ||
-            input.quality === "original"
-        ) {
-            throw error;
-        }
-        const original = await input.service.getStreamFilePath(
-            input.track.id,
-            "original",
-            input.track.fileModified,
-            input.absolutePath,
-        );
-        await input.service.streamFileWithRangeSupport(
-            input.req,
-            input.res,
-            original.filePath,
-            original.mimeType,
-        );
-    }
+    const streamFile = await resolveServedFile(
+        input.service,
+        {
+            trackId: input.track.id,
+            fileModified: input.track.fileModified,
+            absolutePath: input.absolutePath,
+        },
+        input.quality,
+    );
+    await input.service.streamFileWithRangeSupport(
+        input.req,
+        input.res,
+        streamFile.filePath,
+        streamFile.mimeType,
+    );
 }
 
 /** Streams a local library file with bounded transcode fallback. */
@@ -71,11 +53,7 @@ export async function serveNativeLibraryTrack(input: {
     if (!input.track.filePath) {
         return sendRouteError(input.res, 404, "Track not available");
     }
-    const normalizedPath = input.track.filePath.replace(/\\/g, "/");
-    const absolutePath = safeResolvePath(
-        config.music.musicPath,
-        normalizedPath,
-    );
+    const absolutePath = resolveMusicPath(input.track.filePath);
     if (!absolutePath) {
         log.warn("Rejected out-of-root stream path", {
             trackId: input.track.id,

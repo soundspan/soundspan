@@ -62,6 +62,7 @@ Individual assignments and backfills use the same score writer. Each transaction
 | `backend/src/services/curatedVibeMixDefinitions.ts` | Data-driven curated vibe mix catalog |
 | `backend/src/services/dataCache.ts` | Core |
 | `backend/src/services/deezer.ts` | Core |
+| `backend/src/services/deviceTrackFile.ts` | Describes local recordings to devices, reads verified parts and compares saved files |
 | `backend/src/services/discoverWeekly.ts` | Discover Weekly compatibility facade |
 | `backend/src/services/discoverWeekly/batchLifecycle.ts` | Discover Weekly batch transitions |
 | `backend/src/services/discoverWeekly/candidateSelection.ts` | Discover Weekly candidate eligibility |
@@ -189,6 +190,7 @@ Individual assignments and backfills use the same score writer. Each transaction
 | `backend/src/services/listenTogetherUserCleanup.ts` | Abortable fail-closed administrative user cleanup with historical and final cluster revocation sweeps |
 | `backend/src/services/listenTogetherUserEligibility.ts` | Transactional create/join and reconnect fences for pending user deletion |
 | `backend/src/services/listenTogetherUserQuiescence.ts` | Bounded per-group local mutation-tail barrier before administrative user cleanup |
+| `backend/src/services/localTrackFile.ts` | Served file of a local track, shared by playback and device transfers |
 | `backend/src/services/localTranscodeCache.ts` | Filesystem signatures, local cache hits and staged encoding |
 | `backend/src/services/lyrics.ts` | Core |
 | `backend/src/services/m3uParser.ts` | Core |
