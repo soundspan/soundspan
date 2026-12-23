@@ -104,11 +104,11 @@ async function openDevice(
 }
 
 async function openPhone(browser: Browser, states: DeviceStates, api: Api) {
-    const context = await browser.newContext({
-        viewport: { width: 390, height: 844 },
-    });
+    const context = await browser.newContext();
     const phone = await context.newPage();
     await openDevice(phone, states, false, api);
+    // The sign-in fixture looks for the desktop user menu.
+    await phone.setViewportSize({ width: 390, height: 844 });
     await expect(phone.getByText("No tracks in queue")).toBeVisible();
     return {
         context,
