@@ -1,21 +1,14 @@
 import { config } from "../config";
 import { prisma } from "../utils/db";
+import { STREAMABLE_PEER_WHERE } from "../utils/librarySorting";
 import type { PlaybackAvailability } from "./playbackBlock";
 import { loadRemoteLibraryAccess } from "./remoteLibrary/providers";
 
-/**
- * Loads the peers that can stream now. The conditions match
- * `routes/library/federationStreamPeer.ts`: an active peer with an address and
- * a token. `gt: ""` rejects both a missing and an empty value.
- */
+/** Loads the ids of the peers that can stream now. */
 export async function loadPlayablePeerIds(): Promise<ReadonlySet<string>> {
     if (!config.features.federation) return new Set();
     const peers = await prisma.federationPeer.findMany({
-        where: {
-            outboundStatus: "ACTIVE",
-            baseUrl: { gt: "" },
-            outboundToken: { gt: "" },
-        },
+        where: STREAMABLE_PEER_WHERE,
         select: { id: true },
     });
     return new Set(peers.map(({ id }) => id));
