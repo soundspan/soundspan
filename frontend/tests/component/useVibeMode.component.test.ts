@@ -531,8 +531,12 @@ test("alchemy drops shown results and a stale response when a direction changes"
     await h.act(() => h.latest().alchemy?.blend());
     await h.act(() => h.latest().alchemy?.setPolarity("t3", "more"));
     assert.equal(h.latest().alchemy?.loading, false);
-    await settleBlend(h, { tracks: [alchemyResult("stale")] });
+    await settleBlend(h, {
+        tracks: [alchemyResult("stale")],
+        directions: ["more", "less"],
+    });
     assert.deepEqual(h.latest().alchemy?.results, []);
+    assert.equal(h.latest().alchemy?.error, null);
     assert.equal(h.latest().alchemy?.hasBlended, false);
     await h.unmount();
 });
