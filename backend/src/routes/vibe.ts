@@ -41,13 +41,14 @@ import {
     fetchTrackEmbedding,
     findNearestAmongTracks,
     findNearestToEmbedding,
-    type NearestTrackRow,
 } from "../services/trackEmbeddings";
 import { getActiveSpace } from "../services/embeddingSpaces";
+import { handleAlchemy } from "./vibeAlchemy";
 import {
     parseJourneyRequest,
     parseVibeMapAnchorRequest,
 } from "./vibeJourneyRequest";
+import { formatNearestTrack } from "./vibeTrackPayload";
 import {
     sendRouteError,
     sendInternalRouteError,
@@ -323,34 +324,6 @@ router.get(
     requireAuth,
     asyncHandler(handleMapAnchorLookup),
 );
-
-function formatNearestTrack(row: NearestTrackRow) {
-    return {
-        id: row.id,
-        title: row.title,
-        distance: row.distance,
-        similarity: Math.max(0, 1 - row.distance / 2),
-        loudnessLufs: row.loudnessLufs ?? null,
-        truePeakDb: row.truePeakDb ?? null,
-        album: {
-            id: row.albumId,
-            title: row.albumTitle,
-            coverUrl: row.albumCoverUrl,
-            albumLoudnessLufs: row.albumLoudnessLufs ?? null,
-            albumTruePeakDb: row.albumTruePeakDb ?? null,
-        },
-        artist: { id: row.artistId, name: row.artistName },
-        // Mirrors GET /api/vibe/similar/:trackId's audioFeatures shape so the
-        // map/journey/path UI can render the same energy/valence/danceability/
-        // arousal readout for every track surface, not just similar-tracks.
-        audioFeatures: {
-            energy: row.energy,
-            valence: row.valence,
-            danceability: row.danceability,
-            arousal: row.arousal,
-        },
-    };
-}
 
 /**
  * Walk from a starting embedding toward a target embedding, one interpolation
@@ -644,29 +617,6 @@ async function computeTrackJourney(
     };
 }
 
-type AlchemyEmbeddingResult =
-    | { ok: true; embeddings: number[][] }
-    | { ok: false; missingTrackId: string };
-
-async function fetchAlchemyEmbeddings(
-    trackIds: string[],
-): Promise<AlchemyEmbeddingResult> {
-    const embeddings: number[][] = [];
-    for (const trackId of trackIds) {
-        const embedding = await fetchTrackEmbedding(trackId);
-        if (!embedding) return { ok: false, missingTrackId: trackId };
-        embeddings.push(embedding);
-    }
-    return { ok: true, embeddings };
-}
-
-function resolveAlchemyWeights(trackIds: string[], weights: unknown): number[] {
-    if (!Array.isArray(weights) || weights.length !== trackIds.length) {
-        return trackIds.map(() => 1);
-    }
-    return weights.map((weight) => Math.max(0, weight as number));
-}
-
 async function computeMoodJourney(
     fromTrackId: string,
     mood: MoodType,
@@ -852,121 +802,7 @@ router.get(
     }),
 );
 
-/**
- * @openapi
- * /api/vibe/alchemy:
- *   post:
- *     summary: Blend multiple tracks to discover new vibes
- *     description: Combines CLAP embeddings from multiple ingredient tracks with optional weights to find tracks matching the blended vibe.
- *     tags: [Vibe]
- *     security:
- *       - apiKeyAuth: []
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             required:
- *               - trackIds
- *             properties:
- *               trackIds:
- *                 type: array
- *                 items:
- *                   type: string
- *                 minItems: 2
- *                 maxItems: 10
- *                 description: Track IDs to blend
- *               weights:
- *                 type: array
- *                 items:
- *                   type: number
- *                 description: Optional per-track weights (defaults to equal)
- *               limit:
- *                 type: integer
- *                 default: 20
- *                 minimum: 1
- *                 maximum: 100
- *     responses:
- *       200:
- *         description: Tracks matching the blended vibe
- *       400:
- *         description: Fewer than 2 or more than 10 track IDs provided, or weights do not sum to a positive value
- *       404:
- *         description: One or more ingredient tracks lack embeddings
- *       401:
- *         description: Not authenticated
- */
-router.post(
-    "/alchemy",
-    requireAuth,
-    asyncHandler(async (req, res) => {
-        try {
-            const { trackIds, weights, limit: requestedLimit } = req.body;
-
-            if (!Array.isArray(trackIds) || trackIds.length < 2) {
-                return sendRouteError(
-                    res,
-                    400,
-                    "At least 2 track IDs are required for alchemy",
-                );
-            }
-
-            if (trackIds.length > 10) {
-                return sendRouteError(
-                    res,
-                    400,
-                    "Maximum 10 ingredient tracks allowed",
-                );
-            }
-
-            const limit = Math.min(Math.max(1, requestedLimit || 20), 100);
-
-            const embeddingResult = await fetchAlchemyEmbeddings(trackIds);
-            if (!embeddingResult.ok) {
-                return sendRouteError(
-                    res,
-                    404,
-                    `Track ${embeddingResult.missingTrackId} has no embedding`,
-                );
-            }
-            const effectiveWeights = resolveAlchemyWeights(trackIds, weights);
-
-            // Flooring negatives at 0 above still allows every weight to be 0 (e.g.
-            // [0, 0]), which makes blendEmbeddings divide by a zero totalWeight and
-            // fill the blended vector with NaN — pgvector rejects a NaN-bearing
-            // vector, so that request would otherwise reach findNearestToEmbedding
-            // and surface as an opaque 500. Reject it explicitly instead.
-            const weightSum = effectiveWeights.reduce((s, w) => s + w, 0);
-            if (!Number.isFinite(weightSum) || weightSum <= 0) {
-                return sendRouteError(
-                    res,
-                    400,
-                    "weights must sum to a positive value",
-                );
-            }
-
-            const blended = blendEmbeddings(
-                embeddingResult.embeddings,
-                effectiveWeights,
-            );
-            const nearest = await findNearestToEmbedding(
-                blended,
-                limit,
-                trackIds,
-            );
-
-            res.json({
-                ingredients: trackIds,
-                weights: effectiveWeights,
-                tracks: nearest.map(formatNearestTrack),
-            });
-        } catch (error: any) {
-            logger.error("Vibe alchemy error:", error);
-            sendInternalRouteError(res, "Failed to compute alchemy blend");
-        }
-    }),
-);
+router.post("/alchemy", requireAuth, asyncHandler(handleAlchemy));
 
 type SimilarTrack = Awaited<ReturnType<typeof findSimilarTracks>>[number];
 

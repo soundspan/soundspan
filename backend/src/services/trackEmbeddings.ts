@@ -392,14 +392,19 @@ export async function findNearestAmongTracks(
     return prisma.$queryRaw<Array<{ id: string; distance: number }>>(query);
 }
 
-/** Finds the closest browsable tracks to an embedding. */
+/**
+ * Finds the closest browsable tracks to an embedding. Pass `spaceId` when the
+ * embedding was built from vectors of a known space. The default is the active
+ * space.
+ */
 export async function findNearestToEmbedding(
     embedding: number[],
     limit: number,
     excludeIds: string[] = [],
+    spaceId?: string,
 ): Promise<NearestTrackRow[]> {
     const vector = toVectorLiteral(embedding);
-    const activeSpace = await getActiveSpace();
+    const resolvedSpaceId = spaceId ?? (await getActiveSpace()).id;
     if (excludeIds.length > 0) {
         return runAnnQuery<NearestTrackRow[]>(Prisma.sql`
             SELECT
@@ -416,7 +421,7 @@ export async function findNearestToEmbedding(
             JOIN "Artist" ar ON a."artistId" = ar.id
             WHERE t."removedAt" IS NULL
               AND ${TRACK_BROWSE_SQL}
-              AND te.space_id = ${activeSpace.id}
+              AND te.space_id = ${resolvedSpaceId}
               AND te.track_id != ALL(${excludeIds}::text[])
             ORDER BY te.embedding <=> ${vector}::vector
             LIMIT ${limit}
@@ -437,7 +442,7 @@ export async function findNearestToEmbedding(
         JOIN "Artist" ar ON a."artistId" = ar.id
         WHERE t."removedAt" IS NULL
           AND ${TRACK_BROWSE_SQL}
-          AND te.space_id = ${activeSpace.id}
+          AND te.space_id = ${resolvedSpaceId}
         ORDER BY te.embedding <=> ${vector}::vector
         LIMIT ${limit}
     `);

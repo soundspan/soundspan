@@ -141,6 +141,7 @@ test("TravelPanel renders compass, breadcrumb and on/off-map neighbours", async 
         setDirection: noop,
         navigate: noop,
         queue: noop,
+        addToBlend: noop,
         close: noop,
     };
     const html = renderToStaticMarkup(
@@ -175,6 +176,7 @@ test("TravelPanel shows the loading state", async () => {
         setDirection: noop,
         navigate: noop,
         queue: noop,
+        addToBlend: noop,
         close: noop,
     };
     const html = renderToStaticMarkup(
@@ -199,6 +201,7 @@ test("TravelPanel surfaces an error", async () => {
         setDirection: noop,
         navigate: noop,
         queue: noop,
+        addToBlend: noop,
         close: noop,
     };
     const html = renderToStaticMarkup(
@@ -324,6 +327,7 @@ test("AlchemyTray renders ingredients, weights, count and blend results", async 
                 title: "Ingredient One",
                 artist: "Ing One Artist",
                 weight: 1,
+                polarity: "more" as const,
                 onMap: true,
             },
             {
@@ -331,6 +335,7 @@ test("AlchemyTray renders ingredients, weights, count and blend results", async 
                 title: "Ingredient Two",
                 artist: "Ing Two Artist",
                 weight: 1.5,
+                polarity: "less" as const,
                 onMap: false,
             },
         ],
@@ -348,10 +353,12 @@ test("AlchemyTray renders ingredients, weights, count and blend results", async 
         ],
         loading: false,
         error: null,
-        canBlend: true,
+        hasBlended: true,
+        blendBlocker: null,
         quantiles: null,
         remove: noop,
         setWeight: noop,
+        setPolarity: noop,
         blend: noop,
         play: noop,
         clear: noop,
@@ -378,16 +385,19 @@ test("AlchemyTray disables Blend below two ingredients and shows an error", asyn
                 title: "Only One",
                 artist: "Solo",
                 weight: 1,
+                polarity: "more" as const,
                 onMap: true,
             },
         ],
         results: [],
         loading: false,
         error: "Couldn't blend those tracks",
-        canBlend: false,
+        hasBlended: false,
+        blendBlocker: "Add at least 2 tracks to blend.",
         quantiles: null,
         remove: noop,
         setWeight: noop,
+        setPolarity: noop,
         blend: noop,
         play: noop,
         clear: noop,
@@ -398,6 +408,8 @@ test("AlchemyTray disables Blend below two ingredients and shows an error", asyn
     assert.match(html, /1\/10/);
     assert.match(html, /disabled=""/); // Blend button disabled
     assert.match(html, /blend those tracks/); // apostrophe is HTML-escaped
+    assert.match(html, /role="alert"/);
+    assert.match(html, /Add at least 2 tracks to blend\./);
 });
 
 // --- NowPlayingCard -------------------------------------------------------
@@ -984,6 +996,7 @@ test("TravelPanel renders the library-calibrated percent + label when quantiles 
         setDirection: noop,
         navigate: noop,
         queue: noop,
+        addToBlend: noop,
         close: noop,
     };
     const html = renderToStaticMarkup(

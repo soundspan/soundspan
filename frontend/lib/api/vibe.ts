@@ -145,10 +145,21 @@ export function WithVibe<TBase extends ApiClientConstructor>(Base: TBase) {
             }>(`/vibe/path?from=${fromId}&to=${toId}&steps=${steps}`);
         }
 
-        async vibeAlchemy(trackIds: string[], weights?: number[], limit = 20) {
+        /**
+         * Blend tracks into matching results. Pass `directions` only when a
+         * track should push results away: with it the server validates the
+         * whole request strictly.
+         */
+        async vibeAlchemy(
+            trackIds: string[],
+            weights?: number[],
+            limit = 20,
+            directions?: Array<"more" | "less">,
+        ) {
             return this.request<{
                 ingredients: string[];
                 weights: number[];
+                directions?: Array<"more" | "less">;
                 tracks: Array<{
                     id: string;
                     title: string;
@@ -163,7 +174,7 @@ export function WithVibe<TBase extends ApiClientConstructor>(Base: TBase) {
                 }>;
             }>("/vibe/alchemy", {
                 method: "POST",
-                body: JSON.stringify({ trackIds, weights, limit }),
+                body: JSON.stringify({ trackIds, weights, limit, directions }),
             });
         }
 
