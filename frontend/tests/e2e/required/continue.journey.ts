@@ -1,4 +1,10 @@
-import { test, expect, type Page, type Route } from "@playwright/test";
+import {
+    test,
+    expect,
+    type Browser,
+    type Page,
+    type Route,
+} from "@playwright/test";
 import { fixtureApi, login, tracks } from "./browserFixture";
 import { advancing, mediaState, observePlayer, transport } from "./playback";
 
@@ -17,6 +23,8 @@ const label = "Continue from another device";
 /** Playback state keyed by device, shared by every browser context in the journey. */
 class DeviceStates {
     private readonly rows = new Map<string, Saved>();
+    /** Only a playing save makes a device eligible. A pause keeps what it had. */
+    private readonly played = new Set<string>();
 
     constructor(private readonly initial: Saved) {}
 
@@ -29,7 +37,9 @@ class DeviceStates {
     }
 
     private continueFor(device: string) {
-        const other = this.devices().find((id) => id !== device);
+        const other = this.devices().find(
+            (id) => id !== device && this.played.has(id),
+        );
         const saved = other ? this.rows.get(other) : undefined;
         if (!saved?.queue) return { status: "none" };
         return {
@@ -53,8 +63,11 @@ class DeviceStates {
         const device = request.headers()["x-playback-device-id"];
         if (new URL(request.url()).pathname.endsWith("/continue"))
             return route.fulfill({ json: this.continueFor(device) });
-        if (request.method() === "POST")
-            this.rows.set(device, request.postDataJSON());
+        if (request.method() === "POST") {
+            const saved: Saved = request.postDataJSON();
+            this.rows.set(device, saved);
+            if (saved.isPlaying) this.played.add(device);
+        }
         if (request.method() !== "GET")
             return route.fulfill({ json: { ok: true } });
         const saved =
@@ -90,10 +103,40 @@ async function openDevice(
     return api;
 }
 
+async function openPhone(browser: Browser, states: DeviceStates, api: Api) {
+    const context = await browser.newContext({
+        viewport: { width: 390, height: 844 },
+    });
+    const phone = await context.newPage();
+    await openDevice(phone, states, false, api);
+    await expect(phone.getByText("No tracks in queue")).toBeVisible();
+    return {
+        context,
+        phone,
+        dialog: phone.getByRole("dialog", { name: label }),
+    };
+}
+
+/** Play the repeated track until the player saves that it is playing, then pause it. */
+async function playAndPause(desktop: Page, states: DeviceStates, id: string) {
+    await transport(desktop, "Next track").click();
+    await advancing(desktop, first.id);
+    await expect
+        .poll(() => states.read(id), { timeout: 20_000 })
+        .toMatchObject({ isPlaying: true, currentIndex: 2 });
+    await transport(desktop, "Pause").click();
+    await expect.poll(() => states.read(id)?.isPlaying).toBe(false);
+    const paused = structuredClone(states.read(id));
+    expect(paused?.currentTime).toBeGreaterThan(9);
+    return paused;
+}
+
 test("a second device continues the paused occurrence without changing the first", async ({
     page: desktop,
     browser,
 }) => {
+    // The player saves playback every 15 seconds of the native clock.
+    test.setTimeout(60_000);
     const states = new DeviceStates({
         queue,
         trackId: second.id,
@@ -101,27 +144,19 @@ test("a second device continues the paused occurrence without changing the first
         currentTime: 0,
     });
     const api = await openDevice(desktop, states, true);
-    await transport(desktop, "Next track").click();
-    await advancing(desktop, first.id);
-    await desktop.getByRole("slider", { name: "Seek" }).press("PageUp");
-    await expect
-        .poll(async () => (await mediaState(desktop)).time)
-        .toBeGreaterThan(9);
-    await transport(desktop, "Pause").click();
+    await expect.poll(() => states.devices().length).toBe(1);
     const [desktopId] = states.devices();
-    await expect.poll(() => states.read(desktopId)?.isPlaying).toBe(false);
-    expect(states.read(desktopId)?.currentTime).toBeGreaterThan(9);
-    const paused = structuredClone(states.read(desktopId));
+    expect(states.read(desktopId)?.isPlaying).toBe(false);
 
-    const context = await browser.newContext({
-        viewport: { width: 390, height: 844 },
-    });
+    const { context, phone, dialog } = await openPhone(browser, states, api);
     try {
-        const phone = await context.newPage();
-        await openDevice(phone, states, false, api);
-        await expect(phone.getByText("No tracks in queue")).toBeVisible();
-        await phone.getByRole("button", { name: label }).click();
-        const dialog = phone.getByRole("dialog", { name: label });
+        const open = phone.getByRole("button", { name: label });
+        await open.click();
+        await expect(dialog.getByText(/No recent music queue/)).toBeVisible();
+        await dialog.getByRole("button", { name: "Cancel" }).click();
+
+        const paused = await playAndPause(desktop, states, desktopId);
+        await open.click();
         await expect(dialog.getByText(first.title)).toBeVisible();
         await dialog.getByRole("button", { name: "Continue here" }).click();
         await advancing(phone, first.id);

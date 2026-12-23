@@ -1319,3 +1319,39 @@ test("a group keeps its queue and marks its saves", async () => {
     await act(async () => player.read().controls.pause());
     assert.equal("listenTogether" in lastSave(), false);
 });
+
+test("a pause during a slow save is saved afterwards with the latest state", async () => {
+    await player.open("one");
+    await act(async () => player.read().controls.playTracks([track]));
+    const slow = Promise.withResolvers<null>();
+    api.savePlaybackState.mock.mockImplementation(() => slow.promise);
+    await act(async () => player.read().controls.pause());
+    await act(async () => player.read().controls.play());
+    const started = api.savePlaybackState.mock.callCount();
+    await act(async () => player.read().status.setCurrentTime(41));
+    await act(async () => player.read().controls.pause());
+    await act(async () => {
+        window.dispatchEvent(new Event("pagehide"));
+    });
+    assert.equal(api.savePlaybackState.mock.callCount(), started);
+    api.savePlaybackState.mock.mockImplementation(async () => null);
+    await act(async () => slow.resolve(null));
+    assert.equal(api.savePlaybackState.mock.callCount(), started + 1);
+    assert.equal(lastSave().isPlaying, false);
+    assert.equal(lastSave().currentTime, 41);
+});
+
+test("a queued pause cannot save under the next account", async () => {
+    await player.open("one");
+    await act(async () => player.read().controls.playTracks([track]));
+    const slow = Promise.withResolvers<null>();
+    api.savePlaybackState.mock.mockImplementation(() => slow.promise);
+    await act(async () => player.read().controls.pause());
+    await act(async () => {
+        window.dispatchEvent(new Event("pagehide"));
+    });
+    await player.open("two");
+    const saves = api.savePlaybackState.mock.callCount();
+    await act(async () => slow.resolve(null));
+    assert.equal(api.savePlaybackState.mock.callCount(), saves);
+});

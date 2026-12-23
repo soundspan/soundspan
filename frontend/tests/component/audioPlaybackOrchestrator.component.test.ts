@@ -4,8 +4,8 @@ import {
     type EpisodeQueueItem,
 } from "../../lib/queue-item";
 import {
-    claimPendingTrackStart,
     discardPendingTrackStart,
+    readPendingTrackStart,
     setPendingTrackStart,
 } from "../../lib/audio/pendingTrackStart";
 import * as realPlaybackRecoveryPolicy from "../../lib/audio-engine/playbackRecoveryPolicy";
@@ -2060,9 +2060,33 @@ test("selecting another occurrence discards a continued position", async () => {
     selectTrack(tracks, 1);
     engine.emit("load", { durationSec: 210 });
     await flushAsync();
-    assert.deepEqual(engine.seekCalls, []);
-    assert.equal(claimPendingTrackStart("engine", occurrence), null);
+    assert.ok(!engine.seekCalls.includes(87));
+    assert.equal(readPendingTrackStart(occurrence), null);
 });
+
+for (const loading of ["the continued load", "an earlier load"] as const)
+    test(`another occurrence selected during ${loading} starts at zero`, async () => {
+        const tracks = await openUsedPlayer();
+        const repeated = makeTrack(
+            loading === "an earlier load" ? "first" : "repeated",
+        );
+        if (loading === "the continued load") {
+            engine.emit("load", { durationSec: 210 });
+            await flushAsync();
+        }
+        const queue = [repeated, tracks[1], repeated];
+        setPendingTrackStart({ queue, index: 0, trackId: repeated.id }, 87);
+        audioState.queue = queue;
+        selectTrack(queue, 0);
+        await flushAsync();
+        // The same object keeps React from running the load effect again.
+        selectTrack(queue, 2);
+        await flushAsync();
+        engine.emit("load", { durationSec: 210 });
+        await flushAsync();
+        assert.deepEqual(engine.seekCalls, [0]);
+        assert.equal(playbackCalls.setCurrentTime.at(-1), 0);
+    });
 
 test("continuing a track that is still loading replaces its start position", async () => {
     const tracks = await openUsedPlayer();
@@ -2085,7 +2109,7 @@ test("a loaded track leaves no continued position for its next load", async () =
     setPendingTrackStart(occurrence, 87);
     audioState.queue = continued;
     selectTrack(continued, 0);
-    assert.equal(claimPendingTrackStart("engine", occurrence), null);
+    assert.equal(readPendingTrackStart(occurrence), null);
 });
 
 test("user pause during autoplay loading clears the load play intent", async () => {

@@ -334,6 +334,25 @@ test("joining a group before confirmation blocks the restore", async () => {
     assert.deepEqual(page.read().state.queue, []);
 });
 
+test("a preview from before a group needs a new lookup after leaving", async () => {
+    await press(LABEL);
+    assert.equal(hasButton("Continue here"), true);
+    group.isInGroup = true;
+    await page.render();
+    assert.match(text(), /You are in a Listen Together group/);
+    const fresh = Promise.withResolvers<ContinueLookup>();
+    lookup.mock.mockImplementation(() => fresh.promise);
+    group.isInGroup = false;
+    await page.render();
+    assert.match(text(), /Checking your other devices/);
+    assert.equal(hasButton("Continue here"), false);
+    await act(async () =>
+        fresh.resolve(available({ items: [item("n"), item("m")] })),
+    );
+    await press("Continue here");
+    assert.equal(page.read().state.currentTrack?.id, "m");
+});
+
 test("an active group is never looked up and unknown membership waits", async () => {
     group.isLoading = true;
     await page.render();

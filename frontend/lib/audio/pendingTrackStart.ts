@@ -1,29 +1,27 @@
-/** Player parts that each read a pending start once. */
-type StartReader = "engine" | "clock";
-
-interface QueueOccurrence {
+/** One selection of a queue entry. The same track can appear in several entries. */
+export interface QueueOccurrence {
     queue: readonly unknown[];
     index: number;
     trackId: string | null | undefined;
 }
 
-interface PendingStart extends QueueOccurrence {
-    seconds: number;
-    readers: Set<StartReader>;
+let pending: { occurrence: QueueOccurrence; seconds: number } | null = null;
+
+/** The only place that decides whether two selections are the same one. */
+function isSameOccurrence(left: QueueOccurrence, right: QueueOccurrence) {
+    return (
+        left.trackId === right.trackId &&
+        left.queue === right.queue &&
+        left.index === right.index
+    );
 }
 
-let pending: PendingStart | null = null;
-
-/** Start one queue occurrence at a saved position the next time it loads. */
+/** Start one queue occurrence at a saved position. It stays pending until the engine has loaded it. */
 export function setPendingTrackStart(
     occurrence: QueueOccurrence,
     seconds: number,
 ): void {
-    pending = {
-        ...occurrence,
-        seconds,
-        readers: new Set(["engine", "clock"]),
-    };
+    pending = { occurrence, seconds };
 }
 
 /** Forget a start that no load will use. */
@@ -31,33 +29,25 @@ export function discardPendingTrackStart(): void {
     pending = null;
 }
 
-/** Read the start once per reader. Selecting any other occurrence discards it. */
-export function claimPendingTrackStart(
-    reader: StartReader,
-    { queue, index, trackId }: QueueOccurrence,
-): number | null {
+/**
+ * Return where the live selection must start, or null when nothing is pending.
+ * Another track discards the start. Another occurrence of the same track
+ * starts at zero, because its load can already be moving to the old position.
+ */
+export function readPendingTrackStart(live: QueueOccurrence): number | null {
     if (!pending) return null;
-    if (
-        pending.queue !== queue ||
-        pending.index !== index ||
-        pending.trackId !== trackId
-    ) {
+    if (pending.occurrence.trackId !== live.trackId) {
         pending = null;
         return null;
     }
-    const { seconds, readers } = pending;
-    if (!readers.delete(reader)) return null;
-    if (readers.size === 0) pending = null;
-    return seconds;
+    if (!isSameOccurrence(pending.occurrence, live))
+        pending = { occurrence: live, seconds: 0 };
+    return pending.seconds;
 }
 
-/** Read a start set while its track was already loading. The clock was moved by the seek. */
-export function claimLoadingTrackStart(
-    trackId: string | null | undefined,
-): number | null {
-    if (!pending?.readers.has("engine") || pending.trackId !== trackId)
-        return null;
-    const { seconds } = pending;
+/** Read the start once the engine has loaded the track, then forget it. */
+export function settlePendingTrackStart(live: QueueOccurrence): number | null {
+    const seconds = readPendingTrackStart(live);
     pending = null;
     return seconds;
 }

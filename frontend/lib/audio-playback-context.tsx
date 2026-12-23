@@ -23,7 +23,7 @@ import { PLAYBACK_PROGRESS_SAVE_INTERVAL_MS } from "@/lib/playback-state-cadence
 import { resolveMachinePlaybackIntent } from "@/lib/playback-intent";
 import { notePlaybackIntent } from "@/lib/playback-intent-revision";
 import { isListenTogetherActiveOrPending } from "@/lib/listen-together-session";
-import { claimPendingTrackStart } from "@/lib/audio/pendingTrackStart";
+import { readPendingTrackStart } from "@/lib/audio/pendingTrackStart";
 import { buildSavedQueueWindow } from "@/lib/audio/savedQueueWindow";
 import { usePlaybackStorage } from "./playbackStorage";
 import type { YouTubeMusicRoute } from "./audio-engine/audioPlaybackTrackPolicy";
@@ -473,7 +473,7 @@ export function AudioPlaybackProvider({ children }: { children: ReactNode }) {
         );
         if (currentTrackEpoch === lastTrackResetEpochRef.current) return;
         lastTrackResetEpochRef.current = currentTrackEpoch;
-        const continuedAt = claimPendingTrackStart("clock", {
+        const continuedAt = readPendingTrackStart({
             queue: state.queue,
             index: state.currentIndex,
             trackId: state.currentTrack.id,
@@ -557,11 +557,20 @@ export function AudioPlaybackProvider({ children }: { children: ReactNode }) {
         audioStateRef.current = state;
     }, [state]);
     const progressSaveInFlightRef = useRef(false);
+    const forcedSaveQueuedRef = useRef(false);
+    const latestSaveRef = useRef<(force?: boolean) => Promise<void>>(
+        async () => {},
+    );
 
     const savePlaybackProgressToServer = useCallback(
         async (force = false) => {
             if (!isHydrated || !state.playbackType) return;
-            if (progressSaveInFlightRef.current || awaitingSelection()) return;
+            if (progressSaveInFlightRef.current) {
+                // A pause or page exit must not be lost behind a slow save.
+                forcedSaveQueuedRef.current ||= force;
+                return;
+            }
+            if (awaitingSelection()) return;
 
             const invocationSnapshot: PlaybackPersistenceSnapshot = {
                 playbackType: state.playbackType,
@@ -639,6 +648,10 @@ export function AudioPlaybackProvider({ children }: { children: ReactNode }) {
                 }
             } finally {
                 progressSaveInFlightRef.current = false;
+                if (forcedSaveQueuedRef.current) {
+                    forcedSaveQueuedRef.current = false;
+                    void latestSaveRef.current(true);
+                }
             }
         },
         [
@@ -654,6 +667,10 @@ export function AudioPlaybackProvider({ children }: { children: ReactNode }) {
             STORAGE_KEYS,
         ],
     );
+
+    useEffect(() => {
+        latestSaveRef.current = savePlaybackProgressToServer;
+    }, [savePlaybackProgressToServer]);
 
     // Persist playback position periodically while playing.
     useEffect(() => {

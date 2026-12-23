@@ -1,5 +1,4 @@
 import type { Track } from "@/lib/audio-state-context";
-import { isApiRecord } from "@/lib/api/responseFields";
 
 /** Why a saved entry cannot play for this listener. */
 export type SkipReason = "removed" | "peer_offline" | "provider_unavailable";
@@ -51,48 +50,12 @@ export interface ContinuePreview {
     } | null;
 }
 
-const SKIP_REASONS: readonly SkipReason[] = [
+/** Every reason to skip an entry, in display order. */
+export const SKIP_REASONS: readonly SkipReason[] = [
     "removed",
     "peer_offline",
     "provider_unavailable",
 ];
-
-function isContinueItem(value: unknown): value is ContinueItem {
-    return (
-        isApiRecord(value) &&
-        (value.availability === "available" ||
-            SKIP_REASONS.some((reason) => reason === value.availability)) &&
-        isApiRecord(value.track) &&
-        typeof value.track.id === "string" &&
-        typeof value.track.title === "string"
-    );
-}
-
-function isSnapshot(value: unknown): value is ContinueSnapshot {
-    return (
-        isApiRecord(value) &&
-        typeof value.lastPlayedAt === "string" &&
-        typeof value.currentTime === "number" &&
-        typeof value.isShuffle === "boolean" &&
-        (value.shuffleOrder === null || Array.isArray(value.shuffleOrder)) &&
-        Array.isArray(value.items) &&
-        value.items.every(isContinueItem) &&
-        typeof value.currentIndex === "number" &&
-        value.items[value.currentIndex] !== undefined
-    );
-}
-
-/** Reject a response that the player could not restore completely. */
-export function parseContinueLookup(value: unknown): ContinueLookup {
-    if (isApiRecord(value)) {
-        const { status, snapshot } = value;
-        if (status === "stale" || status === "unsupported" || status === "none")
-            return { status };
-        if (status === "available" && isSnapshot(snapshot))
-            return { status, snapshot };
-    }
-    throw new Error("Unexpected continue response");
-}
 
 function savedPlayOrder({ isShuffle, shuffleOrder, items }: ContinueSnapshot) {
     return isShuffle && shuffleOrder ? shuffleOrder : items.map((_, i) => i);

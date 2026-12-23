@@ -3,10 +3,10 @@ import { test } from "node:test";
 import {
     buildContinuePreview,
     formatPlayedAgo,
-    parseContinueLookup,
     type ContinueItem,
     type ContinueSnapshot,
 } from "../../lib/audio/continuePlan";
+import { parseContinueLookup } from "../../lib/audio/continueResponse";
 import { buildSavedQueueWindow } from "../../lib/audio/savedQueueWindow";
 
 function item(
@@ -115,27 +115,93 @@ test("a missing shuffle order stays unknown instead of being invented", () => {
     assert.deepEqual(start?.restore.shuffleOrder, []);
 });
 
-test("malformed responses are rejected before they reach the player", () => {
+const response = (value: unknown) =>
+    parseContinueLookup({ status: "available", snapshot: value });
+
+test("complete responses are accepted, including empty catalog text", () => {
     assert.deepEqual(parseContinueLookup({ status: "none" }), {
         status: "none",
     });
-    assert.equal(
-        parseContinueLookup({ status: "available", snapshot: snapshot() })
-            .status,
-        "available",
-    );
+    assert.equal(response(snapshot()).status, "available");
+    const tidal = item("tidal:7");
+    Object.assign(tidal.track, {
+        title: "",
+        displayTitle: null,
+        loudnessLufs: null,
+        streamSource: "tidal",
+        tidalTrackId: 7,
+        peer: { id: "peer", name: "Friend", online: false },
+    });
+    const items = [tidal, item("b")];
+    assert.equal(response(snapshot({ items })).status, "available");
+});
+
+test("malformed responses are rejected before they reach the player", () => {
     for (const value of [
         null,
         [],
         { status: "other" },
         { status: "available" },
-        { status: "available", snapshot: snapshot({ currentIndex: 9 }) },
-        {
-            status: "available",
-            snapshot: { ...snapshot(), items: [{ availability: "available" }] },
-        },
     ])
         assert.throws(() => parseContinueLookup(value));
+    for (const change of [
+        { currentIndex: 9 },
+        { currentIndex: 0.5 },
+        { currentIndex: "length" },
+        { currentTime: Number.NaN },
+        { currentTime: -1 },
+        { currentTime: 201 },
+        { lastPlayedAt: "yesterday" },
+        { isShuffle: "yes" },
+        { shuffleOrder: [0, 1] },
+        { shuffleOrder: [0, 1, 1] },
+        { shuffleOrder: [0, 1, 3] },
+        { items: [] },
+        { items: Array.from({ length: 101 }, () => item("a")) },
+        { items: [{ availability: "available" }, item("b")] },
+        { items: [{ ...item("a"), availability: "later" }, item("b")] },
+    ])
+        assert.throws(
+            () => response({ ...snapshot(), ...change }),
+            /Unexpected continue response/,
+            JSON.stringify(change),
+        );
+});
+
+test("each nested field the player or dialog reads is checked", () => {
+    for (const change of [
+        { id: "" },
+        { title: null },
+        { displayTitle: {} },
+        { duration: -1 },
+        { duration: Number.POSITIVE_INFINITY },
+        { artist: null },
+        { artist: { name: 4 } },
+        { album: null },
+        { album: { title: "Album", coverArt: {} } },
+        { album: { title: "Album", albumLoudnessLufs: "loud" } },
+        { loudnessLufs: "loud" },
+        { truePeakDb: Number.NaN },
+        { filePath: 4 },
+        { source: "elsewhere" },
+        { mediaSource: "elsewhere" },
+        { streamSource: "elsewhere" },
+        { streamSource: "tidal" },
+        { streamSource: "tidal", tidalTrackId: -7 },
+        { streamSource: "youtube" },
+        { youtubeVideoId: 4 },
+        { youtubeAudioFormat: "ogg" },
+        { peer: { id: "peer", name: "Friend" } },
+        { provider: { source: "elsewhere" } },
+    ]) {
+        const broken = item("a");
+        Object.assign(broken.track, change);
+        assert.throws(
+            () => response(snapshot({ items: [broken, item("b")] })),
+            /Unexpected continue response/,
+            JSON.stringify(change),
+        );
+    }
 });
 
 test("playback age uses minutes, then hours", () => {
@@ -149,8 +215,11 @@ test("playback age uses minutes, then hours", () => {
 });
 
 test("the saved window rebases the index and shuffle order with the queue", () => {
-    const queue = Array.from({ length: 130 }, (_, index) => index);
-    const reversed = [...queue].reverse();
+    const queue: { id: number; itemType?: string }[] = Array.from(
+        { length: 130 },
+        (_, id) => ({ id }),
+    );
+    const reversed = queue.map(({ id }) => id).reverse();
     const saved = buildSavedQueueWindow({
         queue,
         currentIndex: 25,
@@ -158,18 +227,36 @@ test("the saved window rebases the index and shuffle order with the queue", () =
         shuffleIndices: reversed,
     });
     assert.equal(saved.queue.length, 100);
-    assert.equal(saved.queue[saved.currentIndex], 25);
+    assert.equal(saved.queue[saved.currentIndex].id, 25);
     assert.deepEqual(
-        saved.shuffleOrder?.map((index) => saved.queue[index]),
-        reversed.filter((index) => index >= 15 && index < 115),
+        saved.shuffleOrder?.map((index) => saved.queue[index].id),
+        reversed.filter((id) => id >= 15 && id < 115),
     );
     for (const modes of [
         { isShuffle: false, shuffleIndices: reversed },
         { isShuffle: true, shuffleIndices: [] },
     ])
-        assert.equal(
-            "shuffleOrder" in
+        assert.deepEqual(
+            Object.keys(
                 buildSavedQueueWindow({ queue, currentIndex: 0, ...modes }),
-            false,
+            ),
+            ["queue", "currentIndex"],
         );
+});
+
+test("a mixed queue is reported even when the window hides the other media", () => {
+    const track = { itemType: "track" };
+    const episode = { itemType: "episode" };
+    const isMixed = (queue: { itemType: string }[], currentIndex = 0) =>
+        buildSavedQueueWindow({
+            queue,
+            currentIndex,
+            isShuffle: false,
+            shuffleIndices: [],
+        }).mixedQueue === true;
+    const tracks = Array.from({ length: 120 }, () => track);
+    assert.equal(isMixed([...tracks, episode]), true);
+    assert.equal(isMixed([episode, ...tracks], 60), true);
+    assert.equal(isMixed(tracks), false);
+    assert.equal(isMixed([episode, episode]), false);
 });

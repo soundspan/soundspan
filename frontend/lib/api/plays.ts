@@ -1,4 +1,4 @@
-import { parseContinueLookup } from "../audio/continuePlan";
+import { parseContinueLookup } from "../audio/continueResponse";
 import type { AddToPlaylistRef } from "../trackRef";
 import { type ApiClientConstructor, type ApiData } from "./core";
 
@@ -69,6 +69,7 @@ export function WithPlays<TBase extends ApiClientConstructor>(Base: TBase) {
             currentTime?: number;
             shuffleOrder?: number[];
             listenTogether?: boolean;
+            mixedQueue?: boolean;
         }) {
             return this.request<ApiData>("/playback-state", {
                 method: "POST",

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { useAudioControls } from "@/lib/audio-controls-context";
 import { useAudioState } from "@/lib/audio-state-context";
@@ -31,6 +31,12 @@ async function lookUp(signal: AbortSignal): Promise<ContinueView> {
     }
 }
 
+/** A view is only valid with the request that produced it. */
+interface CompletedLookup {
+    view: ContinueView;
+    check: () => RestoreRequestStatus;
+}
+
 /** Look up another device's queue and restore it while no newer choice replaces the request. */
 export function useContinueFromDevice(onClose: () => void) {
     const { restoreQueue } = useAudioControls();
@@ -39,42 +45,50 @@ export function useContinueFromDevice(onClose: () => void) {
     const player = useLatestRef(useAudioState());
     const inGroup = useLatestRef(isInGroup);
     const close = useLatestRef(onClose);
-    const check = useRef<() => RestoreRequestStatus>(() => "superseded");
     const [attempt, setAttempt] = useState(0);
-    const [view, setView] = useState<ContinueView>({ kind: "loading" });
+    const [completed, setCompleted] = useState<CompletedLookup | null>(null);
 
     useEffect(() => {
         if (isGroupLoading || isInGroup) return;
         const controller = new AbortController();
         // The request belongs to the account, queue and group that exist before the lookup.
-        const checkRequest = captureRestoreRequest({
+        const check = captureRestoreRequest({
             isCurrentAccount: isCurrent,
             isInGroup: () => inGroup.current,
             readPlayer: () => player.current,
         });
-        check.current = checkRequest;
         void lookUp(controller.signal).then((next) => {
             if (controller.signal.aborted) return;
-            const status = checkRequest();
+            const status = check();
             if (status === "superseded") close.current();
-            else setView(status === "group" ? { kind: "group" } : next);
+            else
+                setCompleted({
+                    view: status === "group" ? { kind: "group" } : next,
+                    check,
+                });
         });
-        return () => controller.abort();
+        return () => {
+            controller.abort();
+            // A group change or retry needs its own completed lookup.
+            setCompleted(null);
+        };
     }, [attempt, isGroupLoading, isInGroup, isCurrent, inGroup, player, close]);
 
-    const retry = useCallback(() => {
-        setView({ kind: "loading" });
-        setAttempt((previous) => previous + 1);
-    }, []);
+    const retry = useCallback(() => setAttempt((previous) => previous + 1), []);
 
     const confirm = () => {
-        if (view.kind !== "ready" || !view.preview.start) return;
-        const status = check.current();
-        if (status === "group") return setView({ kind: "group" });
+        if (completed?.view.kind !== "ready") return;
+        const { view, check } = completed;
+        if (!view.preview.start) return;
+        const status = check();
+        if (status === "group")
+            return setCompleted({ view: { kind: "group" }, check });
         if (status === "current") restoreQueue(view.preview.start.restore);
         onClose();
     };
 
-    const shown: ContinueView = isInGroup ? { kind: "group" } : view;
-    return { view: shown, retry, confirm };
+    const view: ContinueView = isInGroup
+        ? { kind: "group" }
+        : (completed?.view ?? { kind: "loading" });
+    return { view, retry, confirm };
 }
