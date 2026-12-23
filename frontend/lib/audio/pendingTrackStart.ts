@@ -43,3 +43,8 @@ export function settlePendingTrackStart(live: QueueOccurrence): number | null {
     pending = null;
     return seconds;
 }
+
+/** Forget the start when its player goes away. The next account starts clean. */
+export function clearPendingTrackStart(): void {
+    pending = null;
+}
