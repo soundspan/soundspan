@@ -3671,3 +3671,41 @@ test("a seek keeps its target as the baseline while Howler pauses inside it", as
 
     assert.deepEqual(apiCalls.completePlay, [apiCalls.logPlay[0].playId]);
 });
+
+/** Howler pauses HTML audio inside a seek and resumes it without an event. */
+function seekInsideHowler(from: number, to: number) {
+    engine.emit("positionleave", { timeSec: from });
+    engine.playing = false;
+    engine.actualCurrentTime = to;
+    engine.emit("seek", { timeSec: to });
+}
+
+test("a second seek before Howler resumes keeps the time heard afterward", async () => {
+    await startFrozenPlayback();
+    playSeconds(1, 5);
+    seekInsideHowler(5, 20);
+    seekInsideHowler(20, 60);
+    engine.playing = true;
+    freeze(120);
+    selectIndex(1);
+    await flushAsync();
+
+    assert.deepEqual(apiCalls.completePlay, [apiCalls.logPlay[0].playId]);
+});
+
+test("seeks on a paused song add no listening time", async () => {
+    await startFrozenPlayback();
+    playSeconds(1, 5);
+    seekInsideHowler(5, 10);
+    engine.playing = false;
+    engine.emit("pause");
+    seekInsideHowler(10, 20);
+    seekInsideHowler(20, 60);
+    mock.timers.tick(120_000);
+    engine.actualCurrentTime = 180;
+    selectIndex(1);
+    await flushAsync();
+
+    assert.equal(apiCalls.logPlay.length, 1);
+    assert.deepEqual(apiCalls.completePlay, []);
+});

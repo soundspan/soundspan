@@ -141,30 +141,40 @@ export function usePlayRecording({
         // No progress may follow a start or resume while the screen is locked.
         const onPlay = () =>
             observePosition(audioEngine.getActualCurrentTime());
-        // Howler pauses HTML audio inside a seek and resumes it afterward, so
-        // the state at the leave tells whether playback goes on.
-        let leftWhilePlaying = false;
+        // Howler pauses HTML audio inside a seek and resumes it later without a
+        // play event. Playback therefore goes on through any number of seeks
+        // until a real pause or a new source.
+        let continuesAfterSeek = false;
         const onLeave = () => {
-            leftWhilePlaying = audioEngine.isPlaying();
+            continuesAfterSeek ||= audioEngine.isPlaying();
             playTracker.observe(sampleLeft());
+        };
+        const onPause = () => {
+            continuesAfterSeek = false;
+            playTracker.observe(sampleLeft());
+        };
+        const onLoad = () => {
+            continuesAfterSeek = false;
         };
         const onSeek: AudioEngineEventHandler<"seek"> = (payload) =>
             playTracker.observe({
                 type: "seeked",
                 positionSec: payload.timeSec,
                 atMs: Date.now(),
-                isPlaying: isAudible() && leftWhilePlaying,
+                isPlaying: isAudible() && continuesAfterSeek,
             });
 
         audioEngine.on("timeupdate", onPosition);
+        audioEngine.on("load", onLoad);
         audioEngine.on("play", onPlay);
-        audioEngine.on("pause", onLeave);
+        audioEngine.on("pause", onPause);
         audioEngine.on("positionleave", onLeave);
         audioEngine.on("seek", onSeek);
         return () => {
             audioEngine.off("timeupdate", onPosition);
+            audioEngine.off("load", onLoad);
             audioEngine.off("play", onPlay);
-            audioEngine.off("pause", onLeave);
+            audioEngine.off("pause", onPause);
             audioEngine.off("positionleave", onLeave);
             audioEngine.off("seek", onSeek);
             playTracker.select(null, sampleLeft);
