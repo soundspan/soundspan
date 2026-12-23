@@ -1,7 +1,12 @@
+// Exercise the same ESM dependencies (including p-limit) as the unit suites.
+const unit = require("./jest.config.js");
+
 /** @type {import('jest').Config} */
 module.exports = {
     preset: "ts-jest",
+    transformIgnorePatterns: unit.transformIgnorePatterns,
     transform: {
+        ...unit.transform,
         "^.+\\.ts$": [
             "ts-jest",
             { tsconfig: "<rootDir>/tsconfig.integration.json" },

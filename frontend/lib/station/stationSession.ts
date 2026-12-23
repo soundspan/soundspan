@@ -6,7 +6,14 @@ import {
     writeMigratingStorageItem,
 } from "@/lib/storage-migration";
 import type { QueueItem } from "@/lib/queue-item";
-import { isStationItem, type HeardSong } from "./stationQueue";
+import {
+    dropRemoteStationSongs,
+    isStationItem,
+    rememberHeard,
+    trimPlayedSongs,
+    type HeardSong,
+    type QueuePosition,
+} from "./stationQueue";
 
 /** A running station. */
 export interface StationSession {
@@ -20,6 +27,11 @@ export interface StationSession {
     heard: HeardSong[];
     /** A source change removed every station song. The next ones are loading. */
     isEmptied: boolean;
+    /**
+     * The listener switched to the library while the station ran. Its remote
+     * songs leave the queue as soon as they are not playing.
+     */
+    isLocalOnly: boolean;
 }
 
 /** Start a session with an id that no earlier station used. */
@@ -32,6 +44,7 @@ export function createStationSession(): StationSession {
         replacePending: false,
         heard: [],
         isEmptied: false,
+        isLocalOnly: false,
     };
 }
 
@@ -64,8 +77,14 @@ function parseSession(raw: string | null): StationSession | null {
     try {
         const value: unknown = JSON.parse(raw);
         if (!value || typeof value !== "object") return null;
-        const { stationId, tuningVersion, replacePending, heard, isEmptied } =
-            value as Partial<Record<keyof StationSession, unknown>>;
+        const {
+            stationId,
+            tuningVersion,
+            replacePending,
+            heard,
+            isEmptied,
+            isLocalOnly,
+        } = value as Partial<Record<keyof StationSession, unknown>>;
         if (typeof stationId !== "string" || !stationId) return null;
         return {
             stationId,
@@ -74,6 +93,7 @@ function parseSession(raw: string | null): StationSession | null {
             replacePending: replacePending === true,
             heard: Array.isArray(heard) ? heard.filter(isHeardSong) : [],
             isEmptied: isEmptied === true,
+            isLocalOnly: isLocalOnly === true,
         };
     } catch {
         return null;
@@ -96,4 +116,31 @@ export function writeStationSession(
 ): void {
     if (session) writeMigratingStorageItem(key, JSON.stringify(session));
     else removeMigratingStorageItem(key);
+}
+
+/**
+ * Remove the songs that the session no longer needs in the queue. Returns null
+ * when nothing changes.
+ */
+export function tidyStationQueue(
+    position: QueuePosition,
+    session: StationSession,
+): { position: QueuePosition; session: StationSession } | null {
+    const { stationId, isLocalOnly } = session;
+    const local = isLocalOnly
+        ? dropRemoteStationSongs(position, stationId)
+        : { position, heard: [] };
+    const trimmed = trimPlayedSongs(local.position, stationId);
+    if (trimmed.position === position) return null;
+    const left = [...local.heard, ...trimmed.heard];
+    return {
+        position: trimmed.position,
+        session: {
+            ...session,
+            heard: rememberHeard(session.heard, left),
+            isEmptied: !trimmed.position.queue.some((item) =>
+                isStationItem(item, stationId),
+            ),
+        },
+    };
 }

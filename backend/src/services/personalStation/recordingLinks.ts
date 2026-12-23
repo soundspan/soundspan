@@ -4,6 +4,7 @@
  * followed in the database.
  */
 import { prisma } from "../../utils/db";
+import { logger as rootLogger } from "../../utils/logger";
 import {
     groupByRecording,
     identityValues,
@@ -13,8 +14,8 @@ import {
 import { trackIdentitySelect } from "./stationHistory";
 import type { StationCandidate } from "./stationTypes";
 
-/** Links followed from a candidate to another copy of its recording. */
-const MAX_LINK_ROUNDS = 3;
+const logger = rootLogger.child("PersonalStation");
+
 /** Identities looked up by one query. */
 const LINK_BATCH_SIZE = 1_000;
 
@@ -58,57 +59,85 @@ async function loadLinkedRows(keys: readonly string[]): Promise<LinkedRow[]> {
 
 /** Resolves the recordings of one request. */
 export interface RecordingResolver {
-    /** Give each candidate every known identity of its recording. */
+    /**
+     * Give each candidate every known identity of its recording. Candidates
+     * whose links could not be followed to the end are left out, because a
+     * disliked or played copy could be among the rest.
+     */
     resolve: (
         candidates: readonly StationCandidate[],
     ) => Promise<StationCandidate[]>;
+}
+
+/** Work that one request may spend on links. */
+export interface LinkBudget {
+    /** Links followed from a candidate. */
+    rounds: number;
+    /** Identities looked up in total. */
+    identities: number;
+}
+
+const DEFAULT_BUDGET: LinkBudget = { rounds: 12, identities: 20_000 };
+
+function unionByKey(rows: readonly LinkedRow[]): Map<string, string[]> {
+    const complete = new Map<string, string[]>();
+    for (const group of groupByRecording(rows)) {
+        const keys = [...new Set(group.flatMap((row) => row.keys))];
+        for (const key of keys) complete.set(key, keys);
+    }
+    return complete;
 }
 
 /**
  * Create the resolver of one request. It remembers what it read, so a later
  * page only looks up identities that are new.
  */
-export function createRecordingResolver(): RecordingResolver {
+export function createRecordingResolver(
+    budget: LinkBudget = DEFAULT_BUDGET,
+    loadRows: typeof loadLinkedRows = loadLinkedRows,
+): RecordingResolver {
     const links: LinkedRow[] = [];
     const queried = new Set<string>();
 
-    const takeUnqueried = (rows: readonly LinkedRow[]): string[] => {
-        const keys = [...new Set(rows.flatMap((row) => row.keys))].filter(
-            (key) => !queried.has(key),
-        );
-        for (const key of keys) queried.add(key);
-        return keys;
+    const unqueried = (rows: readonly LinkedRow[]): string[] => [
+        ...new Set(
+            rows.flatMap(({ keys }) => keys.filter((key) => !queried.has(key))),
+        ),
+    ];
+    const loadInBatches = async (keys: readonly string[]) => {
+        const rows: LinkedRow[] = [];
+        for (let at = 0; at < keys.length; at += LINK_BATCH_SIZE) {
+            const batch = keys.slice(at, at + LINK_BATCH_SIZE);
+            rows.push(...(await loadRows(batch)));
+            for (const key of batch) queried.add(key);
+        }
+        return rows;
     };
+    /** Follow links until nothing new appears or the budget runs out. */
     const follow = async (candidates: readonly StationCandidate[]) => {
-        let found: readonly LinkedRow[] = candidates;
-        for (let round = 0; round < MAX_LINK_ROUNDS; round += 1) {
-            const open = takeUnqueried(found);
-            if (open.length === 0) return;
-            const rows: LinkedRow[] = [];
-            for (let at = 0; at < open.length; at += LINK_BATCH_SIZE) {
-                const batch = open.slice(at, at + LINK_BATCH_SIZE);
-                rows.push(...(await loadLinkedRows(batch)));
-            }
+        let open = unqueried(candidates);
+        for (let round = 0; round < budget.rounds; round += 1) {
+            const affordable = open.slice(0, budget.identities - queried.size);
+            if (affordable.length === 0) return;
+            const rows = await loadInBatches(affordable);
             links.push(...rows);
-            found = rows;
+            open = unqueried(rows);
         }
     };
     return {
         async resolve(candidates) {
             await follow(candidates);
-            const groups = groupByRecording<LinkedRow>([
-                ...candidates,
-                ...links,
-            ]);
-            const complete = new Map<string, string[]>();
-            for (const group of groups) {
-                const keys = [...new Set(group.flatMap((row) => row.keys))];
-                for (const key of keys) complete.set(key, keys);
+            const complete = unionByKey([...candidates, ...links]);
+            const resolved = candidates.flatMap((candidate) => {
+                const keys = complete.get(candidate.keys[0]) ?? candidate.keys;
+                const isResolved = keys.every((key) => queried.has(key));
+                return isResolved ? [{ ...candidate, keys }] : [];
+            });
+            const dropped = candidates.length - resolved.length;
+            if (dropped > 0) {
+                logger.warn("Station link budget exhausted", { dropped });
             }
-            return candidates.map((candidate) => ({
-                ...candidate,
-                keys: complete.get(candidate.keys[0]) ?? candidate.keys,
-            }));
+            return resolved;
         },
     };
 }

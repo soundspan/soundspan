@@ -36,20 +36,13 @@ import {
 import {
     buildStationRequest,
     dropUpcoming,
-    dropRemoteStationSongs,
-    rememberHeard,
     tagStationTracks,
 } from "./stationQueue";
 import type { StationRefillResult } from "./stationRefill";
-import {
-    createStationSession,
-    ownsQueue,
-    writeStationSession,
-    type StationSession,
-} from "./stationSession";
+import { createStationSession, writeStationSession } from "./stationSession";
 import { createTuningGate } from "./tuningGate";
 import { useStationLoader } from "./useStationLoader";
-import { applyPosition, useStationRefill } from "./useStationRefill";
+import { useStationRefill } from "./useStationRefill";
 import { useStationSession } from "./useStationSession";
 
 /** What the station is doing. */
@@ -147,8 +140,7 @@ function useStationRetune(
     engine: StationEngine,
     retunesRef: RefObject<number>,
 ) {
-    const { player, store, loader, refill } = engine;
-    const latest = useLatestRef(player);
+    const { store, loader, refill } = engine;
     const { resume } = refill;
     return useCallback(
         (sources: StationSourceMode) => {
@@ -157,26 +149,14 @@ function useStationRetune(
             if (!session) return;
             loader.cancel();
             resume();
-            const changed: StationSession = {
+            store.set({
                 ...session,
                 tuningVersion: session.tuningVersion + 1,
                 replacePending: true,
-            };
-            if (sources !== "LIBRARY") return store.set(changed);
-            // Remote songs leave at once, even when the next request fails.
-            // Played ones leave too, or a new shuffle would bring them back.
-            const { position, heard } = dropRemoteStationSongs(
-                latest.current,
-                session.stationId,
-            );
-            applyPosition(latest.current, position);
-            store.set({
-                ...changed,
-                heard: rememberHeard(session.heard, heard),
-                isEmptied: !ownsQueue(position.queue, session),
+                isLocalOnly: sources === "LIBRARY",
             });
         },
-        [latest, loader, resume, retunesRef, store],
+        [loader, resume, retunesRef, store],
     );
 }
 

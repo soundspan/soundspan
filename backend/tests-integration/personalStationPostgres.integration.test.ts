@@ -282,6 +282,21 @@ function testDislikes() {
         expect([...new Set(served)]).toEqual(["a1-0"]);
     });
 
+    it("follows a chain of four links to a disliked copy", async () => {
+        await seedArtists("a", 2);
+        for (const id of ["m1", "m2", "m3", "gone"]) {
+            await seedArtist({ id, removed: true });
+        }
+        await editTrack("a0-0", { recordingMbid: "one" });
+        await editTrack("m1-0", { recordingMbid: "one", audioHash: "two" });
+        await editTrack("m2-0", { recordingMbid: "three", audioHash: "two" });
+        await editTrack("m3-0", { recordingMbid: "three", audioHash: "four" });
+        await editTrack("gone-0", { audioHash: "four" });
+        await signal("alice", ["gone-0"], "thumbs_down");
+        const served = await listen("alice", 2);
+        expect([...new Set(served)]).toEqual(["a1-0"]);
+    });
+
     it("follows a TIDAL to YouTube Music link to a disliked track", async () => {
         await connectTidal("alice", true);
         await likeTidal("alice", 5);
@@ -372,6 +387,28 @@ function testSources() {
         expect((await next("alice")).exhausted).toBe(true);
         await connectTidal("alice", true);
         expect((await next("alice", { limit: 1 })).ids).toEqual(["tidal:1"]);
+    });
+
+    it("plays the provider copy only while the peer copy cannot play", async () => {
+        await seedPeer("OFFLINE");
+        await connectTidal("alice", true);
+        await likeTidal("alice", 1);
+        const tidal = await prisma.trackTidal.findUniqueOrThrow({
+            where: { tidalId: 1 },
+        });
+        await link({ trackId: "remote-0", trackTidalId: tidal.id });
+        await tune("alice", { sources: "ALL" });
+        expect((await next("alice", { limit: 1 })).ids).toEqual(["tidal:1"]);
+        await prisma.federationPeer.update({
+            where: { id: "peer" },
+            data: { outboundStatus: "ACTIVE" },
+        });
+        const online = await next("alice", { limit: 3 });
+        expect([...online.ids].sort()).toEqual([
+            "remote-0",
+            "remote-1",
+            "remote-2",
+        ]);
     });
 
     it("plays the local copy of a recording once", async () => {

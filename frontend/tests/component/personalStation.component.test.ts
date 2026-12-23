@@ -483,6 +483,42 @@ test("a long session keeps 50 played songs and still reports the others", async 
     );
 });
 
+test("refills resume after a failure deep in a long session", async () => {
+    let batch = 0;
+    const load = async () => reply(songs(`batch${(batch += 1)}-`, 10));
+    answer = load;
+    await run(({ station }) => station.start());
+    await skip(60);
+    answer = () =>
+        Promise.reject(Object.assign(new Error("refused"), { status: 400 }));
+    for (let song = 0; song < 10 && status() === "playing"; song += 1) {
+        await skip(1);
+    }
+    assert.equal(status(), "failed");
+    assert.equal(view.read().state.currentIndex, 50);
+    answer = load;
+    const requests = next.mock.callCount();
+    await settle();
+    assert.equal(next.mock.callCount(), requests);
+    await skip(1);
+    assert.equal(status(), "playing");
+    assert.equal(next.mock.callCount(), requests + 1);
+});
+
+test("the playing remote song leaves once playback moves on", async () => {
+    answerOnce(remote);
+    await run(({ station }) => station.start());
+    const release = holdAnswers();
+    await run(({ station }) => station.retune("LIBRARY"));
+    await release(reply(songs("b", 10)));
+    assert.deepEqual(queueIds().slice(0, 2), ["tidal:0", "b0"]);
+    await skip(1);
+    assert.equal(view.read().state.currentTrack?.id, "b0");
+    assert.equal(view.read().state.currentIndex, 0);
+    assert.equal(queueIds().includes("tidal:0"), false);
+    assert.equal(status(), "playing");
+});
+
 test("an exhausted station says so once, tries again later and blocks Match Vibe", async () => {
     await startStation(3);
     assert.equal(status(), "exhausted");

@@ -12,19 +12,21 @@ import {
     dropUpcoming,
     isRunningLow,
     isStationItem,
-    rememberHeard,
     tagStationTracks,
-    trimPlayedSongs,
     type QueuePosition,
 } from "./stationQueue";
-import { ownsQueue, type StationSession } from "./stationSession";
+import {
+    ownsQueue,
+    tidyStationQueue,
+    type StationSession,
+} from "./stationSession";
 import type { StationLoader } from "./useStationLoader";
 import type { StationSessionStore } from "./useStationSession";
 
 type Player = ReturnType<typeof useAudioState>;
 
 /** Write an edited queue. The playing song and the play state stay as they are. */
-export function applyPosition(player: Player, position: QueuePosition): void {
+function applyPosition(player: Player, position: QueuePosition): void {
     player.setQueue(position.queue);
     player.setCurrentIndex(position.currentIndex);
     if (player.isShuffle) player.setShuffleIndices(position.shuffleIndices);
@@ -59,27 +61,23 @@ function replacePlanned(
     });
 }
 
-/** Changes when playback moves to another queue entry. */
-const advanceKey = ({ queue, currentIndex }: QueuePosition): string =>
-    `${currentIndex}:${queue[currentIndex]?.id ?? ""}`;
-
-/** Why the station waits, and until which queue entry. */
+/** Why the station waits. It waits until another queue entry starts. */
 function useRefillPause() {
     const [notice, setNotice] = useState<StationNotice | null>(null);
     const shown = useRef<StationNotice | null>(null);
-    const pausedAt = useRef<string | null>(null);
+    const pausedAt = useRef<number | null>(null);
     const clear = useCallback(() => {
         shown.current = null;
         pausedAt.current = null;
         setNotice(null);
     }, []);
-    const pause = useCallback((reason: StationNotice, at: string) => {
+    const pause = useCallback((reason: StationNotice, at: number) => {
         if (shown.current !== reason) showStationNotice(reason);
         shown.current = reason;
         pausedAt.current = at;
         setNotice(reason);
     }, []);
-    const isPausedAt = useCallback((at: string) => pausedAt.current === at, []);
+    const isPausedAt = useCallback((at: number) => pausedAt.current === at, []);
     return useMemo(
         () => ({ notice, clear, pause, isPausedAt }),
         [notice, clear, pause, isPausedAt],
@@ -115,7 +113,7 @@ function useLoadMore(
         // The queue can be trimmed during the request.
         const running = store.current() ?? session;
         if (result.kind === "failed") {
-            refillPause.pause("failed", advanceKey(live));
+            refillPause.pause("failed", live.playOccurrence);
             return;
         }
         const { tracks } = result.batch;
@@ -132,7 +130,7 @@ function useLoadMore(
             if (running.isEmptied) store.set({ ...running, isEmptied: false });
         }
         if (tagged.length > 0) refillPause.clear();
-        else refillPause.pause("exhausted", advanceKey(live));
+        else refillPause.pause("exhausted", live.playOccurrence);
     }, [store, loader, latest, refillPause]);
 }
 
@@ -161,19 +159,16 @@ export function useStationRefill(options: StationRefillOptions) {
             end();
             return;
         }
-        const trimmed = trimPlayedSongs(player, session.stationId);
-        if (trimmed.heard.length > 0) {
-            applyPosition(player, trimmed.position);
-            store.set({
-                ...session,
-                heard: rememberHeard(session.heard, trimmed.heard),
-            });
+        const tidied = tidyStationQueue(player, session);
+        if (tidied) {
+            applyPosition(player, tidied.position);
+            store.set(tidied.session);
             return;
         }
         const isWaiting =
             isStarting ||
             loader.isBusy() ||
-            refillPause.isPausedAt(advanceKey(player));
+            refillPause.isPausedAt(player.playOccurrence);
         if (isWaiting) return;
         if (session.replacePending || isRunningLow(player)) void loadMore();
     }, [
