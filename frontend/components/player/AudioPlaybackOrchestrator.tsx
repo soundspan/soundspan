@@ -469,7 +469,7 @@ export const AudioPlaybackOrchestrator = memo(
                         };
                     }
                     trackEndWatchdogRef.current?.clear();
-                    H.reportTrackEnd(currentTrackRef.current);
+                    H.reportTrackEnd();
                 }
 
                 // Save final progress for audiobooks/podcasts

@@ -36,9 +36,38 @@ function createPlayer(durationSec: number | null = 200) {
         now: () => atMs,
         tick,
         tracker,
-        select: (trackId: string, occurrence: number) =>
-            tracker.select({ trackId, occurrence, track: { trackId } }),
-        /** Plays one second per tick from one position to another. */
+        /** Selects a track while the engine is still at the given position. */
+        select: (
+            trackId: string | null,
+            occurrence: number,
+            leftAtSec: number | null = null,
+        ) =>
+            tracker.select(
+                trackId === null
+                    ? null
+                    : {
+                          trackId,
+                          occurrence,
+                          track: { trackId },
+                          durationSec,
+                      },
+                () => ({
+                    type: "left",
+                    positionSec: leftAtSec,
+                    atMs,
+                    durationSec,
+                }),
+            ),
+        /** Seeks like the engines do: they leave the old position first. */
+        seek(fromSec: number, toSec: number, isPlaying = true) {
+            this.pause(fromSec);
+            tracker.observe({
+                type: "seeked",
+                positionSec: toSec,
+                atMs,
+                isPlaying,
+            });
+        } /** Plays one second per tick from one position to another. */,
         play(fromSec: number, toSec: number) {
             for (let sec = fromSec; sec <= toSec; sec += 1) tick(sec);
         },
@@ -47,7 +76,7 @@ function createPlayer(durationSec: number | null = 200) {
         },
         pause: (positionSec: number | null) =>
             tracker.observe({
-                type: "paused",
+                type: "left",
                 positionSec,
                 atMs,
                 durationSec,
@@ -74,7 +103,7 @@ test("a play starts when the position advances, not when it is reported", () => 
 
 test("nothing is recorded without a music selection", () => {
     const player = startedPlayer();
-    player.tracker.select(null);
+    player.select(null, 0);
     player.play(0, 150);
     assert.equal(player.plays.length, 0);
 });
@@ -94,9 +123,9 @@ test("pause, resume and stalls keep the play and add no heard time", () => {
 test("seeks keep the play and add no heard time", () => {
     const player = startedPlayer();
     player.play(0, 10);
-    player.tracker.observe({ type: "seeked", positionSec: 150 });
+    player.seek(10, 150);
     player.play(150, 190);
-    player.tracker.observe({ type: "seeked", positionSec: 0 });
+    player.seek(190, 0);
     player.play(0, 40);
     assert.deepEqual(player.plays, [{ trackId: "a", completions: 0 }]);
     player.play(41, 60);
@@ -124,7 +153,7 @@ test("engine recovery that reloads the source keeps the play", () => {
     const player = startedPlayer();
     player.play(0, 50);
     player.tick(0);
-    player.tracker.observe({ type: "seeked", positionSec: 50 });
+    player.seek(0, 50);
     player.play(50, 120);
     assert.deepEqual(player.plays, [{ trackId: "a", completions: 1 }]);
 });
@@ -133,7 +162,7 @@ test("repeat-one records and completes each repetition", () => {
     const player = startedPlayer();
     player.play(0, 200);
     player.end();
-    player.tracker.observe({ type: "seeked", positionSec: 0 });
+    player.seek(200, 0);
     player.play(0, 200);
     assert.deepEqual(player.plays, [
         { trackId: "a", completions: 1 },
@@ -155,7 +184,7 @@ test("seeking back into the track after the end keeps the play", () => {
     const player = startedPlayer();
     player.play(0, 200);
     player.end();
-    player.tracker.observe({ type: "seeked", positionSec: 100 });
+    player.seek(200, 100);
     player.play(100, 150);
     assert.deepEqual(player.plays, [{ trackId: "a", completions: 1 }]);
 });
@@ -231,7 +260,7 @@ test("seeking to the end credits nothing", () => {
     const player = startedPlayer();
     player.play(0, 10);
     player.pass(300);
-    player.tracker.observe({ type: "seeked", positionSec: 199 });
+    player.seek(10, 199);
     player.end();
     assert.equal(player.plays[0].completions, 0);
 });
@@ -295,6 +324,58 @@ test("a pause of another source credits nothing", () => {
     player.play(0, 10);
     player.pass(300);
     player.pause(null);
+    player.end();
+    assert.equal(player.plays[0].completions, 0);
+});
+
+test("leaving a song after frozen progress credits it before the next one", () => {
+    const player = startedPlayer();
+    player.play(0, 10);
+    player.pass(100);
+    player.select("b", 2, 110);
+    assert.deepEqual(player.plays, [{ trackId: "a", completions: 1 }]);
+    player.select("b", 3, null);
+    player.end();
+    assert.equal(player.plays.length, 1);
+});
+
+test("a seek credits frozen progress and trusts its target", () => {
+    const player = startedPlayer(300);
+    player.play(0, 10);
+    player.pass(70);
+    player.seek(80, 20);
+    assert.equal(player.plays[0].completions, 0);
+    player.pass(80);
+    player.select(null, 0, 100);
+    assert.equal(player.plays[0].completions, 1);
+});
+
+test("a paused seek trusts nothing until playback resumes", () => {
+    const player = startedPlayer();
+    player.play(0, 10);
+    player.pause(10);
+    player.seek(10, 50, false);
+    player.pass(600);
+    player.select(null, 0, 190);
+    assert.equal(player.plays[0].completions, 0);
+});
+
+test("a start that stalls credits nothing", () => {
+    const player = startedPlayer();
+    player.tick(0);
+    player.pass(600);
+    player.select("b", 2, 0);
+    assert.equal(player.plays.length, 0);
+});
+
+test("a clock that runs on past the end credits only the song", () => {
+    const player = startedPlayer();
+    player.play(0, 10);
+    player.seek(10, 190);
+    player.pass(150);
+    player.tick(340, 0);
+    player.pause(340);
+    assert.equal(player.plays[0].completions, 0);
     player.end();
     assert.equal(player.plays[0].completions, 0);
 });

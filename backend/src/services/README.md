@@ -310,6 +310,7 @@ Individual assignments and backfills use the same score writer. Each transaction
 | `backend/src/services/umapProjection.ts` | Core |
 | `backend/src/services/unifiedTrackResponse.ts` | Core |
 | `backend/src/services/userDeletion.ts` | Transactional deletion reservation, last-admin guards, and marker cancellation |
+| `backend/src/services/vibeAlchemyBlend.ts` | Pure vector math that blends "more" and "less" alchemy seeds into one query |
 | `backend/src/services/vibeAnalysisCleanup.ts` | Core |
 | `backend/src/services/vibeCalibration.ts` | Vibe distance calibration |
 | `backend/src/services/vibeEmbedJobs.ts` | Provider-backed audio embedding job lifecycle |

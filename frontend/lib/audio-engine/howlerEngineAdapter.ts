@@ -445,9 +445,10 @@ export class HowlerEngineAdapter implements AudioEngine {
                         },
                     ],
                 };
+            case "positionleave":
             case "timeupdate":
                 return {
-                    eventTypes: ["timeupdate"],
+                    eventTypes: [event],
                     callbacks: [
                         (payload?: unknown) => {
                             const timeSec =
