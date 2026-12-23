@@ -24,3 +24,14 @@ def test_docker_python_matches_lock_target() -> None:
     assert target_match is not None
     assert tuple(int(part) for part in image_match.groups()) == (3, 12)
     assert tuple(int(part) for part in target_match.groups()) == (3, 12)
+
+
+def test_lock_ships_httpx_for_the_shared_sidecar_helpers() -> None:
+    """Keep httpx declared: http_server.py loads it through services.common."""
+    manifest = (SERVICE_ROOT / "requirements.txt").read_text(encoding="utf-8")
+    aio_lock = SERVICE_ROOT.parents[1] / "requirements-aio.lock"
+
+    assert re.search(r"^httpx>=", manifest, re.MULTILINE)
+    for lock_path in (LOCK_PATH, aio_lock):
+        lock = lock_path.read_text(encoding="utf-8")
+        assert re.search(r"^httpx==", lock, re.MULTILINE), lock_path.name
