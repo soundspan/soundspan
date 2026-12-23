@@ -8,6 +8,9 @@ import {
     type ChartDatum,
 } from "../statisticsViewModel";
 
+/** More columns than this need narrower gaps to fit 90 days on a phone. */
+const DENSE_COLUMN_COUNT = 45;
+
 interface ChartTableProps {
     caption: string;
     labelHeading: string;
@@ -81,7 +84,7 @@ export function TrendChart({ title, unit, data }: TrendChartProps) {
             <div aria-hidden="true" className="overflow-x-auto">
                 <div className="w-max min-w-full">
                     <div
-                        className="flex h-40 items-end gap-0.5 border-b border-line-muted"
+                        className={`flex h-40 items-end border-b border-line-muted ${data.length > DENSE_COLUMN_COUNT ? "gap-px" : "gap-0.5"}`}
                         onPointerLeave={() => setActive(null)}
                     >
                         {data.map((datum) => (

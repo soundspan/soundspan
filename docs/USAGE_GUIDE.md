@@ -127,7 +127,38 @@ Scrobbling never delays or blocks playback — if a service is down, finished sc
 - Activity panel `Social` tab lists users who are online and sharing presence.
 - If a user shares listening activity, their current track appears inline in the Social roster.
 - Non-admin accounts only see `Notifications` and `Social` in the activity panel (`Active`, `History`, and `Imports` remain admin-only).
-- Open `My History` from `Settings -> History & Personalization` (`Open My History`) for queue-like controls: click-to-play, add to queue, and add to playlist.
+- Open `My History` from `Settings -> History & Personalization` (`Open My History`). It has three views: `Recent`, `Statistics` and `Year in review`. Only you can see them.
+
+### Recent
+
+`Recent` lists your latest plays, up to 200. Click a song to play it, or open its menu to add it to the queue or a playlist. A song that was removed from the library stays in the list with a `REMOVED` label and cannot be played. A song whose entry was deleted entirely is not listed here, but its plays still count in `Statistics`.
+
+### Statistics
+
+Select `30 days`, `90 days`, `365 days` or `All time`. The page shows your plays over time, your top 10 recordings, artists and albums, your discoveries, where you listened from, and how much of the library you have explored. Every chart shows its numbers as text or has a `Show as table` link.
+
+What the numbers mean:
+
+- **Plays.** The page counts plays. It does not report minutes, because soundspan does not store how long you listened. A song you skipped after a few seconds counts as one play.
+- **Days.** Days, months and years start at midnight in your browser's time zone. `30 days` means today and the 29 days before it.
+- **Recordings.** Copies of the same recording count as one, for example a song from your library and the same song from a connected server or TIDAL. Soundspan combines copies only when it has verified the match. Live versions and remixes stay separate.
+- **Top lists.** The item with more plays comes first. If two items have the same number, the one you played last comes first. Artists with the same name count as one artist. Albums with the same artist and title count as one album.
+- **Discoveries.** Recordings that you played for the first time in the period. Soundspan looks at the history you still have. If you clear older history, a song you already knew can appear as a discovery.
+- **Library explored.** The share of all recordings in the library that you have ever played. It always uses your whole history. Playing the TIDAL or YouTube Music version of a song does not count here.
+- **Unknown.** Plays of library songs that were deleted. Soundspan cannot tell whether they came from your library or a connected server. They keep the title saved with the play, and cannot be played.
+
+### Year in review
+
+Select a year to see a summary, your top lists and your discoveries for that calendar year. The current year ends with today. `Play highlights` plays your top recordings that are still available.
+
+### Clearing history
+
+> **Warning:** You cannot undo a clear. It removes the plays from every statistic and year in review, and makes recommendations less accurate.
+
+1. Open `Settings -> History & Personalization`.
+2. Select a range under `Clear track play history`.
+3. Tick the confirmation box.
+4. Select `Clear History`.
 
 ## Requesting Music
 

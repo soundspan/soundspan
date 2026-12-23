@@ -366,7 +366,7 @@ test("statistics show counts, a text table and no control for a deleted track", 
     assert.equal(cells.length, 2);
     assert.match(cells[1] ?? "", /7$/);
 
-    assert.match(page.text(), /Title deletedArtist · Album · Not stored/);
+    assert.match(page.text(), /Title deletedArtist · AlbumNot stored any more/);
     assert.equal(page.button("Play Title deleted"), undefined);
     await page.click("Play Title two");
     assert.deepEqual(state.queues, [{ ids: ["two"], startIndex: 0 }]);

@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Statistics and Year in review in My History.** See your top recordings, artists and albums, listening days, discoveries, sources and explored library for the last 30, 90 or 365 days, all time, or a calendar year. Play a year's highlights with one click. The views are private and count plays, not minutes.
+- `GET /api/plays/statistics` returns these numbers for a period and an IANA time zone.
 - `POST /api/plays` accepts a `playId`, so retries never duplicate a play or its scrobble. `POST /api/plays/{playId}/complete` marks a finished listen and scrobbles it once. A `playId` request can carry the original `playedAt` time.
 - `GET /api/library/tracks/{id}/stream` accepts `recordPlay=client` from clients that log their own plays.
 
@@ -18,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- My History no longer presents the size of its list as your total play count. Tracks removed from the library stay in the list, marked and without playback.
 - Play history counts a song once, when it is heard. Preloaded songs, reconnects and seeks add no plays. Repeating a song adds one play per repetition.
 - The stored play history keeps each song's title, artist and album after the track is deleted, a peer is removed or an unused streaming track is cleaned up.
 - `HEAD` requests to the stream endpoint record no play.

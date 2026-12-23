@@ -11,12 +11,15 @@ import { countLabel, unplayableLabel } from "../statisticsViewModel";
 interface RankedRowProps {
     rank: number;
     title: ReactNode;
-    detail?: ReactNode;
+    detail?: string;
+    /** Never truncated, unlike the detail. */
+    note?: string | null;
     plays: number;
     action?: ReactNode;
 }
 
-function RankedRow({ rank, title, detail, plays, action }: RankedRowProps) {
+function RankedRow(props: RankedRowProps) {
+    const { rank, title, detail, note, plays, action } = props;
     return (
         <li className="flex min-h-14 items-center gap-3 py-2">
             <span
@@ -32,6 +35,7 @@ function RankedRow({ rank, title, detail, plays, action }: RankedRowProps) {
                 {detail && (
                     <p className="truncate text-xs text-gray-400">{detail}</p>
                 )}
+                {note && <p className="text-xs text-gray-400">{note}</p>}
             </div>
             <span className="shrink-0 text-sm tabular-nums text-gray-300">
                 {countLabel(plays, "play")}
@@ -72,11 +76,6 @@ export function RecordingList(props: RecordingListProps) {
                     recording.title ??
                     "Unknown recording";
                 const canPlay = playback.isPlayable && recording.track;
-                const detail = [
-                    artistName,
-                    albumTitle,
-                    canPlay ? null : unplayableLabel(playback.reason),
-                ];
                 return (
                     <RankedRow
                         key={id}
@@ -88,7 +87,10 @@ export function RecordingList(props: RecordingListProps) {
                                 <RecordingSource {...recording} />
                             </>
                         }
-                        detail={detail.filter(Boolean).join(" · ")}
+                        detail={[artistName, albumTitle]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        note={canPlay ? null : unplayableLabel(playback.reason)}
                         action={
                             canPlay ? (
                                 <button

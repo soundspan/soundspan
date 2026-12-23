@@ -139,10 +139,10 @@ export function StatisticsNotes({
             </p>
             {playsWithoutRecording > 0 && (
                 <p>
-                    {countLabel(playsWithoutRecording, "play")} in this period
-                    belong to tracks that are no longer stored.{" "}
-                    {playsNamedBySnapshot.toLocaleString()} of them still have
-                    the title saved with the play.
+                    Plays of tracks that are no longer stored:{" "}
+                    {playsWithoutRecording.toLocaleString()}. Named by the title
+                    saved with the play: {playsNamedBySnapshot.toLocaleString()}
+                    .
                 </p>
             )}
             <p>Only you can see this page.</p>
