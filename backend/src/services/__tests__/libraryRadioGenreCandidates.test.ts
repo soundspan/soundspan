@@ -50,3 +50,29 @@ describe("genre candidate logging", () => {
         );
     });
 });
+
+describe("genre candidate sufficiency", () => {
+    const tagged = ["t1", "t2"].map((id) => ({ id }));
+    beforeEach(() => {
+        queryRaw.mockReset();
+        queryRaw
+            .mockResolvedValueOnce(tagged)
+            .mockResolvedValue([{ id: "a1" }]);
+    });
+
+    it("stops a station at enough tagged tracks", async () => {
+        expect(await selectGenreIds(prisma, "dub", 2)).toEqual(["t1", "t2"]);
+        expect(queryRaw).toHaveBeenCalledTimes(1);
+    });
+
+    it("lets the caller ask for the artist-level tracks as well", async () => {
+        const ids = await selectGenreIds(
+            prisma,
+            "dub",
+            2,
+            undefined,
+            () => false,
+        );
+        expect(ids).toEqual(["t1", "t2", "a1"]);
+    });
+});

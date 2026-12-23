@@ -195,10 +195,28 @@ async function* readGenreLanes(
 ): AsyncGenerator<TasteCandidate[]> {
     const eligible = Prisma.sql`${trackPlayableNowSql(config.features.federation)}
         AND ${notDislikedSql(userId)}`;
+    const loadLane = async (ids: string[]) => [
+        ...(await loadAllowedCandidates(client, userId, ids)).values(),
+    ];
+    // Many tagged tracks by one artist fill only that artist's share.
+    const fillsSelection = async (ids: string[]) =>
+        composeTasteSelection({
+            lanes: [await loadLane(ids)],
+            filler: [],
+            limit,
+            hintShare: 1,
+            artistShareCeiling: config.generationDiversity.shareCeiling,
+        }).length >= limit;
     for (const genre of sampleUniform(choices.genres, MAX_PREFERRED_GENRES)) {
-        const ids = await selectGenreIds(client, genre, limit, eligible);
-        const allowed = await loadAllowedCandidates(client, userId, ids);
-        yield [...allowed.values()];
+        yield loadLane(
+            await selectGenreIds(
+                client,
+                genre,
+                limit,
+                eligible,
+                fillsSelection,
+            ),
+        );
     }
 }
 

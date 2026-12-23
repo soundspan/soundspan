@@ -22,13 +22,18 @@ const saved = draftFromSaved({
 });
 const option = (value: string) => ({ value, label: value, local: true });
 
-test("an unavailable artist is sent by saved id until it is removed", () => {
-    assert.deepEqual(toChoicesInput(saved), {
-        artists: [{ artistId: "a1" }, { preferenceId: "p2" }],
+test("saved artists are sent by saved id and new picks by artist id", () => {
+    const draft = toggleOption(saved, "artists", option("a9"));
+    assert.deepEqual(toChoicesInput(draft), {
+        artists: [
+            { preferenceId: "p1" },
+            { preferenceId: "p2" },
+            { artistId: "a9" },
+        ],
         genres: ["dub"],
     });
     const kept = removeChoice(saved, "artists", "saved:p2");
-    assert.deepEqual(toChoicesInput(kept).artists, [{ artistId: "a1" }]);
+    assert.deepEqual(toChoicesInput(kept).artists, [{ preferenceId: "p1" }]);
 });
 
 test("toggling picks and unpicks, and stops at the limit", () => {
@@ -47,8 +52,8 @@ test("toggling picks and unpicks, and stops at the limit", () => {
 
 test("a rejected save marks only the named picks", () => {
     const marked = markRejected(saved, {
-        artistIds: ["a1"],
-        preferenceIds: [],
+        artistIds: [],
+        preferenceIds: ["p1"],
         genres: "malformed",
     });
     assert.deepEqual(

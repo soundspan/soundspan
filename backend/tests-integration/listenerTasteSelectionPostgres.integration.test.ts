@@ -554,6 +554,20 @@ function testInitialSelection() {
         expect(preview.map((track) => track.id)).toEqual(["deep-119"]);
     });
 
+    it("reads artist genres when one artist holds all tagged tracks", async () => {
+        await seedArtist({ id: "crowd", tracks: 100, lastfmTags: ["Fado"] });
+        const others = Array.from(
+            { length: 14 },
+            (_, index) => `fado-${index}`,
+        );
+        for (const id of others) await seedArtist({ id, genres: ["Fado"] });
+        const preview = await previewTasteTracks("alice", {
+            artists: [],
+            genres: ["fado"],
+        });
+        expect(preview).toHaveLength(20);
+    });
+
     it("keeps a one-track artist beside one with many tracks", async () => {
         await seedArtist({ id: "huge", tracks: 300, random: 0.1 });
         await seedArtist({ id: "small", random: 0.9 });

@@ -76,6 +76,30 @@ describe("genre reads", () => {
         }
     });
 
+    it("reads artist genres when one artist holds all tagged tracks", async () => {
+        jest.replaceProperty(config.generationDiversity, "shareCeiling", 0.4);
+        const crowd = Array.from(
+            { length: 20 },
+            (_, index) => `crowd-${index}`,
+        );
+        const byArtistGenre = ["b-1", "c-1", "d-1"];
+        serveLibrary(
+            [...crowd, ...byArtistGenre].map((id) => ({
+                id,
+                artistId: id.split("-")[0],
+                random: 0,
+            })),
+        );
+        // Stands in for the two reads: tags first, artist genres when short.
+        selectGenreIds.mockImplementation(
+            async (_client, _genre, _limit, _eligible, isEnough) =>
+                (await isEnough(crowd)) ? crowd : [...crowd, ...byArtistGenre],
+        );
+        const ids = await select({ artistIds: [], genres: ["dub"] });
+        expect(ids).toHaveLength(5);
+        expect(ids).toEqual(expect.arrayContaining(byArtistGenre));
+    });
+
     it("counts a track shared by several genres once", async () => {
         selectGenreIds.mockResolvedValue(["same"]);
         expect(await select({ artistIds: [], genres })).toEqual(["same"]);

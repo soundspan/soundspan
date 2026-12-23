@@ -68,12 +68,15 @@ async function selectArtistLevelGenreIds(
  * Selects genre candidates: track tags first, then artist genres when the tags
  * yield too few. `eligible` narrows both reads over the Track alias `t`, so the
  * tag result counts as enough only when its tracks are usable by the caller.
+ * `isEnough` replaces the plain count that decides whether to read further.
  */
 export async function selectGenreIds(
     client: RadioSelectionClient,
     value: string | undefined,
     limit: number,
     eligible: Prisma.Sql = Prisma.sql`TRUE`,
+    isEnough: (trackIds: string[]) => boolean | Promise<boolean> = (ids) =>
+        ids.length >= limit,
 ) {
     const genre = (value ?? "").toLowerCase();
     const pattern = `%${escapeLikePattern(genre)}%`;
@@ -83,7 +86,7 @@ export async function selectGenreIds(
         limit,
         eligible,
     );
-    if (trackLevelIds.length >= limit) return trackLevelIds;
+    if (await isEnough(trackLevelIds)) return trackLevelIds;
 
     const artistLevelIds = await selectArtistLevelGenreIds(
         client,
