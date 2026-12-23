@@ -30,7 +30,8 @@ const stationTrackSelect = {
     album: { select: { artist: { select: { name: true } } } },
 } satisfies Prisma.TrackSelect;
 
-type StationTrackRow = Prisma.TrackGetPayload<{
+/** Columns that a candidate needs. */
+export type StationTrackRow = Prisma.TrackGetPayload<{
     select: typeof stationTrackSelect;
 }>;
 type Lane = StationCandidate["lane"];
@@ -128,6 +129,7 @@ export async function* randomTrackPages(
     where: Prisma.TrackWhereInput,
     page: { size: number; maxPages: number; lane: Lane },
     rng: () => number,
+    readRows: typeof readRandomRows = readRandomRows,
 ): AsyncGenerator<StationCandidate[]> {
     const pivot = rng();
     const ranges: Prisma.FloatFilter[] = [{ gte: pivot }, { lt: pivot }];
@@ -135,7 +137,7 @@ export async function* randomTrackPages(
     for (const range of ranges) {
         let after: string | undefined;
         while (pagesLeft > 0) {
-            const rows = await readRandomRows(where, range, page.size, after);
+            const rows = await readRows(where, range, page.size, after);
             pagesLeft -= 1;
             if (rows.length > 0) {
                 yield rows.map((row) => toCandidate(row, page.lane));

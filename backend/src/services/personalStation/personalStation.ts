@@ -14,7 +14,7 @@ import { loadStationHistory, type StationTrackRef } from "./stationHistory";
 import { createStationScope } from "./stationLibrary";
 import { rankWithFallback } from "./stationPolicy";
 import { buildStationPool, type StationPool } from "./stationPool";
-import { STATION_RECENT_WINDOW_MS } from "./stationRanker";
+import { selectStationTracks, STATION_RECENT_WINDOW_MS } from "./stationRanker";
 import { loadStationTuning } from "./stationSettings";
 import type {
     StationRelaxation,
@@ -49,26 +49,48 @@ export class StationSourcesUnavailableError extends Error {
     }
 }
 
-/** Clock and random source, replaceable in tests. */
-export interface StationRuntime {
+/** Everything that the selection reads, decides with or reports to. */
+export interface StationDependencies {
     now: () => number;
     rng: () => number;
+    loadTuning: typeof loadStationTuning;
+    loadDislikedTrackIds: typeof loadDislikedTrackIds;
+    loadHistory: typeof loadStationHistory;
+    buildPool: typeof buildStationPool;
+    rank: typeof selectStationTracks;
+    loadPlayableTracks: (trackIds: string[]) => Promise<{ id: string }[]>;
+    recordRefill: typeof recordStationRefill;
+    recordDuplicates: typeof recordStationDuplicates;
+    recordSourceFailure: typeof recordStationSourceFailure;
 }
 
-const systemRuntime: StationRuntime = { now: Date.now, rng: Math.random };
+const defaultDependencies: StationDependencies = {
+    now: Date.now,
+    rng: Math.random,
+    loadTuning: loadStationTuning,
+    loadDislikedTrackIds,
+    loadHistory: loadStationHistory,
+    buildPool: buildStationPool,
+    rank: selectStationTracks,
+    loadPlayableTracks,
+    recordRefill: recordStationRefill,
+    recordDuplicates: recordStationDuplicates,
+    recordSourceFailure: recordStationSourceFailure,
+};
 
 async function loadPool(
     userId: string,
     request: StationRequest,
-    runtime: { now: number; rng: () => number },
+    dependencies: StationDependencies,
+    now: number,
 ) {
     const [tuning, dislikedIds, history] = await Promise.all([
-        loadStationTuning(userId),
-        loadDislikedTrackIds(userId),
-        loadStationHistory(userId, request.recentTracks, runtime.now),
+        dependencies.loadTuning(userId),
+        dependencies.loadDislikedTrackIds(userId),
+        dependencies.loadHistory(userId, request.recentTracks, now),
     ]);
     const failedSources = new Set<string>();
-    const pool = await buildStationPool({
+    const pool = await dependencies.buildPool({
         scope: createStationScope({
             userId,
             sources: tuning.sources,
@@ -76,14 +98,14 @@ async function loadPool(
             servedIds: request.recentTracks
                 .filter((ref) => ref.source === "library")
                 .map((ref) => ref.id),
-            playedSince: new Date(runtime.now - STATION_RECENT_WINDOW_MS),
+            playedSince: new Date(now - STATION_RECENT_WINDOW_MS),
         }),
         history,
         limit: request.limit,
-        rng: runtime.rng,
+        rng: dependencies.rng,
         onSourceFailure: (source) => {
             failedSources.add(source);
-            recordStationSourceFailure(source);
+            dependencies.recordSourceFailure(source);
         },
     });
     return { tuning, history, pool, hasFailure: failedSources.size > 0 };
@@ -93,11 +115,12 @@ async function loadPool(
 async function toPlayerTracks(
     selection: StationSelection,
     { payloads }: StationPool,
+    { loadPlayableTracks: load }: StationDependencies,
 ): Promise<object[]> {
     const libraryIds = selection.tracks.flatMap((track) =>
         payloads.has(track.id) ? [] : [track.id],
     );
-    const library = await loadPlayableTracks([...new Set(libraryIds)]);
+    const library = await load([...new Set(libraryIds)]);
     const byId = new Map<string, object>([
         ...payloads,
         ...library.map((track) => [track.id, track] as const),
@@ -108,26 +131,30 @@ async function toPlayerTracks(
 async function selectBatch(
     userId: string,
     request: StationRequest,
-    runtime: StationRuntime,
+    dependencies: StationDependencies,
 ) {
-    const now = runtime.now();
-    const { rng } = runtime;
+    const { rng, rank } = dependencies;
+    const now = dependencies.now();
     const { tuning, history, pool, hasFailure } = await loadPool(
         userId,
         request,
-        { now, rng },
-    );
-    recordStationDuplicates(pool.suppressedIds.size);
-    const selection = rankWithFallback({
-        candidates: pool.candidates,
-        tuning,
-        limit: request.limit,
-        recentArtists: request.recentArtists.map(stationArtistKey),
-        history,
+        dependencies,
         now,
-        rng,
-    });
-    const tracks = await toPlayerTracks(selection, pool);
+    );
+    dependencies.recordDuplicates(pool.suppressedIds.size);
+    const selection = rankWithFallback(
+        {
+            candidates: pool.candidates,
+            tuning,
+            limit: request.limit,
+            recentArtists: request.recentArtists.map(stationArtistKey),
+            history,
+            now,
+            rng,
+        },
+        rank,
+    );
+    const tracks = await toPlayerTracks(selection, pool, dependencies);
     if (tracks.length === 0 && hasFailure) {
         throw new StationSourcesUnavailableError();
     }
@@ -139,7 +166,7 @@ async function selectBatch(
 export async function nextStationTracks(
     userId: string,
     request: StationRequest,
-    runtime: StationRuntime = systemRuntime,
+    dependencies: StationDependencies = defaultDependencies,
 ): Promise<StationBatch> {
     const startedAt = performance.now();
     const seconds = () => (performance.now() - startedAt) / 1000;
@@ -147,17 +174,17 @@ export async function nextStationTracks(
         const { tracks, relaxation, outcome, sources } = await selectBatch(
             userId,
             request,
-            runtime,
+            dependencies,
         );
         const exhausted = tracks.length === 0;
-        recordStationRefill(
+        dependencies.recordRefill(
             exhausted ? "exhausted" : outcome,
             relaxation,
             seconds(),
         );
         return { tracks, relaxation, exhausted, sources };
     } catch (error) {
-        recordStationRefill("failed", "none", seconds());
+        dependencies.recordRefill("failed", "none", seconds());
         throw error;
     }
 }

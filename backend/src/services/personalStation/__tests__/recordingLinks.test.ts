@@ -1,6 +1,11 @@
 jest.mock("../../../utils/db", () => ({ prisma: {} }));
 
-import { createRecordingResolver, type LinkBudget } from "../recordingLinks";
+import { identityValues } from "../recordingIdentity";
+import {
+    createRecordingResolver,
+    toLinkedRows,
+    type LinkBudget,
+} from "../recordingLinks";
 import { song } from "./stationFixtures";
 
 /** A chain of rows in which each row shares one identity with the next. */
@@ -44,4 +49,36 @@ it("looks up each identity once per request", async () => {
     const calls = load.mock.calls.length;
     await resolve([linked]);
     expect(load).toHaveBeenCalledTimes(calls);
+});
+
+it("reads the identities that stored tracks and mappings join", () => {
+    const rows = toLinkedRows(
+        [
+            {
+                id: "copy",
+                dedupOfTrackId: "winner",
+                recordingMbid: "m",
+                audioHash: "sha256:h",
+                mappings: [{ trackTidalId: "t", trackYtMusicId: null }],
+            },
+        ],
+        [{ trackId: null, trackTidalId: "t", trackYtMusicId: "y" }],
+    );
+    expect(rows).toEqual([
+        {
+            keys: [
+                "track:copy",
+                "track:winner",
+                "mbid:m",
+                "hash:sha256:h",
+                "tidal:t",
+            ],
+        },
+        { keys: ["tidal:t", "youtube:y"] },
+    ]);
+    const keys = rows.flatMap((row) => row.keys);
+    expect(identityValues(keys, "track")).toEqual(["copy", "winner"]);
+    expect(identityValues(keys, "tidal")).toEqual(["t"]);
+    // A hash contains the separator itself.
+    expect(identityValues(keys, "hash")).toEqual(["sha256:h"]);
 });

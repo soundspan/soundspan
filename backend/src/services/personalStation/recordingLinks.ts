@@ -10,6 +10,8 @@ import {
     identityValues,
     mappingIdentityKeys,
     trackIdentityKeys,
+    type MappingIdentityRow,
+    type TrackIdentityRow,
 } from "./recordingIdentity";
 import { trackIdentitySelect } from "./stationHistory";
 import type { StationCandidate } from "./stationTypes";
@@ -22,6 +24,17 @@ const LINK_BATCH_SIZE = 1_000;
 /** One stored row and the identities it joins. */
 interface LinkedRow {
     keys: string[];
+}
+
+/** The identities that each stored row joins. */
+export function toLinkedRows(
+    tracks: readonly TrackIdentityRow[],
+    mappings: readonly MappingIdentityRow[],
+): LinkedRow[] {
+    return [
+        ...tracks.map((track) => ({ keys: trackIdentityKeys(track) })),
+        ...mappings.map((mapping) => ({ keys: mappingIdentityKeys(mapping) })),
+    ];
 }
 
 /** Tracks and mappings that carry any of the given identities. */
@@ -51,10 +64,7 @@ async function loadLinkedRows(keys: readonly string[]): Promise<LinkedRow[]> {
             select: { trackId: true, trackTidalId: true, trackYtMusicId: true },
         }),
     ]);
-    return [
-        ...tracks.map((track) => ({ keys: trackIdentityKeys(track) })),
-        ...mappings.map((mapping) => ({ keys: mappingIdentityKeys(mapping) })),
-    ];
+    return toLinkedRows(tracks, mappings);
 }
 
 /** Resolves the recordings of one request. */
