@@ -235,6 +235,7 @@ Programmatic playlist service behavior is covered by
 | Page, save control and sign-out question | `frontend/tests/component/deviceLibraryPage.component.test.ts` |
 | Actions that need the server | `frontend/tests/component/offlinePlayerActions.component.test.ts` |
 | Worker update during transfers in any tab | `frontend/tests/unit/deviceLibraryUpdateLock.test.ts`, `frontend/tests/component/serviceWorkerPlayback.component.test.ts` |
+| Lock screen artwork from the device | `frontend/tests/component/mediaSessionArtwork.component.test.ts` |
 | Sign-in state without a server | `frontend/tests/component/offlineAuth.component.test.ts` |
 | Player with saved files and without a server | `frontend/tests/component/audioPlaybackOrchestrator.component.test.ts` |
 | IndexedDB, service worker and media in Chromium | `frontend/tests/e2e/required/deviceLibrary.journey.ts` |
