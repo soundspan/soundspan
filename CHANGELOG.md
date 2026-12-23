@@ -13,13 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `/api/offline` serves local tracks to devices in parts with SHA-256 digests and compares saved files with the library.
 - **Listening preferences.** New listeners can pick up to 20 artists and 20 genres from a card on Home, or skip it. Anyone can edit or reset the choices under `Settings -> Account`. The choices shape Favorites radio before the first play and Recommended For You until a listener has played three artists. Their influence fades to zero at 50 different played tracks. Disliked tracks stay out of these selections. Choices are private to each listener.
 - **Personal station.** Select `Play my station` on Home or Radio for a mix of familiar and unplayed songs that refills before the queue ends. Tune variety and energy on the Radio page, and choose between your library and all sources. Disliked songs stay out. Songs you add, shuffle and pause keep working. Automatic Match Vibe waits while the station is on.
-
-### Changed
-
-- The Shuffle All tile and the Radio page state that it plays up to 100 random songs.
 - **Statistics and Year in review in My History.** See your top recordings, artists and albums, listening days, discoveries, sources and explored library for the last 30, 90 or 365 days, all time, or a calendar year. Play a year's highlights with one click. The views are private and count plays, not minutes.
 - `GET /api/plays/statistics` returns these numbers for a period and an IANA time zone.
-- **Listening preferences.** New listeners can pick up to 20 artists and 20 genres from a card on Home, or skip it. Anyone can edit or reset the choices under `Settings -> Account`. The choices shape Favorites radio before the first play and Recommended For You until a listener has played three artists. Their influence fades to zero at 50 different played tracks. Disliked tracks stay out of these selections. Choices are private to each listener.
 - **Continue from another device.** Open a music queue that you played on another device in the last 24 hours. Soundspan shows the track, position and any entries it must skip before it replaces the queue. It never changes the other device. Find it on the queue page, in the player’s Up Next panel and, while nothing is loaded, on Home.
 - `POST /api/plays` accepts a `playId`, so retries never duplicate a play or its scrobble. `POST /api/plays/{playId}/complete` marks a finished listen and scrobbles it once. A `playId` request can carry the original `playedAt` time.
 - `GET /api/library/tracks/{id}/stream` accepts `recordPlay=client` from clients that log their own plays.
@@ -27,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The Shuffle All tile and the Radio page state that it plays up to 100 random songs.
 - The web player keeps its shuffle order after a reload.
 - **Scrobbling from the web player.** Library and peer songs reach Last.fm and ListenBrainz. The player sends a now-playing update when a song starts and one scrobble after half the song or 4 minutes. Skipped TIDAL and YouTube Music songs are not scrobbled.
 
