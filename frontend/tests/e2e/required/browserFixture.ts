@@ -197,9 +197,8 @@ function libraryResponse(route: Route, path: string) {
     return route.fulfill({ json: [] });
 }
 
-/** Isolate all API state per browser context and keep traffic on loopback. */
-export async function fixtureApi(page: Page) {
-    const api = new BrowserApi();
+/** Isolate API state per browser context, unless a second device joins it. Keep traffic on loopback. */
+export async function fixtureApi(page: Page, api = new BrowserApi()) {
     await page.context().route("**/*", (route) => api.respond(route));
     await isolateBrowser(page);
     return api;
