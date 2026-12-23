@@ -13,6 +13,7 @@ import {
     readBrowserCapabilities,
     type UnsupportedReason,
 } from "./support";
+import { whileNoUpdate } from "./updateLock";
 
 /**
  * Composition of the device library for the browser. Modules with decisions
@@ -94,7 +95,11 @@ const libraryDependencies: DeviceLibraryDependencies = {
     wait,
     isServerUnreachable,
     withTransferLock: (scope, signal, work) =>
-        withLock(`soundspan-transfer:${scope}`, work, signal),
+        withLock(
+            `soundspan-transfer:${scope}`,
+            () => whileNoUpdate(signal, work),
+            signal,
+        ),
     readSpace,
     isPersistent: async () => (await navigator.storage?.persisted?.()) ?? false,
     requestPersistence: async () =>

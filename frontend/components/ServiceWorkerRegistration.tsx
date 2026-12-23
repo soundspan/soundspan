@@ -4,6 +4,7 @@ import { useEffect, useMemo } from "react";
 import { useAuth } from "@/lib/auth-context";
 import { useLatestRef } from "@/hooks/useLatestRef";
 import { deviceLibrary } from "@/lib/deviceLibrary/runtime";
+import { whileNoTransfer } from "@/lib/deviceLibrary/updateLock";
 import { createPlaybackStorageKeys } from "@/lib/playbackStorage";
 import { createFrontendLogger } from "@/lib/logger";
 import { readMigratingStorageItem } from "@/lib/storage-migration";
@@ -11,6 +12,8 @@ import { readMigratingStorageItem } from "@/lib/storage-migration";
 type BrowserServiceWorkerRegistration = globalThis.ServiceWorkerRegistration;
 
 const WAITING_WORKER_CHECK_INTERVAL_MS = 2000;
+const ACTIVATION_TIMEOUT_MS = 10_000;
+const SKIP_WAITING = { type: "SKIP_WAITING" };
 const logger = createFrontendLogger("ServiceWorker");
 
 function maybeActivateWaitingWorker(
@@ -25,18 +28,48 @@ function maybeActivateWaitingWorker(
         return;
     }
 
-    if (defer) {
-        if (!deferredLogRef.value) {
-            deferredLogRef.value = true;
-            logger.info("Update deferred until playback and saves are idle", {
-                context,
-            });
-        }
+    const reportDeferral = () => {
+        if (deferredLogRef.value) return;
+        deferredLogRef.value = true;
+        logger.info("Update deferred until playback and saves are idle", {
+            context,
+        });
+    };
+    if (defer) return reportDeferral();
+
+    const activation = whileNoTransfer(() => activateWorker(waitingWorker));
+    if (!activation) {
+        deferredLogRef.value = false;
+        waitingWorker.postMessage(SKIP_WAITING);
         return;
     }
+    // The next check repeats an activation that failed.
+    void activation.then(
+        (isActivated) => {
+            if (isActivated) deferredLogRef.value = false;
+            else reportDeferral();
+        },
+        () => logger.warn("Service worker update could not be locked"),
+    );
+}
 
-    deferredLogRef.value = false;
-    waitingWorker.postMessage({ type: "SKIP_WAITING" });
+/** Resolves when the worker took over, so that no transfer starts before. */
+function activateWorker(worker: ServiceWorker): Promise<void> {
+    return new Promise((resolve) => {
+        const finish = () => {
+            clearTimeout(timer);
+            worker.removeEventListener("statechange", onChange);
+            resolve();
+        };
+        const onChange = () => {
+            if (worker.state === "activated" || worker.state === "redundant") {
+                finish();
+            }
+        };
+        const timer = setTimeout(finish, ACTIVATION_TIMEOUT_MS);
+        worker.addEventListener("statechange", onChange);
+        worker.postMessage(SKIP_WAITING);
+    });
 }
 
 function watchInstalling(

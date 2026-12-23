@@ -124,16 +124,73 @@ test("an unavailable track fails alone, a lost connection stops all", async () =
     assert.deepEqual(ids(library.getState().transfers), ["gone"]);
 });
 
-test("a full device frees the partial data of the failed track", async () => {
-    const { library, storage } = await setUp({
-        readSpace: async () => ({ usageBytes: 999, quotaBytes: 1_000 }),
+test("a resumed transfer needs free space only for its missing parts", async () => {
+    const file = makeDescription({ byteLength: 10 });
+    const space = { usageBytes: 0, quotaBytes: 4 };
+    const { library, storage, dependencies } = await setUp({
+        readSpace: async () => space,
     });
-    await library.save([makeTrack("one")]);
+    dependencies.api.prepare = async () => file;
+    const requested: number[] = [];
+    dependencies.api.fetchPart = async (_file, index) => {
+        requested.push(index);
+        return { bytes: new ArrayBuffer(index === 2 ? 2 : 4), sha256: "ok" };
+    };
+    const transfer = makeTransfer({ failure: "network", file });
+    storage.seed({ transfers: [transfer] });
+    await storage.putPart(transfer, 0, new ArrayBuffer(4));
+    await library.refresh();
+
+    await library.retry();
     await settled(library);
-    const [transfer] = library.getState().transfers;
-    assert.equal(transfer.failure, "space");
-    assert.equal(transfer.file, null);
-    assert.equal(storage.parts.size, 0);
+    assert.equal(library.getState().transfers[0].failure, "space");
+    // The failed check keeps the part that was verified before.
+    assert.deepEqual(await storage.listParts(transfer.fileId), [0]);
+
+    space.quotaBytes = 7;
+    await library.retry();
+    await settled(library);
+    assert.deepEqual(requested, [1, 2]);
+    assert.deepEqual(ids(library.getState().files), ["one"]);
+});
+
+test("parts of an outdated version give their space to the new one", async () => {
+    const file = makeDescription({ byteLength: 10 });
+    const { library, storage, dependencies } = await setUp();
+    const transfer = makeTransfer({
+        failure: "space",
+        file: { ...file, version: "outdated" },
+    });
+    storage.seed({ transfers: [transfer] });
+    await storage.putPart(transfer, 0, new ArrayBuffer(4));
+    dependencies.api.prepare = async () => file;
+    dependencies.readSpace = async () => {
+        const stale = await storage.listParts(transfer.fileId);
+        return { usageBytes: stale.length * 4, quotaBytes: 12 };
+    };
+    dependencies.api.fetchPart = async (_file, index) => ({
+        bytes: new ArrayBuffer(index === 2 ? 2 : 4),
+        sha256: "ok",
+    });
+    await library.refresh();
+    await library.retry();
+    await settled(library);
+    assert.deepEqual(ids(library.getState().files), ["one"]);
+});
+
+test("the budget counts the whole file, also when parts are stored", async () => {
+    const file = makeDescription({ byteLength: 10 });
+    const { library, storage, dependencies } = await setUp();
+    dependencies.api.prepare = async () => file;
+    const transfer = makeTransfer({ failure: "network", file });
+    storage.seed({ transfers: [transfer] });
+    await storage.putPart(transfer, 0, new ArrayBuffer(4));
+    await library.updateSettings({ budgetBytes: 9 });
+    await library.refresh();
+    await library.retry();
+    await settled(library);
+    assert.equal(library.getState().transfers[0].failure, "budget");
+    assert.deepEqual(await storage.listParts(transfer.fileId), [0]);
 });
 
 test("a device too full to store the failure still shows it", async () => {

@@ -106,3 +106,54 @@ test("defers an update while this tab saves music", async (t) => {
         Reflect.deleteProperty(navigator, "serviceWorker");
     }
 });
+
+test("defers an update while another tab saves music", async () => {
+    const { createRoot } = await import("react-dom/client");
+    const { ServiceWorkerRegistration } =
+        await import("../../components/ServiceWorkerRegistration");
+    let isHeldByOtherTab = true;
+    const send = mock.fn();
+    const waiting = Object.assign(new EventTarget(), {
+        state: "installed",
+        postMessage: send,
+    });
+    const registration = Object.assign(new EventTarget(), {
+        waiting,
+        installing: null,
+        scope: "/",
+    });
+    Object.defineProperty(navigator, "serviceWorker", {
+        value: Object.assign(new EventTarget(), {
+            register: async () => registration,
+        }),
+        configurable: true,
+    });
+    Object.defineProperty(navigator, "locks", {
+        value: {
+            request: async (
+                _name: string,
+                _options: object,
+                work: (lock: object | null) => Promise<boolean>,
+            ) => work(isHeldByOtherTab ? null : {}),
+        },
+        configurable: true,
+    });
+    auth.user = { id: "other-tab" };
+    auth.isLoading = false;
+    const root = createRoot(document.createElement("div"));
+    try {
+        await act(async () =>
+            root.render(createElement(ServiceWorkerRegistration)),
+        );
+        assert.equal(send.mock.callCount(), 0);
+        isHeldByOtherTab = false;
+        document.dispatchEvent(new Event("visibilitychange"));
+        assert.equal(send.mock.callCount(), 1);
+    } finally {
+        waiting.state = "activated";
+        waiting.dispatchEvent(new Event("statechange"));
+        await act(async () => root.unmount());
+        Reflect.deleteProperty(navigator, "serviceWorker");
+        Reflect.deleteProperty(navigator, "locks");
+    }
+});

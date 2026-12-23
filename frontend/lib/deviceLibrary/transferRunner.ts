@@ -145,21 +145,18 @@ async function fetchVerifiedPart(
     return bytes;
 }
 
+const sumParts = (file: DeviceFileDescription, parts: readonly number[]) =>
+    parts.reduce((sum, index) => sum + partLength(file, index), 0);
+
 async function receiveParts(
     transfer: DeviceTransfer,
     file: DeviceFileDescription,
+    missing: readonly number[],
     dependencies: TransferDependencies,
     signal: AbortSignal,
 ): Promise<void> {
     const { storage, onProgress, readLimits } = dependencies;
-    const missing = missingParts(
-        file,
-        await storage.listParts(transfer.fileId),
-    );
-    let received = missing.reduce(
-        (sum, index) => sum - partLength(file, index),
-        file.byteLength,
-    );
+    let received = file.byteLength - sumParts(file, missing);
     onProgress(received, file.byteLength);
     for (const [position, index] of missing.entries()) {
         if (position > 0 && position % PARTS_BETWEEN_SPACE_CHECKS === 0) {
@@ -232,9 +229,15 @@ async function transferVersion(
 ): Promise<void> {
     const { storage, now, readLimits } = dependencies;
     const file = await prepareFile(current, dependencies, signal);
-    assertFits(file, await readLimits());
+    // Parts of another version are useless. They must not take up the space
+    // that the check needs.
     const transfer = await adoptVersion(current, file, dependencies);
-    await receiveParts(transfer, file, dependencies, signal);
+    const missing = missingParts(
+        file,
+        await storage.listParts(transfer.fileId),
+    );
+    assertFits(file, sumParts(file, missing), await readLimits());
+    await receiveParts(transfer, file, missing, dependencies, signal);
     await saveArtwork(transfer, dependencies, signal);
     signal.throwIfAborted();
     const outcome = await storage.commitFile(

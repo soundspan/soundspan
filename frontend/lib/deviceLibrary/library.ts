@@ -449,13 +449,9 @@ export class DeviceLibrary {
             (row) => toKeyText(row) === toKeyText(transfer),
         );
         if (!current) return;
-        // Partial data must not keep the last free space from other uses.
-        const isFull = failure === "space" || failure === "corrupt";
-        await this.updateTransfer({
-            ...current,
-            failure,
-            ...(isFull ? { fileId: this.deps.createId(), file: null } : {}),
-        });
+        // Verified parts stay, so that a retry needs only the rest. Cancel
+        // frees them.
+        await this.updateTransfer({ ...current, failure });
     }
 
     private async updateTransfer(transfer: DeviceTransfer): Promise<void> {

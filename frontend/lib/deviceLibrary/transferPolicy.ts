@@ -105,9 +105,13 @@ export function assertFreeSpace(
     }
 }
 
-/** Rejects a file that does not fit the budget or the free space. */
+/**
+ * Rejects a file that does not fit. The whole file counts against the budget.
+ * Only the bytes that are not stored yet need free space.
+ */
 export function assertFits(
     file: Pick<DeviceFileDescription, "byteLength">,
+    missingBytes: number,
     limits: {
         usedBytes: number;
         budgetBytes: number;
@@ -117,7 +121,7 @@ export function assertFits(
     if (limits.usedBytes + file.byteLength > limits.budgetBytes) {
         throw new TransferError("budget");
     }
-    assertFreeSpace(file.byteLength, limits.freeBytes);
+    assertFreeSpace(missingBytes, limits.freeBytes);
 }
 
 /** Lists the parts that the device does not have yet, in order. */
