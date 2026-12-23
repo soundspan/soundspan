@@ -2,7 +2,7 @@
 
 Entity relationships, classification, and resolution chains for soundspan's Prisma schema.
 
-Schema source: `backend/prisma/schema.prisma` (73 models, 1646 lines)
+Schema source: `backend/prisma/schema.prisma` (73 models, 1653 lines)
 
 ## Entity Relationship Overview
 
