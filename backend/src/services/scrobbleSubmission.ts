@@ -9,6 +9,9 @@ import { LASTFM_API_URL } from "./lastfmApi";
 const LISTENBRAINZ_SUBMIT_URL = "https://api.listenbrainz.org/1/submit-listens";
 const SCROBBLE_HTTP_TIMEOUT_MS = 8_000;
 
+/** Superseded: a later song started, so this now-playing update was not sent. */
+export type ScrobbleSubmission = "submitted" | "superseded";
+
 export class InvalidScrobbleAuthError extends Error {
     /**
      * Ciphertext of the credential the failed submission actually used, so
@@ -74,10 +77,33 @@ async function loadCredential(job: ScrobbleJobData): Promise<LoadedCredential> {
     }
 }
 
+/**
+ * Tells whether a now-playing update is out of date because the user started a
+ * later song. Checked directly before the provider call. Calls of one user are
+ * not serialized, so a call that stalls at the provider can still show the
+ * older song briefly.
+ */
+async function isSuperseded({
+    kind,
+    userId,
+    startedAtMs,
+}: ScrobbleJobData): Promise<boolean> {
+    if (kind !== "now_playing" || startedAtMs === undefined) return false;
+    const later = await prisma.play.findFirst({
+        // Subsonic clients can date plays in the future. Those are not later.
+        where: {
+            userId,
+            playedAt: { gt: new Date(startedAtMs), lte: new Date() },
+        },
+        select: { id: true },
+    });
+    return later !== null;
+}
+
 async function submitListenBrainz(
     job: ScrobbleJobData,
     token: string,
-): Promise<void> {
+): Promise<ScrobbleSubmission> {
     const metadata: Record<string, unknown> = {
         artist_name: job.track.artist,
         track_name: job.track.title,
@@ -99,16 +125,18 @@ async function submitListenBrainz(
             },
         ],
     };
+    if (await isSuperseded(job)) return "superseded";
     await axios.post(LISTENBRAINZ_SUBMIT_URL, payload, {
         headers: { Authorization: `Token ${token}` },
         timeout: SCROBBLE_HTTP_TIMEOUT_MS,
     });
+    return "submitted";
 }
 
 async function submitLastFm(
     job: ScrobbleJobData,
     sessionKey: string,
-): Promise<void> {
+): Promise<ScrobbleSubmission> {
     const credentials = await resolveLastFmCredentials();
     const parameters: Record<string, string> = {
         method:
@@ -127,6 +155,7 @@ async function submitLastFm(
     if (job.kind === "scrobble") {
         parameters.timestamp = String(job.listenedAtSeconds);
     }
+    if (await isSuperseded(job)) return "superseded";
     const response = await axios.post(
         LASTFM_API_URL,
         new URLSearchParams({
@@ -144,17 +173,19 @@ async function submitLastFm(
         throw new InvalidScrobbleAuthError();
     }
     if (errorCode !== undefined) throw new ScrobbleSubmissionError();
+    return "submitted";
 }
 
 /** Submits one durable queue job using a freshly loaded encrypted credential. */
-export async function submitScrobbleJob(job: ScrobbleJobData): Promise<void> {
+export async function submitScrobbleJob(
+    job: ScrobbleJobData,
+): Promise<ScrobbleSubmission> {
     const credential = await loadCredential(job);
     try {
         if (job.service === "listenbrainz") {
-            await submitListenBrainz(job, credential.plaintext);
-            return;
+            return await submitListenBrainz(job, credential.plaintext);
         }
-        await submitLastFm(job, credential.plaintext);
+        return await submitLastFm(job, credential.plaintext);
     } catch (error: unknown) {
         if (isInvalidAuth(error)) {
             throw new InvalidScrobbleAuthError(credential.ciphertext);

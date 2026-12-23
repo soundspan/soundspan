@@ -587,6 +587,7 @@ export class NativeAudioElementEngine implements AudioEngine {
             ? "use-credentials"
             : "anonymous";
         element.preload = "auto";
+        this.announceLeave();
         // Assigning src synchronously stops the previous stream before the
         // new one exists — the structural double-play guarantee.
         element.src = source.url;
@@ -597,8 +598,16 @@ export class NativeAudioElementEngine implements AudioEngine {
         }
     }
 
+    /** Lets listeners read the position that the element is about to leave. */
+    private announceLeave(): void {
+        if (this.element) {
+            this.emit("positionleave", { timeSec: this.element.currentTime });
+        }
+    }
+
     private applySeek(timeSec: number): void {
         if (this.element) {
+            this.announceLeave();
             this.element.currentTime = timeSec;
         }
     }
@@ -642,6 +651,7 @@ export class NativeAudioElementEngine implements AudioEngine {
         if (!this.element) {
             return;
         }
+        this.announceLeave();
         this.element.pause();
         try {
             this.element.currentTime = 0;

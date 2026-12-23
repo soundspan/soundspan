@@ -71,6 +71,7 @@ export const AudioPlaybackOrchestrator = memo(
             setPlaybackType,
             queue,
             currentIndex,
+            playOccurrence,
             isShuffle,
             shuffleIndices,
         } = useAudioState();
@@ -185,8 +186,7 @@ export const AudioPlaybackOrchestrator = memo(
             currentTrack,
             playbackType,
             queueLength: queue.length,
-            isPlaying,
-            isBuffering,
+            playOccurrence,
             setStreamProfile,
         });
         H.useQueueRecoveryEffects({
@@ -464,6 +464,7 @@ export const AudioPlaybackOrchestrator = memo(
                         };
                     }
                     trackEndWatchdogRef.current?.clear();
+                    H.reportTrackEnd();
                 }
 
                 // Save final progress for audiobooks/podcasts

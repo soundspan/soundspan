@@ -180,6 +180,7 @@ function createDeferredAudioState(
             });
         };
     }
+    stub.selectQueueIndex = stub.setCurrentIndex;
     return stub;
 }
 

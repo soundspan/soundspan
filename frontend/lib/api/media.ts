@@ -4,14 +4,18 @@ import type { ApiClientConstructor } from "./core";
 /** Add media-domain operations to an API client base class. */
 export function WithMedia<TBase extends ApiClientConstructor>(Base: TBase) {
     abstract class MediaApi extends Base {
-        // Streaming
+        /**
+         * Library stream URL for the player. The player logs heard plays
+         * itself, so the server must not count this request. Load and preload
+         * must get the same string, because the engines match preloads by URL.
+         */
         getStreamUrl(trackId: string): string {
-            const baseUrl = `${this.getBaseUrl()}/api/library/tracks/${trackId}/stream`;
+            const baseUrl = `${this.getBaseUrl()}/api/library/tracks/${trackId}/stream?recordPlay=client`;
             // For audio element requests, cookies may not be sent cross-origin in development
             // Add token as query param for authentication (supported by requireAuthOrToken)
             const token = this.getCurrentToken();
             if (token) {
-                return `${baseUrl}?token=${encodeURIComponent(token)}`;
+                return `${baseUrl}&token=${encodeURIComponent(token)}`;
             }
             return baseUrl;
         }

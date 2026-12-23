@@ -224,6 +224,8 @@ WARNING: Do not feed the hints to Discover Weekly or to any other path that can 
 | `backend/src/services/outboundAddressPolicy.ts` | Shared outbound IP address classification policy |
 | `backend/src/services/outboundUrlSafety.ts` | Core |
 | `backend/src/services/pinnedLookup.ts` | Per-connection DNS lookup restricted to one host and its approved addresses |
+| `backend/src/services/playRecorder.ts` | Only writer of `Play` rows: metadata snapshots, idempotent plays, single-scrobble completion |
+| `backend/src/services/playTrackKey.ts` | Track identity stored with each play |
 | `backend/src/services/playlistImportErrors.ts` | Safe diagnostics for playlist imports |
 | `backend/src/services/playlistImportPreview.ts` | Shared playlist preview schema and source counts |
 | `backend/src/services/playlistImportService.ts` | Playlist matching and import |
