@@ -371,6 +371,7 @@ test("an expired negative check is retried only on a different track", async (t)
 
 test("a failed read clears the badge and retries on a future visit", async (t) => {
     current = { id: "recoverable" };
+    local = true;
     load = async () => {
         throw new Error("offline");
     };
