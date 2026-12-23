@@ -16,7 +16,11 @@ import { rankWithFallback } from "./stationPolicy";
 import { buildStationPool, type StationPool } from "./stationPool";
 import { STATION_RECENT_WINDOW_MS } from "./stationRanker";
 import { loadStationTuning } from "./stationSettings";
-import type { StationRelaxation, StationSelection } from "./stationTypes";
+import type {
+    StationRelaxation,
+    StationSelection,
+    StationSourceMode,
+} from "./stationTypes";
 
 /** One refill request of the player. */
 export interface StationRequest {
@@ -33,6 +37,8 @@ export interface StationBatch {
     relaxation: StationRelaxation;
     /** True when no eligible track is left. */
     exhausted: boolean;
+    /** Source setting that selected this batch. */
+    sources: StationSourceMode;
 }
 
 /** A source failed and nothing else can play. Trying again can help. */
@@ -126,7 +132,7 @@ async function selectBatch(
         throw new StationSourcesUnavailableError();
     }
     const { relaxation, outcome } = selection;
-    return { tracks, relaxation, outcome };
+    return { tracks, relaxation, outcome, sources: tuning.sources };
 }
 
 /** Select, load and measure the next batch for one listener. */
@@ -138,7 +144,7 @@ export async function nextStationTracks(
     const startedAt = performance.now();
     const seconds = () => (performance.now() - startedAt) / 1000;
     try {
-        const { tracks, relaxation, outcome } = await selectBatch(
+        const { tracks, relaxation, outcome, sources } = await selectBatch(
             userId,
             request,
             runtime,
@@ -149,7 +155,7 @@ export async function nextStationTracks(
             relaxation,
             seconds(),
         );
-        return { tracks, relaxation, exhausted };
+        return { tracks, relaxation, exhausted, sources };
     } catch (error) {
         recordStationRefill("failed", "none", seconds());
         throw error;

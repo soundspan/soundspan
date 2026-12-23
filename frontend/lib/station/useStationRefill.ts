@@ -16,6 +16,8 @@ import {
     type QueuePosition,
 } from "./stationQueue";
 import {
+    followSources,
+    keepableTracks,
     ownsQueue,
     tidyStationQueue,
     type StationSession,
@@ -110,27 +112,31 @@ function useLoadMore(
         if (result.kind === "stale" || isListenTogetherActiveOrPending())
             return;
         const live = latest.current;
-        // The queue can be trimmed during the request.
-        const running = store.current() ?? session;
         if (result.kind === "failed") {
             refillPause.pause("failed", live.playOccurrence);
             return;
         }
-        const { tracks } = result.batch;
-        const tagged = tagStationTracks(tracks, session.stationId);
-        if (session.replacePending) {
-            replacePlanned(live, session, tagged);
-            store.set({
-                ...running,
-                replacePending: false,
-                isEmptied: running.isEmptied && tagged.length === 0,
-            });
-        } else if (tagged.length > 0) {
-            appendTracks(live, tagged);
-            if (running.isEmptied) store.set({ ...running, isEmptied: false });
+        const { batch } = result;
+        // The queue can be trimmed during the request.
+        const running = followSources(store.current() ?? session, batch);
+        const tracks = keepableTracks(running, batch);
+        const isEmpty = tracks.length === 0;
+        // Songs that would leave the queue again must not ask for more at once.
+        if (isEmpty && !batch.exhausted) {
+            store.set(running);
+            refillPause.pause("failed", live.playOccurrence);
+            return;
         }
-        if (tagged.length > 0) refillPause.clear();
-        else refillPause.pause("exhausted", live.playOccurrence);
+        const tagged = tagStationTracks(tracks, session.stationId);
+        if (session.replacePending) replacePlanned(live, session, tagged);
+        else if (!isEmpty) appendTracks(live, tagged);
+        store.set({
+            ...running,
+            replacePending: false,
+            isEmptied: running.isEmptied && isEmpty,
+        });
+        if (isEmpty) refillPause.pause("exhausted", live.playOccurrence);
+        else refillPause.clear();
     }, [store, loader, latest, refillPause]);
 }
 

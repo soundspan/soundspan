@@ -31,6 +31,10 @@ export interface QueuePosition {
     shuffleIndices: number[];
 }
 
+/** Whether a song streams from a peer or a provider. */
+export const isRemoteSong = (track: Track): boolean =>
+    Boolean(track.streamSource);
+
 /** Mark songs as added by one station. */
 export function tagStationTracks(
     tracks: readonly Track[],
@@ -125,7 +129,7 @@ export function dropRemoteStationSongs(
         return (
             isStationItem(item, stationId) &&
             !isEpisodeQueueItem(item) &&
-            Boolean(item.streamSource)
+            isRemoteSong(item)
         );
     };
     const { played, upcoming } = splitPlayOrder(position);

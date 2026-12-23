@@ -384,7 +384,10 @@ function testSources() {
         await likeTidal("alice", 1);
         await likeTidal("bob", 2);
         await tune("alice", { sources: "ALL" });
-        expect((await next("alice")).exhausted).toBe(true);
+        expect(await next("alice")).toMatchObject({
+            exhausted: true,
+            sources: "ALL",
+        });
         await connectTidal("alice", true);
         expect((await next("alice", { limit: 1 })).ids).toEqual(["tidal:1"]);
     });

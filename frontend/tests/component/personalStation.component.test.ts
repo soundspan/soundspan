@@ -4,7 +4,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { act, createElement, useEffect, type ReactNode } from "react";
 import { toast } from "sonner";
-import type { StationBatchRequest } from "../../lib/api/station";
+import type { StationBatch, StationBatchRequest } from "../../lib/api/station";
 import {
     readPendingTrackStart,
     settlePendingTrackStart,
@@ -28,10 +28,12 @@ const songs = (prefix: string, count: number, extra: Partial<Track> = {}) =>
     Array.from({ length: count }, (_, index) =>
         song(`${prefix}${index}`, extra),
     );
-type Reply = { tracks: Track[]; exhausted: boolean };
-const reply = (tracks: Track[]): Reply => ({
+type Reply = StationBatch;
+const reply = (tracks: Track[], extra: Partial<Reply> = {}): Reply => ({
     tracks,
     exhausted: tracks.length === 0,
+    sources: null,
+    ...extra,
 });
 
 let session = 0;
@@ -484,8 +486,9 @@ test("a long session keeps 50 played songs and still reports the others", async 
 });
 
 test("refills resume after a failure deep in a long session", async () => {
-    let batch = 0;
-    const load = async () => reply(songs(`batch${(batch += 1)}-`, 10));
+    // One id throughout: only the play occurrence tells two entries apart.
+    const load = async () =>
+        reply(Array.from({ length: 10 }, () => song("same")));
     answer = load;
     await run(({ station }) => station.start());
     await skip(60);
@@ -504,6 +507,44 @@ test("refills resume after a failure deep in a long session", async () => {
     assert.equal(status(), "playing");
     assert.equal(next.mock.callCount(), requests + 1);
 });
+
+/** A station that switched to the library and has five songs left. */
+async function startLibraryStation() {
+    await startStation();
+    answerOnce(songs("b", 5));
+    await run(({ station }) => station.retune("LIBRARY"));
+    assert.deepEqual(queueIds(), ["a0", "b0", "b1", "b2", "b3", "b4"]);
+}
+
+test("the station follows a source change from another device", async () => {
+    await startLibraryStation();
+    next.mock.resetCalls();
+    answer = async () => reply(remote, { sources: "ALL" });
+    await skip(1);
+    assert.equal(next.mock.callCount(), 1);
+    assert.equal(queueIds().includes("tidal:9"), true);
+    assert.equal(status(), "playing");
+    await settle();
+    assert.equal(next.mock.callCount(), 1);
+});
+
+for (const [name, tracks] of [
+    ["songs that must leave again", remote],
+    ["no readable song", []],
+] as const) {
+    test(`a batch with ${name} waits for the next song`, async () => {
+        await startLibraryStation();
+        next.mock.resetCalls();
+        answer = async () =>
+            reply([...tracks], { sources: "LIBRARY", exhausted: false });
+        await skip(1);
+        await settle();
+        assert.equal(next.mock.callCount(), 1);
+        assert.equal(status(), "failed");
+        await skip(1);
+        assert.equal(next.mock.callCount(), 2);
+    });
+}
 
 test("the playing remote song leaves once playback moves on", async () => {
     answerOnce(remote);

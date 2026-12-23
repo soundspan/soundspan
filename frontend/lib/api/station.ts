@@ -36,17 +36,22 @@ export interface StationBatch {
     tracks: Track[];
     /** True when no eligible song is left. */
     exhausted: boolean;
+    /** Source setting that the server applied. Null when it does not say. */
+    sources: StationSourceMode | null;
 }
 
 const isPercent = (value: unknown): value is number =>
     typeof value === "number" && value >= 0 && value <= 100;
+
+const isSourceMode = (value: unknown): value is StationSourceMode =>
+    value === "LIBRARY" || value === "ALL";
 
 function parseSettings(value: unknown): StationSettings {
     if (
         !isApiRecord(value) ||
         !isPercent(value.familiarity) ||
         !(value.energy === null || isPercent(value.energy)) ||
-        !(value.sources === "LIBRARY" || value.sources === "ALL")
+        !isSourceMode(value.sources)
     ) {
         throw new Error("Invalid station settings response");
     }
@@ -61,6 +66,7 @@ function parseBatch(value: unknown): StationBatch {
     return {
         tracks: value.tracks.filter(isRadioTrack),
         exhausted: value.exhausted === true,
+        sources: isSourceMode(value.sources) ? value.sources : null,
     };
 }
 

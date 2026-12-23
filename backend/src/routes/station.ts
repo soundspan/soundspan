@@ -147,7 +147,7 @@ async function handlePutSettings(req: Request, res: Response) {
  *           application/json:
  *             schema:
  *               type: object
- *               required: [tracks, relaxation, exhausted]
+ *               required: [tracks, relaxation, exhausted, sources]
  *               properties:
  *                 tracks:
  *                   type: array
@@ -161,6 +161,10 @@ async function handlePutSettings(req: Request, res: Response) {
  *                 exhausted:
  *                   type: boolean
  *                   description: True when no eligible track is left
+ *                 sources:
+ *                   type: string
+ *                   enum: [LIBRARY, ALL]
+ *                   description: The saved source setting that selected this batch
  *       400:
  *         description: Invalid request
  *       401:

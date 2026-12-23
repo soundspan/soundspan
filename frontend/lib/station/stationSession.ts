@@ -5,9 +5,12 @@ import {
     removeMigratingStorageItem,
     writeMigratingStorageItem,
 } from "@/lib/storage-migration";
+import type { StationBatch } from "@/lib/api/station";
+import type { Track } from "@/lib/audio-state-context";
 import type { QueueItem } from "@/lib/queue-item";
 import {
     dropRemoteStationSongs,
+    isRemoteSong,
     isStationItem,
     rememberHeard,
     trimPlayedSongs,
@@ -28,8 +31,8 @@ export interface StationSession {
     /** A source change removed every station song. The next ones are loading. */
     isEmptied: boolean;
     /**
-     * The listener switched to the library while the station ran. Its remote
-     * songs leave the queue as soon as they are not playing.
+     * The station plays the library only. Its remote songs leave the queue as
+     * soon as they are not playing. Follows the setting the server applied.
      */
     isLocalOnly: boolean;
 }
@@ -47,6 +50,22 @@ export function createStationSession(): StationSession {
         isLocalOnly: false,
     };
 }
+
+/** Follow the source setting of a batch. It can change on another device. */
+export const followSources = (
+    session: StationSession,
+    { sources }: StationBatch,
+): StationSession =>
+    sources === null
+        ? session
+        : { ...session, isLocalOnly: sources === "LIBRARY" };
+
+/** Songs of a batch that this session would keep in the queue. */
+export const keepableTracks = (
+    { isLocalOnly }: StationSession,
+    { tracks }: StationBatch,
+): Track[] =>
+    isLocalOnly ? tracks.filter((track) => !isRemoteSong(track)) : tracks;
 
 /** Whether the queue still belongs to this station. */
 export const ownsQueue = (

@@ -39,7 +39,11 @@ import {
     tagStationTracks,
 } from "./stationQueue";
 import type { StationRefillResult } from "./stationRefill";
-import { createStationSession, writeStationSession } from "./stationSession";
+import {
+    createStationSession,
+    followSources,
+    writeStationSession,
+} from "./stationSession";
 import { createTuningGate } from "./tuningGate";
 import { useStationLoader } from "./useStationLoader";
 import { useStationRefill } from "./useStationRefill";
@@ -122,7 +126,7 @@ function useStationStart(engine: StationEngine, retunesRef: RefObject<number>) {
             0,
         );
         resume();
-        store.set(session);
+        store.set(followSources(session, result.batch));
     }, [latest, loadFirst, resume, store]);
 
     return useCallback(async () => {
