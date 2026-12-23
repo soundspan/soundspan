@@ -2,8 +2,18 @@ import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const Icon = () => React.createElement("i");
+
+const renderSection = (Section: React.ComponentType) =>
+    renderToStaticMarkup(
+        React.createElement(
+            QueryClientProvider,
+            { client: new QueryClient() },
+            React.createElement(Section),
+        ),
+    );
 
 mock.module("next/link", {
     defaultExport: ({
@@ -51,9 +61,7 @@ test("renders history settings row with my-history route", async () => {
     const { PlaybackHistorySection } =
         await import("../../features/settings/components/sections/PlaybackHistorySection");
 
-    const html = renderToStaticMarkup(
-        React.createElement(PlaybackHistorySection),
-    );
+    const html = renderSection(PlaybackHistorySection);
 
     assert.match(html, /History &amp; Personalization/);
     assert.match(html, /Open My History/);
@@ -65,9 +73,7 @@ test("renders configured history range options", async () => {
     const { PlaybackHistorySection } =
         await import("../../features/settings/components/sections/PlaybackHistorySection");
 
-    const html = renderToStaticMarkup(
-        React.createElement(PlaybackHistorySection),
-    );
+    const html = renderSection(PlaybackHistorySection);
 
     assert.match(html, />Past week</);
     assert.match(html, />Past month</);

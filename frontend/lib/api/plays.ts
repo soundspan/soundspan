@@ -1,5 +1,116 @@
 import type { AddToPlaylistRef } from "../trackRef";
 import { type ApiClientConstructor, type ApiData } from "./core";
+import type {
+    FederatedTrackPeer,
+    UnifiedTrackSource,
+} from "@soundspan/media-metadata-contract";
+
+/** Most plays that `GET /api/plays` returns. */
+export const MAX_RECENT_PLAYS = 200;
+
+/** A played track, as history and statistics responses describe it. */
+export interface PlayedTrack {
+    id: string;
+    title: string;
+    displayTitle?: string | null;
+    duration: number;
+    filePath?: string | null;
+    source?: UnifiedTrackSource;
+    peer?: FederatedTrackPeer;
+    provider?: { tidalTrackId: number | null; youtubeVideoId: string | null };
+    streamSource?: "peer" | "tidal" | "youtube";
+    tidalTrackId?: number | null;
+    youtubeVideoId?: string | null;
+    artist?: { id?: string | null; name?: string; mbid?: string };
+    album?: {
+        id?: string | null;
+        title?: string;
+        coverArt?: string | null;
+        artist?: { id?: string | null; name?: string; mbid?: string };
+    };
+    /** Present when the track cannot be played. */
+    playback?: { isPlayable: boolean; reason: string; message: string };
+}
+
+/** One play in the listener's history. */
+export interface PlayHistoryEntry {
+    id: string;
+    playedAt: string;
+    track: PlayedTrack;
+}
+
+export type RollingStatisticsPeriod = "30d" | "90d" | "365d" | "all";
+
+/** The span that statistics cover. A year stands for its calendar year. */
+export type StatisticsPeriodQuery =
+    { period: RollingStatisticsPeriod } | { period: "year"; year: number };
+
+export type PlaySource = "local" | "peer" | "tidal" | "youtube" | "unknown";
+
+export interface StatisticsRecording {
+    id: string;
+    title: string | null;
+    artistName: string | null;
+    albumTitle: string | null;
+    source: PlaySource;
+    plays: number;
+    lastPlayedAt: string;
+    playback: {
+        isPlayable: boolean;
+        reason: string | null;
+        message: string | null;
+    };
+    track: PlayedTrack | null;
+}
+
+/** Private statistics of the signed-in listener. They count plays, not time. */
+export interface ListeningStatistics {
+    period: {
+        kind: RollingStatisticsPeriod | "year";
+        year: number | null;
+        timezone: string;
+        start: string | null;
+        end: string | null;
+        firstDay: string | null;
+        lastDay: string | null;
+    };
+    history: { firstDay: string | null };
+    totals: {
+        plays: number;
+        recordings: number;
+        artists: number;
+        albums: number;
+        listeningDays: number;
+    };
+    trend: {
+        unit: "day" | "month";
+        buckets: Array<{ label: string; plays: number }>;
+    };
+    sources: Record<PlaySource, number>;
+    top: {
+        recordings: StatisticsRecording[];
+        artists: Array<{
+            id: string;
+            name: string;
+            artistId: string | null;
+            plays: number;
+        }>;
+        albums: Array<{
+            id: string;
+            title: string;
+            artistName: string;
+            albumId: string | null;
+            coverArt: string | null;
+            plays: number;
+        }>;
+    };
+    discoveries: { count: number; recordings: StatisticsRecording[] };
+    coverage: { played: number; total: number };
+    dataQuality: {
+        playsWithoutRecording: number;
+        playsNamedBySnapshot: number;
+    };
+}
 
 /** Add play-history operations to an API client base class. */
 export function WithPlays<TBase extends ApiClientConstructor>(Base: TBase) {
@@ -26,7 +137,22 @@ export function WithPlays<TBase extends ApiClientConstructor>(Base: TBase) {
         }
 
         async getRecentPlays(limit = 50) {
-            return this.request<ApiData[]>(`/plays?limit=${limit}`);
+            return this.request<PlayHistoryEntry[]>(`/plays?limit=${limit}`);
+        }
+
+        /** Count the listener's plays between local midnights of a time zone. */
+        async getListeningStatistics(
+            query: StatisticsPeriodQuery,
+            timezone: string,
+        ) {
+            const params = new URLSearchParams({
+                period: query.period,
+                timezone,
+            });
+            if (query.period === "year") params.set("year", `${query.year}`);
+            return this.request<ListeningStatistics>(
+                `/plays/statistics?${params.toString()}`,
+            );
         }
 
         async getPlayHistorySummary() {

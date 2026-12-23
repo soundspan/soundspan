@@ -17,7 +17,7 @@ import { selectDiscoveries } from "./listeningInsights";
 import { buildListeningTrend } from "./listeningTrend";
 import { loadTracksByKey } from "./playableTracks";
 import { loadPlayCalendarDays } from "./playCalendarBuckets";
-import { loadPlayTallies } from "./playTallies";
+import { earliestPlay, loadPlayTallies } from "./playTallies";
 import { loadRecordingCatalog } from "./recordingCatalog";
 import { groupRecordings } from "./recordingGroups";
 import { rankRecordings } from "./recordingRanking";
@@ -64,6 +64,7 @@ async function loadListening(
         unidentified,
         recordings,
         discoveries: selectDiscoveries(recordings, allPlays, groupOf, period),
+        firstPlayedAt: earliestPlay(allTallies),
     };
 }
 
@@ -92,6 +93,8 @@ async function loadStatistics(
     return toListeningStatistics({
         request,
         period,
+        firstDay:
+            listening.firstPlayedAt && calendar.dayOf(listening.firstPlayedAt),
         listening,
         tracks,
         trend: buildListeningTrend(period, days, calendar.dayOf(now)),

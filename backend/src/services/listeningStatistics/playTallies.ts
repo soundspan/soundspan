@@ -54,6 +54,15 @@ function toTally(row: {
     return { plays: row._count._all, firstPlayedAt, lastPlayedAt };
 }
 
+/** Finds the earliest play behind some tallies. */
+export function earliestPlay({ stored, gone }: PlayTallies): Date | null {
+    return [...stored, ...gone].reduce<Date | null>(
+        (earliest, { firstPlayedAt }) =>
+            earliest && earliest <= firstPlayedAt ? earliest : firstPlayedAt,
+        null,
+    );
+}
+
 /** Counts a listener's plays per track. Returns no single plays. */
 export async function loadPlayTallies(
     client: Pick<Prisma.TransactionClient, "play">,

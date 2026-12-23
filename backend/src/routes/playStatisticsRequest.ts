@@ -38,7 +38,7 @@ import {
  *           description: The copy to play, in the shape of GET /api/plays plus its peer. Null when no stored copy is left.
  *     ListeningStatistics:
  *       type: object
- *       required: [period, totals, trend, sources, top, discoveries, coverage, dataQuality]
+ *       required: [period, history, totals, trend, sources, top, discoveries, coverage, dataQuality]
  *       properties:
  *         period:
  *           type: object
@@ -51,6 +51,10 @@ import {
  *             end: { type: string, format: date-time, nullable: true, description: Exclusive }
  *             firstDay: { type: string, format: date, nullable: true }
  *             lastDay: { type: string, format: date, nullable: true, description: Inclusive }
+ *         history:
+ *           type: object
+ *           properties:
+ *             firstDay: { type: string, format: date, nullable: true, description: Local day of the user's first remaining play, whatever the period }
  *         totals:
  *           type: object
  *           properties:

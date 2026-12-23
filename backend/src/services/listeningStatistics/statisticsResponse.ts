@@ -61,6 +61,8 @@ export interface ListeningStatistics {
         year: number | null;
         timezone: string;
     };
+    /** Local day of the first play that is left, whatever the period. */
+    history: { firstDay: string | null };
     totals: {
         plays: number;
         recordings: number;
@@ -116,6 +118,7 @@ export interface Listening {
     unidentified: UnidentifiedPlays[];
     recordings: RankedRecording[];
     discoveries: RankedRecording[];
+    firstPlayedAt: Date | null;
 }
 
 /** Picks the recordings that the response lists. */
@@ -133,6 +136,7 @@ export function selectListed({
 export function toListeningStatistics(facts: {
     request: StatisticsRequest;
     period: StatisticsPeriod;
+    firstDay: string | null;
     listening: Listening;
     tracks: ReadonlyMap<string, StatisticsTrack>;
     trend: ListeningTrend;
@@ -153,6 +157,7 @@ export function toListeningStatistics(facts: {
             timezone: request.timezone,
             ...period,
         },
+        history: { firstDay: facts.firstDay },
         totals: {
             plays: totals.plays,
             recordings: recordings.length,

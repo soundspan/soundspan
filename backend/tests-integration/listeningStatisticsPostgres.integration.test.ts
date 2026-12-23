@@ -471,6 +471,8 @@ describeWithPostgres("listening statistics PostgreSQL behavior", () => {
         expect(result.top).toEqual({ recordings: [], artists: [], albums: [] });
         expect(result.discoveries).toEqual({ count: 0, recordings: [] });
         expect(result.coverage).toEqual({ played: 1, total: 1 });
+        expect(result.history).toEqual({ firstDay: "2026-06-01" });
+        expect((await statistics({}, "bob")).history.firstDay).toBeNull();
     });
 
     it("matches the summary before and after a partial clear", async () => {

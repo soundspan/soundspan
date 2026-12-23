@@ -1,0 +1,60 @@
+"use client";
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { api } from "@/lib/api";
+import { MAX_RECENT_PLAYS, type StatisticsPeriodQuery } from "@/lib/api/plays";
+import { useAuth } from "@/lib/auth-context";
+import { queryKeys } from "@/lib/queryKeys";
+
+// Plays arrive while the page is hidden and history can be cleared elsewhere,
+// so every visit and every return to the tab reads again.
+const ALWAYS_FRESH = { staleTime: 0, refetchOnWindowFocus: true } as const;
+
+/** Reads the listener's latest plays. */
+export function useRecentPlays() {
+    const { user } = useAuth();
+    return useQuery({
+        ...ALWAYS_FRESH,
+        queryKey: queryKeys.recentPlays(user?.id, MAX_RECENT_PLAYS),
+        queryFn: () => api.getRecentPlays(MAX_RECENT_PLAYS),
+        enabled: Boolean(user),
+    });
+}
+
+/** The browser's IANA time zone. Browsers that hide it count days in UTC. */
+function browserTimezone(): string {
+    const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
+    return !timeZone || timeZone === "Etc/Unknown" ? "UTC" : timeZone;
+}
+
+/** Reads the listener's statistics in the browser's time zone. */
+export function useListeningStatistics(query: StatisticsPeriodQuery) {
+    const { user } = useAuth();
+    const timezone = browserTimezone();
+    return useQuery({
+        ...ALWAYS_FRESH,
+        queryKey: queryKeys.listeningStatistics(user?.id, query, timezone),
+        queryFn: () => api.getListeningStatistics(query, timezone),
+        enabled: Boolean(user),
+    });
+}
+
+/**
+ * Clears a range of the listener's history. A clear changes every period, so
+ * it cancels running reads and drops all cached history. Nothing cached can
+ * then show a deleted play. A failed request may still have cleared history,
+ * so it does the same.
+ */
+export function useClearPlayHistory() {
+    const queryClient = useQueryClient();
+    return useMutation({
+        scope: { id: "play-history" },
+        mutationFn: (range: "7d" | "30d" | "365d" | "all") =>
+            api.clearPlayHistory(range),
+        onSettled: async () => {
+            const queryKey = queryKeys.playHistoryAll();
+            await queryClient.cancelQueries({ queryKey });
+            void queryClient.resetQueries({ queryKey });
+        },
+    });
+}
