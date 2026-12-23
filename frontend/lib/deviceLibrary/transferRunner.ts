@@ -198,7 +198,7 @@ async function saveArtwork(
 }
 
 function toSavedFile(
-    { scope, trackId, fileId, track }: DeviceTransfer,
+    { scope, trackId, fileId, track, albumOrder }: DeviceTransfer,
     {
         quality,
         version,
@@ -219,6 +219,7 @@ function toSavedFile(
         partCount,
         savedAt,
         track,
+        albumOrder,
         libraryStatus: "ok",
         isMissing: false,
     };

@@ -1,4 +1,5 @@
 import type { PlaybackClientMetricInput } from "../api";
+import { findOfflineArtwork } from "../deviceLibrary/offlineArtwork";
 import type { ApiClientConstructor } from "./core";
 
 /** Add media-domain operations to an API client base class. */
@@ -40,6 +41,8 @@ export function WithMedia<TBase extends ApiClientConstructor>(Base: TBase) {
             size?: number,
             includeToken = true,
         ): string {
+            const offlineUrl = findOfflineArtwork(coverId);
+            if (offlineUrl) return offlineUrl;
             const baseUrl = this.getBaseUrl();
             const token = includeToken ? this.getCurrentToken() : null;
 

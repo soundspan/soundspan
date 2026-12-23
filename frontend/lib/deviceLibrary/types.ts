@@ -45,6 +45,8 @@ export interface SavedFile extends DeviceFileKey {
     partCount: number;
     savedAt: number;
     track: Track;
+    /** Disc and track order in the album, when the album page saved it. */
+    albumOrder?: number;
     libraryStatus: LibraryStatus;
     /** True when the browser no longer holds every part. */
     isMissing: boolean;
@@ -54,6 +56,7 @@ export interface SavedFile extends DeviceFileKey {
 export interface DeviceTransfer extends DeviceFileKey {
     fileId: string;
     track: Track;
+    albumOrder?: number;
     addedAt: number;
     /** Null while the transfer waits or runs. */
     failure: TransferFailureReason | null;

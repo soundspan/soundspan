@@ -85,7 +85,9 @@ test("an album is saved one track at a time and only once", async () => {
 test("a save whose estimate exceeds the budget is blocked", async () => {
     const { library } = await setUp();
     await library.updateSettings({ budgetBytes: 1_000 });
-    const outcome = await library.save([makeTrack("one")], "high");
+    const outcome = await library.save([makeTrack("one")], {
+        quality: "high",
+    });
     assert.equal(outcome.status, "overBudget");
     assert.deepEqual(library.getState().transfers, []);
 });

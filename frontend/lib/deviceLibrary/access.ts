@@ -50,7 +50,7 @@ export function createDeviceAccess({
     marker,
     now,
 }: AccessDependencies) {
-    let activeScope: string | null = marker.read();
+    let activeScope: string | null = null;
 
     return {
         /** Records that the server just confirmed this account. */
@@ -73,9 +73,13 @@ export function createDeviceAccess({
             return key;
         },
 
-        /** Finds the account of the stored session if it may play offline. */
+        /**
+         * Finds the account of the stored session if it may play offline. The
+         * app calls it first, so a later rejection knows which account to lock.
+         */
         async findOfflineAccount(): Promise<OfflineAccount | null> {
             const scope = marker.read();
+            activeScope = scope;
             if (!scope) return null;
             const profile = await storage.readProfile(scope);
             if (!profile) return null;

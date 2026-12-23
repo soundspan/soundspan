@@ -1,0 +1,155 @@
+"use client";
+
+import {
+    useCallback,
+    useEffect,
+    useMemo,
+    useRef,
+    useState,
+    type ReactNode,
+} from "react";
+import { toast } from "sonner";
+import { api } from "@/lib/api";
+import { useAuth } from "@/lib/auth-context";
+import type { DeviceUser } from "@/lib/deviceLibrary/access";
+import { setOfflineArtwork } from "@/lib/deviceLibrary/offlineArtwork";
+import {
+    deviceAccess,
+    deviceLibrary,
+    getUnsupportedReason,
+    onDroppedPlays,
+    openDeviceLibrary,
+    playOutbox,
+} from "@/lib/deviceLibrary/runtime";
+import { frontendLogger } from "@/lib/logger";
+import { useDeviceArtworkUrls } from "../hooks/useDeviceArtworkUrls";
+import { useDeviceLibrary } from "../hooks/useDeviceLibrary";
+import {
+    DeviceLibraryContext,
+    type SignOutChoice,
+} from "../deviceLibraryContext";
+import { SignOutDialog } from "./SignOutDialog";
+
+const HOUR_MS = 60 * 60 * 1000;
+const log = frontendLogger.child("DeviceLibrary");
+
+function toDeviceUser(user: DeviceUser): DeviceUser {
+    const { id, username, displayName, role } = user;
+    return { id, username, displayName, role };
+}
+
+async function confirmAccount(user: DeviceUser): Promise<string> {
+    const identity = api.getServerIdentity();
+    return deviceAccess.confirm({ ...identity, userId: user.id }, user);
+}
+
+/** Continues work that needs the server. Safe to call at any time. */
+async function catchUp(): Promise<void> {
+    await deviceLibrary.resume();
+    await Promise.all([playOutbox.flush(), deviceLibrary.reconcile()]);
+}
+
+/** Opens saved music after the server confirmed the account. */
+function useConfirmedAccount(): void {
+    const { isAuthenticated, user } = useAuth();
+    const userRef = useRef(user);
+    const userId = user?.id;
+
+    useEffect(() => {
+        userRef.current = user;
+    }, [user]);
+
+    useEffect(() => {
+        const current = userRef.current;
+        if (!isAuthenticated || !userId || !current) return;
+        if (getUnsupportedReason()) return;
+        const isCurrent = api.captureSession();
+        let isActive = true;
+        const run = async () => {
+            const scope = await confirmAccount(toDeviceUser(current));
+            if (!isActive || !isCurrent()) return;
+            await openDeviceLibrary(scope);
+            if (isActive) await catchUp();
+        };
+        const report = () => log.warn("Saved music could not be opened");
+        void run().catch(report);
+
+        const onOnline = () => void catchUp().catch(report);
+        // A tab that stays open for weeks must not run out of offline access.
+        const renew = setInterval(() => {
+            void api
+                .getCurrentUser()
+                .then((fresh) => (isActive ? confirmAccount(fresh) : null))
+                .catch(() => undefined);
+        }, 12 * HOUR_MS);
+        window.addEventListener("online", onOnline);
+        return () => {
+            isActive = false;
+            clearInterval(renew);
+            window.removeEventListener("online", onOnline);
+        };
+    }, [isAuthenticated, userId]);
+}
+
+function useDroppedPlayNotice(): void {
+    useEffect(
+        () =>
+            onDroppedPlays((count) => {
+                toast.info(
+                    count === 1
+                        ? "1 offline play could not be added to your history"
+                        : `${count} offline plays could not be added to your history`,
+                );
+            }),
+        [],
+    );
+}
+
+function useSignOutChoice(hasFiles: boolean) {
+    const [isOpen, setIsOpen] = useState(false);
+    const answer = useRef<((choice: SignOutChoice) => void) | null>(null);
+    const confirmSignOut = useCallback(() => {
+        if (!hasFiles) return Promise.resolve<SignOutChoice>("remove");
+        setIsOpen(true);
+        return new Promise<SignOutChoice>((resolve) => {
+            answer.current?.(null);
+            answer.current = resolve;
+        });
+    }, [hasFiles]);
+    const choose = useCallback((choice: SignOutChoice) => {
+        setIsOpen(false);
+        answer.current?.(choice);
+        answer.current = null;
+    }, []);
+    return { isOpen, confirmSignOut, choose };
+}
+
+/** Runs the device library for the whole app and shares its artwork. */
+export function DeviceLibraryProvider({ children }: { children: ReactNode }) {
+    const { isOfflineLibrary } = useAuth();
+    const { scope, files } = useDeviceLibrary();
+    const artwork = useDeviceArtworkUrls(scope, files.length);
+    const { isOpen, confirmSignOut, choose } = useSignOutChoice(
+        files.length > 0,
+    );
+    useConfirmedAccount();
+    useDroppedPlayNotice();
+
+    // The player reads covers from here only while the server is unreachable.
+    useEffect(() => {
+        if (!isOfflineLibrary) return;
+        setOfflineArtwork(artwork);
+        return () => setOfflineArtwork(new Map());
+    }, [isOfflineLibrary, artwork]);
+
+    const value = useMemo(
+        () => ({ artwork, confirmSignOut }),
+        [artwork, confirmSignOut],
+    );
+    return (
+        <DeviceLibraryContext.Provider value={value}>
+            {children}
+            <SignOutDialog isOpen={isOpen} onChoose={choose} />
+        </DeviceLibraryContext.Provider>
+    );
+}

@@ -3,7 +3,14 @@
 import { useState, useRef, useEffect } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { Settings, LogOut, RefreshCw, Shield, Inbox } from "lucide-react";
+import {
+    Settings,
+    LogOut,
+    RefreshCw,
+    Shield,
+    Inbox,
+    MonitorDown,
+} from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { useToast } from "@/lib/toast-context";
 import { useJobStatus } from "@/hooks/useJobStatus";
@@ -13,6 +20,8 @@ import { cn } from "@/utils/cn";
 import { frontendLogger as sharedFrontendLogger } from "@/lib/logger";
 import { queryKeys } from "@/lib/queryKeys";
 import { useRequestsNavEntry } from "@/hooks/useMusicRequests";
+import { useConfirmSignOut } from "@/features/device-library/deviceLibraryContext";
+import { DEVICE_LIBRARY_PATH } from "@/lib/deviceLibrary/accountKey";
 import { NavCountBadge } from "./NavCountBadge";
 
 /**
@@ -20,6 +29,7 @@ import { NavCountBadge } from "./NavCountBadge";
  */
 export function UserAvatarMenu() {
     const { user, logout } = useAuth();
+    const confirmSignOut = useConfirmSignOut();
     const { toast } = useToast();
     const queryClient = useQueryClient();
     const requestsNav = useRequestsNavEntry();
@@ -108,7 +118,9 @@ export function UserAvatarMenu() {
     const handleLogout = async () => {
         setIsOpen(false);
         try {
-            await logout();
+            const choice = await confirmSignOut();
+            if (!choice) return;
+            await logout({ keepDeviceFiles: choice === "keep" });
             toast.success("Logged out successfully");
         } catch (error) {
             sharedFrontendLogger.error("Logout error:", error);
@@ -181,6 +193,14 @@ export function UserAvatarMenu() {
                         />
                         {isScanPolling ? "Scanning..." : "Scan Library"}
                     </button>
+                    <Link
+                        href={DEVICE_LIBRARY_PATH}
+                        onClick={() => setIsOpen(false)}
+                        className="flex items-center gap-2.5 px-3 py-2.5 text-sm text-gray-300 hover:text-white hover:bg-white/5 transition-colors"
+                    >
+                        <MonitorDown className="w-4 h-4" />
+                        On this device
+                    </Link>
                     <Link
                         href="/settings"
                         onClick={() => setIsOpen(false)}

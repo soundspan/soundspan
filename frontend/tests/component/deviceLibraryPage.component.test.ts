@@ -1,0 +1,219 @@
+import assert from "node:assert/strict";
+import { after, afterEach, beforeEach, mock, test } from "node:test";
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import React, { act } from "react";
+import type { Root } from "react-dom/client";
+import type { Track } from "../../lib/audio-state-context";
+import { DeviceLibrary } from "../../lib/deviceLibrary/library";
+import {
+    makeFile,
+    makeProfile,
+    makeTrack,
+    makeTransfer,
+    MemoryDeviceStorage,
+    SCOPE,
+} from "../fixtures/deviceLibrary";
+
+GlobalRegistrator.register({ url: "http://localhost/on-this-device" });
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+after(() => GlobalRegistrator.unregister());
+
+const storage = new MemoryDeviceStorage();
+const library = new DeviceLibrary({
+    storage,
+    api: {
+        prepare: async () => {
+            throw new Error("No transfer runs in this suite");
+        },
+        fetchPart: async () => ({ bytes: new ArrayBuffer(0), sha256: null }),
+        fetchArtwork: async () => new Blob(),
+    },
+    digest: async () => "",
+    createId: () => "id",
+    now: () => 1,
+    wait: async () => {},
+    isServerUnreachable: () => true,
+    withTransferLock: (_scope, _signal, work) => work(),
+    readSpace: async () => ({ usageBytes: 0, quotaBytes: 1024 ** 3 }),
+    isPersistent: async () => false,
+    requestPersistence: async () => false,
+    reconcile: async (files) => files.map(() => "ok"),
+    announceChange: () => {},
+    onContentChange: () => {},
+    onArtworkFailure: () => {},
+    onFailure: () => {},
+});
+
+let unsupported: string | null = null;
+const auth = {
+    isAuthenticated: false,
+    isOfflineLibrary: false,
+    user: null as object | null,
+};
+const playTracks = mock.fn<(tracks: Track[], index: number) => void>();
+mock.module("@/lib/deviceLibrary/runtime", {
+    namedExports: {
+        deviceLibrary: library,
+        getUnsupportedReason: () => unsupported,
+        readDeviceArtwork: async () => new Map(),
+        onDroppedPlays: () => () => {},
+        openDeviceLibrary: async () => {},
+        deviceAccess: {},
+        playOutbox: {},
+    },
+});
+mock.module("@/lib/auth-context", { namedExports: { useAuth: () => auth } });
+mock.module("@/lib/audio-controls-context", {
+    namedExports: { useAudioControls: () => ({ playTracks }) },
+});
+
+let root: Root;
+let page: HTMLElement;
+
+beforeEach(async () => {
+    unsupported = null;
+    auth.isOfflineLibrary = false;
+    playTracks.mock.resetCalls();
+    storage.files.clear();
+    storage.transfers.clear();
+    await storage.writeProfile(makeProfile());
+    page = document.createElement("div");
+    document.body.append(page);
+});
+afterEach(async () => {
+    await act(async () => root.unmount());
+    library.close();
+    page.remove();
+});
+
+async function render(element: React.ReactNode): Promise<void> {
+    const { createRoot } = await import("react-dom/client");
+    root = createRoot(page);
+    await act(async () => {
+        await library.open(SCOPE);
+        root.render(element);
+    });
+}
+
+async function renderPage(): Promise<void> {
+    const { DeviceLibraryView } =
+        await import("../../features/device-library/components/DeviceLibraryView");
+    await render(React.createElement(DeviceLibraryView));
+}
+
+const control = (name: string) =>
+    [...document.querySelectorAll<HTMLButtonElement>("button")].find(
+        (button) =>
+            (button.getAttribute("aria-label") ?? button.textContent) === name,
+    );
+const press = (name: string) =>
+    act(async () => {
+        control(name)!.click();
+        await new Promise((resolve) => setImmediate(resolve));
+    });
+const text = () => page.textContent ?? "";
+
+test("saved music plays in album order without its missing files", async () => {
+    storage.seed({
+        files: [
+            makeFile({ trackId: "b", albumOrder: 2 }),
+            makeFile({ trackId: "a", albumOrder: 1 }),
+            makeFile({ trackId: "gone", albumOrder: 3, isMissing: true }),
+        ],
+    });
+    await renderPage();
+    assert.match(text(), /Missing: the browser deleted this file/);
+    assert.equal(control("Play Track gone")!.disabled, true);
+    await press("Play Track b");
+    const [tracks, index] = playTracks.mock.calls[0].arguments;
+    assert.deepEqual([tracks.map((track) => track.id), index], [["a", "b"], 1]);
+});
+
+test("a listener can remove a track and a whole album", async () => {
+    storage.seed({
+        files: ["a", "b", "c"].map((trackId) => makeFile({ trackId })),
+    });
+    await renderPage();
+    await press("Remove Track a from this device");
+    assert.equal(storage.files.size, 2);
+    await press("Remove album Album from this device");
+    await press("Remove");
+    assert.equal(storage.files.size, 0);
+    assert.match(text(), /No music on this device/);
+});
+
+test("a stopped save names its reason and can be cancelled", async () => {
+    storage.seed({
+        transfers: [
+            makeTransfer({ trackId: "a", failure: "space" }),
+            makeTransfer({ trackId: "b" }),
+        ],
+    });
+    await renderPage();
+    assert.match(text(), /no free space/);
+    assert.equal(control("Play Track a"), undefined);
+    await press("Retry Track a");
+    assert.doesNotMatch(text(), /no free space/);
+    await press("Cancel Track a");
+    assert.deepEqual(
+        [...storage.transfers.values()].map((row) => row.trackId),
+        ["b"],
+    );
+});
+
+test("the page explains an unsupported browser and a lost connection", async () => {
+    unsupported = "insecure";
+    auth.isOfflineLibrary = true;
+    await renderPage();
+    assert.match(text(), /HTTPS/);
+    assert.match(text(), /server cannot be reached/);
+});
+
+test("an album button follows the album onto the device", async () => {
+    const { SaveToDeviceButton } =
+        await import("../../features/device-library/components/SaveToDeviceButton");
+    await render(
+        React.createElement(SaveToDeviceButton, {
+            tracks: [makeTrack("a"), makeTrack("b")],
+            albumOrder: new Map([["a", 1]]),
+        }),
+    );
+    await press("Save to this device");
+    assert.match(text(), /Saving 0 of 2/);
+    const order = [...storage.transfers.values()].map((row) => row.albumOrder);
+    assert.deepEqual(order, [1, undefined]);
+});
+
+test("sign-out asks about saved music and accepts every answer", async () => {
+    const { DeviceLibraryProvider } =
+        await import("../../features/device-library/components/DeviceLibraryProvider");
+    const { useConfirmSignOut } =
+        await import("../../features/device-library/deviceLibraryContext");
+    let confirm!: ReturnType<typeof useConfirmSignOut>;
+    function View() {
+        confirm = useConfirmSignOut();
+        return null;
+    }
+    await render(
+        React.createElement(
+            DeviceLibraryProvider,
+            null,
+            React.createElement(View),
+        ),
+    );
+    assert.equal(await confirm(), "remove");
+    storage.seed({ files: [makeFile()] });
+    await act(() => library.refresh());
+    for (const [button, choice] of [
+        ["Remove from this device", "remove"],
+        ["Keep for my next sign-in", "keep"],
+        ["Close", null],
+    ] as const) {
+        let answer!: ReturnType<typeof confirm>;
+        await act(async () => {
+            answer = confirm();
+        });
+        await press(button);
+        assert.equal(await answer, choice);
+    }
+});

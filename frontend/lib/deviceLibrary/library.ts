@@ -41,6 +41,13 @@ export interface DeviceLibraryState {
     space: { usageBytes: number; quotaBytes: number } | null;
 }
 
+export interface SaveOptions {
+    /** Defaults to the quality in the device settings. */
+    quality?: DeviceQuality;
+    /** Order of each track id in its album. */
+    albumOrder?: ReadonlyMap<string, number>;
+}
+
 /** Result of a request to save tracks. */
 export type SaveOutcome =
     | { status: "queued"; count: number }
@@ -178,9 +185,10 @@ export class DeviceLibrary {
     /** Queues tracks for saving, unless their estimate exceeds the budget. */
     async save(
         tracks: readonly Track[],
-        quality = this.state.settings?.quality,
+        options: SaveOptions = {},
     ): Promise<SaveOutcome> {
         const { scope, files, transfers, settings } = this.state;
+        const quality = options.quality ?? settings?.quality;
         if (!scope || !settings || !quality) return { status: "closed" };
         const selected = selectTracksToSave(tracks, files, transfers);
         if (selected.length === 0) return { status: "nothingToSave" };
@@ -210,6 +218,7 @@ export class DeviceLibrary {
                 quality,
                 fileId: this.deps.createId(),
                 track,
+                albumOrder: options.albumOrder?.get(track.id),
                 addedAt: addedAt + at / selected.length,
                 failure: null,
                 file: null,

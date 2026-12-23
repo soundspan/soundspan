@@ -20,6 +20,10 @@ import { useIsMobile, useIsTablet } from "@/hooks/useMediaQuery";
 import { useIsTV } from "@/lib/tv-utils";
 import { useActivityPanel } from "@/hooks/useActivityPanel";
 import { usePresenceHeartbeat } from "@/hooks/usePresenceHeartbeat";
+import {
+    OfflineLibraryLayout,
+    OfflineLockedNotice,
+} from "@/features/device-library/components/OfflineLibraryLayout";
 
 const publicPaths = ["/login", "/register", "/onboarding", "/sync"];
 const publicPrefixes = ["/share/"];
@@ -28,7 +32,8 @@ const publicPrefixes = ["/share/"];
  * Renders the AuthenticatedLayout component.
  */
 export function AuthenticatedLayout({ children }: { children: ReactNode }) {
-    const { isAuthenticated, isLoading } = useAuth();
+    const { isAuthenticated, isLoading, isOfflineLibrary, isOfflineLocked } =
+        useAuth();
     const pathname = usePathname();
     const isMobile = useIsMobile();
     const isTablet = useIsTablet();
@@ -88,6 +93,9 @@ export function AuthenticatedLayout({ children }: { children: ReactNode }) {
     if (isPublicPage) {
         return <>{children}</>;
     }
+
+    if (isOfflineLibrary) return <OfflineLibraryLayout />;
+    if (isOfflineLocked) return <OfflineLockedNotice />;
 
     // On protected pages, show appropriate layout based on device
     if (isAuthenticated) {

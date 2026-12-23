@@ -18,13 +18,13 @@ export function ConditionalAudioProvider({
     children: React.ReactNode;
 }) {
     const pathname = usePathname();
-    const { isAuthenticated, user } = useAuth();
+    const { isAuthenticated, isOfflineLibrary, user } = useAuth();
 
     // Don't load audio provider on public pages or when not authenticated
     const publicPages = ["/login", "/register", "/onboarding", "/setup"];
     const isPublicPage = publicPages.includes(pathname);
 
-    if (isPublicPage || !isAuthenticated) {
+    if (isPublicPage || !(isAuthenticated || isOfflineLibrary)) {
         return <>{children}</>;
     }
 
