@@ -16,13 +16,15 @@ export interface PlayTransport {
     start(play: HeardPlay, isLate: boolean): Promise<unknown>;
     /** Reports a finished play that the server already knows. */
     complete(play: HeardPlay): Promise<unknown>;
-    /** Reports a finished play whose start never reached the server. */
+    /** Reports a finished play that the server does not know yet. */
     recordCompleted(play: HeardPlay): Promise<unknown>;
 }
 
 export interface PlayRecorder {
-    /** Records a play that just started. Call the result when it completes. */
-    begin(track: AddToPlaylistRef): () => void;
+    /** Records a play that started. Call the result when it completes. */
+    begin(track: AddToPlaylistRef, startedAt: Date): () => void;
+    /** Records a play whose start was recognized only once it was complete. */
+    recordFinished(track: AddToPlaylistRef, startedAt: Date): void;
 }
 
 interface PlayRecorderDependencies {
@@ -34,6 +36,8 @@ interface PlayRecorderDependencies {
 }
 
 const RETRY_DELAYS_MS = [2_000, 8_000];
+/** Frozen timers can reveal a start long after it. Ticks lag about a second. */
+const LATE_START_MS = 5_000;
 
 const waitFor = (delayMs: number) =>
     new Promise<void>((resolve) => setTimeout(resolve, delayMs));
@@ -98,17 +102,20 @@ export function createPlayRecorder({
         return false;
     }
 
+    const isLateStart = (startedAt: Date) =>
+        Date.now() - startedAt.getTime() > LATE_START_MS;
+
     return {
-        begin(track) {
+        begin(track, startedAt) {
             const isCurrent = captureSession();
-            const play = {
-                playId: createPlayId(),
-                startedAt: new Date(),
-                track,
-            };
+            const play = { playId: createPlayId(), startedAt, track };
             const started = deliver(
                 "start",
-                (attempt) => transport.start(play, attempt > 0),
+                (attempt) =>
+                    transport.start(
+                        play,
+                        attempt > 0 || isLateStart(startedAt),
+                    ),
                 isCurrent,
             );
             return () => {
@@ -123,6 +130,14 @@ export function createPlayRecorder({
                     ),
                 );
             };
+        },
+        recordFinished(track, startedAt) {
+            const play = { playId: createPlayId(), startedAt, track };
+            void deliver(
+                "complete",
+                () => transport.recordCompleted(play),
+                captureSession(),
+            );
         },
     };
 }

@@ -66,7 +66,7 @@ test("a retry reuses the play id and a success stops the retries", async () => {
         start: [new TypeError("offline"), httpError(503)],
     });
 
-    harness.recorder.begin(track);
+    harness.recorder.begin(track, new Date());
     await settle();
 
     assert.deepEqual(harness.stages(), ["start", "start", "start"]);
@@ -85,7 +85,7 @@ test("delivery stops after three attempts and reports the failure", async () => 
     const offline = () => new TypeError("offline");
     const harness = createHarness({ start: [offline(), offline(), offline()] });
 
-    harness.recorder.begin(track);
+    harness.recorder.begin(track, new Date());
     await settle();
 
     assert.equal(harness.calls.length, 3);
@@ -95,7 +95,7 @@ test("delivery stops after three attempts and reports the failure", async () => 
 test("a rejected play is not retried", async () => {
     const harness = createHarness({ start: [httpError(404)] });
 
-    harness.recorder.begin(track);
+    harness.recorder.begin(track, new Date());
     await settle();
 
     assert.equal(harness.calls.length, 1);
@@ -105,7 +105,7 @@ test("a rejected play is not retried", async () => {
 test("completion waits for the start and uses the same play", async () => {
     const harness = createHarness({ start: [new TypeError("offline")] });
 
-    harness.recorder.begin(track)();
+    harness.recorder.begin(track, new Date())();
     await settle();
 
     assert.deepEqual(harness.stages(), ["start", "start", "complete"]);
@@ -116,13 +116,36 @@ test("a play whose start was lost is recorded when it completes", async () => {
     const offline = () => new TypeError("offline");
     const harness = createHarness({ start: [offline(), offline(), offline()] });
 
-    const complete = harness.recorder.begin(track);
+    const complete = harness.recorder.begin(track, new Date());
     await settle();
     complete();
     await settle();
 
     assert.equal(harness.stages().at(-1), "recordCompleted");
     assert.equal(harness.calls.at(-1)?.play, harness.calls[0].play);
+});
+
+test("a start recognized late carries its start time at once", async () => {
+    const harness = createHarness();
+    const startedAt = new Date(Date.now() - 60_000);
+
+    harness.recorder.begin(track, startedAt);
+    await settle();
+
+    assert.equal(harness.calls[0].isLate, true);
+    assert.equal(harness.calls[0].play.startedAt, startedAt);
+});
+
+test("a play recognized at its end is sent in one retried request", async () => {
+    const harness = createHarness({ recordCompleted: [httpError(503)] });
+    const startedAt = new Date(Date.now() - 200_000);
+
+    harness.recorder.recordFinished(track, startedAt);
+    await settle();
+
+    assert.deepEqual(harness.stages(), ["recordCompleted", "recordCompleted"]);
+    assert.equal(harness.calls[0].play.startedAt, startedAt);
+    assert.equal(harness.calls[0].play, harness.calls[1].play);
 });
 
 test("every play gets its own id, also without a secure context", async (t) => {
@@ -133,8 +156,8 @@ test("every play gets its own id, also without a secure context", async (t) => {
     t.after(() => Reflect.deleteProperty(crypto, "randomUUID"));
     const harness = createHarness();
 
-    harness.recorder.begin(track);
-    harness.recorder.begin(track);
+    harness.recorder.begin(track, new Date());
+    harness.recorder.begin(track, new Date());
     await settle();
 
     const [one, two] = harness.calls.map((call) => call.play.playId);
@@ -169,7 +192,7 @@ test("signing out cancels pending retries and the completion", async (t) => {
             }),
     });
 
-    const complete = recorder.begin(track);
+    const complete = recorder.begin(track, new Date());
     await settle();
     const attemptsBefore = requests.length;
     assert.ok(attemptsBefore > 0);

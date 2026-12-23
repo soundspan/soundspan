@@ -126,6 +126,9 @@ export async function forwardScrobble(
             userId: event.userId,
             kind: event.kind,
             listenedAtSeconds,
+            ...(event.kind === "now_playing"
+                ? { startedAtMs: event.listenedAt.getTime() }
+                : {}),
             track: event.track,
         };
         return scrobbleQueue.add("submit", data, jobOptions(data, event));

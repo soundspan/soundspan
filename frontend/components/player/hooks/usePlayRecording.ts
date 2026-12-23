@@ -86,25 +86,39 @@ export function usePlayRecording({
     }, [playbackType, currentTrack, playOccurrence]);
 
     useEffect(() => {
-        const onPosition: AudioEngineEventHandler<"timeupdate"> = (payload) => {
+        // During a source switch the engine can still report the old track.
+        const audibleTrack = () => {
             const track = currentTrackRef.current;
-            // During a source switch the engine can still report the old track.
-            if (
-                !track ||
-                isLoadingRef.current ||
-                activeEngineTrackIdRef.current !== track.id ||
-                !audioEngine.isPlaying()
-            ) {
-                return;
-            }
+            return track &&
+                !isLoadingRef.current &&
+                activeEngineTrackIdRef.current === track.id
+                ? track
+                : null;
+        };
+        const observePosition = (positionSec: number) => {
+            const track = audibleTrack();
+            if (!track || !audioEngine.isPlaying()) return;
             playTracker.observe({
                 type: "position",
-                positionSec: payload.timeSec,
+                positionSec,
                 atMs: Date.now(),
                 durationSec: knownDuration(track),
             });
         };
-        const onPause = () => playTracker.observe({ type: "paused" });
+        const onPosition: AudioEngineEventHandler<"timeupdate"> = (payload) =>
+            observePosition(payload.timeSec);
+        // Progress can stay frozen after a resume on the lock screen.
+        const onPlay = () =>
+            observePosition(audioEngine.getActualCurrentTime());
+        const onPause = () => {
+            const track = audibleTrack();
+            playTracker.observe({
+                type: "paused",
+                positionSec: track ? audioEngine.getActualCurrentTime() : null,
+                atMs: Date.now(),
+                durationSec: knownDuration(track),
+            });
+        };
         const onSeek: AudioEngineEventHandler<"seek"> = (payload) =>
             playTracker.observe({
                 type: "seeked",
@@ -112,10 +126,12 @@ export function usePlayRecording({
             });
 
         audioEngine.on("timeupdate", onPosition);
+        audioEngine.on("play", onPlay);
         audioEngine.on("pause", onPause);
         audioEngine.on("seek", onSeek);
         return () => {
             audioEngine.off("timeupdate", onPosition);
+            audioEngine.off("play", onPlay);
             audioEngine.off("pause", onPause);
             audioEngine.off("seek", onSeek);
             playTracker.select(null);

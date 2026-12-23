@@ -19,7 +19,7 @@ import {
 import {
     completePlay,
     findPlayByClientId,
-    forwardNowPlaying,
+    forwardRecordedPlay,
     recordPlay,
     recordPlayOnce,
     type IdentifiedPlay,
@@ -393,7 +393,7 @@ async function recordIdentifiedPlay(
     if (completed) {
         play = (await completePlay(userId, playId)) ?? play;
     } else if (created && !playedAt) {
-        await forwardNowPlaying(play);
+        forwardRecordedPlay(play, "now_playing");
     }
     return toPlayRow(play);
 }
