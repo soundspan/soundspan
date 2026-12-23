@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Security.** The vibe provider and the All-in-One image ship transformers 5.27.1, which fixes CVE-2026-145808. Soundspan never runs the affected `transformers serve` command.
+- **Security.** The vibe provider and the All-in-One image ship transformers 5.27.1, which fixes CVE-2026-145808. Soundspan never runs the affected `transformers serve` command. The Prisma command-line tool resolves mysql2 3.27.0, which fixes CVE-2026-139877. Soundspan does not use MySQL.
 
 ## [2.8.0] - 2026-12-21
 
