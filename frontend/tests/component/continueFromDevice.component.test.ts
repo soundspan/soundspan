@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { after, afterEach, beforeEach, mock, test } from "node:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+    focusManager,
+    QueryClient,
+    QueryClientProvider,
+} from "@tanstack/react-query";
 import { act, createElement } from "react";
 import type {
     ContinueItem,
@@ -163,6 +167,20 @@ beforeEach(async () => {
 });
 afterEach(() => page.close());
 after(() => GlobalRegistrator.unregister());
+
+test("returning to Home shows a queue that became available meanwhile", async (t) => {
+    t.after(() => focusManager.setFocused(undefined));
+    await page.close();
+    lookup.mock.mockImplementation(async () => ({ status: "none" }));
+    page = await openPage("home");
+    await settleQuery();
+    assert.equal(text(), "");
+    lookup.mock.mockImplementation(async () => available());
+    await act(async () => focusManager.setFocused(false));
+    await act(async () => focusManager.setFocused(true));
+    await settleQuery();
+    assert.match(text(), /Title b · Artist/);
+});
 
 test("nothing changes until the listener confirms the shown track and position", async () => {
     assert.equal(lookup.mock.callCount(), 0);

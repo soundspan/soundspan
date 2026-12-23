@@ -861,7 +861,7 @@ describe("saving a queue for another device", () => {
             { isPlaying: false, lastHeardAgoSeconds: 604_800 },
             ago(604_800),
         ],
-        ["a client without the age that plays", { isPlaying: true }, now],
+        ["a client without the age that plays", { isPlaying: true }, null],
         ["an idle tab", { isPlaying: false }, null],
         ["a client that reports nothing", {}, null],
         ["an age over a week", { lastHeardAgoSeconds: 604_801 }, null],

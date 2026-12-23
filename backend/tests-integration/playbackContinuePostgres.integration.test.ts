@@ -224,7 +224,10 @@ function testConcurrentSaves() {
                     .get("/as/listener")
                     .set("X-Playback-Device-Id", device)
                     .expect(200),
-                save("listener", device, { isPlaying: true }).expect(200),
+                save("listener", device, {
+                    isPlaying: true,
+                    lastHeardAgoSeconds: 0,
+                }).expect(200),
             ]),
         );
         const rows = await prisma.playbackState.findMany({
@@ -258,6 +261,7 @@ function testConcurrentSaves() {
     it("does not offer a queue with episodes outside the saved part", async () => {
         await save("listener", "desktop", {
             isPlaying: true,
+            lastHeardAgoSeconds: 0,
             mixedQueue: true,
         }).expect(200);
         const { body } = await continueFrom("listener", "phone");
@@ -267,7 +271,10 @@ function testConcurrentSaves() {
 
 function testSavedQueue() {
     it("offers a paused queue with its shuffle order and leaves the source row alone", async () => {
-        await save("listener", "desktop", { isPlaying: true }).expect(200);
+        await save("listener", "desktop", {
+            isPlaying: true,
+            lastHeardAgoSeconds: 0,
+        }).expect(200);
         await save("listener", "desktop", {
             isPlaying: false,
             lastHeardAgoSeconds: 1,
@@ -291,9 +298,13 @@ function testSavedQueue() {
     });
 
     it("withdraws a queue once a group owns it", async () => {
-        await save("listener", "desktop", { isPlaying: true }).expect(200);
         await save("listener", "desktop", {
             isPlaying: true,
+            lastHeardAgoSeconds: 0,
+        }).expect(200);
+        await save("listener", "desktop", {
+            isPlaying: true,
+            lastHeardAgoSeconds: 0,
             listenTogether: true,
         }).expect(200);
         const { body } = await continueFrom("listener", "phone");
@@ -304,6 +315,7 @@ function testSavedQueue() {
         const provider = { title: "Provider", duration: 200 };
         await save("listener", "desktop", {
             isPlaying: true,
+            lastHeardAgoSeconds: 0,
             queue: [
                 ...queueOf("local-1", "removed", "peer-1"),
                 {

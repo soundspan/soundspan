@@ -48,6 +48,7 @@ const api = {
     getVibeSimilarTracks: mock.fn(async (_id: string) => ({ tracks: [older] })),
     savePlaybackState: mock.fn(async (_data: unknown) => null),
     clearPlaybackState: mock.fn(async () => {}),
+    logPlay: async () => null,
 };
 mock.module("@/lib/api", { exports: { api } });
 
@@ -1400,6 +1401,61 @@ test("a group host keeps the occurrence on rewind and starts one on navigation",
     assert.notEqual(player.read().state.playOccurrence, playing);
 });
 
+/** Let the play tracker confirm one second of audible playback. */
+async function hearOneSecond(t: TestContext) {
+    const { playTracker } = await import("../../lib/audio/playTrackerRuntime");
+    const { playOccurrence: occurrence } = player.read().state;
+    const selection = {
+        trackId: track.id,
+        occurrence,
+        track: { trackId: track.id },
+        durationSec: track.duration,
+    };
+    const left = {
+        type: "left",
+        positionSec: null,
+        durationSec: null,
+    } as const;
+    playTracker.select(selection, () => ({ ...left, atMs: Date.now() }));
+    const position = (positionSec: number) =>
+        playTracker.observe({
+            type: "position",
+            positionSec,
+            atMs: Date.now(),
+            durationSec: track.duration,
+        });
+    position(10);
+    t.mock.timers.tick(1000);
+    position(11);
+    playTracker.select(null, () => ({ ...left, atMs: Date.now() }));
+}
+
+test("saves before any confirmed progress report no age", async (t) => {
+    t.mock.timers.enable({
+        apis: ["Date", "setInterval"],
+        now: Date.parse("2026-05-02"),
+    });
+    await player.open("one");
+    await act(async () => player.read().controls.playTracks([track, older]));
+    const saves = api.savePlaybackState.mock.callCount();
+    await act(async () => t.mock.timers.tick(15_000));
+    assert.equal(api.savePlaybackState.mock.callCount(), saves + 1);
+    assert.equal(lastSave().isPlaying, true);
+    assert.equal(lastSave().lastHeardAgoSeconds, undefined);
+    await pageHide();
+    assert.equal(lastSave().lastHeardAgoSeconds, undefined);
+
+    await hearOneSecond(t);
+    await pageHide();
+    assert.equal(lastSave().lastHeardAgoSeconds, 0);
+
+    // Other music that never sounds does not take over the confirmed time.
+    await act(async () => player.read().controls.playTracks([{ ...older }]));
+    await pageHide();
+    assert.equal(lastSave().isPlaying, true);
+    assert.equal(lastSave().lastHeardAgoSeconds, undefined);
+});
+
 test("a save reports how long ago this tab played its queue", async (t) => {
     t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-05-02") });
     api.getPlaybackState.mock.mockImplementation(async () => server);
@@ -1410,9 +1466,7 @@ test("a save reports how long ago this tab played its queue", async (t) => {
 
     const { controls } = player.read();
     await act(async () => controls.play());
-    await act(async () =>
-        player.read().status.setCurrentTimeFromEngine(49, track.id),
-    );
+    await hearOneSecond(t);
     t.mock.timers.tick(20_000);
     await act(async () => player.read().controls.pause());
     assert.equal(age(), 0);
@@ -1440,12 +1494,10 @@ const pageHide = () =>
     });
 
 /** Play [track, older] long enough to count, then pause. */
-async function hearQueue(userId: string) {
+async function hearQueue(t: TestContext, userId: string) {
     await player.open(userId);
     await act(async () => player.read().controls.playTracks([track, older]));
-    await act(async () =>
-        player.read().status.setCurrentTimeFromEngine(1, track.id),
-    );
+    await hearOneSecond(t);
     await act(async () => player.read().controls.pause());
 }
 
@@ -1457,7 +1509,7 @@ async function reload(userId: string) {
 
 test("a reload and a later page close keep the real age of the paused queue", async (t) => {
     t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-05-02") });
-    await hearQueue("one");
+    await hearQueue(t, "one");
     t.mock.timers.tick(60_000);
     await reload("one");
     await pageHide();
@@ -1469,12 +1521,10 @@ test("a reload and a later page close keep the real age of the paused queue", as
 
 test("playback that a browser blocks after a reload keeps the time of the page exit", async (t) => {
     t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-05-02") });
-    await hearQueue("one");
+    await hearQueue(t, "one");
     await act(async () => player.read().controls.play());
     t.mock.timers.tick(90_000);
-    await act(async () =>
-        player.read().status.setCurrentTimeFromEngine(2, track.id),
-    );
+    await hearOneSecond(t);
     await pageHide();
     await reload("one");
     // Play is requested, but no engine progress ever arrives.
@@ -1486,7 +1536,7 @@ test("playback that a browser blocks after a reload keeps the time of the page e
 
 test("a queue stored by another tab does not inherit this tab's time", async (t) => {
     t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-05-02") });
-    await hearQueue("one");
+    await hearQueue(t, "one");
     await pageHide();
     const { QUEUE } = createPlaybackStorageKeys("one");
     assert.ok(QUEUE);
@@ -1507,7 +1557,7 @@ test("a queue stored by another tab does not inherit this tab's time", async (t)
 
 test("another account with the same queue does not see the heard time", async (t) => {
     t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-05-02") });
-    await hearQueue("one");
+    await hearQueue(t, "one");
     await player.open("two");
     await act(async () => {
         const { state } = player.read();

@@ -4,6 +4,7 @@ import {
     readHeardAt,
     saveHeardAt,
 } from "@/lib/audio/heardRecord";
+import { playTracker } from "@/lib/audio/playTrackerRuntime";
 import { isListenTogetherActiveOrPending } from "@/lib/listen-together-session";
 import type { PlaybackStorageKeys } from "@/lib/playbackStorage";
 import type { QueueItem } from "@/lib/queue-item";
@@ -60,7 +61,7 @@ export function useLastHeard(
     const { heardAtRef, save } = useHeardTime(keys, queue);
     const playing = useRef(isPlaying);
     const savedAtMs = useRef(0);
-    /** A browser can block playback, so play alone proves no sound. */
+    /** Whether this stretch of playback was heard. A browser can block it. */
     const progressed = useRef(false);
 
     useEffect(() => {
@@ -80,28 +81,27 @@ export function useLastHeard(
         };
     }, [isPlaying, heardAtRef, save]);
 
-    const noteProgress = useCallback(() => {
-        const now = Date.now();
-        const isRecent =
-            heardAtRef.current !== null && now - heardAtRef.current < 1000;
-        if (!playing.current || isRecent || isListenTogetherActiveOrPending())
-            return;
-        heardAtRef.current = now;
-        progressed.current = true;
-        if (now - savedAtMs.current < SAVE_INTERVAL_MS) return;
-        savedAtMs.current = now;
-        save();
-    }, [heardAtRef, save]);
+    // The play tracker decides what was heard. Pressing play proves no sound.
+    useEffect(
+        () =>
+            playTracker.onHeard((atMs) => {
+                if (isListenTogetherActiveOrPending()) return;
+                heardAtRef.current = atMs;
+                progressed.current = true;
+                if (atMs - savedAtMs.current < SAVE_INTERVAL_MS) return;
+                savedAtMs.current = atMs;
+                save();
+            }),
+        [heardAtRef, save],
+    );
 
-    /** Whole seconds, or undefined when the queue was not played here. */
-    const secondsSinceHeard = useCallback(() => {
-        if (playing.current) return 0;
+    /** Whole seconds, or undefined when the queue was not heard here. */
+    return useCallback(() => {
         if (heardAtRef.current === null) return undefined;
+        if (playing.current && progressed.current) return 0;
         return Math.max(
             0,
             Math.floor((Date.now() - heardAtRef.current) / 1000),
         );
     }, [heardAtRef]);
-
-    return { noteProgress, secondsSinceHeard };
 }

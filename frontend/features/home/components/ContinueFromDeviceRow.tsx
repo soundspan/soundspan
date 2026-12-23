@@ -49,6 +49,7 @@ export function ContinueFromDeviceRow() {
         enabled,
         // The other device can still be playing.
         staleTime: 0,
+        refetchOnWindowFocus: true,
         retry: false,
     });
     const snapshot =

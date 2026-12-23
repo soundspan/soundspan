@@ -479,8 +479,8 @@ router.get("/continue", playbackStateLimiter, requireAuth, async (req, res) => {
  *                 description: >-
  *                   Seconds since this client last played the submitted queue,
  *                   0 while it plays. Omit it when this client has not played
- *                   the queue. Other devices are then not offered the queue
- *                   unless isPlaying is true.
+ *                   the queue. Without a valid value, other devices are not
+ *                   offered the queue.
  *               listenTogether:
  *                 type: boolean
  *                 description: >-

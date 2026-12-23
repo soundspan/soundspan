@@ -144,7 +144,7 @@ export function AudioPlaybackProvider({ children }: { children: ReactNode }) {
         );
     });
     // Registered before the save effects, which report its result.
-    const { noteProgress, secondsSinceHeard } = useLastHeard(
+    const secondsSinceHeard = useLastHeard(
         STORAGE_KEYS,
         state.queue,
         isPlaying,
@@ -390,7 +390,6 @@ export function AudioPlaybackProvider({ children }: { children: ReactNode }) {
             }
             // Stage (ii): full-precision ref tracks every accepted tick.
             currentTimeRef.current = time;
-            noteProgress();
             // Stage (iii): gated state publish (display-second granularity).
             if (
                 shouldPublishClockTime({
@@ -403,7 +402,7 @@ export function AudioPlaybackProvider({ children }: { children: ReactNode }) {
                 setCurrentTime(time);
             }
         },
-        [isSeekLocked, noteProgress],
+        [isSeekLocked],
     );
 
     // currentTime and isHydrated are initialized via lazy useState from localStorage.

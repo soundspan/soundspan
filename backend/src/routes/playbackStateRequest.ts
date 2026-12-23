@@ -6,7 +6,6 @@ import { isPlainObject } from "../utils/plainObject";
 const MAX_HEARD_AGO_SECONDS = 7 * 24 * 60 * 60;
 
 const activitySchema = z.object({
-    isPlaying: z.boolean().optional().catch(undefined),
     listenTogether: z.boolean().optional().catch(undefined),
     lastHeardAgoSeconds: z.unknown().optional(),
 });
@@ -26,15 +25,13 @@ const receivingDeviceSchema = z
 /**
  * Resolve when this queue was last played on the calling device, from the save
  * alone. The client reports the age of its own playback, so an idle tab cannot
- * claim another tab's. A group queue is never personal playback. Clients that
- * do not report an age count as playing while they say so.
+ * claim another tab's. A save without a valid age is not eligible, which also
+ * covers older clients that cannot tell a group queue from a personal one.
  */
 export function resolveLastPlayedAt(body: unknown, now: Date): Date | null {
     const parsed = activitySchema.safeParse(body);
     if (!parsed.success || parsed.data.listenTogether) return null;
-    const { isPlaying, lastHeardAgoSeconds } = parsed.data;
-    if (lastHeardAgoSeconds === undefined) return isPlaying ? now : null;
-    const ago = heardAgoSchema.safeParse(lastHeardAgoSeconds);
+    const ago = heardAgoSchema.safeParse(parsed.data.lastHeardAgoSeconds);
     return ago.success ? new Date(now.getTime() - ago.data * 1000) : null;
 }
 
