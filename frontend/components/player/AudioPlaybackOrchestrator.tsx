@@ -184,9 +184,8 @@ export const AudioPlaybackOrchestrator = memo(
             playbackRecoveryHelpers,
             currentTrack,
             playbackType,
-            queueLength: queue.length,
-            isPlaying,
-            isBuffering,
+            queue,
+            currentIndex,
             setStreamProfile,
         });
         H.useQueueRecoveryEffects({

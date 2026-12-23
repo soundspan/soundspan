@@ -439,7 +439,11 @@ const apiCalls = {
         isFinished: boolean;
     }>,
     reportPlaybackClientMetric: [] as Array<Record<string, unknown>>,
+    logPlay: [] as Array<Record<string, unknown> & { playId: string }>,
+    completePlay: [] as string[],
 };
+let logPlayFailures = 0;
+let sessionGeneration = 0;
 
 const preemptChecks: Array<{
     currentMediaId: string | null;
@@ -572,6 +576,7 @@ const resetPlaybackEnvironment = (): void => {
     };
     cacheReply = undefined;
     seekToleranceOverride = null;
+    logPlayFailures = 0;
     mirrorMachineIntentToPlaybackState = false;
     loggerCalls.info.length = 0;
     loggerCalls.warn.length = 0;
@@ -839,7 +844,22 @@ mock.module("@/lib/audio-load-preemption", {
 mock.module("@/lib/api", {
     exports: {
         api: {
-            captureSession: () => () => true,
+            captureSession: () => {
+                const captured = sessionGeneration;
+                return () => captured === sessionGeneration;
+            },
+            logPlay: async (
+                play: Record<string, unknown> & { playId: string },
+            ) => {
+                apiCalls.logPlay.push(play);
+                if (logPlayFailures > 0) {
+                    logPlayFailures -= 1;
+                    throw new TypeError("offline");
+                }
+            },
+            completePlay: async (playId: string) => {
+                apiCalls.completePlay.push(playId);
+            },
             getStreamUrl: (trackId: string) => {
                 apiCalls.getStreamUrl.push(trackId);
                 return `https://stream.test/direct/${trackId}`;
@@ -3120,4 +3140,149 @@ test("transient recovery anchors resume to zero before startup progress", async 
 
     assert.equal(engine.seekCalls.includes(12), false);
     assert.ok(engine.playCalls > playCallsBeforeRecoveredLoad);
+});
+
+/** Loads the selected track and plays it from one position to another. */
+const loadAndPlay = async (fromSec: number, toSec: number): Promise<void> => {
+    await flushAsync();
+    engine.emit("load", { durationSec: 210 });
+    engine.playing = true;
+    engine.emit("play");
+    playSeconds(fromSec, toSec);
+    await flushAsync();
+};
+
+const playSeconds = (fromSec: number, toSec: number): void => {
+    for (let sec = fromSec; sec <= toSec; sec += 1) {
+        mock.timers.tick(1_000);
+        engine.currentTime = sec;
+        engine.emit("timeupdate", { timeSec: sec });
+    }
+};
+
+test("records a library play once it is heard, never for a preload", async () => {
+    mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });
+    playbackState.isPlaying = true;
+    renderOrchestrator();
+    await flushAsync();
+
+    assert.equal(engine.preloadCalls.length, 1);
+    assert.equal(apiCalls.logPlay.length, 0);
+
+    await loadAndPlay(0, 5);
+    rerenderOrchestrator();
+    engine.emit("pause");
+    playSeconds(5, 10);
+    await flushAsync();
+
+    assert.equal(apiCalls.logPlay.length, 1);
+    assert.equal(apiCalls.logPlay[0].trackId, "track-1");
+    assert.equal(apiCalls.logPlay[0].completed, undefined);
+    assert.equal(apiCalls.completePlay.length, 0);
+});
+
+test("completes a play once after half of the track was heard", async () => {
+    mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });
+    playbackState.isPlaying = true;
+    renderOrchestrator();
+
+    await loadAndPlay(0, 104);
+    assert.equal(apiCalls.completePlay.length, 0);
+    playSeconds(105, 150);
+    await flushAsync();
+
+    assert.deepEqual(apiCalls.completePlay, [apiCalls.logPlay[0].playId]);
+});
+
+test("ignores the previous source while the next track loads", async () => {
+    mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });
+    playbackState.isPlaying = true;
+    renderOrchestrator();
+    await loadAndPlay(0, 3);
+
+    audioState.currentTrack = audioState.queue[1] as Track;
+    audioState.currentIndex = 1;
+    rerenderOrchestrator();
+    engine.playing = true;
+    engine.emit("timeupdate", { timeSec: 0.1 });
+    engine.emit("timeupdate", { timeSec: 0.2 });
+    await flushAsync();
+    assert.equal(apiCalls.logPlay.length, 1);
+
+    await loadAndPlay(0, 3);
+    assert.deepEqual(
+        apiCalls.logPlay.map((play) => play.trackId),
+        ["track-1", "track-2"],
+    );
+});
+
+for (const lostEnd of [false, true]) {
+    test(`repeat-one records another play after ${lostEnd ? "a lost" : "an"} end event`, async () => {
+        mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });
+        playbackState.isPlaying = true;
+        audioState.repeatMode = "one";
+        engine.duration = 210;
+        renderOrchestrator();
+        await loadAndPlay(206, 209.9);
+        playSeconds(209.9, 209.9);
+
+        if (lostEnd) {
+            engine.playing = false;
+            engine.trackEnded = true;
+            mock.timers.tick(2_000);
+        } else {
+            engine.emit("end");
+        }
+        assert.equal(engine.seekCalls.at(-1), 0);
+        playSeconds(0, 3);
+        await flushAsync();
+
+        assert.equal(apiCalls.logPlay.length, 2);
+        assert.notEqual(apiCalls.logPlay[0].playId, apiCalls.logPlay[1].playId);
+    });
+}
+
+test("records provider plays by provider id and skips podcasts", async () => {
+    mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });
+    playbackState.isPlaying = true;
+    audioState.currentTrack = makeTrack("tidal:42", {
+        streamSource: "tidal",
+        tidalTrackId: 42,
+        artist: { name: "Artist" },
+        album: { title: "Album" },
+    });
+    audioState.queue = [audioState.currentTrack];
+    renderOrchestrator();
+    await loadAndPlay(0, 3);
+
+    assert.equal(apiCalls.logPlay.length, 1);
+    assert.equal(apiCalls.logPlay[0].tidalTrackId, 42);
+    assert.equal(apiCalls.logPlay[0].title, "Track tidal:42");
+
+    audioState.currentTrack = null;
+    audioState.currentPodcast = { id: "show:episode", duration: 600 };
+    audioState.playbackType = "podcast";
+    rerenderOrchestrator();
+    await loadAndPlay(0, 400);
+    assert.equal(apiCalls.logPlay.length, 1);
+    assert.equal(apiCalls.completePlay.length, 0);
+});
+
+test("retries a failed play with the same id until the listener signs out", async () => {
+    mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });
+    playbackState.isPlaying = true;
+    logPlayFailures = 3;
+    renderOrchestrator();
+    await loadAndPlay(0, 1);
+    assert.equal(apiCalls.logPlay.length, 1);
+
+    mock.timers.tick(2_000);
+    await flushAsync();
+    assert.equal(apiCalls.logPlay.length, 2);
+    assert.equal(apiCalls.logPlay[1].playId, apiCalls.logPlay[0].playId);
+
+    sessionGeneration += 1;
+    mock.timers.tick(60_000);
+    await flushAsync();
+    assert.equal(apiCalls.logPlay.length, 2);
 });

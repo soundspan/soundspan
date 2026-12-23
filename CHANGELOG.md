@@ -9,9 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `POST /api/plays` accepts a `playId`, so retries never duplicate a play or its scrobble. `POST /api/plays/{playId}/complete` marks a finished listen and scrobbles it once. A `playId` request can carry the original `playedAt` time.
+- `GET /api/library/tracks/{id}/stream` accepts `recordPlay=client` from clients that log their own plays.
+
 ### Changed
 
+- **Scrobbling from the web player.** Library and peer songs reach Last.fm and ListenBrainz. The player sends a now-playing update when a song starts and one scrobble after half the song or 4 minutes. Skipped TIDAL and YouTube Music songs are not scrobbled.
+
 ### Fixed
+
+- Play history counts a song once, when it is heard. Preloaded songs, reconnects and seeks add no plays. Repeating a song adds one play per repetition.
+- The stored play history keeps each song's title, artist and album after the track is deleted, a peer is removed or an unused streaming track is cleaned up.
+- `HEAD` requests to the stream endpoint record no play.
 
 ## [2.8.0] - 2026-12-21
 

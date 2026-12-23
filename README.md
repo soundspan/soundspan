@@ -25,7 +25,7 @@ soundspan is built for people who want streaming convenience without giving up o
 - Audiobook and podcast progress saves retry temporary failures twice while the player stays open. Signing out cancels pending retries.
 - Programmatic playlist generation, artist-diversity balancing, and library radio stations. Favorites and Discovery use each listener’s own play history.
 - Synced lyrics, source/quality badges, and browser/PWA/overlay player flows
-- Per-user Last.fm and ListenBrainz scrobbling with now-playing updates, including plays from Subsonic clients
+- Per-user Last.fm and ListenBrainz scrobbling of finished songs with now-playing updates, from the web player and Subsonic clients
 - Unified song search that ranks owned and discoverable songs together, with shareable per-song links. Set an optional future expiry when creating a link.
 - Multiple users with isolated playlists, likes, history, and settings, plus admin roles, optional 2FA, and Listen Together group sessions
 - Federated library sharing between trusted soundspan instances, opt-in and disabled by default

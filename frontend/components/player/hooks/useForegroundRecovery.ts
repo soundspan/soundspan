@@ -1,6 +1,7 @@
 import { useEffect, type MutableRefObject } from "react";
 import type { Audiobook, Podcast, Track } from "@/lib/audio-state-context";
 import { playbackStateMachine } from "@/lib/audio";
+import { playTracker } from "@/lib/audio/playTrackerRuntime";
 import {
     resolveForegroundRecoveryDecision,
     shouldThrottleForegroundRecovery,
@@ -132,6 +133,7 @@ export function useForegroundRecovery({
                             handledAtMs: now,
                         };
                         advancePlayIntentAtMsRef.current = now;
+                        playTracker.observe({ type: "ended" });
                         orchestratorLogger.info(
                             "Foreground recovery advancing ended track",
                             {

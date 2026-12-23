@@ -135,6 +135,28 @@ Anything not listed: drop-in.
 
 ---
 
+## Unreleased: plays are counted when heard, and web plays scrobble
+
+Most installs need to do nothing. Three database migrations run at startup.
+They add columns to the play history, copy song details onto existing plays,
+and build one index. Playback and history keep working while they run.
+
+What users with a connected Last.fm or ListenBrainz account will notice:
+
+- Library songs and songs from connected servers played in the web player now
+  reach the connected services. Before, only TIDAL and YouTube Music plays did.
+- Skipped songs are not scrobbled. A song counts after half its length or
+  4 minutes. Before, TIDAL and YouTube Music songs were scrobbled at the start.
+- The web player sends now-playing updates.
+
+Reload open player tabs after the upgrade. A tab that still runs the old
+player keeps the old counting.
+
+**If you use an API client:** clients that stream directly keep their
+server-side play counting. Clients that call `POST /api/plays` keep their
+behavior until they send the optional `playId`. See
+[Last.fm and ListenBrainz Scrobbling](INTEGRATIONS.md#lastfm-and-listenbrainz-scrobbling).
+
 ## 2.7.0: cookies, the request API, and database changes
 
 **Heads-up, no action needed:** the scheduled Audiobookshelf sync (every few
