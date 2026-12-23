@@ -11,6 +11,7 @@ const mockForwardScrobbleIsolated = jest.fn();
 const prisma = {
     track: {
         findUnique: jest.fn(),
+        findMany: jest.fn(),
     },
     play: {
         create: jest.fn(),
@@ -79,6 +80,13 @@ describe("plays routes integration", () => {
     beforeEach(() => {
         jest.clearAllMocks();
         mockTrackFindUnique.mockResolvedValue({ id: "track-1" });
+        prisma.track.findMany.mockResolvedValue([
+            {
+                id: "track-1",
+                title: "Song",
+                album: { title: "Album", artist: { name: "Artist" } },
+            },
+        ]);
         mockPlayCreate.mockResolvedValue({
             id: "play-1",
             userId: "user-1",
@@ -138,6 +146,9 @@ describe("plays routes integration", () => {
                 trackId: "track-1",
                 source: "LIBRARY",
                 playedAt: expect.any(Date),
+                recordedTitle: "Song",
+                recordedArtist: "Artist",
+                recordedAlbum: "Album",
             },
         });
         expect(mockForwardTrackReferenceIsolated).toHaveBeenCalledWith({

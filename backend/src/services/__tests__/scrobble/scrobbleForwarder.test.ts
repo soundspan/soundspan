@@ -67,6 +67,25 @@ describe("forwardScrobble", () => {
         }
     });
 
+    it("gives each service and kind of a recorded play a stable job id", async () => {
+        findMany.mockResolvedValue([
+            { service: "lastfm" },
+            { service: "listenbrainz" },
+        ]);
+
+        await forwardScrobble({ ...event, playId: "play-1" });
+        await forwardScrobble({ ...event, playId: "play-1" });
+        await forwardScrobble({
+            ...event,
+            kind: "now_playing",
+            playId: "play-1",
+        });
+
+        const jobIds = add.mock.calls.map(([, , options]) => options.jobId);
+        expect(jobIds.slice(0, 2)).toEqual(jobIds.slice(2, 4));
+        expect(new Set(jobIds).size).toBe(4);
+    });
+
     it.each(["audiobook", "podcast"] as const)(
         "never enqueues %s playback",
         async (mediaType) => {

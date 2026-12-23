@@ -15,6 +15,8 @@ export interface ScrobbleForwardingEvent {
     kind: ScrobbleKind;
     listenedAt: Date;
     track: ScrobbleTrack;
+    /** Recorded play's row id. The queue then accepts each kind only once. */
+    playId?: string;
 }
 
 export type MusicTrackReference =
@@ -105,7 +107,13 @@ export async function forwardScrobble(
             listenedAtSeconds,
             track: event.track,
         };
-        return scrobbleQueue.add("submit", data);
+        // Bull ignores an add whose job id it still holds, so a repeated
+        // enqueue of the same play cannot submit it twice.
+        return event.playId
+            ? scrobbleQueue.add("submit", data, {
+                  jobId: `${data.service}-${data.kind}-${event.playId}`,
+              })
+            : scrobbleQueue.add("submit", data);
     });
     const results = await Promise.allSettled(jobs);
     if (results.some((result) => result.status === "rejected")) {

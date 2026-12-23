@@ -17,6 +17,7 @@ jest.mock("../../utils/db", () => ({
     prisma: {
         track: {
             findUnique: jest.fn(),
+            findMany: jest.fn(),
         },
         trackTidal: {
             findUnique: jest.fn(),
@@ -60,6 +61,7 @@ import { prisma } from "../../utils/db";
 import { resolveRemoteTrackMetadataForRequest } from "../../services/remoteTrackMetadataResolver";
 
 const mockTrackFindUnique = prisma.track.findUnique as jest.Mock;
+const mockTrackFindMany = prisma.track.findMany as jest.Mock;
 const mockTrackTidalFindUnique = prisma.trackTidal.findUnique as jest.Mock;
 const mockTrackTidalUpsert = prisma.trackTidal.upsert as jest.Mock;
 const mockTrackYtMusicFindUnique = prisma.trackYtMusic.findUnique as jest.Mock;
@@ -122,6 +124,13 @@ describe("plays history compatibility", () => {
     beforeEach(() => {
         jest.clearAllMocks();
         mockTrackFindUnique.mockResolvedValue({ id: "track-1" });
+        mockTrackFindMany.mockResolvedValue([
+            {
+                id: "track-1",
+                title: "Song",
+                album: { title: "Album", artist: { name: "Artist" } },
+            },
+        ]);
         mockTrackTidalFindUnique.mockResolvedValue(null);
         mockTrackTidalUpsert.mockResolvedValue({ id: "tt-1", tidalId: 123 });
         mockTrackYtMusicFindUnique.mockResolvedValue(null);
@@ -313,6 +322,9 @@ describe("plays history compatibility", () => {
                 trackId: "track-1",
                 source: "LIBRARY",
                 playedAt: expect.any(Date),
+                recordedTitle: "Song",
+                recordedArtist: "Artist",
+                recordedAlbum: "Album",
             },
         });
 
@@ -365,6 +377,9 @@ describe("plays history compatibility", () => {
                 trackTidalId: "tt-1",
                 source: "TIDAL",
                 playedAt: expect.any(Date),
+                recordedTitle: "Remote Tidal",
+                recordedArtist: "T Artist",
+                recordedAlbum: "T Album",
             },
         });
 
@@ -389,6 +404,9 @@ describe("plays history compatibility", () => {
                 trackYtMusicId: "yt-1",
                 source: "YOUTUBE_MUSIC",
                 playedAt: expect.any(Date),
+                recordedTitle: "Remote YT",
+                recordedArtist: "Y Artist",
+                recordedAlbum: "Y Album",
             },
         });
     });

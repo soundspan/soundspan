@@ -1759,6 +1759,13 @@ describe("library album cover and media route edge coverage", () => {
         });
         mockUserSettingsFindUnique.mockResolvedValueOnce(null);
         mockPlayFindFirst.mockResolvedValueOnce(null);
+        mockTrackFindMany.mockResolvedValueOnce([
+            {
+                id: "track-stream",
+                title: "Streamed Track",
+                album: { title: "Album", artist: { name: "Artist" } },
+            },
+        ]);
         mockPlayCreate.mockResolvedValueOnce({});
         mockStreamGetStreamFilePath.mockResolvedValueOnce({
             filePath: "/tmp/stream.flac",
@@ -1797,6 +1804,9 @@ describe("library album cover and media route edge coverage", () => {
                 data: {
                     userId: "user-1",
                     trackId: "track-stream",
+                    recordedTitle: "Streamed Track",
+                    recordedArtist: "Artist",
+                    recordedAlbum: "Album",
                 },
             }),
         );

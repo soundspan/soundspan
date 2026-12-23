@@ -899,6 +899,13 @@ describe("library stream runtime coverage", () => {
         mockTrackFindUnique.mockResolvedValue(createNativeTrack());
         mockPlayFindFirst.mockResolvedValue(null);
         mockPlayCreate.mockResolvedValue({ id: "play-1" });
+        mockTrackFindMany.mockImplementation(async ({ where }) =>
+            where.id.in.map((id: string) => ({
+                id,
+                title: "Song",
+                album: { title: "Album", artist: { name: "Artist" } },
+            })),
+        );
         mockUserSettingsFindUnique.mockResolvedValue({
             playbackQuality: "high",
         });
@@ -1054,7 +1061,13 @@ describe("library stream runtime coverage", () => {
             orderBy: { playedAt: "desc" },
         });
         expect(mockPlayCreate).toHaveBeenCalledWith({
-            data: { userId: "user-9", trackId: "track-1" },
+            data: {
+                userId: "user-9",
+                trackId: "track-1",
+                recordedTitle: "Song",
+                recordedArtist: "Artist",
+                recordedAlbum: "Album",
+            },
         });
         expect(mockUserSettingsFindUnique).not.toHaveBeenCalled();
         expect(mockAudioStreamingCtor).toHaveBeenCalledWith(
@@ -1102,6 +1115,28 @@ describe("library stream runtime coverage", () => {
             new Date("2024-01-01T00:00:00.000Z"),
             "/music/Artist/Album/track.flac",
         );
+    });
+
+    it.each([
+        ["the client reports plays itself", "GET", { recordPlay: "client" }],
+        ["the request only asks for headers", "HEAD", {}],
+    ])("records no play when %s", async (_case, method, query) => {
+        const res = createRes();
+
+        await streamHandler(
+            {
+                method,
+                params: { id: "track-1" },
+                query: { quality: "high", ...query },
+                user: { id: "user-1" },
+            } as any,
+            res,
+        );
+
+        expect(mockPlayFindFirst).not.toHaveBeenCalled();
+        expect(mockPlayCreate).not.toHaveBeenCalled();
+        expect(mockStreamWithRangeSupport).toHaveBeenCalledTimes(1);
+        expect(res.statusCode).toBe(200);
     });
 
     it("does not create duplicate play entries when a recent play exists", async () => {
@@ -1223,7 +1258,13 @@ describe("library stream runtime coverage", () => {
         await streamHandler(req, res);
 
         expect(mockPlayCreate).toHaveBeenCalledWith({
-            data: { userId: "user-1", trackId: "fed-track-1" },
+            data: {
+                userId: "user-1",
+                trackId: "fed-track-1",
+                recordedTitle: "Song",
+                recordedArtist: "Artist",
+                recordedAlbum: "Album",
+            },
         });
         expect(mockProxyFederatedTrackStream).toHaveBeenCalledWith({
             req,

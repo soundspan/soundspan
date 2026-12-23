@@ -24,6 +24,7 @@ import {
     mapSubsonicScrobbleEvents,
     type SubsonicScrobbleEvent,
 } from "./scrobbleMapping";
+import { recordSubsonicPlays } from "../../services/playRecorder";
 import { forwardTrackReferenceIsolated } from "../../services/scrobbleForwarder";
 
 async function resolveStarMutationTrackIds(input: {
@@ -103,16 +104,13 @@ async function recordScrobblePlays(
     userId: string,
     events: SubsonicScrobbleEvent[],
 ): Promise<void> {
-    const data = events
+    const plays = events
         .filter((event) => event.kind === "scrobble")
         .map((event) => ({
-            userId,
             trackId: event.trackId,
             playedAt: event.listenedAt,
         }));
-    if (data.length > 0) {
-        await prisma.play.createMany({ data });
-    }
+    await recordSubsonicPlays(userId, plays);
 }
 
 function forwardSubsonicScrobbles(

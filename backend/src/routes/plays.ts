@@ -1,12 +1,10 @@
 import { Router } from "express";
+import type { Play } from "@prisma/client";
 import { logger } from "../utils/logger";
 import { requireAuth } from "../middleware/auth";
 import { prisma } from "../utils/db";
 import { parseBoundedInt } from "../utils/queryParams";
-import { TRACK_VISIBLE_WHERE } from "../utils/librarySorting";
 import { z } from "zod";
-import { trackMappingService } from "../services/trackMappingService";
-import { resolveRemoteTrackMetadataForRequest } from "../services/remoteTrackMetadataResolver";
 import {
     type UnifiedTrackResponse,
     normalizeLocalTrack,
@@ -17,53 +15,25 @@ import {
     forwardScrobbleIsolated,
     forwardTrackReferenceIsolated,
 } from "../services/scrobbleForwarder";
+import {
+    completePlay,
+    findPlayByClientId,
+    forwardRecordedPlay,
+    recordPlay,
+    recordPlayOnce,
+    type IdentifiedPlay,
+} from "../services/playRecorder";
+import {
+    parsePlayId,
+    parsePlayRequest,
+    type PlayIdentity,
+    type PlayTrackRequest,
+} from "./playRequest";
+import { isPlayOfTrack, resolvePlayTarget } from "./playTarget";
 
 const router = Router();
 
 router.use(requireAuth);
-
-const playSchema = z
-    .object({
-        trackId: z.string().optional(),
-        tidalTrackId: z.number().int().positive().optional(),
-        youtubeVideoId: z.string().trim().min(1).optional(),
-        title: z.string().trim().min(1).optional(),
-        artist: z.string().trim().min(1).optional(),
-        album: z.string().trim().min(1).optional(),
-        duration: z.number().int().nonnegative().optional(),
-        thumbnailUrl: z.string().trim().min(1).optional(),
-    })
-    .superRefine((data, ctx) => {
-        const providedIdentifiers = [
-            data.trackId ? 1 : 0,
-            data.tidalTrackId ? 1 : 0,
-            data.youtubeVideoId ? 1 : 0,
-        ].reduce((sum, value) => sum + value, 0);
-        if (providedIdentifiers !== 1) {
-            ctx.addIssue({
-                code: z.ZodIssueCode.custom,
-                path: ["trackId"],
-                message: "Exactly one track identifier required",
-            });
-        }
-
-        const isRemote = Boolean(data.tidalTrackId || data.youtubeVideoId);
-        if (isRemote) {
-            if (
-                !data.title ||
-                !data.artist ||
-                !data.album ||
-                data.duration === undefined
-            ) {
-                ctx.addIssue({
-                    code: z.ZodIssueCode.custom,
-                    path: ["title"],
-                    message:
-                        "Remote play logging requires title, artist, album, and duration",
-                });
-            }
-        }
-    });
 
 const playHistoryRangeSchema = z.enum(["7d", "30d", "365d", "all"]);
 type PlayHistoryRange = z.infer<typeof playHistoryRangeSchema>;
@@ -228,7 +198,13 @@ router.delete("/history", async (req, res) => {
  * @openapi
  * /api/plays:
  *   post:
- *     summary: Log a new play for a track
+ *     summary: Log a play for a track
+ *     description: >-
+ *       With playId the request is idempotent. The first request logs the play
+ *       and, unless playedAt or completed is set, sends a now-playing update to
+ *       the user's connected services. Repeats return the same play. A finished
+ *       listen is scrobbled once, by completed or by the complete endpoint.
+ *       Without playId every request logs a play and scrobbles it immediately.
  *     tags: [Plays]
  *     security:
  *       - apiKeyAuth: []
@@ -237,6 +213,18 @@ router.delete("/history", async (req, res) => {
  *       content:
  *         application/json:
  *           schema:
+ *             properties:
+ *               playId:
+ *                 type: string
+ *                 format: uuid
+ *                 description: Client-generated id that identifies this play for the user
+ *               playedAt:
+ *                 type: string
+ *                 format: date-time
+ *                 description: When the play started. Requires playId. At most 30 days old and at most 5 minutes in the future; future times become the current time.
+ *               completed:
+ *                 type: boolean
+ *                 description: The listen already finished. Requires playId.
  *             oneOf:
  *               - type: object
  *                 required: [trackId]
@@ -303,152 +291,156 @@ router.delete("/history", async (req, res) => {
  *                     minLength: 1
  *     responses:
  *       200:
- *         description: Play logged successfully
+ *         description: The logged play, or the existing play when playId repeats
  *       400:
  *         description: Invalid request body
  *       401:
  *         description: Not authenticated
  *       404:
  *         description: Track not found
+ *       409:
+ *         description: playId already belongs to a play of another track
  */
 // POST /plays
 router.post("/", async (req, res) => {
+    const parsed = parsePlayRequest(req.body, new Date());
+    if (!parsed.ok) {
+        return res
+            .status(400)
+            .json({ error: "Invalid request", details: parsed.issues });
+    }
     try {
         const userId = req.user!.id;
-        const payload = playSchema.parse(req.body);
-
-        if (payload.trackId) {
-            // Verify local track exists
-            const track = await prisma.track.findUnique({
-                where: { id: payload.trackId, ...TRACK_VISIBLE_WHERE },
-            });
-
-            if (!track) {
-                return res.status(404).json({ error: "Track not found" });
-            }
-
-            const playedAt = new Date();
-            const play = await prisma.play.create({
-                data: {
-                    userId,
-                    trackId: payload.trackId,
-                    source: "LIBRARY",
-                    playedAt,
-                },
-            });
-
-            forwardTrackReferenceIsolated({
-                userId,
-                mediaType: "music",
-                kind: "scrobble",
-                listenedAt: playedAt,
-                reference: { source: "local", id: payload.trackId },
-            });
-
-            return res.json(play);
+        const { track, identity } = parsed.value;
+        const outcome = identity
+            ? await recordIdentifiedPlay(userId, track, identity)
+            : await recordAnonymousPlay(userId, track);
+        if (outcome === "track_not_found") {
+            return res.status(404).json({ error: "Track not found" });
         }
-
-        if (payload.tidalTrackId) {
-            const resolvedMetadata = await resolveRemoteTrackMetadataForRequest(
-                {
-                    provider: "tidal",
-                    userId,
-                    tidalId: payload.tidalTrackId,
-                    metadata: {
-                        title: payload.title,
-                        artist: payload.artist,
-                        album: payload.album,
-                        duration: payload.duration,
-                    },
-                },
-            );
-            const ensured = await trackMappingService.ensureRemoteTrack({
-                provider: "tidal",
-                tidalId: payload.tidalTrackId,
-                title: resolvedMetadata.title,
-                artist: resolvedMetadata.artist,
-                album: resolvedMetadata.album,
-                duration: resolvedMetadata.duration,
-                isrc: resolvedMetadata.isrc,
-                explicit: resolvedMetadata.explicit,
-            });
-            const playedAt = new Date();
-            const play = await prisma.play.create({
-                data: {
-                    userId,
-                    trackTidalId: ensured.id,
-                    source: "TIDAL",
-                    playedAt,
-                },
-            });
-            forwardScrobbleIsolated({
-                userId,
-                mediaType: "music",
-                kind: "scrobble",
-                listenedAt: playedAt,
-                track: {
-                    title: resolvedMetadata.title,
-                    artist: resolvedMetadata.artist,
-                    album: resolvedMetadata.album,
-                    durationSeconds: resolvedMetadata.duration,
-                },
-            });
-            return res.json(play);
-        }
-
-        const resolvedMetadata = await resolveRemoteTrackMetadataForRequest({
-            provider: "youtube",
-            userId,
-            videoId: payload.youtubeVideoId!,
-            metadata: {
-                title: payload.title,
-                artist: payload.artist,
-                album: payload.album,
-                duration: payload.duration,
-                thumbnailUrl: payload.thumbnailUrl,
-            },
-        });
-        const ensured = await trackMappingService.ensureRemoteTrack({
-            provider: "youtube",
-            videoId: payload.youtubeVideoId!,
-            title: resolvedMetadata.title,
-            artist: resolvedMetadata.artist,
-            album: resolvedMetadata.album,
-            duration: resolvedMetadata.duration,
-            thumbnailUrl: resolvedMetadata.thumbnailUrl,
-        });
-        const playedAt = new Date();
-        const play = await prisma.play.create({
-            data: {
-                userId,
-                trackYtMusicId: ensured.id,
-                source: "YOUTUBE_MUSIC",
-                playedAt,
-            },
-        });
-
-        forwardScrobbleIsolated({
-            userId,
-            mediaType: "music",
-            kind: "scrobble",
-            listenedAt: playedAt,
-            track: {
-                title: resolvedMetadata.title,
-                artist: resolvedMetadata.artist,
-                album: resolvedMetadata.album,
-                durationSeconds: resolvedMetadata.duration,
-            },
-        });
-
-        return res.json(play);
-    } catch (error) {
-        if (error instanceof z.ZodError) {
+        if (outcome === "different_track") {
             return res
-                .status(400)
-                .json({ error: "Invalid request", details: error.issues });
+                .status(409)
+                .json({ error: "playId already belongs to another track" });
         }
+        return res.json(outcome);
+    } catch (error) {
         logger.error("Create play error:", error);
         res.status(500).json({ error: "Failed to log play" });
+    }
+});
+
+/** Records and scrobbles one play for a client that sends no play id. */
+async function recordAnonymousPlay(
+    userId: string,
+    track: PlayTrackRequest,
+): Promise<Play | "track_not_found"> {
+    const resolved = await resolvePlayTarget(userId, track);
+    if (!resolved) return "track_not_found";
+    const playedAt = new Date();
+    const { target } = resolved;
+    const play = await recordPlay({ userId, target, playedAt });
+    const event = {
+        userId,
+        mediaType: "music",
+        kind: "scrobble",
+        listenedAt: playedAt,
+    } as const;
+    if ("durationSeconds" in resolved) {
+        const { title, artist, album } = resolved.target;
+        const { durationSeconds } = resolved;
+        forwardScrobbleIsolated({
+            ...event,
+            track: { title, artist, album, durationSeconds },
+        });
+    } else {
+        const reference = {
+            source: "local",
+            id: resolved.target.trackId,
+        } as const;
+        forwardTrackReferenceIsolated({ ...event, reference });
+    }
+    return play;
+}
+
+/**
+ * Records a play once per play id. Finding the play first lets a retry
+ * succeed even if its track has been removed since.
+ */
+async function recordIdentifiedPlay(
+    userId: string,
+    track: PlayTrackRequest,
+    { playId, playedAt, completed }: PlayIdentity,
+): Promise<Play | "track_not_found" | "different_track"> {
+    let play = await findPlayByClientId(userId, playId);
+    let created = false;
+    if (!play) {
+        const resolved = await resolvePlayTarget(userId, track);
+        if (!resolved) return "track_not_found";
+        ({ play, created } = await recordPlayOnce({
+            userId,
+            clientPlayId: playId,
+            target: resolved.target,
+            playedAt: playedAt ?? new Date(),
+        }));
+    }
+    if (!isPlayOfTrack(play, track)) return "different_track";
+    if (completed) {
+        play = (await completePlay(userId, playId)) ?? play;
+    } else if (created && !playedAt) {
+        forwardRecordedPlay(play, "now_playing");
+    }
+    return toPlayRow(play);
+}
+
+function toPlayRow(play: IdentifiedPlay): Play {
+    const {
+        track: _track,
+        trackTidal: _trackTidal,
+        trackYtMusic: _trackYtMusic,
+        ...row
+    } = play;
+    return row;
+}
+
+/**
+ * @openapi
+ * /api/plays/{playId}/complete:
+ *   post:
+ *     summary: Mark a recorded play as a finished listen
+ *     description: Sends one scrobble to the user's connected services, dated at the play's start. Repeated calls succeed and send nothing.
+ *     tags: [Plays]
+ *     security:
+ *       - apiKeyAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: playId
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *         description: The playId sent when the play was logged
+ *     responses:
+ *       200:
+ *         description: The completed play
+ *       400:
+ *         description: playId is not a UUID
+ *       401:
+ *         description: Not authenticated
+ *       404:
+ *         description: The user has no play with this id
+ */
+// POST /plays/:playId/complete
+router.post("/:playId/complete", async (req, res) => {
+    const playId = parsePlayId(req.params.playId);
+    if (!playId) return res.status(400).json({ error: "Invalid playId" });
+    try {
+        const play = await completePlay(req.user!.id, playId);
+        if (!play) return res.status(404).json({ error: "Play not found" });
+        return res.json(toPlayRow(play));
+    } catch (error) {
+        logger.error("Complete play error:", error);
+        res.status(500).json({ error: "Failed to complete play" });
     }
 });
 
