@@ -17,27 +17,30 @@ here for anything newer.
 
 ## The short version for most installs
 
-**Upgrading from 2.7.x to 2.8.0?** You can upgrade directly from 2.7.0
-or 2.7.5. Soundspan runs one database migration automatically on first
-startup to support files over 2 GiB. No manual SQL is required with the
-default settings. Back up first and allow extra time for startup. Soundspan
-will be unavailable during the migration.
+**Upgrading from 2.8.0 to 2.9.0?** No manual steps are required. Soundspan
+runs six small database migrations on startup. Read
+[what changes for scrobbling](#290-plays-are-counted-when-heard-and-web-plays-scrobble).
 
-**All-in-One (AIO)** users can follow the usual stop, update and start
-procedure. Check [disk space and recovery requirements](#recording-size-migration)
-before stopping. Save a backup from **Admin → Backup** or copy the data
-volume while the container is stopped. Keep the existing volume.
+**Upgrading from 2.7.x or earlier?** You also cross the 2.8.0 migration, which
+supports files over 2 GiB. No manual SQL is required with the default
+settings. Allow extra time for startup and check
+[disk space and recovery requirements](#recording-size-migration) before you
+stop soundspan. It will be unavailable during the migration.
+
+**All-in-One (AIO)** users follow the usual stop, update and start procedure.
+Save a backup from **Admin → Backup** or copy the data volume while the
+container is stopped. Keep the existing volume.
 
 1. Stop the container with `docker compose -f docker-compose.aio.yml down`.
-2. If you pin the image version, set `VERSION=2.8.0` in your Compose `.env` file.
+2. If you pin the image version, set `VERSION=2.9.0` in your Compose `.env` file.
 3. Pull the image with `docker compose -f docker-compose.aio.yml pull`.
 4. Start the container with `docker compose -f docker-compose.aio.yml up -d`.
 5. Wait for startup to finish before checking your library and playback.
 
-**Split Compose and Kubernetes/Helm** users must stop all old application
-instances, workers and analyzers before starting one upgraded backend.
-Follow the [migration procedure](#recording-size-migration) before starting
-the other services. Avoid a rolling update across this migration.
+**Split Compose and Kubernetes/Helm** users stop all old application instances,
+workers and analyzers before they start the new version. From 2.7.x or earlier,
+follow the [migration procedure](#recording-size-migration): start one upgraded
+backend and wait for it before you start the other services.
 
 For any upgrade marked **Breaking**, save a verified database backup
 first. The [backup and restore guide](BACKUP_AND_RESTORE.md) explains
@@ -111,6 +114,7 @@ version cannot restore a backup that includes this migration.
 
 | Upgrading across | Action needed? |
 | ---------------- | -------------- |
+| [**2.9.0**](#290-plays-are-counted-when-heard-and-web-plays-scrobble) | Usually none. Six small database migrations run at startup. Library songs played in the web player now reach connected Last.fm and ListenBrainz accounts. Stop all old instances first, or some plays can count twice. Reload open player tabs. From a version before 2.8.0, also follow the 2.8.0 row. |
 | [**2.8.0**](#recording-size-migration) | Automatic migration at startup. Back up first. Allow downtime and disk space for table rewrites. Stop old workers before upgrading. |
 | **2.7.5** | From 2.7.3 or the withdrawn 2.7.4, update the chart or all image pins to 2.7.5. Restart and reload open player tabs. No database migration or settings change is required. |
 | **2.7.4** | **Withdrawn.** Skip this version. If you installed it, replace all 2.7.4 pins with a supported release. You can return to 2.7.3 without reverting a database migration or changing settings. |
@@ -135,7 +139,7 @@ Anything not listed: drop-in.
 
 ---
 
-## Unreleased: plays are counted when heard, and web plays scrobble
+## 2.9.0: plays are counted when heard, and web plays scrobble
 
 Most installs need to do nothing. Six database migrations run at startup. They
 add columns to the play history and the saved playback state, copy song details
