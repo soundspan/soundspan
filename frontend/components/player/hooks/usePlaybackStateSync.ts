@@ -10,8 +10,8 @@ interface UsePlaybackStateSyncOptions {
     playbackRecoveryHelpers: ReturnType<typeof usePlaybackRecoveryHelpers>;
     currentTrack: Track | null;
     playbackType: "track" | "audiobook" | "podcast" | null;
-    queue: readonly unknown[];
-    currentIndex: number;
+    queueLength: number;
+    playOccurrence: number;
     setStreamProfile: (profile: PlaybackStreamProfile | null) => void;
 }
 
@@ -21,8 +21,8 @@ export function usePlaybackStateSync({
     playbackRecoveryHelpers,
     currentTrack,
     playbackType,
-    queue,
-    currentIndex,
+    queueLength,
+    playOccurrence,
     setStreamProfile,
 }: UsePlaybackStateSyncOptions): void {
     const { clearTransientTrackRecovery } = playbackRecoveryHelpers;
@@ -55,12 +55,12 @@ export function usePlaybackStateSync({
         // eslint-disable-next-line react-hooks/exhaustive-deps -- Preserve the relocated ref access and original hook scheduling.
     }, [currentTrack, clearTransientTrackRecovery, setStreamProfile]);
 
-    usePlayRecording({ refs, playbackType, currentTrack, queue, currentIndex });
+    usePlayRecording({ refs, playbackType, currentTrack, playOccurrence });
 
     useEffect(() => {
-        queueLengthRef.current = queue.length;
+        queueLengthRef.current = queueLength;
         // eslint-disable-next-line react-hooks/exhaustive-deps -- Preserve the relocated ref access and original hook scheduling.
-    }, [queue.length]);
+    }, [queueLength]);
 
     useEffect(() => {
         playbackTypeRef.current = playbackType;

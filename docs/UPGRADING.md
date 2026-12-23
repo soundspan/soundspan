@@ -139,8 +139,12 @@ Anything not listed: drop-in.
 
 Most installs need to do nothing. Three database migrations run at startup.
 They add columns to the play history, copy song details onto existing plays,
-and build one index. A rolling update is safe: instances that still run the
-previous version keep recording plays meanwhile.
+and build one index.
+
+**Plays made during a rolling update may count twice.** While old and new
+instances run together, an updated player that reaches an old instance records
+two plays for one song and scrobbles it at the start. To avoid this, stop all
+old instances before you start the new version.
 
 What users with a connected Last.fm or ListenBrainz account will notice:
 

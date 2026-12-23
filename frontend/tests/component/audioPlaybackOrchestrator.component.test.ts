@@ -386,6 +386,7 @@ const audioState = {
     repeatMode: "off" as "off" | "one" | "all",
     queue: [] as (Track | EpisodeQueueItem)[],
     currentIndex: 0,
+    playOccurrence: 0,
     isShuffle: false,
     shuffleIndices: [] as number[],
 };
@@ -726,6 +727,7 @@ mock.module("@/lib/audio-state-context", {
             },
             queue: audioState.queue,
             currentIndex: audioState.currentIndex,
+            playOccurrence: audioState.playOccurrence,
             isShuffle: audioState.isShuffle,
             shuffleIndices: audioState.shuffleIndices,
         }),
@@ -3285,4 +3287,112 @@ test("retries a failed play with the same id until the listener signs out", asyn
     mock.timers.tick(60_000);
     await flushAsync();
     assert.equal(apiCalls.logPlay.length, 2);
+});
+
+test("Play Now on the current song is a new play, a queue edit is not", async () => {
+    mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });
+    playbackState.isPlaying = true;
+    renderOrchestrator();
+    await loadAndPlay(0, 5);
+
+    const current = audioState.currentTrack as Track;
+    audioState.queue = [makeTrack("earlier"), current, makeTrack("later")];
+    audioState.currentIndex = 1;
+    rerenderOrchestrator();
+    playSeconds(6, 10);
+    await flushAsync();
+    assert.equal(apiCalls.logPlay.length, 1);
+
+    audioState.queue = [makeTrack("earlier"), current, current];
+    audioState.currentIndex = 2;
+    audioState.playOccurrence += 1;
+    rerenderOrchestrator();
+    playSeconds(11, 15);
+    await flushAsync();
+    assert.equal(apiCalls.logPlay.length, 2);
+});
+
+test("a late start report carries its start time and cannot replace a newer song", async () => {
+    mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });
+    playbackState.isPlaying = true;
+    logPlayFailures = 1;
+    renderOrchestrator();
+    await loadAndPlay(0, 1);
+    const startedAt = new Date(Date.now()).toISOString();
+
+    audioState.currentTrack = audioState.queue[1] as Track;
+    audioState.currentIndex = 1;
+    rerenderOrchestrator();
+    await flushAsync();
+    engine.emit("load", { durationSec: 210 });
+    engine.playing = true;
+    engine.emit("play");
+    for (const timeSec of [0.2, 0.4]) {
+        mock.timers.tick(200);
+        engine.emit("timeupdate", { timeSec });
+    }
+    await flushAsync();
+    mock.timers.tick(2_000);
+    await flushAsync();
+
+    assert.deepEqual(
+        apiCalls.logPlay.map(({ trackId, playedAt }) => ({
+            trackId,
+            playedAt,
+        })),
+        [
+            { trackId: "track-1", playedAt: undefined },
+            { trackId: "track-2", playedAt: undefined },
+            { trackId: "track-1", playedAt: startedAt },
+        ],
+    );
+});
+
+test("a rejected duplicate end does not split the play that follows", async () => {
+    mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });
+    playbackState.isPlaying = true;
+    renderOrchestrator();
+    await loadAndPlay(0, 5);
+    const replay = (from: number, to: number) => {
+        for (let step = from; step <= to; step += 1) {
+            mock.timers.tick(200);
+            engine.emit("timeupdate", { timeSec: step / 5 });
+        }
+    };
+
+    engine.emit("end");
+    assert.equal(controlCalls.next, 1);
+    replay(0, 3);
+    await flushAsync();
+    assert.equal(apiCalls.logPlay.length, 2);
+
+    engine.emit("end");
+    assert.equal(controlCalls.next, 1);
+    replay(4, 10);
+    await flushAsync();
+    assert.equal(apiCalls.logPlay.length, 2);
+});
+
+test("a stale end during a reload of the same song keeps its play", async () => {
+    mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });
+    playbackState.isPlaying = true;
+    audioState.queue = [audioState.currentTrack as Track];
+    renderOrchestrator();
+    await flushAsync();
+    // Progress can precede the load event, so its error listener stays armed.
+    engine.playing = true;
+    playSeconds(0, 5);
+    await flushAsync();
+    assert.equal(apiCalls.logPlay.length, 1);
+    engine.emit("loaderror", { error: new Error("network connection reset") });
+
+    playbackState.isPlaying = true;
+    audioState.currentTrack = { ...(audioState.currentTrack as Track) };
+    rerenderOrchestrator();
+    assert.equal(engine.loadCalls.length, 2);
+    engine.emit("end");
+    assert.equal(controlCalls.next, 0);
+    await loadAndPlay(0, 5);
+
+    assert.equal(apiCalls.logPlay.length, 1);
 });

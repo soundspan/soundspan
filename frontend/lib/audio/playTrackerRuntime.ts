@@ -4,7 +4,12 @@ import { createPlayRecorder, type PlayTransport } from "./playRecorder";
 import { createPlayTracker } from "./playTracker";
 
 const apiPlayTransport: PlayTransport = {
-    start: ({ playId, track }) => api.logPlay({ ...track, playId }),
+    start: ({ playId, startedAt, track }, isLate) =>
+        api.logPlay({
+            ...track,
+            playId,
+            ...(isLate ? { playedAt: startedAt.toISOString() } : {}),
+        }),
     complete: ({ playId }) => api.completePlay(playId),
     recordCompleted: ({ playId, startedAt, track }) =>
         api.logPlay({

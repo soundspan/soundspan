@@ -37,6 +37,7 @@ const library: PlayTarget = { source: "LIBRARY", trackId: "track-1" };
 const tidal: PlayTarget = {
     source: "TIDAL",
     trackTidalId: "tidal-1",
+    tidalTrackId: 42,
     title: "Tidal song",
     artist: "Tidal artist",
     album: "Tidal album",
@@ -44,21 +45,25 @@ const tidal: PlayTarget = {
 const youtube: PlayTarget = {
     source: "YOUTUBE_MUSIC",
     trackYtMusicId: "youtube-1",
+    youtubeVideoId: "video-1",
     title: "YouTube song",
     artist: "YouTube artist",
     album: "YouTube album",
 };
 const librarySnapshot = {
+    recordedTrackKey: "library:track-1",
     recordedTitle: "Song",
     recordedArtist: "Artist",
     recordedAlbum: "Album",
 };
 const tidalSnapshot = {
+    recordedTrackKey: "tidal:42",
     recordedTitle: "Tidal song",
     recordedArtist: "Tidal artist",
     recordedAlbum: "Tidal album",
 };
 const youtubeSnapshot = {
+    recordedTrackKey: "ytmusic:video-1",
     recordedTitle: "YouTube song",
     recordedArtist: "YouTube artist",
     recordedAlbum: "YouTube album",
@@ -239,7 +244,11 @@ describeWithPostgres("play recorder PostgreSQL behavior", () => {
             ]),
         );
         expect(
-            plays.filter((play) => play.recordedTitle === "Song"),
+            plays.filter(
+                (play) =>
+                    play.recordedTrackKey === "library:track-1" &&
+                    play.recordedTitle === "Song",
+            ),
         ).toHaveLength(3);
         expect(mockForward).toHaveBeenCalledWith(
             expect.objectContaining({
@@ -263,6 +272,7 @@ describeWithPostgres("play recorder PostgreSQL behavior", () => {
                     ...row,
                     id: "recorded",
                     trackId: "track-1",
+                    recordedTrackKey: "library:track-1",
                     recordedTitle: "Title when played",
                 },
             ],
@@ -276,6 +286,7 @@ describeWithPostgres("play recorder PostgreSQL behavior", () => {
         expect(byId.get("tidal")).toMatchObject(tidalSnapshot);
         expect(byId.get("youtube")).toMatchObject(youtubeSnapshot);
         expect(byId.get("orphan")).toMatchObject({
+            recordedTrackKey: null,
             recordedTitle: null,
             recordedArtist: null,
             recordedAlbum: null,

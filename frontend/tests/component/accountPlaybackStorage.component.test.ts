@@ -1214,3 +1214,26 @@ test("automatic engine playback keeps a pending pause from the signed-in server"
     assert.equal(player.read().state.currentTrack?.id, track.id);
     assert.equal(player.read().status.isPlaying, false);
 });
+
+test("only selecting an entry starts a new occurrence of the current song", async () => {
+    await player.open("one");
+    const occurrence = () => player.read().state.playOccurrence;
+    await act(async () => player.read().controls.playTracks([older, track]));
+    const selected = occurrence();
+
+    await act(async () => player.read().controls.playNext(older));
+    await act(async () => player.read().controls.addToQueue(track));
+    await act(async () => player.read().controls.moveQueueItem(1, 2));
+    await act(async () => player.read().controls.removeFromQueue(3));
+    assert.equal(occurrence(), selected);
+
+    await act(async () => player.read().controls.playNow(older));
+    assert.equal(player.read().state.currentTrack?.id, older.id);
+    assert.equal(player.read().state.currentIndex, 1);
+    assert.notEqual(occurrence(), selected);
+
+    const replayed = occurrence();
+    await act(async () => player.read().controls.removeFromQueue(0));
+    assert.equal(player.read().state.currentIndex, 0);
+    assert.equal(occurrence(), replayed);
+});

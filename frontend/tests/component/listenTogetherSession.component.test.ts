@@ -549,6 +549,9 @@ const providerAudioState = {
         providerAudioState.currentIndex = index;
         providerAudioStateCalls.currentIndex.push(index);
     },
+    selectQueueIndex: (index: number) => {
+        providerAudioState.setCurrentIndex(index);
+    },
     setCurrentTrack: (track: MockTrack | null) => {
         providerAudioState.currentTrack = track;
         providerAudioStateCalls.currentTrack.push(track);

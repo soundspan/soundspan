@@ -1064,6 +1064,7 @@ describe("library stream runtime coverage", () => {
             data: {
                 userId: "user-9",
                 trackId: "track-1",
+                recordedTrackKey: "library:track-1",
                 recordedTitle: "Song",
                 recordedArtist: "Artist",
                 recordedAlbum: "Album",
@@ -1261,6 +1262,7 @@ describe("library stream runtime coverage", () => {
             data: {
                 userId: "user-1",
                 trackId: "fed-track-1",
+                recordedTrackKey: "library:fed-track-1",
                 recordedTitle: "Song",
                 recordedArtist: "Artist",
                 recordedAlbum: "Album",

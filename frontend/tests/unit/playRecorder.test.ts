@@ -24,7 +24,11 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
 const httpError = (status: number) =>
     Object.assign(new Error("request failed"), { status });
 
-type Call = { stage: keyof PlayTransport; play: HeardPlay };
+type Call = {
+    stage: keyof PlayTransport;
+    play: HeardPlay;
+    isLate?: boolean;
+};
 
 /** Records deliveries. Each stage fails with its queued errors first. */
 function createHarness(
@@ -33,11 +37,13 @@ function createHarness(
     const calls: Call[] = [];
     const waits: number[] = [];
     const failed: string[] = [];
-    const send = (stage: keyof PlayTransport) => async (play: HeardPlay) => {
-        calls.push({ stage, play });
-        const error = failures[stage]?.shift();
-        if (error) throw error;
-    };
+    const send =
+        (stage: keyof PlayTransport) =>
+        async (play: HeardPlay, isLate?: boolean) => {
+            calls.push({ stage, play, isLate });
+            const error = failures[stage]?.shift();
+            if (error) throw error;
+        };
     const session = { current: true };
     const recorder = createPlayRecorder({
         transport: {
@@ -68,6 +74,10 @@ test("a retry reuses the play id and a success stops the retries", async () => {
     assert.equal(ids.size, 1);
     assert.match([...ids][0], UUID_V4);
     assert.ok(harness.waits[1] > harness.waits[0]);
+    assert.deepEqual(
+        harness.calls.map((call) => call.isLate),
+        [false, true, true],
+    );
     assert.deepEqual(harness.failed, []);
 });
 

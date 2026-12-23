@@ -1,5 +1,6 @@
 const findMany = jest.fn();
 const add = jest.fn();
+const warn = jest.fn();
 
 jest.mock("../../../utils/db", () => ({
     prisma: { scrobbleConnection: { findMany } },
@@ -8,7 +9,11 @@ jest.mock("../../../workers/queues", () => ({
     scrobbleQueue: { add },
 }));
 jest.mock("../../../utils/logger", () => ({
-    logger: { child: () => ({ warn: jest.fn() }) },
+    logger: {
+        child: () => ({
+            warn: (...args: unknown[]) => warn(...args),
+        }),
+    },
 }));
 
 import {
@@ -28,6 +33,9 @@ const event = {
         durationSeconds: 240,
     },
 };
+
+const privateFailure = () =>
+    Object.assign(new Error("user-1 played Track"), { code: "ECONNREFUSED" });
 
 describe("forwardScrobble", () => {
     beforeEach(() => {
@@ -101,5 +109,24 @@ describe("forwardScrobble", () => {
 
         expect(() => forwardScrobbleIsolated(event)).not.toThrow();
         await new Promise((resolve) => setImmediate(resolve));
+    });
+
+    it.each([
+        ["a lookup", () => findMany.mockRejectedValue(privateFailure())],
+        [
+            "an enqueue",
+            () => {
+                findMany.mockResolvedValue([{ service: "lastfm" }]);
+                add.mockRejectedValue(privateFailure());
+            },
+        ],
+    ])("logs %s failure without user or track data", async (_case, fail) => {
+        fail();
+
+        forwardScrobbleIsolated(event);
+        await new Promise((resolve) => setImmediate(resolve));
+
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(warn.mock.calls[0][1]).toEqual({ reason: "ECONNREFUSED" });
     });
 });

@@ -27,6 +27,7 @@ import {
 import { usePlaybackStorage } from "@/lib/playbackStorage";
 import { readPersistedTrackPosition } from "@/lib/persisted-playback-position";
 import { playbackStateMachine } from "@/lib/audio";
+import { playTracker } from "@/lib/audio/playTrackerRuntime";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, memo } from "react";
 import { toast } from "sonner";
@@ -71,6 +72,7 @@ export const AudioPlaybackOrchestrator = memo(
             setPlaybackType,
             queue,
             currentIndex,
+            playOccurrence,
             isShuffle,
             shuffleIndices,
         } = useAudioState();
@@ -184,8 +186,8 @@ export const AudioPlaybackOrchestrator = memo(
             playbackRecoveryHelpers,
             currentTrack,
             playbackType,
-            queue,
-            currentIndex,
+            queueLength: queue.length,
+            playOccurrence,
             setStreamProfile,
         });
         H.useQueueRecoveryEffects({
@@ -463,6 +465,7 @@ export const AudioPlaybackOrchestrator = memo(
                         };
                     }
                     trackEndWatchdogRef.current?.clear();
+                    playTracker.observe({ type: "ended" });
                 }
 
                 // Save final progress for audiobooks/podcasts

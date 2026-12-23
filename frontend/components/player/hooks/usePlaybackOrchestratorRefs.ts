@@ -4,7 +4,6 @@ import { HeartbeatMonitor } from "@/lib/audio";
 import { createConsecutiveErrorBreaker } from "@/lib/audio-engine/consecutiveErrorBreaker";
 import { createPlaybackProgressConfirmationState } from "@/lib/audio-engine/playbackProgressConfirmation";
 import { audioEngine } from "@/lib/audio-engine/audioPlaybackOrchestratorRuntime";
-import { playTracker } from "@/lib/audio/playTrackerRuntime";
 import { TRACK_END_WATCHDOG_TIMEOUT_MS } from "@/lib/audio-engine/audioPlaybackOrchestratorConstants";
 import {
     createTrackEndWatchdog,
@@ -217,7 +216,6 @@ export function usePlaybackOrchestratorRefs({
                 );
             },
             onUnhandledEnd: () => {
-                playTracker.observe({ type: "ended" });
                 engineEventHandlersRef.current?.handleEnd(true);
             },
         });

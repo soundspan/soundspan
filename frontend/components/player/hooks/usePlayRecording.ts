@@ -13,8 +13,7 @@ interface UsePlayRecordingOptions {
     refs: PlaybackOrchestratorRefs;
     playbackType: "track" | "audiobook" | "podcast" | null;
     currentTrack: Track | null;
-    queue: readonly unknown[];
-    currentIndex: number;
+    playOccurrence: number;
 }
 
 /**
@@ -47,13 +46,16 @@ function knownDuration(...candidates: Array<number | undefined>) {
     );
 }
 
-/** Records each heard music play once. Podcasts and audiobooks are excluded. */
+/**
+ * Records each heard music play once. Podcasts and audiobooks are excluded.
+ * The orchestrator reports ends itself, because it rejects stale and duplicate
+ * end events.
+ */
 export function usePlayRecording({
     refs,
     playbackType,
     currentTrack,
-    queue,
-    currentIndex,
+    playOccurrence,
 }: UsePlayRecordingOptions): void {
     const { currentTrackRef, isLoadingRef, activeEngineTrackIdRef } = refs;
 
@@ -66,13 +68,12 @@ export function usePlayRecording({
             track && currentTrack
                 ? {
                       trackId: currentTrack.id,
-                      queue,
-                      index: currentIndex,
+                      occurrence: playOccurrence,
                       track,
                   }
                 : null,
         );
-    }, [playbackType, currentTrack, queue, currentIndex]);
+    }, [playbackType, currentTrack, playOccurrence]);
 
     useEffect(() => {
         const onPosition: AudioEngineEventHandler<"timeupdate"> = (payload) => {
@@ -102,19 +103,14 @@ export function usePlayRecording({
                 type: "seeked",
                 positionSec: payload.timeSec,
             });
-        const onEnd = () => {
-            if (!isLoadingRef.current) playTracker.observe({ type: "ended" });
-        };
 
         audioEngine.on("timeupdate", onPosition);
         audioEngine.on("pause", onPause);
         audioEngine.on("seek", onSeek);
-        audioEngine.on("end", onEnd);
         return () => {
             audioEngine.off("timeupdate", onPosition);
             audioEngine.off("pause", onPause);
             audioEngine.off("seek", onSeek);
-            audioEngine.off("end", onEnd);
             playTracker.select(null);
         };
     }, [currentTrackRef, isLoadingRef, activeEngineTrackIdRef]);

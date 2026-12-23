@@ -1,8 +1,8 @@
 /**
  * playRecorder — the only module that writes `Play` rows.
  *
- * Every play carries a snapshot of the track's title, artist and album, so
- * history keeps its metadata after the track is purged, its peer is removed
+ * Every play carries a snapshot of the track's identity, title, artist and
+ * album, so history keeps them after the track is purged, its peer is removed
  * or provider garbage collection deletes the row.
  *
  * Plays that carry a client play id are idempotent: `recordPlayOnce` creates
@@ -12,6 +12,7 @@
  */
 import type { Play, Prisma } from "@prisma/client";
 import { prisma } from "../utils/db";
+import { playTrackKey } from "./playTrackKey";
 import { forwardScrobbleIsolated } from "./scrobbleForwarder";
 import type { ScrobbleKind } from "./scrobbleTypes";
 
@@ -26,8 +27,16 @@ interface TrackMetadata {
 /** The persisted track a play refers to, by the row id of its source table. */
 export type PlayTarget =
     | { source: "LIBRARY"; trackId: string }
-    | ({ source: "TIDAL"; trackTidalId: string } & TrackMetadata)
-    | ({ source: "YOUTUBE_MUSIC"; trackYtMusicId: string } & TrackMetadata);
+    | ({
+          source: "TIDAL";
+          trackTidalId: string;
+          tidalTrackId: number;
+      } & TrackMetadata)
+    | ({
+          source: "YOUTUBE_MUSIC";
+          trackYtMusicId: string;
+          youtubeVideoId: string;
+      } & TrackMetadata);
 
 /** One play of one track by one user. */
 export interface PlayRecord {
@@ -38,22 +47,26 @@ export interface PlayRecord {
 
 const REFERENCED_TRACK = {
     track: { select: { duration: true } },
-    trackTidal: { select: { tidalId: true, duration: true } },
-    trackYtMusic: { select: { videoId: true, duration: true } },
+    trackTidal: { select: { duration: true } },
+    trackYtMusic: { select: { duration: true } },
 } satisfies Prisma.PlayInclude;
 
-/** A play with the surviving identity and duration of the track it refers to. */
+/** A play with the duration of the track it refers to, if that still exists. */
 export type IdentifiedPlay = Prisma.PlayGetPayload<{
     include: typeof REFERENCED_TRACK;
 }>;
 
 type Snapshot = Pick<
     Prisma.PlayUncheckedCreateInput,
-    "recordedTitle" | "recordedArtist" | "recordedAlbum"
+    "recordedTrackKey" | "recordedTitle" | "recordedArtist" | "recordedAlbum"
 >;
 
-function toSnapshot(metadata: TrackMetadata | undefined): Snapshot {
+function toSnapshot(
+    recordedTrackKey: string,
+    metadata: TrackMetadata | undefined,
+): Snapshot {
     return {
+        recordedTrackKey,
         recordedTitle: metadata?.title ?? null,
         recordedArtist: metadata?.artist ?? null,
         recordedAlbum: metadata?.album ?? null,
@@ -62,7 +75,7 @@ function toSnapshot(metadata: TrackMetadata | undefined): Snapshot {
 
 async function loadLocalSnapshots(
     trackIds: string[],
-): Promise<Map<string, Snapshot>> {
+): Promise<(trackId: string) => Snapshot> {
     const tracks = await prisma.track.findMany({
         where: { id: { in: [...new Set(trackIds)] } },
         select: {
@@ -73,21 +86,26 @@ async function loadLocalSnapshots(
             },
         },
     });
-    return new Map(
+    const metadata = new Map(
         tracks.map((track) => [
             track.id,
-            toSnapshot({
+            {
                 title: track.title,
                 artist: track.album.artist.name,
                 album: track.album.title,
-            }),
+            },
         ]),
     );
+    return (trackId) =>
+        toSnapshot(
+            playTrackKey({ source: "local", trackId }),
+            metadata.get(trackId),
+        );
 }
 
 async function loadLocalSnapshot(trackId: string): Promise<Snapshot> {
-    const snapshots = await loadLocalSnapshots([trackId]);
-    return snapshots.get(trackId) ?? toSnapshot(undefined);
+    const snapshotOf = await loadLocalSnapshots([trackId]);
+    return snapshotOf(trackId);
 }
 
 async function toPlayData({
@@ -101,11 +119,13 @@ async function toPlayData({
         return { ...base, trackId, ...(await loadLocalSnapshot(trackId)) };
     }
     if (target.source === "TIDAL") {
-        const { trackTidalId } = target;
-        return { ...base, trackTidalId, ...toSnapshot(target) };
+        const { trackTidalId, tidalTrackId } = target;
+        const key = playTrackKey({ source: "tidal", tidalTrackId });
+        return { ...base, trackTidalId, ...toSnapshot(key, target) };
     }
-    const { trackYtMusicId } = target;
-    return { ...base, trackYtMusicId, ...toSnapshot(target) };
+    const { trackYtMusicId, youtubeVideoId } = target;
+    const key = playTrackKey({ source: "youtube", youtubeVideoId });
+    return { ...base, trackYtMusicId, ...toSnapshot(key, target) };
 }
 
 /** Records a play that has no client identity. Every call adds a play. */
@@ -143,7 +163,7 @@ export async function recordSubsonicPlays(
     plays: ReadonlyArray<{ trackId: string; playedAt: Date }>,
 ): Promise<void> {
     if (plays.length === 0) return;
-    const snapshots = await loadLocalSnapshots(
+    const snapshotOf = await loadLocalSnapshots(
         plays.map((play) => play.trackId),
     );
     await prisma.play.createMany({
@@ -151,7 +171,7 @@ export async function recordSubsonicPlays(
             userId,
             trackId,
             playedAt,
-            ...(snapshots.get(trackId) ?? toSnapshot(undefined)),
+            ...snapshotOf(trackId),
         })),
     });
 }

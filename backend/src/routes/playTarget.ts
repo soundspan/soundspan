@@ -1,4 +1,5 @@
 import type { IdentifiedPlay, PlayTarget } from "../services/playRecorder";
+import { playTrackKey } from "../services/playTrackKey";
 import { resolveRemoteTrackMetadataForRequest } from "../services/remoteTrackMetadataResolver";
 import { trackMappingService } from "../services/trackMappingService";
 import { prisma } from "../utils/db";
@@ -38,6 +39,7 @@ async function resolveTidalTarget(
         target: {
             source: "TIDAL",
             trackTidalId: ensured.id,
+            tidalTrackId,
             title: metadata.title,
             artist: metadata.artist,
             album: metadata.album,
@@ -70,6 +72,7 @@ async function resolveYouTubeTarget(
         target: {
             source: "YOUTUBE_MUSIC",
             trackYtMusicId: ensured.id,
+            youtubeVideoId: track.youtubeVideoId,
             title: metadata.title,
             artist: metadata.artist,
             album: metadata.album,
@@ -96,30 +99,10 @@ export async function resolvePlayTarget(
         : null;
 }
 
-/**
- * Tells whether a recorded play is a play of the requested track. When the
- * stored track is gone only the source can be compared, and a match counts:
- * a retry must still find its play after the track is purged.
- */
+/** Tells whether a recorded play is a play of the requested track. */
 export function isPlayOfTrack(
-    play: IdentifiedPlay,
+    play: Pick<IdentifiedPlay, "recordedTrackKey">,
     track: PlayTrackRequest,
 ): boolean {
-    if (track.source === "tidal") {
-        return (
-            play.source === "TIDAL" &&
-            (!play.trackTidal || play.trackTidal.tidalId === track.tidalTrackId)
-        );
-    }
-    if (track.source === "youtube") {
-        return (
-            play.source === "YOUTUBE_MUSIC" &&
-            (!play.trackYtMusic ||
-                play.trackYtMusic.videoId === track.youtubeVideoId)
-        );
-    }
-    return (
-        play.source === "LIBRARY" &&
-        (!play.trackId || play.trackId === track.trackId)
-    );
+    return play.recordedTrackKey === playTrackKey(track);
 }

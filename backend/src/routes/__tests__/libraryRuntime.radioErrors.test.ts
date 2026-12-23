@@ -1804,6 +1804,7 @@ describe("library album cover and media route edge coverage", () => {
                 data: {
                     userId: "user-1",
                     trackId: "track-stream",
+                    recordedTrackKey: "library:track-stream",
                     recordedTitle: "Streamed Track",
                     recordedArtist: "Artist",
                     recordedAlbum: "Album",

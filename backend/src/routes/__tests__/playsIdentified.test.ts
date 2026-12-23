@@ -18,7 +18,6 @@ interface StoredPlay {
 
 /** Applies the same unique key and guarded update as the database. */
 const plays: StoredPlay[] = [];
-const tidalIds: Record<string, number> = { "row-42": 42, "row-43": 43 };
 const matches = (play: StoredPlay, key: Partial<StoredPlay>) =>
     play.userId === key.userId && play.clientPlayId === key.clientPlayId;
 
@@ -43,9 +42,7 @@ const prisma = {
             return {
                 ...play,
                 track: trackId ? { duration: 200 } : null,
-                trackTidal: trackTidalId
-                    ? { tidalId: tidalIds[trackTidalId], duration: 180 }
-                    : null,
+                trackTidal: trackTidalId ? { duration: 180 } : null,
                 trackYtMusic: null,
             };
         }),
@@ -176,16 +173,33 @@ describe("POST /api/plays with playId", () => {
         expect(ensureRemoteTrack).toHaveBeenCalledTimes(1);
     });
 
-    it("answers a retry after the track was removed", async () => {
-        await post(start);
-        prisma.track.findUnique.mockResolvedValue(null);
-        plays[0].trackId = undefined;
+    it.each([
+        ["library", start, { trackId: "song-2", playId }],
+        ["TIDAL", tidal, { ...tidal, tidalTrackId: 43 }],
+        [
+            "YouTube Music",
+            { ...tidal, tidalTrackId: undefined, youtubeVideoId: "video-1" },
+            { ...tidal, tidalTrackId: undefined, youtubeVideoId: "video-2" },
+        ],
+    ])(
+        "tells %s tracks apart after the played track was removed",
+        async (_source, played, other) => {
+            await post(played);
+            prisma.track.findUnique.mockResolvedValue(null);
+            plays[0].trackId = undefined;
+            plays[0].trackTidalId = undefined;
+            forwardScrobbleIsolated.mockClear();
 
-        const retry = await post(start);
+            const conflict = await post({ ...other, completed: true });
+            expect(conflict.status).toBe(409);
+            expect(plays[0].completedAt).toBeNull();
+            expect(forwardScrobbleIsolated).not.toHaveBeenCalled();
 
-        expect(retry.status).toBe(200);
-        expect(retry.body.id).toBe(plays[0].id);
-    });
+            const retry = await post(played);
+            expect(retry.status).toBe(200);
+            expect(retry.body.id).toBe(plays[0].id);
+        },
+    );
 
     it("returns 404 for an unknown track and logs nothing", async () => {
         prisma.track.findUnique.mockResolvedValue(null);

@@ -7,6 +7,7 @@
 ALTER TABLE "Play"
     ADD COLUMN "clientPlayId" TEXT,
     ADD COLUMN "completedAt" TIMESTAMP(3),
+    ADD COLUMN "recordedTrackKey" TEXT,
     ADD COLUMN "recordedTitle" TEXT,
     ADD COLUMN "recordedArtist" TEXT,
     ADD COLUMN "recordedAlbum" TEXT;

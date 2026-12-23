@@ -666,25 +666,29 @@ model TranscodedFile {
 }
 
 model Play {
-  id             String        @id @default(cuid())
-  userId         String
-  trackId        String?
-  trackTidalId   String?
-  trackYtMusicId String?
-  playedAt       DateTime      @default(now())
-  source         ListenSource  @default(LIBRARY)
+  id               String        @id @default(cuid())
+  userId           String
+  trackId          String?
+  trackTidalId     String?
+  trackYtMusicId   String?
+  playedAt         DateTime      @default(now())
+  source           ListenSource  @default(LIBRARY)
   /// Client-generated UUID that makes recording this play idempotent for the user
-  clientPlayId   String?
+  clientPlayId     String?
   /// Set once, when the play qualifies as a finished listen
-  completedAt    DateTime?
+  completedAt      DateTime?
+  /// Track identity at record time: library:<Track.id>, tidal:<tidalId> or
+  /// ytmusic:<videoId>. Survives removal of the referenced track. Repeat checks
+  /// compare it, and statistics group plays of deleted tracks by it.
+  recordedTrackKey String?
   /// Track metadata at record time; survives removal of the referenced track
-  recordedTitle  String?
-  recordedArtist String?
-  recordedAlbum  String?
-  track          Track?        @relation(fields: [trackId], references: [id], onDelete: SetNull)
-  trackTidal     TrackTidal?   @relation(fields: [trackTidalId], references: [id], onDelete: SetNull)
-  trackYtMusic   TrackYtMusic? @relation(fields: [trackYtMusicId], references: [id], onDelete: SetNull)
-  user           User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  recordedTitle    String?
+  recordedArtist   String?
+  recordedAlbum    String?
+  track            Track?        @relation(fields: [trackId], references: [id], onDelete: SetNull)
+  trackTidal       TrackTidal?   @relation(fields: [trackTidalId], references: [id], onDelete: SetNull)
+  trackYtMusic     TrackYtMusic? @relation(fields: [trackYtMusicId], references: [id], onDelete: SetNull)
+  user             User          @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([userId, clientPlayId])
   @@index([userId, playedAt])

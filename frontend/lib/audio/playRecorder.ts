@@ -9,8 +9,11 @@ export interface HeardPlay {
 
 /** Carries plays to the server. Replace it to queue plays while offline. */
 export interface PlayTransport {
-    /** Reports that a play started. */
-    start(play: HeardPlay): Promise<unknown>;
+    /**
+     * Reports that a play started. A late report must carry the start time,
+     * so that it cannot replace the now-playing update of a newer song.
+     */
+    start(play: HeardPlay, isLate: boolean): Promise<unknown>;
     /** Reports a finished play that the server already knows. */
     complete(play: HeardPlay): Promise<unknown>;
     /** Reports a finished play whose start never reached the server. */
@@ -75,12 +78,12 @@ export function createPlayRecorder({
 }: PlayRecorderDependencies): PlayRecorder {
     async function deliver(
         stage: "start" | "complete",
-        send: () => Promise<unknown>,
+        send: (attempt: number) => Promise<unknown>,
         isCurrent: () => boolean,
     ): Promise<boolean> {
         for (let attempt = 0; isCurrent(); attempt += 1) {
             try {
-                await send();
+                await send(attempt);
                 return true;
             } catch (error) {
                 if (!isCurrent()) return false;
@@ -105,7 +108,7 @@ export function createPlayRecorder({
             };
             const started = deliver(
                 "start",
-                () => transport.start(play),
+                (attempt) => transport.start(play, attempt > 0),
                 isCurrent,
             );
             return () => {

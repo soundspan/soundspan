@@ -703,10 +703,10 @@ export function ListenTogetherProvider({ children }: { children: ReactNode }) {
                     if (playbackEngine.isPlaying()) {
                         ctrl.pause({ suppressListenTogetherBroadcast: true });
                     }
-                    state.setCurrentIndex(safeIdx);
+                    state.selectQueueIndex(safeIdx);
                     state.setCurrentTrack(effectiveTrack);
                 } else if (safeIdx !== state.currentIndex) {
-                    state.setCurrentIndex(safeIdx);
+                    state.selectQueueIndex(safeIdx);
                 }
             }
 
@@ -1395,7 +1395,7 @@ export function ListenTogetherProvider({ children }: { children: ReactNode }) {
                 suppressListenTogetherBroadcast: true,
             });
             state.setPlaybackType("track");
-            state.setCurrentIndex(safeIndex);
+            state.selectQueueIndex(safeIndex);
             state.setCurrentTrack(targetTrack);
             state.setCurrentAudiobook(null);
             state.setCurrentPodcast(null);

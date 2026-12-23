@@ -723,6 +723,7 @@ describe("subsonic Tier B handlers", () => {
         expect(createManyArg.data[0].userId).toBe("user-1");
         expect(createManyArg.data[0]).toMatchObject({
             playedAt: new Date("2023-11-14T22:14:20.000Z"),
+            recordedTrackKey: "library:track-2",
             recordedTitle: "Song track-2",
             recordedArtist: "Artist",
             recordedAlbum: "Album",

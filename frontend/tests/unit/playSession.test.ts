@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createPlayTracker } from "../../lib/audio/playTracker";
 import { isCompletedListen } from "../../lib/audio/playSession";
-import type { PlayOccurrence } from "../../lib/audio/playSession";
 
 /** Drives a tracker like the player does and counts what it reports. */
 function createPlayer(durationSec: number | null = 200) {
@@ -26,13 +25,8 @@ function createPlayer(durationSec: number | null = 200) {
         plays,
         tick,
         tracker,
-        select: (occurrence: PlayOccurrence | null) =>
-            tracker.select(
-                occurrence && {
-                    ...occurrence,
-                    track: { trackId: occurrence.trackId },
-                },
-            ),
+        select: (trackId: string, occurrence: number) =>
+            tracker.select({ trackId, occurrence, track: { trackId } }),
         /** Plays one second per tick from one position to another. */
         play(fromSec: number, toSec: number) {
             for (let sec = fromSec; sec <= toSec; sec += 1) tick(sec);
@@ -43,12 +37,9 @@ function createPlayer(durationSec: number | null = 200) {
     };
 }
 
-const queue = ["a", "b"];
-const first = { trackId: "a", queue, index: 0 };
-
 function startedPlayer(durationSec?: number | null) {
     const player = createPlayer(durationSec);
-    player.select(first);
+    player.select("a", 1);
     return player;
 }
 
@@ -64,7 +55,7 @@ test("a play starts when the position advances, not when it is reported", () => 
 
 test("nothing is recorded without a music selection", () => {
     const player = startedPlayer();
-    player.select(null);
+    player.tracker.select(null);
     player.play(0, 150);
     assert.equal(player.plays.length, 0);
 });
@@ -150,30 +141,26 @@ test("seeking back into the track after the end keeps the play", () => {
     assert.deepEqual(player.plays, [{ trackId: "a", completions: 1 }]);
 });
 
-test("the same track at another queue position is another play", () => {
-    const player = createPlayer();
-    const twice = ["a", "a"];
-    player.select({ trackId: "a", queue: twice, index: 0 });
+test("selecting the same track again is another play", () => {
+    const player = startedPlayer();
     player.play(0, 5);
-    player.select({ trackId: "a", queue: twice, index: 1 });
+    player.select("a", 2);
     player.play(5, 10);
     assert.equal(player.plays.length, 2);
 });
 
-test("editing the queue or refreshing the track keeps the play", () => {
+test("an unchanged occurrence keeps the play when the track is refreshed", () => {
     const player = startedPlayer();
     player.play(0, 5);
-    player.select({ trackId: "a", queue: ["x", "a", "b"], index: 1 });
+    player.select("a", 1);
     player.play(6, 10);
-    player.select({ trackId: "a", queue: ["a"], index: 0 });
-    player.play(11, 15);
     assert.equal(player.plays.length, 1);
 });
 
 test("a track change starts a play of the next track", () => {
     const player = startedPlayer();
     player.play(0, 5);
-    player.select({ trackId: "b", queue, index: 1 });
+    player.select("b", 1);
     player.play(0, 5);
     assert.deepEqual(
         player.plays.map((play) => play.trackId),

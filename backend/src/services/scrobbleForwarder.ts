@@ -1,5 +1,7 @@
 import { prisma } from "../utils/db";
+import { redisFailureReason } from "../utils/ioredisErrors";
 import { logger } from "../utils/logger";
+import { prismaErrorSummary } from "../utils/prismaErrors";
 import type {
     ScrobbleKind,
     ScrobbleJobData,
@@ -8,6 +10,11 @@ import type {
 import { SCROBBLE_SERVICES } from "./scrobbleTypes";
 
 const log = logger.child("ScrobbleForwarder");
+
+/** Fixed database or Redis category. Raw errors can carry track metadata. */
+function failureCategory(error: unknown) {
+    return prismaErrorSummary(error) ?? { reason: redisFailureReason(error) };
+}
 
 export interface ScrobbleForwardingEvent {
     userId: string;
@@ -116,20 +123,19 @@ export async function forwardScrobble(
             : scrobbleQueue.add("submit", data);
     });
     const results = await Promise.allSettled(jobs);
-    if (results.some((result) => result.status === "rejected")) {
-        log.warn("One or more scrobble jobs could not be queued", {
-            userId: event.userId,
-        });
+    const rejected = results.find((result) => result.status === "rejected");
+    if (rejected) {
+        log.warn(
+            "One or more scrobble jobs could not be queued",
+            failureCategory(rejected.reason),
+        );
     }
 }
 
 /** Runs forwarding without allowing queue or lookup failures into play requests. */
 export function forwardScrobbleIsolated(event: ScrobbleForwardingEvent): void {
     void forwardScrobble(event).catch((error: unknown) => {
-        log.warn("Scrobble forwarding enqueue failed", {
-            userId: event.userId,
-            error,
-        });
+        log.warn("Scrobble forwarding enqueue failed", failureCategory(error));
     });
 }
 
@@ -144,9 +150,9 @@ export function forwardTrackReferenceIsolated(
             return forwardScrobble({ ...event, track });
         })
         .catch((error: unknown) => {
-            log.warn("Scrobble track resolution or enqueue failed", {
-                userId: event.userId,
-                error,
-            });
+            log.warn(
+                "Scrobble track resolution or enqueue failed",
+                failureCategory(error),
+            );
         });
 }

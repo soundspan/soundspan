@@ -146,6 +146,7 @@ describe("plays routes integration", () => {
                 trackId: "track-1",
                 source: "LIBRARY",
                 playedAt: expect.any(Date),
+                recordedTrackKey: "library:track-1",
                 recordedTitle: "Song",
                 recordedArtist: "Artist",
                 recordedAlbum: "Album",

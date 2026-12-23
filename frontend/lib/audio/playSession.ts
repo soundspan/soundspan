@@ -18,13 +18,6 @@ const TICK_TOLERANCE_SEC = 1;
 /** A seek this close to zero after the end is a restart, not a rewind. */
 const RESTART_WINDOW_SEC = 5;
 
-/** The queue entry that is selected for playback. */
-export interface PlayOccurrence {
-    trackId: string;
-    queue: readonly unknown[];
-    index: number;
-}
-
 /** Progress of the session for the current occurrence. */
 export interface PlaySessionState {
     started: boolean;
@@ -58,20 +51,6 @@ export const NEW_PLAY_SESSION: PlaySessionState = {
     heardSec: 0,
     last: null,
 };
-
-/**
- * Tells whether a selection change leaves the same occurrence playing. In an
- * unchanged queue another index is another occurrence, even of the same track.
- * An edited queue moves the playing entry, so its index says nothing.
- */
-export function isSameOccurrence(
-    previous: PlayOccurrence | null,
-    next: PlayOccurrence | null,
-): boolean {
-    if (!previous || !next) return previous === next;
-    if (previous.trackId !== next.trackId) return false;
-    return previous.queue !== next.queue || previous.index === next.index;
-}
 
 /** Applies the Last.fm rule. An unknown duration needs the full 4 minutes. */
 export function isCompletedListen(

@@ -2,14 +2,15 @@ import type { AddToPlaylistRef } from "../trackRef";
 import type { PlayRecorder } from "./playRecorder";
 import {
     advancePlaySession,
-    isSameOccurrence,
     NEW_PLAY_SESSION,
-    type PlayOccurrence,
     type PlaySessionEvent,
 } from "./playSession";
 
-/** The selected occurrence and how to report a play of it. */
-export interface PlaySelection extends PlayOccurrence {
+/** The selected music and how to report a play of it. */
+export interface PlaySelection {
+    trackId: string;
+    /** Changes when an entry is selected, not when the queue is edited. */
+    occurrence: number;
     track: AddToPlaylistRef;
 }
 
@@ -28,7 +29,10 @@ export function createPlayTracker(recorder: PlayRecorder): PlayTracker {
 
     return {
         select(next) {
-            if (!isSameOccurrence(selection, next)) {
+            const isSameOccurrence =
+                selection?.trackId === next?.trackId &&
+                selection?.occurrence === next?.occurrence;
+            if (!isSameOccurrence) {
                 state = NEW_PLAY_SESSION;
                 complete = null;
             }
