@@ -34,7 +34,7 @@ const STATIC_STATIONS: RadioStation[] = [
     {
         id: "all",
         name: "Shuffle All",
-        description: "Your entire library",
+        description: "Up to 100 random songs",
         color: "from-brand/60 to-amber-600/40",
         filter: { type: "all" },
         minTracks: 10,

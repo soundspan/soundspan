@@ -314,7 +314,8 @@ function generateShuffleIndices(queue: QueueItem[], currentIdx: number) {
     });
 }
 
-const AudioControlsContext = createContext<
+/** Exported so that a nested provider can adjust the actions of its children. */
+export const AudioControlsContext = createContext<
     AudioControlsContextType | undefined
 >(undefined);
 

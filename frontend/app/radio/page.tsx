@@ -12,13 +12,14 @@ import {
 import { PageHeader } from "@/components/layout/PageHeader";
 import { SectionHeader } from "@/components/layout/SectionHeader";
 import { RadioStationCard } from "@/components/ui/RadioStationCard";
+import { StationCard } from "@/features/station/components/StationCard";
 
 // Static radio stations
 const STATIC_STATIONS: RadioPageStation[] = [
     {
         id: "all",
         name: "Shuffle All",
-        description: "Your entire library",
+        description: "Up to 100 random songs",
         color: "from-brand/40 to-sky-400/30",
         filter: { type: "all" },
         minTracks: 10,
@@ -136,6 +137,10 @@ export default function RadioPage() {
                     className="mb-8"
                 />
 
+                <div className="mb-10">
+                    <StationCard showTuning />
+                </div>
+
                 {/* Quick Start Section */}
                 <section className="mb-10">
                     <SectionHeader
@@ -195,10 +200,10 @@ export default function RadioPage() {
                     <p className="text-sm text-white/60">
                         Radio stations are generated from your personal music
                         library. Opening a station builds a playlist you can
-                        replay, regenerate, or extend with more tracks — Shuffle
-                        All starts playing your whole library right away. As you
-                        add more music, new genre and decade stations will
-                        automatically appear.
+                        replay, regenerate, or extend with more tracks. Shuffle
+                        All plays up to 100 random songs right away. As you add
+                        more music, new genre and decade stations appear on
+                        their own.
                     </p>
                 </div>
             </div>

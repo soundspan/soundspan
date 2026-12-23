@@ -38,6 +38,7 @@ import { WithRequests } from "./api/requests";
 import { WithSettings } from "./api/settings";
 import { WithSoulseek } from "./api/soulseek";
 import { WithTidal } from "./api/tidal";
+import { WithStation } from "./api/station";
 import { WithVibe } from "./api/vibe";
 import { WithYouTube } from "./api/youtube";
 import { WithYtMusic } from "./api/ytmusic";
@@ -503,7 +504,9 @@ class ApiClient extends WithRequests(
                                                                                                         WithLibrary(
                                                                                                             WithBackup(
                                                                                                                 WithListeningPreferences(
-                                                                                                                    ApiClientCore,
+                                                                                                                    WithStation(
+                                                                                                                        ApiClientCore,
+                                                                                                                    ),
                                                                                                                 ),
                                                                                                             ),
                                                                                                         ),

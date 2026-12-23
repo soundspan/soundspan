@@ -27,7 +27,11 @@ export interface EpisodeQueueItem {
  * existing `Track[]` values (and legacy persisted queues) remain assignable;
  * a missing `itemType` always means "track".
  */
-export type TrackQueueItem = Track & { itemType?: "track" };
+export type TrackQueueItem = Track & {
+    itemType?: "track";
+    /** Set only on songs that a personal station added by itself. */
+    stationId?: string;
+};
 
 /** A single entry of the unified mixed-media play queue. */
 export type QueueItem = TrackQueueItem | EpisodeQueueItem;
