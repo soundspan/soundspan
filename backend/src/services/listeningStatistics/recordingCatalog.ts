@@ -28,8 +28,9 @@ interface CopyStore {
 }
 
 /**
- * Every copy that a listener played, the library copies that can replace one,
- * and what links copies together.
+ * Every copy that a listener played, the library and provider copies that can
+ * replace one, and what links copies together. A deleted track carries the
+ * latest metadata its plays recorded, whatever the period, so corrections win.
  */
 export interface RecordingCatalog {
     copies: Map<string, RecordingCopy>;
@@ -116,7 +117,10 @@ async function addLibraryCopies(
 async function addTidalCopies(
     client: CatalogClient,
     { copies, availability }: CopyStore,
-    { tidalRowIds, tidalTrackIds }: WantedTracks,
+    {
+        tidalRowIds,
+        tidalTrackIds,
+    }: Pick<WantedTracks, "tidalRowIds" | "tidalTrackIds">,
 ): Promise<Map<string, string>> {
     const select = {
         id: true,
@@ -154,7 +158,10 @@ async function addTidalCopies(
 async function addYoutubeCopies(
     client: CatalogClient,
     { copies, availability }: CopyStore,
-    { youtubeRowIds, youtubeVideoIds }: WantedTracks,
+    {
+        youtubeRowIds,
+        youtubeVideoIds,
+    }: Pick<WantedTracks, "youtubeRowIds" | "youtubeVideoIds">,
 ): Promise<Map<string, string>> {
     const select = {
         id: true,
@@ -191,6 +198,8 @@ async function addYoutubeCopies(
 
 const MAPPING_SELECT = {
     trackId: true,
+    trackTidalId: true,
+    trackYtMusicId: true,
     trackTidal: { select: { tidalId: true } },
     trackYtMusic: { select: { videoId: true } },
 } satisfies Prisma.TrackMappingSelect;
@@ -240,6 +249,40 @@ function toMappedKeys(row: MappingRow): string[] {
         keys.push(playTrackKey({ source: "youtube", youtubeVideoId }));
     }
     return keys;
+}
+
+function unloadedIds(
+    rowIds: ReadonlyArray<string | null>,
+    loaded: ReadonlyMap<string, string>,
+): Set<string> {
+    return new Set(rowIds.filter(isPresent).filter((id) => !loaded.has(id)));
+}
+
+/**
+ * Adds the provider rows that trusted mappings link to a played copy. The
+ * listener may never have played them, but can when the service is connected.
+ */
+async function addMappedProviderCopies(
+    client: CatalogClient,
+    store: CopyStore,
+    mappings: readonly MappingRow[],
+    loaded: Pick<RecordingCatalog, "tidalKeys" | "youtubeKeys">,
+): Promise<void> {
+    const { providers } = store.availability;
+    if (providers.tidal) {
+        const rowIds = mappings.map((row) => row.trackTidalId);
+        await addTidalCopies(client, store, {
+            tidalRowIds: unloadedIds(rowIds, loaded.tidalKeys),
+            tidalTrackIds: new Set(),
+        });
+    }
+    if (providers.youtube) {
+        const rowIds = mappings.map((row) => row.trackYtMusicId);
+        await addYoutubeCopies(client, store, {
+            youtubeRowIds: unloadedIds(rowIds, loaded.youtubeKeys),
+            youtubeVideoIds: new Set(),
+        });
+    }
 }
 
 /** Library tracks that a played copy links to but the listener never played. */
@@ -349,6 +392,10 @@ export async function loadRecordingCatalog(
         tidalKeys.keys(),
         youtubeKeys.keys(),
     );
+    await addMappedProviderCopies(client, store, mappings, {
+        tidalKeys,
+        youtubeKeys,
+    });
     await addLibraryCopies(client, store, linkedTrackIds(copies, mappings));
     await addLibraryAlternatives(client, store);
     addGoneCopies(copies, tallies.gone);

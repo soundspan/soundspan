@@ -64,7 +64,8 @@ function compareCandidates(left: Candidate, right: Candidate): number {
 
 /**
  * Lists the copies that can represent each group. A copy without plays in the
- * period may: it comes from the library or from the listener's own history.
+ * period may: it is a verified copy from the library, a connected service or
+ * the listener's own history.
  */
 function collectCandidates(
     copies: ReadonlyMap<string, RecordingCopy>,

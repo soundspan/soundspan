@@ -18,12 +18,12 @@ import {
  *       type: object
  *       required: [id, title, artistName, albumTitle, source, plays, lastPlayedAt, playback, track]
  *       properties:
- *         id: { type: string, description: Stable track key of one played copy }
+ *         id: { type: string, description: "Stable track key of one played copy" }
  *         title: { type: string, nullable: true }
  *         artistName: { type: string, nullable: true }
  *         albumTitle: { type: string, nullable: true }
  *         source: { type: string, enum: [local, peer, tidal, youtube, unknown] }
- *         plays: { type: integer, description: Plays of all copies in the period }
+ *         plays: { type: integer, description: "Plays of all copies in the period" }
  *         lastPlayedAt: { type: string, format: date-time }
  *         playback:
  *           type: object
@@ -46,23 +46,23 @@ import {
  *           properties:
  *             kind: { type: string, enum: [30d, 90d, 365d, all, year] }
  *             year: { type: integer, nullable: true }
- *             timezone: { type: string, description: Current IANA name of the zone }
+ *             timezone: { type: string, description: "Current IANA name of the zone" }
  *             start: { type: string, format: date-time, nullable: true }
- *             end: { type: string, format: date-time, nullable: true, description: Exclusive }
+ *             end: { type: string, format: date-time, nullable: true, description: "Exclusive" }
  *             firstDay: { type: string, format: date, nullable: true }
- *             lastDay: { type: string, format: date, nullable: true, description: Inclusive }
+ *             lastDay: { type: string, format: date, nullable: true, description: "Inclusive" }
  *         history:
  *           type: object
  *           properties:
- *             firstDay: { type: string, format: date, nullable: true, description: Local day of the user's first remaining play, whatever the period }
+ *             firstDay: { type: string, format: date, nullable: true, description: "Local day of the user's first remaining play, whatever the period" }
  *         totals:
  *           type: object
  *           properties:
  *             plays: { type: integer }
- *             recordings: { type: integer, description: Distinct recordings. Plays without any track identity are not counted here. }
+ *             recordings: { type: integer, description: "Distinct recordings. Plays without any track identity are not counted here." }
  *             artists: { type: integer }
  *             albums: { type: integer }
- *             listeningDays: { type: integer, description: Local days with at least one play }
+ *             listeningDays: { type: integer, description: "Local days with at least one play" }
  *         trend:
  *           type: object
  *           description: One bucket per local day up to 90 days, else per local month. Buckets without plays are included.
@@ -73,7 +73,7 @@ import {
  *               items:
  *                 type: object
  *                 properties:
- *                   label: { type: string, description: YYYY-MM-DD or YYYY-MM }
+ *                   label: { type: string, description: "YYYY-MM-DD or YYYY-MM" }
  *                   plays: { type: integer }
  *         sources:
  *           type: object
@@ -99,7 +99,7 @@ import {
  *                 properties:
  *                   id: { type: string }
  *                   name: { type: string }
- *                   artistId: { type: string, nullable: true, description: Library artist to open }
+ *                   artistId: { type: string, nullable: true, description: "Library artist to open" }
  *                   plays: { type: integer }
  *                   lastPlayedAt: { type: string, format: date-time }
  *             albums:
@@ -111,7 +111,7 @@ import {
  *                   id: { type: string }
  *                   title: { type: string }
  *                   artistName: { type: string }
- *                   albumId: { type: string, nullable: true, description: Library album to open }
+ *                   albumId: { type: string, nullable: true, description: "Library album to open" }
  *                   coverArt: { type: string, nullable: true }
  *                   plays: { type: integer }
  *                   lastPlayedAt: { type: string, format: date-time }
@@ -133,8 +133,8 @@ import {
  *         dataQuality:
  *           type: object
  *           properties:
- *             playsWithoutRecording: { type: integer, description: Plays whose track is no longer stored }
- *             playsNamedBySnapshot: { type: integer, description: The part of them that the play's own title still names }
+ *             playsWithoutRecording: { type: integer, description: "Plays whose track is no longer stored" }
+ *             playsNamedBySnapshot: { type: integer, description: "The part of them that the play's own title still names" }
  */
 const FIRST_YEAR = 1970;
 const MAX_TIMEZONE_LENGTH = 64;

@@ -503,6 +503,37 @@ describeWithPostgres("listening statistics PostgreSQL behavior", () => {
         });
     });
 
+    it("plays a mapped provider copy that was never played", async () => {
+        await seedTracks({ id: "removed", removedAt: new Date(0) });
+        await seedTidal("row", 42);
+        await seedTidal("weak", 43);
+        const link = { trackId: "removed", source: "isrc" };
+        await prisma.trackMapping.createMany({
+            data: [
+                { ...link, trackTidalId: "row", confidence: 0.95 },
+                { ...link, trackTidalId: "weak", confidence: 0.8 },
+            ],
+        });
+        await playLibrary("alice", "removed", "2026-06-01T10:00:00Z");
+        const top = async () => {
+            const { top: lists, totals, sources } = await statistics();
+            expect(totals).toMatchObject({ plays: 1, recordings: 1 });
+            expect(sources).toMatchObject({ local: 1, tidal: 0 });
+            return lists.recordings.map(({ id, plays, playback, track }) => [
+                id,
+                plays,
+                playback.reason,
+                track?.id,
+            ]);
+        };
+
+        expect(await top()).toEqual([["library:removed", 1, null, "tidal:42"]]);
+        await setTidalConnected(false);
+        expect(await top()).toEqual([
+            ["library:removed", 1, "track_removed", "removed"],
+        ]);
+    });
+
     it("uses a provider copy played before the period to play a recording", async () => {
         await seedTracks({ id: "removed", removedAt: new Date(0) });
         await seedTidal("row", 42);
