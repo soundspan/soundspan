@@ -2,7 +2,7 @@
 
 Entity relationships, classification, and resolution chains for soundspan's Prisma schema.
 
-Schema source: `backend/prisma/schema.prisma` (69 models, 1570 lines)
+Schema source: `backend/prisma/schema.prisma` (72 models, 1614 lines)
 
 ## Entity Relationship Overview
 
@@ -25,12 +25,16 @@ erDiagram
     User ||--o| UserDiscoverConfig : configures
     User ||--o{ FederationPeer : creates
     User ||--o{ ScrobbleConnection : configures
+    User ||--o| ListenerTasteProfile : has
+    User ||--o{ ListenerArtistPreference : prefers
+    User ||--o{ ListenerGenrePreference : prefers
 
     Artist ||--o{ Album : has
     Artist ||--o{ TrackTidal : "resolved from"
     Artist ||--o{ TrackYtMusic : "resolved from"
     Artist ||--o{ SimilarArtist : "similar to"
     Artist ||--o{ ArtistCatalogReleaseGroup : "catalog lists"
+    Artist |o--o{ ListenerArtistPreference : "preferred in"
 
     Album ||--o{ Track : contains
     Album ||--o{ TrackTidal : "resolved from"
@@ -287,6 +291,14 @@ password and no other linked identity.
 | `UnavailableAlbum`                   | Albums that couldn't be acquired         |
 | `SimilarArtist`                      | Weighted artist similarity graph         |
 | `OwnedAlbum`                         | Album ownership tracking                 |
+| `ListenerTasteProfile`               | Taste setup status per user. Every account-creation path writes a `PENDING` row with the user. No row means an existing listener who is never prompted |
+| `ListenerArtistPreference`           | Saved artist choice with `position`. `artistId` becomes null when the artist row is deleted. The `artistMbid` and `artistName` snapshots then find the artist again by MBID, or by one matching normalized name. Unique by user and artist |
+| `ListenerGenrePreference`            | Saved genre choice: case-folded `genre`, display `label` and `position`. Unique by user and genre |
+
+The listener taste rows are private starting hints. Only the owning listener can read them. The taste
+service lowers their weight from 1 with no history to 0 at 50 distinct played tracks. They feed
+previews, Favorites radio before the first library play, and missing Recommended For You seeds. They
+never feed Discover Weekly or another path that can acquire music.
 
 ### Content & Media
 
@@ -421,6 +433,7 @@ Album loads → check TrackMapping for existing mappings
 | Enum                  | Values                                                             | Used By                                                         |
 | --------------------- | ------------------------------------------------------------------ | --------------------------------------------------------------- |
 | `ListenSource`        | `LIBRARY`, `DISCOVERY`, `DISCOVERY_KEPT`, `TIDAL`, `YOUTUBE_MUSIC` | `Play.source`                                                   |
+| `ListenerTasteStatus` | `PENDING`, `COMPLETED`, `SKIPPED`                                  | `ListenerTasteProfile.status`                                   |
 | `DiscoverStatus`      | `ACTIVE`, `LIKED`, `MOVED`, `DELETED`                              | `DiscoveryAlbum.status`                                         |
 | `AlbumLocation`       | `LIBRARY`, `DISCOVER`, `REMOTE`, `FEDERATED`, `CATALOG`            | `Album.location`                                                |
 | `TrackOrigin`         | `LOCAL`, `FEDERATED`                                               | `Track.origin`                                                  |

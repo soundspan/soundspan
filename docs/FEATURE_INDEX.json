@@ -26,6 +26,7 @@
             "home",
             "library",
             "library-health",
+            "listening-preferences",
             "podcast",
             "requests",
             "search",
@@ -243,6 +244,46 @@
                     "homepageRuntime.test.ts"
                 ],
                 "backend_contract": []
+            }
+        },
+        {
+            "id": "listening-preferences",
+            "name": "Listening Preferences",
+            "description": "Optional, private artist and genre choices for new listeners: a Home prompt, a searchable editor with a playable preview, and hints that shape Favorites radio and Recommended For You until listening history takes over",
+            "frontend": {
+                "feature_dirs": ["listening-preferences", "home", "settings"],
+                "routes": ["/listening-preferences", "/", "/settings"]
+            },
+            "backend": {
+                "routes": [
+                    "listeningPreferences.ts",
+                    "listeningPreferencesRequest.ts",
+                    "recommendations.ts"
+                ],
+                "services": [
+                    "listenerTaste/",
+                    "libraryRadioGenreCandidates.ts",
+                    "libraryRadioStationSelection.ts"
+                ]
+            },
+            "tests": {
+                "backend_route": [
+                    "listeningPreferencesRuntime.test.ts",
+                    "recommendationsRuntime.test.ts"
+                ],
+                "backend_contract": [
+                    "listenerTasteProfilePostgres.integration.test.ts",
+                    "listenerTasteSelectionPostgres.integration.test.ts",
+                    "preferencePlan.test.ts",
+                    "tastePolicy.test.ts",
+                    "tasteSelection.test.ts",
+                    "pickerPages.test.ts"
+                ],
+                "frontend": [
+                    "listeningPreferences.component.test.ts",
+                    "apiListeningPreferences.test.ts",
+                    "tasteDraft.test.ts"
+                ]
             }
         },
         {

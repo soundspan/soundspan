@@ -69,7 +69,7 @@ export function TastePreview({ draft }: { draft: TasteDraft }) {
             <SectionHeader
                 title="Preview"
                 size="sm"
-                description="Hear a sample before you save. Nothing is added to your history."
+                description="Hear a sample before you save. Tracks you play count as normal listening."
             />
             <Button
                 className="min-h-10"

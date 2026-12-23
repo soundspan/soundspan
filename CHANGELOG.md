@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Listening preferences.** New listeners can pick up to 20 artists and 20 genres from a card on Home, or skip it. Anyone can edit or reset the choices under `Settings -> Account`. The choices shape Favorites radio before the first play and Recommended For You until a listener has played three artists. Their influence fades to zero at 50 different played tracks. Disliked tracks stay out of these selections. Choices are private to each listener.
+
 ### Changed
 
 ### Fixed

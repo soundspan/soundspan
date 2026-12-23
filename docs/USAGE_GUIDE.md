@@ -27,6 +27,28 @@ Moving from another server? Instead of creating an account, select `Restore from
 - The Vibe Map in the main navigation plots your analyzed library as an explorable similarity map. Laying out the map is slow, so it is built once and kept for about a day; the chip in the bottom-right corner says when it was built and how many songs it covers. Songs analyzed after that build appear on the next one, and the server starts that next build on its own, in the background, once enough new songs have been analyzed (at least 50 and at least a tenth of the map); the current map stays on screen until the fresh one is ready. Very large libraries show a sample of songs (the chip says `Sample` and how many songs it was drawn from, for example `sample of 7,500 from 21,000 songs`); the same songs stay on the map from one build to the next, and raising `VIBE_MAP_WORKER_MEMORY_MB` lets the map hold more of them. A song that is not in the sample still gets a spot when it plays: the map places it next to its closest sampled songs, marks the beacon with a dashed ring, and `Find on map` flies there. If a newer audio analysis is still running, the chip shows a `Re-analyzing` badge with how far along it is; the map keeps using the previous results and switches to the new ones automatically once enough songs are done. If a rebuild fails, the chip says so and the server tries again on its own. When you leave the Vibe Map and come back within a few minutes, it shows the map it already loaded instead of fetching it again.
 - Artists and albums you browse are remembered locally. Repeat visits load instantly, and the pages keep working during MusicBrainz outages. Entries untouched for 180 days are cleaned up automatically.
 
+### Listening preferences
+
+Tell soundspan what you like before you have a listening history. This step is optional.
+
+1. Select `Choose` on the `Pick a few artists or genres` card on Home. If the card is not there, open `Settings -> Account` and select `Edit` next to `Listening preferences`.
+2. Pick up to 20 artists and 20 genres. Artists alone or genres alone are enough. Use the search field to find more. Your picks stay visible while you search.
+3. Select `Preview choices` to see up to 20 matching tracks. Select `Play preview` to hear them.
+4. Select `Save`.
+
+Select `Skip` on the card, or `Skip for now` on the page, to hide the card on all your devices. You can still open the page from Settings.
+
+- Your choices shape the `Favorites` radio station until you play your first library track. They also fill in `Recommended For You` on Home until you have played three different artists. That section suggests artists similar to the ones you picked, so genres alone do not change it.
+- The influence of your choices fades as you listen. It ends after 50 different tracks.
+- Tracks you dislike stay out of previews and out of radio that uses your choices.
+- `Preview choices` and `Save` do not change your history, likes or playlists, and they never download music. Tracks that you play from a preview count as normal listening.
+- Only you can see your choices. They are not shared with other users or with other servers.
+- Music that only another server has is marked `Peer`.
+- An artist that leaves the library is marked `Not in library`. It stays in your choices until you remove it, and works again if the artist returns.
+- If the library is empty or still being scanned, come back when the scan finishes. The card stays on Home until you save or skip.
+
+`Reset` clears your saved choices. It does not bring the card back.
+
 ### Sharing a song
 
 Every track's menu has `Copy link to song`. The link opens the album page with that song highlighted and starts playing it. On a brand-new device the browser may ask for one tap before audio starts.
