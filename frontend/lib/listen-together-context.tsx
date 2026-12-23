@@ -56,6 +56,7 @@ import {
     isStaleGroupEvent,
     resolveFollowerSeekTarget,
     resolveReconnectSeekTarget,
+    selectGroupEntry,
 } from "@/lib/listenTogetherPlaybackSync";
 import {
     enqueueLatestListenTogetherHostTrackOperation,
@@ -703,11 +704,9 @@ export function ListenTogetherProvider({ children }: { children: ReactNode }) {
                     if (playbackEngine.isPlaying()) {
                         ctrl.pause({ suppressListenTogetherBroadcast: true });
                     }
-                    state.selectQueueIndex(safeIdx);
                     state.setCurrentTrack(effectiveTrack);
-                } else if (safeIdx !== state.currentIndex) {
-                    state.selectQueueIndex(safeIdx);
                 }
+                selectGroupEntry(state, safeIdx);
             }
 
             if (!isCurrentClientHost) {
@@ -1395,7 +1394,7 @@ export function ListenTogetherProvider({ children }: { children: ReactNode }) {
                 suppressListenTogetherBroadcast: true,
             });
             state.setPlaybackType("track");
-            state.selectQueueIndex(safeIndex);
+            selectGroupEntry(state, safeIndex);
             state.setCurrentTrack(targetTrack);
             state.setCurrentAudiobook(null);
             state.setCurrentPodcast(null);

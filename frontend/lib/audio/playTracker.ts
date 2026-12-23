@@ -42,10 +42,11 @@ export function createPlayTracker(recorder: PlayRecorder): PlayTracker {
             if (!selection) return;
             const step = advancePlaySession(state, event);
             state = step.state;
-            if (step.action === "start") {
-                complete = recorder.begin(selection.track);
+            for (const action of step.actions) {
+                if (action === "start") {
+                    complete = recorder.begin(selection.track);
+                } else complete?.();
             }
-            if (step.action === "complete") complete?.();
         },
     };
 }

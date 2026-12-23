@@ -70,6 +70,7 @@ import {
     resolvePlaybackTimeUpperBound,
 } from "@/lib/audio-playback-normalization";
 import { resetPersistedTrackStartPosition } from "@/lib/persisted-playback-position";
+import { selectGroupEntry } from "@/lib/listenTogetherPlaybackSync";
 import { resolveListenTogetherNavigationIndex } from "@/lib/listen-together-navigation";
 import { writePlaybackAdvanceOrigin } from "@/lib/audio-engine/playbackAdvanceOrigin";
 import type { PlaybackAdvanceOrigin } from "@/lib/audio-engine/playbackAdvanceOrigin";
@@ -431,7 +432,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
             // captures them, leaving the player paused after the track loads.
             playbackState.setIsPlaying(false);
             state.setRepeatOneCount(0);
-            state.selectQueueIndex(targetIndex);
+            selectGroupEntry(state, targetIndex);
             state.setCurrentTrack(targetTrack);
             playbackState.setCurrentTime(0);
             playbackState.setIsPlaying(true);

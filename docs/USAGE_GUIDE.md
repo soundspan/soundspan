@@ -120,7 +120,7 @@ What gets sent from the web player: a now-playing update when a song starts, and
 
 Connected Subsonic clients send plays too. The client decides when a song counts as finished.
 
-Scrobbling never delays or blocks playback — if a service is down, deliveries retry in the background and are dropped after repeated failures. If a service rejects your stored credential, the connection is switched off and you are asked to reconnect.
+Scrobbling never delays or blocks playback — if a service is down, finished scrobbles retry in the background and are dropped after repeated failures. A now-playing update that fails is dropped without a retry. If a service rejects your stored credential, the connection is switched off and you are asked to reconnect.
 
 ## Social and History
 

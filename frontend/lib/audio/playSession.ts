@@ -4,7 +4,8 @@
  * A session starts when the engine position advances, which proves that audio
  * is playing and not buffering. Pauses, seeks, stalls and source reloads keep
  * the session. Reaching the end finishes it, and playing again from the
- * beginning starts the next one.
+ * beginning starts the next one. The end also counts as a position, because
+ * browsers freeze progress timers while the screen is locked.
  *
  * Completion follows the Last.fm rule for scrobbles: the track is longer than
  * 30 seconds and was heard for half its duration or 4 minutes, whichever is
@@ -36,11 +37,12 @@ export type PlaySessionEvent =
       }
     | { type: "paused" }
     | { type: "seeked"; positionSec: number }
-    | { type: "ended" };
+    | { type: "ended"; atMs: number; durationSec: number | null };
 
 export interface PlaySessionStep {
     state: PlaySessionState;
-    action: "start" | "complete" | null;
+    /** Reports to send, in order. One late event can start and complete. */
+    actions: ReadonlyArray<"start" | "complete">;
 }
 
 /** State before any audio of an occurrence was heard. */
@@ -76,26 +78,45 @@ function heardSince(
         : 0;
 }
 
-function advancePosition(
-    previous: PlaySessionState,
-    event: Extract<PlaySessionEvent, { type: "position" }>,
+/** Credits playback from the last trusted position up to this one. */
+function creditPosition(
+    current: PlaySessionState,
+    positionSec: number,
+    { atMs, durationSec }: { atMs: number; durationSec: number | null },
 ): PlaySessionStep {
-    const { positionSec, atMs, durationSec } = event;
-    const current = previous.ended ? NEW_PLAY_SESSION : previous;
     const gainedSec = heardSince(current.last, positionSec, atMs);
-    const state = {
-        ...current,
-        heardSec: current.heardSec + gainedSec,
-        last: { positionSec, atMs },
+    const heardSec = current.heardSec + gainedSec;
+    const started = current.started || gainedSec > 0;
+    const completed =
+        current.completed ||
+        (gainedSec > 0 && isCompletedListen(heardSec, durationSec));
+    const actions: Array<"start" | "complete"> = [];
+    if (started && !current.started) actions.push("start");
+    if (completed && !current.completed) actions.push("complete");
+    return {
+        state: {
+            ...current,
+            started,
+            completed,
+            heardSec,
+            last: { positionSec, atMs },
+        },
+        actions,
     };
-    if (gainedSec === 0) return { state, action: null };
-    if (!state.started) {
-        return { state: { ...state, started: true }, action: "start" };
-    }
-    if (!state.completed && isCompletedListen(state.heardSec, durationSec)) {
-        return { state: { ...state, completed: true }, action: "complete" };
-    }
-    return { state, action: null };
+}
+
+function finishSession(
+    state: PlaySessionState,
+    event: Extract<PlaySessionEvent, { type: "ended" }>,
+): PlaySessionStep {
+    const credited =
+        event.durationSec === null
+            ? { state, actions: [] }
+            : creditPosition(state, event.durationSec, event);
+    return {
+        ...credited,
+        state: { ...credited.state, ended: true, last: null },
+    };
 }
 
 /** Applies one engine event and returns what the recorder must do. */
@@ -105,15 +126,19 @@ export function advancePlaySession(
 ): PlaySessionStep {
     switch (event.type) {
         case "position":
-            return advancePosition(state, event);
+            return creditPosition(
+                state.ended ? NEW_PLAY_SESSION : state,
+                event.positionSec,
+                event,
+            );
         case "paused":
-            return { state: { ...state, last: null }, action: null };
+            return { state: { ...state, last: null }, actions: [] };
         case "seeked": {
             const ended =
                 state.ended && event.positionSec <= RESTART_WINDOW_SEC;
-            return { state: { ...state, ended, last: null }, action: null };
+            return { state: { ...state, ended, last: null }, actions: [] };
         }
         case "ended":
-            return { state: { ...state, ended: true }, action: null };
+            return finishSession(state, event);
     }
 }

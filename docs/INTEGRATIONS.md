@@ -368,7 +368,7 @@ Then each user connects their own account:
 - Each service has its own enable toggle; **Disconnect** removes the stored credential
 - API clients that log plays through `POST /api/plays` should send a `playId` (a UUID they generate). Retries with the same `playId` never duplicate the play or its scrobble. `POST /api/plays/{playId}/complete` sends the scrobble. Without a `playId`, each request logs a play and scrobbles it immediately
 - API clients that only request `GET /api/library/tracks/{id}/stream` get a play in their history, but no scrobble. A client that logs its own plays adds `recordPlay=client` to the stream URL so the play is not counted twice
-- Scrobbles and now-playing updates are delivered in the background and retried on failure; playback is never delayed
+- Scrobbles and now-playing updates are delivered in the background; playback is never delayed. A scrobble that fails is retried up to two times. A now-playing update that fails is dropped, because it could replace the update of a newer song
 - If a service rejects a stored credential, that connection is disabled and the user is asked to reconnect
 
 ## Podcasts

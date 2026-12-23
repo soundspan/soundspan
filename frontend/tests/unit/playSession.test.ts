@@ -34,6 +34,7 @@ function createPlayer(durationSec: number | null = 200) {
         pass: (seconds: number) => {
             atMs += seconds * 1000;
         },
+        end: () => tracker.observe({ type: "ended", atMs, durationSec }),
     };
 }
 
@@ -113,7 +114,7 @@ test("engine recovery that reloads the source keeps the play", () => {
 test("repeat-one records and completes each repetition", () => {
     const player = startedPlayer();
     player.play(0, 200);
-    player.tracker.observe({ type: "ended" });
+    player.end();
     player.tracker.observe({ type: "seeked", positionSec: 0 });
     player.play(0, 200);
     assert.deepEqual(player.plays, [
@@ -125,7 +126,7 @@ test("repeat-one records and completes each repetition", () => {
 test("playing again after the end is another play", () => {
     const player = startedPlayer();
     player.play(0, 200);
-    player.tracker.observe({ type: "ended" });
+    player.end();
     player.tracker.observe({ type: "paused" });
     player.pass(3600);
     player.play(0, 3);
@@ -135,7 +136,7 @@ test("playing again after the end is another play", () => {
 test("seeking back into the track after the end keeps the play", () => {
     const player = startedPlayer();
     player.play(0, 200);
-    player.tracker.observe({ type: "ended" });
+    player.end();
     player.tracker.observe({ type: "seeked", positionSec: 100 });
     player.play(100, 150);
     assert.deepEqual(player.plays, [{ trackId: "a", completions: 1 }]);
@@ -185,4 +186,56 @@ test("a listen completes at half the duration or 4 minutes", () => {
 test("an unknown duration completes after 4 minutes", () => {
     assert.equal(isCompletedListen(239, null), false);
     assert.equal(isCompletedListen(240, null), true);
+});
+
+test("a song that finishes while progress is frozen completes at its end", () => {
+    const player = startedPlayer();
+    player.play(0, 10);
+    player.pass(190);
+    player.end();
+    assert.deepEqual(player.plays, [{ trackId: "a", completions: 1 }]);
+    player.play(0, 5);
+    assert.equal(player.plays.length, 2);
+});
+
+test("a song that is frozen from its first position starts and completes", () => {
+    const player = startedPlayer();
+    player.tick(0);
+    player.pass(200);
+    player.end();
+    assert.deepEqual(player.plays, [{ trackId: "a", completions: 1 }]);
+});
+
+test("seeking to the end credits nothing", () => {
+    const player = startedPlayer();
+    player.play(0, 10);
+    player.pass(300);
+    player.tracker.observe({ type: "seeked", positionSec: 199 });
+    player.end();
+    assert.equal(player.plays[0].completions, 0);
+});
+
+test("an end sooner than playback could reach it credits nothing", () => {
+    const player = startedPlayer();
+    player.play(0, 10);
+    player.pass(5);
+    player.end();
+    assert.equal(player.plays[0].completions, 0);
+});
+
+test("a pause longer than the rest of the song is not heard time", () => {
+    const player = startedPlayer();
+    player.play(0, 10);
+    player.tracker.observe({ type: "paused" });
+    player.pass(600);
+    player.end();
+    assert.equal(player.plays[0].completions, 0);
+});
+
+test("an end with an unknown duration credits nothing", () => {
+    const player = startedPlayer(null);
+    player.play(0, 10);
+    player.pass(600);
+    player.end();
+    assert.equal(player.plays[0].completions, 0);
 });

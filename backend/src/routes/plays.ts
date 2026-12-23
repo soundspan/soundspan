@@ -19,7 +19,7 @@ import {
 import {
     completePlay,
     findPlayByClientId,
-    forwardRecordedPlay,
+    forwardNowPlaying,
     recordPlay,
     recordPlayOnce,
     type IdentifiedPlay,
@@ -304,7 +304,8 @@ router.delete("/history", async (req, res) => {
  */
 // POST /plays
 router.post("/", async (req, res) => {
-    const parsed = parsePlayRequest(req.body, new Date());
+    const receivedAt = new Date();
+    const parsed = parsePlayRequest(req.body, receivedAt);
     if (!parsed.ok) {
         return res
             .status(400)
@@ -314,7 +315,7 @@ router.post("/", async (req, res) => {
         const userId = req.user!.id;
         const { track, identity } = parsed.value;
         const outcome = identity
-            ? await recordIdentifiedPlay(userId, track, identity)
+            ? await recordIdentifiedPlay(userId, track, identity, receivedAt)
             : await recordAnonymousPlay(userId, track);
         if (outcome === "track_not_found") {
             return res.status(404).json({ error: "Track not found" });
@@ -366,12 +367,15 @@ async function recordAnonymousPlay(
 
 /**
  * Records a play once per play id. Finding the play first lets a retry
- * succeed even if its track has been removed since.
+ * succeed even if its track has been removed since. A play that starts now is
+ * dated at the arrival of its request, because the provider lookup can outlast
+ * the start of the next song.
  */
 async function recordIdentifiedPlay(
     userId: string,
     track: PlayTrackRequest,
     { playId, playedAt, completed }: PlayIdentity,
+    receivedAt: Date,
 ): Promise<Play | "track_not_found" | "different_track"> {
     let play = await findPlayByClientId(userId, playId);
     let created = false;
@@ -382,14 +386,14 @@ async function recordIdentifiedPlay(
             userId,
             clientPlayId: playId,
             target: resolved.target,
-            playedAt: playedAt ?? new Date(),
+            playedAt: playedAt ?? receivedAt,
         }));
     }
     if (!isPlayOfTrack(play, track)) return "different_track";
     if (completed) {
         play = (await completePlay(userId, playId)) ?? play;
     } else if (created && !playedAt) {
-        forwardRecordedPlay(play, "now_playing");
+        await forwardNowPlaying(play);
     }
     return toPlayRow(play);
 }

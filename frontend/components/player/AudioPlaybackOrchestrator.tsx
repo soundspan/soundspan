@@ -27,7 +27,6 @@ import {
 import { usePlaybackStorage } from "@/lib/playbackStorage";
 import { readPersistedTrackPosition } from "@/lib/persisted-playback-position";
 import { playbackStateMachine } from "@/lib/audio";
-import { playTracker } from "@/lib/audio/playTrackerRuntime";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, memo } from "react";
 import { toast } from "sonner";
@@ -465,7 +464,7 @@ export const AudioPlaybackOrchestrator = memo(
                         };
                     }
                     trackEndWatchdogRef.current?.clear();
-                    playTracker.observe({ type: "ended" });
+                    H.reportTrackEnd(currentTrackRef.current);
                 }
 
                 // Save final progress for audiobooks/podcasts

@@ -141,6 +141,19 @@ export function isSnapshotReselection(
     );
 }
 
+/**
+ * Follows a group move within the current queue. Rewinding the playing entry
+ * keeps its occurrence, for the host as well as for the followers.
+ */
+export function selectGroupEntry(
+    state: Pick<QueueState, "currentIndex"> &
+        Pick<QueueState, "setCurrentIndex" | "selectQueueIndex">,
+    index: number,
+): void {
+    if (index === state.currentIndex) state.setCurrentIndex(index);
+    else state.selectQueueIndex(index);
+}
+
 /** Applies the queue and index of an authoritative group snapshot. */
 export function applySnapshotQueue(
     state: QueueState,

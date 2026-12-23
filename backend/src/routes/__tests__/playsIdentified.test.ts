@@ -46,6 +46,15 @@ const prisma = {
                 trackYtMusic: null,
             };
         }),
+        findFirst: jest.fn(
+            async ({ where: { userId, playedAt } }) =>
+                plays.find(
+                    (play) =>
+                        play.userId === userId &&
+                        play.playedAt > playedAt.gt &&
+                        play.playedAt <= playedAt.lte,
+                ) ?? null,
+        ),
         createMany: jest.fn(async ({ data: [row] }) => {
             if (plays.some((play) => matches(play, row))) return { count: 0 };
             const id = `row-${plays.length + 1}`;
@@ -159,6 +168,46 @@ describe("POST /api/plays with playId", () => {
 
         expect(res.body.playedAt).toBe(playedAt);
         expect(forwardScrobbleIsolated).not.toHaveBeenCalled();
+    });
+
+    it("keeps the newer song announced when an older lookup finishes late", async () => {
+        let finishLookup = (_row: { id: string }) => {};
+        const lookupStarted = new Promise<void>((started) => {
+            ensureRemoteTrack.mockImplementationOnce(() => {
+                started();
+                return new Promise((resolve) => {
+                    finishLookup = resolve;
+                });
+            });
+        });
+        const older = post(tidal).then((res) => res);
+        await lookupStarted;
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        const newerId = "7f0c5b84-9c0e-4f39-8a55-0f6f0d7f1c22";
+        const newer = await post({ trackId: "song-1", playId: newerId });
+        finishLookup({ id: "row-42" });
+        const olderResult = await older;
+
+        expect(olderResult.status).toBe(200);
+        expect(Date.parse(olderResult.body.playedAt)).toBeLessThan(
+            Date.parse(newer.body.playedAt),
+        );
+        expect(forwardScrobbleIsolated).toHaveBeenCalledTimes(1);
+        expect(forwardScrobbleIsolated.mock.calls[0][0].track.title).toBe(
+            "Song song-1",
+        );
+    });
+
+    it("announces a song despite plays of others and future-dated plays", async () => {
+        await post({ ...tidal, playId }, "bob");
+        await post(start, "alice");
+        plays[1].playedAt = new Date(Date.now() + 60 * 60_000);
+        forwardScrobbleIsolated.mockClear();
+
+        const nextId = "7f0c5b84-9c0e-4f39-8a55-0f6f0d7f1c22";
+        await post({ trackId: "song-1", playId: nextId }, "alice");
+
+        expect(forwardedKinds()).toEqual(["now_playing"]);
     });
 
     it("rejects a repeat that names another track", async () => {

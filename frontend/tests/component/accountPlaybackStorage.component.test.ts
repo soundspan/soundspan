@@ -1237,3 +1237,22 @@ test("only selecting an entry starts a new occurrence of the current song", asyn
     assert.equal(player.read().state.currentIndex, 0);
     assert.equal(occurrence(), replayed);
 });
+
+test("a group host keeps the occurrence on rewind and starts one on navigation", async (t) => {
+    await player.open("one");
+    await act(async () => player.read().controls.playTracks([track, track], 0));
+    const { socket } = await joinGroup(t);
+    t.mock.method(socket, "previous", async () => {});
+    t.mock.method(socket, "next", async () => {});
+    await act(async () => player.read().status.setCurrentTime(42));
+    const playing = player.read().state.playOccurrence;
+
+    await act(async () => player.read().controls.previous());
+    assert.equal(player.read().progress.currentTime, 0);
+    assert.equal(player.read().state.currentIndex, 0);
+    assert.equal(player.read().state.playOccurrence, playing);
+
+    await act(async () => player.read().controls.next());
+    assert.equal(player.read().state.currentIndex, 1);
+    assert.notEqual(player.read().state.playOccurrence, playing);
+});

@@ -2125,3 +2125,27 @@ test("a follower replays the same song only when a snapshot moves within the sam
     assert.equal(providerAudioState.currentIndex, 0);
     assert.deepEqual(providerAudioStateCalls.selectedIndex, [1]);
 });
+
+for (const isHost of [false, true]) {
+    test(`a ${isHost ? "host" : "follower"} keeps the occurrence when the group rewinds the same entry`, async (t) => {
+        const member = await mountListenTogetherProvider(isHost, 1);
+        t.after(member.unmount);
+        providerAudioStateCalls.selectedIndex = [];
+        const receive = (currentIndex: number, stateVersion: number) =>
+            member.act(() =>
+                member.callbacks().onPlaybackDelta({
+                    isPlaying: true,
+                    positionMs: 0,
+                    serverTime: Date.now(),
+                    stateVersion,
+                    currentIndex,
+                    trackId: `remote-${currentIndex}`,
+                }),
+            );
+
+        await receive(1, 2);
+        assert.deepEqual(providerAudioStateCalls.selectedIndex, []);
+        await receive(0, 3);
+        assert.deepEqual(providerAudioStateCalls.selectedIndex, [0]);
+    });
+}

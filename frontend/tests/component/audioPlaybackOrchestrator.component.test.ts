@@ -3416,3 +3416,26 @@ for (const { engineSec, metadataSec, completes } of [
         assert.equal(apiCalls.completePlay.length, completes);
     });
 }
+
+for (const path of ["end event", "foreground recovery"] as const) {
+    test(`a song that finished in the background completes through ${path}`, async () => {
+        mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });
+        const page = installVisibilityDocument();
+        playbackState.isPlaying = true;
+        engine.duration = 210;
+        renderOrchestrator();
+        await loadAndPlay(0, 5);
+        playbackMachine.state = "PLAYING";
+        page.dispatchVisibility("hidden");
+        mock.timers.tick(205_000);
+
+        engine.playing = false;
+        engine.trackEnded = true;
+        if (path === "end event") engine.emit("end");
+        else page.dispatchVisibility("visible");
+        await flushAsync();
+
+        assert.equal(controlCalls.next, 1);
+        assert.deepEqual(apiCalls.completePlay, [apiCalls.logPlay[0].playId]);
+    });
+}

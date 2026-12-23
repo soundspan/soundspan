@@ -37,13 +37,23 @@ function toPlayedTrack(track: Track): AddToPlaylistRef | null {
     }
 }
 
-function knownDuration(...candidates: Array<number | undefined>) {
+/** Prefers the engine, because metadata stores 30.8 seconds as 30. */
+function knownDuration(track: Track | null): number | null {
     return (
-        candidates.find(
+        [audioEngine.getDuration(), track?.duration].find(
             (value) =>
                 value !== undefined && Number.isFinite(value) && value > 0,
         ) ?? null
     );
+}
+
+/** Reports a track end that the player accepted as real. */
+export function reportTrackEnd(track: Track | null): void {
+    playTracker.observe({
+        type: "ended",
+        atMs: Date.now(),
+        durationSec: knownDuration(track),
+    });
 }
 
 /**
@@ -91,11 +101,7 @@ export function usePlayRecording({
                 type: "position",
                 positionSec: payload.timeSec,
                 atMs: Date.now(),
-                // Metadata holds whole seconds: 30.8 s is stored as 30.
-                durationSec: knownDuration(
-                    audioEngine.getDuration(),
-                    track.duration,
-                ),
+                durationSec: knownDuration(track),
             });
         };
         const onPause = () => playTracker.observe({ type: "paused" });

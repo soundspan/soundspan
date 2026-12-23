@@ -229,11 +229,21 @@ export async function completePlay(
     return { ...play, completedAt };
 }
 
+/** Announces a play that just started, unless the user started a later one. */
+export async function forwardNowPlaying(play: IdentifiedPlay): Promise<void> {
+    const later = await prisma.play.findFirst({
+        // Subsonic clients can date plays in the future. Those are not later.
+        where: {
+            userId: play.userId,
+            playedAt: { gt: play.playedAt, lte: new Date() },
+        },
+        select: { id: true },
+    });
+    if (!later) forwardRecordedPlay(play, "now_playing");
+}
+
 /** Forwards a recorded play to the user's connected scrobbling services. */
-export function forwardRecordedPlay(
-    play: IdentifiedPlay,
-    kind: ScrobbleKind,
-): void {
+function forwardRecordedPlay(play: IdentifiedPlay, kind: ScrobbleKind): void {
     if (!play.recordedTitle || !play.recordedArtist) return;
     const referenced = play.track ?? play.trackTidal ?? play.trackYtMusic;
     forwardScrobbleIsolated({
