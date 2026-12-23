@@ -254,7 +254,7 @@ password and no other linked identity.
 | Entity                          | Purpose                                                                                           |
 | ------------------------------- | ------------------------------------------------------------------------------------------------- |
 | `Play`                          | Play history — links to `Track?`, `TrackTidal?`, `TrackYtMusic?`, `ListenSource` enum             |
-| `PlaybackState`                 | Per-user per-device queue/position state                                                          |
+| `PlaybackState`                 | Per-user per-device queue/position state. `shuffleOrder` lists the indices of `queue` in play order, or is null when the order is unknown. `lastPlayedAt` records personal playback; it stays null for copied `legacy` rows and Subsonic queues, and a Listen Together save clears it. `GET /api/playback-state/continue` reads at most ten rows through the `(userId, lastPlayedAt)` index |
 | `SyncGroup` / `SyncGroupMember` | Listen Together sessions; `membershipFence` rejects commits from expired distributed lease holders |
 | `ListeningState`                | Resume position for audiobooks/podcasts                                                           |
 | `LikedTrack`                    | Local track likes                                                                                 |
