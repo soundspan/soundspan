@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Security.** The vibe provider and the All-in-One image ship transformers 5.27.1, which fixes CVE-2026-145808. Soundspan never runs the affected `transformers serve` command.
+
 ## [2.8.0] - 2026-12-21
 
 ### Added
