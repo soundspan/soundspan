@@ -61,12 +61,26 @@ function compareInAlbum(a: SavedFile, b: SavedFile): number {
     );
 }
 
+function toAlbumKey({ album }: Track): string {
+    return album.id ?? `title:${album.title}`;
+}
+
+/** Tracks of an album that are saved or still on their way. */
+export function tracksOfAlbum(
+    album: Pick<SavedAlbum, "key" | "files">,
+    transfers: readonly DeviceTransfer[],
+): string[] {
+    const waiting = transfers.filter(
+        ({ track }) => toAlbumKey(track) === album.key,
+    );
+    return [...album.files, ...waiting].map(({ trackId }) => trackId);
+}
+
 /** Groups saved files by album. The album saved last comes first. */
 export function groupSavedAlbums(files: readonly SavedFile[]): SavedAlbum[] {
     const groups = new Map<string, SavedFile[]>();
     for (const file of files) {
-        const { album } = file.track;
-        const key = album.id ?? `title:${album.title}`;
+        const key = toAlbumKey(file.track);
         groups.set(key, [...(groups.get(key) ?? []), file]);
     }
     const newest = (group: SavedFile[]) =>

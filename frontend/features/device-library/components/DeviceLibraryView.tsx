@@ -1,12 +1,16 @@
 "use client";
 
 import { useMemo, useSyncExternalStore } from "react";
-import { MonitorDown, WifiOff } from "lucide-react";
+import { AlertTriangle, MonitorDown, WifiOff } from "lucide-react";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { GradientSpinner } from "@/components/ui/GradientSpinner";
 import { useAuth } from "@/lib/auth-context";
-import { getUnsupportedReason } from "@/lib/deviceLibrary/runtime";
+import { useServerUnreachable } from "@/hooks/useServerUnreachable";
+import {
+    getUnsupportedReason,
+    offlineOpening,
+} from "@/lib/deviceLibrary/runtime";
 import { groupSavedAlbums, UNSUPPORTED_MESSAGES } from "../deviceLibraryModel";
 import { useDeviceLibrary } from "../hooks/useDeviceLibrary";
 import { DeviceSettingsPanel } from "./DeviceSettingsPanel";
@@ -23,6 +27,28 @@ function OfflineNotice() {
         >
             <WifiOff aria-hidden className="h-4 w-4 shrink-0" />
             The server cannot be reached. You can play the music on this device.
+        </p>
+    );
+}
+
+/** Saved music is of little use when the app itself does not open. */
+function OfflineOpeningNotice() {
+    const isReady = useSyncExternalStore(
+        offlineOpening.subscribe,
+        offlineOpening.getReadiness,
+        () => null,
+    );
+    // Without a server nothing can be prepared, and this page did open.
+    const isUnreachable = useServerUnreachable();
+    if (isReady !== false || isUnreachable) return null;
+    return (
+        <p
+            role="status"
+            className="mb-6 flex items-center gap-2 rounded-lg border border-white/10 bg-white/5 p-3 text-sm text-yellow-500"
+        >
+            <AlertTriangle aria-hidden className="h-4 w-4 shrink-0" />
+            soundspan cannot open without a connection yet. Keep this page open
+            until this message disappears. If it stays, reload the page.
         </p>
     );
 }
@@ -48,6 +74,7 @@ function DeviceLibraryContent({ canReachServer }: { canReachServer: boolean }) {
     }
     return (
         <>
+            <OfflineOpeningNotice />
             <TransferList state={state} />
             {albums.length > 0 ? (
                 <SavedAlbumList

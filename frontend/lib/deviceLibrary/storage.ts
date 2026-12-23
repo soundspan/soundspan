@@ -37,7 +37,12 @@ export interface DeviceStorage {
     /** True when any account on this device has a saved file. */
     hasAnyFile(): Promise<boolean>;
     updateFile(file: SavedFile): Promise<void>;
-    deleteFiles(keys: readonly DeviceFileKey[]): Promise<void>;
+    /**
+     * Deletes everything of these tracks in one transaction: saved files,
+     * unfinished transfers and all their parts. A transfer that finishes at the
+     * same moment cannot bring a track back.
+     */
+    deleteTracks(scope: string, trackIds: readonly string[]): Promise<void>;
     /** Joins the parts of a file. Null when the browser lost one of them. */
     readFile(file: SavedFile): Promise<Blob | null>;
 
@@ -60,7 +65,8 @@ export interface DeviceStorage {
     listParts(fileId: string): Promise<number[]>;
     /**
      * Checks every part, adds the file and ends the transfer in one
-     * transaction. A replaced file loses its parts in the same transaction.
+     * transaction. Every earlier copy of the track goes in the same
+     * transaction, also one of another quality, so a track is saved once.
      */
     commitFile(
         file: SavedFile,

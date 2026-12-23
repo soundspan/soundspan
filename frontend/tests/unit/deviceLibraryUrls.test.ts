@@ -63,6 +63,54 @@ test("a URL lives while the engine holds it and not longer", async () => {
     assert.equal(live.size, 0);
 });
 
+test("a removed copy finishes in the engine but is not chosen again", async () => {
+    const files = [makeFile({ trackId: "a", fileId: "old" })];
+    const { urls, live, missing, prepare } = setUp(files);
+    urls.hold("next", "a");
+    const old = await prepare("a");
+    urls.hold("preloaded", "a");
+    files.length = 0;
+    assert.equal(urls.lookup("a").status, "none");
+    assert.equal(await prepare("a"), undefined);
+    assert.deepEqual([...live], [old]);
+
+    // Saved again: the new file gets its own URL, and the old one stays valid.
+    files.push(makeFile({ trackId: "a", fileId: "new" }));
+    assert.equal(urls.lookup("a").status, "pending");
+    const fresh = await prepare("a");
+    assert.notEqual(fresh, old);
+    assert.deepEqual([...live], [old, fresh]);
+    urls.hold("next", null);
+    urls.hold("preloaded", null);
+    assert.equal(live.size, 0);
+    assert.deepEqual(missing, []);
+});
+
+test("a removed copy that breaks in the engine still counts as a copy", async () => {
+    const files = [makeFile({ trackId: "a", fileId: "old" })];
+    const { urls, missing, prepare } = setUp(files);
+    urls.hold("current", "a");
+    await prepare("a");
+    urls.hold("loaded", "a");
+    files[0] = makeFile({ trackId: "a", fileId: "new" });
+    assert.equal(urls.reject("a"), true);
+    // The failure says nothing about the new file.
+    assert.deepEqual(missing, []);
+    assert.equal(urls.lookup("a").status, "pending");
+    assert.equal(urls.reject("a"), false);
+});
+
+test("a file removed during its read is not offered", async () => {
+    const files = [makeFile({ trackId: "a" })];
+    const { urls, live, missing } = setUp(files);
+    urls.hold("current", "a");
+    const pending = urls.prepare("a");
+    files.length = 0;
+    assert.equal(await pending, null);
+    assert.equal(live.size, 0);
+    assert.deepEqual(missing, []);
+});
+
 test("a skipped track leaves no URL behind", async () => {
     const { urls, live } = setUp(library);
     urls.hold("current", "a");

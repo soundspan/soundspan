@@ -47,6 +47,7 @@ const library = new DeviceLibrary({
 });
 
 let unsupported: string | null = null;
+let readiness: boolean | null = null;
 let contents: DeviceContents = "empty";
 const auth = {
     isAuthenticated: false,
@@ -58,6 +59,10 @@ mock.module("@/lib/deviceLibrary/runtime", {
     namedExports: {
         deviceLibrary: library,
         getUnsupportedReason: () => unsupported,
+        offlineOpening: {
+            subscribe: () => () => {},
+            getReadiness: () => readiness,
+        },
         readDeviceArtwork: async () => new Map(),
         onDroppedPlays: () => () => {},
         openDeviceLibrary: async () => {},
@@ -251,4 +256,38 @@ test("a failed removal names what the listener can do", async (t) => {
     showSignOutResult(true);
     assert.equal(success.mock.callCount(), 1);
     assert.equal(warning.mock.callCount(), 1);
+});
+
+for (const [state, isShown] of [
+    [null, false],
+    [true, false],
+    [false, true],
+] as const) {
+    test(`offline opening ${state} shows a notice: ${isShown}`, async (t) => {
+        t.after(() => (readiness = null));
+        readiness = state;
+        await renderPage();
+        assert.equal(/cannot open without a connection/.test(text()), isShown);
+    });
+}
+
+test("removing an album also stops its other tracks", async () => {
+    const other = makeTrack("elsewhere", {
+        album: { id: "other-album", title: "Other" },
+    });
+    storage.seed({
+        files: [makeFile()],
+        transfers: [
+            makeTransfer({ trackId: "two" }),
+            makeTransfer({ trackId: "elsewhere", track: other }),
+        ],
+    });
+    await renderPage();
+    await press("Remove album Album from this device");
+    await press("Remove");
+    assert.deepEqual(library.getState().files, []);
+    assert.deepEqual(
+        library.getState().transfers.map((row) => row.trackId),
+        ["elsewhere"],
+    );
 });

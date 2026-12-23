@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
-import { AppShellSync } from "../../lib/deviceLibrary/appShell";
+import {
+    AppShellSync,
+    requestShell,
+    SILENCE_MS,
+    type ShellAnswer,
+} from "../../lib/deviceLibrary/appShell";
 import { observeFileChanges } from "../../lib/deviceLibrary/observedStorage";
 import { keepsArtworkPrivate } from "../../lib/deviceLibrary/workerRequest";
 import {
@@ -15,7 +20,12 @@ const nextTurn = () => new Promise((resolve) => setImmediate(resolve));
 
 function setUp() {
     const device = { hasFiles: true, isReadable: true, announced: 0 };
-    const requests: { keep: boolean; answer: (isDone: boolean) => void }[] = [];
+    const requests: {
+        keep: boolean;
+        answer: (answer: ShellAnswer | null) => void;
+    }[] = [];
+    /** Ends the patience with a request that got no answer. */
+    const silences: (() => void)[] = [];
     const retries: { work: () => void; delayMs: number }[] = [];
     const shell = new AppShellSync({
         hasFiles: async () => {
@@ -25,6 +35,10 @@ function setUp() {
         request: (keep) =>
             new Promise((answer) => requests.push({ keep, answer })),
         schedule: (work, delayMs) => {
+            if (delayMs === SILENCE_MS) {
+                silences.push(work);
+                return () => {};
+            }
             const retry = { work, delayMs };
             retries.push(retry);
             return () => {
@@ -35,8 +49,8 @@ function setUp() {
         announce: () => (device.announced += 1),
         onFailure: () => {},
     });
-    const answer = async (at: number, isDone: boolean) => {
-        requests[at].answer(isDone);
+    const answer = async (at: number, ok: boolean, isReady = ok) => {
+        requests[at].answer({ ok, isReady });
         await nextTurn();
     };
     const refresh = async (hasFiles: boolean) => {
@@ -44,7 +58,16 @@ function setUp() {
         await shell.refresh();
     };
     const sent = () => requests.map((request) => request.keep);
-    return { shell, device, requests, retries, answer, refresh, sent };
+    return {
+        shell,
+        device,
+        requests,
+        silences,
+        retries,
+        answer,
+        refresh,
+        sent,
+    };
 }
 
 test("a request repeats until the worker confirms it", async () => {
@@ -107,6 +130,36 @@ test("an unreadable storage leaves the page alone", async () => {
     assert.deepEqual(sent(), []);
 });
 
+test("the listener learns that the app cannot open offline yet", async () => {
+    const { shell, silences, retries, requests, answer, refresh } = setUp();
+    const seen: (boolean | null)[] = [];
+    shell.subscribe(() => seen.push(shell.getReadiness()));
+    await refresh(true);
+    // No worker answers, for example because its registration failed.
+    silences[0]();
+    requests[0].answer(null);
+    await nextTurn();
+    retries.splice(0)[0].work();
+    await answer(1, true);
+    assert.deepEqual(seen, [false, true]);
+    // An update that fails keeps the previous version.
+    shell.resync();
+    await answer(2, false, true);
+    assert.equal(shell.getReadiness(), true);
+    await refresh(false);
+    assert.equal(shell.getReadiness(), null);
+});
+
+test("a worker that never becomes ready does not block the request", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    t.mock.getter(globalThis, "navigator", () => ({
+        serviceWorker: { ready: new Promise(() => {}) },
+    }));
+    const answer = requestShell(true);
+    t.mock.timers.tick(10_000);
+    assert.equal(await answer, null);
+});
+
 test("every way to add or delete files of any account is reported", async () => {
     const memory = new MemoryDeviceStorage();
     let reports = 0;
@@ -122,7 +175,7 @@ test("every way to add or delete files of any account is reported", async () => 
     );
     assert.equal(reports, 1);
     assert.equal(await storage.hasAnyFile(), true);
-    await storage.deleteFiles([makeFile()]);
+    await storage.deleteTracks(SCOPE, ["one"]);
     await storage.sweep(0);
     await storage.deleteScope(SCOPE);
     assert.equal(reports, 4);

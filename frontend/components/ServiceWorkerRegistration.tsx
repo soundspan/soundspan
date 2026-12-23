@@ -13,6 +13,7 @@ type BrowserServiceWorkerRegistration = globalThis.ServiceWorkerRegistration;
 
 const WAITING_WORKER_CHECK_INTERVAL_MS = 2000;
 const ACTIVATION_TIMEOUT_MS = 10_000;
+const REGISTRATION_RETRY_DELAYS_MS = [5_000, 30_000, 2 * 60_000, 10 * 60_000];
 const SKIP_WAITING = { type: "SKIP_WAITING" };
 const logger = createFrontendLogger("ServiceWorker");
 
@@ -150,14 +151,27 @@ export function ServiceWorkerRegistration() {
             readMigratingStorageItem(playback.current.key) === "true";
         const onChange = () => logger.info("Service worker controller updated");
         navigator.serviceWorker.addEventListener("controllerchange", onChange);
-        void navigator.serviceWorker
-            .register("/sw.js")
-            .then((registration) => {
+        let retry: ReturnType<typeof setTimeout> | undefined;
+        const register = async (failures: number) => {
+            try {
+                const registration =
+                    await navigator.serviceWorker.register("/sw.js");
                 if (!disposed) stop = watchWaiting(registration, shouldDefer);
-            })
-            .catch(() => logger.error("Service worker registration failed"));
+            } catch {
+                if (disposed) return;
+                logger.error("Service worker registration failed");
+                // The last delay repeats for as long as the app stays open.
+                const last = REGISTRATION_RETRY_DELAYS_MS.length - 1;
+                retry = setTimeout(
+                    () => void register(failures + 1),
+                    REGISTRATION_RETRY_DELAYS_MS[Math.min(failures, last)],
+                );
+            }
+        };
+        void register(0);
         return () => {
             disposed = true;
+            clearTimeout(retry);
             stop?.();
             navigator.serviceWorker.removeEventListener(
                 "controllerchange",

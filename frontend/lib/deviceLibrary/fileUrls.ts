@@ -62,36 +62,42 @@ export function findPlayableFile(
     return copies[0] ?? null;
 }
 
+interface Holding {
+    trackId: string;
+    /** The copy that the engine got. Null for a stream or an open choice. */
+    fileId: string | null;
+}
+
 /**
  * Creates and revokes every object URL of saved music. Load and preload of a
- * track get the same URL, because the engines match preloads by URL. A URL
- * lives until no holder needs it.
+ * track get the same URL, because the engines match preloads by URL.
+ *
+ * A URL lives until no holder needs its track. That is longer than it can be
+ * chosen: the engine may finish a copy that was removed or replaced, but a new
+ * selection gets only what the list of saved files names now.
  */
 export class DeviceFileUrls {
+    /** By file id, because two versions of a track can live for a while. */
     private readonly sources = new Map<
         string,
-        { fileId: string; source: DeviceSource }
+        { trackId: string; source: DeviceSource }
     >();
     /** Copies that failed. Storage learns about them later. */
     private readonly broken = new Set<string>();
     private readonly pending = new Map<string, Promise<DeviceSource | null>>();
-    private readonly holders = new Map<UrlHolder, string>();
+    private readonly holders = new Map<UrlHolder, Holding>();
     /** Changes on close, so that a late read cannot serve another account. */
     private generation = 0;
 
     constructor(private readonly deps: FileUrlDependencies) {}
 
     lookup(trackId: string): DeviceSourceLookup {
-        const known = this.findSource(trackId);
-        if (known) return { status: "ready", source: known };
-        return this.findFile(trackId)
-            ? { status: "pending" }
-            : { status: "none" };
-    }
-
-    private findSource(trackId: string): DeviceSource | null {
-        const entry = this.sources.get(trackId);
-        return entry && !this.broken.has(entry.fileId) ? entry.source : null;
+        const file = this.findFile(trackId);
+        if (!file) return { status: "none" };
+        const known = this.sources.get(file.fileId);
+        return known
+            ? { status: "ready", source: known.source }
+            : { status: "pending" };
     }
 
     private findFile(trackId: string): SavedFile | null {
@@ -106,25 +112,32 @@ export class DeviceFileUrls {
      * usable copy, or that nobody needs the track any more.
      */
     async prepare(trackId: string): Promise<DeviceSource | null> {
-        const known = this.findSource(trackId);
-        if (known) return known;
-        const running = this.pending.get(trackId);
+        const file = this.findFile(trackId);
+        if (!file) return null;
+        const { fileId } = file;
+        const known = this.sources.get(fileId);
+        if (known) return known.source;
+        const running = this.pending.get(fileId);
         if (running) return running;
-        const created = this.create(trackId).finally(() => {
-            if (this.pending.get(trackId) === created) {
-                this.pending.delete(trackId);
+        const created = this.create(file).finally(() => {
+            if (this.pending.get(fileId) === created) {
+                this.pending.delete(fileId);
             }
         });
-        this.pending.set(trackId, created);
+        this.pending.set(fileId, created);
         return created;
     }
 
-    private async create(trackId: string): Promise<DeviceSource | null> {
-        const file = this.findFile(trackId);
-        if (!file) return null;
+    private async create(file: SavedFile): Promise<DeviceSource | null> {
         const { generation } = this;
+        const { trackId, fileId } = file;
         const blob = await this.deps.readFile(file).catch(() => null);
         if (generation !== this.generation) return null;
+        // The file can be removed or replaced during the read.
+        const isListed = this.deps
+            .listFiles()
+            .some((listed) => listed.fileId === fileId);
+        if (!isListed) return null;
         if (!blob) {
             this.markBroken(file);
             return null;
@@ -135,7 +148,7 @@ export class DeviceFileUrls {
             mimeType: file.mimeType,
             format: FORMATS[file.mimeType],
         };
-        this.sources.set(trackId, { fileId: file.fileId, source });
+        this.sources.set(fileId, { trackId, source });
         return source;
     }
 
@@ -145,32 +158,45 @@ export class DeviceFileUrls {
     }
 
     private isHeld(trackId: string): boolean {
-        return [...this.holders.values()].includes(trackId);
+        return [...this.holders.values()].some(
+            (holding) => holding.trackId === trackId,
+        );
     }
 
     /** Names the track that a holder needs, and frees what nobody needs. */
     hold(holder: UrlHolder, trackId: string | null): void {
         if (trackId === null) this.holders.delete(holder);
-        else this.holders.set(holder, trackId);
+        else {
+            const file = this.findFile(trackId);
+            const fileId =
+                file && this.sources.has(file.fileId) ? file.fileId : null;
+            this.holders.set(holder, { trackId, fileId });
+        }
         this.releaseUnused();
     }
 
     private releaseUnused(): void {
-        for (const [trackId, { source }] of this.sources) {
+        for (const [fileId, { trackId, source }] of this.sources) {
             if (this.isHeld(trackId)) continue;
-            this.sources.delete(trackId);
+            this.sources.delete(fileId);
             this.deps.revokeUrl(source.url);
         }
     }
 
     /**
-     * Reports a copy that the engine could not play. True when it was one.
-     * Its URL stays valid until the engine loads another source.
+     * Reports that the engine could not play its source. True when that was a
+     * copy. Its URL stays valid until the engine loads another source.
      */
     reject(trackId: string): boolean {
-        const file = this.findSource(trackId) && this.findFile(trackId);
-        if (!file) return false;
-        this.markBroken(file);
+        const loaded = this.holders.get("loaded");
+        const fileId = loaded?.trackId === trackId ? loaded.fileId : null;
+        if (!fileId || this.broken.has(fileId)) return false;
+        const file = this.deps
+            .listFiles()
+            .find((listed) => listed.fileId === fileId);
+        // A removed or replaced copy needs no repair in the list.
+        if (file) this.markBroken(file);
+        else this.broken.add(fileId);
         return true;
     }
 

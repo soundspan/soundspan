@@ -15,6 +15,7 @@ import {
     describeFileProblem,
     playableTracks,
     QUALITY_LABELS,
+    tracksOfAlbum,
     type SavedAlbum,
 } from "../deviceLibraryModel";
 import { runDeviceAction } from "../deviceActions";
@@ -100,7 +101,9 @@ function SavedTrackRow({
                 variant="icon"
                 className={ACTION_CLASS}
                 aria-label={`Remove ${title} from this device`}
-                onClick={() => runDeviceAction(deviceLibrary.remove([file]))}
+                onClick={() =>
+                    runDeviceAction(deviceLibrary.remove([file.trackId]))
+                }
             >
                 <Trash2 className="h-4 w-4" />
             </Button>
@@ -190,10 +193,17 @@ function SavedAlbumCard({
                 isOpen={isConfirming}
                 onClose={() => setIsConfirming(false)}
                 onConfirm={() =>
-                    runDeviceAction(deviceLibrary.remove(album.files))
+                    runDeviceAction(
+                        deviceLibrary.remove(
+                            tracksOfAlbum(
+                                album,
+                                deviceLibrary.getState().transfers,
+                            ),
+                        ),
+                    )
                 }
                 title="Remove from this device?"
-                message={`This removes ${album.title} from this device. It stays in your library.`}
+                message={`This removes ${album.title} from this device and stops saving its other tracks. It stays in your library.`}
                 confirmText="Remove"
             />
         </li>

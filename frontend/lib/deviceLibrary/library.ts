@@ -1,13 +1,12 @@
 import type { Track } from "@/lib/audio-state-context";
 import { ArtworkFiller, type ArtworkDependencies } from "./artworkFiller";
 import {
-    estimateBytes,
-    estimatePendingBytes,
+    estimateAddedBytes,
     selectTracksToSave,
     stopsQueue,
     sumBytes,
     toFailureReason,
-    withoutReplaced,
+    withoutTrack,
 } from "./transferPolicy";
 import { transferTrack, type TransferDependencies } from "./transferRunner";
 import {
@@ -114,7 +113,11 @@ export class DeviceLibrary {
     private readonly listeners = new Set<() => void>();
     /** Ends all work of the open account. */
     private session: AbortController | null = null;
-    private running: { key: string; controller: AbortController } | null = null;
+    private running: {
+        key: string;
+        trackId: string;
+        controller: AbortController;
+    } | null = null;
     private isPumping = false;
     /** Set after a failure that the next track would repeat. */
     private isStopped = false;
@@ -224,19 +227,15 @@ export class DeviceLibrary {
         if (!scope || !settings || !quality) return { status: "closed" };
         const selected = selectTracksToSave(tracks, files, transfers);
         if (selected.length === 0) return { status: "nothingToSave" };
-        const neededBytes = selected.reduce(
-            (sum, track) => sum + estimateBytes(track, quality),
-            0,
+        const neededBytes = estimateAddedBytes(
+            selected.map((track) => ({ track, quality, file: null })),
+            files,
         );
-        const kept = withoutReplaced(files, [
-            ...transfers,
-            ...selected.map(({ id }) => ({ scope, trackId: id, quality })),
-        ]);
         const availableBytes = Math.max(
             0,
             settings.budgetBytes -
-                sumBytes(kept) -
-                estimatePendingBytes(transfers),
+                sumBytes(files) -
+                estimateAddedBytes(transfers, files),
         );
         if (neededBytes > availableBytes) {
             return { status: "overBudget", neededBytes, availableBytes };
@@ -318,9 +317,24 @@ export class DeviceLibrary {
         void this.artwork.fill({ scope, files, signal, onSaved });
     }
 
-    async remove(keys: readonly DeviceFileKey[]): Promise<void> {
-        await this.deps.storage.deleteFiles(keys);
+    /**
+     * Removes tracks from this device. It also ends their transfers, so that a
+     * track that is still being saved does not come back.
+     */
+    async remove(trackIds: readonly string[]): Promise<void> {
+        const { scope, transfers } = this.state;
+        if (!scope) return;
+        const removed = new Set(trackIds);
+        await this.deps.storage.deleteTracks(scope, trackIds);
+        for (const transfer of transfers) {
+            if (!removed.has(transfer.trackId)) continue;
+            this.unsavedFailures.delete(toKeyText(transfer));
+        }
+        if (this.running && removed.has(this.running.trackId)) {
+            this.running.controller.abort();
+        }
         await this.changed();
+        this.restartQueue();
     }
 
     async updateSettings(
@@ -433,7 +447,7 @@ export class DeviceLibrary {
     ): Promise<void> {
         const controller = new AbortController();
         const key = toKeyText(transfer);
-        this.running = { key, controller };
+        this.running = { key, trackId: transfer.trackId, controller };
         try {
             await transferTrack(
                 transfer,
@@ -463,7 +477,7 @@ export class DeviceLibrary {
                 const space = await this.deps.readSpace();
                 return {
                     usedBytes: sumBytes(
-                        withoutReplaced(this.state.files, [transfer]),
+                        withoutTrack(this.state.files, transfer.trackId),
                     ),
                     budgetBytes: this.state.settings?.budgetBytes ?? 0,
                     freeBytes: space

@@ -136,48 +136,92 @@ test("a cover that arrives after the account closed is not stored", async () => 
     assert.deepEqual(failures, []);
 });
 
-test("replacing a file does not count it twice against the budget", async () => {
-    // One minute at 320 kbit/s is estimated at 2,400,000 bytes.
-    const track = makeTrack("one", { duration: 60 });
+test("a replacement is judged by its real size, not by an estimate", async () => {
+    // The estimate for an original is far above the free budget.
+    const track = makeTrack("one", { duration: 240 });
     const old = makeFile({
         track,
-        byteLength: 2_400_000,
-        libraryStatus: "changed",
+        quality: "original",
+        byteLength: 4,
+        isMissing: true,
     });
-    const { library, storage, dependencies } = await setUp({
-        readSpace: async () => null,
-    });
-    dependencies.api.prepare = async () => makeDescription({ byteLength: 4 });
-    storage.seed({ files: [old] });
-    await library.updateSettings({ budgetBytes: 2_400_000 });
-    await library.refresh();
-    // Another quality is another file, and both would stay.
-    const other = await library.save([track], { quality: "medium" });
-    assert.equal(other.status, "overBudget");
-    assert.equal((await library.save([track])).status, "queued");
-    await settled(library);
-    assert.equal(library.getState().files[0].byteLength, 4);
-});
-
-test("the exact size of a replacement is compared without the old file", async () => {
     const { library, storage, dependencies } = await setUp();
-    dependencies.api.prepare = async () => makeDescription({ byteLength: 4 });
-    storage.seed({
-        files: [
-            makeFile({ byteLength: 4, isMissing: true }),
-            makeFile({ trackId: "kept", byteLength: 4 }),
-        ],
-        transfers: [makeTransfer({ failure: "budget" })],
+    let byteLength = 9;
+    dependencies.api.prepare = async () =>
+        makeDescription({ byteLength, quality: "original" });
+    dependencies.api.fetchPart = async (file, index) => ({
+        bytes: new ArrayBuffer(
+            Math.min(4, file.byteLength - index * file.partSize),
+        ),
+        sha256: "ok",
     });
-    await library.updateSettings({ budgetBytes: 7 });
+    storage.seed({
+        files: [old, makeFile({ trackId: "kept", byteLength: 4 })],
+    });
+    await library.updateSettings({ budgetBytes: 12 });
     await library.refresh();
-    await library.retry();
+    const save = () => library.save([track], { quality: "original" });
+    assert.equal((await save()).status, "queued");
     await settled(library);
     assert.equal(library.getState().transfers[0].failure, "budget");
-    await library.updateSettings({ budgetBytes: 8 });
+
+    byteLength = 8;
     await library.retry();
     await settled(library);
     assert.deepEqual(library.getState().transfers, []);
+    // The estimate still guards tracks that are not on this device.
+    const other = makeTrack("other", { duration: 240 });
+    assert.equal((await library.save([other])).status, "overBudget");
+});
+
+test("a save replaces the earlier copy also when the quality changed", async () => {
+    const track = makeTrack("one");
+    const old = makeFile({
+        track,
+        fileId: "old",
+        byteLength: 8,
+        libraryStatus: "changed",
+    });
+    const { library, storage, dependencies } = await setUp();
+    // The changed recording has fewer bits, so the server sends it unchanged.
+    dependencies.api.prepare = async () =>
+        makeDescription({ byteLength: 4, quality: "original" });
+    storage.seed({ files: [old] });
+    storage.parts.set("old", new Map([[0, new ArrayBuffer(8)]]));
+    await library.updateSettings({ budgetBytes: 8 });
+    await library.refresh();
+    await library.save([track], { quality: "high" });
+    await settled(library);
+    const { files } = library.getState();
+    assert.deepEqual(
+        files.map((file) => file.quality),
+        ["original"],
+    );
+    assert.equal(storage.parts.has("old"), false);
+});
+
+test("removing tracks ends their transfers and deletes partial data", async () => {
+    const started = Promise.withResolvers<void>();
+    const { library, storage, dependencies } = await setUp();
+    dependencies.api.prepare = async (trackId) =>
+        makeDescription({ trackId, byteLength: 8 });
+    dependencies.api.fetchPart = (file, index, signal) => {
+        if (index === 0) return Promise.resolve({ bytes, sha256: "ok" });
+        started.resolve();
+        return new Promise((_, reject) =>
+            signal.addEventListener("abort", () => reject(signal.reason)),
+        );
+    };
+    storage.seed({ files: [makeFile({ trackId: "done" })] });
+    await library.refresh();
+    await library.save([makeTrack("one"), makeTrack("two")]);
+    await started.promise;
+    assert.equal(storage.parts.size, 1);
+    await library.remove(["done", "one", "two"]);
+    await settled(library);
+    assert.deepEqual(library.getState().files, []);
+    assert.deepEqual(library.getState().transfers, []);
+    assert.equal(storage.parts.size, 0);
 });
 
 test("a save whose estimate exceeds the budget is blocked", async () => {

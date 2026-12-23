@@ -33,7 +33,8 @@ An older server has no device routes. A save then fails with a message, and the 
 IndexedDB holds the audio parts, artwork, the index, unfinished transfers, account profiles and waiting plays. Cache Storage holds only the offline page. `frontend/lib/deviceLibrary/storage.ts` defines the interface, and `indexedDbStorage.ts` implements it.
 
 - Every record carries a scope: the web origin, the API base and the user id. Reads name one scope.
-- The key of a saved file is scope, track and quality, so a repeated save cannot create a duplicate.
+- The key of a saved file is scope, track and quality. A finished save deletes every earlier copy of the track in the same transaction, also one of another quality. A track is therefore saved once.
+- Removing a track or an album deletes its files, its unfinished transfers and all their parts in one transaction.
 - An unfinished transfer lives in its own store. A file enters the index only in the transaction that counts its parts and bytes.
 - At launch a sweep deletes parts and artwork without an owner. The list marks a file as missing when a part is gone.
 - The budget applies to one account on one device. The default is 5 GiB. Nothing is evicted automatically.
@@ -44,7 +45,7 @@ Browsers report free space in rough steps, and Chromium can report far more than
 
 Transfers run only while soundspan is open, one track at a time. A Web Lock keeps two tabs from transferring at the same time. Browsers without Web Locks rely on the unique keys. Each verified part is stored at once, so a transfer continues with the missing parts. A 409 discards the parts and starts the track again, at most twice.
 
-The whole file counts against the budget, but a file with the same track and quality that it replaces does not. Only the missing parts need free space. A transfer that stops for lack of budget or space keeps its verified parts. Cancel deletes them.
+The whole file counts against the budget, but the earlier copy of the track that it replaces does not. A new save is refused early when its estimate exceeds the budget. A replacement always reaches the prepare call, because only the real size decides whether it fits. Only the missing parts need free space. A transfer that stops for lack of budget or space keeps its verified parts. Cancel deletes them.
 
 Transfers of all tabs also share a second lock. The activation of a waiting service worker needs that lock alone, so it waits for every tab. Without Web Locks a tab checks only its own transfers.
 
@@ -62,7 +63,7 @@ The sign-in state has three values: signed in, signed out, and offline library.
 | --- | --- |
 | No server answers at launch, or none answers within 5 seconds | The account of the stored session opens its saved music. No other page opens. |
 | The server rejects the session | Saved music locks. |
-| 30 days pass without a confirmation by the server | Saved music locks until the listener reconnects. |
+| 30 days pass without a confirmation by the server | Saved music locks until the listener reconnects. This holds for every open tab, also for one that signed in online and lost the network later. |
 | The device clock is set back by more than 10 minutes | Saved music locks until the listener reconnects. |
 | Sign-out with saved music | The listener chooses to delete the music or to keep it locked. |
 | Sign-out while the browser cannot read its storage | The listener is asked too, and the suggestion is to keep. Without a question soundspan deletes only when a read proved that nothing is stored. |
@@ -72,11 +73,11 @@ The sign-in state has three values: signed in, signed out, and offline library.
 
 A marker in local storage ties the stored session to one account. The API client deletes it together with the tokens. A new session can therefore never open the music of the previous one. An unlock also needs a stored token, and the origin and API base in the marker must match the server that the page talks to.
 
-`DeviceAccess` holds one account at a time. It reads the marker before the first request, so a rejection still knows which account to lock after the tokens are gone. Each sign-in, rejection, sign-out and server answer starts a new generation. An unlock that began in an earlier generation never opens anything, however late the storage answers.
+`DeviceAccess` holds one account at a time. It reads the marker before the first request, so a rejection still knows which account to lock after the tokens are gone. It also holds the time of the last confirmation, which is the one deadline for every state. Each sign-in, rejection, sign-out and server answer starts a new generation. An unlock that began in an earlier generation never opens anything, however late the storage answers.
 
 An expired access token that cannot be renewed yet is not a rejection. The API client marks such a 401, and it deletes the tokens only when the server rejects them. A 401 without the code `AUTH_REQUIRED` comes from a proxy and is no rejection either.
 
-In the offline library state the API client sends nothing except the session check. It repeats the check every 30 seconds, when the browser reports a connection and when the page becomes visible.
+In the offline library state the API client sends nothing except the session check. The locked page repeats it too, so it opens by itself when the server is back. The app repeats the check every 30 seconds, when the browser reports a connection and when the page becomes visible.
 
 Actions that need the server are disabled in that state: likes, playlists, artist radio, Match Vibe and Continue from another device. The personal station requests nothing and refills after the reconnect. Every React Query mutation runs at once and fails without a connection. A paused mutation would replay later, over changes that the listener or another device made in between. After a reconnect the player saves its queue with the time since it was last heard.
 
@@ -84,7 +85,7 @@ Actions that need the server are disabled in that state: likes, playlists, artis
 
 `frontend/public/sw-device-shell.js` keeps one version of `/on-this-device` while the device has saved music. A version is the complete HTML with its headers and every script, style and font that the HTML names, directly or through another file. The worker writes a new version into its own cache and then replaces one index entry. Every named file is required, because scripts load the player later. A version that misses one is deleted, and the previous version stays.
 
-The worker answers each request to keep or drop the page. The app repeats a failed or unanswered request with growing pauses. It asks again when another worker takes over, because an older worker does not know the request.
+The worker answers each request to keep or drop the page. The app repeats a failed or unanswered request with growing pauses. It asks again when another worker takes over, because an older worker does not know the request. It waits at most 10 seconds for a worker, and it repeats a failed registration. While no version is stored, the page tells the listener that soundspan cannot open without a connection yet.
 
 `AppShellSync` owns the state that the worker should have. It reads from storage whether any account has a saved file, after every operation that can change the answer: a finished save, a removal, a sign-out and the sweep. Every change sends a request. A change back also sends one, because the worker can still be busy with the opposite request, and it completes requests in order. Tabs tell each other about their requests.
 
@@ -94,7 +95,7 @@ The worker opens the page only after a page load fails or gets no answer for 10 
 
 ## Playback
 
-`DeviceFileUrls` creates and revokes every object URL. The player and the audio engine hold a URL by role: current, next, loaded and preloaded. A URL is revoked when no role holds it. Load and preload get the same URL, because the engines match preloads by URL. The copy on the device is preferred online too. After a launch the player waits at most one second for the list of saved files, because it restores its selection before the server has confirmed the account.
+`DeviceFileUrls` creates and revokes every object URL. The player and the audio engine hold a URL by role: current, next, loaded and preloaded. A URL is revoked when no role holds its track. That can be later than it can be chosen: the engine may finish a copy that was removed or replaced, but a new selection gets only what the list of saved files names. Load and preload get the same URL, because the engines match preloads by URL. The copy on the device is preferred online too. After a launch the player waits at most one second for the list of saved files before it loads or preloads, because it restores its selection before the server has confirmed the account.
 
 Without a server the player looks for the next saved track in queue order and visits each entry at most once. A selection that cannot play stays in the queue. A broken copy is marked as missing. The player then uses the stream, or skips the track without a server.
 

@@ -125,7 +125,11 @@ function startWorker(stores = new Map<string, FakeCache>()) {
     };
     /** Resolves with the worker's answer. */
     const ask = async (type: string) => {
-        const answers: { ok?: boolean; capabilities?: string[] }[] = [];
+        const answers: {
+            ok?: boolean;
+            isReady?: boolean;
+            capabilities?: string[];
+        }[] = [];
         const port = {
             postMessage: (answer: (typeof answers)[0]) => answers.push(answer),
         };
@@ -234,7 +238,9 @@ test("a new deployment replaces the page only when it is complete", async () => 
     ]) {
         worker.server.files = deployment("v2");
         worker.server.files.delete(missing);
-        assert.equal(await worker.send("KEEP_DEVICE_SHELL"), false, missing);
+        const answer = await worker.ask("KEEP_DEVICE_SHELL");
+        assert.equal(answer.ok, false, missing);
+        assert.equal(answer.isReady, true);
         assert.deepEqual(worker.shells(), [first]);
     }
 

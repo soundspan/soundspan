@@ -20,7 +20,7 @@ export function observeFileChanges(
     return {
         ...storage,
         commitFile: reported(storage.commitFile),
-        deleteFiles: reported(storage.deleteFiles),
+        deleteTracks: reported(storage.deleteTracks),
         deleteScope: reported(storage.deleteScope),
         sweep: reported(storage.sweep),
     };

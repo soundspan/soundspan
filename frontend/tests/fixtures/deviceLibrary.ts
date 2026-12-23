@@ -141,8 +141,22 @@ export class MemoryDeviceStorage implements DeviceStorage {
     updateFile = async (file: SavedFile) => {
         this.files.set(keyOf(file), file);
     };
-    deleteFiles = async (keys: readonly DeviceFileKey[]) => {
-        for (const key of keys) this.files.delete(keyOf(key));
+    private deleteCopies(
+        rows: Map<string, SavedFile> | Map<string, DeviceTransfer>,
+        scope: string,
+        trackId: string,
+    ) {
+        for (const [key, row] of rows) {
+            if (row.scope !== scope || row.trackId !== trackId) continue;
+            this.parts.delete(row.fileId);
+            rows.delete(key);
+        }
+    }
+    deleteTracks = async (scope: string, trackIds: readonly string[]) => {
+        for (const trackId of trackIds) {
+            this.deleteCopies(this.files, scope, trackId);
+            this.deleteCopies(this.transfers, scope, trackId);
+        }
     };
     readFile = async (file: SavedFile): Promise<Blob | null> => {
         const parts = this.parts.get(file.fileId);
@@ -188,6 +202,7 @@ export class MemoryDeviceStorage implements DeviceStorage {
         if (this.parts.get(file.fileId)?.size !== file.partCount) {
             return "incomplete" as const;
         }
+        this.deleteCopies(this.files, file.scope, file.trackId);
         this.files.set(keyOf(file), file);
         this.transfers.delete(keyOf(transfer));
         return "saved" as const;

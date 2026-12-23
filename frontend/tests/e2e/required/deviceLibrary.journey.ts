@@ -316,6 +316,41 @@ test("an evicted file is marked and skipped, and a full queue keeps playing", as
     await playsFromDevice(offline);
 });
 
+/** Counts the rows of the real database. */
+const countRows = (page: Page) =>
+    page.evaluate(async () => {
+        const result = <T>(request: IDBRequest<T>) =>
+            new Promise<T>((resolve, reject) => {
+                request.onsuccess = () => resolve(request.result);
+                request.onerror = () => reject(request.error);
+            });
+        const database = await result(
+            indexedDB.open("soundspan-device-library"),
+        );
+        const names = ["files", "transfers", "parts"] as const;
+        const transaction = database.transaction(names);
+        const [files, transfers, parts] = await Promise.all(
+            names.map((name) => result(transaction.objectStore(name).count())),
+        );
+        database.close();
+        return { files, transfers, parts };
+    });
+
+/** Saves an evicted track again, up to a part that the server refuses. */
+async function failToSaveAgain(
+    page: Page,
+    server: DeviceServer,
+): Promise<void> {
+    await evictPart(page, middle.id);
+    await page.reload();
+    server.failingPart = `${middle.id}/2`;
+    await saved(page)
+        .getByRole("button", { name: `Save ${middle.title} again` })
+        .click();
+    await expect(saving(page).getByText(/Failed: the server/)).toBeVisible();
+    server.failingPart = null;
+}
+
 test("an interrupted save is never playable and continues where it stopped", async ({
     page,
     server,
@@ -337,6 +372,25 @@ test("an interrupted save is never playable and continues where it stopped", asy
     await expect(playTrack(page, opening.title)).toBeVisible();
     await expect(saving(page)).toHaveCount(0);
     expect(server.parts).toEqual([`${opening.id}/2`, `${opening.id}/3`]);
+
+    // A song that is saved again replaces its copy, and leaves nothing behind.
+    const complete = await countRows(page);
+    await failToSaveAgain(page, server);
+    await saving(page)
+        .getByRole("button", { name: `Retry ${middle.title}` })
+        .click();
+    await expect(saving(page)).toHaveCount(0);
+    expect(await countRows(page)).toEqual(complete);
+
+    // Removing the album ends the unfinished save of one of its songs too.
+    await failToSaveAgain(page, server);
+    await saved(page)
+        .getByRole("button", { name: /^Remove album/ })
+        .click();
+    await page.getByRole("button", { name: "Remove", exact: true }).click();
+    await expect(page.getByText("No music on this device")).toBeVisible();
+    await expect(saving(page)).toHaveCount(0);
+    expect(await countRows(page)).toEqual({ files: 0, transfers: 0, parts: 0 });
 });
 
 test("a full device stops the save and keeps finished tracks", async ({

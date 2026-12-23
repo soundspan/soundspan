@@ -49,6 +49,9 @@ const fileKey = ({ scope, trackId, quality }: DeviceFileKey) => [
     quality,
 ];
 // Arrays sort after numbers, so the bounds enclose every part index.
+/** All qualities of one track. */
+const copiesOf = (scope: string, trackId: string) =>
+    IDBKeyRange.bound([scope, trackId], [scope, trackId, []]);
 const partsOf = (fileId: string) => IDBKeyRange.bound([fileId], [fileId, []]);
 
 function createStores(database: IDBDatabase): void {
@@ -203,6 +206,22 @@ function createConnection() {
 
 type Run = ReturnType<typeof createConnection>;
 
+/** Deletes the rows of one track in a store, together with their parts. */
+async function deleteCopies(
+    transaction: IDBTransaction,
+    name: "files" | "transfers",
+    scope: string,
+    trackId: string,
+): Promise<void> {
+    const store = transaction.objectStore(name);
+    const range = copiesOf(scope, trackId);
+    const rows: { fileId: string }[] = await result(store.getAll(range));
+    for (const { fileId } of rows) {
+        transaction.objectStore("parts").delete(partsOf(fileId));
+    }
+    store.delete(range);
+}
+
 function fileMethods(run: Run) {
     return {
         listFiles: (scope: string) =>
@@ -238,20 +257,27 @@ function fileMethods(run: Run) {
                 );
                 if (row?.fileId === file.fileId) store.put(file);
             }),
-        deleteFiles: (keys: readonly DeviceFileKey[]) =>
-            run(["files", "parts"], "readwrite", async (transaction) => {
-                const store = transaction.objectStore("files");
-                for (const key of keys) {
-                    const row: SavedFile | undefined = await result(
-                        store.get(fileKey(key)),
-                    );
-                    if (!row) continue;
-                    transaction
-                        .objectStore("parts")
-                        .delete(partsOf(row.fileId));
-                    store.delete(fileKey(key));
-                }
-            }),
+        deleteTracks: (scope: string, trackIds: readonly string[]) =>
+            run(
+                ["files", "transfers", "parts"],
+                "readwrite",
+                async (transaction) => {
+                    for (const trackId of trackIds) {
+                        await deleteCopies(
+                            transaction,
+                            "files",
+                            scope,
+                            trackId,
+                        );
+                        await deleteCopies(
+                            transaction,
+                            "transfers",
+                            scope,
+                            trackId,
+                        );
+                    }
+                },
+            ),
         readFile: (file: SavedFile) =>
             run(["parts"], "readonly", async (transaction) => {
                 const rows: PartRow[] = await result(
@@ -277,19 +303,14 @@ async function commitFile(
     const row = await requireTransfer(transaction, transfer);
     if (row.fileId !== file.fileId) return "cancelled" as const;
     const parts = transaction.objectStore("parts");
-    const files = transaction.objectStore("files");
     const rows: PartRow[] = await result(parts.getAll(partsOf(file.fileId)));
     const byteLength = rows.reduce((sum, part) => sum + part.byteLength, 0);
     if (rows.length !== file.partCount || byteLength !== file.byteLength) {
         return "incomplete" as const;
     }
-    const replaced: SavedFile | undefined = await result(
-        files.get(fileKey(file)),
-    );
-    if (replaced && replaced.fileId !== file.fileId) {
-        parts.delete(partsOf(replaced.fileId));
-    }
-    files.put(file);
+    // The new file has its own id, so its parts are not among the deleted.
+    await deleteCopies(transaction, "files", file.scope, file.trackId);
+    transaction.objectStore("files").put(file);
     transaction.objectStore("transfers").delete(fileKey(transfer));
     return "saved" as const;
 }

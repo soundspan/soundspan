@@ -3793,17 +3793,17 @@ async function installOpeningIndex(t: TestContext) {
         });
     }
     let phase = "closed";
-    let notify = () => {};
     t.mock.method(deviceLibrary, "getState", () => ({ phase, files: [] }));
+    const listeners = new Set<() => void>();
     t.mock.method(deviceLibrary, "subscribe", (listener: () => void) => {
-        notify = listener;
-        return () => {};
+        listeners.add(listener);
+        return () => listeners.delete(listener);
     });
     closeDeviceLibrary();
     return {
         moveTo: (next: string) => {
             phase = next;
-            notify();
+            [...listeners].forEach((listener) => listener());
         },
     };
 }
@@ -3816,10 +3816,32 @@ test("a restored selection waits for the list of saved files", async (t) => {
     index.moveTo("opening");
     await flushAsync();
     assert.deepEqual(engine.loadCalls, []);
+    assert.deepEqual(engine.preloadCalls, []);
     device.save("track-1");
+    device.save("track-2");
     index.moveTo("ready");
     await flushAsync();
     assert.deepEqual(loadedUrls(), ["blob:track-1"]);
+    assert.deepEqual(
+        engine.preloadCalls.map(({ url }) => url),
+        ["blob:track-2"],
+    );
+});
+
+test("a preload that waited follows a queue that changed meanwhile", async (t) => {
+    const device = await installDeviceFiles(t, []);
+    const index = await installOpeningIndex(t);
+    playbackState.isPlaying = true;
+    renderOrchestrator();
+    audioState.queue = ["track-1", "track-3"].map((id) => makeTrack(id));
+    rerenderOrchestrator();
+    for (const id of ["track-1", "track-2", "track-3"]) device.save(id);
+    index.moveTo("ready");
+    await flushAsync();
+    assert.deepEqual(
+        engine.preloadCalls.map(({ url }) => url),
+        ["blob:track-3"],
+    );
 });
 
 test("a slow list of saved files delays only the first stream", async (t) => {

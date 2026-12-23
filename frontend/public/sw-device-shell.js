@@ -163,7 +163,8 @@ function handleShellMessage(type) {
         () => false,
     );
     shellWork = done;
-    return done;
+    // After a failed update the previous version still opens the app.
+    return done.then((ok) => ({ ok, isReady: Boolean(currentShell) }));
 }
 
 function isShellCache(name) {

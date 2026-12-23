@@ -13,7 +13,7 @@ import {
 } from "@/lib/audio-engine/nextTrackPreloadPolicy";
 import { resolveTrackFormatHint } from "../audioPlaybackOrchestratorPolicy";
 import { isServerUnreachable } from "@/lib/deviceLibrary/connection";
-import { deviceFileUrls } from "@/lib/deviceLibrary/runtime";
+import { deviceFileUrls, waitForFirstIndex } from "@/lib/deviceLibrary/runtime";
 import { preloadPlaybackSource } from "./deviceSource";
 
 interface QueueSelection extends Omit<ResolveQueueAdvanceInput, "action"> {
@@ -88,18 +88,34 @@ export function useNextTrackPreload({
             return;
         }
 
-        const id = preloadNextTrack(
-            {
-                queue,
-                currentIndex,
-                isShuffle,
-                shuffleIndices,
-                repeatMode,
-                youtubeLinked: ytMusicAuthenticatedRef.current,
-            },
-            lastPreloadedTrackIdRef.current,
-        );
-        if (id) lastPreloadedTrackIdRef.current = id;
+        const preload = () => {
+            const id = preloadNextTrack(
+                {
+                    queue,
+                    currentIndex,
+                    isShuffle,
+                    shuffleIndices,
+                    repeatMode,
+                    youtubeLinked: ytMusicAuthenticatedRef.current,
+                },
+                lastPreloadedTrackIdRef.current,
+            );
+            if (id) lastPreloadedTrackIdRef.current = id;
+        };
+        // A stream chosen before the saved files are known hides their copy.
+        const opening = waitForFirstIndex();
+        if (!opening) {
+            preload();
+            return;
+        }
+        // Every change of the selection runs this effect again.
+        let isCurrent = true;
+        void opening.then(() => {
+            if (isCurrent) preload();
+        });
+        return () => {
+            isCurrent = false;
+        };
     }, [
         playbackType,
         currentTrack,

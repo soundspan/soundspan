@@ -190,7 +190,7 @@ self.addEventListener("message", (event) => {
     const shellWork = deviceShell.handleMessage(event.data?.type);
     if (shellWork) {
         event.waitUntil(
-            shellWork.then((ok) => event.ports?.[0]?.postMessage({ ok })),
+            shellWork.then((answer) => event.ports?.[0]?.postMessage(answer)),
         );
     }
 });

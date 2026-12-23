@@ -186,6 +186,7 @@ You need:
 1. Open an album from your library.
 2. Choose `Save to this device`. For one song, open its menu and choose `Save to this device`.
 3. Keep soundspan open until all tracks are saved.
+4. Open `On this device`. If it says that soundspan cannot open without a connection yet, keep the page open until the message disappears.
 
 Saving stops when you close soundspan and continues when you open it again. When the device or your budget is full, the parts that arrived stay on the device. Choose `Cancel` to free their space. Phones can also pause it while the screen is off. A track plays from the device only after all of it has arrived and was checked.
 
@@ -194,7 +195,7 @@ Saving stops when you close soundspan and continues when you open it again. When
 Open `On this device` from your profile menu. On a phone, open the side menu.
 
 - `Saving` lists unfinished tracks. Each one shows its progress or why it stopped. Choose `Retry` or `Cancel`.
-- `Saved music` lists albums and tracks with their size and quality. Remove a track or a whole album here. The music stays in your library.
+- `Saved music` lists albums and tracks with their size and quality. Remove a track or a whole album here. This also stops tracks of the album that are still being saved. The music stays in your library.
 - `Budget` limits how much space your saved music uses on this device. It starts at 5 GB. Nothing is deleted when you lower it, but new saves wait until there is room.
 - `Quality of new saves` sets the size of new files. To change a saved album, remove it and save it again.
 - The page also shows free space and whether the browser agreed to keep your music. If it did not agree, it can delete music when the device runs low on space.
@@ -218,7 +219,7 @@ Open soundspan as usual. When it cannot reach the server, it opens `On this devi
 - `My station` stays on, but it adds songs only after you reconnect.
 - Your plays are kept on the device. They reach your history and your scrobbling services once, after you reconnect. Plays older than 30 days are dropped with a message.
 
-Offline access lasts 30 days after your last connection to the server. After that, connect once to continue.
+Offline access lasts 30 days after your last connection to the server, also in a tab that stays open. After that, connect once to continue.
 
 ### Sign out and shared devices
 

@@ -69,6 +69,13 @@ function createAppShell(): AppShellSync | null {
 
 const appShell = createAppShell();
 
+/** Whether the app opens without a server. Null when unknown or not needed. */
+export const offlineOpening = {
+    subscribe: (listener: () => void) =>
+        appShell?.subscribe(listener) ?? (() => undefined),
+    getReadiness: () => appShell?.getReadiness() ?? null,
+};
+
 async function digest(bytes: ArrayBuffer): Promise<string> {
     const hash = await crypto.subtle.digest("SHA-256", bytes);
     return Array.from(new Uint8Array(hash), (byte) =>

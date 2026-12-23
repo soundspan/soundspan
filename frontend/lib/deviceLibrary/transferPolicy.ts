@@ -3,7 +3,6 @@ import { isRemoteTrack } from "@/lib/trackRef";
 import { DeviceStorageFullError } from "./storage";
 import type {
     DeviceFileDescription,
-    DeviceFileKey,
     DeviceQuality,
     DeviceTransfer,
     SavedFile,
@@ -53,22 +52,35 @@ export function sumBytes(files: readonly { byteLength: number }[]): number {
     return files.reduce((sum, file) => sum + file.byteLength, 0);
 }
 
-/**
- * Files that stay after these saves. A save replaces only the file with the
- * same track and quality, so the budget must not count both.
- */
-export function withoutReplaced(
+/** Files of other tracks. A finished save replaces every copy of its track. */
+export function withoutTrack(
     files: readonly SavedFile[],
-    saves: readonly DeviceFileKey[],
+    trackId: string,
 ): SavedFile[] {
-    const isReplaced = (file: SavedFile) =>
-        saves.some(
-            ({ scope, trackId, quality }) =>
-                file.scope === scope &&
-                file.trackId === trackId &&
-                file.quality === quality,
+    return files.filter((file) => file.trackId !== trackId);
+}
+
+/**
+ * Estimated bytes that these tracks add. A track with an earlier copy adds
+ * nothing here: its size is only known after the server prepared the file, and
+ * the exact check happens then.
+ */
+export function estimateAddedBytes(
+    saves: readonly {
+        track: Track;
+        quality: DeviceQuality;
+        file: DeviceFileDescription | null;
+    }[],
+    files: readonly SavedFile[],
+): number {
+    const known = new Set(files.map((file) => file.trackId));
+    return saves
+        .filter(({ track }) => !known.has(track.id))
+        .reduce(
+            (sum, { file, track, quality }) =>
+                sum + (file?.byteLength ?? estimateBytes(track, quality)),
+            0,
         );
-    return files.filter((file) => !isReplaced(file));
 }
 
 function statusOf(error: unknown): number | null {
@@ -196,15 +208,4 @@ export function selectTracksToSave(
         }
     }
     return [...selected.values()];
-}
-
-/** Estimated bytes of transfers that have not finished. */
-export function estimatePendingBytes(
-    transfers: readonly DeviceTransfer[],
-): number {
-    return transfers.reduce(
-        (sum, { file, track, quality }) =>
-            sum + (file?.byteLength ?? estimateBytes(track, quality)),
-        0,
-    );
 }

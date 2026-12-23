@@ -8,11 +8,21 @@ import { askWorker } from "./workerRequest";
 
 const RETRY_DELAYS_MS = [5_000, 30_000, 2 * 60_000, 10 * 60_000];
 
+/** A first build takes a few seconds. A slower one needs an explanation. */
+export const SILENCE_MS = 8_000;
+
+/** What the worker says about a request. */
+export interface ShellAnswer {
+    ok?: boolean;
+    /** The app opens without a server, also with a previous version. */
+    isReady?: boolean;
+}
+
 interface AppShellDependencies {
     /** Whether any account on this device has saved music. */
     hasFiles(): Promise<boolean>;
-    /** Asks the active worker. False when it failed or did not answer. */
-    request(shouldKeep: boolean): Promise<boolean>;
+    /** Asks the active worker. Null when it did not answer. */
+    request(shouldKeep: boolean): Promise<ShellAnswer | null>;
     schedule(work: () => void, delayMs: number): () => void;
     /** Tells other tabs that this tab gave the worker another request. */
     announce(): void;
@@ -32,8 +42,25 @@ export class AppShellSync {
     private reads = 0;
     private failures = 0;
     private cancelRetry: (() => void) | null = null;
+    /** Null while nothing is known or nothing is needed. */
+    private isReady: boolean | null = null;
+    private readonly listeners = new Set<() => void>();
 
     constructor(private readonly deps: AppShellDependencies) {}
+
+    subscribe = (listener: () => void): (() => void) => {
+        this.listeners.add(listener);
+        return () => this.listeners.delete(listener);
+    };
+
+    /** Whether saved music opens without a server. Null when unknown. */
+    getReadiness = (): boolean | null => this.isReady;
+
+    private setReadiness(isReady: boolean | null): void {
+        if (this.isReady === isReady) return;
+        this.isReady = isReady;
+        this.listeners.forEach((listener) => listener());
+    }
 
     /** Reads the storage again. Call it after every change of saved music. */
     async refresh(): Promise<void> {
@@ -64,6 +91,7 @@ export class AppShellSync {
         }
         if (read !== this.reads || hasFiles === this.wanted) return false;
         this.wanted = hasFiles;
+        this.setReadiness(null);
         this.restart();
         return true;
     }
@@ -77,9 +105,20 @@ export class AppShellSync {
     private async send(generation: number): Promise<void> {
         this.cancelRetry?.();
         this.cancelRetry = null;
-        if (this.wanted === null) return;
-        const isDone = await this.deps.request(this.wanted).catch(() => false);
-        if (isDone || generation !== this.generation) return;
+        const { wanted } = this;
+        if (wanted === null) return;
+        const isCurrent = () => generation === this.generation;
+        const stopWaiting = this.deps.schedule(() => {
+            if (wanted && isCurrent() && this.isReady === null) {
+                this.setReadiness(false);
+            }
+        }, SILENCE_MS);
+        const answer = await this.deps.request(wanted).catch(() => null);
+        stopWaiting();
+        if (!isCurrent()) return;
+        const isDone = answer?.ok === true;
+        if (wanted) this.setReadiness(isDone || answer?.isReady === true);
+        if (isDone) return;
         // The last delay repeats for as long as the app stays open.
         const last = RETRY_DELAYS_MS.length - 1;
         const delayMs = RETRY_DELAYS_MS[Math.min(this.failures, last)];
@@ -94,15 +133,28 @@ export class AppShellSync {
 /** A first build stores a few megabytes, also over a slow connection. */
 const ANSWER_TIMEOUT_MS = 3 * 60_000;
 
+/** A failed registration leaves `ready` waiting for ever. */
+const READY_TIMEOUT_MS = 10_000;
+
+async function findActiveWorker(): Promise<ServiceWorker | null> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), READY_TIMEOUT_MS);
+    });
+    const registration = await Promise.race([
+        navigator.serviceWorker.ready,
+        deadline,
+    ]);
+    clearTimeout(timer);
+    return registration?.active ?? null;
+}
+
 /** Sends one keep or drop request to the active worker. */
-export async function requestShell(shouldKeep: boolean): Promise<boolean> {
-    const { active } = await navigator.serviceWorker.ready;
-    if (!active) return false;
+export async function requestShell(
+    shouldKeep: boolean,
+): Promise<ShellAnswer | null> {
+    const worker = await findActiveWorker();
+    if (!worker) return null;
     const type = shouldKeep ? "KEEP_DEVICE_SHELL" : "DROP_DEVICE_SHELL";
-    const answer = await askWorker<{ ok?: boolean }>(
-        active,
-        type,
-        ANSWER_TIMEOUT_MS,
-    );
-    return answer?.ok === true;
+    return askWorker<ShellAnswer>(worker, type, ANSWER_TIMEOUT_MS);
 }

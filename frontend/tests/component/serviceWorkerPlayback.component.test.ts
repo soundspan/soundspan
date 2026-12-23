@@ -157,3 +157,38 @@ test("defers an update while another tab saves music", async () => {
         Reflect.deleteProperty(navigator, "locks");
     }
 });
+
+test("a failed registration is tried again until it works", async (t) => {
+    const { createRoot } = await import("react-dom/client");
+    const { ServiceWorkerRegistration } =
+        await import("../../components/ServiceWorkerRegistration");
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const registration = Object.assign(new EventTarget(), {
+        waiting: null,
+        installing: null,
+        scope: "/",
+    });
+    let failures = 2;
+    const register = mock.fn(async () => {
+        if (failures-- > 0) throw new Error("Registration failed");
+        return registration;
+    });
+    Object.defineProperty(navigator, "serviceWorker", {
+        value: Object.assign(new EventTarget(), { register }),
+        configurable: true,
+    });
+    const root = createRoot(document.createElement("div"));
+    try {
+        await act(async () =>
+            root.render(createElement(ServiceWorkerRegistration)),
+        );
+        assert.equal(register.mock.callCount(), 1);
+        for (const delayMs of [5_000, 30_000, 10 * 60_000]) {
+            await act(async () => t.mock.timers.tick(delayMs));
+        }
+        assert.equal(register.mock.callCount(), 3);
+    } finally {
+        await act(async () => root.unmount());
+        Reflect.deleteProperty(navigator, "serviceWorker");
+    }
+});
