@@ -14,7 +14,13 @@ import {
 } from "./deviceServer";
 import { mediaState, observePlayer, transport } from "./playback";
 
-const test = base.extend<{ server: DeviceServer }>({
+interface Fixtures {
+    server: DeviceServer;
+    /** Stream requests of every page and worker, also those that failed. */
+    streamRequests: string[];
+}
+
+const test = base.extend<Fixtures>({
     server: async ({}, provide) => {
         const server = new DeviceServer();
         await server.start();
@@ -22,6 +28,16 @@ const test = base.extend<{ server: DeviceServer }>({
         await server.stop();
     },
     baseURL: async ({ server }, provide) => provide(server.url),
+    streamRequests: async ({ context }, provide) => {
+        const requests: string[] = [];
+        // The browser reports a request before it knows that the server is
+        // gone, so an attempt counts even when nothing can receive it.
+        context.on("request", (request) => {
+            const { pathname } = new URL(request.url());
+            if (pathname.endsWith("/stream")) requests.push(pathname);
+        });
+        await provide(requests);
+    },
 });
 test.use({ serviceWorkers: "allow" });
 
@@ -96,6 +112,18 @@ async function playsFromDevice(page: Page, from = 0): Promise<void> {
         .toBeGreaterThan(start + 0.3);
 }
 
+/** Proves that the observer sees a stream request that cannot succeed. */
+async function reportsFailedStream(
+    page: Page,
+    streamRequests: string[],
+): Promise<void> {
+    const path = "/api/library/tracks/control/stream";
+    await page.evaluate((src) => {
+        new Audio(src).load();
+    }, path);
+    await expect.poll(() => streamRequests).toEqual([path]);
+}
+
 const currentTitle = (page: Page, title: string) =>
     expect(
         page.getByRole("link", { name: title, exact: true }).first(),
@@ -105,6 +133,7 @@ test("a saved album plays, seeks and advances after a cold start without a serve
     page,
     context,
     server,
+    streamRequests,
 }) => {
     await signIn(page, server);
     await saveAlbum(page);
@@ -134,13 +163,15 @@ test("a saved album plays, seeks and advances after a cold start without a serve
     await transport(restored, "Next track").click();
     await currentTitle(restored, closing.title);
     await playsFromDevice(restored);
-    expect(server.streams).toBe(0);
+    expect(streamRequests).toEqual([]);
+    await reportsFailedStream(restored, streamRequests);
 });
 
 test("reconnecting twice delivers each offline play once", async ({
     page,
     context,
     server,
+    streamRequests,
 }) => {
     await signIn(page, server);
     await saveAlbum(page);
@@ -171,7 +202,7 @@ test("reconnecting twice delivers each offline play once", async ({
     ]);
     expect(new Set(server.plays.map((play) => play.playId)).size).toBe(2);
     expect(server.plays.every((play) => play.playedAt)).toBe(true);
-    expect(server.streams).toBe(0);
+    expect(streamRequests).toEqual([]);
 });
 
 test("sign-out keeps saved music locked or removes it", async ({

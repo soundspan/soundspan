@@ -73,7 +73,6 @@ export class DeviceServer {
     readonly plays: PlayReport[] = [];
     /** Parts that were requested, as "<track id>/<index>". */
     readonly parts: string[] = [];
-    streams = 0;
     /** Part that answers with a server error, or null. */
     failingPart: string | null = null;
     private readonly sessions = new Map<string, string>();
@@ -167,7 +166,6 @@ export class DeviceServer {
         if (!user) return { status: 401, json: { code: "AUTH_REQUIRED" } };
         if (path === "/auth/me") return { json: profile(user) };
         if (path.endsWith("/stream")) {
-            this.streams += 1;
             return { bytes: silence, headers: { "Content-Type": "audio/wav" } };
         }
         if (path === "/plays" && request.method === "POST") {
