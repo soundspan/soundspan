@@ -61,6 +61,18 @@ test("missing tracks are named by title and never by id", () => {
     assert.doesNotMatch(message, /clx-gone|t2/);
 });
 
+test("a 404 from a server without missingTrackIds never shows its raw id", () => {
+    const message = blendErrorMessage(
+        apiError(404, "Track clx-gone has no embedding", {
+            error: "Track clx-gone has no embedding",
+        }),
+        tracks,
+    );
+
+    assert.match(message, /no vibe data yet/);
+    assert.doesNotMatch(message, /clx-gone/);
+});
+
 test("server messages pass through and transport failures use the fallback", () => {
     assert.equal(
         blendErrorMessage(apiError(422, "The tracks cancel out."), tracks),

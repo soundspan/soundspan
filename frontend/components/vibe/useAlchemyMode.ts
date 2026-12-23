@@ -11,6 +11,8 @@ import {
     blendBlocker,
     blendErrorMessage,
     buildBlendRequest,
+    directionsApplied,
+    DIRECTIONS_IGNORED_ERROR,
     ingredientTitle,
 } from "./alchemyBlend";
 import {
@@ -96,7 +98,10 @@ function useBlendRequest(
         setRows(null);
         api.vibeAlchemy(trackIds, weights, BLEND_LIMIT, directions)
             .then((response) => {
-                if (request === generation.current) setRows(response.tracks);
+                if (request !== generation.current) return;
+                if (directionsApplied(directions, response.directions))
+                    setRows(response.tracks);
+                else setError(DIRECTIONS_IGNORED_ERROR);
             })
             .catch((failure: unknown) => {
                 if (request === generation.current)

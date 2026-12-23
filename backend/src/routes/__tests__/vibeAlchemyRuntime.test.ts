@@ -210,11 +210,14 @@ describe("alchemy without directions", () => {
     });
 
     it("tolerates duplicate ids and counts each occurrence", async () => {
-        const res = await postAlchemy({ trackIds: ["a", "a", "b", "b"] });
+        const res = await postAlchemy({ trackIds: ["a", "a", "b"] });
 
         expect(res.statusCode).toBe(200);
-        expect(res.body.ingredients).toEqual(["a", "a", "b", "b"]);
-        expect(annInput().vector).toEqual([0.5, 0.5, 0]);
+        expect(res.body.ingredients).toEqual(["a", "a", "b"]);
+        const { vector } = annInput();
+        expect(vector[0]).toBeCloseTo(2 / 3, 12);
+        expect(vector[1]).toBeCloseTo(1 / 3, 12);
+        expect(vector[2]).toBe(0);
     });
 
     it.each([

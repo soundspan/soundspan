@@ -490,7 +490,7 @@ function alchemyResult(id: string) {
 
 async function settleBlend(
     h: VibeHarness,
-    outcome: { tracks: unknown[] } | Error,
+    outcome: { tracks: unknown[]; directions?: string[] } | Error,
 ): Promise<void> {
     const request = apiCalls.alchemy[apiCalls.alchemy.length - 1];
     await h.act(async () => {
@@ -593,6 +593,21 @@ test("a rejected alchemy blend shows the server message and can run again", asyn
     await h.unmount();
 });
 
+test("alchemy rejects a blend whose server did not apply the directions", async () => {
+    const h = await mountAlchemy();
+    await h.act(() => h.latest().alchemy?.setPolarity("t3", "less"));
+
+    for (const directions of [undefined, ["more"], ["less", "more"]]) {
+        await h.act(() => h.latest().alchemy?.blend());
+        await settleBlend(h, { tracks: [alchemyResult("r1")], directions });
+        assert.deepEqual(h.latest().alchemy?.results, []);
+        assert.equal(h.latest().alchemy?.hasBlended, false);
+        assert.equal(h.latest().alchemy?.loading, false);
+        assert.match(h.latest().alchemy?.error ?? "", /Try again shortly/);
+    }
+    await h.unmount();
+});
+
 test("playing an alchemy blend queues its results in order", async () => {
     const h = await mountAlchemy();
     await h.act(() => h.latest().alchemy?.setPolarity("t3", "less"));
@@ -602,6 +617,7 @@ test("playing an alchemy blend queues its results in order", async () => {
 
     await settleBlend(h, {
         tracks: [alchemyResult("r1"), alchemyResult("r2")],
+        directions: ["more", "less"],
     });
     await h.act(() => h.latest().alchemy?.play());
 
