@@ -224,6 +224,9 @@ describe("alchemy without directions", () => {
         [7, 7],
         [500, 100],
         ["12", 12],
+        [7.9, 7],
+        ["many", 20],
+        [{}, 20],
     ])("bounds limit %p to %p", async (limit, expected) => {
         await postAlchemy({ trackIds: ["a", "b"], limit });
 
@@ -260,7 +263,10 @@ describe("alchemy without directions", () => {
         });
 
         expect(res.statusCode).toBe(404);
-        expect(res.body.error).toBe("Track gone has no embedding");
+        expect(res.body).toEqual({
+            error: "Track gone has no embedding",
+            missingTrackIds: ["gone", "lost"],
+        });
         expect(mockRunAnnQuery).not.toHaveBeenCalled();
     });
 
@@ -271,5 +277,189 @@ describe("alchemy without directions", () => {
 
         expect(res.statusCode).toBe(500);
         expect(res.body).toEqual({ error: "Failed to compute alchemy blend" });
+    });
+});
+
+describe("alchemy with directions", () => {
+    const REPEATED = "Each track can appear only once";
+    const LENGTH = "directions must have one entry for each track ID";
+    const VALUES = 'directions must contain only "more" or "less"';
+    const IDS = "trackIds must contain non-empty strings";
+    const WEIGHT_COUNT =
+        "weights must be an array with one entry for each track ID";
+    const WEIGHT_VALUES =
+        "weights must contain only finite numbers of 0 or more";
+    const NO_MORE = 'At least one "more" track needs a weight above 0';
+
+    it("steers away from the less track and echoes the directions", async () => {
+        const res = await postAlchemy({
+            trackIds: ["a", "b"],
+            directions: ["more", "less"],
+            weights: [1, 1],
+            limit: 5,
+        });
+
+        expect(res.statusCode).toBe(200);
+        expect(res.body).toMatchObject({
+            ingredients: ["a", "b"],
+            weights: [1, 1],
+            directions: ["more", "less"],
+            tracks: [{ id: "result-1" }],
+        });
+        const input = annInput();
+        expect(input.vector[0]).toBeGreaterThan(0);
+        expect(input.vector[1]).toBeLessThan(0);
+        expect(input).toMatchObject({ excludedIds: ["a", "b"], limit: 5 });
+    });
+
+    it("matches each embedding to its own track, weight and direction", async () => {
+        await postAlchemy({
+            trackIds: ["a", "b", "c"],
+            directions: ["less", "more", "more"],
+            weights: [1, 3, 1],
+        });
+
+        const { vector } = annInput();
+        expect(vector[0]).toBeLessThan(0);
+        expect(vector[1]).toBeCloseTo(3 * vector[2], 12);
+    });
+
+    it("uses the positive-only vector but still excludes a zero-weight less track", async () => {
+        const res = await postAlchemy({
+            trackIds: ["a", "b", "c"],
+            directions: ["more", "more", "less"],
+            weights: [1, 1, 0],
+        });
+
+        expect(res.body.directions).toEqual(["more", "more", "less"]);
+        expect(annInput()).toMatchObject({
+            vector: [0.5, 0.5, 0],
+            excludedIds: ["a", "b", "c"],
+        });
+    });
+
+    it("keeps one embedding space when the active space changes mid-request", async () => {
+        mockGetActiveSpace
+            .mockResolvedValueOnce({ id: "space-first" })
+            .mockResolvedValue({ id: "space-second" });
+
+        await postAlchemy({
+            trackIds: ["a", "b"],
+            directions: ["more", "less"],
+        });
+
+        expect(mockQueryRaw).toHaveBeenCalledTimes(1);
+        expect(mockQueryRaw.mock.calls[0]).toContain("space-first");
+        expect(annInput().spaceId).toBe("space-first");
+    });
+
+    it.each([
+        [
+            "null directions",
+            { directions: null },
+            "directions must be an array",
+        ],
+        ["too few directions", { directions: ["more"] }, LENGTH],
+        ["an unknown direction", { directions: ["more", "away"] }, VALUES],
+        ["a non-string id", { trackIds: ["a", 7] }, IDS],
+        ["an empty id", { trackIds: ["a", ""] }, IDS],
+        [
+            "the same track twice",
+            { trackIds: ["a", "a"], directions: ["more", "more"] },
+            REPEATED,
+        ],
+        [
+            "one track in both directions",
+            { trackIds: ["a", "a"] },
+            'A track cannot be both "more" and "less"',
+        ],
+        [
+            "one track",
+            { trackIds: ["a"], directions: ["more"] },
+            "At least 2 track IDs are required for alchemy",
+        ],
+        [
+            "eleven tracks across both directions",
+            {
+                trackIds: Array.from({ length: 11 }, (_, i) => `t${i}`),
+                directions: Array.from({ length: 11 }, (_, i) =>
+                    i % 2 ? "less" : "more",
+                ),
+            },
+            "Maximum 10 ingredient tracks allowed",
+        ],
+        ["a short weights array", { weights: [1] }, WEIGHT_COUNT],
+        ["weights that are not an array", { weights: "1,1" }, WEIGHT_COUNT],
+        ["a negative weight", { weights: [1, -1] }, WEIGHT_VALUES],
+        ["a non-numeric weight", { weights: [1, "2"] }, WEIGHT_VALUES],
+        [
+            "an infinite weight",
+            { weights: [1, Number.POSITIVE_INFINITY] },
+            WEIGHT_VALUES,
+        ],
+        [
+            "weights whose sum overflows",
+            { weights: [Number.MAX_VALUE, Number.MAX_VALUE] },
+            "weights must have a finite sum",
+        ],
+        ["only less tracks", { directions: ["less", "less"] }, NO_MORE],
+        ["a more track without weight", { weights: [0, 1] }, NO_MORE],
+    ])("rejects %s before any read", async (_name, overrides, error) => {
+        const res = await postAlchemy({
+            trackIds: ["a", "b"],
+            directions: ["more", "less"],
+            ...overrides,
+        });
+
+        expect(res.statusCode).toBe(400);
+        expect(res.body).toEqual({ error });
+        expect(mockQueryRaw).not.toHaveBeenCalled();
+        expect(mockRunAnnQuery).not.toHaveBeenCalled();
+    });
+
+    it("lists every track without an embedding", async () => {
+        const res = await postAlchemy({
+            trackIds: ["a", "gone", "lost"],
+            directions: ["more", "less", "less"],
+            weights: [1, 1, 0],
+        });
+
+        expect(res.statusCode).toBe(404);
+        expect(res.body).toEqual({
+            error: "Track gone has no embedding",
+            missingTrackIds: ["gone", "lost"],
+        });
+    });
+
+    it.each([
+        ["more", ["a", "minus-a", "b"], ["more", "more", "less"]],
+        ["less", ["b", "a", "minus-a"], ["more", "less", "less"]],
+    ])(
+        "answers 422 when the %s tracks cancel out",
+        async (group, trackIds, directions) => {
+            const res = await postAlchemy({ trackIds, directions });
+
+            expect(res.statusCode).toBe(422);
+            expect(res.body).toEqual({
+                error: `The "${group}" tracks cancel each other out. Change their weights or remove one.`,
+            });
+            expect(mockRunAnnQuery).not.toHaveBeenCalled();
+        },
+    );
+
+    it("answers 422 when the embeddings do not have the same length", async () => {
+        mockQueryRaw.mockResolvedValue([
+            { trackId: "a", embedding: "[1,0,0]" },
+            { trackId: "b", embedding: "[0,1]" },
+        ]);
+
+        const res = await postAlchemy({
+            trackIds: ["a", "b"],
+            directions: ["more", "less"],
+        });
+
+        expect(res.statusCode).toBe(422);
+        expect(res.body.error).toMatch(/cannot be combined/);
+        expect(mockRunAnnQuery).not.toHaveBeenCalled();
     });
 });
