@@ -4,6 +4,7 @@ import { logger } from "../utils/logger";
 import { requireAuth } from "../middleware/auth";
 import { prisma } from "../utils/db";
 import { parseBoundedInt } from "../utils/queryParams";
+import { sendInternalRouteError } from "../utils/routeErrorResponse";
 import { z } from "zod";
 import {
     type UnifiedTrackResponse,
@@ -440,7 +441,7 @@ router.post("/:playId/complete", async (req, res) => {
         return res.json(toPlayRow(play));
     } catch (error) {
         logger.error("Complete play error:", error);
-        res.status(500).json({ error: "Failed to complete play" });
+        return sendInternalRouteError(res, "Failed to complete play");
     }
 });
 
