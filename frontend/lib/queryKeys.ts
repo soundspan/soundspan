@@ -235,6 +235,16 @@ export const queryKeys = {
         ["podcasts", "discovery", "genre", id] as const,
     podcastPeers: () => ["podcasts", "peers"] as const,
 
+    // Play history of one listener. Clearing history resets the whole domain.
+    playHistoryAll: () => ["play-history"] as const,
+    recentPlays: (userId: string | undefined, limit: number) =>
+        ["play-history", "recent", userId, limit] as const,
+    listeningStatistics: (
+        userId: string | undefined,
+        query: object,
+        timezone: string,
+    ) => ["play-history", "statistics", userId, query, timezone] as const,
+
     // Vibe map
     vibeMap: () => ["vibe", "map"] as const,
     vibeMapAnchors: (trackId: string) =>

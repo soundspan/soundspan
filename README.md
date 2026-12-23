@@ -23,6 +23,7 @@ soundspan is built for people who want streaming convenience without giving up o
 - [Audiobookshelf integration](docs/INTEGRATIONS.md#audiobookshelf) with indexed library search, playback and progress sync
 - Shuffle and unranked playlist ordering minimize consecutive tracks by the same artist.
 - Audiobook and podcast progress saves retry temporary failures twice while the player stays open. Signing out cancels pending retries.
+- Private listening statistics and a year in review in My History, based on your play counts
 - Programmatic playlist generation, artist-diversity balancing, and library radio stations. Favorites and Discovery use each listener’s own play history.
 - A personal station that keeps the queue going. Tune familiar versus new songs, calm versus energetic, and your library versus all sources.
 - Optional artist and genre preferences give new listeners better first recommendations. They stay private and need no provider account.

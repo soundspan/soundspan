@@ -23,6 +23,7 @@
             "backup",
             "discover",
             "explore",
+            "history",
             "home",
             "library",
             "library-health",
@@ -1184,15 +1185,26 @@
         },
         {
             "id": "play-history",
-            "name": "Play History & Scrobbling",
-            "description": "Heard plays recorded once per client play id with metadata snapshots, a pure play-session policy in the web player (frontend/lib/audio/playSession.ts), and single-winner completion that forwards one scrobble to Last.fm and ListenBrainz",
+            "name": "Play History, Statistics & Scrobbling",
+            "description": "Private recent plays, listening statistics and a year in review computed from live rows with verified copies grouped (backend/src/services/listeningStatistics/). Heard plays recorded once per client play id with metadata snapshots, a pure play-session policy in the web player (frontend/lib/audio/playSession.ts), and single-winner completion that forwards one scrobble to Last.fm and ListenBrainz",
             "frontend": {
-                "feature_dirs": ["settings"],
+                "feature_dirs": ["history", "settings"],
                 "routes": ["/my-history"]
             },
             "backend": {
-                "routes": ["plays.ts", "playRequest.ts", "playTarget.ts"],
-                "services": ["playRecorder.ts", "scrobbleForwarder.ts"],
+                "routes": [
+                    "plays.ts",
+                    "playRequest.ts",
+                    "playStatisticsRequest.ts",
+                    "playTarget.ts"
+                ],
+                "services": [
+                    "listeningStatistics/index.ts",
+                    "playHistoryTrack.ts",
+                    "playbackAvailability.ts",
+                    "playRecorder.ts",
+                    "scrobbleForwarder.ts"
+                ],
                 "workers": ["processors/scrobbleProcessor.ts"]
             },
             "tests": {
@@ -1200,13 +1212,24 @@
                     "playsCore.test.ts",
                     "playsHistoryCompat.test.ts",
                     "playsIdentified.test.ts",
-                    "playRequest.test.ts"
+                    "playRequest.test.ts",
+                    "playStatistics.test.ts"
                 ],
                 "backend_contract": [
                     "scrobbleForwarder.test.ts",
-                    "playRecorderPostgres.integration.test.ts"
+                    "playRecorderPostgres.integration.test.ts",
+                    "statisticsPeriod.test.ts",
+                    "listeningTrend.test.ts",
+                    "recordingRanking.test.ts",
+                    "listeningInsights.test.ts",
+                    "listeningStatisticsPostgres.integration.test.ts",
+                    "listeningStatistics.scale.integration.test.ts"
                 ],
                 "frontend": [
+                    "historyViewModels.test.ts",
+                    "myHistory.component.test.ts",
+                    "historyClearRequest.component.test.ts",
+                    "playbackHistorySection.component.test.ts",
                     "playSession.test.ts",
                     "playRecorder.test.ts",
                     "audioPlaybackOrchestrator.component.test.ts"

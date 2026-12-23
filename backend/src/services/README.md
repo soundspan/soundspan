@@ -177,6 +177,21 @@ WARNING: Station pools are private to one listener. Do not store them in `librar
 | `backend/src/services/lidarr/lidarrReleaseGrab.ts` | Lidarr album monitoring, search, and edition fallback acquisition |
 | `backend/src/services/lidarr/lidarrTagService.ts` | Lidarr discovery-tag lifecycle and artist tagging |
 | `backend/src/services/listenerTaste/` | Private artist and genre choices: storage, pickers, preview, and [recommendation hints](#listener-taste) |
+| `backend/src/services/listeningStatistics/index.ts` | Private play statistics for one listener, from one repeatable-read snapshot |
+| `backend/src/services/listeningStatistics/copyPlays.ts` | Pure sums of plays per track key |
+| `backend/src/services/listeningStatistics/listeningInsights.ts` | Pure source counts, discoveries, library coverage and data quality |
+| `backend/src/services/listeningStatistics/listeningTrend.ts` | Pure zero-filled daily or monthly trend |
+| `backend/src/services/listeningStatistics/playableTracks.ts` | Playable track payloads for the ranked recordings |
+| `backend/src/services/listeningStatistics/playCalendarBuckets.ts` | Raw SQL counts per local day, one of the permitted classes in `AGENTS.md` |
+| `backend/src/services/listeningStatistics/playTallies.ts` | Play counts per track, grouped by Prisma |
+| `backend/src/services/listeningStatistics/recordingCatalog.ts` | Batched loading of played copies and the links between them |
+| `backend/src/services/listeningStatistics/recordingCopy.ts` | Types for copies of a recording |
+| `backend/src/services/listeningStatistics/recordingCopyMapping.ts` | Pure mapping from stored rows and snapshots to copies |
+| `backend/src/services/listeningStatistics/recordingGroups.ts` | Pure grouping of verified copies |
+| `backend/src/services/listeningStatistics/recordingRanking.ts` | Pure ranking of recordings, artists and albums |
+| `backend/src/services/listeningStatistics/statisticsPeriod.ts` | Pure period boundaries |
+| `backend/src/services/listeningStatistics/statisticsResponse.ts` | Pure assembly of the response |
+| `backend/src/services/listeningStatistics/zoneCalendar.ts` | Pure calendar arithmetic in an IANA time zone |
 | `backend/src/services/listenerCredentials.ts` | Listener session ownership and retirement of pending provider reads |
 | `backend/src/services/listenTogether.ts` | Core |
 | `backend/src/services/listenTogetherAvailability.ts` | Queue identity checks for late availability resolution |
@@ -234,6 +249,9 @@ WARNING: Station pools are private to one listener. Do not store them in `librar
 | `backend/src/services/outboundUrlSafety.ts` | Core |
 | `backend/src/services/personalStation/` | Private continuous station: tuning, candidate pool, ranking and fallback. See [Personal station](#personal-station) |
 | `backend/src/services/pinnedLookup.ts` | Per-connection DNS lookup restricted to one host and its approved addresses |
+| `backend/src/services/playbackAvailability.ts` | Providers and peers that one listener can stream from now |
+| `backend/src/services/playbackBlock.ts` | Pure reasons and messages for tracks that cannot be played now |
+| `backend/src/services/playHistoryTrack.ts` | Track shape shared by the play history and listening statistics responses |
 | `backend/src/services/playRecorder.ts` | Only writer of `Play` rows: metadata snapshots, idempotent plays, single-scrobble completion |
 | `backend/src/services/playTrackKey.ts` | Track identity stored with each play |
 | `backend/src/services/playlistImportErrors.ts` | Safe diagnostics for playlist imports |

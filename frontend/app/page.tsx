@@ -82,7 +82,6 @@ export default function HomePage() {
             <div className="relative max-w-[1800px] mx-auto px-4 sm:px-6 pb-8">
                 <div className="space-y-8">
                     <ContinueFromDeviceRow />
-
                     <TastePromptCard />
 
                     <StationCard />
