@@ -1813,7 +1813,6 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
         selectMedia,
         persistEpisodeProgressBeforeSwitch,
         getPlaybackView,
-        seek,
     });
 
     const skipForward = useCallback(

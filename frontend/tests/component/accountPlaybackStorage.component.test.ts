@@ -1276,7 +1276,7 @@ test("another selection before the continued track loads starts at the beginning
     assert.equal(player.read().progress.currentTime, 0);
 });
 
-test("continuing the current track moves the loaded source", async () => {
+test("continuing the current track leaves the engine position to the load path", async () => {
     const { audioSeekEmitter } = await import("../../lib/audio-seek-emitter");
     await player.open("one");
     await act(async () => player.read().controls.playTracks([track]));
@@ -1293,7 +1293,7 @@ test("continuing the current track moves the loaded source", async () => {
         });
     });
     unsubscribe();
-    assert.deepEqual(seeks, [60]);
+    assert.deepEqual(seeks, []);
     assert.equal(player.read().progress.currentTime, 60);
     assert.equal(player.read().status.isPlaying, true);
     assert.equal(player.read().state.currentIndex, 1);
@@ -1398,4 +1398,38 @@ test("a group host keeps the occurrence on rewind and starts one on navigation",
     await act(async () => player.read().controls.next());
     assert.equal(player.read().state.currentIndex, 1);
     assert.notEqual(player.read().state.playOccurrence, playing);
+});
+
+test("a save reports how long ago this tab played its queue", async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-05-02") });
+    api.getPlaybackState.mock.mockImplementation(async () => server);
+    await player.open("one");
+    const age = () => lastSave().lastHeardAgoSeconds;
+    // The queue was restored, not played here.
+    assert.equal(age(), undefined);
+
+    const { controls } = player.read();
+    await act(async () => controls.play());
+    await act(async () =>
+        player.read().status.setCurrentTimeFromEngine(49, track.id),
+    );
+    t.mock.timers.tick(20_000);
+    await act(async () => player.read().controls.pause());
+    assert.equal(age(), 0);
+
+    t.mock.timers.tick(3 * 60 * 60 * 1000);
+    await act(async () => {
+        window.dispatchEvent(new Event("pagehide"));
+    });
+    assert.equal(age(), 10_800);
+
+    // Editing keeps the queue. Replacing it without any sound does not.
+    await act(async () => player.read().controls.addToQueue(older));
+    await act(async () => {
+        window.dispatchEvent(new Event("pagehide"));
+    });
+    assert.equal(age(), 10_800);
+    await act(async () => player.read().controls.playTracks([{ ...older }]));
+    await act(async () => player.read().controls.pause());
+    assert.equal(age(), undefined);
 });

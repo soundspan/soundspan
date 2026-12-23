@@ -88,7 +88,7 @@ Soundspan leaves browser playback entries without an account untouched. It canno
 WARNING: Continuing replaces the queue on the second device. Nothing changes until you confirm.
 
 1. Sign in with the same account on both devices.
-2. Play music on the first device for at least 15 seconds. Then pause it.
+2. Play music on the first device. Then pause it.
 3. Open the queue page or the player’s `Up Next` panel on the second device. Home also shows this option while the player is empty.
 4. Choose `Continue from another device`. The `Up Next` panel shows it as a devices icon.
 5. Check the track, the position and the list of skipped entries.
@@ -96,7 +96,7 @@ WARNING: Continuing replaces the queue on the second device. Nothing changes unt
 
 Playback starts at the saved position, with the same order and shuffle setting. A track that was within five seconds of its end starts from the beginning. Volume, mute and repeat stay as they are on the second device. The first device keeps its own queue, and it does not pause or play.
 
-- Soundspan offers the latest music queue played in the last 24 hours. It keeps up to 100 entries around the current track.
+- Soundspan offers the latest music queue played in the last 24 hours. Reloading the first device without playing again withdraws its offer. It keeps up to 100 entries around the current track.
 - Soundspan skips tracks that left the library, tracks from an offline peer and tracks from a streaming service that is not connected.
 - When the current track cannot play, you can start with the next track that can.
 - Queues that mix music with podcast episodes are not offered. Audiobooks and podcasts keep [their own progress](#podcast-behavior).

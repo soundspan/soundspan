@@ -82,6 +82,7 @@ export function WithPlays<TBase extends ApiClientConstructor>(Base: TBase) {
             currentTime?: number;
             shuffleOrder?: number[];
             listenTogether?: boolean;
+            lastHeardAgoSeconds?: number;
             mixedQueue?: boolean;
         }) {
             return this.request<ApiData>("/playback-state", {

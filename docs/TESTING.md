@@ -383,14 +383,14 @@ Linux CI adds `--with-deps` to install operating system packages. Run the same s
 npm --prefix frontend run test:journeys
 ```
 
-The command builds the production frontend. CI and `npm run verify:frontend` reuse the build with `npm --prefix frontend run test:journeys:built`. Leave port 41820 free. Playwright starts a private Next server on `127.0.0.1` and shuts down its process group on exit. Startup has 45 seconds. Each test has 30 seconds, except the two-device journey. The browser run has four minutes. The CI step has six minutes within a 30-minute job.
+The command builds the production frontend. CI and `npm run verify:frontend` reuse the build with `npm --prefix frontend run test:journeys:built`. Leave port 41820 free. Playwright starts a private Next server on `127.0.0.1` and shuts down its process group on exit. Startup has 45 seconds. Each test has 30 seconds. The browser run has four minutes. The CI step has six minutes within a 30-minute job.
 
 The suite exercises the real frontend, browser storage, layout and native audio clock. Playwright supplies the API responses, test accounts, an in-memory WAV recording and simulated provider errors. No backend, live provider or personal library participates. The [predeploy suite](#frontend-e2e-on-host-run-1-ports-recommended) remains separate.
 
 - Session checks rejected credentials, reload, local removal of both tokens and protected navigation. The fixture keeps issued bearer tokens valid after logout to match the server.
 - Playback checks the active source and native time before and after pause, seek, resume and Next. Space during a delayed track load must prevent playback until the listener chooses Play. At 320 pixels, Enter and Space must activate only the focused button. Closing a player panel returns focus to its button.
 - Queue checks the saved order and index, the previous recording and the current position across reload. It rejects a previous listener's queue and any attempt to save it under the next account.
-- Continue on another device pauses a repeated track in one browser context and continues it in a second one. A queue that was never played is not offered. The journey waits for a playing save, which takes 15 seconds, and allows one minute. It checks the shown track, the order, the selected occurrence and the native start position. The first device's saved state must stay unchanged.
+- Continue on another device pauses a repeated track in one browser context and continues it in a second one. A queue that was never played is not offered. It checks the shown track, the order, the selected occurrence and the native start position. The first device's saved state must stay unchanged.
 - Provider failure checks an unavailable YouTube Music stream, visible error feedback, bounded requests and native playback progress on the next recording.
 - M3U import checks order in the preview and both submissions, error feedback and a successful retry.
 - Podcast access checks keyboard focus and preview navigation, pinch zoom on a 320-pixel viewport and focus recovery after a failed page request.

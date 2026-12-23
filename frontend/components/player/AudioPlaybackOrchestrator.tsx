@@ -27,7 +27,6 @@ import {
 import { usePlaybackStorage } from "@/lib/playbackStorage";
 import { useLatestRef } from "@/hooks/useLatestRef";
 import {
-    discardPendingTrackStart,
     readPendingTrackStart,
     settlePendingTrackStart,
 } from "@/lib/audio/pendingTrackStart";
@@ -963,6 +962,16 @@ export const AudioPlaybackOrchestrator = memo(
             // even when track and volume updates are committed in the same render.
             outputStateRef.current = { volume, isMuted };
 
+            // A continued track can already be loaded. Move it before it plays.
+            const isLoaded =
+                !isLoadingRef.current &&
+                lastTrackIdRef.current !== null &&
+                lastTrackIdRef.current === currentMediaId;
+            const movedTo = isLoaded
+                ? settlePendingTrackStart(liveOccurrenceRef.current)
+                : null;
+            if (movedTo !== null) audioEngine.seek(movedTo);
+
             const load = beginPlaybackLoad({
                 refs: orchestratorRefs,
                 currentMediaId,
@@ -978,13 +987,7 @@ export const AudioPlaybackOrchestrator = memo(
                 clearStartupPlaybackRecovery,
                 clearTransientTrackRecovery,
             });
-            if (!load) {
-                // A source that stays loaded was moved by a seek instead.
-                if (isLoadingRef.current)
-                    readPendingTrackStart(liveOccurrenceRef.current);
-                else discardPendingTrackStart();
-                return;
-            }
+            if (!load) return;
             const { thisLoadId, hasAdvancePlayIntent } = load;
 
             let trackStart = 0;
@@ -1323,6 +1326,7 @@ export const AudioPlaybackOrchestrator = memo(
             refs: orchestratorRefs,
             playbackType,
             mediaId: currentMediaId,
+            liveOccurrenceRef,
             setIsPlaying,
         });
         H.useProgressPersistence({

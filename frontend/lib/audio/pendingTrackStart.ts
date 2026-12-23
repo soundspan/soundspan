@@ -21,11 +21,6 @@ export function setPendingTrackStart(
     pending = { occurrence, seconds };
 }
 
-/** Forget a start that no load will use. */
-export function discardPendingTrackStart(): void {
-    pending = null;
-}
-
 /**
  * Return where the live selection must start, or null when nothing is pending.
  * Another track discards the start. Another occurrence of the same track

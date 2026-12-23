@@ -12,6 +12,7 @@ type Saved = {
     trackId?: string;
     currentTime?: number;
     isPlaying?: boolean;
+    lastHeardAgoSeconds?: number;
     currentIndex?: number;
     queue?: { id: string }[];
 };
@@ -23,7 +24,7 @@ const label = "Continue from another device";
 /** Playback state keyed by device, shared by every browser context in the journey. */
 class DeviceStates {
     private readonly rows = new Map<string, Saved>();
-    /** Only a playing save makes a device eligible. A pause keeps what it had. */
+    /** A save makes its device eligible only when that tab played the queue. */
     private readonly played = new Set<string>();
 
     constructor(private readonly initial: Saved) {}
@@ -66,7 +67,9 @@ class DeviceStates {
         if (request.method() === "POST") {
             const saved: Saved = request.postDataJSON();
             this.rows.set(device, saved);
-            if (saved.isPlaying) this.played.add(device);
+            if (saved.lastHeardAgoSeconds === undefined)
+                this.played.delete(device);
+            else this.played.add(device);
         }
         if (request.method() !== "GET")
             return route.fulfill({ json: { ok: true } });
@@ -117,15 +120,18 @@ async function openPhone(browser: Browser, states: DeviceStates, api: Api) {
     };
 }
 
-/** Play the repeated track until the player saves that it is playing, then pause it. */
+/** Play the repeated track briefly, skip ahead and pause. The pause reports the playback. */
 async function playAndPause(desktop: Page, states: DeviceStates, id: string) {
     await transport(desktop, "Next track").click();
     await advancing(desktop, first.id);
+    await desktop.getByRole("slider", { name: "Seek" }).press("PageUp");
     await expect
-        .poll(() => states.read(id), { timeout: 20_000 })
-        .toMatchObject({ isPlaying: true, currentIndex: 2 });
+        .poll(async () => (await mediaState(desktop)).time)
+        .toBeGreaterThan(9);
     await transport(desktop, "Pause").click();
-    await expect.poll(() => states.read(id)?.isPlaying).toBe(false);
+    await expect
+        .poll(() => states.read(id))
+        .toMatchObject({ isPlaying: false, currentIndex: 2 });
     const paused = structuredClone(states.read(id));
     expect(paused?.currentTime).toBeGreaterThan(9);
     return paused;
@@ -135,8 +141,6 @@ test("a second device continues the paused occurrence without changing the first
     page: desktop,
     browser,
 }) => {
-    // The player saves playback every 15 seconds of the native clock.
-    test.setTimeout(60_000);
     const states = new DeviceStates({
         queue,
         trackId: second.id,
@@ -174,7 +178,11 @@ test("a second device continues the paused occurrence without changing the first
                 currentIndex: 2,
                 queue: queue.map(({ id }) => ({ id })),
             });
-        expect(states.read(desktopId)).toEqual(paused);
+        // A later save of the same state only reports a greater age.
+        expect(states.read(desktopId)).toEqual({
+            ...paused,
+            lastHeardAgoSeconds: expect.any(Number),
+        });
         expect((await mediaState(desktop)).paused).toBe(true);
     } finally {
         await context.close();

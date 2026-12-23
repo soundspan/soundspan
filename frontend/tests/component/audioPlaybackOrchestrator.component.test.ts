@@ -3320,6 +3320,7 @@ test("continuing the current track starts another play from the restored positio
     const tracks = await openUsedPlayer();
     await loadAndPlay(0, 60);
     continueEntry([{ ...tracks[0] }], 0, 120);
+    assert.deepEqual(engine.seekCalls, [120]);
     engine.emit("seek", { timeSec: 120 });
     playSeconds(120, 209);
     await flushAsync();

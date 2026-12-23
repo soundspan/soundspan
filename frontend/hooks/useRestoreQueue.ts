@@ -12,7 +12,6 @@ interface RestoreControls {
     selectMedia: (id: string | null) => void;
     persistEpisodeProgressBeforeSwitch: (nextMediaId: string | null) => void;
     getPlaybackView: () => ReturnType<typeof buildPlaybackView>;
-    seek: (time: number) => void;
 }
 
 type Player = ReturnType<typeof useAudioState>;
@@ -40,7 +39,6 @@ export function useRestoreQueue({
     selectMedia,
     persistEpisodeProgressBeforeSwitch,
     getPlaybackView,
-    seek,
 }: RestoreControls) {
     const player = useAudioState();
     const { keys } = usePlaybackStorage();
@@ -63,13 +61,9 @@ export function useRestoreQueue({
             saveTrackPosition(keys, track.id, position);
             selectQueue(player, restore);
             const playback = getPlaybackView();
-            // The engine keeps a source that is already loaded, so move it instead.
-            if (
-                player.playbackType === "track" &&
-                player.currentTrack?.id === track.id
-            )
-                seek(position);
-            else playback.setCurrentTime(position);
+            // The load effect moves the engine, even when it keeps the source. A
+            // seek sent from here could reach a loading engine out of order.
+            playback.setCurrentTime(position);
             playback.setIsPlaying(true);
             return true;
         },
@@ -80,7 +74,6 @@ export function useRestoreQueue({
             selectMedia,
             persistEpisodeProgressBeforeSwitch,
             getPlaybackView,
-            seek,
         ],
     );
 }

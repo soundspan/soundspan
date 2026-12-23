@@ -12,6 +12,7 @@ import {
     useMemo,
 } from "react";
 import { usePlaybackRestoration } from "@/hooks/usePlaybackRestoration";
+import { useLastHeard } from "@/hooks/useLastHeard";
 import { useAudioState } from "./audio-state-context";
 import { playbackStateMachine, type PlaybackState } from "./audio";
 import { api } from "@/lib/api";
@@ -142,6 +143,11 @@ export function AudioPlaybackProvider({ children }: { children: ReactNode }) {
             readMigratingStorageItem(STORAGE_KEYS.IS_PLAYING) === "true"
         );
     });
+    // Registered before the save effects, which report its result.
+    const { noteProgress, secondsSinceHeard } = useLastHeard(
+        state.queue,
+        isPlaying,
+    );
     const [currentTime, setCurrentTime] = useState(() => {
         if (!state.playbackType) return 0;
         if (state.playbackType === "track")
@@ -383,6 +389,7 @@ export function AudioPlaybackProvider({ children }: { children: ReactNode }) {
             }
             // Stage (ii): full-precision ref tracks every accepted tick.
             currentTimeRef.current = time;
+            noteProgress();
             // Stage (iii): gated state publish (display-second granularity).
             if (
                 shouldPublishClockTime({
@@ -395,7 +402,7 @@ export function AudioPlaybackProvider({ children }: { children: ReactNode }) {
                 setCurrentTime(time);
             }
         },
-        [isSeekLocked],
+        [isSeekLocked, noteProgress],
     );
 
     // currentTime and isHydrated are initialized via lazy useState from localStorage.
@@ -619,6 +626,7 @@ export function AudioPlaybackProvider({ children }: { children: ReactNode }) {
                     ...queuePositionPayload,
                     isShuffle: currentAudioState.isShuffle,
                     isPlaying,
+                    lastHeardAgoSeconds: secondsSinceHeard(),
                     // Other devices are not offered a queue the group owns.
                     ...(isListenTogetherActiveOrPending()
                         ? { listenTogether: true }
@@ -662,6 +670,7 @@ export function AudioPlaybackProvider({ children }: { children: ReactNode }) {
             trackPersistenceEpoch,
             isPersistenceSnapshotActive,
             awaitingSelection,
+            secondsSinceHeard,
             STORAGE_KEYS,
         ],
     );
