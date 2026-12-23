@@ -2148,6 +2148,19 @@ test("a loaded track leaves no continued position for its next load", async () =
     );
 });
 
+test("a player that goes away leaves no continued position for the next account", async () => {
+    const tracks = await openUsedPlayer();
+    await finishLoad();
+    continueEntry(tracks, 1, 87);
+    await flushAsync();
+    const { playOccurrence } = audioState;
+    hookRuntime.unmount();
+    assert.equal(
+        readPendingTrackStart({ trackId: tracks[1].id, playOccurrence }),
+        null,
+    );
+});
+
 test("user pause during autoplay loading clears the load play intent", async () => {
     mirrorMachineIntentToPlaybackState = true;
     playbackState.isPlaying = true;

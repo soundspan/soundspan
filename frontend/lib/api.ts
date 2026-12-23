@@ -25,6 +25,7 @@ export type {
     LibraryHealthSummary,
 } from "./api/libraryHealth";
 import { WithListenGroups } from "./api/listenGroups";
+import { WithListeningPreferences } from "./api/listeningPreferences";
 import { WithMedia } from "./api/media";
 import { WithMetadata } from "./api/metadata";
 import { WithNotifications } from "./api/notifications";
@@ -501,7 +502,9 @@ class ApiClient extends WithRequests(
                                                                                                     WithPlaylists(
                                                                                                         WithLibrary(
                                                                                                             WithBackup(
-                                                                                                                ApiClientCore,
+                                                                                                                WithListeningPreferences(
+                                                                                                                    ApiClientCore,
+                                                                                                                ),
                                                                                                             ),
                                                                                                         ),
                                                                                                     ),

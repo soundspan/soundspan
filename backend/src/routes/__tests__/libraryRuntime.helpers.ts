@@ -165,6 +165,10 @@ jest.mock("../../utils/db", () => ({
             findMany: jest.fn(),
             deleteMany: jest.fn(),
         },
+        // Favorites without history reads saved choices. This listener has none.
+        listenerTasteProfile: { findUnique: jest.fn(async () => null) },
+        listenerArtistPreference: { findMany: jest.fn(async () => []) },
+        listenerGenrePreference: { findMany: jest.fn(async () => []) },
         $transaction: jest.fn(),
         $queryRaw: jest.fn(),
         $executeRaw: jest.fn(),

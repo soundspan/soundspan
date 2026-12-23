@@ -154,6 +154,9 @@ mock.module("@/components/ui/GradientSpinner", {
 mock.module("@/features/social/components/PeerPlaylistsShelf", {
     namedExports: { PeerPlaylistsShelf: () => null },
 });
+mock.module("@/features/listening-preferences/components/TastePromptCard", {
+    namedExports: { TastePromptCard: marker("taste-prompt-card") },
+});
 mock.module("@/features/home/components/FeaturedPlaylistsGrid", {
     namedExports: { FeaturedPlaylistsGrid: marker("featured-playlists-grid") },
 });
@@ -249,6 +252,7 @@ test("home page renders hero and all sections with data", async () => {
     const html = renderToStaticMarkup(React.createElement(HomePage));
 
     assert.match(html, /home-hero/);
+    assert.match(html, /taste-prompt-card/);
     assert.match(html, /Continue Listening/);
     assert.match(html, /Recently Added/);
     assert.match(html, /Made For You/);

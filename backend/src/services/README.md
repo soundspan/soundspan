@@ -29,6 +29,18 @@ The feed parser runs outside a database transaction. The refresh service retries
 
 Individual assignments and backfills use the same score writer. Each transaction locks one track, rechecks the analysis inputs and replaces only the known mood scores. A missing or changed analysis leaves its scores untouched. Reads can retry. A caller must check current state after a failed write. Backfills read up to 100 tracks in ID order per page. A run that exceeds 100,000 pages reports an error. Earlier transactions remain committed.
 
+## Listener taste
+
+`backend/src/services/listenerTaste/tasteHints.ts` is the interface for other features.
+`loadTasteHints(userId)` returns the playable saved artist ids, the saved genres and a weight. The weight is 1 with no history and 0 from 50 distinct played tracks.
+`selectTasteTrackIds` turns choices into playable track ids. It drops disliked tracks and tracks that cannot play now, caps each artist's share and fills the remaining share from neutral ids that the caller supplies.
+`trackPlayableNowWhere` in `backend/src/utils/librarySorting.ts` is the shared predicate for tracks that can play now. A track of an offline peer is left out, but its artist stays available.
+Both functions accept a transaction client. Both only read.
+
+WARNING: Do not feed the hints to Discover Weekly or to any other path that can acquire music.
+
+`tastePolicy.ts`, `tasteSelection.ts`, `preferencePlan.ts` and `pickerPages.ts` hold the pure rules. The genre catalog reads the same fields that the genre station matches, so each offered genre selects tracks.
+
 ## Service Modules
 
 | Service File | Area |
@@ -133,6 +145,8 @@ Individual assignments and backfills use the same score writer. Each transaction
 | `backend/src/services/lastfmApi.ts` | HTTPS endpoint for metadata, connection tests and scrobbling |
 | `backend/src/services/libraryDownloadProcessor.ts` | Shared provider-backed library album download orchestration and fallback handoff |
 | `backend/src/services/libraryRadioBuilder.ts` | Core |
+| `backend/src/services/libraryRadioGenreCandidates.ts` | Genre station predicates and candidate pools shared with listener taste |
+| `backend/src/services/libraryRadioRandomSample.ts` | Pivot sampling over the indexed random track key |
 | `backend/src/services/libraryRadioStationSelection.ts` | Shared Quick Start, genre, and decade radio selection |
 | `backend/src/services/libraryRadioTrackResponse.ts` | Library-radio playback response mapping |
 | `backend/src/services/libraryOrphanCleanup.ts` | Deletes non-CATALOG library parents after their final track row is purged |
@@ -154,6 +168,7 @@ Individual assignments and backfills use the same score writer. Each transaction
 | `backend/src/services/lidarr/lidarrReconciliation.ts` | Queue and downloaded-album reconciliation snapshots |
 | `backend/src/services/lidarr/lidarrReleaseGrab.ts` | Lidarr album monitoring, search, and edition fallback acquisition |
 | `backend/src/services/lidarr/lidarrTagService.ts` | Lidarr discovery-tag lifecycle and artist tagging |
+| `backend/src/services/listenerTaste/` | Private artist and genre choices: storage, pickers, preview, and [recommendation hints](#listener-taste) |
 | `backend/src/services/listenerCredentials.ts` | Listener session ownership and retirement of pending provider reads |
 | `backend/src/services/listenTogether.ts` | Core |
 | `backend/src/services/listenTogetherAvailability.ts` | Queue identity checks for late availability resolution |

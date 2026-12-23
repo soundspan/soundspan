@@ -16,6 +16,7 @@ import {
     hasActiveRestoreUploadForRegistration,
     sweepRestoreStaging,
 } from "../services/backup/restoreUploads";
+import { NEW_LISTENER_TASTE_PROFILE } from "../services/listenerTaste/tastePolicy";
 import { sendRouteError } from "../utils/routeErrorResponse";
 
 const router = Router();
@@ -126,6 +127,7 @@ router.post("/register", async (req, res) => {
                 passwordHash,
                 role: isFirstUser ? "admin" : "user",
                 onboardingComplete: false,
+                tasteProfile: NEW_LISTENER_TASTE_PROFILE,
             },
         });
 

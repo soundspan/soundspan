@@ -16,6 +16,7 @@ jest.mock("../../utils/db", () => ({
     prisma: {
         play: {
             findMany: jest.fn(),
+            groupBy: jest.fn(),
         },
         similarArtist: {
             findMany: jest.fn(),
@@ -51,6 +52,11 @@ jest.mock("../../utils/redis", () => ({
     },
 }));
 
+const mockLoadTasteHints = jest.fn();
+jest.mock("../../services/listenerTaste/tasteHints", () => ({
+    loadTasteHints: (...args: unknown[]) => mockLoadTasteHints(...args),
+}));
+
 import router from "../recommendations";
 import { prisma } from "../../utils/db";
 import { logger } from "../../utils/logger";
@@ -68,6 +74,7 @@ const mockOwnedAlbumFindMany = prisma.ownedAlbum.findMany as jest.Mock;
 const mockAlbumGroupBy = prisma.album.groupBy as jest.Mock;
 const mockAlbumFindMany = prisma.album.findMany as jest.Mock;
 const mockAlbumFindUnique = prisma.album.findUnique as jest.Mock;
+const mockPlayGroupBy = prisma.play.groupBy as jest.Mock;
 const mockArtistFindUnique = prisma.artist.findUnique as jest.Mock;
 const mockArtistFindMany = prisma.artist.findMany as jest.Mock;
 const mockTrackFindUnique = prisma.track.findUnique as jest.Mock;
@@ -95,6 +102,12 @@ describe("recommendations routes runtime", () => {
         jest.clearAllMocks();
 
         mockPlayFindMany.mockResolvedValue([]);
+        mockPlayGroupBy.mockResolvedValue([]);
+        mockLoadTasteHints.mockResolvedValue({
+            artistIds: [],
+            genres: [],
+            weight: 1,
+        });
         mockSimilarArtistFindMany.mockResolvedValue([]);
         mockOwnedAlbumFindMany.mockResolvedValue([]);
         mockAlbumGroupBy.mockResolvedValue([]);
@@ -202,6 +215,89 @@ describe("recommendations routes runtime", () => {
             }),
         );
         expect(mockRedisMGet).toHaveBeenCalledWith(["hero:r1", "hero:r3"]);
+    });
+
+    describe("for-you seeds", () => {
+        const playsOf = (...ids: string[]) =>
+            ids.map((id) => ({ track: { album: { artist: { id } } } }));
+        const seedsFor = async (
+            plays: ReturnType<typeof playsOf>,
+            weight: number,
+        ) => {
+            mockPlayFindMany.mockResolvedValue(plays);
+            mockLoadTasteHints.mockResolvedValue({
+                artistIds: ["saved-1", "played-1", "saved-2", "saved-3"],
+                genres: [],
+                weight,
+            });
+            const req = { user: { id: "u1" }, query: {} } as any;
+            await getForYou(req, createRes());
+            return mockSimilarArtistFindMany.mock.calls.map(
+                ([query]) => query.where.fromArtistId,
+            );
+        };
+
+        it("fills missing seeds with saved artists behind played ones", async () => {
+            const plays = playsOf("played-2", "played-1", "played-1");
+            expect(await seedsFor(plays, 0.9)).toEqual([
+                "played-1",
+                "played-2",
+                "saved-1",
+            ]);
+        });
+
+        it("starts a listener without history from saved artists", async () => {
+            expect(await seedsFor([], 1)).toEqual([
+                "saved-1",
+                "played-1",
+                "saved-2",
+            ]);
+        });
+
+        it.each([
+            [1, 3],
+            [0.5, 2],
+            [0.02, 0],
+            [0, 0],
+        ])(
+            "at weight %d lets saved artists fill %i open seeds",
+            async (weight, filled) => {
+                expect(await seedsFor([], weight)).toHaveLength(filled);
+            },
+        );
+
+        it("ignores saved artists once three artists are played", async () => {
+            const three = playsOf("a", "b", "c", "d");
+            expect(await seedsFor(three, 1)).toEqual(["a", "b", "c"]);
+        });
+
+        const recorded = (...names: string[]) =>
+            names.map((recordedArtist) => ({ recordedArtist }));
+
+        it("counts artists from the whole history, not only recent plays", async () => {
+            mockPlayGroupBy.mockResolvedValue(recorded("a", "old-1", "old-2"));
+            expect(await seedsFor(playsOf("a", "a"), 1)).toEqual(["a"]);
+        });
+
+        it("counts one artist once across letter case", async () => {
+            mockPlayGroupBy.mockResolvedValue(recorded("AIR", "Air", "Moby"));
+            expect(await seedsFor(playsOf("a"), 1)).toEqual([
+                "a",
+                "saved-1",
+                "played-1",
+            ]);
+        });
+
+        it("reads past a full page of spellings of one artist", async () => {
+            const spellings = Array.from(
+                { length: 20 },
+                (_, index) => `${" ".repeat(index)}Moby`,
+            );
+            mockPlayGroupBy
+                .mockResolvedValueOnce(recorded(...spellings))
+                .mockResolvedValueOnce(recorded("P1", "P2"));
+            expect(await seedsFor(playsOf("a"), 1)).toEqual(["a"]);
+        });
     });
 
     it("returns 500 for for-you query failures", async () => {

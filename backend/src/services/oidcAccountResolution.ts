@@ -4,6 +4,7 @@ import { prisma } from "../utils/db";
 import { logger } from "../utils/logger";
 import { acquireRoleGuardLock } from "../utils/advisoryLocks";
 import { claimInviteCode, recordInviteCodeUsage } from "./inviteCodes";
+import { NEW_LISTENER_TASTE_PROFILE } from "./listenerTaste/tastePolicy";
 import { getOidcProviderId, type OidcClaims } from "./oidcAuth";
 
 const oidcLog = logger.child("OIDCAuth");
@@ -160,6 +161,7 @@ async function createProvisionedUser(
             passwordHash: null,
             role: "user",
             onboardingComplete: true,
+            tasteProfile: NEW_LISTENER_TASTE_PROFILE,
         },
         select: loginUserSelect,
     });

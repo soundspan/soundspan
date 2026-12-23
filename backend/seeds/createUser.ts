@@ -1,4 +1,5 @@
 import bcrypt from "bcrypt";
+import { NEW_LISTENER_TASTE_PROFILE } from "../src/services/listenerTaste/tastePolicy";
 import { createPrismaClient } from "../src/utils/prismaClientFactory";
 import * as readline from "readline";
 
@@ -32,6 +33,7 @@ async function main() {
             username,
             passwordHash,
             role: role || "user",
+            tasteProfile: NEW_LISTENER_TASTE_PROFILE,
         },
     });
 

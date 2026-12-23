@@ -89,6 +89,8 @@ route file is intentionally incremental (per touched file), not a big-bang.
 | `backend/src/routes/homepage.ts`           | `/api/homepage`                                                                                       |
 | `backend/src/routes/library.ts`            | `/api/library`                                                                                        |
 | `backend/src/routes/libraryHealthDashboard.ts` | `/api/library-health` (admin-gated read-only dashboard analytics)                                 |
+| `backend/src/routes/listeningPreferences.ts` | `/api/listening-preferences` (private artist and genre choices, pickers, and an unsaved preview for the signed-in listener) |
+| `backend/src/routes/listeningPreferencesRequest.ts` | Pure listening-preference request and cursor validation; not a router |
 | `backend/src/routes/listeningState.ts`     | `/api/listening-state`                                                                                |
 | `backend/src/routes/listenTogether.ts`     | `/api/listen-together`                                                                                |
 | `backend/src/routes/lyrics.ts`             | `/api/lyrics`                                                                                         |

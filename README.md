@@ -24,6 +24,7 @@ soundspan is built for people who want streaming convenience without giving up o
 - Shuffle and unranked playlist ordering minimize consecutive tracks by the same artist.
 - Audiobook and podcast progress saves retry temporary failures twice while the player stays open. Signing out cancels pending retries.
 - Programmatic playlist generation, artist-diversity balancing, and library radio stations. Favorites and Discovery use each listener’s own play history.
+- Optional artist and genre preferences give new listeners better first recommendations. They stay private and need no provider account.
 - Synced lyrics, source/quality badges, and browser/PWA/overlay player flows
 - Per-user Last.fm and ListenBrainz scrobbling of finished songs with now-playing updates, from the web player and Subsonic clients
 - Unified song search that ranks owned and discoverable songs together, with shareable per-song links. Set an optional future expiry when creating a link.
