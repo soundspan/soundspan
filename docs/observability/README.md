@@ -44,7 +44,7 @@ Node process defaults (memory, CPU, event loop, GC) are exported under the
 | `soundspan_music_requests_total`                  | Counter   | `action`             | Music request state changes and rejected submissions.                                  |
 | `soundspan_soulseek_album_folder_decisions_total` | Counter   | `outcome`            | `folder_selected` or `per_track_fallback` decisions.                                   |
 | `soundspan_soulseek_album_coherence_score`        | Histogram | —                    | Best selected Soulseek album-folder coherence score, 0 to 1.                           |
-| `soundspan_scrobble_forwarding_total`             | Counter   | `service`, `outcome` | `lastfm`/`listenbrainz` results: `submitted`, `retried`, `dropped`, or `invalid_auth`. |
+| `soundspan_scrobble_forwarding_total`             | Counter   | `service`, `outcome` | `lastfm`/`listenbrainz` results: `submitted`, `retried`, `dropped`, or `invalid_auth`. `dropped` includes now-playing updates skipped because a later song started. |
 
 ### Library, catalog, and providers
 
@@ -60,6 +60,20 @@ Node process defaults (memory, CPU, event loop, GC) are exported under the
 | `soundspan_provider_track_gc_pass_seconds`                   | Histogram | `outcome`         | Provider-track GC pass duration by outcome.                    |
 | `soundspan_provider_track_gc_backlog`                        | Gauge     | `provider`        | Collectable provider track rows remaining after a pass.        |
 | `soundspan_provider_track_gc_oldest_collectable_age_seconds` | Gauge     | `provider`        | Age of the oldest collectable provider track row.              |
+
+### Personal station
+
+Refills run in the backend process. No metric carries a listener label.
+
+| Metric                                             | Type      | Labels                  | Meaning                                                                                                    |
+| -------------------------------------------------- | --------- | ----------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `soundspan_station_refill_duration_seconds`        | Histogram | —                       | Refill duration, failures included.                                                                        |
+| `soundspan_station_refills_total`                  | Counter   | `outcome`, `relaxation` | Refills by `served`, `baseline`, `exhausted` or `failed`, and by `strict`, `recent_plays`, `artist_cap`, `repeats` or `none`. |
+| `soundspan_station_source_failures_total`          | Counter   | `source`                | Optional candidate reads that failed: `taste` or `providers`. The refill continues without them.           |
+| `soundspan_station_duplicates_suppressed_total`    | Counter   | —                       | Copies of a recording left out of candidate pools.                                                         |
+| `soundspan_station_pools_exhausted_total`          | Counter   | —                       | Refills that found no eligible track.                                                                      |
+
+`outcome="baseline"` means that ranking failed and the diverse random station served the batch. Any increase needs a look at the backend log.
 
 ### Loudness
 

@@ -64,6 +64,12 @@ jest.mock("../../services/scrobbleForwarder", () => ({
     forwardScrobbleIsolated: mockForwardScrobbleIsolated,
 }));
 
+const mockLoadPlaybackAvailability = jest.fn();
+jest.mock("../../services/playbackAvailability", () => ({
+    loadPlaybackAvailability: (userId: string) =>
+        mockLoadPlaybackAvailability(userId),
+}));
+
 import { prisma as prismaClient } from "../../utils/db";
 import router from "../plays";
 import { createRouteTestApp } from "./helpers/createRouteTestApp";
@@ -96,6 +102,10 @@ describe("plays routes integration", () => {
         mockPlayFindMany.mockResolvedValue([]);
         mockPlayCount.mockResolvedValue(0);
         mockPlayDeleteMany.mockResolvedValue({ count: 0 });
+        mockLoadPlaybackAvailability.mockResolvedValue({
+            providers: { tidal: true, youtube: true },
+            playablePeerIds: new Set(["peer-1"]),
+        });
     });
 
     it("requires auth for all mounted plays routes", async () => {
@@ -178,6 +188,52 @@ describe("plays routes integration", () => {
         expect(mockPlayCreate).not.toHaveBeenCalled();
     });
 
+    it("GET /api/plays marks tracks this listener cannot stream now", async () => {
+        const album = { id: "a", title: "A", artist: { id: "b", name: "B" } };
+        const track = {
+            id: "peer-track",
+            title: "Song",
+            duration: 1,
+            origin: "FEDERATED",
+            peerId: "peer-1",
+            remoteId: "remote-1",
+            federationPeer: {
+                id: "peer-1",
+                name: "Peer One",
+                outboundStatus: "ACTIVE",
+            },
+            album,
+        };
+        const play = { playedAt: new Date(0), source: "LIBRARY" };
+        const provider = { title: "S", artist: "B", album: "A", duration: 1 };
+        mockPlayFindMany.mockResolvedValueOnce([
+            { ...play, id: "p1", track },
+            { ...play, id: "p2", track: { ...track, removedAt: new Date(0) } },
+            { ...play, id: "p3", trackTidal: { ...provider, tidalId: 1 } },
+            { ...play, id: "p4", trackYtMusic: { ...provider, videoId: "v" } },
+        ]);
+        mockLoadPlaybackAvailability.mockResolvedValueOnce({
+            providers: { tidal: false, youtube: true },
+            playablePeerIds: new Set(),
+        });
+
+        const res = await request(app)
+            .get("/api/plays")
+            .set(AUTH_HEADER, AUTH_VALUE);
+
+        expect(res.body[0].track).toMatchObject({
+            peer: { name: "Peer One", online: false },
+            playback: { isPlayable: false, reason: "peer_offline" },
+        });
+        expect(res.body[1].track.playback.reason).toBe("track_removed");
+        expect(res.body[2].track.playback).toMatchObject({
+            isPlayable: false,
+            reason: "provider_disconnected",
+        });
+        expect(res.body[3].track.playback).toBeUndefined();
+        expect(mockLoadPlaybackAvailability).toHaveBeenCalledWith("user-1");
+    });
+
     it("GET /api/plays returns recent plays for the authenticated user", async () => {
         mockPlayFindMany.mockResolvedValueOnce([
             {
@@ -216,6 +272,8 @@ describe("plays routes integration", () => {
                     trackNumber: 8,
                     filePath: null,
                     origin: "FEDERATED",
+                    peerId: "peer-1",
+                    remoteId: "remote-1",
                     federationPeer: {
                         id: "peer-1",
                         name: "Peer One",
@@ -383,6 +441,7 @@ describe("plays routes integration", () => {
                         },
                     },
                     streamSource: "peer",
+                    peer: { id: "peer-1", name: "Peer One", online: true },
                 },
             },
             {

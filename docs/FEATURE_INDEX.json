@@ -24,14 +24,17 @@
             "device-library",
             "discover",
             "explore",
+            "history",
             "home",
             "library",
             "library-health",
+            "listening-preferences",
             "podcast",
             "requests",
             "search",
             "settings",
-            "social"
+            "social",
+            "station"
         ]
     },
     "features": [
@@ -232,6 +235,7 @@
                     "radioPlaylistService.ts",
                     "radioPlaylistIdentity.ts",
                     "libraryRadioBuilder.ts",
+                    "libraryRadioCache.ts",
                     "libraryRadioStationSelection.ts"
                 ]
             },
@@ -244,6 +248,76 @@
                     "homepageRuntime.test.ts"
                 ],
                 "backend_contract": []
+            }
+        },
+        {
+            "id": "listening-preferences",
+            "name": "Listening Preferences",
+            "description": "Optional, private artist and genre choices for new listeners: a Home prompt, a searchable editor with a playable preview, and hints that shape Favorites radio and Recommended For You until listening history takes over",
+            "frontend": {
+                "feature_dirs": ["listening-preferences", "home", "settings"],
+                "routes": ["/listening-preferences", "/", "/settings"]
+            },
+            "backend": {
+                "routes": [
+                    "listeningPreferences.ts",
+                    "listeningPreferencesRequest.ts",
+                    "recommendations.ts"
+                ],
+                "services": [
+                    "listenerTaste/",
+                    "libraryRadioGenreCandidates.ts",
+                    "libraryRadioStationSelection.ts"
+                ]
+            },
+            "tests": {
+                "backend_route": [
+                    "listeningPreferencesRuntime.test.ts",
+                    "recommendationsRuntime.test.ts"
+                ],
+                "backend_contract": [
+                    "listenerTasteProfilePostgres.integration.test.ts",
+                    "listenerTasteSelectionPostgres.integration.test.ts",
+                    "preferencePlan.test.ts",
+                    "tastePolicy.test.ts",
+                    "tasteSelection.test.ts",
+                    "pickerPages.test.ts"
+                ],
+                "frontend": [
+                    "listeningPreferences.component.test.ts",
+                    "apiListeningPreferences.test.ts",
+                    "tasteDraft.test.ts"
+                ]
+            }
+        },
+        {
+            "id": "personal-station",
+            "name": "Personal Station",
+            "description": "Continuous private station: tunable mix of familiar and unplayed songs, queue refills before the end, library-only or all sources, and a diverse random fallback",
+            "frontend": {
+                "feature_dirs": ["station", "home"],
+                "routes": ["/radio", "/"]
+            },
+            "backend": {
+                "routes": ["station.ts", "stationRequest.ts"],
+                "services": ["personalStation/", "listenerTaste/"]
+            },
+            "tests": {
+                "backend_route": ["stationRuntime.test.ts"],
+                "backend_contract": [
+                    "personalStationPostgres.integration.test.ts",
+                    "stationCandidates.test.ts",
+                    "stationEvaluation.test.ts",
+                    "stationRanker.test.ts",
+                    "stationMetrics.test.ts"
+                ],
+                "frontend": [
+                    "personalStation.component.test.ts",
+                    "stationTuning.component.test.ts",
+                    "stationQueue.test.ts",
+                    "stationRefill.test.ts",
+                    "apiStation.test.ts"
+                ]
             }
         },
         {
@@ -960,6 +1034,26 @@
             }
         },
         {
+            "id": "playback-state",
+            "name": "Playback State & Continue From Another Device",
+            "description": "Per-account, per-device queue and position saves (frontend/lib/audio-playback-context.tsx, frontend/lib/audio/savedQueueWindow.ts) with background restoration (frontend/lib/playbackRestoration.ts), plus the explicit restore of a recent music queue from another device (frontend/components/player/ContinueFromDevice.tsx, frontend/hooks/useContinueFromDevice.ts, frontend/hooks/useRestoreQueue.ts)",
+            "frontend": {
+                "feature_dirs": ["home"],
+                "routes": ["/", "/queue"]
+            },
+            "backend": {
+                "routes": ["playbackState.ts", "playbackStateRequest.ts"],
+                "services": [
+                    "playbackContinuation.ts",
+                    "playbackContinuationPolicy.ts"
+                ]
+            },
+            "tests": {
+                "backend_route": ["playbackStateRuntime.test.ts"],
+                "backend_contract": []
+            }
+        },
+        {
             "id": "queue-reorder",
             "name": "Queue Drag-and-Drop Reorder",
             "description": "Drag-and-drop reordering for the Now Playing queue (upcoming tracks and podcast episodes), sharing drop math (frontend/components/track/reorderDnd.ts) with playlist reordering and routed through a moveQueueItem primitive (frontend/lib/audio-controls-context.tsx) that also fixes shuffle-order remapping",
@@ -968,7 +1062,7 @@
                 "routes": ["/queue"]
             },
             "backend": {
-                "routes": ["playbackState.ts"],
+                "routes": [],
                 "services": []
             },
             "tests": {
@@ -1026,7 +1120,7 @@
         {
             "id": "vibe-map",
             "name": "Vibe Map Navigator",
-            "description": "Full-bleed interactive map of the library's CLAP-embedding space (frontend/components/vibe: thin VibeMap.tsx container backed by useVibeMapController, focused data/camera/shell hooks, pure vibeMapModel decisions, and separate canvas/control/feedback views; the controller composes useMapLayout/useMapCamera/useMapGestures/useMapSweep/useAuxSurface/useTrailDisplay plus the useVibeMode travel/journey/alchemy orchestrator over the pure vibeModeMachine reducer) with mood filter chips, energy/valence range sliders, a spotlight text search, and four interaction modes - Travel (click-to-explore neighbors with a mood compass), Journey (route to a destination track or mood, POST /api/vibe/journey), Drift (one-click mood-slide preset), and Alchemy (blend 2-10 tracks, POST /api/vibe/alchemy) - plus sweep-to-queue, save-as-playlist, calibrated match percentages (GET /api/vibe/calibration), a flight-plan queue preview, and a bottom-right status chip (MapStatusChip over the pure mapStatus copy; map server state lives in React Query via useVibeMapData over the pure mapQueryPolicy merge/poll decisions) that shows the build age, track count, and sampled flag from GET /api/vibe/map and offers admins an in-place rebuild (POST /api/vibe/map/rebuild, which drops the 24h Redis projection cache and starts a leased build); the sample is stable across builds (ordered by Track.random) and a playing track outside it is placed at the weighted centroid of its nearest sampled neighbours (GET /api/vibe/map/anchors/:trackId over the pure mapPlacement math via useOffMapPlacement); served at /vibe (frontend/app/vibe/page.tsx)",
+            "description": "Full-bleed interactive map of the library's CLAP-embedding space (frontend/components/vibe: thin VibeMap.tsx container backed by useVibeMapController, focused data/camera/shell hooks, pure vibeMapModel decisions, and separate canvas/control/feedback views; the controller composes useMapLayout/useMapCamera/useMapGestures/useMapSweep/useAuxSurface/useTrailDisplay plus the useVibeMode travel/journey/alchemy orchestrator over the pure vibeModeMachine reducer) with mood filter chips, energy/valence range sliders, a spotlight text search, and four interaction modes - Travel (click-to-explore neighbors with a mood compass), Journey (route to a destination track or mood, POST /api/vibe/journey), Drift (one-click mood-slide preset), and Alchemy (blend 2-10 tracks, each set to More like or Less like, POST /api/vibe/alchemy over the pure vibeAlchemyBlend math; also reachable from the Travel panel) - plus sweep-to-queue, save-as-playlist, calibrated match percentages (GET /api/vibe/calibration), a flight-plan queue preview, and a bottom-right status chip (MapStatusChip over the pure mapStatus copy; map server state lives in React Query via useVibeMapData over the pure mapQueryPolicy merge/poll decisions) that shows the build age, track count, and sampled flag from GET /api/vibe/map and offers admins an in-place rebuild (POST /api/vibe/map/rebuild, which drops the 24h Redis projection cache and starts a leased build); the sample is stable across builds (ordered by Track.random) and a playing track outside it is placed at the weighted centroid of its nearest sampled neighbours (GET /api/vibe/map/anchors/:trackId over the pure mapPlacement math via useOffMapPlacement); served at /vibe (frontend/app/vibe/page.tsx)",
             "frontend": {
                 "feature_dirs": [],
                 "routes": ["/vibe"]
@@ -1036,19 +1130,27 @@
                 "services": [
                     "umapProjection.ts",
                     "trackEmbeddings.ts",
+                    "vibeAlchemyBlend.ts",
                     "vibeCalibration.ts"
                 ]
             },
             "tests": {
                 "backend_route": [
+                    "vibeAlchemyRuntime.test.ts",
                     "vibeJourneyRuntime.test.ts",
                     "vibeCalibrationRuntime.test.ts",
                     "vibeMapRebuildRuntime.test.ts",
                     "vibeMapAnchorsRuntime.test.ts",
                     "vibeSearchCompat.test.ts"
                 ],
-                "backend_contract": [],
+                "backend_contract": [
+                    "vibeAlchemyBlend.test.ts",
+                    "vibeAlchemyPostgres.integration.test.ts"
+                ],
                 "frontend": [
+                    "alchemyBlend.test.ts",
+                    "alchemyTray.component.test.ts",
+                    "apiVibeAlchemy.test.ts",
                     "flightPlan.test.ts",
                     "journeyQueue.test.ts",
                     "mapFilters.test.ts",
@@ -1084,15 +1186,26 @@
         },
         {
             "id": "play-history",
-            "name": "Play History & Scrobbling",
-            "description": "Heard plays recorded once per client play id with metadata snapshots, a pure play-session policy in the web player (frontend/lib/audio/playSession.ts), and single-winner completion that forwards one scrobble to Last.fm and ListenBrainz",
+            "name": "Play History, Statistics & Scrobbling",
+            "description": "Private recent plays, listening statistics and a year in review computed from live rows with verified copies grouped (backend/src/services/listeningStatistics/). Heard plays recorded once per client play id with metadata snapshots, a pure play-session policy in the web player (frontend/lib/audio/playSession.ts), and single-winner completion that forwards one scrobble to Last.fm and ListenBrainz",
             "frontend": {
-                "feature_dirs": ["settings"],
+                "feature_dirs": ["history", "settings"],
                 "routes": ["/my-history"]
             },
             "backend": {
-                "routes": ["plays.ts", "playRequest.ts", "playTarget.ts"],
-                "services": ["playRecorder.ts", "scrobbleForwarder.ts"],
+                "routes": [
+                    "plays.ts",
+                    "playRequest.ts",
+                    "playStatisticsRequest.ts",
+                    "playTarget.ts"
+                ],
+                "services": [
+                    "listeningStatistics/index.ts",
+                    "playHistoryTrack.ts",
+                    "playbackAvailability.ts",
+                    "playRecorder.ts",
+                    "scrobbleForwarder.ts"
+                ],
                 "workers": ["processors/scrobbleProcessor.ts"]
             },
             "tests": {
@@ -1100,13 +1213,24 @@
                     "playsCore.test.ts",
                     "playsHistoryCompat.test.ts",
                     "playsIdentified.test.ts",
-                    "playRequest.test.ts"
+                    "playRequest.test.ts",
+                    "playStatistics.test.ts"
                 ],
                 "backend_contract": [
                     "scrobbleForwarder.test.ts",
-                    "playRecorderPostgres.integration.test.ts"
+                    "playRecorderPostgres.integration.test.ts",
+                    "statisticsPeriod.test.ts",
+                    "listeningTrend.test.ts",
+                    "recordingRanking.test.ts",
+                    "listeningInsights.test.ts",
+                    "listeningStatisticsPostgres.integration.test.ts",
+                    "listeningStatistics.scale.integration.test.ts"
                 ],
                 "frontend": [
+                    "historyViewModels.test.ts",
+                    "myHistory.component.test.ts",
+                    "historyClearRequest.component.test.ts",
+                    "playbackHistorySection.component.test.ts",
                     "playSession.test.ts",
                     "playRecorder.test.ts",
                     "audioPlaybackOrchestrator.component.test.ts"

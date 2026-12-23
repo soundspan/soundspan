@@ -186,7 +186,8 @@ async function readCache<T>(
         if (cached === null) return null;
         const parsed: unknown = JSON.parse(cached);
         if (validate(parsed)) return parsed;
-        cacheLogger.warn("Invalid library radio cache payload", { cacheKey });
+        // The key can hold a private listener choice, so it stays out of logs.
+        cacheLogger.warn("Invalid library radio cache payload");
     } catch (error) {
         cacheLogger.warn("Library radio cache read failed", { error });
     }

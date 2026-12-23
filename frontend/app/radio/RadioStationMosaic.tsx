@@ -50,16 +50,18 @@ export function RadioStationMosaic({
             tileCount,
             dailySeed,
         ),
-        queryFn: async () => {
+        queryFn: async ({ signal }) => {
             try {
                 const response = await api.getRadioTracks(
                     filter.type,
                     filter.value,
                     96,
+                    signal,
                 );
                 const candidates = createRadioMosaicCandidates(response.tracks);
                 return selectRadioMosaicTiles(candidates, tileCount);
             } catch (error) {
+                if (signal.aborted) throw error;
                 sharedFrontendLogger.error(
                     "[RadioStationMosaic] Failed to fetch station tracks:",
                     error,

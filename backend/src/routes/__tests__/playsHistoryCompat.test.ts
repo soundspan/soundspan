@@ -1,5 +1,6 @@
 import { Request, Response } from "express";
 
+jest.mock("../../services/playbackAvailability", () => ({}));
 jest.mock("../../middleware/auth", () => ({
     requireAuth: (_req: Request, _res: Response, next: () => void) => next(),
 }));

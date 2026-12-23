@@ -2,7 +2,7 @@
 
 Entity relationships, classification, and resolution chains for soundspan's Prisma schema.
 
-Schema source: `backend/prisma/schema.prisma` (69 models, 1570 lines)
+Schema source: `backend/prisma/schema.prisma` (73 models, 1653 lines)
 
 ## Entity Relationship Overview
 
@@ -25,12 +25,17 @@ erDiagram
     User ||--o| UserDiscoverConfig : configures
     User ||--o{ FederationPeer : creates
     User ||--o{ ScrobbleConnection : configures
+    User ||--o| ListenerTasteProfile : has
+    User ||--o{ ListenerArtistPreference : prefers
+    User ||--o| PersonalStationSettings : tunes
+    User ||--o{ ListenerGenrePreference : prefers
 
     Artist ||--o{ Album : has
     Artist ||--o{ TrackTidal : "resolved from"
     Artist ||--o{ TrackYtMusic : "resolved from"
     Artist ||--o{ SimilarArtist : "similar to"
     Artist ||--o{ ArtistCatalogReleaseGroup : "catalog lists"
+    Artist |o--o{ ListenerArtistPreference : "preferred in"
 
     Album ||--o{ Track : contains
     Album ||--o{ TrackTidal : "resolved from"
@@ -254,7 +259,7 @@ password and no other linked identity.
 | Entity                          | Purpose                                                                                           |
 | ------------------------------- | ------------------------------------------------------------------------------------------------- |
 | `Play`                          | Play history — links to `Track?`, `TrackTidal?`, `TrackYtMusic?`, `ListenSource` enum. `clientPlayId?` is unique per user and makes logging a play idempotent; `completedAt?` marks a finished listen; `recordedTrackKey?` (`library:<id>`, `tidal:<tidalId>` or `ytmusic:<videoId>`), `recordedTitle?`, `recordedArtist?` and `recordedAlbum?` keep the identity and metadata when the linked track is deleted. Repeat checks compare the key |
-| `PlaybackState`                 | Per-user per-device queue/position state                                                          |
+| `PlaybackState`                 | Per-user per-device queue/position state. `shuffleOrder` lists the indices of `queue` in play order, or is null when the order is unknown. `lastPlayedAt` is the last time the saving client played this queue, from the age it reports. Browsers keep that time across reloads with the queue it belongs to. It is null for a queue that client did not play, and for copied `legacy` rows, Subsonic queues and Listen Together queues. `isMixedQueue` is true when the full queue mixes tracks and episodes, even when `queue` keeps only part of it. `GET /api/playback-state/continue` reads at most ten rows through the `(userId, lastPlayedAt)` index |
 | `SyncGroup` / `SyncGroupMember` | Listen Together sessions; `membershipFence` rejects commits from expired distributed lease holders |
 | `ListeningState`                | Resume position for audiobooks/podcasts                                                           |
 | `LikedTrack`                    | Local track likes                                                                                 |
@@ -287,6 +292,15 @@ password and no other linked identity.
 | `UnavailableAlbum`                   | Albums that couldn't be acquired         |
 | `SimilarArtist`                      | Weighted artist similarity graph         |
 | `OwnedAlbum`                         | Album ownership tracking                 |
+| `ListenerTasteProfile`               | Taste setup status per user. Every account-creation path writes a `PENDING` row with the user. No row means an existing listener who is never prompted |
+| `ListenerArtistPreference`           | Saved artist choice with `position`. `artistId` becomes null when the artist row is deleted. The `artistMbid` and `artistName` snapshots then find the artist again by MBID, or by one matching normalized name. Unique by user and artist |
+| `ListenerGenrePreference`            | Saved genre choice: case-folded `genre`, display `label` and `position`. Unique by user and genre |
+| `PersonalStationSettings`            | Personal station tuning per user: `familiarity` 0 to 100, `energy` 0 to 100 or null for any energy, and `sources`. No row means 50, any energy and `LIBRARY`. Deleted with the user |
+
+The listener taste rows are private starting hints. Only the owning listener can read them. The taste
+service lowers their weight from 1 with no history to 0 at 50 distinct played tracks. They feed
+previews, Favorites radio before the first play on any source, missing Recommended For You seeds and the personal station. They
+never feed Discover Weekly or another path that can acquire music.
 
 ### Content & Media
 
@@ -421,6 +435,8 @@ Album loads → check TrackMapping for existing mappings
 | Enum                  | Values                                                             | Used By                                                         |
 | --------------------- | ------------------------------------------------------------------ | --------------------------------------------------------------- |
 | `ListenSource`        | `LIBRARY`, `DISCOVERY`, `DISCOVERY_KEPT`, `TIDAL`, `YOUTUBE_MUSIC` | `Play.source`                                                   |
+| `ListenerTasteStatus` | `PENDING`, `COMPLETED`, `SKIPPED`                                  | `ListenerTasteProfile.status`                                   |
+| `StationSources`      | `LIBRARY`, `ALL`                                                   | `PersonalStationSettings.sources`                               |
 | `DiscoverStatus`      | `ACTIVE`, `LIKED`, `MOVED`, `DELETED`                              | `DiscoveryAlbum.status`                                         |
 | `AlbumLocation`       | `LIBRARY`, `DISCOVER`, `REMOTE`, `FEDERATED`, `CATALOG`            | `Album.location`                                                |
 | `TrackOrigin`         | `LOCAL`, `FEDERATED`                                               | `Track.origin`                                                  |

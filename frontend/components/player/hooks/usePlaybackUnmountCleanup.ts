@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { setPlaybackAutoRestartSuppressed } from "@/lib/audio-engine/playbackAdvanceOrigin";
+import { clearPendingTrackStart } from "@/lib/audio/pendingTrackStart";
 import {
     retirePlaybackLoad,
     type PlaybackLoadCleanup,
@@ -13,6 +14,9 @@ export function usePlaybackUnmountCleanup({
     clearTransientTrackRecovery,
 }: PlaybackLoadCleanup): void {
     const { progressSaveIntervalRef, lastPreloadedTrackIdRef } = refs;
+
+    // The pending start outlives the player, and sign-in keeps the page.
+    useEffect(() => clearPendingTrackStart, []);
 
     // Cleanup on unmount
     useEffect(() => {

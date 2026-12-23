@@ -14,9 +14,10 @@ export function WithRecommendations<TBase extends ApiClientConstructor>(
 ) {
     abstract class RecommendationsApi extends Base {
         // Recommendations
-        async getRecommendationsForYou(limit = 10) {
+        async getRecommendationsForYou(limit = 10, signal?: AbortSignal) {
             return this.request<{ artists: ApiData[] }>(
                 `/recommendations/for-you?limit=${limit}`,
+                { signal },
             );
         }
 

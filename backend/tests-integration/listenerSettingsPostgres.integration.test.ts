@@ -102,6 +102,30 @@ function testSettingsStorage() {
         expect(row.tidalOAuthJson === markers.tidalOAuthJson).toBe(true);
         expect(row.ytMusicOAuthJson === markers.ytMusicOAuthJson).toBe(true);
     });
+    it("never returns saved artist or genre choices", async () => {
+        const userId = "tasteful";
+        await prisma.user.create({
+            data: {
+                id: userId,
+                username: userId,
+                tasteProfile: { create: { status: "COMPLETED" } },
+                genrePreferences: {
+                    create: { genre: "secret-dub", label: "x", position: 0 },
+                },
+                artistPreferences: {
+                    create: { artistName: "secret-artist", position: 0 },
+                },
+            },
+        });
+        const read = await request(app).get(`/settings/${userId}`);
+        const updated = await request(app)
+            .post(`/settings/${userId}`)
+            .send({ shareListeningStatus: true });
+        for (const reply of [read, updated]) {
+            expect(reply.status).toBe(200);
+            expect(reply.text).not.toMatch(/secret-|COMPLETED|Preferences/);
+        }
+    });
     it("rolls back a preference write when the returned settings cannot be confirmed", async () => {
         const userId = "invalid";
         await seed(userId);

@@ -20,14 +20,17 @@ Start-here index for domain modules under `frontend/features`.
 | `device-library` | `frontend/features/device-library/README.md` | `frontend/app/on-this-device/page.tsx`<br>`frontend/app/album/[id]/page.tsx`                                              |
 | `discover`  | `frontend/features/discover/README.md`  | `frontend/app/discover/page.tsx`<br>`frontend/app/mix/[id]/page.tsx`                                                           |
 | `explore`   | `frontend/features/explore/README.md`   | `frontend/app/explore/page.tsx`<br>`frontend/app/library/page.tsx`<br>`frontend/app/page.tsx`<br>`frontend/app/radio/page.tsx` |
+| `history`   | `frontend/features/history/README.md`   | `frontend/app/my-history/page.tsx`                                                                                             |
 | `home`      | `frontend/features/home/README.md`      | `frontend/app/explore/page.tsx`<br>`frontend/app/library/page.tsx`<br>`frontend/app/page.tsx`<br>`frontend/app/radio/page.tsx` |
 | `library`   | `frontend/features/library/README.md`   | `frontend/app/explore/page.tsx`<br>`frontend/app/library/page.tsx`<br>`frontend/app/page.tsx`<br>`frontend/app/radio/page.tsx` |
 | `library-health` | `frontend/features/library-health/README.md` | `frontend/app/admin/page.tsx`                                                                                             |
+| `listening-preferences` | `frontend/features/listening-preferences/README.md` | `frontend/app/listening-preferences/page.tsx`<br>`frontend/app/page.tsx` |
 | `podcast`   | `frontend/features/podcast/README.md`   | `frontend/app/podcasts/page.tsx`                                                                                               |
 | `requests`  | `frontend/features/requests/README.md`  | `frontend/app/requests/page.tsx`                                                                                               |
 | `search`    | `frontend/features/search/README.md`    | `frontend/app/playlists/page.tsx`<br>`frontend/app/search/page.tsx`                                                            |
 | `social`    | `frontend/features/social/README.md`    | `frontend/app/page.tsx`<br>`frontend/app/peer-playlists/[peerId]/[remoteId]/page.tsx`                                          |
 | `settings`  | `frontend/features/settings/README.md`  | `frontend/app/device/page.tsx`<br>`frontend/app/settings/page.tsx`                                                             |
+| `station`   | `frontend/features/station/README.md`   | `frontend/app/radio/page.tsx`<br>`frontend/app/page.tsx`                                                                       |
 
 ## Recognized Exception: Vibe Map
 

@@ -973,10 +973,11 @@ describe("vibe search transport compatibility", () => {
         const alchemyHandler = getPostHandler("/alchemy");
 
         it("blends multiple track embeddings and returns matching tracks", async () => {
-            // Embedding lookups for each ingredient (plain prisma.$queryRaw)
-            mockQueryRaw
-                .mockResolvedValueOnce([{ embedding: "[1,0,0]" }])
-                .mockResolvedValueOnce([{ embedding: "[0,1,0]" }]);
+            // One batched embedding lookup for the ingredients (plain prisma.$queryRaw)
+            mockQueryRaw.mockResolvedValueOnce([
+                { trackId: "track-a", embedding: "[1,0,0]" },
+                { trackId: "track-b", embedding: "[0,1,0]" },
+            ]);
             // Nearest-neighbour search from the blended embedding via the ANN helper
             mockRunAnnQuery.mockResolvedValueOnce([
                 {
@@ -1006,9 +1007,10 @@ describe("vibe search transport compatibility", () => {
         });
 
         it("applies custom weights to ingredient embeddings", async () => {
-            mockQueryRaw
-                .mockResolvedValueOnce([{ embedding: "[1,0,0]" }])
-                .mockResolvedValueOnce([{ embedding: "[0,1,0]" }]);
+            mockQueryRaw.mockResolvedValueOnce([
+                { trackId: "track-a", embedding: "[1,0,0]" },
+                { trackId: "track-b", embedding: "[0,1,0]" },
+            ]);
             mockRunAnnQuery.mockResolvedValueOnce([
                 {
                     id: "result-1",
@@ -1049,9 +1051,9 @@ describe("vibe search transport compatibility", () => {
         });
 
         it("returns 404 when an ingredient track has no embedding", async () => {
-            mockQueryRaw
-                .mockResolvedValueOnce([{ embedding: "[1,0,0]" }])
-                .mockResolvedValueOnce([]); // second track missing
+            mockQueryRaw.mockResolvedValueOnce([
+                { trackId: "track-a", embedding: "[1,0,0]" }, // second track missing
+            ]);
 
             const req = {
                 body: { trackIds: ["track-a", "track-missing"], limit: 10 },
@@ -1064,9 +1066,10 @@ describe("vibe search transport compatibility", () => {
         });
 
         it("returns 400 when weights sum to zero (all-negative weights floored to 0 would otherwise NaN the blend)", async () => {
-            mockQueryRaw
-                .mockResolvedValueOnce([{ embedding: "[1,0,0]" }])
-                .mockResolvedValueOnce([{ embedding: "[0,1,0]" }]);
+            mockQueryRaw.mockResolvedValueOnce([
+                { trackId: "track-a", embedding: "[1,0,0]" },
+                { trackId: "track-b", embedding: "[0,1,0]" },
+            ]);
 
             const req = {
                 body: { trackIds: ["track-a", "track-b"], weights: [0, 0] },

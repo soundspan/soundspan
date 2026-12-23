@@ -32,6 +32,13 @@ export const requiredJourneys = [
         ["restores a saved queue and seek position only for its owner"],
     ],
     [
+        "required/continue.journey.ts",
+        "Continue on another device",
+        [
+            "a second device continues the paused occurrence without changing the first",
+        ],
+    ],
+    [
         "required/provider.journey.ts",
         "Provider failure",
         [

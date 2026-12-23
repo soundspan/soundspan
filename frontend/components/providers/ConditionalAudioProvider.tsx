@@ -5,6 +5,8 @@ import { AudioStateProvider } from "@/lib/audio-state-context";
 import { AudioPlaybackProvider } from "@/lib/audio-playback-context";
 import { AudioControlsProvider } from "@/lib/audio-controls-context";
 import { ListenTogetherProvider } from "@/lib/listen-together-context";
+import { StationProvider } from "@/lib/station/station-context";
+import { StationGroupGuard } from "@/lib/station/StationGroupGuard";
 import { useAuth } from "@/lib/auth-context";
 import { AudioRuntimeElement } from "@/components/player/AudioRuntimeElement";
 import { AudioErrorBoundary } from "@/components/providers/AudioErrorBoundary";
@@ -28,7 +30,7 @@ export function ConditionalAudioProvider({
         return <>{children}</>;
     }
 
-    // Split contexts: State -> Playback -> Controls -> ListenTogether
+    // Split contexts: State -> Playback -> Controls -> Station -> ListenTogether
     // This prevents re-renders from currentTime updates affecting all consumers
     // ListenTogether wraps Controls since it needs access to all audio contexts
     // Wrapped in error boundary to prevent audio errors from crashing the app
@@ -37,11 +39,14 @@ export function ConditionalAudioProvider({
             <AudioStateProvider userId={user?.id}>
                 <AudioPlaybackProvider>
                     <AudioControlsProvider>
-                        {/* AudioRuntimeElement bridges engine selection with legacy-safe fallback */}
-                        <AudioRuntimeElement />
-                        <ListenTogetherProvider>
-                            {children}
-                        </ListenTogetherProvider>
+                        <StationProvider>
+                            {/* AudioRuntimeElement bridges engine selection with legacy-safe fallback */}
+                            <AudioRuntimeElement />
+                            <ListenTogetherProvider>
+                                <StationGroupGuard />
+                                {children}
+                            </ListenTogetherProvider>
+                        </StationProvider>
                     </AudioControlsProvider>
                 </AudioPlaybackProvider>
             </AudioStateProvider>

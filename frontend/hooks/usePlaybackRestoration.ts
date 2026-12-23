@@ -8,6 +8,7 @@ import {
     refreshSpokenProgress,
     restorePlayback,
 } from "@/lib/playbackRestoration";
+import { notePlaybackIntent } from "@/lib/playback-intent-revision";
 import { usePlaybackStorage } from "@/lib/playbackStorage";
 import { useLatestRef } from "./useLatestRef";
 import { resolvePollingJitter } from "./pollingCadence";
@@ -124,6 +125,8 @@ export function usePlaybackRestoration(
     const requestPlaying = useCallback(
         (playing: boolean) => {
             markInteraction();
+            // Play is recorded by its control, which automatic advances skip.
+            if (!playing) notePlaybackIntent();
             setPlaying(playing);
         },
         [markInteraction, setPlaying],

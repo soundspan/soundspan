@@ -23,9 +23,75 @@ Moving from another server? Instead of creating an account, select `Restore from
 - Search also lists the albums of those streaming songs under **Albums from your streaming services**, below **Your Albums**: up to six, each with a provider badge, on the `All` and `My Library` tabs. It matches the words of your search (up to six) against the album title and artist. An album already in your library is not listed again
 - Search understands artist and album names, tolerates typos, and ranks near-misses by similarity instead of alphabetically
 - Discovery search supports preview/download/subscription actions
-- Explore and `/radio` station tiles (Quick Start, genres, decades) open a generated station playlist you can inspect before playing; Shuffle All still starts playback immediately
+- Explore and `/radio` station tiles (Quick Start, genres, decades) open a generated station playlist you can inspect before playing; Shuffle All starts playing up to 100 random songs immediately
 - The Vibe Map in the main navigation plots your analyzed library as an explorable similarity map. Laying out the map is slow, so it is built once and kept for about a day; the chip in the bottom-right corner says when it was built and how many songs it covers. Songs analyzed after that build appear on the next one, and the server starts that next build on its own, in the background, once enough new songs have been analyzed (at least 50 and at least a tenth of the map); the current map stays on screen until the fresh one is ready. Very large libraries show a sample of songs (the chip says `Sample` and how many songs it was drawn from, for example `sample of 7,500 from 21,000 songs`); the same songs stay on the map from one build to the next, and raising `VIBE_MAP_WORKER_MEMORY_MB` lets the map hold more of them. A song that is not in the sample still gets a spot when it plays: the map places it next to its closest sampled songs, marks the beacon with a dashed ring, and `Find on map` flies there. If a newer audio analysis is still running, the chip shows a `Re-analyzing` badge with how far along it is; the map keeps using the previous results and switches to the new ones automatically once enough songs are done. If a rebuild fails, the chip says so and the server tries again on its own. When you leave the Vibe Map and come back within a few minutes, it shows the map it already loaded instead of fetching it again.
 - Artists and albums you browse are remembered locally. Repeat visits load instantly, and the pages keep working during MusicBrainz outages. Entries untouched for 180 days are cleaned up automatically.
+
+### Listening preferences
+
+Tell soundspan what you like before you have a listening history. This step is optional.
+
+1. Select `Choose` on the `Pick a few artists or genres` card on Home. If the card is not there, open `Settings -> Account` and select `Edit` next to `Listening preferences`.
+2. Pick up to 20 artists and 20 genres. Artists alone or genres alone are enough. Use the search field to find more. Your picks stay visible while you search.
+3. Select `Preview choices` to see up to 20 matching tracks. Select `Play preview` to hear them.
+4. Select `Save`.
+
+Select `Skip` on the card, or `Skip for now` on the page, to hide the card on all your devices. You can still open the page from Settings.
+
+- Your choices shape the `Favorites` radio station until you play your first track, from your library or a streaming service. They also fill in `Recommended For You` on Home until you have played three different artists on any source. That section suggests artists similar to the ones you picked, so genres alone do not change it.
+- The influence of your choices fades as you listen. It ends after 50 different tracks.
+- Tracks you dislike stay out of previews and out of radio that uses your choices.
+- `Preview choices` and `Save` do not change your history, likes or playlists, and they never download music. Tracks that you play from a preview count as normal listening.
+- A saved radio playlist keeps its tracks when you change your choices. It changes only when you select `Regenerate` or `Add more tracks` on it.
+- Only you can see your choices. They are not shared with other users or with other servers.
+- Music that only another server has is marked `Peer`. While that server is offline, its tracks stay out of previews and out of radio that uses your choices.
+- An artist that leaves the library is marked `Not in library`. It stays in your choices until you remove it, and works again if the artist returns.
+- If the library is empty or still being scanned, come back when the scan finishes. The card stays on Home until you save or skip.
+
+`Reset` clears your saved choices. It does not bring the card back.
+
+### Your personal station
+
+`My station` plays a mix of songs you know and songs you have not played. It adds more songs before the queue ends, so the music keeps going.
+
+WARNING: Starting the station replaces your current queue.
+
+1. Open Home or `Radio`.
+2. Select `Play my station`.
+
+Tune the station on the `Radio` page. Changes save by themselves and apply to the next songs. The current song and songs you added stay.
+
+| Control | What it does |
+| --- | --- |
+| `Variety` | Favors `Familiar` songs that you liked or played, or `Discovery` songs that you have not played or played least. At either end, songs of the other kind still fill in when there are not enough |
+| `Energy` | Moves between `Calm` and `Energetic`. `Any energy` turns this control off |
+| `My library` | Plays only files stored on your server |
+| `All sources` | Adds online servers that you are connected to, songs you liked on TIDAL while your TIDAL account is connected, and songs you liked on YouTube Music. YouTube Music needs no personal account when an admin has enabled it, because public playback works without one. Remote songs keep their source badge |
+
+- The station leaves out songs you disliked, including other copies of the same recording.
+- It avoids songs from the last 24 hours and too many songs by one artist. In a small library it loosens these limits step by step and then repeats songs.
+- Songs without audio analysis still play when you set an energy.
+- You can add songs, use `Play next`, skip, shuffle and pause. The station keeps running.
+- Your station ends when you play something else instead, clear the queue, use Match Vibe, continue a queue from another device, join a Listen Together group, or sign out. It also ends when a podcast or an audiobook starts to play, even from your queue. Select `Turn off my station` to keep the queue and stop adding songs.
+- A page reload keeps the station on.
+- The station does not start in Listen Together.
+- It never downloads music. Your tuning and history are private to your account.
+
+If the station finds nothing more to play, it says so and tries again when the next song starts. Add music, or choose `All sources`.
+
+### Blending songs with Alchemy
+
+Alchemy on the Vibe Map finds songs that match a mix of songs you pick. You can also add songs with a sound you want to avoid.
+
+1. Click or tap a song on the map. The song plays and the Travel panel opens.
+2. Press `Add to blend`. With a keyboard, you can `Ctrl`-click or `⌘`-click a song instead.
+3. Click or tap more songs. A blend takes 2 to 10 songs.
+4. Choose `More like` or `Less like` for each song. At least one song must be set to `More like`.
+5. Move a song's slider to change how much it counts.
+6. Press `Blend`.
+7. Press `Play blend` to play the results.
+
+The songs you picked never appear in the results. When you change a song, a slider or a direction, the results clear and you blend again. `Less like` affects only this blend. It does not dislike the song or change your recommendations. If the songs on one side cancel each other out, or a song has no vibe data yet, the panel says so and what to change.
 
 ### Sharing a song
 
@@ -79,7 +145,30 @@ After the files arrive and the next library scan matches the song to them, only 
 
 Soundspan saves the queue, selected media, playback position, play intent, shuffle and repeat settings for each account. It can also restore the signed-in account’s server state for this device. Volume, mute and player layout apply to the whole browser profile.
 
+A reload keeps shuffle on and keeps the shuffled order. A queue that the server restores from an earlier save plays in list order until you turn shuffle off and on again.
+
 Soundspan leaves browser playback entries without an account untouched. It cannot restore an unsynced queue from those entries. Account separation in the player does not encrypt browser storage. Use separate browser profiles to keep locally saved data private from other people who use the device.
+
+## Continue From Another Device
+
+WARNING: Continuing replaces the queue on the second device. Nothing changes until you confirm.
+
+1. Sign in with the same account on both devices.
+2. Play music on the first device. Then pause it.
+3. Open the queue page or the player’s `Up Next` panel on the second device. Home also shows this option while the player is empty.
+4. Choose `Continue from another device`. The `Up Next` panel shows it as a devices icon.
+5. Check the track, the position and the list of skipped entries.
+6. Choose `Continue here`.
+
+Playback starts at the saved position, with the same order and shuffle setting. A track that was within five seconds of its end starts from the beginning. Volume, mute and repeat stay as they are on the second device. The first device keeps its own queue, and it does not pause or play.
+
+- Soundspan offers the latest music queue played in the last 24 hours. It keeps up to 100 entries around the current track.
+- When Soundspan is open in several tabs, the last tab that saved decides what is offered.
+- Soundspan skips tracks that left the library, tracks from an offline peer and tracks from a streaming service that is not connected.
+- When the current track cannot play, you can start with the next track that can.
+- Queues that mix music with podcast episodes are not offered. Audiobooks and podcasts keep [their own progress](#podcast-behavior).
+- Queues from Listen Together and from Subsonic apps are not offered. Leave a Listen Together group before you continue a queue.
+- Soundspan cancels the request when you press Play or Pause, seek, or change the queue before you confirm.
 
 ## Playing music without a connection
 
@@ -165,6 +254,17 @@ Player quality badges show the codec and bitrate or the bit depth and sample rat
 
 TIDAL and YouTube Music badges show **Unknown** while quality information is missing. A YouTube Music lookup follows the public or linked connection selected for the current video. Quality settings can change these estimates while a track plays. The badge does not measure the audio bytes in transit.
 
+### Automatic Match Vibe
+
+When the last song of a music queue starts, soundspan looks for up to 50 songs that sound similar. If it finds some, they follow the last song, ordered by similarity. Shuffle turns off and vibe mode turns on. This needs vibe analysis on the server and an analyzed last song. Without a match, playback stops at the end of the queue.
+
+Automatic matching stays off in these cases:
+
+- `Repeat` is on.
+- You are in a Listen Together group.
+- `My station` is on. The station adds its own songs.
+- A podcast or an audiobook is playing.
+
 ### Volume Leveling
 
 Volume leveling evens out loudness differences between songs so you do not reach for the volume knob between a quiet 90s master and a modern loud one. It is on by default in `Automatic` mode: albums played front-to-back keep their intended dynamics, while shuffle, radio, and mixed queues are leveled per song. Set it to `By track`, `By album`, or `Off` under `Settings -> Playback -> Volume leveling`. Leveling only turns loud songs down and gives quiet songs a small, clip-safe boost; songs the analyzer has not measured yet play unchanged until the background measurement catches up.
@@ -189,7 +289,38 @@ Scrobbling never delays or blocks playback — if a service is down, finished sc
 - Activity panel `Social` tab lists users who are online and sharing presence.
 - If a user shares listening activity, their current track appears inline in the Social roster.
 - Non-admin accounts only see `Notifications` and `Social` in the activity panel (`Active`, `History`, and `Imports` remain admin-only).
-- Open `My History` from `Settings -> History & Personalization` (`Open My History`) for queue-like controls: click-to-play, add to queue, and add to playlist.
+- Open `My History` from `Settings -> History & Personalization` (`Open My History`). It has three views: `Recent`, `Statistics` and `Year in review`. Only you can see them.
+
+### Recent
+
+`Recent` lists your latest plays, up to 200. Click a song to play it and the songs after it (in a Listen Together session, only that song is shared), or open its menu to add it to the queue or a playlist. A song that was removed from the library stays in the list with a `REMOVED` label and cannot be played. A song from a connected server that is offline has an `OFFLINE` label and cannot be played until the server returns. A song from a streaming service that is not connected has a `NOT CONNECTED` label. A song whose entry was deleted entirely is not listed here, but its plays still count in `Statistics`.
+
+### Statistics
+
+Select `30 days`, `90 days`, `365 days` or `All time`. The page shows your plays over time, your top 10 recordings, artists and albums, your discoveries, where you listened from, and how much of the library you have explored. Every chart shows its numbers as text or has a `Show as table` link.
+
+What the numbers mean:
+
+- **Plays.** The page counts plays. It does not report minutes, because soundspan does not store how long you listened. A song you skipped after a few seconds counts as one play.
+- **Days.** Days, months and years start at midnight in your browser's time zone. `30 days` means today and the 29 days before it.
+- **Recordings.** Copies of the same recording count as one, for example a song from your library and the same song from a connected server or TIDAL. Soundspan combines copies only when it has verified the match. Live versions and remixes stay separate.
+- **Top lists.** The item with more plays comes first. If two items have the same number, the one you played last comes first. Artists with the same name count as one artist. Albums with the same artist and title count as one album. Each play counts for the album and artist of the copy you played, so a song on an original album and on a compilation can add to both.
+- **Discoveries.** Recordings that you played for the first time in the period. Soundspan looks at the history you still have. If you clear older history, a song you already knew can appear as a discovery.
+- **Library explored.** The share of all recordings in the library that you have ever played. It always uses your whole history. Playing the TIDAL or YouTube Music version of a song does not count here.
+- **Unknown.** Plays of library songs that were deleted. Soundspan cannot tell whether they came from your library or a connected server. They keep the title saved with the play, and cannot be played.
+
+### Year in review
+
+Select a year to see a summary, your top lists and your discoveries for that calendar year. The current year ends with today. `Play highlights` plays your top recordings that you can stream now. It is not available during a Listen Together session, because it would share your private ranking with the group.
+
+### Clearing history
+
+> **Warning:** You cannot undo a clear. It removes the plays from every statistic and year in review, and makes recommendations less accurate.
+
+1. Open `Settings -> History & Personalization`.
+2. Select a range under `Clear track play history`.
+3. Tick the confirmation box.
+4. Select `Clear History`. If you are offline, the clear fails and is not sent later.
 
 ## Requesting Music
 

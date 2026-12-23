@@ -4,6 +4,7 @@ import { memo, useEffect, useRef } from "react";
 import { motion, useReducedMotion } from "framer-motion";
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import { ListMusic, Trash2 } from "lucide-react";
+import { ContinueFromDeviceButton } from "@/components/player/ContinueFromDevice";
 import { isEpisodeQueueItem, type QueueItem } from "@/lib/queue-item";
 import {
     resolveQueueCenteringBehavior,
@@ -84,6 +85,7 @@ export const OverlayQueueTab = memo(function OverlayQueueTab({
                     </h2>
                 </div>
                 <div className="flex items-center gap-3">
+                    <ContinueFromDeviceButton compact />
                     {queueTracks.length > 0 && (
                         <button
                             type="button"

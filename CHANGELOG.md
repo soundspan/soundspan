@@ -11,8 +11,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Music on this device.** The web app saves owned albums and tracks and plays them without a connection. Open an album and choose Save to this device. The page On this device shows saved music, progress, the storage budget and free space. It needs HTTPS. Offline access lasts 30 days after the last connection to the server. See [Playing music without a connection](docs/USAGE_GUIDE.md#playing-music-without-a-connection).
 - `/api/offline` serves local tracks to devices in parts with SHA-256 digests and compares saved files with the library.
+- **Listening preferences.** New listeners can pick up to 20 artists and 20 genres from a card on Home, or skip it. Anyone can edit or reset the choices under `Settings -> Account`. The choices shape Favorites radio before the first play and Recommended For You until a listener has played three artists. Their influence fades to zero at 50 different played tracks. Disliked tracks stay out of these selections. Choices are private to each listener.
+- **Personal station.** Select `Play my station` on Home or Radio for a mix of familiar and unplayed songs that refills before the queue ends. Tune variety and energy on the Radio page, and choose between your library and all sources. Disliked songs stay out. Songs you add, shuffle and pause keep working. Automatic Match Vibe waits while the station is on.
+
+### Changed
+
+- The Shuffle All tile and the Radio page state that it plays up to 100 random songs.
+- **Statistics and Year in review in My History.** See your top recordings, artists and albums, listening days, discoveries, sources and explored library for the last 30, 90 or 365 days, all time, or a calendar year. Play a year's highlights with one click. The views are private and count plays, not minutes.
+- `GET /api/plays/statistics` returns these numbers for a period and an IANA time zone.
+- **Listening preferences.** New listeners can pick up to 20 artists and 20 genres from a card on Home, or skip it. Anyone can edit or reset the choices under `Settings -> Account`. The choices shape Favorites radio before the first play and Recommended For You until a listener has played three artists. Their influence fades to zero at 50 different played tracks. Disliked tracks stay out of these selections. Choices are private to each listener.
+- **Continue from another device.** Open a music queue that you played on another device in the last 24 hours. Soundspan shows the track, position and any entries it must skip before it replaces the queue. It never changes the other device. Find it on the queue page, in the player’s Up Next panel and, while nothing is loaded, on Home.
 - `POST /api/plays` accepts a `playId`, so retries never duplicate a play or its scrobble. `POST /api/plays/{playId}/complete` marks a finished listen and scrobbles it once. A `playId` request can carry the original `playedAt` time.
 - `GET /api/library/tracks/{id}/stream` accepts `recordPlay=client` from clients that log their own plays.
+- **Vibe Map.** Alchemy ingredients can be set to **More like** or **Less like**, so a blend can steer away from a sound. `Add to blend` in the Travel panel starts a blend without a keyboard. `POST /api/vibe/alchemy` accepts an optional `directions` array and lists every track without vibe data in `missingTrackIds`.
 
 ### Changed
 
@@ -21,9 +32,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Clearing play history while offline fails at once. It is never sent after a reconnect, so later plays are safe.
+- My History no longer presents the size of its list as your total play count. Tracks removed from the library and tracks of an offline peer or a disconnected streaming service stay in the list, marked and without playback.
 - Play history counts a song once, when it is heard. Preloaded songs, reconnects and seeks add no plays. Repeating a song adds one play per repetition.
 - The stored play history keeps each song's title, artist and album after the track is deleted, a peer is removed or an unused streaming track is cleaned up.
 - `HEAD` requests to the stream endpoint record no play.
+- Songs played with the screen locked count and scrobble when they were heard long enough.
+- `POST /api/vibe/alchemy` converts `limit` to a whole number: `"12"` counts as 12 and 7.9 as 7. A value that cannot be parsed as a number means the default of 20. A weight or track ID that cannot be converted answers 400 instead of 500. Tracks that cancel to nothing answer 422.
+- **Vibe Map.** Adding a track that is already in an Alchemy blend, or one over the limit of 10, keeps the blend results on screen. The weight sliders and `Play blend` have larger touch targets.
 - **Security.** The vibe provider and the All-in-One image ship transformers 5.27.1, which fixes CVE-2026-145808. Soundspan never runs the affected `transformers serve` command. The Prisma command-line tool resolves mysql2 3.27.0, which fixes CVE-2026-139877. Soundspan does not use MySQL.
 
 ## [2.8.0] - 2026-12-21

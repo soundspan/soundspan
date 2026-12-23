@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle } from "lucide-react";
 import { api } from "@/lib/api";
+import { useClearPlayHistory } from "@/features/history/hooks/usePlayHistory";
 import { InlineStatus, StatusType } from "@/components/ui/InlineStatus";
 import { SettingsSection, SettingsRow, SettingsSelect } from "../ui";
 import {
@@ -20,7 +21,8 @@ import {
 export function PlaybackHistorySection() {
     const [selectedRange, setSelectedRange] = useState<HistoryRange>("30d");
     const [confirmClear, setConfirmClear] = useState(false);
-    const [clearing, setClearing] = useState(false);
+    const { mutateAsync: clearHistory, isPending: clearing } =
+        useClearPlayHistory();
     const [status, setStatus] = useState<StatusType>("idle");
     const [statusMessage, setStatusMessage] = useState("");
     const [summaryLoading, setSummaryLoading] = useState(true);
@@ -55,12 +57,11 @@ export function PlaybackHistorySection() {
     const handleClearHistory = async () => {
         if (!confirmClear || clearing) return;
 
-        setClearing(true);
         setStatus("loading");
         setStatusMessage("Clearing play history...");
 
         try {
-            const result = await api.clearPlayHistory(selectedRange);
+            const result = await clearHistory(selectedRange);
             setStatus("success");
             setStatusMessage(
                 `Cleared ${result.deletedCount.toLocaleString()} play events`,
@@ -74,8 +75,6 @@ export function PlaybackHistorySection() {
                     ? error.message
                     : "Failed to clear play history",
             );
-        } finally {
-            setClearing(false);
         }
     };
 

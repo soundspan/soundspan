@@ -5,6 +5,7 @@ import { createLoudnessMetrics } from "../src/metrics/loudnessMetrics";
 import { countEmbeddedLocalTracks } from "../src/services/trackEmbeddings";
 import { loadVibeEmbeddingCoverage } from "../src/services/vibeEmbeddingCoverage";
 import { invalidateActiveSpaceCache } from "../src/services/embeddingSpaces";
+import { nextStationTracks } from "../src/services/personalStation/personalStation";
 import { prisma } from "../src/utils/db";
 import {
     applyScaleMigrations,
@@ -29,6 +30,9 @@ const CREATE_BATCH_SIZE = 2_000;
 const SWEEP_PAGE_SIZE = 2_000;
 const DATABASE_BUDGET_MS = 10_000;
 const EMBEDDING_COUNT_BUDGET_MS = 5_000;
+const STATION_REFILLS = 20;
+const STATION_REFILL_P95_BUDGET_MS = 2_000;
+const STATION_LISTENER = "scale-listener";
 const ACTIVE_SPACE_ID = "space_clap_music_audioset_v1";
 const OLD_REMOVAL = new Date("2025-01-01T00:00:00.000Z");
 const PURGE_CUTOFF = new Date("2026-01-01T00:00:00.000Z");
@@ -238,6 +242,54 @@ async function sweepAudioHashBackfillIds(): Promise<Set<string>> {
     throw new Error("Audio-hash keyset sweep exceeded its fixed page bound");
 }
 
+/** A listener with likes, dislikes and a month of plays. */
+async function seedStationListener(): Promise<void> {
+    const userId = STATION_LISTENER;
+    const trackIds = (count: number, step: number) =>
+        Array.from({ length: count }, (_unused, index) =>
+            numberedId("scale-track-", index * step),
+        );
+    await prisma.user.create({ data: { id: userId, username: userId } });
+    await prisma.play.createMany({
+        data: trackIds(3_000, 7).map((trackId, index) => ({
+            userId,
+            trackId,
+            playedAt: new Date(Date.now() - index * 15 * 60 * 1000),
+        })),
+    });
+    await prisma.likedTrack.createMany({
+        data: trackIds(1_000, 11).map((trackId) => ({ userId, trackId })),
+    });
+    await prisma.dislikedEntity.createMany({
+        data: trackIds(1_000, 13).map((entityId) => ({
+            userId,
+            entityType: "track",
+            entityId,
+        })),
+    });
+}
+
+/** Time consecutive refills and return the 95th percentile. */
+async function measureStationRefillP95(): Promise<number> {
+    const durations: number[] = [];
+    const recentTracks: { source: "library"; id: string }[] = [];
+    for (let refill = 0; refill < STATION_REFILLS; refill += 1) {
+        const startedAt = performance.now();
+        const { tracks } = await nextStationTracks(STATION_LISTENER, {
+            limit: 10,
+            recentTracks: recentTracks.slice(-200),
+            recentArtists: [],
+        });
+        durations.push(performance.now() - startedAt);
+        expect(tracks).toHaveLength(10);
+        for (const { id } of tracks as { id: string }[]) {
+            recentTracks.push({ source: "library", id });
+        }
+    }
+    durations.sort((a, b) => a - b);
+    return durations[Math.ceil(durations.length * 0.95) - 1];
+}
+
 describeWithPostgres("PostgreSQL production-volume query shapes", () => {
     let admin: Client;
     let database: Client;
@@ -373,6 +425,13 @@ describeWithPostgres("PostgreSQL production-volume query shapes", () => {
         expect(metrics).toContain(
             `soundspan_loudness_coverage{state="unmeasured"} ${ACTIVE_TRACK_COUNT - MEASURED_LOUDNESS_COUNT}`,
         );
+    });
+
+    it("selects personal station batches within the p95 budget", async () => {
+        await seedStationListener();
+        const p95 = await measureStationRefillP95();
+        process.stdout.write(`Station refill p95: ${p95.toFixed(1)}ms\n`);
+        expect(p95).toBeLessThanOrEqual(STATION_REFILL_P95_BUDGET_MS);
     });
 
     it("purges only a bounded page whose rows still match inside the transaction", async () => {

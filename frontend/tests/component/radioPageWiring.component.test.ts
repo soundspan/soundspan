@@ -96,6 +96,10 @@ mock.module("@/components/ui/RadioStationCard", {
     },
 });
 
+mock.module("@/features/station/components/StationCard", {
+    namedExports: { StationCard: () => null },
+});
+
 mock.module("@/components/layout/PageHeader", {
     namedExports: {
         PageHeader: ({ title }: { title: string }) =>

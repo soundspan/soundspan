@@ -31,6 +31,8 @@ const albumMembershipSelect = {
 const mappingSelect = {
     id: true,
     trackId: true,
+    trackTidalId: true,
+    trackYtMusicId: true,
 } satisfies PrismaTypes.TrackMappingSelect;
 const activeMappingSelection = {
     where: { stale: false },

@@ -26,6 +26,7 @@ export type {
     LibraryHealthSummary,
 } from "./api/libraryHealth";
 import { WithListenGroups } from "./api/listenGroups";
+import { WithListeningPreferences } from "./api/listeningPreferences";
 import { WithMedia } from "./api/media";
 import { WithMetadata } from "./api/metadata";
 import { WithNotifications } from "./api/notifications";
@@ -38,6 +39,7 @@ import { WithRequests } from "./api/requests";
 import { WithSettings } from "./api/settings";
 import { WithSoulseek } from "./api/soulseek";
 import { WithTidal } from "./api/tidal";
+import { WithStation } from "./api/station";
 import { WithVibe } from "./api/vibe";
 import { WithYouTube } from "./api/youtube";
 import { WithYtMusic } from "./api/ytmusic";
@@ -502,8 +504,12 @@ class ApiClient extends WithRequests(
                                                                                                     WithPlaylists(
                                                                                                         WithLibrary(
                                                                                                             WithBackup(
-                                                                                                                WithDeviceLibrary(
-                                                                                                                    ApiClientCore,
+                                                                                                                WithListeningPreferences(
+                                                                                                                    WithStation(
+                                                                                                                        WithDeviceLibrary(
+                                                                                                                            ApiClientCore,
+                                                                                                                        ),
+                                                                                                                    ),
                                                                                                                 ),
                                                                                                             ),
                                                                                                         ),

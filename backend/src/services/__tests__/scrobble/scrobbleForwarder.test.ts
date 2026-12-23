@@ -93,6 +93,10 @@ describe("forwardScrobble", () => {
         expect(add.mock.calls.map(([, , options]) => options.attempts)).toEqual(
             [undefined, undefined, undefined, undefined, 1, 1],
         );
+        expect(add.mock.calls.map(([, data]) => data.startedAtMs)).toEqual([
+            ...Array(4).fill(undefined),
+            ...Array(2).fill(event.listenedAt.getTime()),
+        ]);
         const jobIds = add.mock.calls.map(([, , options]) => options.jobId);
         expect(jobIds.slice(0, 2)).toEqual(jobIds.slice(2, 4));
         expect(new Set(jobIds).size).toBe(4);

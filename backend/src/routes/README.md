@@ -89,6 +89,8 @@ route file is intentionally incremental (per touched file), not a big-bang.
 | `backend/src/routes/homepage.ts`           | `/api/homepage`                                                                                       |
 | `backend/src/routes/library.ts`            | `/api/library`                                                                                        |
 | `backend/src/routes/libraryHealthDashboard.ts` | `/api/library-health` (admin-gated read-only dashboard analytics)                                 |
+| `backend/src/routes/listeningPreferences.ts` | `/api/listening-preferences` (private artist and genre choices, pickers, and an unsaved preview for the signed-in listener) |
+| `backend/src/routes/listeningPreferencesRequest.ts` | Pure listening-preference request and cursor validation; not a router |
 | `backend/src/routes/listeningState.ts`     | `/api/listening-state`                                                                                |
 | `backend/src/routes/listenTogether.ts`     | `/api/listen-together`                                                                                |
 | `backend/src/routes/lyrics.ts`             | `/api/lyrics`                                                                                         |
@@ -101,9 +103,11 @@ route file is intentionally incremental (per touched file), not a big-bang.
 | `backend/src/routes/onboarding.ts`         | `/api/onboarding`                                                                                     |
 | `backend/src/routes/openapiSupplement.ts`  | (doc-only: @openapi coverage for index.ts health/readiness and /api/docs.json endpoints; not mounted) |
 | `backend/src/routes/playbackState.ts`      | `/api/playback-state`                                                                                 |
+| `backend/src/routes/playbackStateRequest.ts` | Playback save and continue request parsing; not a router |
 | `backend/src/routes/playlistImport.ts`     | `/api/import`                                                                                         |
 | `backend/src/routes/playlists.ts`          | `/api/playlists`                                                                                      |
 | `backend/src/routes/playRequest.ts`        | Play request validation; not a router                                                                 |
+| `backend/src/routes/playStatisticsRequest.ts` | Listening statistics query validation; not a router                                                   |
 | `backend/src/routes/playTarget.ts`         | Matches play requests to stored tracks; not a router                                                  |
 | `backend/src/routes/plays.ts`              | `/api/plays`                                                                                          |
 | `backend/src/routes/podcastEpisodeResponse.ts` | Episode playback headers and stream cleanup |
@@ -121,6 +125,8 @@ route file is intentionally incremental (per touched file), not a big-bang.
 | `backend/src/routes/shareLinks.ts`         | `/api/share-links`                                                                                    |
 | `backend/src/routes/social.ts`             | `/api/social`                                                                                         |
 | `backend/src/routes/soulseek.ts`           | `/api/soulseek`                                                                                       |
+| `backend/src/routes/station.ts`            | `/api/station` (personal station tuning and next batch for the signed-in listener)                    |
+| `backend/src/routes/stationRequest.ts`     | Pure personal-station request validation; not a router                                                |
 | `backend/src/routes/streaming.ts`          | `/api/streaming`                                                                                      |
 | `backend/src/routes/subsonic.ts`           | `/rest` (compatibility re-export of `subsonic/index.ts`)                                              |
 | `backend/src/routes/system.ts`             | `/api/system`                                                                                         |
@@ -130,7 +136,10 @@ route file is intentionally incremental (per touched file), not a big-bang.
 | `backend/src/routes/tidalStreaming.ts`     | `/api/tidal-streaming` uses [listener credentials](../services/tidalCredentials.ts) for sign-in, status, search, matching and streams. The [stream abort binding](../utils/streamAbort.ts) also serves Subsonic playback. |
 | `backend/src/routes/trackMappings.ts`      | `/api/track-mappings`                                                                                 |
 | `backend/src/routes/vibe.ts`               | `/api/vibe`                                                                                           |
+| `backend/src/routes/vibeAlchemy.ts`        | Alchemy blend handler for `POST /api/vibe/alchemy` in `vibe.ts`; not a router                         |
+| `backend/src/routes/vibeAlchemyRequest.ts` | Alchemy request validation: permissive without `directions`, strict with them; not a router           |
 | `backend/src/routes/vibeJourneyRequest.ts` | Shared request-validation helper; not a router                                                        |
+| `backend/src/routes/vibeTrackPayload.ts`   | Shared nearest-track response mapping for the vibe routes; not a router                               |
 | `backend/src/routes/webhooks.ts`           | `/api/webhooks`                                                                                       |
 | `backend/src/routes/youtube.ts`            | `/api/youtube`                                                                                        |
 | `backend/src/routes/youtubeMusic.ts`       | `/api/ytmusic`                                                                                        |

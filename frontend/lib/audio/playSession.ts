@@ -1,11 +1,16 @@
 /**
  * Pure policy for one heard play of one track.
  *
- * A session starts when the engine position advances, which proves that audio
- * is playing and not buffering. Pauses, seeks, stalls and source reloads keep
- * the session. Reaching the end finishes it, and playing again from the
- * beginning starts the next one. The end also counts as a position, because
- * browsers freeze progress timers while the screen is locked.
+ * The trusted position is the last engine position that belongs to audible
+ * playback, with its wall time. Later positions credit heard time against it,
+ * but never more than the time that elapsed. Browsers freeze progress timers
+ * while the screen is locked, so playback starts and seeks set the trusted
+ * position, and everything that leaves it is credited first.
+ *
+ * A session starts when the position advances, which proves that audio is
+ * playing and not buffering. Pauses, seeks, stalls and source reloads keep the
+ * session. Reaching the end finishes it, and playing again from the beginning
+ * starts the next one.
  *
  * Completion follows the Last.fm rule for scrobbles: the track is longer than
  * 30 seconds and was heard for half its duration or 4 minutes, whichever is
@@ -22,6 +27,8 @@ const RESTART_WINDOW_SEC = 5;
 /** Progress of the session for the current occurrence. */
 export interface PlaySessionState {
     started: boolean;
+    /** When the audio that started the session began to play. */
+    startedAtMs: number | null;
     completed: boolean;
     ended: boolean;
     heardSec: number;
@@ -35,8 +42,15 @@ export type PlaySessionEvent =
           atMs: number;
           durationSec: number | null;
       }
-    | { type: "paused" }
-    | { type: "seeked"; positionSec: number }
+    | {
+          /** The engine stops at, or is about to leave, the trusted position. */
+          type: "left";
+          /** Null when the engine position belongs to another source. */
+          positionSec: number | null;
+          atMs: number;
+          durationSec: number | null;
+      }
+    | { type: "seeked"; positionSec: number; atMs: number; isPlaying: boolean }
     | { type: "ended"; atMs: number; durationSec: number | null };
 
 export interface PlaySessionStep {
@@ -48,6 +62,7 @@ export interface PlaySessionStep {
 /** State before any audio of an occurrence was heard. */
 export const NEW_PLAY_SESSION: PlaySessionState = {
     started: false,
+    startedAtMs: null,
     completed: false,
     ended: false,
     heardSec: 0,
@@ -78,12 +93,17 @@ function heardSince(
         : 0;
 }
 
-/** Credits playback from the last trusted position up to this one. */
+/**
+ * Credits playback from the last trusted position up to this one. The Web
+ * Audio clock runs on past the end of the song when the end timer is late, so
+ * positions stop at the duration.
+ */
 function creditPosition(
     current: PlaySessionState,
-    positionSec: number,
+    reportedSec: number,
     { atMs, durationSec }: { atMs: number; durationSec: number | null },
 ): PlaySessionStep {
+    const positionSec = Math.min(reportedSec, durationSec ?? reportedSec);
     const gainedSec = heardSince(current.last, positionSec, atMs);
     const heardSec = current.heardSec + gainedSec;
     const started = current.started || gainedSec > 0;
@@ -97,6 +117,9 @@ function creditPosition(
         state: {
             ...current,
             started,
+            startedAtMs: current.started
+                ? current.startedAtMs
+                : (current.last?.atMs ?? null),
             completed,
             heardSec,
             last: { positionSec, atMs },
@@ -105,18 +128,15 @@ function creditPosition(
     };
 }
 
-function finishSession(
+/** Credits playback up to the position where it stopped, if that is known. */
+function creditStop(
     state: PlaySessionState,
-    event: Extract<PlaySessionEvent, { type: "ended" }>,
+    positionSec: number | null,
+    timing: { atMs: number; durationSec: number | null },
 ): PlaySessionStep {
-    const credited =
-        event.durationSec === null
-            ? { state, actions: [] }
-            : creditPosition(state, event.durationSec, event);
-    return {
-        ...credited,
-        state: { ...credited.state, ended: true, last: null },
-    };
+    return positionSec === null
+        ? { state, actions: [] }
+        : creditPosition(state, positionSec, timing);
 }
 
 /** Applies one engine event and returns what the recorder must do. */
@@ -131,14 +151,23 @@ export function advancePlaySession(
                 event.positionSec,
                 event,
             );
-        case "paused":
-            return { state: { ...state, last: null }, actions: [] };
+        case "left": {
+            const step = creditStop(state, event.positionSec, event);
+            return { ...step, state: { ...step.state, last: null } };
+        }
         case "seeked": {
             const ended =
                 state.ended && event.positionSec <= RESTART_WINDOW_SEC;
-            return { state: { ...state, ended, last: null }, actions: [] };
+            // Playback continues from the target even if no progress follows.
+            const last = event.isPlaying
+                ? { positionSec: event.positionSec, atMs: event.atMs }
+                : null;
+            return { state: { ...state, ended, last }, actions: [] };
         }
-        case "ended":
-            return finishSession(state, event);
+        case "ended": {
+            const step = creditStop(state, event.durationSec, event);
+            const finished = { ...step.state, ended: true, last: null };
+            return { ...step, state: finished };
+        }
     }
 }

@@ -54,6 +54,13 @@ describe("processScrobble", () => {
         expect(record).toHaveBeenCalledWith("lastfm", "retried");
     });
 
+    it("counts a superseded now-playing update as dropped", async () => {
+        submit.mockResolvedValue("superseded");
+
+        await expect(processScrobble(job(0))).resolves.toEqual("dropped");
+        expect(record.mock.calls).toEqual([["lastfm", "dropped"]]);
+    });
+
     it("drops a transient failure after the final attempt", async () => {
         submit.mockRejectedValue(new Error("still unavailable"));
 

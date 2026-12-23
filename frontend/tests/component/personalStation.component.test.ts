@@ -1,0 +1,539 @@
+import assert from "node:assert/strict";
+import { after, afterEach, beforeEach, mock, test } from "node:test";
+import { setTimeout as wait } from "node:timers/promises";
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { act, createElement, useEffect, type ReactNode } from "react";
+import { toast } from "sonner";
+import type { StationBatchRequest } from "../../lib/api/station";
+import {
+    readPendingTrackStart,
+    settlePendingTrackStart,
+} from "../../lib/audio/pendingTrackStart";
+import type { Track } from "../../lib/audio-state-context";
+import type { Episode } from "../../features/podcast/types";
+
+GlobalRegistrator.register({ url: "http://localhost/radio" });
+Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
+after(() => GlobalRegistrator.unregister());
+
+const song = (id: string, extra: Partial<Track> = {}): Track => ({
+    id,
+    title: id,
+    artist: { name: `artist ${id}` },
+    album: { title: "Album" },
+    duration: 180,
+    ...extra,
+});
+const songs = (prefix: string, count: number, extra: Partial<Track> = {}) =>
+    Array.from({ length: count }, (_, index) =>
+        song(`${prefix}${index}`, extra),
+    );
+type Reply = { tracks: Track[]; exhausted: boolean };
+const reply = (tracks: Track[]): Reply => ({
+    tracks,
+    exhausted: tracks.length === 0,
+});
+
+let session = 0;
+let answer: () => Promise<Reply> = async () => reply([]);
+const next = mock.fn((_request: StationBatchRequest, _signal: AbortSignal) =>
+    answer(),
+);
+const vibe = mock.fn(async (_id: string) => ({ tracks: songs("vibe", 2) }));
+const api = {
+    captureSession: () => {
+        const owner = session;
+        return () => owner === session;
+    },
+    getPlaybackState: async () => null,
+    savePlaybackState: async () => null,
+    clearPlaybackState: async () => {},
+    getTrack: async (id: string) => song(id),
+    getAudiobook: async () => null,
+    getPodcast: async () => null,
+    getVibeSimilarTracks: vibe,
+    getNextStationTracks: next,
+};
+const notices: string[] = [];
+// sonner ships separate CJS and ESM builds, so patch the shared object.
+for (const kind of ["info", "error"] as const) {
+    mock.method(toast, kind, (message: string) => notices.push(message));
+}
+const group = { isInGroup: false };
+mock.module("@/lib/api", { exports: { api } });
+mock.module("@/lib/listen-together-context", {
+    exports: { useListenTogether: () => group },
+});
+
+const pendingGroupKey = "soundspan_listen_together_membership_pending";
+const sessionKey = "soundspan_playback:alice:station_session";
+
+async function createStation() {
+    const { createRoot } = await import("react-dom/client");
+    const { AudioStateProvider, useAudioState } =
+        await import("../../lib/audio-state-context");
+    const { AudioPlaybackProvider, usePlaybackStatus } =
+        await import("../../lib/audio-playback-context");
+    const { AudioControlsProvider, useAudioControls } =
+        await import("../../lib/audio-controls-context");
+    const { StationProvider, useStation } =
+        await import("../../lib/station/station-context");
+    const { StationGroupGuard } =
+        await import("../../lib/station/StationGroupGuard");
+    const root = createRoot(document.createElement("div"));
+    const useSnapshot = () => ({
+        state: useAudioState(),
+        controls: useAudioControls(),
+        status: usePlaybackStatus(),
+        station: useStation(),
+    });
+    const probe: { current?: ReturnType<typeof useSnapshot> } = {};
+    // Automatic Match Vibe asks at the last queue entry, like the player does.
+    function Probe() {
+        const snapshot = useSnapshot();
+        useEffect(() => {
+            probe.current = snapshot;
+        });
+        const { currentTrack, currentIndex, queue } = snapshot.state;
+        const { startVibeMode } = snapshot.controls;
+        const isLast =
+            Boolean(currentTrack) && currentIndex === queue.length - 1;
+        useEffect(() => {
+            if (isLast) void startVibeMode({ automatic: true });
+        }, [isLast, startVibeMode]);
+        return null;
+    }
+    const nest = (...providers: ((children: ReactNode) => ReactNode)[]) =>
+        providers.reduceRight<ReactNode>(
+            (children, wrap) => wrap(children),
+            [
+                createElement(StationGroupGuard, { key: "guard" }),
+                createElement(Probe, { key: "probe" }),
+            ],
+        );
+    const render = () =>
+        act(async () =>
+            root.render(
+                nest(
+                    (children) =>
+                        createElement(
+                            AudioStateProvider,
+                            { userId: "alice" },
+                            children,
+                        ),
+                    (children) =>
+                        createElement(AudioPlaybackProvider, null, children),
+                    (children) =>
+                        createElement(AudioControlsProvider, null, children),
+                    (children) =>
+                        createElement(StationProvider, null, children),
+                ),
+            ),
+        );
+    const read = () => {
+        assert.ok(probe.current);
+        return probe.current;
+    };
+    await render();
+    return { read, render, unmount: () => act(async () => root.unmount()) };
+}
+
+let view: Awaited<ReturnType<typeof createStation>>;
+const queueIds = () => view.read().state.queue.map((item) => item.id);
+const status = () => view.read().station.status;
+const settle = () => act(async () => void (await wait(5)));
+/** Run one player or station action and let its effects finish. */
+async function run(action: (now: ReturnType<typeof view.read>) => unknown) {
+    await act(async () => void action(view.read()));
+    await settle();
+}
+async function skip(times: number) {
+    for (let count = 0; count < times; count += 1) {
+        await run(({ controls }) => controls.next());
+    }
+}
+/** Answer one request with songs and later ones with nothing. */
+function answerOnce(tracks: Track[]) {
+    answer = async () => {
+        answer = async () => reply([]);
+        return reply(tracks);
+    };
+}
+/** Start a station that plays `count` songs named a0, a1 and so on. */
+async function startStation(count = 10) {
+    answerOnce(songs("a", count));
+    await run(({ station }) => station.start());
+}
+/** Hold the next answers back until the test releases them. */
+function holdAnswers() {
+    const releases: ((value: Reply) => void)[] = [];
+    answer = () => new Promise((resolve) => releases.push(resolve));
+    return (value: Reply) => act(async () => void releases.shift()?.(value));
+}
+
+beforeEach(async () => {
+    localStorage.clear();
+    session += 1;
+    group.isInGroup = false;
+    notices.length = 0;
+    vibe.mock.resetCalls();
+    next.mock.resetCalls();
+    answer = async () => reply([]);
+    view = await createStation();
+});
+afterEach(() => view.unmount());
+
+test("one press plays the station, and it refills at five upcoming songs", async () => {
+    await startStation();
+    assert.equal(status(), "playing");
+    assert.equal(view.read().state.currentTrack?.id, "a0");
+    assert.equal(view.read().status.isPlaying, true);
+    answer = async () => reply(songs("b", 10));
+    await skip(3);
+    assert.equal(next.mock.callCount(), 1);
+    await skip(1);
+    assert.equal(next.mock.callCount(), 2);
+    assert.equal(queueIds().length, 20);
+    assert.equal(view.read().state.currentTrack?.id, "a4");
+    const request = next.mock.calls[1].arguments[0];
+    assert.equal(request.recentTracks.length, 10);
+    assert.equal(request.recentTracks.at(-1)?.id, "a9");
+});
+
+test("a paused song stays paused after a refill", async () => {
+    await startStation();
+    const release = holdAnswers();
+    await skip(4);
+    await run(({ controls }) => controls.pause());
+    await release(reply(songs("b", 10)));
+    assert.equal(queueIds().length, 20);
+    assert.equal(view.read().status.isPlaying, false);
+    assert.equal(view.read().state.currentTrack?.id, "a4");
+});
+
+test("only one request runs, and a song added meanwhile keeps its place", async () => {
+    await startStation();
+    const release = holdAnswers();
+    await skip(5);
+    await run(({ controls }) => controls.addToQueue(song("mine")));
+    assert.equal(next.mock.callCount(), 2);
+    await release(reply(songs("b", 10)));
+    assert.deepEqual(queueIds().slice(9, 12), ["a9", "mine", "b0"]);
+    assert.equal(status(), "playing");
+});
+
+test("shuffle covers the songs that a refill adds", async () => {
+    await run(({ controls }) => controls.toggleShuffle());
+    await startStation();
+    answer = async () => reply(songs("b", 10));
+    await skip(4);
+    const { shuffleIndices, queue } = view.read().state;
+    assert.equal(queue.length, 20);
+    assert.equal(new Set(shuffleIndices).size, 20);
+    await skip(1);
+    assert.equal(view.read().state.isShuffle, true);
+});
+
+test("a reply after the queue was replaced changes nothing", async () => {
+    await startStation();
+    const release = holdAnswers();
+    await skip(4);
+    await run(({ controls }) => controls.playTracks(songs("album", 3)));
+    assert.equal(status(), "off");
+    assert.equal(next.mock.calls[1].arguments[1].aborted, true);
+    await release(reply(songs("b", 10)));
+    assert.deepEqual(queueIds(), ["album0", "album1", "album2"]);
+});
+
+test("music chosen while the station starts wins", async () => {
+    const release = holdAnswers();
+    await run(({ station }) => void station.start());
+    assert.equal(status(), "starting");
+    await run(({ controls }) => controls.playTrack(song("chosen")));
+    await release(reply(songs("a", 10)));
+    assert.equal(view.read().state.currentTrack?.id, "chosen");
+    assert.equal(
+        queueIds().some((id) => id.startsWith("a")),
+        false,
+    );
+    assert.equal(status(), "off");
+});
+
+const remote = songs("tidal:", 10, { streamSource: "tidal", tidalTrackId: 1 });
+
+test("a tuning change during the first load restarts the selection", async () => {
+    const release = holdAnswers();
+    await run(({ station }) => void station.start());
+    await run(({ station }) => station.retune("LIBRARY"));
+    await release(reply(remote));
+    assert.equal(view.read().state.currentTrack, null);
+    assert.equal(status(), "starting");
+    assert.equal(next.mock.callCount(), 2);
+    await release(reply(songs("a", 10)));
+    assert.equal(view.read().state.currentTrack?.id, "a0");
+    assert.equal(status(), "playing");
+});
+
+test("a start waits for an unsaved tuning change", async () => {
+    answerOnce(songs("a", 10));
+    let done = () => {};
+    await run(({ station }) => void (done = station.holdTuning()));
+    await run(({ station }) => void station.start());
+    assert.equal(next.mock.callCount(), 0);
+    await run(({ station }) => station.retune("LIBRARY"));
+    await run(() => done());
+    assert.equal(next.mock.callCount(), 1);
+    assert.equal(status(), "playing");
+});
+
+test("music chosen while a start waits for tuning wins", async () => {
+    let done = () => {};
+    await run(({ station }) => void (done = station.holdTuning()));
+    await run(({ station }) => void station.start());
+    await run(({ controls }) => controls.playTracks(songs("album", 3)));
+    await run(() => done());
+    assert.equal(next.mock.callCount(), 0);
+    assert.equal(view.read().state.currentTrack?.id, "album0");
+    assert.equal(status(), "off");
+});
+
+const audiobook = {
+    id: "book",
+    title: "Book",
+    author: "Author",
+    coverUrl: null,
+    duration: 60,
+};
+const podcast = {
+    id: "show:1",
+    title: "Episode",
+    podcastTitle: "Show",
+    coverUrl: null,
+    duration: 60,
+};
+type Controls = ReturnType<typeof view.read>["controls"];
+const restore = {
+    queue: songs("other", 2),
+    currentIndex: 1,
+    position: 30,
+    isShuffle: false,
+    shuffleOrder: [],
+};
+const endings: [string, (controls: Controls) => unknown][] = [
+    ["playing one of its own songs alone", (c) => c.playTrack(song("a3"))],
+    ["clearing the queue", (c) => c.clearQueue()],
+    ["an audiobook", (c) => c.playAudiobook(audiobook)],
+    ["a podcast", (c) => c.playPodcast(podcast)],
+    ["a queue from another device", (c) => c.restoreQueue(restore)],
+    ["Match Vibe", (c) => c.startVibeMode()],
+    ["song radio", (c) => c.setUpcoming(songs("radio", 3))],
+];
+for (const [name, action] of endings) {
+    test(`${name} ends the station`, async () => {
+        await startStation();
+        await run(({ controls }) => action(controls));
+        assert.equal(status(), "off");
+        assert.equal(localStorage.getItem(sessionKey), null);
+        await skip(3);
+        assert.equal(next.mock.callCount(), 1);
+    });
+}
+
+test("refills and tuning changes do not start another play", async () => {
+    await startStation();
+    const release = holdAnswers();
+    await skip(4);
+    const { playOccurrence } = view.read().state;
+    await release(reply(songs("b", 10)));
+    await run(({ station }) => station.retune("ALL"));
+    await release(reply(songs("c", 10)));
+    assert.equal(queueIds().at(-1), "c9");
+    assert.equal(view.read().state.playOccurrence, playOccurrence);
+});
+
+/** Where the player must start the selected entry. Null keeps its own rule. */
+const requestedStart = () => {
+    const { currentTrack, playOccurrence } = view.read().state;
+    return readPendingTrackStart({ trackId: currentTrack?.id, playOccurrence });
+};
+
+test("a song that follows itself starts from the beginning", async () => {
+    answerOnce([song("only"), song("only"), song("only"), song("else")]);
+    await run(({ station }) => station.start());
+    const first = view.read().state.playOccurrence;
+    await run(({ controls }) => controls.advanceQueue(null));
+    assert.equal(view.read().state.playOccurrence, first + 1);
+    assert.equal(requestedStart(), 0);
+    settlePendingTrackStart({ trackId: "only", playOccurrence: first + 1 });
+    await skip(1);
+    assert.equal(requestedStart(), 0);
+    await skip(1);
+    assert.equal(view.read().state.currentTrack?.id, "else");
+    assert.equal(requestedStart(), null);
+});
+
+test("a queued episode ends the station when it starts to play", async () => {
+    await startStation();
+    const show = { id: "show", title: "Show", coverUrl: null };
+    const episode = { id: "1", title: "Episode", duration: 60 } as Episode;
+    await run(({ controls }) => controls.playEpisodeNext(episode, show));
+    assert.equal(status(), "playing");
+    await skip(1);
+    assert.equal(view.read().state.playbackType, "podcast");
+    assert.equal(status(), "off");
+    assert.equal(localStorage.getItem(sessionKey), null);
+});
+
+test("a restored audiobook ends the station", async () => {
+    await startStation();
+    await run(({ state }) => {
+        state.setCurrentAudiobook(audiobook);
+        state.setPlaybackType("audiobook");
+    });
+    assert.equal(status(), "off");
+});
+
+test("Next, Play next and Play now keep the station running", async () => {
+    await startStation();
+    await run(({ controls }) => controls.playNext(song("soon")));
+    await run(({ controls }) => controls.playNow(song("now")));
+    await skip(1);
+    assert.equal(status(), "playing");
+});
+
+test("a tuning change replaces only station songs that did not play", async () => {
+    await startStation();
+    await skip(1);
+    // Even a station song belongs to the listener once they queue it.
+    await run(({ controls, state }) =>
+        controls.addToQueue(state.queue[0] as Track),
+    );
+    await run(({ controls }) => controls.playNext(song("mine")));
+    answer = async () => reply(songs("b", 10));
+    await run(({ station }) => station.retune("ALL"));
+    assert.deepEqual(queueIds().slice(0, 5), ["a0", "a1", "mine", "a0", "b0"]);
+    assert.equal(queueIds().length, 14);
+    assert.equal(view.read().state.currentTrack?.id, "a1");
+    // Songs that leave the queue are not reported as heard.
+    const reported = next.mock.calls[1].arguments[0].recentTracks;
+    assert.deepEqual(
+        reported.map((ref) => ref.id),
+        ["a0", "a1", "mine", "a0"],
+    );
+});
+
+test("a reply for the previous tuning is dropped", async () => {
+    await startStation();
+    const release = holdAnswers();
+    await skip(4);
+    await run(({ station }) => station.retune("ALL"));
+    assert.equal(next.mock.callCount(), 3);
+    await release(reply(songs("old", 10)));
+    await release(reply(songs("new", 10)));
+    assert.equal(
+        queueIds().some((id) => id.startsWith("old")),
+        false,
+    );
+    assert.equal(queueIds().at(-1), "new9");
+});
+
+test("choosing only the library drops upcoming remote songs at once", async () => {
+    answerOnce([
+        ...songs("a", 2),
+        ...songs("tidal:", 3, { streamSource: "tidal", tidalTrackId: 1 }),
+    ]);
+    await run(({ station }) => station.start());
+    const release = holdAnswers();
+    await run(({ station: live }) => live.retune("LIBRARY"));
+    assert.deepEqual(queueIds(), ["a0", "a1"]);
+    await release(reply(songs("b", 10)));
+    assert.deepEqual(queueIds().slice(0, 2), ["a0", "b0"]);
+});
+
+test("an exhausted station says so once, tries again later and blocks Match Vibe", async () => {
+    await startStation(3);
+    assert.equal(status(), "exhausted");
+    assert.equal(notices.length, 1);
+    const requests = next.mock.callCount();
+    await skip(2);
+    assert.equal(view.read().state.currentTrack?.id, "a2");
+    assert.equal(next.mock.callCount(), requests + 2);
+    assert.equal(notices.length, 1);
+    assert.equal(vibe.mock.callCount(), 0);
+    assert.deepEqual(queueIds(), ["a0", "a1", "a2"]);
+});
+
+test("Match Vibe returns after the station is turned off", async () => {
+    await startStation(3);
+    await skip(2);
+    await run(({ station }) => station.stop());
+    assert.deepEqual(queueIds().slice(0, 1), ["a2"]);
+    assert.equal(vibe.mock.callCount(), 1);
+});
+
+test("a failed refill waits for the next song", async () => {
+    await startStation();
+    answer = () =>
+        Promise.reject(Object.assign(new Error("refused"), { status: 400 }));
+    await skip(4);
+    assert.equal(status(), "failed");
+    assert.equal(next.mock.callCount(), 2);
+    answer = async () => reply(songs("b", 10));
+    await run(({ controls }) => controls.addToQueue(song("mine")));
+    assert.equal(next.mock.callCount(), 2);
+    await skip(1);
+    assert.equal(status(), "playing");
+    assert.equal(queueIds().length, 21);
+});
+
+test("the station refuses to start in a group", async () => {
+    localStorage.setItem(pendingGroupKey, "1");
+    await run(({ station }) => station.start());
+    assert.equal(next.mock.callCount(), 0);
+    assert.equal(status(), "off");
+    assert.equal(notices.length, 1);
+});
+
+test("joining a group ends the station", async () => {
+    await startStation();
+    group.isInGroup = true;
+    await view.render();
+    // The guard reads the group on its next render.
+    await run(({ controls }) => controls.pause());
+    assert.equal(status(), "off");
+    assert.equal(queueIds().length, 10);
+});
+
+async function reload(change?: () => void) {
+    await view.unmount();
+    change?.();
+    view = await createStation();
+}
+
+test("a reload continues the station", async () => {
+    await startStation();
+    await reload();
+    assert.equal(status(), "playing");
+    answer = async () => reply(songs("b", 10));
+    await skip(4);
+    assert.equal(queueIds().length, 20);
+});
+
+test("a restored queue without station songs ends the station", async () => {
+    await startStation();
+    await run(({ state }) => state.setQueue(songs("a", 10)));
+    assert.equal(status(), "off");
+    assert.equal(localStorage.getItem(sessionKey), null);
+});
+
+test("signing out ends the station", async () => {
+    await startStation();
+    assert.notEqual(localStorage.getItem(sessionKey), null);
+    await reload(() => undefined);
+    assert.equal(status(), "playing");
+    session += 1;
+    await view.unmount();
+    assert.equal(localStorage.getItem(sessionKey), null);
+    view = await createStation();
+    assert.equal(status(), "off");
+});
