@@ -9,9 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Vibe Map.** Alchemy ingredients can be set to **More like** or **Less like**, so a blend can steer away from a sound. `Add to blend` in the Travel panel starts a blend without a keyboard. `POST /api/vibe/alchemy` accepts an optional `directions` array and lists every track without vibe data in `missingTrackIds`.
+
 ### Changed
 
 ### Fixed
+
+- `POST /api/vibe/alchemy` rounds a fractional `limit` down and uses the default when `limit` is not a number.
 
 ## [2.8.0] - 2026-12-21
 
