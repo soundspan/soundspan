@@ -34,7 +34,9 @@ const prisma = {
         findUnique: jest.fn(),
         upsert: jest.fn(),
         deleteMany: jest.fn(),
+        findMany: jest.fn(),
     },
+    track: { findMany: jest.fn() },
 };
 
 const Prisma = {
@@ -46,6 +48,11 @@ jest.mock("../../utils/db", () => ({
     Prisma,
 }));
 
+const mockLoadAccess = jest.fn();
+jest.mock("../../services/remoteLibrary/providers", () => ({
+    loadRemoteLibraryAccess: (userId: string) => mockLoadAccess(userId),
+}));
+
 import router from "../playbackState";
 import { requireAuth } from "../../middleware/auth";
 import { playbackStateLimiter } from "../../middleware/rateLimiter";
@@ -54,6 +61,8 @@ import { prisma as prismaClient, Prisma as PrismaClient } from "../../utils/db";
 const mockFindUnique = prismaClient.playbackState.findUnique as jest.Mock;
 const mockUpsert = prismaClient.playbackState.upsert as jest.Mock;
 const mockDeleteMany = prismaClient.playbackState.deleteMany as jest.Mock;
+const mockFindSnapshots = prismaClient.playbackState.findMany as jest.Mock;
+const mockFindTracks = prismaClient.track.findMany as jest.Mock;
 
 function getHandler(method: "get" | "post" | "delete", path: string) {
     const handlers = getRouteHandlers(method, path);
@@ -800,6 +809,173 @@ describe("playbackState routes runtime", () => {
         expect(errorRes.statusCode).toBe(500);
         expect(errorRes.body).toEqual({
             error: "Failed to delete playback state",
+        });
+    });
+});
+
+describe("saving a queue for another device", () => {
+    const save = (body: Record<string, unknown>) =>
+        request(createRuntimeApp())
+            .post("/")
+            .set("X-Playback-Device-Id", "desktop")
+            .send({ playbackType: "track", trackId: "a", ...body });
+    const written = () => mockUpsert.mock.calls[0][0];
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+        mockFindUnique.mockReset();
+        mockUpsert.mockReset().mockResolvedValue({});
+    });
+
+    it("records playback while the device plays", async () => {
+        await save({ isPlaying: true });
+        expect(written().update.lastPlayedAt).toBeInstanceOf(Date);
+        expect(written().create.lastPlayedAt).toBeInstanceOf(Date);
+        expect(mockFindUnique).not.toHaveBeenCalled();
+    });
+
+    it("records the pause that ends playback", async () => {
+        mockFindUnique.mockResolvedValueOnce({
+            isPlaying: true,
+            lastPlayedAt: new Date(0),
+        });
+        await save({ isPlaying: false });
+        expect(written().update.lastPlayedAt.getTime()).toBeGreaterThan(0);
+    });
+
+    it.each([
+        ["an idle tab", { isPlaying: false, lastPlayedAt: new Date(0) }],
+        ["a copied legacy row", { isPlaying: true, lastPlayedAt: null }],
+        ["a first save", null],
+    ])("keeps the stored playback time for %s", async (_name, stored) => {
+        mockFindUnique.mockResolvedValueOnce(stored);
+        await save({ isPlaying: false });
+        expect(written().update).not.toHaveProperty("lastPlayedAt");
+        expect(written().create).not.toHaveProperty("lastPlayedAt");
+    });
+
+    it("clears the playback time while a group owns the queue", async () => {
+        await save({ isPlaying: true, listenTogether: true });
+        expect(written().update.lastPlayedAt).toBeNull();
+        expect(written().create.lastPlayedAt).toBeNull();
+    });
+
+    it("stores a shuffle order only when it matches the filtered queue", async () => {
+        const queue = [{ id: "a" }, { id: "b" }];
+        await save({ queue, shuffleOrder: [1, 0] });
+        expect(written().update.shuffleOrder).toEqual([1, 0]);
+
+        mockUpsert.mockClear();
+        await save({
+            queue: [{ id: "a" }, { title: "dropped" }, { id: "b" }],
+            shuffleOrder: [2, 0, 1],
+        });
+        expect(written().update.shuffleOrder).toBe(
+            (PrismaClient as any).DbNull,
+        );
+
+        mockUpsert.mockClear();
+        await save({ queue });
+        expect(written().update.shuffleOrder).toBe(
+            (PrismaClient as any).DbNull,
+        );
+
+        mockUpsert.mockClear();
+        await save({ shuffleOrder: [0] });
+        expect(written().update).not.toHaveProperty("shuffleOrder");
+    });
+});
+
+describe("continuing from another device", () => {
+    const lookup = (deviceId?: string) => {
+        const pending = request(createRuntimeApp()).get("/continue");
+        return deviceId === undefined
+            ? pending
+            : pending.set("X-Playback-Device-Id", deviceId);
+    };
+    const snapshot = (queue: Record<string, unknown>[]) => ({
+        playbackType: "track",
+        trackId: queue[0].id,
+        queue,
+        currentIndex: 0,
+        currentTime: 42,
+        isShuffle: false,
+        shuffleOrder: null,
+        lastPlayedAt: new Date(),
+    });
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+        mockFindSnapshots.mockReset().mockResolvedValue([]);
+        mockFindTracks.mockReset().mockResolvedValue([]);
+        mockLoadAccess.mockReset().mockResolvedValue({
+            providers: { tidal: false, youtube: false },
+        });
+    });
+
+    it("limits and authenticates the lookup before it runs", () => {
+        const handlers = getRouteHandlers("get", "/continue");
+        expect(handlers[0]).toBe(playbackStateLimiter);
+        expect(handlers[1]).toBe(requireAuth);
+    });
+
+    it.each([undefined, "  ", "legacy", "legacy-4"])(
+        "rejects the device identifier %p",
+        async (deviceId) => {
+            const response = await lookup(deviceId);
+            expect(response.status).toBe(400);
+            expect(mockFindSnapshots).not.toHaveBeenCalled();
+        },
+    );
+
+    it("resolves every entry in one lookup and changes no stored state", async () => {
+        mockFindSnapshots.mockResolvedValue([
+            snapshot([
+                { id: "gone", title: "Gone", duration: 200 },
+                {
+                    id: "tidal:7",
+                    title: "Hi-res",
+                    duration: 200,
+                    streamSource: "tidal",
+                    tidalTrackId: 7,
+                },
+                { id: "gone", title: "Gone", duration: 200 },
+            ]),
+        ]);
+        const response = await lookup("phone");
+        expect(response.body).toMatchObject({
+            status: "available",
+            snapshot: {
+                currentTime: 42,
+                items: [
+                    { availability: "removed" },
+                    { availability: "provider_unavailable" },
+                    { availability: "removed" },
+                ],
+            },
+        });
+        expect(mockFindTracks).toHaveBeenCalledTimes(1);
+        expect(mockFindTracks.mock.calls[0][0].where.id).toEqual({
+            in: ["gone"],
+        });
+        expect(mockLoadAccess).toHaveBeenCalledWith("u1");
+        expect(mockUpsert).not.toHaveBeenCalled();
+        expect(mockDeleteMany).not.toHaveBeenCalled();
+    });
+
+    it("answers without a snapshot when nothing qualifies", async () => {
+        const response = await lookup("phone");
+        expect(response.status).toBe(200);
+        expect(response.body).toEqual({ status: "none" });
+        expect(mockFindTracks).not.toHaveBeenCalled();
+    });
+
+    it("returns a sanitized error when the lookup fails", async () => {
+        mockFindSnapshots.mockRejectedValue(new Error("db down"));
+        const response = await lookup("phone");
+        expect(response.status).toBe(500);
+        expect(response.body).toEqual({
+            error: "Failed to find a queue to continue",
         });
     });
 });
