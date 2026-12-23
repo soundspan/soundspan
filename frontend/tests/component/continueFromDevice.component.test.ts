@@ -362,6 +362,12 @@ test("Home shows the row only for an empty player with a queue to continue", asy
     for (let render = 0; render < 5; render += 1) await page.render();
     await settleQuery();
     assert.equal(lookup.mock.callCount(), 1);
+    const row = document.querySelector("button");
+    row?.focus();
+    await act(async () => row?.click());
+    assert.equal(hasDialog(), true);
+    await press("Cancel");
+    assert.equal(document.activeElement === row, true);
     await act(async () => page.read().controls.playTracks([item("x").track]));
     assert.equal(text(), "");
 
