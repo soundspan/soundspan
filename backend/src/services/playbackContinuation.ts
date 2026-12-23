@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "../utils/db";
 import { TRACK_VISIBLE_WHERE } from "../utils/librarySorting";
+import { loadPlayablePeerIds } from "./playbackAvailability";
 import {
     chooseContinuation,
     clampContinuationPosition,
@@ -103,16 +104,23 @@ async function loadProviders(
     return (await loadRemoteLibraryAccess(userId)).providers;
 }
 
+async function loadPeers(
+    tracks: readonly SavedTrack[],
+): Promise<ReadonlySet<string>> {
+    return tracks.some(isCatalogTrack) ? loadPlayablePeerIds() : new Set();
+}
+
 async function resolveSnapshot(
     userId: string,
     queue: SavedMusicQueue,
 ): Promise<ContinuationSnapshot> {
-    const [catalog, providers] = await Promise.all([
+    const [catalog, providers, playablePeerIds] = await Promise.all([
         loadCatalogTracks(queue.tracks),
         loadProviders(userId, queue.tracks),
+        loadPeers(queue.tracks),
     ]);
     const items = queue.tracks.map((track) =>
-        resolveContinuationItem(track, catalog, providers),
+        resolveContinuationItem(track, catalog, providers, playablePeerIds),
     );
     return {
         lastPlayedAt: queue.lastPlayedAt.toISOString(),

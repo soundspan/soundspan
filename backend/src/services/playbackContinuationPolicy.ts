@@ -243,6 +243,7 @@ function savedDisplay(track: SavedTrack) {
 function resolveCatalogItem(
     track: SavedTrack,
     row: UnifiedLocalTrackRecord | undefined,
+    playablePeerIds: ReadonlySet<string>,
 ): ContinuationItem {
     if (!row) {
         const peer = savedTrackSource(track) === "peer";
@@ -260,11 +261,14 @@ function resolveCatalogItem(
     const current = normalizeLocalTrack(row);
     const federated = row.origin === "FEDERATED";
     const mediaSource = federated ? ("peer" as const) : ("local" as const);
+    const { peer } = current;
+    // An active peer still cannot stream without federation, address and token.
+    const online = peer !== undefined && playablePeerIds.has(peer.id);
     return {
-        availability:
-            federated && !current.peer?.online ? "peer_offline" : "available",
+        availability: federated && !online ? "peer_offline" : "available",
         track: {
             ...current,
+            ...(peer ? { peer: { ...peer, online } } : {}),
             itemType: "track",
             source: federated ? "federated" : "local",
             mediaSource,
@@ -321,10 +325,11 @@ export function resolveContinuationItem(
     track: SavedTrack,
     catalog: ReadonlyMap<string, UnifiedLocalTrackRecord>,
     providers: ContinuationProviders,
+    playablePeerIds: ReadonlySet<string>,
 ): ContinuationItem {
     const source = savedTrackSource(track);
     if (source === "tidal") return resolveTidalItem(track, providers);
     if (source === "youtube" || source === "youtube-direct")
         return resolveYouTubeItem(track, source, providers);
-    return resolveCatalogItem(track, catalog.get(track.id));
+    return resolveCatalogItem(track, catalog.get(track.id), playablePeerIds);
 }

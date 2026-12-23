@@ -54,6 +54,11 @@ jest.mock("../../services/remoteLibrary/providers", () => ({
     loadRemoteLibraryAccess: (userId: string) => mockLoadAccess(userId),
 }));
 
+const mockLoadPlayablePeerIds = jest.fn(async () => new Set<string>());
+jest.mock("../../services/playbackAvailability", () => ({
+    loadPlayablePeerIds: () => mockLoadPlayablePeerIds(),
+}));
+
 import router from "../playbackState";
 import { resolveLastPlayedAt } from "../playbackStateRequest";
 import { requireAuth } from "../../middleware/auth";
@@ -1019,6 +1024,7 @@ describe("continuing from another device", () => {
             in: ["gone"],
         });
         expect(mockLoadAccess).toHaveBeenCalledWith("u1");
+        expect(mockLoadPlayablePeerIds).toHaveBeenCalledTimes(1);
         expect(mockUpsert).not.toHaveBeenCalled();
         expect(mockDeleteMany).not.toHaveBeenCalled();
     });
