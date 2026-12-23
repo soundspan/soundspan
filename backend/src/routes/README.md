@@ -128,7 +128,10 @@ route file is intentionally incremental (per touched file), not a big-bang.
 | `backend/src/routes/tidalStreaming.ts`     | `/api/tidal-streaming` uses [listener credentials](../services/tidalCredentials.ts) for sign-in, status, search, matching and streams. The [stream abort binding](../utils/streamAbort.ts) also serves Subsonic playback. |
 | `backend/src/routes/trackMappings.ts`      | `/api/track-mappings`                                                                                 |
 | `backend/src/routes/vibe.ts`               | `/api/vibe`                                                                                           |
+| `backend/src/routes/vibeAlchemy.ts`        | Alchemy blend handler for `POST /api/vibe/alchemy` in `vibe.ts`; not a router                         |
+| `backend/src/routes/vibeAlchemyRequest.ts` | Alchemy request validation: permissive without `directions`, strict with them; not a router           |
 | `backend/src/routes/vibeJourneyRequest.ts` | Shared request-validation helper; not a router                                                        |
+| `backend/src/routes/vibeTrackPayload.ts`   | Shared nearest-track response mapping for the vibe routes; not a router                               |
 | `backend/src/routes/webhooks.ts`           | `/api/webhooks`                                                                                       |
 | `backend/src/routes/youtube.ts`            | `/api/youtube`                                                                                        |
 | `backend/src/routes/youtubeMusic.ts`       | `/api/ytmusic`                                                                                        |

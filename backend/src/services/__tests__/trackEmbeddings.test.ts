@@ -368,6 +368,17 @@ describe("findNearestToEmbedding", () => {
             5,
         ]);
     });
+
+    it("searches a supplied space without resolving the active one", async () => {
+        mockRunAnnQuery.mockResolvedValue([]);
+
+        await findNearestToEmbedding([0.1, 0.2], 5, [], "space-seeds");
+
+        const query = mockRunAnnQuery.mock.calls[0][0];
+        expect(query.values).toContain("space-seeds");
+        expect(query.values).not.toContain("space-active");
+        expect(mockGetActiveSpace).not.toHaveBeenCalled();
+    });
 });
 
 describe("findNearestAmongTracks", () => {

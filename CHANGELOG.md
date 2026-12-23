@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `POST /api/plays` accepts a `playId`, so retries never duplicate a play or its scrobble. `POST /api/plays/{playId}/complete` marks a finished listen and scrobbles it once. A `playId` request can carry the original `playedAt` time.
 - `GET /api/library/tracks/{id}/stream` accepts `recordPlay=client` from clients that log their own plays.
+- **Vibe Map.** Alchemy ingredients can be set to **More like** or **Less like**, so a blend can steer away from a sound. `Add to blend` in the Travel panel starts a blend without a keyboard. `POST /api/vibe/alchemy` accepts an optional `directions` array and lists every track without vibe data in `missingTrackIds`.
 
 ### Changed
 
@@ -22,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The stored play history keeps each song's title, artist and album after the track is deleted, a peer is removed or an unused streaming track is cleaned up.
 - `HEAD` requests to the stream endpoint record no play.
 - Songs played with the screen locked count and scrobble when they were heard long enough.
+- `POST /api/vibe/alchemy` converts `limit` to a whole number: `"12"` counts as 12 and 7.9 as 7. A value that cannot be parsed as a number means the default of 20. A weight or track ID that cannot be converted answers 400 instead of 500. Tracks that cancel to nothing answer 422.
+- **Vibe Map.** Adding a track that is already in an Alchemy blend, or one over the limit of 10, keeps the blend results on screen. The weight sliders and `Play blend` have larger touch targets.
 - **Security.** The vibe provider and the All-in-One image ship transformers 5.27.1, which fixes CVE-2026-145808. Soundspan never runs the affected `transformers serve` command. The Prisma command-line tool resolves mysql2 3.27.0, which fixes CVE-2026-139877. Soundspan does not use MySQL.
 
 ## [2.8.0] - 2026-12-21
