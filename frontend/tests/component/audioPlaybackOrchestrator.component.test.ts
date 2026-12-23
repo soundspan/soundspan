@@ -2450,6 +2450,7 @@ test("keeps the chosen music route when sign-in resolves during a track", async 
     assert.equal(engine.loadCalls.length, 1);
     assert.deepEqual(playbackCalls.setStreamProfile.at(-1), {
         mode: "direct",
+        trackId: first.id,
         sourceType: "ytmusic",
         codec: "AAC",
         bitrateKbps: null,
@@ -2468,6 +2469,7 @@ test("keeps the chosen music route when sign-in resolves during a track", async 
     );
     assert.deepEqual(playbackCalls.setStreamProfile.at(-1), {
         mode: "direct",
+        trackId: next.id,
         sourceType: "ytmusic",
         codec: "AAC",
         bitrateKbps: null,
@@ -2521,6 +2523,7 @@ test("lets the engine detect the format of preloaded peer audio", async () => {
     assert.equal(engine.preloadCalls[0]?.format, undefined);
     assert.deepEqual(playbackCalls.setStreamProfile.at(-1), {
         mode: "direct",
+        trackId: "track-1",
         sourceType: "local",
         codec: "MP3",
         bitrateKbps: null,
@@ -3772,6 +3775,7 @@ test("a saved track plays from this device and shares its URL with preload", asy
     assert.deepEqual(published, [
         {
             mode: "direct",
+            trackId: "track-1",
             sourceType: "device",
             codec: "FLAC",
             bitrateKbps: 900,

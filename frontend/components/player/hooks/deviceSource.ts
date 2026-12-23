@@ -20,12 +20,13 @@ const SAVED_CODECS: Record<string, string> = {
     wav: "WAV",
 };
 
-function describeCopy({
-    format,
-    bitrateKbps,
-}: DeviceSource): PlaybackStreamProfile {
+function describeCopy(
+    trackId: string,
+    { format, bitrateKbps }: DeviceSource,
+): PlaybackStreamProfile {
     return {
         mode: "direct",
+        trackId,
         sourceType: "device",
         codec: SAVED_CODECS[format ?? ""] ?? null,
         bitrateKbps,
@@ -42,11 +43,11 @@ export function loadPlaybackSource(
     autoplay: boolean,
 ): PlaybackStreamProfile | null {
     const lookup = trackId ? deviceFileUrls.lookup(trackId) : null;
-    if (lookup?.status === "ready") {
+    if (trackId && lookup?.status === "ready") {
         const { url, format } = lookup.source;
         audioEngine.load(url, autoplay, format);
         deviceFileUrls.hold("loaded", trackId);
-        return describeCopy(lookup.source);
+        return describeCopy(trackId, lookup.source);
     }
     audioEngine.load(server.url, autoplay, server.format);
     deviceFileUrls.hold("loaded", null);

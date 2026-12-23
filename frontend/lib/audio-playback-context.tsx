@@ -51,6 +51,8 @@ import {
 /** Direct stream hints for the active load. The engine keeps the URL private. */
 export interface PlaybackStreamProfile {
     mode: "direct";
+    /** The track that this source belongs to. A new selection has none yet. */
+    trackId: string;
     /** "device" is a saved copy. It plays without the server. */
     sourceType: "local" | "peer" | "tidal" | "ytmusic" | "device" | "unknown";
     codec: string | null;

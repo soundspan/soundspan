@@ -5,6 +5,7 @@ import {
     type Track,
 } from "@/lib/audio-context";
 import type { PlaybackStreamProfile } from "@/lib/audio-playback-context";
+import { useAuth } from "@/lib/auth-context";
 import { queryKeys } from "@/lib/queryKeys";
 import { PROVIDER_STATUS_POSITIVE_TTL_MS } from "@/lib/providerStatus";
 import { useProviderStatus } from "./useProviderStatus";
@@ -36,8 +37,8 @@ export interface LocalTrackQuality {
     sampleRate: number | null;
     /** Bit depth (e.g. 16, 24, 32) */
     bitDepth: number | null;
-    /** Whether the format is lossless */
-    lossless: boolean;
+    /** Whether the format is lossless. Null when nothing proves it. */
+    lossless: boolean | null;
 }
 
 /** Map raw music-metadata codec names to short friendly labels */
@@ -132,11 +133,11 @@ function sourceTarget(
     access: ReturnType<typeof useProviderStatus>,
     profile: PlaybackStreamProfile | null,
 ): Target | null {
-    // A saved copy describes itself. The server's file does not play.
-    if (!track || !access.userId || profile?.sourceType === "device") {
-        return null;
-    }
-    const loaded = profile?.youtube;
+    // Until the player chose a source, it can still be a saved copy. A copy
+    // describes itself, and the server's file does not play.
+    if (!track || !access.userId || !profile) return null;
+    if (profile.sourceType === "device") return null;
+    const loaded = profile.youtube;
     const { available, isStatusResolved, checkedAt, status } = access;
     const { streamSource, tidalTrackId, youtubeVideoId, id } = track;
     if (streamSource === "youtube") {
@@ -155,8 +156,6 @@ function sourceTarget(
         return { source: "tidal", id: tidalTrackId, checkedAt };
     }
     if (streamSource && streamSource !== "peer") return null;
-    // Until the source is chosen it can still be a saved copy.
-    if (!streamSource && !profile) return null;
     return id && !id.startsWith("lastfm-") ? { source: "local", id } : null;
 }
 
@@ -363,7 +362,17 @@ export function resolvePlaybackQualityBadgeFromStreamSource(
     });
 }
 
-const LOSSLESS_COPIES = ["FLAC", "WAV"];
+/**
+ * Formats that settle the question. An M4A or OGG container can hold lossy or
+ * lossless audio.
+ */
+const COPY_IS_LOSSLESS: Record<string, boolean | undefined> = {
+    FLAC: true,
+    WAV: true,
+    MP3: false,
+    AAC: false,
+    Opus: false,
+};
 
 /** Quality of the saved copy that plays, or null for a stream. */
 function readSavedQuality(
@@ -376,7 +385,7 @@ function readSavedQuality(
         bitrate: profile.bitrateKbps,
         sampleRate: null,
         bitDepth: null,
-        lossless: LOSSLESS_COPIES.includes(codec),
+        lossless: COPY_IS_LOSSLESS[codec] ?? null,
     };
 }
 
@@ -384,17 +393,19 @@ function readSavedQuality(
 export function useStreamBitrate() {
     const { currentTrack, playbackType } = useAudioState();
     const { streamProfile } = usePlaybackStatus();
+    const { user } = useAuth();
     const track = playbackType === "track" ? currentTrack : null;
     const source = track?.streamSource;
+    // The profile of the previous selection stays until the next one loads.
+    const profile =
+        track && streamProfile?.trackId === track.id ? streamProfile : null;
     const access = useProviderStatus(source === "tidal" ? "tidal" : "youtube", {
         enabled: source === "youtube" || source === "tidal",
         recheckKey: track?.id,
     });
-    const target = sourceTarget(track, access, streamProfile);
+    const target = sourceTarget(track, access, profile);
     const direct =
-        !source &&
-        streamProfile?.sourceType === "local" &&
-        streamProfile.mode === "direct";
+        !source && profile?.sourceType === "local" && profile.mode === "direct";
     const reading = useQuality(access.userId, target);
     const playback = useQuality(
         access.userId,
@@ -405,15 +416,17 @@ export function useStreamBitrate() {
     const bitrate = reading?.bitrate ?? null;
     const codec = reading?.codec ?? null;
     const tidalQuality = reading?.tidalQuality ?? null;
-    const localQuality =
-        readSavedQuality(streamProfile) ?? reading?.localQuality ?? null;
+    const savedQuality = readSavedQuality(profile);
+    const localQuality = savedQuality ?? reading?.localQuality ?? null;
     const effective = resolveEffectiveLocalPlaybackQuality({
         sourceQuality: localQuality,
         playbackQuality: playback?.localQuality ?? null,
-        streamProfile: direct ? streamProfile : null,
+        streamProfile: direct ? profile : null,
     });
+    // Without a server the account is unlocked, but not signed in.
+    const canShowCopy = Boolean(user?.id && savedQuality);
     const qualityBadge =
-        track && access.userId
+        track && (access.userId || canShowCopy)
             ? resolvePlaybackQualityBadge({
                   streamSource: source,
                   tidalQuality,
@@ -422,5 +435,12 @@ export function useStreamBitrate() {
                   bitrate,
               })
             : null;
-    return { bitrate, codec, tidalQuality, localQuality, qualityBadge };
+    return {
+        bitrate,
+        codec,
+        tidalQuality,
+        localQuality,
+        qualityBadge,
+        sourceType: profile?.sourceType ?? null,
+    };
 }
