@@ -93,12 +93,17 @@ function heardSince(
         : 0;
 }
 
-/** Credits playback from the last trusted position up to this one. */
+/**
+ * Credits playback from the last trusted position up to this one. The Web
+ * Audio clock runs on past the end of the song when the end timer is late, so
+ * positions stop at the duration.
+ */
 function creditPosition(
     current: PlaySessionState,
-    positionSec: number,
+    reportedSec: number,
     { atMs, durationSec }: { atMs: number; durationSec: number | null },
 ): PlaySessionStep {
+    const positionSec = Math.min(reportedSec, durationSec ?? reportedSec);
     const gainedSec = heardSince(current.last, positionSec, atMs);
     const heardSec = current.heardSec + gainedSec;
     const started = current.started || gainedSec > 0;

@@ -3656,3 +3656,18 @@ test("selecting the playing song again on a locked screen counts both plays", as
         ],
     );
 });
+
+test("a seek keeps its target as the baseline while Howler pauses inside it", async () => {
+    await startFrozenPlayback();
+    playSeconds(1, 5);
+    engine.emit("positionleave", { timeSec: 5 });
+    engine.playing = false;
+    engine.actualCurrentTime = 60;
+    engine.emit("seek", { timeSec: 60 });
+    engine.playing = true;
+    freeze(120);
+    selectIndex(1);
+    await flushAsync();
+
+    assert.deepEqual(apiCalls.completePlay, [apiCalls.logPlay[0].playId]);
+});

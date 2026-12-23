@@ -573,3 +573,16 @@ test("Web Audio detects a track that is near its end by position", (t) => {
     latest().position = 239.95;
     assert.equal(engine.hasTrackEnded(), true);
 });
+
+test("a seek is announced once, not again when Howler acknowledges it late", (t) => {
+    const { engine, events } = fixture(t);
+    engine.load(first, true);
+    latest().finishLoad();
+    latest().fire("play");
+    events.length = 0;
+
+    engine.seek(20);
+    latest()._sounds[0]._node.currentTime = 130;
+    latest().fire("seek");
+    assert.deepEqual(events, ["seek"]);
+});

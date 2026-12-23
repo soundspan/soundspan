@@ -644,11 +644,8 @@ class HowlerEngine {
         howl.on("pause", () => this.finishPlayback(howl, "pause"));
         howl.on("stop", () => this.finishPlayback(howl, "stop"));
         howl.on("end", () => this.finishPlayback(howl, "end"));
-        howl.on("seek", () => {
-            if (this.howl !== howl) return;
-            this.state.currentTime = this.getCurrentTime();
-            this.emit("seek", { time: this.state.currentTime });
-        });
+        // Howler's own seek event is not forwarded. It can arrive much later,
+        // and seek() has already announced every seek of this engine.
         howl.on("playerror", (_id, error) => {
             if (this.howl === howl && this.wantsPlayback)
                 this.handlePlayError(howl, error);

@@ -141,13 +141,19 @@ export function usePlayRecording({
         // No progress may follow a start or resume while the screen is locked.
         const onPlay = () =>
             observePosition(audioEngine.getActualCurrentTime());
-        const onLeave = () => playTracker.observe(sampleLeft());
+        // Howler pauses HTML audio inside a seek and resumes it afterward, so
+        // the state at the leave tells whether playback goes on.
+        let leftWhilePlaying = false;
+        const onLeave = () => {
+            leftWhilePlaying = audioEngine.isPlaying();
+            playTracker.observe(sampleLeft());
+        };
         const onSeek: AudioEngineEventHandler<"seek"> = (payload) =>
             playTracker.observe({
                 type: "seeked",
                 positionSec: payload.timeSec,
                 atMs: Date.now(),
-                isPlaying: isAudible() && audioEngine.isPlaying(),
+                isPlaying: isAudible() && leftWhilePlaying,
             });
 
         audioEngine.on("timeupdate", onPosition);

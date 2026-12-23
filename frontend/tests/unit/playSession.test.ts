@@ -367,3 +367,15 @@ test("a start that stalls credits nothing", () => {
     player.select("b", 2, 0);
     assert.equal(player.plays.length, 0);
 });
+
+test("a clock that runs on past the end credits only the song", () => {
+    const player = startedPlayer();
+    player.play(0, 10);
+    player.seek(10, 190);
+    player.pass(150);
+    player.tick(340, 0);
+    player.pause(340);
+    assert.equal(player.plays[0].completions, 0);
+    player.end();
+    assert.equal(player.plays[0].completions, 0);
+});
