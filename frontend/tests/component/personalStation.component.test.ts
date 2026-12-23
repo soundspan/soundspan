@@ -434,6 +434,24 @@ for (const [name, decide] of decisions) {
     });
 }
 
+const openings: [string, (now: ReturnType<typeof view.read>) => unknown][] = [
+    ["shuffle", ({ controls }) => controls.toggleShuffle()],
+    ["repeat", ({ controls }) => controls.toggleRepeat()],
+];
+for (const [name, open] of openings) {
+    test(`turning on ${name} after exhaustion starts no old song`, async () => {
+        await startStation(3);
+        await skip(2);
+        await run(({ controls }) => controls.advanceQueue(null));
+        assert.equal(status(), "exhausted");
+        const { playOccurrence } = view.read().state;
+        await run(open);
+        await settle();
+        assert.equal(view.read().state.currentTrack?.id, "a2");
+        assert.equal(view.read().state.playOccurrence, playOccurrence);
+    });
+}
+
 test("a song that is still playing is not cut off by late songs", async () => {
     const release = holdAnswers();
     await run(({ station }) => void station.start());

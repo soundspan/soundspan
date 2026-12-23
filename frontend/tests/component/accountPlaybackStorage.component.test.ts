@@ -1411,6 +1411,10 @@ test("Next with repeat one restarts the song as a new occurrence", async () => {
     await act(async () => player.read().state.setRepeatMode("one"));
     const before = player.read().state.playOccurrence;
     await act(async () => player.read().controls.next());
+    // The occurrence alone restarts the source. A pause would race the seek.
+    assert.equal(player.read().status.isPlaying, true);
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    assert.equal(player.read().status.isPlaying, true);
     assert.equal(player.read().state.currentIndex, 0);
     assert.equal(player.read().state.playOccurrence, before + 1);
     await act(async () => player.read().controls.next());

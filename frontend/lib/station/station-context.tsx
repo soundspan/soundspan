@@ -74,12 +74,15 @@ function useStationEngine(userId: string | undefined) {
     const [isStarting, setIsStarting] = useState(false);
     const [gate] = useState(createTuningGate);
     const applySources = useAppliedSources(userId);
+    const controls = useAudioControls();
+    const naturalEnd = useNaturalEnd(player, store.session, controls);
     const refill = useStationRefill({
         player,
         store,
         loader,
         isStarting,
         applySources,
+        onSupplied: naturalEnd.supply,
     });
     return {
         player,
@@ -90,6 +93,7 @@ function useStationEngine(userId: string | undefined) {
         isStarting,
         setIsStarting,
         applySources,
+        naturalEnd,
     };
 }
 
@@ -206,10 +210,9 @@ export function StationProvider({
     const start = useStationStart(engine, retunesRef);
     const retune = useStationRetune(engine, retunesRef);
     useEndOnSignOut();
-    const { player, store, refill, gate, isStarting } = engine;
+    const { store, refill, gate, naturalEnd, isStarting } = engine;
     const { session, current } = store;
     const { end, notice } = refill;
-    const naturalEnd = useNaturalEnd(player, session, controls);
 
     const stationControls = useMemo(
         () =>

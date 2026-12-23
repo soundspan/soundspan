@@ -78,7 +78,7 @@ async function settle(t: TestContext) {
 }
 
 async function load(t: TestContext, autoplay = false) {
-    t.mock.timers.enable({ apis: ["setTimeout"] });
+    t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
     const engine = new HowlerEngine();
     t.after(() => engine.destroy());
     const url = "https://stream.example/one.mp3";
@@ -115,4 +115,28 @@ test("a queued pause does not supersede an immediate resume", async (t) => {
     assert.equal(audio.paused, false);
     assert.equal(engine.isPlaying(), true);
     assert.equal(engine.getState().isPlaying, true);
+});
+
+test("a restart keeps reporting progress while Howler defers its resume", async (t) => {
+    const { engine, audio, events } = await load(t, true);
+    const positions: number[] = [];
+    engine.on("timeupdate", (data) => {
+        positions.push((data as { time: number }).time);
+    });
+    audio.currentTime = 6;
+    // The player seeks and asks for playback in one step.
+    engine.seek(0);
+    // Howler holds the sound paused until a later task.
+    assert.equal(engine.isPlaying(), false);
+    engine.play();
+    await settle(t);
+    assert.equal(audio.paused, false);
+    assert.equal(engine.isPlaying(), true);
+    assert.equal(engine.getState().isPlaying, true);
+    assert.equal(events.includes("pause"), false);
+    audio.currentTime = 1;
+    t.mock.timers.tick(250);
+    audio.currentTime = 1.25;
+    t.mock.timers.tick(250);
+    assert.deepEqual(positions.slice(-2), [1, 1.25]);
 });
