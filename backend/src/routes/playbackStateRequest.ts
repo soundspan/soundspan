@@ -8,7 +8,11 @@ const activitySchema = z.object({
     isPlaying: z.boolean().optional().catch(undefined),
     listenTogether: z.boolean().optional().catch(undefined),
 });
-const shuffleOrderSchema = z.object({ shuffleOrder: z.unknown().optional() });
+const queueDetailsSchema = z.object({
+    shuffleOrder: z.unknown().optional(),
+    mixedQueue: z.boolean().optional().catch(undefined),
+});
+const mediaIdSchema = z.string().min(1).nullable().catch(null);
 const receivingDeviceSchema = z
     .string()
     .trim()
@@ -26,15 +30,25 @@ export function parsePlaybackActivity(body: unknown): PlaybackActivity {
     return isPlaying ? "playing" : "paused";
 }
 
-/** Read a submitted shuffle order that matches the sanitized queue. */
-export function parseSavedShuffleOrder(
-    body: unknown,
-    queueLength: number,
-): number[] | null {
-    const parsed = shuffleOrderSchema.safeParse(body);
-    return parsed.success
-        ? parseShuffleOrder(parsed.data.shuffleOrder, queueLength)
-        : null;
+/** Read the shuffle order and mixed-media flag submitted with a sanitized queue. */
+export function parseSavedQueueDetails(body: unknown, queueLength: number) {
+    const parsed = queueDetailsSchema.safeParse(body);
+    const details = parsed.success ? parsed.data : {};
+    return {
+        shuffleOrder: parseShuffleOrder(details.shuffleOrder, queueLength),
+        isMixedQueue: details.mixedQueue ?? false,
+    };
+}
+
+/** Return the id of the current track, episode or book. */
+export function resolveMediaId(state: {
+    trackId?: unknown;
+    podcastId?: unknown;
+    audiobookId?: unknown;
+}): string | null {
+    return mediaIdSchema.parse(
+        state.trackId || state.podcastId || state.audiobookId || null,
+    );
 }
 
 /** Return the receiving device id, or null when it is absent or a shared legacy id. */

@@ -213,6 +213,47 @@ function testSelection() {
     });
 }
 
+function testConcurrentSaves() {
+    it("never replaces a personal save with the legacy copy", async () => {
+        await storeSnapshot("listener", "legacy", "local-2", 0);
+        const devices = Array.from({ length: 12 }, (_, i) => `race-${i}`);
+        await Promise.all(
+            devices.flatMap((device) => [
+                request(app)
+                    .get("/as/listener")
+                    .set("X-Playback-Device-Id", device)
+                    .expect(200),
+                save("listener", device, { isPlaying: true }).expect(200),
+            ]),
+        );
+        const rows = await prisma.playbackState.findMany({
+            where: { deviceId: { in: devices } },
+            select: { trackId: true },
+        });
+        expect(rows).toEqual(devices.map(() => ({ trackId: "local-1" })));
+    });
+
+    it("withdraws the offer when an idle tab saves another queue", async () => {
+        await save("listener", "desktop", { isPlaying: true }).expect(200);
+        await save("listener", "desktop", {
+            isPlaying: false,
+            trackId: "removed",
+            queue: queueOf("removed"),
+        }).expect(200);
+        const { body } = await continueFrom("listener", "phone");
+        expect(body).toEqual({ status: "none" });
+    });
+
+    it("does not offer a queue with episodes outside the saved part", async () => {
+        await save("listener", "desktop", {
+            isPlaying: true,
+            mixedQueue: true,
+        }).expect(200);
+        const { body } = await continueFrom("listener", "phone");
+        expect(body).toEqual({ status: "unsupported" });
+    });
+}
+
 function testSavedQueue() {
     it("offers a paused queue with its shuffle order and leaves the source row alone", async () => {
         await save("listener", "desktop", { isPlaying: true }).expect(200);
@@ -312,4 +353,5 @@ describeWithPostgres("continue playback on PostgreSQL", () => {
 
     testSelection();
     testSavedQueue();
+    testConcurrentSaves();
 });

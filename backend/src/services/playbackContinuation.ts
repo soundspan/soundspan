@@ -75,6 +75,7 @@ function loadRecentRows(userId: string, deviceId: string) {
             currentTime: true,
             isShuffle: true,
             shuffleOrder: true,
+            isMixedQueue: true,
             lastPlayedAt: true,
         },
     });

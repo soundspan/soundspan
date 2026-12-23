@@ -13,6 +13,8 @@ import {
 
 /** A saved queue is offered for one day after its last personal playback. */
 export const CONTINUE_WINDOW_MS = 24 * 60 * 60 * 1000;
+/** Largest queue a save keeps. */
+export const MAX_SAVED_QUEUE_ITEMS = 100;
 /** A position this close to the end restarts the same track. */
 export const CONTINUE_END_MARGIN_SECONDS = 5;
 
@@ -58,6 +60,7 @@ export interface SavedPlaybackRow {
     currentTime: number;
     isShuffle: boolean;
     shuffleOrder: unknown;
+    isMixedQueue: boolean;
     lastPlayedAt: Date | null;
 }
 
@@ -111,17 +114,21 @@ export function parseShuffleOrder(
     value: unknown,
     queueLength: number,
 ): number[] | null {
-    const parsed = z
-        .array(
-            z
-                .number()
-                .int()
-                .min(0)
-                .max(queueLength - 1),
-        )
-        .length(queueLength)
-        .safeParse(value);
-    if (!parsed.success || queueLength === 0) return null;
+    // Bound untrusted input before looking at its elements.
+    if (
+        !Array.isArray(value) ||
+        value.length !== queueLength ||
+        queueLength === 0 ||
+        queueLength > MAX_SAVED_QUEUE_ITEMS
+    )
+        return null;
+    const index = z
+        .number()
+        .int()
+        .min(0)
+        .max(queueLength - 1);
+    const parsed = z.array(index).safeParse(value);
+    if (!parsed.success) return null;
     return new Set(parsed.data).size === queueLength ? parsed.data : null;
 }
 
@@ -131,7 +138,7 @@ export function clampContinuationPosition(
     duration: number,
 ): number {
     if (!Number.isFinite(seconds) || seconds <= 0) return 0;
-    if (!Number.isFinite(duration) || duration <= 0) return seconds;
+    if (!Number.isFinite(duration) || duration <= 0) return 0;
     return seconds >= duration - CONTINUE_END_MARGIN_SECONDS ? 0 : seconds;
 }
 
@@ -153,9 +160,14 @@ function classifyRow(row: SavedPlaybackRow): RowKind {
     const parsed = savedQueueSchema.safeParse(row.queue);
     const items = parsed.success ? parsed.data : [];
     const tracks = items.filter(isSavedTrack);
-    if (row.playbackType !== "track" && tracks.length === 0)
+    if (
+        row.playbackType !== "track" &&
+        tracks.length === 0 &&
+        !row.isMixedQueue
+    )
         return { kind: "spoken" };
     if (
+        row.isMixedQueue ||
         row.playbackType !== "track" ||
         tracks.length !== items.length ||
         !row.trackId ||
@@ -173,6 +185,35 @@ function classifyRow(row: SavedPlaybackRow): RowKind {
             lastPlayedAt,
         },
     };
+}
+
+/** Current media and queue of a stored row or an incoming save. */
+export interface SnapshotIdentity {
+    mediaId: string | null;
+    /** Undefined when a save leaves the stored queue in place. */
+    queue: unknown;
+}
+
+const queueIdsSchema = z.array(z.object({ id: z.string() })).catch([]);
+
+function containsMedia(queue: unknown, mediaId: string | null): boolean {
+    if (!mediaId) return false;
+    return queueIdsSchema.parse(queue).some(({ id }) => id === mediaId);
+}
+
+/**
+ * Tell whether a paused save still describes the queue that was played. The
+ * saved window moves with the current entry, so whole queues are not compared.
+ */
+export function isSameListening(
+    stored: SnapshotIdentity,
+    saved: SnapshotIdentity,
+): boolean {
+    return (
+        (stored.mediaId !== null && stored.mediaId === saved.mediaId) ||
+        containsMedia(saved.queue, stored.mediaId) ||
+        containsMedia(stored.queue, saved.mediaId)
+    );
 }
 
 /** Choose the first recent music queue. Rows must be ordered by last playback, newest first. */

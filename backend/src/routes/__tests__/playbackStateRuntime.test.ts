@@ -33,6 +33,7 @@ const prisma = {
     playbackState: {
         findUnique: jest.fn(),
         upsert: jest.fn(),
+        createMany: jest.fn(),
         deleteMany: jest.fn(),
         findMany: jest.fn(),
     },
@@ -60,6 +61,7 @@ import { prisma as prismaClient, Prisma as PrismaClient } from "../../utils/db";
 
 const mockFindUnique = prismaClient.playbackState.findUnique as jest.Mock;
 const mockUpsert = prismaClient.playbackState.upsert as jest.Mock;
+const mockCreateMany = prismaClient.playbackState.createMany as jest.Mock;
 const mockDeleteMany = prismaClient.playbackState.deleteMany as jest.Mock;
 const mockFindSnapshots = prismaClient.playbackState.findMany as jest.Mock;
 const mockFindTracks = prismaClient.track.findMany as jest.Mock;
@@ -124,6 +126,7 @@ describe("playbackState routes runtime", () => {
         mockFindUnique.mockReset();
         mockUpsert.mockReset();
         mockDeleteMany.mockReset();
+        mockCreateMany.mockReset();
     });
 
     it("attaches the playback-state limiter before auth on every route", () => {
@@ -223,7 +226,7 @@ describe("playbackState routes runtime", () => {
         mockFindUnique
             .mockResolvedValueOnce(null)
             .mockResolvedValueOnce(legacyState);
-        mockUpsert.mockResolvedValueOnce({ id: "migrated" });
+        mockCreateMany.mockResolvedValueOnce({ count: 1 });
 
         const req = {
             user: { id: "u1" },
@@ -239,22 +242,19 @@ describe("playbackState routes runtime", () => {
         expect(mockFindUnique).toHaveBeenNthCalledWith(2, {
             where: { userId_deviceId: { userId: "u1", deviceId: "legacy" } },
         });
-        expect(mockUpsert).toHaveBeenCalledWith({
-            where: { userId_deviceId: { userId: "u1", deviceId: "mobile" } },
-            update: expect.objectContaining({
+        expect(mockCreateMany).toHaveBeenCalledWith({
+            data: expect.objectContaining({
+                userId: "u1",
+                deviceId: "mobile",
                 playbackType: "podcast",
                 queue: (PrismaClient as any).DbNull,
                 currentIndex: 1,
                 isPlaying: false,
                 currentTime: 45,
             }),
-            create: expect.objectContaining({
-                userId: "u1",
-                deviceId: "mobile",
-                isPlaying: false,
-                queue: (PrismaClient as any).DbNull,
-            }),
+            skipDuplicates: true,
         });
+        expect(mockUpsert).not.toHaveBeenCalled();
         expect(res.statusCode).toBe(200);
         expect(res.body).toBe(legacyState);
     });
@@ -276,11 +276,11 @@ describe("playbackState routes runtime", () => {
         mockFindUnique
             .mockResolvedValueOnce(null)
             .mockResolvedValueOnce(legacyState);
-        mockUpsert
+        mockCreateMany
             .mockRejectedValueOnce(
                 createForeignKeyError("PlaybackState_audiobookId_fkey"),
             )
-            .mockResolvedValueOnce({ id: "migrated-without-book" });
+            .mockResolvedValueOnce({ count: 1 });
 
         const res = createRes();
         await getState(
@@ -288,16 +288,33 @@ describe("playbackState routes runtime", () => {
             res,
         );
 
-        expect(mockUpsert).toHaveBeenCalledTimes(2);
-        expect(mockUpsert).toHaveBeenNthCalledWith(
+        expect(mockCreateMany).toHaveBeenCalledTimes(2);
+        expect(mockCreateMany).toHaveBeenNthCalledWith(
             2,
             expect.objectContaining({
-                update: expect.objectContaining({ audiobookId: null }),
-                create: expect.objectContaining({ audiobookId: null }),
+                data: expect.objectContaining({ audiobookId: null }),
             }),
         );
         expect(res.statusCode).toBe(200);
         expect(res.body).toBe(legacyState);
+    });
+
+    it("returns a personal save that lands before the legacy copy", async () => {
+        const personal = { deviceId: "mobile", trackId: "personal" };
+        mockFindUnique
+            .mockResolvedValueOnce(null)
+            .mockResolvedValueOnce({ userId: "u1", deviceId: "legacy" })
+            .mockResolvedValueOnce(personal);
+        mockCreateMany.mockResolvedValueOnce({ count: 0 });
+        const res = createRes();
+
+        await getState(
+            { user: { id: "u1" }, header: () => "mobile" } as any,
+            res,
+        );
+
+        expect(mockUpsert).not.toHaveBeenCalled();
+        expect(res.body).toBe(personal);
     });
 
     it("returns null when neither device nor legacy state exists", async () => {
@@ -837,6 +854,7 @@ describe("saving a queue for another device", () => {
     it("records the pause that ends playback", async () => {
         mockFindUnique.mockResolvedValueOnce({
             isPlaying: true,
+            trackId: "a",
             lastPlayedAt: new Date(0),
         });
         await save({ isPlaying: false });
@@ -844,7 +862,10 @@ describe("saving a queue for another device", () => {
     });
 
     it.each([
-        ["an idle tab", { isPlaying: false, lastPlayedAt: new Date(0) }],
+        [
+            "an idle tab with the played queue",
+            { isPlaying: false, lastPlayedAt: new Date(0), trackId: "a" },
+        ],
         ["a copied legacy row", { isPlaying: true, lastPlayedAt: null }],
         ["a first save", null],
     ])("keeps the stored playback time for %s", async (_name, stored) => {
@@ -852,6 +873,28 @@ describe("saving a queue for another device", () => {
         await save({ isPlaying: false });
         expect(written().update).not.toHaveProperty("lastPlayedAt");
         expect(written().create).not.toHaveProperty("lastPlayedAt");
+    });
+
+    it("does not let an idle tab's other queue inherit the playback time", async () => {
+        mockFindUnique.mockResolvedValueOnce({
+            isPlaying: true,
+            lastPlayedAt: new Date(0),
+            trackId: "played",
+            queue: [{ id: "played" }],
+        });
+        await save({ isPlaying: false, queue: [{ id: "a" }] });
+        expect(written().update.lastPlayedAt).toBeNull();
+    });
+
+    it("stores whether the full queue is mixed with each saved queue", async () => {
+        await save({ queue: [{ id: "a" }], mixedQueue: true });
+        expect(written().update.isMixedQueue).toBe(true);
+        mockUpsert.mockClear();
+        await save({ queue: [{ id: "a" }], mixedQueue: "yes" });
+        expect(written().update.isMixedQueue).toBe(false);
+        mockUpsert.mockClear();
+        await save({});
+        expect(written().update).not.toHaveProperty("isMixedQueue");
     });
 
     it("clears the playback time while a group owns the queue", async () => {

@@ -178,6 +178,8 @@ model PlaybackState {
   currentTime  Float      @default(0)
   /// Play order of `queue` as an array of its indices; null when shuffle order is unknown.
   shuffleOrder Json?
+  /// The full queue mixes tracks and episodes, even when `queue` keeps only part of it.
+  isMixedQueue Boolean    @default(false)
   /// Last personal playback on this device; null for copied, Subsonic and group queues.
   lastPlayedAt DateTime?
   updatedAt    DateTime   @updatedAt

@@ -2,6 +2,7 @@ import {
     CONTINUE_WINDOW_MS,
     chooseContinuation,
     clampContinuationPosition,
+    isSameListening,
     parseShuffleOrder,
     resolveContinuationItem,
     type SavedPlaybackRow,
@@ -23,6 +24,7 @@ function row(overrides: Partial<SavedPlaybackRow> = {}): SavedPlaybackRow {
         currentTime: 42,
         isShuffle: false,
         shuffleOrder: null,
+        isMixedQueue: false,
         lastPlayedAt: ago(60_000),
         ...overrides,
     };
@@ -87,6 +89,21 @@ describe("parseShuffleOrder", () => {
             expect(parseShuffleOrder(invalid, 3)).toBeNull();
         expect(parseShuffleOrder([], 0)).toBeNull();
     });
+
+    it("rejects an array of the wrong size without reading its elements", () => {
+        let reads = 0;
+        const oversized = new Proxy(new Array(5_000_000), {
+            get(target, key, receiver) {
+                if (key !== "length") reads += 1;
+                return Reflect.get(target, key, receiver);
+            },
+        });
+        expect(parseShuffleOrder(oversized, 3)).toBeNull();
+        expect(reads).toBe(0);
+        const long = Array.from({ length: 101 }, (_, index) => index);
+        expect(parseShuffleOrder(long, 101)).toBeNull();
+        expect(parseShuffleOrder(long.slice(0, 100), 100)).toHaveLength(100);
+    });
 });
 
 describe("clampContinuationPosition", () => {
@@ -97,7 +114,9 @@ describe("clampContinuationPosition", () => {
         [194.9, 200, 194.9],
         [195, 200, 0],
         [900, 200, 0],
-        [42, 0, 42],
+        [42, 0, 0],
+        [42, -1, 0],
+        [42, Number.NaN, 0],
     ])("maps %p in a %p second track to %p", (seconds, duration, expected) => {
         expect(clampContinuationPosition(seconds, duration)).toBe(expected);
     });
@@ -154,6 +173,16 @@ describe("chooseContinuation", () => {
         ],
         ["a current track that is not at the index", { trackId: "a" }],
         ["an index past the queue", { currentIndex: 7 }],
+        ["episodes outside the saved part", { isMixedQueue: true }],
+        [
+            "music outside the saved part",
+            {
+                playbackType: "podcast",
+                trackId: null,
+                queue: [episode],
+                isMixedQueue: true,
+            },
+        ],
         ["no current track", { trackId: null }],
         ["an empty queue", { queue: null }],
         ["a malformed entry", { queue: [{ title: "no id" }, music("b")] }],
@@ -183,6 +212,30 @@ describe("chooseContinuation", () => {
             status: "unsupported",
         });
         expect(chooseContinuation([], now)).toEqual({ status: "none" });
+    });
+});
+
+describe("isSameListening", () => {
+    const at = (mediaId: string | null, ...ids: string[]) => ({
+        mediaId,
+        queue: ids.map(music),
+    });
+
+    it.each([
+        ["the same track", at("a", "a"), at("a", "z", "a"), true],
+        ["a later window", at("a", "a", "b"), at("k", "a", "k"), true],
+        ["an earlier track", at("k", "a", "k"), at("a", "a"), true],
+        ["a save without a queue", at("a", "a", "b"), at("b"), true],
+        ["another queue", at("a", "a", "b"), at("x", "b", "x"), false],
+        ["no current media", at(null), at(null), false],
+    ])("compares a stored queue with %s", (_name, stored, saved, expected) => {
+        expect(isSameListening(stored, saved)).toBe(expected);
+    });
+
+    it("treats a malformed stored queue as unrelated", () => {
+        expect(
+            isSameListening({ mediaId: "a", queue: { a: 1 } }, at("b", "b")),
+        ).toBe(false);
     });
 });
 

@@ -10,11 +10,18 @@ import {
 } from "@soundspan/media-metadata-contract";
 import { isForeignKeyViolationOn } from "../utils/prismaErrors";
 import { sendRouteError, sendRouteFailure } from "../utils/routeErrorResponse";
+import type { PlaybackState } from "@prisma/client";
 import { findPlaybackContinuation } from "../services/playbackContinuation";
+import {
+    isSameListening,
+    MAX_SAVED_QUEUE_ITEMS,
+    type SnapshotIdentity,
+} from "../services/playbackContinuationPolicy";
 import {
     parsePlaybackActivity,
     parseReceivingDeviceId,
-    parseSavedShuffleOrder,
+    parseSavedQueueDetails,
+    resolveMediaId,
     type PlaybackActivity,
 } from "./playbackStateRequest";
 
@@ -27,21 +34,60 @@ type PlaybackStateUpsertArgs = {
     create: Prisma.PlaybackStateUncheckedCreateInput;
 };
 
-async function upsertPlaybackStateWithAudiobookRetry(
-    args: PlaybackStateUpsertArgs,
-) {
+/** Repeat a write once without its audiobook when that book was deleted concurrently. */
+async function retryWithoutAudiobook<T>(
+    write: (override: { audiobookId?: null }) => Promise<T>,
+): Promise<T> {
     try {
-        return await prisma.playbackState.upsert(args);
+        return await write({});
     } catch (error: unknown) {
         if (!isForeignKeyViolationOn(error, PLAYBACK_STATE_AUDIOBOOK_FK)) {
             throw error;
         }
-        return prisma.playbackState.upsert({
-            ...args,
-            update: { ...args.update, audiobookId: null },
-            create: { ...args.create, audiobookId: null },
-        });
+        return write({ audiobookId: null });
     }
+}
+
+function upsertPlaybackStateWithAudiobookRetry(args: PlaybackStateUpsertArgs) {
+    return retryWithoutAudiobook((override) =>
+        prisma.playbackState.upsert({
+            ...args,
+            update: { ...args.update, ...override },
+            create: { ...args.create, ...override },
+        }),
+    );
+}
+
+/**
+ * Copies the legacy row to a device that has none. A save that creates the
+ * device row first wins, so the copy never replaces it.
+ */
+async function copyLegacyState(legacyState: PlaybackState, deviceId: string) {
+    const { userId } = legacyState;
+    const { count } = await retryWithoutAudiobook((override) =>
+        prisma.playbackState.createMany({
+            data: {
+                userId,
+                deviceId,
+                playbackType: legacyState.playbackType,
+                trackId: legacyState.trackId,
+                audiobookId: legacyState.audiobookId,
+                podcastId: legacyState.podcastId,
+                queue: legacyState.queue ?? Prisma.DbNull,
+                currentIndex: legacyState.currentIndex,
+                isShuffle: legacyState.isShuffle,
+                isPlaying: legacyState.isPlaying,
+                currentTime: legacyState.currentTime,
+                ...override,
+            },
+            skipDuplicates: true,
+        }),
+    );
+    if (count > 0) return legacyState;
+    const saved = await prisma.playbackState.findUnique({
+        where: { userId_deviceId: { userId, deviceId } },
+    });
+    return saved ?? legacyState;
 }
 
 function getPlaybackDeviceId(req: express.Request): string {
@@ -175,7 +221,7 @@ function sanitizeQueue(queue: any[]): any[] | null {
     if (queue.length === 0) return null;
     try {
         const items = queue
-            .slice(0, 100)
+            .slice(0, MAX_SAVED_QUEUE_ITEMS)
             .filter((item: any) => item && item.id)
             .map((item: any) =>
                 // Mixed-media queues: podcast episode entries are persisted
@@ -196,48 +242,70 @@ function sanitizeQueue(queue: any[]): any[] | null {
 }
 
 /**
- * Resolves the last personal playback time for a save. Returns undefined to
- * keep the stored value. A pause counts only when the stored row was already
- * recorded as playing here: rows copied from "legacy" or saved by a group can
- * claim to be playing without any playback on this device.
+ * Resolves the playback time of a save that does not play. Undefined keeps the
+ * stored value. A row without a playback time stays that way: rows copied from
+ * "legacy" or saved by a group can claim to be playing without any playback
+ * on this device. An unrelated queue, such as one from an idle tab, does not
+ * inherit the time.
  */
+async function resolveStoppedAt(
+    userId: string,
+    deviceId: string,
+    activity: PlaybackActivity,
+    saved: SnapshotIdentity,
+): Promise<Date | null | undefined> {
+    const stored = await prisma.playbackState.findUnique({
+        where: { userId_deviceId: { userId, deviceId } },
+        select: {
+            isPlaying: true,
+            lastPlayedAt: true,
+            trackId: true,
+            podcastId: true,
+            audiobookId: true,
+            queue: true,
+        },
+    });
+    if (!stored?.lastPlayedAt) return undefined;
+    const played = { mediaId: resolveMediaId(stored), queue: stored.queue };
+    if (!isSameListening(played, saved)) return null;
+    return activity === "paused" && stored.isPlaying ? new Date() : undefined;
+}
+
 async function resolveLastPlayedAt(
     userId: string,
     deviceId: string,
     activity: PlaybackActivity,
+    saved: SnapshotIdentity,
 ): Promise<Date | null | undefined> {
     if (activity === "group") return null;
     if (activity === "playing") return new Date();
-    if (activity === "unknown") return undefined;
-    const stored = await prisma.playbackState.findUnique({
-        where: { userId_deviceId: { userId, deviceId } },
-        select: { isPlaying: true, lastPlayedAt: true },
-    });
-    return stored?.isPlaying && stored.lastPlayedAt ? new Date() : undefined;
+    return resolveStoppedAt(userId, deviceId, activity, saved);
 }
 
 /** Columns that let another device continue this queue. Omitted keys keep their stored value. */
 async function buildContinuationFields(
     userId: string,
     deviceId: string,
-    body: unknown,
+    body: Record<string, unknown>,
     savedQueue: readonly unknown[] | null | undefined,
 ) {
     const lastPlayedAt = await resolveLastPlayedAt(
         userId,
         deviceId,
         parsePlaybackActivity(body),
+        { mediaId: resolveMediaId(body), queue: savedQueue },
+    );
+    const time = lastPlayedAt === undefined ? {} : { lastPlayedAt };
+    if (savedQueue === undefined) return time;
+    // These describe the stored queue, so they change together with it.
+    const { shuffleOrder, isMixedQueue } = parseSavedQueueDetails(
+        body,
+        savedQueue?.length ?? 0,
     );
     return {
-        ...(lastPlayedAt !== undefined ? { lastPlayedAt } : {}),
-        // The stored order describes the stored queue, so both change together.
-        ...(savedQueue !== undefined
-            ? {
-                  shuffleOrder:
-                      parseSavedShuffleOrder(body, savedQueue?.length ?? 0) ??
-                      Prisma.DbNull,
-              }
-            : {}),
+        ...time,
+        shuffleOrder: shuffleOrder ?? Prisma.DbNull,
+        isMixedQueue,
     };
 }
 
@@ -287,33 +355,7 @@ router.get("/", playbackStateLimiter, requireAuth, async (req, res) => {
         // Opportunistically migrate legacy state to this device without removing legacy.
         // Multiple active devices can copy once and then diverge independently.
         if (deviceId !== "legacy") {
-            await upsertPlaybackStateWithAudiobookRetry({
-                where: { userId_deviceId: { userId, deviceId } },
-                update: {
-                    playbackType: legacyState.playbackType,
-                    trackId: legacyState.trackId,
-                    audiobookId: legacyState.audiobookId,
-                    podcastId: legacyState.podcastId,
-                    queue: legacyState.queue ?? Prisma.DbNull,
-                    currentIndex: legacyState.currentIndex,
-                    isShuffle: legacyState.isShuffle,
-                    isPlaying: legacyState.isPlaying,
-                    currentTime: legacyState.currentTime,
-                },
-                create: {
-                    userId,
-                    deviceId,
-                    playbackType: legacyState.playbackType,
-                    trackId: legacyState.trackId,
-                    audiobookId: legacyState.audiobookId,
-                    podcastId: legacyState.podcastId,
-                    queue: legacyState.queue ?? Prisma.DbNull,
-                    currentIndex: legacyState.currentIndex,
-                    isShuffle: legacyState.isShuffle,
-                    isPlaying: legacyState.isPlaying,
-                    currentTime: legacyState.currentTime,
-                },
-            });
+            return res.json(await copyLegacyState(legacyState, deviceId));
         }
 
         res.json(legacyState);
@@ -480,6 +522,11 @@ router.get("/continue", playbackStateLimiter, requireAuth, async (req, res) => {
  *                   when it lists every saved queue index exactly once.
  *                 items:
  *                   type: integer
+ *               mixedQueue:
+ *                 type: boolean
+ *                 description: >-
+ *                   True when the full queue mixes tracks and podcast episodes,
+ *                   including entries outside the submitted part.
  *               listenTogether:
  *                 type: boolean
  *                 description: >-
