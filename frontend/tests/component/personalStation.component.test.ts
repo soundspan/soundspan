@@ -415,6 +415,29 @@ test("songs that arrive after the last one ended play on", async () => {
     assert.equal(view.read().status.isPlaying, true);
 });
 
+test("a song that ends just as songs arrive plays on", async () => {
+    const release = holdAnswers();
+    await run(({ station }) => void station.start());
+    await release(reply(songs("a", 2)));
+    await settle();
+    await skip(1);
+    let supply: (batch: Reply) => void = () => {};
+    await run(({ station }) => {
+        answer = () => new Promise((resolve) => (supply = resolve));
+        void station.retune("ALL");
+    });
+    await settle();
+    const { controls } = view.read();
+    // One update holds both: the songs land, then the last song ends.
+    await act(async () => {
+        supply(reply(songs("b", 10)));
+        for (let turn = 0; turn < 30; turn += 1) await Promise.resolve();
+        controls.advanceQueue(null);
+    });
+    await settle();
+    assert.equal(view.read().state.currentTrack?.id, "b0");
+});
+
 const decisions: [string, (now: ReturnType<typeof view.read>) => unknown][] = [
     ["a pause", ({ controls }) => controls.pause()],
     ["playing the last song again", ({ controls }) => controls.play()],
