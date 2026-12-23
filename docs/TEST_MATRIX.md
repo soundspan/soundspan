@@ -78,7 +78,7 @@ awm health --project soundspan --include-details
 | Lyrics            | `lyricsRuntime.test.ts`                                                                                                                                                                                                                                                                                                                                                                                                                                                          | `lyrics.ts`                        |
 | Mixes             | `mixesRuntime.test.ts`                                                                                                                                                                                                                                                                                                                                                                                                                                                           | `mixes.ts`                         |
 | Notifications     | `notificationsRuntime.test.ts`                                                                                                                                                                                                                                                                                                                                                                                                                                                   | `notifications.ts`                 |
-| Offline           | `offlineRuntime.test.ts`                                                                                                                                                                                                                                                                                                                                                                                                                                                         | `offline.ts`                       |
+| Offline           | `offlineRuntime.test.ts`, `offlineDeviceRequest.test.ts`                                                                                                                                                                                                                                                                                                                                                                                                                                                         | `offline.ts`, `offlineDevice.ts`                       |
 | Onboarding        | `onboardingRuntime.test.ts`                                                                                                                                                                                                                                                                                                                                                                                                                                                      | `onboarding.ts`                    |
 | Playback State    | `playbackStateRuntime.test.ts`                                                                                                                                                                                                                                                                                                                                                                                                                                                   | `playbackState.ts`                 |
 | Playlist Import   | `importRoutes.integration.test.ts`, `playlistImportCore.test.ts`                                                                                                                                                                                                                                                                                                                                                                                                                 | `playlistImport.ts`                |
@@ -214,6 +214,19 @@ Programmatic playlist service behavior is covered by
 | YouTube Music search | `services/ytmusic-streamer/tests/test_search_parsing.py` | `pytest services/ytmusic-streamer/tests/test_search_parsing.py -q` |
 | Shared request and stream logs | `services/ytmusic-streamer/tests/test_request_logging.py` | `pytest services/ytmusic-streamer/tests/test_request_logging.py -q` |
 | DCLAP ONNX | `services/vibe-provider-dclap/tests/` | `pytest services/vibe-provider-dclap/tests -q` |
+
+### Saved music
+
+| Behavior | Tests |
+| --- | --- |
+| File versions, parts, digests and reconciliation | `backend/src/services/__tests__/deviceTrackFile.test.ts` |
+| Authorization, local tracks only, no recorded play | `backend/tests-integration/deviceTransferPostgres.integration.test.ts` |
+| Transfer, queue, offline access, object URLs, outbox | `frontend/tests/unit/deviceLibrary*.test.ts` |
+| Offline page in the service worker | `frontend/tests/unit/serviceWorkerDeviceShell.test.ts` |
+| Page, save control and sign-out question | `frontend/tests/component/deviceLibraryPage.component.test.ts` |
+| Sign-in state without a server | `frontend/tests/component/offlineAuth.component.test.ts` |
+| Player with saved files and without a server | `frontend/tests/component/audioPlaybackOrchestrator.component.test.ts` |
+| IndexedDB, service worker and media in Chromium | `frontend/tests/e2e/required/deviceLibrary.journey.ts` |
 
 ### Frontend Tests
 

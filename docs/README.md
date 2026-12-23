@@ -83,6 +83,7 @@ This index is the central navigation page for all project documentation under `d
 
 | Document                                                                                                     | Status       | Purpose                                                                         |
 | ------------------------------------------------------------------------------------------------------------ | ------------ | ------------------------------------------------------------------------------- |
+| [`designs/device-library.md`](designs/device-library.md)                                                       | Shipped (partial) | Music saved in the browser for offline playback: transfers, storage, offline access and browser support |
 | [`designs/loudness-and-transitions.md`](designs/loudness-and-transitions.md)                                 | Design phase | Loudness normalization (LUFS/ReplayGain) and analysis-driven smart transitions  |
 | [`designs/federation-protocol-compat.md`](designs/federation-protocol-compat.md)                             | Approved     | Tolerant envelope parsing and capability advertisement for additive federation fields |
 | [`designs/natural-language-music.md`](designs/natural-language-music.md)                                     | Design phase | Local-LLM natural-language playlists: compile-not-generate trust boundary       |

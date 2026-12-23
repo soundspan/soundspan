@@ -54,6 +54,7 @@ Key behaviors:
 
 - **Native is a direct mode.** Direct stream URLs are used exactly as in howler mode. (The Video.js segmented/DASH engine was removed in issue #534; direct playback is the only path.)
 - **End detection** is the native `ended` event only — it is media-pipeline driven and fires under background timer throttling. No heartbeat/polling monitors; position updates come from `timeupdate` plus a 1 s ticker.
+- **Saved files** play from object URLs. `DeviceFileUrls` in `frontend/lib/deviceLibrary/fileUrls.ts` owns them. Load and preload of a track get the same URL. A URL stays valid while the engine has it loaded or preloaded, so an engine recovery can reload it. The orchestrator handles a broken copy itself: it marks the copy as missing and selects the stream, or skips the track without a server.
 - **Seeks** are direct `currentTime` assignments. A seek requested while loading is stored and applied on `loadedmetadata` (load-bearing for podcast/audiobook resume-at-position). A ~300 ms seek mark suppresses stale positions instead of lock flags and timers.
 - **Playback controls** use the current state of the audio element. A queued pause or playing event cannot replace a later action. A previous play request cannot re-enable retries after Pause or Stop. If a network error interrupts a pending resume, the retry keeps the position and the latest playback choice.
 - **Autoplay policy** uses the native `play()` promise. `NotAllowedError` surfaces a user-gesture requirement and arms one gesture retry. Gesture, focus, visibility and timer retries share the same pending state. Automatic retries retain their limits.
@@ -82,6 +83,11 @@ The fallback player uses the same event handlers for a fresh load and a
 buffered track. Stop unloads the active sound and cancels its retries. A
 separately buffered next track stays available. Play after Stop starts a
 fresh attempt. Pause keeps the current sound and cancels pending autoplay.
+
+Howler gets the format of a saved file from its MIME type, because an object
+URL has no extension. It plays saved files through HTML audio on every
+platform. Web Audio would request the URL, and the content security policy
+forbids that.
 
 Each callback checks which sound owns the current attempt, even when the
 listener selects the same URL again. Android WebView retries a failed load

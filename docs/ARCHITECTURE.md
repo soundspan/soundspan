@@ -107,6 +107,15 @@ Each process shares a fill for the same source and quality. FFmpeg writes to a p
 
 The cache uses size-based eviction without a fixed TTL. PostgreSQL sums encoded bytes. Eviction considers up to 100 pages of 100 entries in last-access and ID order per pass. It stops when a candidate changes, so the next admission can recheck capacity. It removes files only after retiring the observed row. Files left by interrupted processes or failed unlinks can still consume disk space outside the index.
 
+### Saved Music (Offline Playback)
+
+```
+Browser → POST /api/offline/tracks/:id/prepare → GET /api/offline/tracks/:id/parts/:index → IndexedDB
+Player → object URL of the saved file (no request)
+```
+
+The web app saves local tracks in IndexedDB in verified parts. `backend/src/services/deviceTrackFile.ts` describes and reads the file that playback would serve. A service worker keeps the page `/on-this-device` for launches without a server. Plays wait in the browser and reach `POST /api/plays` with their original ids. The [design](designs/device-library.md) covers storage, offline access and browser support.
+
 ### Gap-Fill Playback (TIDAL)
 
 ```

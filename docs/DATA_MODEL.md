@@ -262,7 +262,7 @@ password and no other linked identity.
 | `LikedRemoteTrack`              | Remote track likes (Tidal/YT Music)                                                               |
 | `DislikedEntity`                | Generic dislike tracking                                                                          |
 | `Bookmark`                      | Per-user track bookmark with resume position and optional comment                                 |
-| `CachedTrack`                   | Per-user offline track cache record keyed by user, track, and quality                             |
+| `CachedTrack`                   | Files that API clients report as kept, keyed by user, track, and quality. It names no device, and the web app does not use it |
 | `ShareLink`                     | Revocable public share token for a playlist, album, or track, with optional expiry and play limit |
 
 ### Playlists

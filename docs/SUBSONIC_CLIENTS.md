@@ -5,8 +5,8 @@
 
 soundspan's mobile story is deliberate: there is no native soundspan app, and none is planned.
 
-- **PWA** for the full soundspan experience: install the web app from your mobile browser for discovery, Vibe, podcasts, audiobooks, admin, and the native player.
-- **Subsonic clients** for native ergonomics: offline caching, Android Auto / CarPlay, platform audio integration, and battery-friendly playback through soundspan's OpenSubsonic-compatible `/rest` API.
+- **PWA** for the full soundspan experience: install the web app from your mobile browser for discovery, Vibe, podcasts, audiobooks, admin, and the native player. It can also [save albums for offline playback](USAGE_GUIDE.md#playing-music-without-a-connection) while the app is open.
+- **Subsonic clients** for native ergonomics: background and automatic offline downloads, Android Auto / CarPlay, platform audio integration, and battery-friendly playback through soundspan's OpenSubsonic-compatible `/rest` API.
 
 Both are first-class. Use the PWA when you want everything soundspan does; use a Subsonic client when you want a native music player.
 

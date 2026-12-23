@@ -1,5 +1,23 @@
 # Security scanning policy
 
+## Music saved in the browser
+
+The web app can save library tracks in the browser for offline playback. The [design](designs/device-library.md) describes the mechanism.
+
+**What the browser holds.** IndexedDB holds audio files, covers, track details, the account's id, names and role, and plays that wait for the server. Local storage holds the access and refresh tokens of the web app. Cache Storage holds one page without user data. The service worker also caches library artwork, and accounts in one browser profile share that artwork cache.
+
+**What is not protected.** The browser does not encrypt this data. A person with access to the browser profile or an unlocked device can extract the files, also while soundspan shows them as locked. The lock controls what the app opens. It is not a barrier against that person. Script injection into the web origin could read the same data, which is why the [Content Security Policy](CONFIGURATION_AND_SECURITY.md#browser-content-security-policy) matters.
+
+**Who can open it in the app.**
+
+- Each record belongs to one web origin, API base and user. The app reads one account at a time.
+- Without a server, saved music opens only for the account of the stored session, and only for 30 days after the server last confirmed it. That is the lifetime of a refresh token.
+- A rejected session locks the music at once when the device is online. A device that stays offline learns of a revoked account only when it reconnects, or when the 30 days end.
+- An explicit sign-out deletes the music unless the listener keeps it.
+- Music of a rejected account is deleted at the first launch after 30 days without a new sign-in. The server cannot delete it from a device that never opens soundspan again.
+
+**What the server checks.** Each prepare, part and reconcile request authenticates and authorizes again. The URLs carry no token. The routes serve only visible tracks that the server stores.
+
 ## Python dependency audit exceptions
 
 The `pip-audit` CI job is blocking. Each hash-pinned runtime lock is audited
@@ -60,7 +78,7 @@ below; re-evaluate them whenever the cited guard modules change materially.
 | false positive | `js/incomplete-multi-character-sanitization` | #1172 | Transformed description is rendered as a React text child (no dangerouslySetInnerHTML); React escaping applies. |
 | false positive | `js/incomplete-url-substring-sanitization` | #138, #139, #145, #1170 | Substring check is a fail-closed exclusion or non-authorizing classification helper; accepted inputs are reduced to allowlisted IDs or validated URLs. |
 | false positive | `js/insufficient-password-hash` | #213 | SHA-256 over high-entropy random API keys; a password KDF is unnecessary for non-memorable secrets. |
-| false positive | `js/missing-token-validation` | #134 | Session cookies are HttpOnly and SameSite=Lax, and API-key/bearer authentication requires explicit headers; state-changing routes are not cookie-only reachable cross-site. |
+| false positive | `js/missing-token-validation` | #134 | The API has no cookie session. The web app keeps bearer tokens in browser local storage and sends them in an explicit header, as API keys are. The purpose-bound cookies for the queue dashboard and the backup download are HttpOnly, SameSite=Strict and limited to one path. A cross-site request carries no credential that a state-changing route accepts. |
 | false positive | `js/request-forgery` | #190, #191, #196, #197, #204, #205, #206, #207, #208, #209, #210, #1156, #1158, #1159, #1163, #1230, #1243, #1244 | Outbound URL reaches a fixed-baseURL internal sidecar client or passes the outbound URL-safety guard before the request; destination host is not attacker-controllable. |
 | false positive | `py/incomplete-url-substring-sanitization` | #109 | Fail-closed exclusion; accepted inputs reduced to allowlisted IDs and reconstructed onto literal youtube.com URLs. |
 | false positive | `py/path-injection` | #116, #117, #118, #1154, #1155 | Paths are resolved and contained under the service storage root before filesystem access. |

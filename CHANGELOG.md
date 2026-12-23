@@ -9,11 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Music on this device.** The web app saves owned albums and tracks and plays them without a connection. Open an album and choose Save to this device. The page On this device shows saved music, progress, the storage budget and free space. It needs HTTPS. Offline access lasts 30 days after the last connection to the server. See [Playing music without a connection](docs/USAGE_GUIDE.md#playing-music-without-a-connection).
+- `/api/offline` serves local tracks to devices in parts with SHA-256 digests and compares saved files with the library.
 - `POST /api/plays` accepts a `playId`, so retries never duplicate a play or its scrobble. `POST /api/plays/{playId}/complete` marks a finished listen and scrobbles it once. A `playId` request can carry the original `playedAt` time.
 - `GET /api/library/tracks/{id}/stream` accepts `recordPlay=client` from clients that log their own plays.
 
 ### Changed
 
+- The web player keeps its shuffle order after a reload.
 - **Scrobbling from the web player.** Library and peer songs reach Last.fm and ListenBrainz. The player sends a now-playing update when a song starts and one scrobble after half the song or 4 minutes. Skipped TIDAL and YouTube Music songs are not scrobbled.
 
 ### Fixed
