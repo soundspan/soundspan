@@ -137,9 +137,10 @@ Anything not listed: drop-in.
 
 ## Unreleased: plays are counted when heard, and web plays scrobble
 
-Most installs need to do nothing. Three database migrations run at startup.
-They add columns to the play history, copy song details onto existing plays,
-and build one index.
+Most installs need to do nothing. Six database migrations run at startup. They
+add columns to the play history and the saved playback state, copy song details
+onto existing plays, build two indexes on existing tables, and create the
+tables for listening preferences and the personal station. They remove no data.
 
 **Plays made during a rolling update may count twice.** While old and new
 instances run together, an updated player that reaches an old instance records
@@ -156,6 +157,10 @@ What users with a connected Last.fm or ListenBrainz account will notice:
 
 Reload open player tabs after the upgrade. A tab that still runs the old
 player keeps the old counting.
+
+**Saving music to a device needs HTTPS.** The web app offers it only over HTTPS
+or on `localhost`. Everything else works over `http://` as before. See
+[the usage guide](USAGE_GUIDE.md#playing-music-without-a-connection).
 
 **If you use an API client:** clients that stream directly keep their
 server-side play counting. Clients that call `POST /api/plays` keep their
