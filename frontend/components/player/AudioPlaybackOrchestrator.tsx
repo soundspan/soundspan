@@ -956,21 +956,18 @@ export const AudioPlaybackOrchestrator = memo(
             trackId: playbackType === "track" ? currentTrack?.id : null,
             playOccurrence,
         });
-        // Load and play audio when track changes
+        const moveLoadedTrack = H.useRepeatedSelection(
+            orchestratorRefs,
+            liveOccurrenceRef,
+        );
+        // Load and play audio when the track or the selected entry changes
         useEffect(() => {
             // Keep queue-triggered loads aligned with the latest UI output state,
             // even when track and volume updates are committed in the same render.
             outputStateRef.current = { volume, isMuted };
 
-            // A continued track can already be loaded. Move it before it plays.
-            const isLoaded =
-                !isLoadingRef.current &&
-                lastTrackIdRef.current !== null &&
-                lastTrackIdRef.current === currentMediaId;
-            const movedTo = isLoaded
-                ? settlePendingTrackStart(liveOccurrenceRef.current)
-                : null;
-            if (movedTo !== null) audioEngine.seek(movedTo);
+            // The song can already be loaded. Move it before it plays.
+            moveLoadedTrack(currentMediaId);
 
             const load = beginPlaybackLoad({
                 refs: orchestratorRefs,
@@ -1293,6 +1290,8 @@ export const AudioPlaybackOrchestrator = memo(
             markStartupStabilityWindow,
             keys,
             liveOccurrenceRef,
+            playOccurrence,
+            moveLoadedTrack,
         ]);
         H.useNextTrackPreload({
             playbackType,

@@ -61,6 +61,20 @@ Node process defaults (memory, CPU, event loop, GC) are exported under the
 | `soundspan_provider_track_gc_backlog`                        | Gauge     | `provider`        | Collectable provider track rows remaining after a pass.        |
 | `soundspan_provider_track_gc_oldest_collectable_age_seconds` | Gauge     | `provider`        | Age of the oldest collectable provider track row.              |
 
+### Personal station
+
+Refills run in the backend process. No metric carries a listener label.
+
+| Metric                                             | Type      | Labels                  | Meaning                                                                                                    |
+| -------------------------------------------------- | --------- | ----------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `soundspan_station_refill_duration_seconds`        | Histogram | —                       | Refill duration, failures included.                                                                        |
+| `soundspan_station_refills_total`                  | Counter   | `outcome`, `relaxation` | Refills by `served`, `baseline`, `exhausted` or `failed`, and by `strict`, `recent_plays`, `artist_cap`, `repeats` or `none`. |
+| `soundspan_station_source_failures_total`          | Counter   | `source`                | Optional candidate reads that failed: `taste` or `providers`. The refill continues without them.           |
+| `soundspan_station_duplicates_suppressed_total`    | Counter   | —                       | Copies of a recording left out of candidate pools.                                                         |
+| `soundspan_station_pools_exhausted_total`          | Counter   | —                       | Refills that found no eligible track.                                                                      |
+
+`outcome="baseline"` means that ranking failed and the diverse random station served the batch. Any increase needs a look at the backend log.
+
 ### Loudness
 
 | Metric                                      | Type    | Labels      | Meaning                                                  |

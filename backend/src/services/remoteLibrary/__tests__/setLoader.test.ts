@@ -144,7 +144,12 @@ describe("remote library set loader", () => {
             },
             mappings: {
                 where: { stale: false },
-                select: { id: true, trackId: true },
+                select: {
+                    id: true,
+                    trackId: true,
+                    trackTidalId: true,
+                    trackYtMusicId: true,
+                },
             },
         });
     });

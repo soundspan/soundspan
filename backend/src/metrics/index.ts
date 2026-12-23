@@ -81,6 +81,12 @@ import {
 import { createScrobbleMetrics, type ScrobbleOutcome } from "./scrobbleMetrics";
 import type { ScrobbleService } from "../services/scrobbleTypes";
 import {
+    createStationMetrics,
+    type StationFailedSource,
+    type StationRefillOutcome,
+    type StationRefillRelaxation,
+} from "./stationMetrics";
+import {
     createRemoteLibraryMetrics,
     type RemoteLibraryMetricProvider,
 } from "./remoteLibraryMetrics";
@@ -122,6 +128,7 @@ const schedulerMetrics = createSchedulerMetrics(metricsRegistry);
 const soulseekAlbumMetrics = createSoulseekAlbumMetrics(metricsRegistry);
 const scrobbleMetrics = createScrobbleMetrics(metricsRegistry);
 const remoteLibraryMetrics = createRemoteLibraryMetrics(metricsRegistry);
+const stationMetrics = createStationMetrics(metricsRegistry);
 createLoudnessMetrics(metricsRegistry, prisma, {
     getBackfillOutcomes: async () => {
         const { redisClient } = await import("../utils/redis");
@@ -254,6 +261,25 @@ export function recordRemoteLibraryRowsCapped(
     provider: RemoteLibraryMetricProvider,
 ): void {
     remoteLibraryMetrics.rowsCapped.inc({ provider });
+}
+
+/** Records one personal station refill, its relaxation level and duration. */
+export function recordStationRefill(
+    outcome: StationRefillOutcome,
+    relaxation: StationRefillRelaxation,
+    seconds: number,
+): void {
+    stationMetrics.recordRefill(outcome, relaxation, seconds);
+}
+
+/** Records one failed optional candidate read of the personal station. */
+export function recordStationSourceFailure(source: StationFailedSource): void {
+    stationMetrics.recordSourceFailure(source);
+}
+
+/** Adds the copies that one personal station pool left out. */
+export function recordStationDuplicates(count: number): void {
+    stationMetrics.recordDuplicates(count);
 }
 
 /** Records one final federation sync outcome. */

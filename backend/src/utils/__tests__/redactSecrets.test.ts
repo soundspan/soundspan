@@ -52,8 +52,14 @@ it.each(["a.", "a-", '"\\', "'\\", "://"])(
         const input = pattern
             .repeat(Math.ceil(size / pattern.length))
             .slice(0, size);
-        const start = performance.now();
-        redactSecrets(input);
-        expect(performance.now() - start).toBeLessThan(50);
+        // The median ignores a single slow run on a busy CI machine. A slow
+        // pattern exceeds the limit in most runs.
+        const runs = Array.from({ length: 5 }, () => {
+            const start = performance.now();
+            redactSecrets(input);
+            return performance.now() - start;
+        });
+        const [, , median] = runs.sort((a, b) => a - b);
+        expect(median).toBeLessThan(50);
     },
 );

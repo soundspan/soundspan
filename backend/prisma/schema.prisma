@@ -70,6 +70,7 @@ model User {
   tasteProfile              ListenerTasteProfile?
   artistPreferences         ListenerArtistPreference[]
   genrePreferences          ListenerGenrePreference[]
+  stationSettings           PersonalStationSettings?
 }
 
 model UserSettings {
@@ -106,6 +107,18 @@ model ScrobbleConnection {
 
   @@unique([userId, service])
   @@index([userId])
+}
+
+/// Tuning of one listener's personal station. No row means the defaults.
+model PersonalStationSettings {
+  userId      String         @id
+  /// 0 favors discoveries and 100 favors familiar songs.
+  familiarity Int            @default(50)
+  /// 0 is calm and 100 is energetic. Null means any energy.
+  energy      Int?
+  sources     StationSources @default(LIBRARY)
+  updatedAt   DateTime       @updatedAt
+  user        User           @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
 // Private starting hints for recommendations. A missing profile means the
@@ -1462,6 +1475,12 @@ model EnrichmentFailure {
   @@index([entityType, resolved])
   @@index([skipped])
   @@index([lastFailedAt])
+}
+
+/// Music that a personal station may play. LIBRARY means local files only.
+enum StationSources {
+  LIBRARY
+  ALL
 }
 
 enum ListenerTasteStatus {

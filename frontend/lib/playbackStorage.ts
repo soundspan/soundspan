@@ -31,6 +31,7 @@ export function createPlaybackStorageKeys(userId: string | null | undefined) {
             LAST_PLAYBACK_STATE_SAVE_AT_KEY_SUFFIX,
         ),
         QUEUE_CLEARED_AT: key(QUEUE_CLEARED_AT_KEY_SUFFIX),
+        STATION_SESSION: key("station_session"),
         PLAYER_MODE: createMigratingStorageKey("player_mode"),
         VOLUME: createMigratingStorageKey("volume"),
         IS_MUTED: createMigratingStorageKey("muted"),

@@ -20,6 +20,8 @@ export interface RemoteLibraryAccess {
 export interface RemoteLibraryMapping {
     id: string;
     trackId: string | null;
+    trackTidalId?: string | null;
+    trackYtMusicId?: string | null;
 }
 
 /** Linked artist fields needed by the Library response adapter. */

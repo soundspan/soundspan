@@ -15,7 +15,14 @@ import {
     setPlaybackAutoRestartSuppressed,
     writePlaybackAdvanceOrigin,
 } from "../../lib/audio-engine/playbackAdvanceOrigin";
-import { afterEach, before, beforeEach, mock, test } from "node:test";
+import {
+    afterEach,
+    before,
+    beforeEach,
+    mock,
+    test,
+    type TestContext,
+} from "node:test";
 
 type PlaybackType = "track" | "audiobook" | "podcast" | null;
 
@@ -1007,7 +1014,8 @@ mock.module("@/lib/listen-together-session", {
             listenTogetherHostTrackOperations.push(operation.action);
         },
         getListenTogetherSessionSnapshot: () => listenTogetherSnapshot,
-        isListenTogetherActiveOrPending: () => false,
+        isListenTogetherActiveOrPending: () =>
+            Boolean(listenTogetherSnapshot?.groupId),
         resolveListenTogetherFollowerGroupId: (
             snapshot: { groupId?: string; isHost?: boolean } | null,
         ) =>
@@ -3350,6 +3358,111 @@ test("continuing the current track starts another play from the restored positio
     assert.equal(apiCalls.logPlay.length, 2);
     // Neither the first minute nor the skipped part completes the second play.
     assert.deepEqual(apiCalls.completePlay, []);
+});
+
+/** The native element reports a seek only after playback went on. */
+function deferNativeSeekEvents(t: TestContext) {
+    runtimeEngineMode = "native";
+    let landed: number | null = null;
+    t.mock.method(engine, "seek", (timeSec: number) => {
+        engine.emit("positionleave", { timeSec: engine.actualCurrentTime });
+        engine.currentTime = timeSec;
+        engine.actualCurrentTime = timeSec;
+        engine.seekCalls.push(timeSec);
+        landed = timeSec;
+    });
+    return () => {
+        if (landed !== null) engine.emit("seek", { timeSec: landed });
+        landed = null;
+    };
+}
+
+for (const mode of ["howler", "native"] as const)
+    for (const [name, from, to, ends] of [
+        ["the next entry after its end", 0, 1, true],
+        ["the next entry", 0, 1, false],
+        ["the previous entry", 1, 0, false],
+        ["a distant entry", 0, 3, false],
+        ["the same entry again", 1, 1, false],
+    ] as const)
+        test(`${mode}: selecting ${name} of the same song plays it from the start`, async (t) => {
+            const landSeek =
+                mode === "native" ? deferNativeSeekEvents(t) : () => {};
+            mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });
+            // One object in several entries, as the queue menu adds it.
+            const song = makeTrack("twice");
+            const queue = [song, song, makeTrack("other"), song];
+            audioState.queue = queue;
+            audioState.currentTrack = song;
+            audioState.currentIndex = from;
+            playbackState.isPlaying = true;
+            engine.duration = 210;
+            renderOrchestrator();
+            await loadAndPlay(ends ? 206 : 0, ends ? 210 : 60);
+            if (ends) {
+                engine.playing = false;
+                engine.emit("end");
+                assert.equal(controlCalls.next, 1);
+            }
+            playEntry(queue, to);
+            await flushAsync();
+            assert.equal(engine.loadCalls.length, 1);
+            assert.deepEqual(engine.seekCalls, [0]);
+            assert.equal(engine.playing, true);
+            engine.emit("play");
+            landSeek();
+            playSeconds(0, 3);
+            await flushAsync();
+            assert.equal(apiCalls.logPlay.length, 2);
+        });
+
+test("a lost end of the second entry is noticed on the same source", async () => {
+    mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });
+    const song = makeTrack("twice");
+    audioState.currentTrack = song;
+    playbackState.isPlaying = true;
+    engine.duration = 210;
+    audioState.queue = [song, song];
+    renderOrchestrator();
+    await loadAndPlay(206, 210);
+    engine.playing = false;
+    engine.emit("end");
+    playEntry([song, song, makeTrack("other")], 1);
+    engine.emit("play");
+    playSeconds(206, 209.9);
+    playSeconds(209.9, 209.9);
+    engine.playing = false;
+    engine.trackEnded = true;
+    mock.timers.tick(2_000);
+    assert.equal(controlCalls.next, 2);
+});
+
+test("editing the queue around the playing song keeps its position", async () => {
+    const song = makeTrack("twice");
+    audioState.currentTrack = song;
+    audioState.queue = [song, song];
+    playbackState.isPlaying = true;
+    renderOrchestrator();
+    await finishLoad();
+    audioState.queue = [song, song, song];
+    audioState.currentIndex = 1;
+    audioState.currentTrack = { ...song };
+    rerenderOrchestrator();
+    assert.deepEqual(engine.seekCalls, []);
+});
+
+test("a group moves the shared song to its own position", async () => {
+    listenTogetherSnapshot = { groupId: "group", isHost: false };
+    const song = makeTrack("twice");
+    audioState.currentTrack = song;
+    audioState.queue = [song, song];
+    playbackState.isPlaying = true;
+    renderOrchestrator();
+    await finishLoad();
+    // The group sync seeks before React selects the entry.
+    engine.seek(42);
+    playEntry(audioState.queue as Track[], 1);
+    assert.deepEqual(engine.seekCalls, [42]);
 });
 
 test("ignores the previous source while the next track loads", async () => {

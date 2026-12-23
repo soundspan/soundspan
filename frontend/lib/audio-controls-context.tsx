@@ -316,7 +316,8 @@ function generateShuffleIndices(queue: QueueItem[], currentIdx: number) {
     });
 }
 
-const AudioControlsContext = createContext<
+/** Exported so that a nested provider can adjust the actions of its children. */
+export const AudioControlsContext = createContext<
     AudioControlsContextType | undefined
 >(undefined);
 
@@ -375,9 +376,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
     useEffect(() => {
         queueDebugLog("AudioControlsProvider mounted");
         return () => {
-            if (repeatTimeoutRef.current) {
-                clearTimeout(repeatTimeoutRef.current);
-            }
+            clearTimeout(repeatTimeoutRef.current ?? undefined);
             queueDebugLog("AudioControlsProvider unmounted");
             pendingEpisode.current?.cancel();
         };
@@ -903,11 +902,14 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
             if (state.repeatMode === "one" && state.repeatOneCount === 0) {
                 state.setRepeatOneCount(1);
                 playbackState.setCurrentTime(0);
-                playbackState.setIsPlaying(false);
-                // Clear any existing timeout before setting a new one
-                if (repeatTimeoutRef.current) {
-                    clearTimeout(repeatTimeoutRef.current);
+                if (state.playbackType === "track") {
+                    // The new occurrence restarts the loaded source.
+                    state.selectQueueIndex(state.currentIndex);
+                    playbackState.setIsPlaying(true);
+                    return;
                 }
+                playbackState.setIsPlaying(false);
+                clearTimeout(repeatTimeoutRef.current ?? undefined);
                 // Short delay for audio element state synchronization
                 repeatTimeoutRef.current = setTimeout(
                     () => getPlaybackView().setIsPlaying(true),

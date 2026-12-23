@@ -89,14 +89,13 @@ export async function loadTasteHints(
     };
 }
 
-/** Visible tracks that can start playing now. */
-export function selectableTrackWhere(): Prisma.TrackWhereInput {
+/** Visible tracks that can start playing now, from peers too unless excluded. */
+export function selectableTrackWhere(
+    includePeers = config.features.federation,
+): Prisma.TrackWhereInput {
     return {
         ...TRACK_VISIBLE_WHERE,
-        AND: [
-            ...TRACK_BROWSE_WHERE.AND,
-            trackPlayableNowWhere(config.features.federation),
-        ],
+        AND: [...TRACK_BROWSE_WHERE.AND, trackPlayableNowWhere(includePeers)],
     };
 }
 
@@ -118,21 +117,26 @@ async function loadDislikedTrackIds(
     return ids.filter((id) => (scores.get(id) ?? 0) < 0);
 }
 
+/** Whether the choices may come from peers. */
+const includesPeers = ({ localOnly }: TasteTrackSelection): boolean =>
+    config.features.federation && localOnly !== true;
+
 /**
  * Sample each chosen artist on its own, so an artist with thousands of tracks
  * cannot crowd out one with a single track.
  */
 async function loadArtistLanes(
     client: RadioSelectionClient,
-    { userId, choices, limit }: TasteTrackSelection,
+    selection: TasteTrackSelection,
 ): Promise<string[][]> {
+    const { userId, choices, limit } = selection;
     if (choices.artistIds.length === 0) return [];
     const disliked = await loadDislikedTrackIds(client, userId);
     const sampleArtist = (artistId: string) =>
         sampleTrackIds(
             client,
             {
-                ...selectableTrackWhere(),
+                ...selectableTrackWhere(includesPeers(selection)),
                 id: { notIn: disliked },
                 album: { ...TRACK_VISIBLE_WHERE.album, artistId },
             },
@@ -183,6 +187,8 @@ export interface TasteTrackSelection {
     weight?: number;
     /** Neutral track ids that fill the remaining share. */
     fillerIds?: string[];
+    /** Take the choices from local files only. */
+    localOnly?: boolean;
 }
 
 /**
@@ -191,9 +197,10 @@ export interface TasteTrackSelection {
  */
 async function* readGenreLanes(
     client: RadioSelectionClient,
-    { userId, choices, limit }: TasteTrackSelection,
+    selection: TasteTrackSelection,
 ): AsyncGenerator<TasteCandidate[]> {
-    const eligible = Prisma.sql`${trackPlayableNowSql(config.features.federation)}
+    const { userId, choices, limit } = selection;
+    const eligible = Prisma.sql`${trackPlayableNowSql(includesPeers(selection))}
         AND ${notDislikedSql(userId)}`;
     // Many tagged tracks by one artist fill only that artist's share.
     const fillsSelection = (lane: TasteCandidate[]) =>

@@ -157,6 +157,9 @@ mock.module("@/features/social/components/PeerPlaylistsShelf", {
 mock.module("@/features/listening-preferences/components/TastePromptCard", {
     namedExports: { TastePromptCard: marker("taste-prompt-card") },
 });
+mock.module("@/features/station/components/StationCard", {
+    namedExports: { StationCard: marker("station-card") },
+});
 mock.module("@/features/home/components/FeaturedPlaylistsGrid", {
     namedExports: { FeaturedPlaylistsGrid: marker("featured-playlists-grid") },
 });

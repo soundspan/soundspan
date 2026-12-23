@@ -11,7 +11,11 @@ import type { ListeningPreferencesInput } from "./listeningPreferences";
 import { loadArtistsForSavedRows } from "./playableArtists";
 import type { ArtistChoiceInput } from "./preferencePlan";
 import { selectTasteTrackIds } from "./tasteHints";
-import { normalizeGenre, resolveSavedArtists } from "./tastePolicy";
+import {
+    normalizeGenre,
+    resolveSavedArtists,
+    type ResolvedSavedArtist,
+} from "./tastePolicy";
 
 /** Most tracks one preview returns. */
 export const TASTE_PREVIEW_LIMIT = 20;
@@ -34,7 +38,8 @@ function loadPreviewRows(trackIds: string[]) {
     });
 }
 
-type PreviewRow = Awaited<ReturnType<typeof loadPreviewRows>>[number];
+/** A stored track with its album, artist and peer. */
+export type PreviewRow = Awaited<ReturnType<typeof loadPreviewRows>>[number];
 
 function toPreviewTrack(row: PreviewRow) {
     const { origin, fileSize } = row;
@@ -42,6 +47,36 @@ function toPreviewTrack(row: PreviewRow) {
         { ...transformRadioTrack(row, null), origin, fileSize },
         row.federationPeer,
     );
+}
+
+/** Turn stored rows into player tracks, in the order of `trackIds`. */
+export function toPlayableTracks(
+    rows: readonly PreviewRow[],
+    trackIds: readonly string[],
+) {
+    const order = new Map(trackIds.map((id, index) => [id, index]));
+    return [...rows]
+        .sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0))
+        .map(toPreviewTrack);
+}
+
+/**
+ * Load playback payloads for library tracks in the order of `trackIds`. Tracks
+ * that left the visible library are skipped.
+ */
+export async function loadPlayableTracks(trackIds: string[]) {
+    if (trackIds.length === 0) return [];
+    return toPlayableTracks(await loadPreviewRows(trackIds), trackIds);
+}
+
+/** Distinct playable artists: direct choices first, then saved ones. */
+export function chosenArtistIds(
+    choices: readonly ArtistChoiceInput[],
+    saved: readonly ResolvedSavedArtist[],
+): string[] {
+    const direct = choices.flatMap((choice) => choice.artistId ?? []);
+    const resolved = saved.flatMap(({ artist }) => (artist ? [artist.id] : []));
+    return [...new Set([...direct, ...resolved])];
 }
 
 /**
@@ -62,12 +97,15 @@ async function resolveArtistIds(
                   where: { userId, id: { in: preferenceIds } },
               });
     const playable = await loadArtistsForSavedRows(prisma, rows);
-    const saved = resolveSavedArtists(rows, playable).flatMap(({ artist }) =>
-        artist ? [artist.id] : [],
-    );
-    const direct = choices.flatMap((choice) => choice.artistId ?? []);
-    return [...new Set([...direct, ...saved])];
+    return chosenArtistIds(choices, resolveSavedArtists(rows, playable));
 }
+
+/** Keep songs of one artist apart. */
+export const spreadPreview = <
+    T extends { id: string; artist: { id: string | null } },
+>(
+    tracks: T[],
+): T[] => separateArtists(tracks, (track) => track.artist.id ?? track.id);
 
 /** Sample at most 20 tracks for the choices, without the listener's dislikes. */
 export async function previewTasteTracks(
@@ -82,12 +120,5 @@ export async function previewTasteTracks(
         },
         limit: TASTE_PREVIEW_LIMIT,
     });
-    if (ids.length === 0) return [];
-    const order = new Map(ids.map((id, index) => [id, index]));
-    const rows = await loadPreviewRows(ids);
-    rows.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
-    return separateArtists(
-        rows.map(toPreviewTrack),
-        (track) => track.artist.id ?? track.id,
-    );
+    return spreadPreview(await loadPlayableTracks(ids));
 }

@@ -34,12 +34,19 @@ Individual assignments and backfills use the same score writer. Each transaction
 `backend/src/services/listenerTaste/tasteHints.ts` is the interface for other features.
 `loadTasteHints(userId)` returns the playable saved artist ids, the saved genres and a weight. The weight is 1 with no history and 0 from 50 distinct played tracks.
 `selectTasteTrackIds` turns choices into playable track ids. It drops disliked tracks and tracks that cannot play now, caps each artist's share and fills the remaining share from neutral ids that the caller supplies.
+Pass `localOnly` to `selectTasteTrackIds` to take the choices from local files only.
 `trackPlayableNowWhere` in `backend/src/utils/librarySorting.ts` is the shared predicate for tracks that can play now. A track of an offline peer is left out, but its artist stays available.
 Both functions accept a transaction client. Both only read.
 
 WARNING: Do not feed the hints to Discover Weekly or to any other path that can acquire music.
 
 `tastePolicy.ts`, `tasteSelection.ts`, `preferencePlan.ts` and `pickerPages.ts` hold the pure rules. The genre catalog reads the same fields that the genre station matches, so each offered genre selects tracks.
+
+## Personal station
+
+`backend/src/services/personalStation/personalStation.ts` serves the next batch. `stationPool.ts` coordinates the reads in `stationLibrary.ts`, `stationProviders.ts`, `stationHistory.ts`, `stationDislikes.ts` and `recordingLinks.ts`. `stationRanker.ts`, `stationBaseline.ts`, `stationCandidates.ts` and `recordingIdentity.ts` are pure. [The design](../../../docs/designs/personal-station.md) lists the pool, the ranking, the relaxation order and the rollout thresholds.
+
+WARNING: Station pools are private to one listener. Do not store them in `libraryRadioCache.ts`.
 
 ## Service Modules
 
@@ -145,6 +152,7 @@ WARNING: Do not feed the hints to Discover Weekly or to any other path that can 
 | `backend/src/services/lastfmApi.ts` | HTTPS endpoint for metadata, connection tests and scrobbling |
 | `backend/src/services/libraryDownloadProcessor.ts` | Shared provider-backed library album download orchestration and fallback handoff |
 | `backend/src/services/libraryRadioBuilder.ts` | Core |
+| `backend/src/services/libraryRadioCache.ts` | Shared, listener-independent radio pools and genre and decade aggregates in Redis |
 | `backend/src/services/libraryRadioGenreCandidates.ts` | Genre station predicates and candidate pools shared with listener taste |
 | `backend/src/services/libraryRadioRandomSample.ts` | Pivot sampling over the indexed random track key |
 | `backend/src/services/libraryRadioStationSelection.ts` | Shared Quick Start, genre, and decade radio selection |
@@ -170,6 +178,7 @@ WARNING: Do not feed the hints to Discover Weekly or to any other path that can 
 | `backend/src/services/lidarr/lidarrTagService.ts` | Lidarr discovery-tag lifecycle and artist tagging |
 | `backend/src/services/listenerTaste/` | Private artist and genre choices: storage, pickers, preview, and [recommendation hints](#listener-taste) |
 | `backend/src/services/listeningStatistics/index.ts` | Private play statistics for one listener, from one repeatable-read snapshot |
+| `backend/src/services/listeningStatistics/catalogLinks.ts` | Pure choice of rows to load, copies and links behind the recording catalog |
 | `backend/src/services/listeningStatistics/copyPlays.ts` | Pure sums of plays per track key |
 | `backend/src/services/listeningStatistics/listeningInsights.ts` | Pure source counts, discoveries, library coverage and data quality |
 | `backend/src/services/listeningStatistics/listeningTrend.ts` | Pure zero-filled daily or monthly trend |
@@ -239,6 +248,7 @@ WARNING: Do not feed the hints to Discover Weekly or to any other path that can 
 | `backend/src/services/notificationService.ts` | Core |
 | `backend/src/services/outboundAddressPolicy.ts` | Shared outbound IP address classification policy |
 | `backend/src/services/outboundUrlSafety.ts` | Core |
+| `backend/src/services/personalStation/` | Private continuous station: tuning, candidate pool, ranking and fallback. See [Personal station](#personal-station) |
 | `backend/src/services/pinnedLookup.ts` | Per-connection DNS lookup restricted to one host and its approved addresses |
 | `backend/src/services/playbackAvailability.ts` | Providers and peers that one listener can stream from now |
 | `backend/src/services/playbackBlock.ts` | Pure reasons and messages for tracks that cannot be played now |

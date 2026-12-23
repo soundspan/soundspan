@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Listening preferences.** New listeners can pick up to 20 artists and 20 genres from a card on Home, or skip it. Anyone can edit or reset the choices under `Settings -> Account`. The choices shape Favorites radio before the first play and Recommended For You until a listener has played three artists. Their influence fades to zero at 50 different played tracks. Disliked tracks stay out of these selections. Choices are private to each listener.
+- **Personal station.** Select `Play my station` on Home or Radio for a mix of familiar and unplayed songs that refills before the queue ends. Tune variety and energy on the Radio page, and choose between your library and all sources. Disliked songs stay out. Songs you add, shuffle and pause keep working. Automatic Match Vibe waits while the station is on.
+
+### Changed
+
+- The Shuffle All tile and the Radio page state that it plays up to 100 random songs.
 - **Statistics and Year in review in My History.** See your top recordings, artists and albums, listening days, discoveries, sources and explored library for the last 30, 90 or 365 days, all time, or a calendar year. Play a year's highlights with one click. The views are private and count plays, not minutes.
 - `GET /api/plays/statistics` returns these numbers for a period and an IANA time zone.
 - **Listening preferences.** New listeners can pick up to 20 artists and 20 genres from a card on Home, or skip it. Anyone can edit or reset the choices under `Settings -> Account`. The choices shape Favorites radio before the first play and Recommended For You until a listener has played three artists. Their influence fades to zero at 50 different played tracks. Disliked tracks stay out of these selections. Choices are private to each listener.
@@ -23,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Same song twice in a queue.** Moving to another entry of the playing song, or using Next while one song repeats, starts the song from the beginning. The player kept the old position before.
 - Clearing play history while offline fails at once. It is never sent after a reconnect, so later plays are safe.
 - My History no longer presents the size of its list as your total play count. Tracks removed from the library and tracks of an offline peer or a disconnected streaming service stay in the list, marked and without playback.
 - Play history counts a song once, when it is heard. Preloaded songs, reconnects and seeks add no plays. Repeating a song adds one play per repetition.

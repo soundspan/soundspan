@@ -31,6 +31,8 @@ const albumMembershipSelect = {
 const mappingSelect = {
     id: true,
     trackId: true,
+    trackTidalId: true,
+    trackYtMusicId: true,
 } satisfies PrismaTypes.TrackMappingSelect;
 const activeMappingSelection = {
     where: { stale: false },
@@ -71,9 +73,15 @@ function emptyRemoteLibrarySet(): RemoteLibrarySet {
     };
 }
 
-function visibleMappingWhere(): PrismaTypes.TrackMappingWhereInput {
+function visibleMappingWhere(
+    counterpart?: PrismaTypes.TrackWhereInput,
+): PrismaTypes.TrackMappingWhereInput {
     const visibleTrack = {
-        AND: [TRACK_VISIBLE_WHERE, trackBrowseWhere("all")],
+        AND: [
+            TRACK_VISIBLE_WHERE,
+            trackBrowseWhere("all"),
+            ...(counterpart ? [counterpart] : []),
+        ],
     } satisfies PrismaTypes.TrackWhereInput;
     return {
         stale: false,
@@ -166,6 +174,7 @@ async function loadTidalRows(
     userId: string,
     artistId: string | undefined,
     shouldReportCap: boolean,
+    counterpart?: PrismaTypes.TrackWhereInput,
 ): Promise<RemoteLibraryTrack[]> {
     const rows: TidalLikedRow[] = await prisma.likedRemoteTrack.findMany({
         where: {
@@ -174,7 +183,7 @@ async function loadTidalRows(
             trackTidal: {
                 is: {
                     ...effectiveArtistScopeWhere(artistId),
-                    mappings: { none: visibleMappingWhere() },
+                    mappings: { none: visibleMappingWhere(counterpart) },
                 },
             },
         },
@@ -193,6 +202,7 @@ async function loadYoutubeRows(
     userId: string,
     artistId: string | undefined,
     shouldReportCap: boolean,
+    counterpart?: PrismaTypes.TrackWhereInput,
 ): Promise<RemoteLibraryTrack[]> {
     const rows: YtLikedRow[] = await prisma.likedRemoteTrack.findMany({
         where: {
@@ -201,7 +211,7 @@ async function loadYoutubeRows(
             trackYtMusic: {
                 is: {
                     ...effectiveArtistScopeWhere(artistId),
-                    mappings: { none: visibleMappingWhere() },
+                    mappings: { none: visibleMappingWhere(counterpart) },
                 },
             },
         },
@@ -251,10 +261,17 @@ async function annotateMatchedLibraryAlbums(
     }));
 }
 
-/** Loads and derives the bounded per-user remote library set. */
+/**
+ * Loads and derives the bounded per-user remote library set. A row with a
+ * visible library copy is left out. `counterpart` narrows which copies count.
+ */
 export async function loadRemoteLibrarySet(
     userId: string | undefined,
-    options?: { artistId?: string; reportCap?: boolean },
+    options?: {
+        artistId?: string;
+        reportCap?: boolean;
+        counterpart?: PrismaTypes.TrackWhereInput;
+    },
 ): Promise<RemoteLibrarySet> {
     if (!userId) return emptyRemoteLibrarySet();
     const access = await loadRemoteLibraryAccess(userId);
@@ -264,10 +281,20 @@ export async function loadRemoteLibrarySet(
     const shouldReportCap = options?.reportCap ?? true;
     const [tidalRows, youtubeRows] = await Promise.all([
         access.providers.tidal
-            ? loadTidalRows(userId, options?.artistId, shouldReportCap)
+            ? loadTidalRows(
+                  userId,
+                  options?.artistId,
+                  shouldReportCap,
+                  options?.counterpart,
+              )
             : Promise.resolve([]),
         access.providers.youtube
-            ? loadYoutubeRows(userId, options?.artistId, shouldReportCap)
+            ? loadYoutubeRows(
+                  userId,
+                  options?.artistId,
+                  shouldReportCap,
+                  options?.counterpart,
+              )
             : Promise.resolve([]),
     ]);
     const tracks = await annotateMatchedLibraryAlbums(

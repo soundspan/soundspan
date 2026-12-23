@@ -30,7 +30,7 @@ Start-here guide for `frontend/features/home`.
 | `hooks/useHomeData.ts` | hooks |
 | `types.ts` | root |
 
-Home also renders `TastePromptCard` from [`listening-preferences`](../listening-preferences/README.md) while the listener's taste setup is pending.
+Home also renders `TastePromptCard` from [`listening-preferences`](../listening-preferences/README.md) while the listener's taste setup is pending, and `StationCard` from [`station`](../station/README.md).
 
 ## Update Rule
 

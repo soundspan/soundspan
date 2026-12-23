@@ -123,6 +123,8 @@ route file is intentionally incremental (per touched file), not a big-bang.
 | `backend/src/routes/shareLinks.ts`         | `/api/share-links`                                                                                    |
 | `backend/src/routes/social.ts`             | `/api/social`                                                                                         |
 | `backend/src/routes/soulseek.ts`           | `/api/soulseek`                                                                                       |
+| `backend/src/routes/station.ts`            | `/api/station` (personal station tuning and next batch for the signed-in listener)                    |
+| `backend/src/routes/stationRequest.ts`     | Pure personal-station request validation; not a router                                                |
 | `backend/src/routes/streaming.ts`          | `/api/streaming`                                                                                      |
 | `backend/src/routes/subsonic.ts`           | `/rest` (compatibility re-export of `subsonic/index.ts`)                                              |
 | `backend/src/routes/system.ts`             | `/api/system`                                                                                         |

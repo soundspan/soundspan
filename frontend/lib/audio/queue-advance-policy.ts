@@ -82,6 +82,37 @@ function resolveShuffleIndex(
     return null;
 }
 
+/** Position in the shuffle order, or -1 when sequential order applies. */
+function resolveShufflePosition({
+    isShuffle,
+    shuffleIndices,
+    currentIndex,
+}: Pick<
+    ResolveQueueAdvanceInput,
+    "isShuffle" | "shuffleIndices" | "currentIndex"
+>): number {
+    return isShuffle ? shuffleIndices.indexOf(currentIndex) : -1;
+}
+
+/**
+ * Lists the queue positions that Next still reaches, in play order. Follows the
+ * same shuffle rule as {@link resolveQueueAdvance} and ignores repeat modes.
+ */
+export function listUpcomingIndices(
+    input: Pick<
+        ResolveQueueAdvanceInput,
+        "queue" | "currentIndex" | "isShuffle" | "shuffleIndices"
+    >,
+): number[] {
+    const { queue, currentIndex, shuffleIndices } = input;
+    const position = resolveShufflePosition(input);
+    if (position >= 0) return shuffleIndices.slice(position + 1);
+    return Array.from(
+        { length: Math.max(0, queue.length - currentIndex - 1) },
+        (_, offset) => currentIndex + 1 + offset,
+    );
+}
+
 /**
  * Resolves the next/previous item over a mixed queue of tracks and podcast
  * episodes. Shuffle follows the provided shuffle order (episodes stay in the
@@ -91,17 +122,10 @@ function resolveShuffleIndex(
 export function resolveQueueAdvance(
     input: ResolveQueueAdvanceInput,
 ): QueueAdvanceResolution {
-    const {
-        action,
-        queue,
-        currentIndex,
-        isShuffle,
-        shuffleIndices,
-        repeatMode,
-    } = input;
+    const { action, queue, currentIndex, shuffleIndices, repeatMode } = input;
     if (queue.length === 0) return { kind: "stop" };
 
-    const position = isShuffle ? shuffleIndices.indexOf(currentIndex) : -1;
+    const position = resolveShufflePosition(input);
     const targetIndex =
         position >= 0
             ? resolveShuffleIndex(action, shuffleIndices, position, repeatMode)
