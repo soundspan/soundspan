@@ -3,6 +3,7 @@
 import { useMemo } from "react";
 import {
     skipToken,
+    useIsMutating,
     useMutation,
     useQuery,
     useQueryClient,
@@ -36,12 +37,42 @@ function cancelPreferenceReads(client: QueryClient, userId: string) {
     });
 }
 
-/** Refresh the surfaces that saved choices steer. */
-function refreshRecommendations(client: QueryClient) {
-    void client.invalidateQueries({ queryKey: queryKeys.recommendationsAll() });
-    void client.invalidateQueries({
-        queryKey: queryKeys.radioMosaicType("favorites"),
-    });
+/**
+ * Refresh the surfaces that saved choices steer. Reads in flight were computed
+ * from the old choices, so stop them first.
+ */
+async function refreshRecommendations(client: QueryClient) {
+    const affected = [
+        queryKeys.recommendationsAll(),
+        queryKeys.radioMosaicType("favorites"),
+    ];
+    await Promise.all(
+        affected.map((queryKey) => client.cancelQueries({ queryKey })),
+    );
+    for (const queryKey of affected) {
+        void client.invalidateQueries({ queryKey });
+    }
+}
+
+/**
+ * Shared mutation options. Writes of one listener run in order, and the key
+ * lets every mounted control see a write that another view started.
+ */
+function writeOptions(userId: string) {
+    return {
+        mutationKey: queryKeys.listeningPreferencesWrite(userId),
+        scope: { id: `listening-preferences:${userId}` },
+        onMutate: () => ({ isCurrent: api.captureSession() }),
+    };
+}
+
+/** Whether a save, skip or reset of this listener is pending anywhere. */
+export function useIsWritingPreferences(userId: string): boolean {
+    return (
+        useIsMutating({
+            mutationKey: queryKeys.listeningPreferencesWrite(userId),
+        }) > 0
+    );
 }
 
 /**
@@ -84,9 +115,9 @@ export function useSaveListeningPreferences(userId: string) {
     const client = useQueryClient();
     const draftKey = queryKeys.listeningPreferencesDraft(userId);
     return useMutation({
+        ...writeOptions(userId),
         mutationFn: (draft: TasteDraft) =>
             api.saveListeningPreferences(toChoicesInput(draft)),
-        onMutate: () => ({ isCurrent: api.captureSession() }),
         onSuccess: async (saved, draft, { isCurrent }) => {
             await cancelPreferenceReads(client, userId);
             if (!isCurrent()) return;
@@ -94,7 +125,7 @@ export function useSaveListeningPreferences(userId: string) {
             if (client.getQueryData(draftKey) === draft) {
                 client.removeQueries({ queryKey: draftKey });
             }
-            refreshRecommendations(client);
+            await refreshRecommendations(client);
         },
         onError: (error, draft, context) => {
             const data = rejectedData(error);
@@ -105,19 +136,39 @@ export function useSaveListeningPreferences(userId: string) {
     });
 }
 
+/**
+ * Write a known result, then confirm it with the server. The cached result
+ * stays if that read fails, so old choices cannot return.
+ */
+function applyKnownResult(
+    client: QueryClient,
+    userId: string,
+    update: (
+        current: ListeningPreferences | undefined,
+    ) => ListeningPreferences | undefined,
+) {
+    const queryKey = queryKeys.listeningPreferences(userId);
+    client.setQueryData<ListeningPreferences>(queryKey, update);
+    client.removeQueries({
+        queryKey: queryKeys.listeningPreferencesDraft(userId),
+    });
+    void client.invalidateQueries({ queryKey });
+}
+
 /** Dismiss the prompt for this account on every device. */
 export function useSkipListeningPreferences(userId: string) {
     const client = useQueryClient();
     return useMutation({
+        ...writeOptions(userId),
         mutationFn: () => api.skipListeningPreferences(),
-        onSuccess: async () => {
+        onSuccess: async (_result, _input: void, { isCurrent }) => {
             await cancelPreferenceReads(client, userId);
-            client.removeQueries({
-                queryKey: queryKeys.listeningPreferencesDraft(userId),
-            });
-            await client.invalidateQueries({
-                queryKey: queryKeys.listeningPreferences(userId),
-            });
+            if (!isCurrent()) return;
+            applyKnownResult(client, userId, (current) =>
+                current?.status === "PENDING"
+                    ? { ...current, status: "SKIPPED" }
+                    : current,
+            );
         },
     });
 }
@@ -126,16 +177,17 @@ export function useSkipListeningPreferences(userId: string) {
 export function useResetListeningPreferences(userId: string) {
     const client = useQueryClient();
     return useMutation({
+        ...writeOptions(userId),
         mutationFn: () => api.resetListeningPreferences(),
-        onSuccess: async () => {
+        onSuccess: async (_result, _input: void, { isCurrent }) => {
             await cancelPreferenceReads(client, userId);
-            client.removeQueries({
-                queryKey: queryKeys.listeningPreferencesDraft(userId),
-            });
-            refreshRecommendations(client);
-            await client.invalidateQueries({
-                queryKey: queryKeys.listeningPreferences(userId),
-            });
+            if (!isCurrent()) return;
+            applyKnownResult(client, userId, () => ({
+                status: "SKIPPED",
+                artists: [],
+                genres: [],
+            }));
+            await refreshRecommendations(client);
         },
     });
 }

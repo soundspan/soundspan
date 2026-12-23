@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/Button";
 import { useAuth } from "@/lib/auth-context";
 import {
+    useIsWritingPreferences,
     useListeningPreferences,
     useSkipListeningPreferences,
 } from "../hooks/useListeningPreferences";
@@ -12,6 +13,7 @@ import {
 function PromptCard({ userId }: { userId: string }) {
     const { data } = useListeningPreferences(userId);
     const skip = useSkipListeningPreferences(userId);
+    const isWriting = useIsWritingPreferences(userId);
     if (data?.status !== "PENDING") return null;
     return (
         <section
@@ -40,6 +42,7 @@ function PromptCard({ userId }: { userId: string }) {
                 <Button
                     variant="ghost"
                     className="min-h-10"
+                    disabled={isWriting}
                     isLoading={skip.isPending}
                     onClick={() =>
                         skip.mutate(undefined, {

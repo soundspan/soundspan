@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import { TRACK_DISLIKE_ENTITY_TYPE } from "../services/trackPreference";
 import type { LibraryOriginFilter } from "./librarySorting";
 
 const RELIABLE_ENHANCED_ANALYSIS_VERSION_PREFIX = "2.1b6-enhanced-v3";
@@ -47,6 +48,40 @@ export function trackBrowseSql(
 
 /** SQL origin/dedup predicate for first-class library pools using alias `t`. */
 export const TRACK_BROWSE_SQL = trackBrowseSql();
+
+/** SQL form of `trackPlayableNowWhere` in `librarySorting.ts` for alias `t`. */
+export function trackPlayableNowSql(federationEnabled: boolean): Prisma.Sql {
+    if (!federationEnabled) return LOCAL_TRACK_SQL;
+    return Prisma.sql`(
+        ${LOCAL_TRACK_SQL}
+        OR (t."remoteId" IS NOT NULL AND EXISTS (
+            SELECT 1 FROM "FederationPeer" stream_peer
+            WHERE stream_peer.id = t."peerId"
+              AND stream_peer."outboundStatus" = ${"ACTIVE"}::"PeerStatus"
+              AND stream_peer."baseUrl" > ''
+              AND stream_peer."outboundToken" > ''
+        ))
+    )`;
+}
+
+/**
+ * SQL predicate that drops tracks (alias `t`) the listener dislikes. A like at
+ * least as recent as the dislike wins, as in `resolveTrackPreference`.
+ */
+export function notDislikedSql(userId: string): Prisma.Sql {
+    return Prisma.sql`NOT EXISTS (
+        SELECT 1 FROM "DislikedEntity" disliked
+        WHERE disliked."userId" = ${userId}
+          AND disliked."entityType" = ${TRACK_DISLIKE_ENTITY_TYPE}
+          AND disliked."entityId" = t.id
+          AND NOT EXISTS (
+              SELECT 1 FROM "LikedTrack" liked
+              WHERE liked."userId" = disliked."userId"
+                AND liked."trackId" = t.id
+                AND liked."likedAt" >= disliked."dislikedAt"
+          )
+    )`;
+}
 
 /** Builds the parameterized SQL predicate for a library-radio mood pool. */
 export const moodPoolCondition = (moodValue: string): Prisma.Sql => {

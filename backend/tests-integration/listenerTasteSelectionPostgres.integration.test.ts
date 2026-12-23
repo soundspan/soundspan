@@ -87,6 +87,23 @@ async function readGenrePages(q: string, limit: number) {
     throw new Error("Genre paging did not end");
 }
 
+const playTidal = (userId: string, tidalId: number, artist: string) =>
+    prisma.play.create({
+        data: {
+            user: { connect: { id: userId } },
+            source: "TIDAL",
+            trackTidal: {
+                create: {
+                    tidalId,
+                    title: "Song",
+                    artist,
+                    album: "Album",
+                    duration: 180,
+                },
+            },
+        },
+    });
+
 const genreNames = async (q = "") =>
     (await listGenreChoices({ q, limit: 50, cursor: null })).items;
 
@@ -280,6 +297,63 @@ function testPlayableNow() {
         expect(tracks.map((track) => track.id)).toEqual(["near-0"]);
     });
 
+    it.each([
+        [
+            "offline",
+            () =>
+                prisma.federationPeer.update({
+                    where: { id: "peer" },
+                    data: { outboundStatus: "OFFLINE" },
+                }),
+        ],
+        [
+            "disliked",
+            () =>
+                dislike(
+                    "alice",
+                    Array.from({ length: 90 }, (_, index) => `tagged-${index}`),
+                ),
+        ],
+    ])(
+        "reaches artist genres when every tagged track is %s",
+        async (_state, block) => {
+            await seedArtist({
+                id: "tagged",
+                tracks: 90,
+                peerId: "peer",
+                location: "FEDERATED",
+                lastfmTags: ["Fado"],
+            });
+            await seedArtist({ id: "local", genres: ["Fado"] });
+            await block();
+            const preview = await previewTasteTracks("alice", {
+                artists: [],
+                genres: ["fado"],
+            });
+            expect(preview.map((track) => track.id)).toEqual(["local-0"]);
+            // The genre station keeps its unfiltered pool.
+            const station = await selectGenreIds(prisma, "fado", 5);
+            expect(station.every((id) => id.startsWith("tagged"))).toBe(true);
+        },
+    );
+
+    it("lets a later like undo a dislike in the genre pool", async () => {
+        await seedArtist({ id: "liked", lastfmTags: ["Fado"] });
+        await dislike("alice", ["liked-0"]);
+        await prisma.likedTrack.create({
+            data: {
+                userId: "alice",
+                trackId: "liked-0",
+                likedAt: new Date(Date.now() + 60_000),
+            },
+        });
+        const preview = await previewTasteTracks("alice", {
+            artists: [],
+            genres: ["fado"],
+        });
+        expect(preview.map((track) => track.id)).toEqual(["liked-0"]);
+    });
+
     it("leaves out peer tracks while federation is off", async () => {
         jest.replaceProperty(config.features, "federation", false);
         expect(await previewIds()).toEqual([]);
@@ -328,6 +402,37 @@ function testForYouSeeds() {
         expect(await loadForYouSeedArtistIds("alice")).toEqual(["a", "wish"]);
         await play("c-0", 1, 2020);
         expect(await loadForYouSeedArtistIds("alice")).toEqual(["a"]);
+    });
+
+    it("counts provider artists by name across every source", async () => {
+        await seedArtist({ id: "air", name: "Air" });
+        await seedArtist({ id: "wish" });
+        await saveListeningPreferences("alice", {
+            artists: [{ artistId: "wish" }],
+            genres: [],
+        });
+        await prisma.play.create({
+            data: { userId: "alice", trackId: "air-0" },
+        });
+        await playTidal("alice", 1, "AIR");
+        await playTidal("alice", 2, "Moby");
+        expect(await loadForYouSeedArtistIds("alice")).toEqual(["air", "wish"]);
+        await prisma.play.create({
+            data: {
+                user: { connect: { id: "alice" } },
+                source: "YOUTUBE_MUSIC",
+                trackYtMusic: {
+                    create: {
+                        videoId: "video",
+                        title: "Song",
+                        artist: "Zero 7",
+                        album: "Album",
+                        duration: 180,
+                    },
+                },
+            },
+        });
+        expect(await loadForYouSeedArtistIds("alice")).toEqual(["air"]);
     });
 }
 
@@ -423,6 +528,15 @@ function testInitialSelection() {
         expect(favoriteIds(await favoritesRadio("alice"))).toEqual([]);
         await play(50);
         expect((await loadTasteHints("alice")).weight).toBe(0);
+    });
+
+    it("ignores saved choices in Favorites after a play on any source", async () => {
+        await saveListeningPreferences("alice", {
+            artists: [{ artistId: "favorite" }],
+            genres: [],
+        });
+        await playTidal("alice", 1, "Moby");
+        expect(favoriteIds(await favoritesRadio("alice"))).toEqual([]);
     });
 
     it("writes no plays, likes, dislikes or playlists", async () => {

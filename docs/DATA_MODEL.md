@@ -297,7 +297,7 @@ password and no other linked identity.
 
 The listener taste rows are private starting hints. Only the owning listener can read them. The taste
 service lowers their weight from 1 with no history to 0 at 50 distinct played tracks. They feed
-previews, Favorites radio before the first library play, and missing Recommended For You seeds. They
+previews, Favorites radio before the first play on any source, and missing Recommended For You seeds. They
 never feed Discover Weekly or another path that can acquire music.
 
 ### Content & Media

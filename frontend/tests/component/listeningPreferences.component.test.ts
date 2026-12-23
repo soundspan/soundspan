@@ -31,6 +31,10 @@ const server = {
     save: undefined as ((choices: Choices) => Promise<Saved>) | undefined,
     read: undefined as (() => Promise<Saved>) | undefined,
     skip: undefined as (() => Promise<void>) | undefined,
+    reset: undefined as (() => Promise<void>) | undefined,
+    recommend: undefined as
+        | ((signal: AbortSignal) => Promise<{ artists: { id: string }[] }>)
+        | undefined,
     skipFails: false,
     previews: [] as object[],
 };
@@ -65,7 +69,10 @@ const api = {
         if (server.skipFails) throw new Error("offline");
         server.accounts[account] = { ...pending, status: "SKIPPED" };
     },
+    getRecommendationsForYou: (_limit: number, signal: AbortSignal) =>
+        server.recommend?.(signal) ?? Promise.resolve({ artists: [] }),
     resetListeningPreferences: async () => {
+        await server.reset?.();
         server.accounts[account] = { ...pending, status: "SKIPPED" };
     },
     getListeningOptions: async (kind: string, { q }: { q: string }) => ({
@@ -96,6 +103,8 @@ beforeEach(() => {
     server.save = undefined;
     server.read = undefined;
     server.skip = undefined;
+    server.reset = undefined;
+    server.recommend = undefined;
     server.skipFails = false;
     server.previews = [];
 });
@@ -183,6 +192,30 @@ async function mount(t: TestContext, kind: "page" | "card") {
     });
     await show(kind);
     return { show, client };
+}
+
+/** Render a second view that shares the query client. */
+async function attach(
+    t: TestContext,
+    client: QueryClient,
+    View: () => React.ReactNode,
+) {
+    const { createRoot } = await import("react-dom/client");
+    const node = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(node);
+    t.after(async () => {
+        await React.act(async () => root.unmount());
+        node.remove();
+    });
+    await React.act(async () =>
+        root.render(
+            React.createElement(
+                QueryClientProvider,
+                { client },
+                React.createElement(View),
+            ),
+        ),
+    );
 }
 
 test("a failed save keeps the draft across navigation and a retry stores it", async (t) => {
@@ -332,6 +365,82 @@ test("one write at a time: every action waits for the pending one", async (t) =>
     await settle();
     names[0] = "Try saving again";
     assert.deepEqual(disabled(), [false, false, false]);
+});
+
+test("a pending write keeps the page and the Home card locked after leaving", async (t) => {
+    const { show } = await mount(t, "page");
+    let finish: () => void = () => undefined;
+    server.skip = () =>
+        new Promise((resolve) => {
+            finish = resolve;
+        });
+    await press("Portishead");
+    await press("Skip for now");
+    await show("card");
+    assert.equal(findButton("Skip")?.disabled, true);
+    await show("page");
+    await until(() => Boolean(findButton("Save")), "editor");
+    assert.equal(findButton("Save")?.disabled, true);
+    assert.equal(findButton("Skip for now")?.disabled, true);
+    await React.act(async () => finish());
+    await settle();
+    assert.ok(!findButton("Skip for now"));
+    assert.deepEqual(visited, []);
+    await press("Portishead");
+    assert.equal(findButton("Save")?.disabled, false);
+});
+
+test("reset and skip keep their result when the next read fails", async (t) => {
+    const offline = () => Promise.reject(new Error("offline"));
+    server.accounts.alice = savedFrom({ artists: [], genres: ["dub"] });
+    const { show, client } = await mount(t, "page");
+    server.reset = async () => {
+        server.read = offline;
+    };
+    await press("Reset");
+    const confirm = buttons().filter((node) => nameOf(node) === "Reset");
+    await React.act(async () => confirm.at(-1)?.click());
+    await until(() => shows("0 artists and 0 genres selected"), "cleared");
+    await settle();
+    assert.ok(!findButton("Remove dub"));
+
+    await show(null);
+    client.setQueryData(queryKeys.listeningPreferences("alice"), pending);
+    await show("card");
+    await press("Skip");
+    await until(() => !shows("Pick a few artists or genres"), "card hidden");
+});
+
+test("recommendations read before a save cannot replace the new ones", async (t) => {
+    const { useRecommendationsQuery } = await import("../../hooks/useQueries");
+    const Shelf = () => {
+        const { data } = useRecommendationsQuery(10);
+        const names = data?.artists.map((artist) => artist.id).join() ?? "none";
+        return React.createElement("p", null, `Shelf: ${names}`);
+    };
+    const { show, client } = await mount(t, "page");
+    let answerOld: (page: { artists: { id: string }[] }) => void = () =>
+        undefined;
+    const signals: AbortSignal[] = [];
+    server.recommend = (signal) => {
+        signals.push(signal);
+        return signals.length === 1
+            ? new Promise((resolve) => {
+                  answerOld = resolve;
+              })
+            : Promise.resolve({ artists: [{ id: "new" }] });
+    };
+    await attach(t, client, Shelf);
+    assert.ok(shows("Shelf: none"));
+    server.save = async (choices) => savedFrom(choices);
+    await show("page");
+    await press("Portishead");
+    await press("Save");
+    await until(() => shows("Shelf: new"), "new recommendations");
+    await React.act(async () => answerOld({ artists: [{ id: "old" }] }));
+    await settle();
+    assert.ok(shows("Shelf: new"));
+    assert.equal(signals[0].aborted, true);
 });
 
 test("an account switch hides the draft and ignores a late save", async (t) => {

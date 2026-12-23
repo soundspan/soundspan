@@ -38,7 +38,7 @@ Tell soundspan what you like before you have a listening history. This step is o
 
 Select `Skip` on the card, or `Skip for now` on the page, to hide the card on all your devices. You can still open the page from Settings.
 
-- Your choices shape the `Favorites` radio station until you play your first library track. They also fill in `Recommended For You` on Home until you have played three different artists. That section suggests artists similar to the ones you picked, so genres alone do not change it.
+- Your choices shape the `Favorites` radio station until you play your first track, from your library or a streaming service. They also fill in `Recommended For You` on Home until you have played three different artists on any source. That section suggests artists similar to the ones you picked, so genres alone do not change it.
 - The influence of your choices fades as you listen. It ends after 50 different tracks.
 - Tracks you dislike stay out of previews and out of radio that uses your choices.
 - `Preview choices` and `Save` do not change your history, likes or playlists, and they never download music. Tracks that you play from a preview count as normal listening.

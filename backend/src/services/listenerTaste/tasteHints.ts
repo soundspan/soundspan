@@ -6,16 +6,20 @@
  * WARNING: Do not feed these hints to Discover Weekly or to any other path
  * that can acquire music.
  */
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { config } from "../../config";
 import { prisma } from "../../utils/db";
+import {
+    notDislikedSql,
+    trackPlayableNowSql,
+} from "../../utils/libraryRadioPredicates";
 import {
     TRACK_BROWSE_WHERE,
     TRACK_VISIBLE_WHERE,
     trackPlayableNowWhere,
 } from "../../utils/librarySorting";
 import {
-    loadGenreCandidateIds,
+    selectGenreIds,
     type RadioSelectionClient,
 } from "../libraryRadioGenreCandidates";
 import { buildTrackPreferenceScoreMapForUser } from "../libraryTrackPreferences";
@@ -99,7 +103,7 @@ export async function loadTasteHints(
 }
 
 /** Visible tracks that can start playing now. */
-function selectableTrackWhere(): Prisma.TrackWhereInput {
+export function selectableTrackWhere(): Prisma.TrackWhereInput {
     return {
         ...TRACK_VISIBLE_WHERE,
         AND: [
@@ -137,13 +141,16 @@ async function loadArtistLanes(
 
 async function loadGenreLanes(
     client: RadioSelectionClient,
+    userId: string,
     genres: string[],
     limit: number,
 ): Promise<string[][]> {
+    const eligible = Prisma.sql`${trackPlayableNowSql(config.features.federation)}
+        AND ${notDislikedSql(userId)}`;
     const lanes: string[][] = [];
     // One at a time: each read scans the library and can share a transaction.
     for (const genre of sampleUniform(genres, MAX_GENRE_LANES)) {
-        lanes.push(await loadGenreCandidateIds(client, genre, limit));
+        lanes.push(await selectGenreIds(client, genre, limit, eligible));
     }
     return lanes;
 }
@@ -189,8 +196,8 @@ export interface TasteTrackSelection {
 
 /**
  * Select at most `limit` track ids that can play now. Disliked tracks and
- * tracks of an offline peer never appear, filler included, and one artist cannot exceed the configured
- * share. Without filler, choices that have no allowed track select nothing.
+ * tracks of an offline peer never appear, filler included, and one artist
+ * cannot exceed the configured share. Without filler, choices that have no allowed track select nothing.
  */
 export async function selectTasteTrackIds(
     selection: TasteTrackSelection,
@@ -198,7 +205,12 @@ export async function selectTasteTrackIds(
 ): Promise<string[]> {
     const { userId, choices, limit, weight = 1, fillerIds = [] } = selection;
     const artistLanes = await loadArtistLanes(client, choices.artistIds);
-    const genreLanes = await loadGenreLanes(client, choices.genres, limit);
+    const genreLanes = await loadGenreLanes(
+        client,
+        userId,
+        choices.genres,
+        limit,
+    );
     const lanes = [...artistLanes, ...genreLanes].map((lane) =>
         sampleUniform(lane, limit * LANE_DEPTH),
     );

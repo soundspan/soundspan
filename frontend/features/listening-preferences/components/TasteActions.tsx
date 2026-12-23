@@ -8,6 +8,7 @@ import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { hasApiErrorStatus } from "@/lib/api/core";
 import type { ListeningPreferences } from "@/lib/api/listeningPreferences";
 import {
+    useIsWritingPreferences,
     useResetListeningPreferences,
     useSaveListeningPreferences,
     useSkipListeningPreferences,
@@ -38,15 +39,11 @@ function saveErrorMessage(error: unknown): string {
 
 function ResetButton({ reset, disabled }: ResetButtonProps) {
     const [isConfirming, setIsConfirming] = useState(false);
-    // This button unmounts on success, which would drop a mutate callback.
-    const clear = async () => {
-        try {
-            await reset.mutateAsync();
-            toast.success("Preferences cleared");
-        } catch {
-            toast.error("Could not clear your preferences");
-        }
-    };
+    const clear = () =>
+        reset.mutate(undefined, {
+            onSuccess: () => toast.success("Preferences cleared"),
+            onError: () => toast.error("Could not clear your preferences"),
+        });
     return (
         <>
             <Button
@@ -61,7 +58,7 @@ function ResetButton({ reset, disabled }: ResetButtonProps) {
             <ConfirmDialog
                 isOpen={isConfirming}
                 onClose={() => setIsConfirming(false)}
-                onConfirm={() => void clear()}
+                onConfirm={clear}
                 title="Reset listening preferences?"
                 message="This clears your saved artists and genres. Your history, likes and playlists stay as they are."
                 confirmText="Reset"
@@ -72,21 +69,20 @@ function ResetButton({ reset, disabled }: ResetButtonProps) {
 
 function SkipButton({ skip, disabled }: SkipButtonProps) {
     const router = useRouter();
-    const leave = async () => {
-        try {
-            await skip.mutateAsync();
-            router.push("/");
-        } catch {
-            toast.error("Could not skip. Try again.");
-        }
-    };
+    // A mutate callback does not run after the listener leaves this page, so a
+    // late reply cannot navigate away from somewhere else.
+    const leave = () =>
+        skip.mutate(undefined, {
+            onSuccess: () => router.push("/"),
+            onError: () => toast.error("Could not skip. Try again."),
+        });
     return (
         <Button
             variant="ghost"
             className="min-h-10"
             disabled={disabled}
             isLoading={skip.isPending}
-            onClick={() => void leave()}
+            onClick={leave}
         >
             Skip for now
         </Button>
@@ -98,8 +94,7 @@ export function TasteActions({ userId, saved, draft }: TasteActionsProps) {
     const save = useSaveListeningPreferences(userId);
     const skip = useSkipListeningPreferences(userId);
     const reset = useResetListeningPreferences(userId);
-    // One write at a time, so the last press decides the stored result.
-    const isWriting = save.isPending || skip.isPending || reset.isPending;
+    const isWriting = useIsWritingPreferences(userId);
     const isEmpty = isEmptyDraft(draft);
     const hasSaved = saved.artists.length + saved.genres.length > 0;
     return (

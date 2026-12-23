@@ -188,6 +188,9 @@ export const queryKeys = {
         ["listening-preferences", "saved", userId] as const,
     listeningPreferencesDraft: (userId: string) =>
         ["listening-preferences", "draft", userId] as const,
+    /** Mutation key shared by save, skip and reset. */
+    listeningPreferencesWrite: (userId: string) =>
+        ["listening-preferences", "write", userId] as const,
     listeningChoices: (kind: "artists" | "genres", q: string) =>
         ["listening-preferences", "choices", kind, q] as const,
 

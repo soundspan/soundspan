@@ -21,10 +21,8 @@ jest.mock("../searchCacheVersion", () => ({
 jest.mock("../hybridSimilarity", () => ({ findSimilarTracks: jest.fn() }));
 
 import { prisma } from "../../utils/db";
-import {
-    loadGenreCandidateIds,
-    selectGenreIds,
-} from "../libraryRadioGenreCandidates";
+import { loadRadioIdCandidatePool } from "../libraryRadioCache";
+import { selectGenreIds } from "../libraryRadioGenreCandidates";
 
 describe("genre candidate logging", () => {
     beforeEach(() => {
@@ -35,10 +33,13 @@ describe("genre candidate logging", () => {
     it.each([
         ["the station", () => selectGenreIds(prisma, "Private Dub", 5)],
         [
-            "a saved choice with a corrupt cached pool",
+            "a station with a corrupt cached pool",
             () => {
                 redisGet.mockResolvedValue('{"corrupt":true}');
-                return loadGenreCandidateIds(prisma, "private dub", 5);
+                return loadRadioIdCandidatePool(
+                    "genre:private dub:5",
+                    async () => ["t1"],
+                );
             },
         ],
     ])("never logs the genre for %s", async (_caller, select) => {

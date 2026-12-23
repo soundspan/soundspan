@@ -74,6 +74,8 @@ export async function seedTasteArtist(seed: TasteArtistSeed): Promise<void> {
 /** Remove everything the taste suites create, users included. */
 export async function clearTasteLibrary(): Promise<void> {
     await prisma.artist.deleteMany();
+    await prisma.trackTidal.deleteMany();
+    await prisma.trackYtMusic.deleteMany();
     await prisma.federationPeer.deleteMany();
     await prisma.dislikedEntity.deleteMany();
     await prisma.user.deleteMany();

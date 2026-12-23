@@ -23,6 +23,7 @@ import {
 } from "./libraryRadioGenreCandidates";
 import {
     loadTasteHints,
+    selectableTrackWhere,
     selectTasteTrackIds,
 } from "./listenerTaste/tasteHints";
 
@@ -68,15 +69,10 @@ const stationVisibility = { ...TRACK_VISIBLE_WHERE, ...TRACK_BROWSE_WHERE };
 async function sampleStationIds(
     client: RadioSelectionClient,
     take: number,
-    unplayedBy?: string,
+    extra: Prisma.TrackWhereInput = {},
 ): Promise<string[]> {
     const pivot = Math.random();
-    const where = {
-        ...stationVisibility,
-        ...(unplayedBy === undefined
-            ? {}
-            : { plays: { none: { userId: unplayedBy } } }),
-    };
+    const where = { ...stationVisibility, ...extra };
     const page = (random: Prisma.FloatFilter, size: number) =>
         client.track.findMany({
             where: { ...where, random },
@@ -114,7 +110,9 @@ async function selectDiscoveryIds(
     client: RadioSelectionClient,
     { limit, userId }: LibraryRadioStationSelectionInput,
 ): Promise<string[]> {
-    const unplayed = await sampleStationIds(client, limit * 4, userId);
+    const unplayed = await sampleStationIds(client, limit * 4, {
+        plays: { none: { userId } },
+    });
     if (unplayed.length >= limit) return unplayed;
 
     const leastPlayed = await playedStationIds(
@@ -139,27 +137,37 @@ async function selectFavoritesIds(
     if (mostPlayed.length > 0) return mostPlayed;
 
     selectionLogger.debug("No favorites play data, using random tracks");
-    const neutral = await sampleStationIds(client, limit * 4);
-    return applyTasteHints(client, userId, neutral, limit);
+    const hinted = await selectHintedIds(client, userId, limit);
+    return hinted ?? sampleStationIds(client, limit * 4);
 }
 
-/** Steer a neutral sample toward the listener's saved artists and genres. */
-async function applyTasteHints(
+/**
+ * Select from the saved artists and genres of a listener who has never played
+ * anything, on any source. Returns null when choices must not steer.
+ */
+async function selectHintedIds(
     client: RadioSelectionClient,
     userId: string,
-    neutral: string[],
     limit: number,
-): Promise<string[]> {
+): Promise<string[] | null> {
+    const anyPlay = await client.play.findFirst({
+        where: { userId },
+        select: { id: true },
+    });
+    if (anyPlay) return null;
     const hints = await loadTasteHints(userId, client);
-    const hasChoices = hints.artistIds.length + hints.genres.length > 0;
-    if (!hasChoices || hints.weight === 0) return neutral;
+    if (hints.artistIds.length + hints.genres.length === 0) return null;
     return selectTasteTrackIds(
         {
             userId,
             choices: hints,
             limit,
             weight: hints.weight,
-            fillerIds: neutral,
+            fillerIds: await sampleStationIds(
+                client,
+                limit * 4,
+                selectableTrackWhere(),
+            ),
         },
         client,
     );
