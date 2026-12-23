@@ -25,6 +25,11 @@ import {
     shouldAttemptRecoveryOnUnexpectedPause,
 } from "./audioPlaybackOrchestratorPolicy";
 import { usePlaybackStorage } from "@/lib/playbackStorage";
+import { useLatestRef } from "@/hooks/useLatestRef";
+import {
+    readPendingTrackStart,
+    settlePendingTrackStart,
+} from "@/lib/audio/pendingTrackStart";
 import { readPersistedTrackPosition } from "@/lib/persisted-playback-position";
 import { playbackStateMachine } from "@/lib/audio";
 import { useQueryClient } from "@tanstack/react-query";
@@ -946,11 +951,26 @@ export const AudioPlaybackOrchestrator = memo(
             advancePlayIntentAtMsRef,
             trackEndWatchdogRef,
         });
+        // A load can finish after the listener selects another occurrence.
+        const liveOccurrenceRef = useLatestRef({
+            trackId: playbackType === "track" ? currentTrack?.id : null,
+            playOccurrence,
+        });
         // Load and play audio when track changes
         useEffect(() => {
             // Keep queue-triggered loads aligned with the latest UI output state,
             // even when track and volume updates are committed in the same render.
             outputStateRef.current = { volume, isMuted };
+
+            // A continued track can already be loaded. Move it before it plays.
+            const isLoaded =
+                !isLoadingRef.current &&
+                lastTrackIdRef.current !== null &&
+                lastTrackIdRef.current === currentMediaId;
+            const movedTo = isLoaded
+                ? settlePendingTrackStart(liveOccurrenceRef.current)
+                : null;
+            if (movedTo !== null) audioEngine.seek(movedTo);
 
             const load = beginPlaybackLoad({
                 refs: orchestratorRefs,
@@ -978,7 +998,11 @@ export const AudioPlaybackOrchestrator = memo(
                         isListenTogetherActiveOrPending(),
                 });
                 hasSeenTrackLoadRef.current = true;
-                if (resume)
+                const continuedAt = readPendingTrackStart(
+                    liveOccurrenceRef.current,
+                );
+                if (continuedAt !== null) trackStart = continuedAt;
+                else if (resume)
                     trackStart = readPersistedTrackPosition(
                         keys,
                         currentTrack.id,
@@ -1109,9 +1133,14 @@ export const AudioPlaybackOrchestrator = memo(
                                 ? thisLoadId
                                 : -1;
 
-                        if (startTime > 0) {
-                            audioEngine.seek(startTime);
-                            setCurrentTime(startTime);
+                        const continuedAt = settlePendingTrackStart(
+                            liveOccurrenceRef.current,
+                        );
+                        const resumeAt = continuedAt ?? startTime;
+                        // The engine can hold an earlier seek, so zero is explicit.
+                        if (resumeAt > 0 || continuedAt !== null) {
+                            audioEngine.seek(resumeAt);
+                            setCurrentTime(resumeAt);
                         }
 
                         applyCurrentOutputState();
@@ -1263,6 +1292,7 @@ export const AudioPlaybackOrchestrator = memo(
             applyCurrentOutputState,
             markStartupStabilityWindow,
             keys,
+            liveOccurrenceRef,
         ]);
         H.useNextTrackPreload({
             playbackType,
@@ -1296,6 +1326,7 @@ export const AudioPlaybackOrchestrator = memo(
             refs: orchestratorRefs,
             playbackType,
             mediaId: currentMediaId,
+            liveOccurrenceRef,
             setIsPlaying,
         });
         H.useProgressPersistence({

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Continue from another device.** Open a music queue that you played on another device in the last 24 hours. Soundspan shows the track, position and any entries it must skip before it replaces the queue. It never changes the other device. Find it on the queue page, in the player’s Up Next panel and, while nothing is loaded, on Home.
 - `POST /api/plays` accepts a `playId`, so retries never duplicate a play or its scrobble. `POST /api/plays/{playId}/complete` marks a finished listen and scrobbles it once. A `playId` request can carry the original `playedAt` time.
 - `GET /api/library/tracks/{id}/stream` accepts `recordPlay=client` from clients that log their own plays.
 - **Vibe Map.** Alchemy ingredients can be set to **More like** or **Less like**, so a blend can steer away from a sound. `Add to blend` in the Travel panel starts a blend without a keyboard. `POST /api/vibe/alchemy` accepts an optional `directions` array and lists every track without vibe data in `missingTrackIds`.

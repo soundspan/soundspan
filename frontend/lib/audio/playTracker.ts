@@ -30,6 +30,8 @@ export interface PlayTracker {
         sampleLeft: () => PlaySessionEvent,
     ): void;
     observe(event: PlaySessionEvent): void;
+    /** Calls the listener each time playback was heard. Returns the unsubscriber. */
+    onHeard(listener: (atMs: number) => void): () => void;
 }
 
 /** Creates the tracker that owns the play session of one player. */
@@ -37,11 +39,15 @@ export function createPlayTracker(recorder: PlayRecorder): PlayTracker {
     let selection: PlaySelection | null = null;
     let state = NEW_PLAY_SESSION;
     let complete: (() => void) | null = null;
+    const heardListeners = new Set<(atMs: number) => void>();
 
     const observe = (event: PlaySessionEvent) => {
         if (!selection) return;
         const step = advancePlaySession(state, event);
+        const wasHeard = step.state.heardSec > state.heardSec;
         state = step.state;
+        if (wasHeard)
+            heardListeners.forEach((listener) => listener(event.atMs));
         const isStart = step.actions.includes("start");
         const isComplete = step.actions.includes("complete");
         if (isStart && state.startedAtMs !== null) {
@@ -66,5 +72,9 @@ export function createPlayTracker(recorder: PlayRecorder): PlayTracker {
             selection = next;
         },
         observe,
+        onHeard(listener) {
+            heardListeners.add(listener);
+            return () => void heardListeners.delete(listener);
+        },
     };
 }

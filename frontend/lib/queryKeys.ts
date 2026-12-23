@@ -18,6 +18,8 @@ export type BrowsePage =
       ]
     | readonly ["browse", "ytmusic", "mixes"];
 export const queryKeys = {
+    playbackContinuation: () => ["playback-continuation"] as const,
+
     // Artist queries
     artist: (id: string) => ["artist", id] as const,
     artistDetails: (id: string, source?: "library" | "discovery" | null) =>

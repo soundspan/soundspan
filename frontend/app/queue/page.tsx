@@ -20,6 +20,7 @@ import { useToast } from "@/lib/toast-context";
 import { api } from "@/lib/api";
 import { useListenTogether } from "@/lib/listen-together-context";
 import { PageHeader } from "@/components/layout/PageHeader";
+import { ContinueFromDeviceButton } from "@/components/player/ContinueFromDevice";
 import type { AvailabilityItem } from "@/lib/listen-together-socket";
 
 import {
@@ -294,7 +295,8 @@ export default function QueuePage() {
                     className="mb-8"
                     actions={
                         queue.length > 0 ? (
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                                <ContinueFromDeviceButton />
                                 <Button
                                     variant="secondary"
                                     onClick={() => setShowSaveDialog(true)}
@@ -324,7 +326,11 @@ export default function QueuePage() {
                             label: "Browse Library",
                             onClick: () => router.push("/library"),
                         }}
-                    />
+                    >
+                        <div className="mb-3">
+                            <ContinueFromDeviceButton />
+                        </div>
+                    </EmptyState>
                 )}
 
                 {/* Now Playing */}
