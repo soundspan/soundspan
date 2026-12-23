@@ -9,7 +9,10 @@ import { requestStationBatch, type StationRefillResult } from "./stationRefill";
 /** The one station request that can be in flight. */
 export interface StationLoader {
     isBusy: () => boolean;
+    /** Drop the request in flight and every start that waits. */
     cancel: () => void;
+    /** Return a check that stays true until the next `cancel`. */
+    captureIntent: () => () => boolean;
     /**
      * Load a batch. The reply is stale after `cancel`, a second call or an
      * account change. Every station and tuning change cancels.
@@ -36,13 +39,22 @@ export function useStationLoader(): StationLoader {
     const storage = usePlaybackStorage();
     const active = useRef<AbortController | null>(null);
     const isBusy = useCallback(() => active.current !== null, []);
-    const cancel = useCallback(() => {
+    const cancels = useRef(0);
+    const abort = useCallback(() => {
         active.current?.abort();
         active.current = null;
     }, []);
+    const cancel = useCallback(() => {
+        cancels.current += 1;
+        abort();
+    }, [abort]);
+    const captureIntent = useCallback(() => {
+        const taken = cancels.current;
+        return () => taken === cancels.current && storage.isCurrent();
+    }, [storage]);
     const load = useCallback<StationLoader["load"]>(
         async (request) => {
-            cancel();
+            abort();
             const controller = new AbortController();
             const { signal } = controller;
             active.current = controller;
@@ -55,8 +67,11 @@ export function useStationLoader(): StationLoader {
             if (active.current === controller) active.current = null;
             return result;
         },
-        [cancel, storage],
+        [abort, storage],
     );
     useEffect(() => cancel, [cancel]);
-    return useMemo(() => ({ isBusy, cancel, load }), [isBusy, cancel, load]);
+    return useMemo(
+        () => ({ isBusy, cancel, captureIntent, load }),
+        [isBusy, cancel, captureIntent, load],
+    );
 }

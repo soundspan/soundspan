@@ -20,11 +20,28 @@ export interface TrackIdentityRow {
 /** Identity columns of a provider track row. */
 export interface ProviderIdentityRow {
     id: string;
-    mappings: readonly { trackId: string | null }[];
+    /** Active mappings. One can join TIDAL and YouTube Music without a track. */
+    mappings: readonly MappingIdentityRow[];
+}
+
+/** Row ids that one active mapping joins. */
+export interface MappingIdentityRow {
+    trackId: string | null;
+    trackTidalId?: string | null;
+    trackYtMusicId?: string | null;
 }
 
 /** Key of a library track row. */
 export const trackKey = (id: string): string => `track:${id}`;
+
+/** Every row that a mapping joins. */
+export function mappingIdentityKeys(row: MappingIdentityRow): string[] {
+    return [
+        ...(row.trackId ? [trackKey(row.trackId)] : []),
+        ...(row.trackTidalId ? [`tidal:${row.trackTidalId}`] : []),
+        ...(row.trackYtMusicId ? [`youtube:${row.trackYtMusicId}`] : []),
+    ];
+}
 
 /** Every identity that a library track is known by. */
 export function trackIdentityKeys(row: TrackIdentityRow): string[] {
@@ -33,12 +50,9 @@ export function trackIdentityKeys(row: TrackIdentityRow): string[] {
         ...(row.dedupOfTrackId ? [trackKey(row.dedupOfTrackId)] : []),
         ...(row.recordingMbid ? [`mbid:${row.recordingMbid}`] : []),
         ...(row.audioHash ? [`hash:${row.audioHash}`] : []),
-        ...row.mappings.flatMap((mapping) => [
-            ...(mapping.trackTidalId ? [`tidal:${mapping.trackTidalId}`] : []),
-            ...(mapping.trackYtMusicId
-                ? [`youtube:${mapping.trackYtMusicId}`]
-                : []),
-        ]),
+        ...row.mappings.flatMap((mapping) =>
+            mappingIdentityKeys({ trackId: null, ...mapping }),
+        ),
     ];
 }
 
@@ -49,9 +63,7 @@ export function providerIdentityKeys(
 ): string[] {
     return [
         `${provider}:${row.id}`,
-        ...row.mappings.flatMap((mapping) =>
-            mapping.trackId ? [trackKey(mapping.trackId)] : [],
-        ),
+        ...row.mappings.flatMap(mappingIdentityKeys),
     ];
 }
 

@@ -112,7 +112,7 @@ model ScrobbleConnection {
 /// Tuning of one listener's personal station. No row means the defaults.
 model PersonalStationSettings {
   userId      String         @id
-  /// 0 plays only discoveries and 100 plays only familiar songs.
+  /// 0 favors discoveries and 100 favors familiar songs.
   familiarity Int            @default(50)
   /// 0 is calm and 100 is energetic. Null means any energy.
   energy      Int?

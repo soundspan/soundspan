@@ -1,18 +1,12 @@
 /**
- * Reads what the listener heard, already queued and disliked, as recording
- * identities. Read-only and always scoped to one listener.
+ * Reads what the listener heard and already queued, as recording identities.
+ * Read-only and always scoped to one listener.
  */
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../../utils/db";
-import { buildTrackPreferenceScoreMapForUser } from "../libraryTrackPreferences";
-import { TRACK_DISLIKE_ENTITY_TYPE } from "../trackPreference";
-import {
-    providerIdentityKeys,
-    trackIdentityKeys,
-    trackKey,
-} from "./recordingIdentity";
+import { providerIdentityKeys, trackIdentityKeys } from "./recordingIdentity";
 import { STATION_RECENT_WINDOW_MS } from "./stationRanker";
-import type { StationCandidate, StationHistory } from "./stationTypes";
+import type { StationHistory } from "./stationTypes";
 
 /** One queue item reported by the player. */
 export interface StationTrackRef {
@@ -23,8 +17,6 @@ export interface StationTrackRef {
 
 /** Plays read for the recent window. */
 const MAX_RECENT_PLAYS = 500;
-/** Newest dislikes that the pool queries leave out before the exact check. */
-const MAX_PREFILTERED_DISLIKES = 5_000;
 
 /** Identity columns of a library track. */
 export const trackIdentitySelect = {
@@ -40,7 +32,7 @@ export const trackIdentitySelect = {
 
 const providerMappings = {
     where: { stale: false },
-    select: { trackId: true },
+    select: { trackId: true, trackTidalId: true, trackYtMusicId: true },
 } satisfies Prisma.TrackMappingFindManyArgs;
 
 const idsFrom = (
@@ -146,94 +138,4 @@ export async function loadStationHistory(
         loadRecentPlays(userId, new Date(now - STATION_RECENT_WINDOW_MS)),
     ]);
     return { served, plays };
-}
-
-/** Ids among `trackIds` whose latest signal is a dislike. */
-async function dislikedAmong(
-    userId: string,
-    trackIds: string[],
-): Promise<Set<string>> {
-    const scores = await buildTrackPreferenceScoreMapForUser(userId, trackIds);
-    return new Set(
-        [...scores].flatMap(([id, score]) => (score < 0 ? [id] : [])),
-    );
-}
-
-/**
- * The newest disliked track ids. Pool queries leave them out so that disliked
- * tracks do not use up a page. {@link loadDislikedKeys} makes the exact check.
- */
-export async function loadDislikedTrackIds(userId: string): Promise<string[]> {
-    const rows = await prisma.dislikedEntity.findMany({
-        where: { userId, entityType: TRACK_DISLIKE_ENTITY_TYPE },
-        orderBy: [{ dislikedAt: "desc" }, { id: "asc" }],
-        take: MAX_PREFILTERED_DISLIKES,
-        select: { entityId: true },
-    });
-    const ids = rows.map((row) => row.entityId);
-    return [...(await dislikedAmong(userId, ids))];
-}
-
-/** Values of one identity kind among the candidates. */
-function valuesOf(
-    candidates: readonly StationCandidate[],
-    prefix: string,
-): string[] {
-    const values = candidates.flatMap(({ keys }) =>
-        keys
-            .filter((key) => key.startsWith(prefix))
-            .map((key) => key.slice(prefix.length)),
-    );
-    return [...new Set(values)];
-}
-
-/**
- * Identities of every disliked recording among the candidates. Copies outside
- * the pool count too: disliking a removed or hidden copy covers them all.
- */
-export async function loadDislikedKeys(
-    userId: string,
-    candidates: readonly StationCandidate[],
-): Promise<Set<string>> {
-    if (candidates.length === 0) return new Set();
-    const trackIds = valuesOf(candidates, trackKey(""));
-    const copies = await prisma.track.findMany({
-        where: {
-            OR: [
-                { id: { in: trackIds } },
-                { dedupOfTrackId: { in: trackIds } },
-                { recordingMbid: { in: valuesOf(candidates, "mbid:") } },
-                { audioHash: { in: valuesOf(candidates, "hash:") } },
-                {
-                    mappings: {
-                        some: {
-                            stale: false,
-                            OR: [
-                                {
-                                    trackTidalId: {
-                                        in: valuesOf(candidates, "tidal:"),
-                                    },
-                                },
-                                {
-                                    trackYtMusicId: {
-                                        in: valuesOf(candidates, "youtube:"),
-                                    },
-                                },
-                            ],
-                        },
-                    },
-                },
-            ],
-        },
-        select: trackIdentitySelect,
-    });
-    const disliked = await dislikedAmong(
-        userId,
-        copies.map((copy) => copy.id),
-    );
-    return new Set(
-        copies
-            .filter((copy) => disliked.has(copy.id))
-            .flatMap(trackIdentityKeys),
-    );
 }

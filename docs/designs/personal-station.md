@@ -29,9 +29,9 @@ A personal station is a queue that keeps going. It mixes songs the listener know
 
 Except for the last-played and provider lanes, each lane reads tracks that can play now, are not disliked, were not served, and were not played in 24 hours. The fallback runs until four usable candidates exist per requested song, or for five pages of 100. When fewer usable candidates than requested songs remain, a second pass adds recent songs. Offline peers and disliked songs therefore cannot hide a shortage.
 
-Copies of one recording collapse into one candidate. The evidence is `dedupOfTrackId`, an active `TrackMapping`, `recordingMbid` or `audioHash`, directly or through another copy. Titles are never evidence, so live versions and remixes stay separate. The local copy wins, then a peer, then a provider.
+Copies of one recording collapse into one candidate. The evidence is `dedupOfTrackId`, an active `TrackMapping` (one that joins TIDAL and YouTube Music without a library track also counts), `recordingMbid` or `audioHash`, directly or through another copy. Titles are never evidence, so live versions and remixes stay separate. The local copy wins, then a peer, then a provider.
 
-A disliked recording leaves the pool before ranking. The check covers all its copies, removed and hidden ones too. A like at least as recent as the dislike wins for the same track.
+A disliked recording leaves the pool before ranking. The check covers all its copies, removed and hidden ones too. It follows stored links for up to three rounds, also through copies outside the pool. A like at least as recent as the dislike wins for the same track.
 
 ## Ranking
 
@@ -62,10 +62,11 @@ Each level only fills places that the levels before it left open.
 
 - The player asks for ten songs when five or fewer are left in play order, shuffle included. One request runs at a time. A failed request retries after 1 and 4 seconds, then waits for the next song.
 - A refill appends songs. It never changes the play state, the current song or the position.
+- A start waits for tuning edits that are not saved yet. When the tuning changes while the first batch loads, the player discards the batch and asks again before it plays.
 - A tuning change replaces station songs that did not play. The current song and songs the listener queued stay. A song that the listener queues loses the station id.
 - A refill keeps the play occurrence, so it never starts a second play of the current song. When one song follows itself, the second entry plays from the beginning and counts as its own play.
 - Replies are dropped after a tuning, queue or account change.
-- Replacing or clearing the queue, a queue continued from another device, Match Vibe, an audiobook, a podcast, a Listen Together group and signing out end the station. A restored queue without station ids also ends it.
+- Replacing or clearing the queue, a queue continued from another device, Match Vibe, a Listen Together group and signing out end the station. So does playback of a podcast or an audiobook, also one from the queue. A restored queue without station ids also ends it.
 - Automatic Match Vibe waits while a station is on.
 - An older server answers 404 during a rolling update. The player then says that the server does not support stations. An older player ignores the endpoint.
 

@@ -20,6 +20,8 @@ const stored: StationSettings = {
 const server = {
     settings: stored,
     fails: false,
+    /** Holds a save back until the test releases it. */
+    save: undefined as (() => Promise<void>) | undefined,
     saves: [] as StationSettings[],
 };
 const errors: string[] = [];
@@ -29,17 +31,23 @@ const api = {
     getStationSettings: async () => server.settings,
     saveStationSettings: async (settings: StationSettings) => {
         server.saves.push(settings);
+        await server.save?.();
         if (server.fails) throw new Error("offline");
         server.settings = settings;
         return settings;
     },
 };
 const calls: string[] = [];
+let holds = 0;
 const station = {
     status: "off" as StationStatus,
     start: async () => void calls.push("start"),
     stop: () => void calls.push("stop"),
     retune: (sources: string) => void calls.push(`retune ${sources}`),
+    holdTuning: () => {
+        holds += 1;
+        return () => void (holds -= 1);
+    },
 };
 const auth = { user: { id: "alice" } };
 mock.module("@/lib/api", { exports: { api } });
@@ -51,6 +59,8 @@ mock.module("@/lib/station/station-context", {
 beforeEach(() => {
     server.settings = stored;
     server.fails = false;
+    server.save = undefined;
+    holds = 0;
     server.saves = [];
     errors.length = 0;
     calls.length = 0;
@@ -160,6 +170,40 @@ test("a failed save returns to the stored tuning and leaves the station", async 
     assert.equal(slider("Variety").value, "50");
     assert.deepEqual(calls, []);
     assert.equal(errors.length, 1);
+});
+
+test("an earlier save leaves a newer change alone", async (t) => {
+    await mount(t);
+    const releases: (() => void)[] = [];
+    server.save = () => new Promise((resolve) => releases.push(resolve));
+    const release = async () => {
+        await React.act(async () => releases.shift()?.());
+        await settle();
+    };
+    await slide("Variety", 60);
+    await saved();
+    await slide("Variety", 100);
+    // The second save waits for the first one.
+    await saved();
+    assert.equal(server.saves.length, 1);
+    await release();
+    assert.equal(slider("Variety").value, "100");
+    assert.equal(server.saves.length, 2);
+    assert.equal(holds, 1);
+    server.fails = true;
+    await release();
+    // Only the newest save decides what the controls show in the end.
+    assert.equal(slider("Variety").value, "60");
+    assert.equal(holds, 0);
+});
+
+test("the ends of the slider promise a tendency, not a guarantee", async (t) => {
+    await mount(t);
+    await slide("Variety", 0);
+    const text = () => slider("Variety").getAttribute("aria-valuetext");
+    assert.equal(text(), "Mostly familiar");
+    await slide("Variety", 100);
+    assert.equal(text(), "Mostly discovery");
 });
 
 test("leaving the page saves the last change", async (t) => {

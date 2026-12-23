@@ -28,6 +28,7 @@ for the whole app. `StationProvider` is mounted in
 | `stationSession.ts`, `useStationSession.ts` | Stored session per listener |
 | `stationRefill.ts`, `useStationLoader.ts` | One bounded request at a time |
 | `useStationRefill.ts` | When to refill, and how songs join the queue |
+| `tuningGate.ts` | Makes a start wait for tuning edits that are not saved yet |
 | `StationGroupGuard.tsx` | Ends the station in a Listen Together group |
 
 A new player action that replaces the queue must end the station in

@@ -1,4 +1,8 @@
-import { trackIdentityKeys, type TrackIdentityRow } from "../recordingIdentity";
+import {
+    providerIdentityKeys,
+    trackIdentityKeys,
+    type TrackIdentityRow,
+} from "../recordingIdentity";
 import {
     mergeRecordings,
     resolveStationEnergy,
@@ -52,6 +56,31 @@ describe("recordings with several copies", () => {
             fromRow("link", { recordingMbid: "m", audioHash: "h" }),
         ]);
         expect(candidates).toHaveLength(1);
+    });
+
+    it("joins TIDAL and YouTube Music rows that are mapped without a track", () => {
+        const mapping = {
+            trackId: null,
+            trackTidalId: "t",
+            trackYtMusicId: "y",
+        };
+        const { candidates } = mergeRecordings([
+            song("yt:y", {
+                source: "youtube",
+                keys: providerIdentityKeys("youtube", {
+                    id: "y",
+                    mappings: [mapping],
+                }),
+            }),
+            song("tidal:t", {
+                source: "tidal",
+                keys: providerIdentityKeys("tidal", {
+                    id: "t",
+                    mappings: [mapping],
+                }),
+            }),
+        ]);
+        expect(idsOf(candidates)).toEqual(["tidal:t"]);
     });
 
     it("keeps live versions and remixes apart", () => {

@@ -63,16 +63,16 @@ Tune the station on the `Radio` page. Changes save by themselves and apply to th
 
 | Control | What it does |
 | --- | --- |
-| `Variety` | Moves between `Familiar` songs that you liked or played and `Discovery` songs that you have not played |
+| `Variety` | Favors `Familiar` songs that you liked or played, or `Discovery` songs that you have not played or played least. At either end, songs of the other kind still fill in when there are not enough |
 | `Energy` | Moves between `Calm` and `Energetic`. `Any energy` turns this control off |
 | `My library` | Plays only files stored on your server |
-| `All sources` | Adds online servers that you are connected to, and songs you liked on TIDAL or YouTube Music while the provider is connected. Remote songs keep their source badge |
+| `All sources` | Adds online servers that you are connected to, songs you liked on TIDAL while your TIDAL account is connected, and songs you liked on YouTube Music. YouTube Music needs no personal account when an admin has enabled it, because public playback works without one. Remote songs keep their source badge |
 
 - The station leaves out songs you disliked, including other copies of the same recording.
 - It avoids songs from the last 24 hours and too many songs by one artist. In a small library it loosens these limits step by step and then repeats songs.
 - Songs without audio analysis still play when you set an energy.
 - You can add songs, use `Play next`, skip, shuffle and pause. The station keeps running.
-- Your station ends when you play something else instead, clear the queue, use Match Vibe, continue a queue from another device, start an audiobook or a podcast, join a Listen Together group, or sign out. Select `Turn off my station` to keep the queue and stop adding songs.
+- Your station ends when you play something else instead, clear the queue, use Match Vibe, continue a queue from another device, join a Listen Together group, or sign out. It also ends when a podcast or an audiobook starts to play, even from your queue. Select `Turn off my station` to keep the queue and stop adding songs.
 - A page reload keeps the station on.
 - The station does not start in Listen Together.
 - It never downloads music. Your tuning and history are private to your account.

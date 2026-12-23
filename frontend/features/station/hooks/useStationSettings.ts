@@ -16,8 +16,17 @@ import { useStation } from "@/lib/station/station-context";
 /** Time without a change before the tuning is saved. */
 const SAVE_DELAY_MS = 500;
 
+/** Unsaved tuning. Every edit gets the next revision. */
+interface TuningDraft {
+    settings: StationSettings;
+    revision: number;
+}
+
 /** Save tuning in order, then apply it to the running station. */
-function useSaveSettings(userId: string, onSettled: () => void) {
+function useSaveSettings(
+    userId: string,
+    onSettled: (revision: number) => void,
+) {
     const client = useQueryClient();
     const { retune } = useStation();
     const queryKey = queryKeys.stationSettings(userId);
@@ -27,22 +36,22 @@ function useSaveSettings(userId: string, onSettled: () => void) {
         // Fail at once while offline. A paused save would replay old tuning.
         networkMode: "always",
         onMutate: () => ({ isCurrent: api.captureSession() }),
-        mutationFn: (settings: StationSettings) =>
+        mutationFn: ({ settings }: TuningDraft) =>
             api.saveStationSettings(settings),
-        onSuccess: async (saved, _settings, { isCurrent }) => {
+        onSuccess: async (saved, _draft, { isCurrent }) => {
             // A read that started before the write must not land last.
             await client.cancelQueries({ queryKey });
             if (!isCurrent()) return;
             client.setQueryData(queryKey, saved);
             retune(saved.sources);
         },
-        onError: (_error, _settings, context) => {
+        onError: (_error, _draft, context) => {
             if (!context?.isCurrent()) return;
             toast.error("Could not save your station settings", {
                 id: "station-settings",
             });
         },
-        onSettled,
+        onSettled: (_saved, _error, { revision }) => onSettled(revision),
     });
 }
 
@@ -66,9 +75,37 @@ function useDebouncedTask() {
         },
         [flush],
     );
-    const isScheduled = useCallback(() => pending.current !== null, []);
     useEffect(() => flush, [flush]);
-    return { schedule, isScheduled };
+    return schedule;
+}
+
+/** Hold the newest edit until its own save settles. */
+function useTuningDraft() {
+    const { holdTuning } = useStation();
+    const [draft, setDraft] = useState<TuningDraft | null>(null);
+    const latest = useRef<{ revision: number; release: () => void }>({
+        revision: 0,
+        release: () => {},
+    });
+    const edit = useCallback(
+        (settings: StationSettings): TuningDraft => {
+            const release = holdTuning();
+            latest.current.release();
+            const revision = latest.current.revision + 1;
+            latest.current = { revision, release };
+            const next = { settings, revision };
+            setDraft(next);
+            return next;
+        },
+        [holdTuning],
+    );
+    const settle = useCallback((revision: number) => {
+        // A newer edit is still waiting for its own save.
+        if (revision !== latest.current.revision) return;
+        setDraft(null);
+        latest.current.release();
+    }, []);
+    return { draft, edit, settle };
 }
 
 /**
@@ -82,22 +119,18 @@ export function useStationSettings(userId: string) {
             ? ({ signal }) => api.getStationSettings(signal)
             : skipToken,
     });
-    const [draft, setDraft] = useState<StationSettings | null>(null);
-    const { schedule, isScheduled } = useDebouncedTask();
-    const clearDraft = useCallback(() => {
-        // Edits made during the save are still waiting for their own save.
-        if (!isScheduled()) setDraft(null);
-    }, [isScheduled]);
-    const { mutate } = useSaveSettings(userId, clearDraft);
-    const settings = draft ?? data;
+    const { draft, edit, settle } = useTuningDraft();
+    const schedule = useDebouncedTask();
+    const { mutate } = useSaveSettings(userId, settle);
+    const settings = draft?.settings ?? data;
 
     const update = (change: Partial<StationSettings>) => {
         if (!settings) return;
-        const next = { ...settings, ...change };
-        setDraft(next);
+        const next = edit({ ...settings, ...change });
         const isCurrent = api.captureSession();
         schedule(() => {
             if (isCurrent()) mutate(next);
+            else settle(next.revision);
         });
     };
     return { settings, isError, refetch, update };

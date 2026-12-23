@@ -12,7 +12,7 @@ import {
     type RefObject,
 } from "react";
 import { useLatestRef } from "@/hooks/useLatestRef";
-import type { StationSourceMode } from "@/lib/api/station";
+import type { StationBatchRequest, StationSourceMode } from "@/lib/api/station";
 import {
     AudioControlsContext,
     useAudioControls,
@@ -39,7 +39,9 @@ import {
     isStationItem,
     tagStationTracks,
 } from "./stationQueue";
+import type { StationRefillResult } from "./stationRefill";
 import { createStationSession, writeStationSession } from "./stationSession";
+import { createTuningGate } from "./tuningGate";
 import { useStationLoader } from "./useStationLoader";
 import { applyPosition, useStationRefill } from "./useStationRefill";
 import { useStationSession } from "./useStationSession";
@@ -54,6 +56,11 @@ export interface StationContextType {
     start: () => Promise<void>;
     /** Stop adding songs. The queue and playback stay as they are. */
     stop: () => void;
+    /**
+     * Announce a tuning edit, so that a start waits for it. Call the result
+     * after `retune`, or when the edit is given up.
+     */
+    holdTuning: () => () => void;
     /** Apply saved tuning to the songs that did not play yet. */
     retune: (sources: StationSourceMode) => void;
 }
@@ -66,22 +73,45 @@ function useStationEngine() {
     const store = useStationSession(player.queue);
     const loader = useStationLoader();
     const [isStarting, setIsStarting] = useState(false);
+    const [gate] = useState(createTuningGate);
     const refill = useStationRefill({ player, store, loader, isStarting });
-    return { player, store, loader, refill, isStarting, setIsStarting };
+    return { player, store, loader, refill, gate, isStarting, setIsStarting };
 }
 
 type StationEngine = ReturnType<typeof useStationEngine>;
 
+/** Load the first batch with the tuning that is valid when it arrives. */
+function useFirstBatch(
+    { loader, gate }: StationEngine,
+    retunesRef: RefObject<number>,
+) {
+    return useCallback(
+        async (request: StationBatchRequest): Promise<StationRefillResult> => {
+            const isWanted = loader.captureIntent();
+            for (;;) {
+                await gate.whenOpen();
+                if (!isWanted()) return { kind: "stale" };
+                const tuning = retunesRef.current;
+                const result = await loader.load(request);
+                if (!isWanted()) return { kind: "stale" };
+                if (gate.isOpen() && tuning === retunesRef.current)
+                    return result;
+            }
+        },
+        [loader, gate, retunesRef],
+    );
+}
+
 function useStationStart(engine: StationEngine, retunesRef: RefObject<number>) {
-    const { player, store, loader, refill, setIsStarting } = engine;
+    const { player, store, refill, setIsStarting } = engine;
+    const loadFirst = useFirstBatch(engine, retunesRef);
     const controls = useAudioControls();
     const latest = useLatestRef({ player, controls });
     const { resume } = refill;
 
     const loadAndPlay = useCallback(async () => {
-        const tuning = retunesRef.current;
         const heard = dropUpcoming(latest.current.player, () => true);
-        const result = await loader.load(buildStationRequest(heard));
+        const result = await loadFirst(buildStationRequest(heard));
         if (result.kind === "stale") return;
         if (result.kind === "failed") return showStartFailure(result.error);
         if (isListenTogetherActiveOrPending()) return showGroupRefusal();
@@ -93,11 +123,8 @@ function useStationStart(engine: StationEngine, retunesRef: RefObject<number>) {
             0,
         );
         resume();
-        store.set({
-            ...session,
-            replacePending: tuning !== retunesRef.current,
-        });
-    }, [latest, loader, resume, retunesRef, store]);
+        store.set(session);
+    }, [latest, loadFirst, resume, store]);
 
     return useCallback(async () => {
         if (isListenTogetherActiveOrPending()) return showGroupRefusal();
@@ -151,10 +178,10 @@ function useStationRetune(
  * source, so tell it to play the second entry from the beginning.
  */
 function usePrepareMove(engine: StationEngine) {
-    const latest = useLatestRef(engine.player);
+    const playerRef = useLatestRef(engine.player);
     return useCallback(
         (action: QueueAdvanceAction) => {
-            const player = latest.current;
+            const player = playerRef.current;
             // Repeat one restarts the song itself, without a new entry.
             if (player.repeatMode === "one") return;
             const target = resolveQueueAdvance({ ...player, action });
@@ -170,7 +197,7 @@ function usePrepareMove(engine: StationEngine) {
                 0,
             );
         },
-        [latest],
+        [playerRef],
     );
 }
 
@@ -198,7 +225,7 @@ export function StationProvider({ children }: { children: ReactNode }) {
     const retune = useStationRetune(engine, retunesRef);
     const prepareMove = usePrepareMove(engine);
     useEndOnSignOut();
-    const { store, refill, isStarting } = engine;
+    const { store, refill, gate, isStarting } = engine;
     const { session, current } = store;
     const { end, notice } = refill;
 
@@ -214,8 +241,8 @@ export function StationProvider({ children }: { children: ReactNode }) {
     const running: StationStatus = session ? (notice ?? "playing") : "off";
     const status: StationStatus = isStarting ? "starting" : running;
     const value = useMemo(
-        () => ({ status, start, stop: end, retune }),
-        [status, start, end, retune],
+        () => ({ status, start, stop: end, holdTuning: gate.hold, retune }),
+        [status, start, end, gate, retune],
     );
     return (
         <StationContext.Provider value={value}>

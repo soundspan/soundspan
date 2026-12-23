@@ -6,7 +6,7 @@ export type StationSourceMode = (typeof STATION_SOURCE_VALUES)[number];
 
 /** One listener's tuning. */
 export interface StationTuning {
-    /** 0 plays only discoveries and 100 plays only familiar songs. */
+    /** 0 favors discoveries and 100 favors familiar songs. */
     familiarity: number;
     /** 0 is calm and 100 is energetic. Null means any energy. */
     energy: number | null;

@@ -139,8 +139,10 @@ export function useStationRefill(options: StationRefillOptions) {
 
     useEffect(() => {
         if (!session) return;
-        // A restored queue, Match Vibe or a group took over.
+        // A restored queue, spoken audio, Match Vibe or a group took over.
         if (
+            player.playbackType === "podcast" ||
+            player.playbackType === "audiobook" ||
             player.vibeMode ||
             !hasStationItems(player.queue, session) ||
             isListenTogetherActiveOrPending()

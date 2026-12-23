@@ -10,7 +10,6 @@ function describePosition(
     if (value === 50) return middle;
     const end = value < 50 ? low : high;
     const distance = Math.abs(value - 50);
-    if (distance === 50) return `Only ${end}`;
     return distance >= 30 ? `Mostly ${end}` : `More ${end}`;
 }
 

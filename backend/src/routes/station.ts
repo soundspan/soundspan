@@ -25,7 +25,7 @@ router.use(requireAuth);
  *           type: integer
  *           minimum: 0
  *           maximum: 100
- *           description: Share of familiar songs in percent
+ *           description: 0 favors songs the caller has not played and 100 favors familiar songs. The other kind fills places that stay open.
  *         energy:
  *           type: integer
  *           nullable: true
@@ -35,7 +35,7 @@ router.use(requireAuth);
  *         sources:
  *           type: string
  *           enum: [LIBRARY, ALL]
- *           description: LIBRARY uses local files only. ALL adds online peers and the caller's liked songs of connected providers.
+ *           description: LIBRARY uses local files only. ALL adds online peers and songs the caller liked on a connected TIDAL account or on YouTube Music while it is enabled.
  */
 
 /**

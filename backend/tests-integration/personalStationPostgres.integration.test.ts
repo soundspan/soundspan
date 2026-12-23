@@ -141,6 +141,34 @@ async function likeTidal(userId: string, tidalId: number) {
     });
 }
 
+const link = (
+    data: Omit<
+        Prisma.TrackMappingUncheckedCreateInput,
+        "confidence" | "source"
+    >,
+) =>
+    prisma.trackMapping.create({
+        data: { ...data, confidence: 1, source: "manual" },
+    });
+
+/** Join a TIDAL song and a new YouTube Music row without a library track. */
+async function linkYouTube(tidalId: number, videoId: string) {
+    const tidal = await prisma.trackTidal.findUniqueOrThrow({
+        where: { tidalId },
+    });
+    const youtube = await prisma.trackYtMusic.create({
+        data: {
+            videoId,
+            title: "Song",
+            artist: "Artist",
+            album: "Album",
+            duration: 180,
+        },
+    });
+    await link({ trackTidalId: tidal.id, trackYtMusicId: youtube.id });
+    return { youtubeId: youtube.id };
+}
+
 async function connectTidal(userId: string, connected: boolean) {
     await prisma.systemSettings.upsert({
         where: { id: "default" },
@@ -237,6 +265,33 @@ function testDislikes() {
         },
     );
 
+    it("follows links through a copy that is not in the pool", async () => {
+        await seedArtists("a", 2);
+        await seedArtist({ id: "middle", removed: true });
+        await seedArtist({ id: "gone", removed: true });
+        // a0 and gone share nothing. Only the removed middle copy joins them.
+        await editTrack("a0-0", { recordingMbid: "one" });
+        await editTrack("middle-0", {
+            recordingMbid: "one",
+            audioHash: "sha256:two",
+        });
+        await editTrack("gone-0", { audioHash: "sha256:two" });
+        await signal("alice", ["gone-0"], "thumbs_down");
+        const served = await listen("alice", 2);
+        expect([...new Set(served)]).toEqual(["a1-0"]);
+    });
+
+    it("follows a TIDAL to YouTube Music link to a disliked track", async () => {
+        await connectTidal("alice", true);
+        await likeTidal("alice", 5);
+        const { youtubeId } = await linkYouTube(5, "video");
+        await seedArtist({ id: "gone", removed: true });
+        await link({ trackId: "gone-0", trackYtMusicId: youtubeId });
+        await signal("alice", ["gone-0"], "thumbs_down");
+        await tune("alice", { sources: "ALL" });
+        expect((await next("alice")).exhausted).toBe(true);
+    });
+
     it("lets a later like win", async () => {
         await seedArtists("a", 1);
         await signal("alice", ["a0-0"], "thumbs_down");
@@ -326,6 +381,29 @@ function testSources() {
         await tune("alice", { sources: "ALL" });
         const { ids } = await next("alice", { limit: 3 });
         expect([...ids].sort()).toEqual(["a0-0", "remote-1", "remote-2"]);
+    });
+
+    it("knows a TIDAL song by its YouTube Music copy across a refill", async () => {
+        await connectTidal("alice", true);
+        await likeTidal("alice", 1);
+        await likeTidal("alice", 2);
+        const { youtubeId } = await linkYouTube(1, "video");
+        await tune("alice", { sources: "ALL" });
+        const queued = await next("alice", {
+            limit: 1,
+            recentTracks: [{ source: "youtube", id: "video" }],
+        });
+        expect(queued.ids).toEqual(["tidal:2"]);
+        await prisma.play.create({
+            data: {
+                userId: "alice",
+                trackYtMusicId: youtubeId,
+                source: "YOUTUBE_MUSIC",
+            },
+        });
+        const heard = await next("alice", { limit: 1 });
+        expect(heard.ids).toEqual(["tidal:2"]);
+        expect(heard.relaxation).toBe("strict");
     });
 
     it("keeps playing when the provider likes cannot be read", async () => {

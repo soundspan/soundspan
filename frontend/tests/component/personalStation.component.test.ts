@@ -10,6 +10,7 @@ import {
     settlePendingTrackStart,
 } from "../../lib/audio/pendingTrackStart";
 import type { Track } from "../../lib/audio-state-context";
+import type { Episode } from "../../features/podcast/types";
 
 GlobalRegistrator.register({ url: "http://localhost/radio" });
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
@@ -258,6 +259,44 @@ test("music chosen while the station starts wins", async () => {
     assert.equal(status(), "off");
 });
 
+const remote = songs("tidal:", 10, { streamSource: "tidal", tidalTrackId: 1 });
+
+test("a tuning change during the first load restarts the selection", async () => {
+    const release = holdAnswers();
+    await run(({ station }) => void station.start());
+    await run(({ station }) => station.retune("LIBRARY"));
+    await release(reply(remote));
+    assert.equal(view.read().state.currentTrack, null);
+    assert.equal(status(), "starting");
+    assert.equal(next.mock.callCount(), 2);
+    await release(reply(songs("a", 10)));
+    assert.equal(view.read().state.currentTrack?.id, "a0");
+    assert.equal(status(), "playing");
+});
+
+test("a start waits for an unsaved tuning change", async () => {
+    answerOnce(songs("a", 10));
+    let done = () => {};
+    await run(({ station }) => void (done = station.holdTuning()));
+    await run(({ station }) => void station.start());
+    assert.equal(next.mock.callCount(), 0);
+    await run(({ station }) => station.retune("LIBRARY"));
+    await run(() => done());
+    assert.equal(next.mock.callCount(), 1);
+    assert.equal(status(), "playing");
+});
+
+test("music chosen while a start waits for tuning wins", async () => {
+    let done = () => {};
+    await run(({ station }) => void (done = station.holdTuning()));
+    await run(({ station }) => void station.start());
+    await run(({ controls }) => controls.playTracks(songs("album", 3)));
+    await run(() => done());
+    assert.equal(next.mock.callCount(), 0);
+    assert.equal(view.read().state.currentTrack?.id, "album0");
+    assert.equal(status(), "off");
+});
+
 const audiobook = {
     id: "book",
     title: "Book",
@@ -331,6 +370,27 @@ test("a song that follows itself starts from the beginning", async () => {
     await skip(1);
     assert.equal(view.read().state.currentTrack?.id, "else");
     assert.equal(requestedStart(), null);
+});
+
+test("a queued episode ends the station when it starts to play", async () => {
+    await startStation();
+    const show = { id: "show", title: "Show", coverUrl: null };
+    const episode = { id: "1", title: "Episode", duration: 60 } as Episode;
+    await run(({ controls }) => controls.playEpisodeNext(episode, show));
+    assert.equal(status(), "playing");
+    await skip(1);
+    assert.equal(view.read().state.playbackType, "podcast");
+    assert.equal(status(), "off");
+    assert.equal(localStorage.getItem(sessionKey), null);
+});
+
+test("a restored audiobook ends the station", async () => {
+    await startStation();
+    await run(({ state }) => {
+        state.setCurrentAudiobook(audiobook);
+        state.setPlaybackType("audiobook");
+    });
+    assert.equal(status(), "off");
 });
 
 test("Next, Play next and Play now keep the station running", async () => {
