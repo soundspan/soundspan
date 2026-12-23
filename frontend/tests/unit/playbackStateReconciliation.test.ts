@@ -154,6 +154,21 @@ test("resolveServerPlaybackPollDecision keeps local track queue authoritative fo
     assert.equal(decision.reason, "local_track_queue_authoritative");
 });
 
+test("resolveServerPlaybackPollDecision keeps a continued queue over this device's older snapshot", () => {
+    const decision = resolveServerPlaybackPollDecision({
+        localPlaybackType: "track",
+        localMediaId: "track-2",
+        localQueue: queue(["track-2", "track-1", "track-2"]),
+        localLastSaveAtMs: 0,
+        serverPlaybackType: "track",
+        serverMediaId: "before-continue",
+        serverQueue: queue(["before-continue"]),
+        serverUpdatedAtMs: 20_000,
+    });
+    assert.equal(decision.shouldApplyServerSnapshot, false);
+    assert.equal(decision.reason, "local_track_queue_authoritative");
+});
+
 test("resolveServerPlaybackPollDecision flags truncated server snapshots", () => {
     const decision = resolveServerPlaybackPollDecision({
         localPlaybackType: "track",

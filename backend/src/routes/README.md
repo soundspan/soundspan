@@ -89,6 +89,8 @@ route file is intentionally incremental (per touched file), not a big-bang.
 | `backend/src/routes/homepage.ts`           | `/api/homepage`                                                                                       |
 | `backend/src/routes/library.ts`            | `/api/library`                                                                                        |
 | `backend/src/routes/libraryHealthDashboard.ts` | `/api/library-health` (admin-gated read-only dashboard analytics)                                 |
+| `backend/src/routes/listeningPreferences.ts` | `/api/listening-preferences` (private artist and genre choices, pickers, and an unsaved preview for the signed-in listener) |
+| `backend/src/routes/listeningPreferencesRequest.ts` | Pure listening-preference request and cursor validation; not a router |
 | `backend/src/routes/listeningState.ts`     | `/api/listening-state`                                                                                |
 | `backend/src/routes/listenTogether.ts`     | `/api/listen-together`                                                                                |
 | `backend/src/routes/lyrics.ts`             | `/api/lyrics`                                                                                         |
@@ -99,6 +101,7 @@ route file is intentionally incremental (per touched file), not a big-bang.
 | `backend/src/routes/onboarding.ts`         | `/api/onboarding`                                                                                     |
 | `backend/src/routes/openapiSupplement.ts`  | (doc-only: @openapi coverage for index.ts health/readiness and /api/docs.json endpoints; not mounted) |
 | `backend/src/routes/playbackState.ts`      | `/api/playback-state`                                                                                 |
+| `backend/src/routes/playbackStateRequest.ts` | Playback save and continue request parsing; not a router |
 | `backend/src/routes/playlistImport.ts`     | `/api/import`                                                                                         |
 | `backend/src/routes/playlists.ts`          | `/api/playlists`                                                                                      |
 | `backend/src/routes/playRequest.ts`        | Play request validation; not a router                                                                 |

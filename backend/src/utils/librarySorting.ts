@@ -97,6 +97,35 @@ export const TRACK_BROWSE_WHERE = {
     AND: [trackBrowseWhere()],
 } satisfies Prisma.TrackWhereInput;
 
+/**
+ * Tracks this server can stream right now: local files, and peer tracks whose
+ * peer passes the same checks as `routes/library/federationStreamPeer.ts`.
+ * Combine it with the visibility predicates. An offline peer is temporary, so
+ * browse surfaces keep its tracks.
+ */
+export function trackPlayableNowWhere(
+    federationEnabled: boolean,
+): Prisma.TrackWhereInput {
+    if (!federationEnabled) return { ...LOCAL_TRACK_WHERE };
+    return {
+        OR: [
+            { ...LOCAL_TRACK_WHERE },
+            {
+                origin: "FEDERATED",
+                remoteId: { not: null },
+                // `gt: ""` rejects both a missing and an empty value.
+                federationPeer: {
+                    is: {
+                        outboundStatus: "ACTIVE",
+                        baseUrl: { gt: "" },
+                        outboundToken: { gt: "" },
+                    },
+                },
+            },
+        ],
+    };
+}
+
 /** Supported artist-list sort expressions keyed by the public query value. */
 export const ARTIST_SORT_MAP: Record<
     string,

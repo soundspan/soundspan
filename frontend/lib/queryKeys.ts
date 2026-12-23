@@ -18,6 +18,8 @@ export type BrowsePage =
       ]
     | readonly ["browse", "ytmusic", "mixes"];
 export const queryKeys = {
+    playbackContinuation: () => ["playback-continuation"] as const,
+
     // Artist queries
     artist: (id: string) => ["artist", id] as const,
     artistDetails: (id: string, source?: "library" | "discovery" | null) =>
@@ -62,6 +64,7 @@ export const queryKeys = {
         ["library", "recently-added", limit] as const,
 
     // Recommendations
+    recommendationsAll: () => ["recommendations"] as const,
     recommendations: (limit?: number) => ["recommendations", limit] as const,
     similarArtists: (seedArtistId: string, limit?: number) =>
         ["recommendations", "artists", seedArtistId, limit] as const,
@@ -130,6 +133,8 @@ export const queryKeys = {
     // Library radio aggregates
     libraryGenres: () => ["library", "genres"] as const,
     libraryDecades: () => ["library", "decades"] as const,
+    radioMosaicType: (filterType: string) =>
+        ["radio", "mosaic", filterType] as const,
     radioMosaic: (
         filterType: string,
         filterValue: string,
@@ -178,6 +183,18 @@ export const queryKeys = {
 
     // Music requests
     musicRequests: () => ["music-requests"] as const,
+
+    // Listening preferences. The draft lives only in this cache, which every
+    // sign-in and sign-out clears.
+    listeningPreferences: (userId: string) =>
+        ["listening-preferences", "saved", userId] as const,
+    listeningPreferencesDraft: (userId: string) =>
+        ["listening-preferences", "draft", userId] as const,
+    /** Mutation key shared by save, skip and reset. */
+    listeningPreferencesWrite: (userId: string) =>
+        ["listening-preferences", "write", userId] as const,
+    listeningChoices: (kind: "artists" | "genres", q: string) =>
+        ["listening-preferences", "choices", kind, q] as const,
 
     // Settings
     userSettings: (userId?: string) =>

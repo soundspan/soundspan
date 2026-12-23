@@ -35,6 +35,7 @@ Start-here guide for `frontend/features/settings`.
 | `components/sections/LibrarySafetySection.tsx` | components |
 | `components/sections/LidarrSection.tsx` | components |
 | `components/sections/LinkedIdentitiesPanel.tsx` | components |
+| `components/sections/ListeningPreferencesRow.tsx` | Account row that links to the [listening preferences](../listening-preferences/README.md) page |
 | `components/sections/playbackHistoryConfig.ts` | components |
 | `components/sections/PlaybackHistorySection.tsx` | components |
 | `components/sections/PlaybackSourcesSection.tsx` | components |

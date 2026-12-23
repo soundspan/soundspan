@@ -547,7 +547,7 @@ export function useRecommendationsQuery(
 ) {
     return useQuery({
         queryKey: queryKeys.recommendations(limit),
-        queryFn: () => api.getRecommendationsForYou(limit),
+        queryFn: ({ signal }) => api.getRecommendationsForYou(limit, signal),
         staleTime: 5 * 60 * 1000, // 5 minutes
         enabled,
     });

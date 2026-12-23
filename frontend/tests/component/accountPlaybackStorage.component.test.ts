@@ -48,6 +48,7 @@ const api = {
     getVibeSimilarTracks: mock.fn(async (_id: string) => ({ tracks: [older] })),
     savePlaybackState: mock.fn(async (_data: unknown) => null),
     clearPlaybackState: mock.fn(async () => {}),
+    logPlay: async () => null,
 };
 mock.module("@/lib/api", { exports: { api } });
 
@@ -1215,6 +1216,149 @@ test("automatic engine playback keeps a pending pause from the signed-in server"
     assert.equal(player.read().status.isPlaying, false);
 });
 
+const lastSave = () =>
+    api.savePlaybackState.mock.calls.at(-1)?.arguments[0] as Record<
+        string,
+        unknown
+    >;
+
+test("a used player starts a continued queue at the saved position and keeps its output", async () => {
+    await player.open("one");
+    await act(async () => {
+        player.read().controls.playTracks([older]);
+        player.read().state.setRepeatMode("all");
+        player.read().output.setVolume(0.22);
+    });
+    await act(async () => player.read().status.setCurrentTime(9));
+    const queue = [track, older, track];
+    const selected = player.read().state.playOccurrence;
+    await act(async () => {
+        const restored = player.read().controls.restoreQueue({
+            queue,
+            currentIndex: 2,
+            position: 87.5,
+            isShuffle: true,
+            shuffleOrder: [2, 0, 1],
+        });
+        assert.equal(restored, true);
+    });
+    const { state, progress, status, output } = player.read();
+    assert.deepEqual(state.queue, queue);
+    assert.equal(state.playOccurrence, selected + 1);
+    assert.equal(state.currentIndex, 2);
+    assert.equal(state.currentTrack?.id, track.id);
+    assert.equal(progress.currentTime, 87.5);
+    assert.equal(status.isPlaying, true);
+    assert.deepEqual(state.shuffleIndices, [2, 0, 1]);
+    assert.equal(state.repeatMode, "all");
+    assert.equal(output.volume, 0.22);
+    await act(async () => player.read().controls.pause());
+    assert.deepEqual(lastSave().shuffleOrder, [2, 0, 1]);
+    assert.equal(lastSave().currentTime, 87.5);
+    await act(async () => player.read().controls.next());
+    assert.equal(player.read().state.currentIndex, 0);
+});
+
+test("another selection before the continued track loads starts at the beginning", async () => {
+    await player.open("one");
+    await act(async () => {
+        const { controls } = player.read();
+        controls.restoreQueue({
+            queue: [track],
+            currentIndex: 0,
+            position: 87.5,
+            isShuffle: false,
+            shuffleOrder: [],
+        });
+        controls.playTracks([track]);
+    });
+    await act(async () => player.read().controls.playTracks([older]));
+    await act(async () => player.read().controls.playTracks([track]));
+    assert.equal(player.read().progress.currentTime, 0);
+});
+
+test("continuing the current track leaves the engine position to the load path", async () => {
+    const { audioSeekEmitter } = await import("../../lib/audio-seek-emitter");
+    await player.open("one");
+    await act(async () => player.read().controls.playTracks([track]));
+    await act(async () => player.read().controls.pause());
+    const seeks: number[] = [];
+    const unsubscribe = audioSeekEmitter.subscribe((time) => seeks.push(time));
+    await act(async () => {
+        player.read().controls.restoreQueue({
+            queue: [older, { ...track }],
+            currentIndex: 1,
+            position: 60,
+            isShuffle: false,
+            shuffleOrder: [],
+        });
+    });
+    unsubscribe();
+    assert.deepEqual(seeks, []);
+    assert.equal(player.read().progress.currentTime, 60);
+    assert.equal(player.read().status.isPlaying, true);
+    assert.equal(player.read().state.currentIndex, 1);
+});
+
+test("a group keeps its queue and marks its saves", async () => {
+    await player.open("one");
+    await act(async () => player.read().controls.playTracks([track]));
+    localStorage.setItem("soundspan_listen_together_membership_pending", "1");
+    await act(async () => {
+        const restored = player.read().controls.restoreQueue({
+            queue: [older],
+            currentIndex: 0,
+            position: 10,
+            isShuffle: false,
+            shuffleOrder: [],
+        });
+        assert.equal(restored, false);
+    });
+    assert.equal(player.read().state.currentTrack?.id, track.id);
+    await act(async () => player.read().controls.pause());
+    assert.equal(lastSave().listenTogether, true);
+    localStorage.removeItem("soundspan_listen_together_membership_pending");
+    await act(async () => player.read().controls.play());
+    await act(async () => player.read().controls.pause());
+    assert.equal("listenTogether" in lastSave(), false);
+});
+
+test("a pause during a slow save is saved afterwards with the latest state", async () => {
+    await player.open("one");
+    await act(async () => player.read().controls.playTracks([track]));
+    const slow = Promise.withResolvers<null>();
+    api.savePlaybackState.mock.mockImplementation(() => slow.promise);
+    await act(async () => player.read().controls.pause());
+    await act(async () => player.read().controls.play());
+    const started = api.savePlaybackState.mock.callCount();
+    await act(async () => player.read().status.setCurrentTime(41));
+    await act(async () => player.read().controls.pause());
+    await act(async () => {
+        window.dispatchEvent(new Event("pagehide"));
+    });
+    assert.equal(api.savePlaybackState.mock.callCount(), started);
+    api.savePlaybackState.mock.mockImplementation(async () => null);
+    await act(async () => slow.resolve(null));
+    assert.equal(api.savePlaybackState.mock.callCount(), started + 1);
+    assert.equal(lastSave().isPlaying, false);
+    assert.equal(lastSave().currentTime, 41);
+});
+
+test("a queued pause cannot save under the next account", async () => {
+    await player.open("one");
+    await act(async () => player.read().controls.playTracks([track]));
+    const slow = Promise.withResolvers<null>();
+    api.savePlaybackState.mock.mockImplementation(() => slow.promise);
+    await act(async () => player.read().controls.pause());
+    await act(async () => {
+        window.dispatchEvent(new Event("pagehide"));
+    });
+    await player.open("two");
+    const saves = api.savePlaybackState.mock.callCount();
+    await act(async () => slow.resolve(null));
+    assert.equal(api.savePlaybackState.mock.callCount(), saves);
+});
+
 test("only selecting an entry starts a new occurrence of the current song", async () => {
     await player.open("one");
     const occurrence = () => player.read().state.playOccurrence;
@@ -1255,4 +1399,177 @@ test("a group host keeps the occurrence on rewind and starts one on navigation",
     await act(async () => player.read().controls.next());
     assert.equal(player.read().state.currentIndex, 1);
     assert.notEqual(player.read().state.playOccurrence, playing);
+});
+
+/** Let the play tracker confirm one second of audible playback. */
+async function hearOneSecond(t: TestContext) {
+    const { playTracker } = await import("../../lib/audio/playTrackerRuntime");
+    const { playOccurrence: occurrence } = player.read().state;
+    const selection = {
+        trackId: track.id,
+        occurrence,
+        track: { trackId: track.id },
+        durationSec: track.duration,
+    };
+    const left = {
+        type: "left",
+        positionSec: null,
+        durationSec: null,
+    } as const;
+    playTracker.select(selection, () => ({ ...left, atMs: Date.now() }));
+    const position = (positionSec: number) =>
+        playTracker.observe({
+            type: "position",
+            positionSec,
+            atMs: Date.now(),
+            durationSec: track.duration,
+        });
+    position(10);
+    t.mock.timers.tick(1000);
+    position(11);
+    playTracker.select(null, () => ({ ...left, atMs: Date.now() }));
+}
+
+test("saves before any confirmed progress report no age", async (t) => {
+    t.mock.timers.enable({
+        apis: ["Date", "setInterval"],
+        now: Date.parse("2026-05-02"),
+    });
+    await player.open("one");
+    await act(async () => player.read().controls.playTracks([track, older]));
+    const saves = api.savePlaybackState.mock.callCount();
+    await act(async () => t.mock.timers.tick(15_000));
+    assert.equal(api.savePlaybackState.mock.callCount(), saves + 1);
+    assert.equal(lastSave().isPlaying, true);
+    assert.equal(lastSave().lastHeardAgoSeconds, undefined);
+    await pageHide();
+    assert.equal(lastSave().lastHeardAgoSeconds, undefined);
+
+    await hearOneSecond(t);
+    await pageHide();
+    assert.equal(lastSave().lastHeardAgoSeconds, 0);
+
+    // Other music that never sounds does not take over the confirmed time.
+    await act(async () => player.read().controls.playTracks([{ ...older }]));
+    await pageHide();
+    assert.equal(lastSave().isPlaying, true);
+    assert.equal(lastSave().lastHeardAgoSeconds, undefined);
+});
+
+test("a save reports how long ago this tab played its queue", async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-05-02") });
+    api.getPlaybackState.mock.mockImplementation(async () => server);
+    await player.open("one");
+    const age = () => lastSave().lastHeardAgoSeconds;
+    // The queue was restored, not played here.
+    assert.equal(age(), undefined);
+
+    const { controls } = player.read();
+    await act(async () => controls.play());
+    await hearOneSecond(t);
+    t.mock.timers.tick(20_000);
+    await act(async () => player.read().controls.pause());
+    assert.equal(age(), 0);
+
+    t.mock.timers.tick(3 * 60 * 60 * 1000);
+    await act(async () => {
+        window.dispatchEvent(new Event("pagehide"));
+    });
+    assert.equal(age(), 10_800);
+
+    // Editing keeps the queue. Replacing it without any sound does not.
+    await act(async () => player.read().controls.addToQueue(older));
+    await act(async () => {
+        window.dispatchEvent(new Event("pagehide"));
+    });
+    assert.equal(age(), 10_800);
+    await act(async () => player.read().controls.playTracks([{ ...older }]));
+    await act(async () => player.read().controls.pause());
+    assert.equal(age(), undefined);
+});
+
+const pageHide = () =>
+    act(async () => {
+        window.dispatchEvent(new Event("pagehide"));
+    });
+
+/** Play [track, older] long enough to count, then pause. */
+async function hearQueue(t: TestContext, userId: string) {
+    await player.open(userId);
+    await act(async () => player.read().controls.playTracks([track, older]));
+    await hearOneSecond(t);
+    await act(async () => player.read().controls.pause());
+}
+
+async function reload(userId: string) {
+    await player.unmount();
+    player = await createPlayer();
+    await player.open(userId);
+}
+
+test("a reload and a later page close keep the real age of the paused queue", async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-05-02") });
+    await hearQueue(t, "one");
+    t.mock.timers.tick(60_000);
+    await reload("one");
+    await pageHide();
+    assert.equal(lastSave().lastHeardAgoSeconds, 60);
+    t.mock.timers.tick(2 * 60 * 60 * 1000);
+    await pageHide();
+    assert.equal(lastSave().lastHeardAgoSeconds, 7260);
+});
+
+test("playback that a browser blocks after a reload keeps the time of the page exit", async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-05-02") });
+    await hearQueue(t, "one");
+    await act(async () => player.read().controls.play());
+    t.mock.timers.tick(90_000);
+    await hearOneSecond(t);
+    await pageHide();
+    await reload("one");
+    // Play is requested, but no engine progress ever arrives.
+    await act(async () => player.read().controls.play());
+    t.mock.timers.tick(600_000);
+    await act(async () => player.read().controls.pause());
+    assert.equal(lastSave().lastHeardAgoSeconds, 600);
+});
+
+test("a queue stored by another tab does not inherit this tab's time", async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-05-02") });
+    await hearQueue(t, "one");
+    await pageHide();
+    const { QUEUE } = createPlaybackStorageKeys("one");
+    assert.ok(QUEUE);
+    // Another tab holds other music in memory and stores its own queue.
+    localStorage.setItem(QUEUE.current, JSON.stringify([track]));
+    t.mock.timers.tick(30_000);
+    await pageHide();
+    assert.equal(lastSave().lastHeardAgoSeconds, 30);
+    localStorage.setItem(QUEUE.current, JSON.stringify([track]));
+
+    // Unmounting this tab writes nothing more, so the other queue is loaded.
+    player = await createPlayer();
+    await player.open("one");
+    assert.equal(player.read().state.queue.length, 1);
+    await pageHide();
+    assert.equal(lastSave().lastHeardAgoSeconds, undefined);
+});
+
+test("another account with the same queue does not see the heard time", async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-05-02") });
+    await hearQueue(t, "one");
+    await player.open("two");
+    await act(async () => {
+        const { state } = player.read();
+        state.setQueue([track, older]);
+        state.setCurrentTrack(track);
+        state.setPlaybackType("track");
+    });
+    await pageHide();
+    assert.equal(lastSave().trackId, track.id);
+    assert.equal(lastSave().lastHeardAgoSeconds, undefined);
+    t.mock.timers.tick(45_000);
+    await player.open("one");
+    await pageHide();
+    assert.equal(lastSave().lastHeardAgoSeconds, 45);
 });

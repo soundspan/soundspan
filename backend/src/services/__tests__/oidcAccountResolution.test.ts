@@ -159,6 +159,7 @@ describe("oidcAccountResolution", () => {
                     passwordHash: null,
                     role: "user",
                     onboardingComplete: true,
+                    tasteProfile: { create: { status: "PENDING" } },
                 },
             }),
         );

@@ -33,8 +33,11 @@ const prisma = {
     playbackState: {
         findUnique: jest.fn(),
         upsert: jest.fn(),
+        createMany: jest.fn(),
         deleteMany: jest.fn(),
+        findMany: jest.fn(),
     },
+    track: { findMany: jest.fn() },
 };
 
 const Prisma = {
@@ -46,14 +49,23 @@ jest.mock("../../utils/db", () => ({
     Prisma,
 }));
 
+const mockLoadAccess = jest.fn();
+jest.mock("../../services/remoteLibrary/providers", () => ({
+    loadRemoteLibraryAccess: (userId: string) => mockLoadAccess(userId),
+}));
+
 import router from "../playbackState";
+import { resolveLastPlayedAt } from "../playbackStateRequest";
 import { requireAuth } from "../../middleware/auth";
 import { playbackStateLimiter } from "../../middleware/rateLimiter";
 import { prisma as prismaClient, Prisma as PrismaClient } from "../../utils/db";
 
 const mockFindUnique = prismaClient.playbackState.findUnique as jest.Mock;
 const mockUpsert = prismaClient.playbackState.upsert as jest.Mock;
+const mockCreateMany = prismaClient.playbackState.createMany as jest.Mock;
 const mockDeleteMany = prismaClient.playbackState.deleteMany as jest.Mock;
+const mockFindSnapshots = prismaClient.playbackState.findMany as jest.Mock;
+const mockFindTracks = prismaClient.track.findMany as jest.Mock;
 
 function getHandler(method: "get" | "post" | "delete", path: string) {
     const handlers = getRouteHandlers(method, path);
@@ -115,6 +127,7 @@ describe("playbackState routes runtime", () => {
         mockFindUnique.mockReset();
         mockUpsert.mockReset();
         mockDeleteMany.mockReset();
+        mockCreateMany.mockReset();
     });
 
     it("attaches the playback-state limiter before auth on every route", () => {
@@ -214,7 +227,7 @@ describe("playbackState routes runtime", () => {
         mockFindUnique
             .mockResolvedValueOnce(null)
             .mockResolvedValueOnce(legacyState);
-        mockUpsert.mockResolvedValueOnce({ id: "migrated" });
+        mockCreateMany.mockResolvedValueOnce({ count: 1 });
 
         const req = {
             user: { id: "u1" },
@@ -230,22 +243,19 @@ describe("playbackState routes runtime", () => {
         expect(mockFindUnique).toHaveBeenNthCalledWith(2, {
             where: { userId_deviceId: { userId: "u1", deviceId: "legacy" } },
         });
-        expect(mockUpsert).toHaveBeenCalledWith({
-            where: { userId_deviceId: { userId: "u1", deviceId: "mobile" } },
-            update: expect.objectContaining({
+        expect(mockCreateMany).toHaveBeenCalledWith({
+            data: expect.objectContaining({
+                userId: "u1",
+                deviceId: "mobile",
                 playbackType: "podcast",
                 queue: (PrismaClient as any).DbNull,
                 currentIndex: 1,
                 isPlaying: false,
                 currentTime: 45,
             }),
-            create: expect.objectContaining({
-                userId: "u1",
-                deviceId: "mobile",
-                isPlaying: false,
-                queue: (PrismaClient as any).DbNull,
-            }),
+            skipDuplicates: true,
         });
+        expect(mockUpsert).not.toHaveBeenCalled();
         expect(res.statusCode).toBe(200);
         expect(res.body).toBe(legacyState);
     });
@@ -267,11 +277,11 @@ describe("playbackState routes runtime", () => {
         mockFindUnique
             .mockResolvedValueOnce(null)
             .mockResolvedValueOnce(legacyState);
-        mockUpsert
+        mockCreateMany
             .mockRejectedValueOnce(
                 createForeignKeyError("PlaybackState_audiobookId_fkey"),
             )
-            .mockResolvedValueOnce({ id: "migrated-without-book" });
+            .mockResolvedValueOnce({ count: 1 });
 
         const res = createRes();
         await getState(
@@ -279,16 +289,33 @@ describe("playbackState routes runtime", () => {
             res,
         );
 
-        expect(mockUpsert).toHaveBeenCalledTimes(2);
-        expect(mockUpsert).toHaveBeenNthCalledWith(
+        expect(mockCreateMany).toHaveBeenCalledTimes(2);
+        expect(mockCreateMany).toHaveBeenNthCalledWith(
             2,
             expect.objectContaining({
-                update: expect.objectContaining({ audiobookId: null }),
-                create: expect.objectContaining({ audiobookId: null }),
+                data: expect.objectContaining({ audiobookId: null }),
             }),
         );
         expect(res.statusCode).toBe(200);
         expect(res.body).toBe(legacyState);
+    });
+
+    it("returns a personal save that lands before the legacy copy", async () => {
+        const personal = { deviceId: "mobile", trackId: "personal" };
+        mockFindUnique
+            .mockResolvedValueOnce(null)
+            .mockResolvedValueOnce({ userId: "u1", deviceId: "legacy" })
+            .mockResolvedValueOnce(personal);
+        mockCreateMany.mockResolvedValueOnce({ count: 0 });
+        const res = createRes();
+
+        await getState(
+            { user: { id: "u1" }, header: () => "mobile" } as any,
+            res,
+        );
+
+        expect(mockUpsert).not.toHaveBeenCalled();
+        expect(res.body).toBe(personal);
     });
 
     it("returns null when neither device nor legacy state exists", async () => {
@@ -800,6 +827,215 @@ describe("playbackState routes runtime", () => {
         expect(errorRes.statusCode).toBe(500);
         expect(errorRes.body).toEqual({
             error: "Failed to delete playback state",
+        });
+    });
+});
+
+describe("saving a queue for another device", () => {
+    const save = (body: Record<string, unknown>) =>
+        request(createRuntimeApp())
+            .post("/")
+            .set("X-Playback-Device-Id", "desktop")
+            .send({ playbackType: "track", trackId: "a", ...body });
+    const written = () => mockUpsert.mock.calls[0][0];
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+        mockFindUnique.mockReset();
+        mockUpsert.mockReset().mockResolvedValue({});
+    });
+
+    const now = new Date("2026-05-02T12:00:00.000Z");
+    const ago = (seconds: number) => new Date(now.getTime() - seconds * 1000);
+
+    it.each([
+        ["a playing tab", { isPlaying: true, lastHeardAgoSeconds: 0 }, now],
+        ["a pause", { isPlaying: false, lastHeardAgoSeconds: 1 }, ago(1)],
+        [
+            "a page closed hours after its pause",
+            { isPlaying: false, lastHeardAgoSeconds: 10_800 },
+            ago(10_800),
+        ],
+        [
+            "the oldest accepted age",
+            { isPlaying: false, lastHeardAgoSeconds: 604_800 },
+            ago(604_800),
+        ],
+        ["a client without the age that plays", { isPlaying: true }, null],
+        ["an idle tab", { isPlaying: false }, null],
+        ["a client that reports nothing", {}, null],
+        ["an age over a week", { lastHeardAgoSeconds: 604_801 }, null],
+        ["a negative age", { lastHeardAgoSeconds: -1 }, null],
+        ["a fraction", { lastHeardAgoSeconds: 1.5 }, null],
+        ["text", { isPlaying: true, lastHeardAgoSeconds: "0" }, null],
+        [
+            "a group queue",
+            { isPlaying: true, lastHeardAgoSeconds: 0, listenTogether: true },
+            null,
+        ],
+    ])("resolves the playback time of %s", (_name, body, expected) => {
+        expect(resolveLastPlayedAt(body, now)).toEqual(expected);
+    });
+
+    it("writes the playback time in one step without reading the stored row", async () => {
+        await save({ isPlaying: false, lastHeardAgoSeconds: 60 });
+        const { update, create } = written();
+        const age = Date.now() - update.lastPlayedAt.getTime();
+        expect(age).toBeGreaterThanOrEqual(60_000);
+        expect(age).toBeLessThan(65_000);
+        expect(create.lastPlayedAt).toEqual(update.lastPlayedAt);
+        mockUpsert.mockClear();
+        await save({ isPlaying: false });
+        expect(written().update.lastPlayedAt).toBeNull();
+        expect(mockFindUnique).not.toHaveBeenCalled();
+    });
+
+    it("finds episodes that saving cuts off", async () => {
+        const queue = Array.from({ length: 100 }, (_, id) => ({
+            id: `t${id}`,
+        }));
+        const episode = { itemType: "episode", id: "pod:ep" };
+        await save({ queue: [...queue, episode] });
+        expect(written().update.queue).toHaveLength(100);
+        expect(written().update.isMixedQueue).toBe(true);
+        mockUpsert.mockClear();
+        await save({ queue: [episode, episode] });
+        expect(written().update.isMixedQueue).toBe(false);
+    });
+
+    it("stores whether the full queue is mixed with each saved queue", async () => {
+        await save({ queue: [{ id: "a" }], mixedQueue: true });
+        expect(written().update.isMixedQueue).toBe(true);
+        mockUpsert.mockClear();
+        await save({ queue: [{ id: "a" }], mixedQueue: "yes" });
+        expect(written().update.isMixedQueue).toBe(false);
+        mockUpsert.mockClear();
+        await save({});
+        expect(written().update).not.toHaveProperty("isMixedQueue");
+    });
+
+    it("clears the playback time while a group owns the queue", async () => {
+        await save({ isPlaying: true, listenTogether: true });
+        expect(written().update.lastPlayedAt).toBeNull();
+        expect(written().create.lastPlayedAt).toBeNull();
+    });
+
+    it("stores a shuffle order only when it matches the filtered queue", async () => {
+        const queue = [{ id: "a" }, { id: "b" }];
+        await save({ queue, shuffleOrder: [1, 0] });
+        expect(written().update.shuffleOrder).toEqual([1, 0]);
+
+        mockUpsert.mockClear();
+        await save({
+            queue: [{ id: "a" }, { title: "dropped" }, { id: "b" }],
+            shuffleOrder: [2, 0, 1],
+        });
+        expect(written().update.shuffleOrder).toBe(
+            (PrismaClient as any).DbNull,
+        );
+
+        mockUpsert.mockClear();
+        await save({ queue });
+        expect(written().update.shuffleOrder).toBe(
+            (PrismaClient as any).DbNull,
+        );
+
+        mockUpsert.mockClear();
+        await save({ shuffleOrder: [0] });
+        expect(written().update).not.toHaveProperty("shuffleOrder");
+    });
+});
+
+describe("continuing from another device", () => {
+    const lookup = (deviceId?: string) => {
+        const pending = request(createRuntimeApp()).get("/continue");
+        return deviceId === undefined
+            ? pending
+            : pending.set("X-Playback-Device-Id", deviceId);
+    };
+    const snapshot = (queue: Record<string, unknown>[]) => ({
+        playbackType: "track",
+        trackId: queue[0].id,
+        queue,
+        currentIndex: 0,
+        currentTime: 42,
+        isShuffle: false,
+        shuffleOrder: null,
+        lastPlayedAt: new Date(),
+    });
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+        mockFindSnapshots.mockReset().mockResolvedValue([]);
+        mockFindTracks.mockReset().mockResolvedValue([]);
+        mockLoadAccess.mockReset().mockResolvedValue({
+            providers: { tidal: false, youtube: false },
+        });
+    });
+
+    it("limits and authenticates the lookup before it runs", () => {
+        const handlers = getRouteHandlers("get", "/continue");
+        expect(handlers[0]).toBe(playbackStateLimiter);
+        expect(handlers[1]).toBe(requireAuth);
+    });
+
+    it.each([undefined, "  ", "legacy", "legacy-4"])(
+        "rejects the device identifier %p",
+        async (deviceId) => {
+            const response = await lookup(deviceId);
+            expect(response.status).toBe(400);
+            expect(mockFindSnapshots).not.toHaveBeenCalled();
+        },
+    );
+
+    it("resolves every entry in one lookup and changes no stored state", async () => {
+        mockFindSnapshots.mockResolvedValue([
+            snapshot([
+                { id: "gone", title: "Gone", duration: 200 },
+                {
+                    id: "tidal:7",
+                    title: "Hi-res",
+                    duration: 200,
+                    streamSource: "tidal",
+                    tidalTrackId: 7,
+                },
+                { id: "gone", title: "Gone", duration: 200 },
+            ]),
+        ]);
+        const response = await lookup("phone");
+        expect(response.body).toMatchObject({
+            status: "available",
+            snapshot: {
+                currentTime: 42,
+                items: [
+                    { availability: "removed" },
+                    { availability: "provider_unavailable" },
+                    { availability: "removed" },
+                ],
+            },
+        });
+        expect(mockFindTracks).toHaveBeenCalledTimes(1);
+        expect(mockFindTracks.mock.calls[0][0].where.id).toEqual({
+            in: ["gone"],
+        });
+        expect(mockLoadAccess).toHaveBeenCalledWith("u1");
+        expect(mockUpsert).not.toHaveBeenCalled();
+        expect(mockDeleteMany).not.toHaveBeenCalled();
+    });
+
+    it("answers without a snapshot when nothing qualifies", async () => {
+        const response = await lookup("phone");
+        expect(response.status).toBe(200);
+        expect(response.body).toEqual({ status: "none" });
+        expect(mockFindTracks).not.toHaveBeenCalled();
+    });
+
+    it("returns a sanitized error when the lookup fails", async () => {
+        mockFindSnapshots.mockRejectedValue(new Error("db down"));
+        const response = await lookup("phone");
+        expect(response.status).toBe(500);
+        expect(response.body).toEqual({
+            error: "Failed to find a queue to continue",
         });
     });
 });

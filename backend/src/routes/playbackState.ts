@@ -9,6 +9,15 @@ import {
     toLegacyStreamFields,
 } from "@soundspan/media-metadata-contract";
 import { isForeignKeyViolationOn } from "../utils/prismaErrors";
+import { sendRouteError, sendRouteFailure } from "../utils/routeErrorResponse";
+import type { PlaybackState } from "@prisma/client";
+import { findPlaybackContinuation } from "../services/playbackContinuation";
+import { MAX_SAVED_QUEUE_ITEMS } from "../services/playbackContinuationPolicy";
+import {
+    parseReceivingDeviceId,
+    parseSavedQueueDetails,
+    resolveLastPlayedAt,
+} from "./playbackStateRequest";
 
 const router = express.Router();
 const PLAYBACK_STATE_AUDIOBOOK_FK = "PlaybackState_audiobookId_fkey";
@@ -19,21 +28,60 @@ type PlaybackStateUpsertArgs = {
     create: Prisma.PlaybackStateUncheckedCreateInput;
 };
 
-async function upsertPlaybackStateWithAudiobookRetry(
-    args: PlaybackStateUpsertArgs,
-) {
+/** Repeat a write once without its audiobook when that book was deleted concurrently. */
+async function retryWithoutAudiobook<T>(
+    write: (override: { audiobookId?: null }) => Promise<T>,
+): Promise<T> {
     try {
-        return await prisma.playbackState.upsert(args);
+        return await write({});
     } catch (error: unknown) {
         if (!isForeignKeyViolationOn(error, PLAYBACK_STATE_AUDIOBOOK_FK)) {
             throw error;
         }
-        return prisma.playbackState.upsert({
-            ...args,
-            update: { ...args.update, audiobookId: null },
-            create: { ...args.create, audiobookId: null },
-        });
+        return write({ audiobookId: null });
     }
+}
+
+function upsertPlaybackStateWithAudiobookRetry(args: PlaybackStateUpsertArgs) {
+    return retryWithoutAudiobook((override) =>
+        prisma.playbackState.upsert({
+            ...args,
+            update: { ...args.update, ...override },
+            create: { ...args.create, ...override },
+        }),
+    );
+}
+
+/**
+ * Copies the legacy row to a device that has none. A save that creates the
+ * device row first wins, so the copy never replaces it.
+ */
+async function copyLegacyState(legacyState: PlaybackState, deviceId: string) {
+    const { userId } = legacyState;
+    const { count } = await retryWithoutAudiobook((override) =>
+        prisma.playbackState.createMany({
+            data: {
+                userId,
+                deviceId,
+                playbackType: legacyState.playbackType,
+                trackId: legacyState.trackId,
+                audiobookId: legacyState.audiobookId,
+                podcastId: legacyState.podcastId,
+                queue: legacyState.queue ?? Prisma.DbNull,
+                currentIndex: legacyState.currentIndex,
+                isShuffle: legacyState.isShuffle,
+                isPlaying: legacyState.isPlaying,
+                currentTime: legacyState.currentTime,
+                ...override,
+            },
+            skipDuplicates: true,
+        }),
+    );
+    if (count > 0) return legacyState;
+    const saved = await prisma.playbackState.findUnique({
+        where: { userId_deviceId: { userId, deviceId } },
+    });
+    return saved ?? legacyState;
 }
 
 function getPlaybackDeviceId(req: express.Request): string {
@@ -160,6 +208,53 @@ function sanitizeTrackQueueItem(item: any): Record<string, unknown> {
 }
 
 /**
+ * Keeps the essential fields of at most 100 queue items to reduce JSON size.
+ * Returns null when nothing usable remains.
+ */
+function sanitizeQueue(queue: any[]): any[] | null {
+    if (queue.length === 0) return null;
+    try {
+        const items = queue
+            .slice(0, MAX_SAVED_QUEUE_ITEMS)
+            .filter((item: any) => item && item.id)
+            .map((item: any) =>
+                // Mixed-media queues: podcast episode entries are persisted
+                // in their own compact shape.
+                item.itemType === "episode"
+                    ? sanitizeEpisodeQueueItem(item)
+                    : sanitizeTrackQueueItem(item),
+            )
+            .filter((item: Record<string, unknown> | null) => item !== null);
+        return items.length > 0 ? items : null;
+    } catch (sanitizeError: any) {
+        logger.error(
+            "[PlaybackState] Queue sanitization failed:",
+            sanitizeError?.message,
+        );
+        return null;
+    }
+}
+
+/** Columns that let another device continue this queue. */
+function buildContinuationFields(
+    body: unknown,
+    savedQueue: readonly unknown[] | null | undefined,
+) {
+    const lastPlayedAt = resolveLastPlayedAt(body, new Date());
+    // Without a submitted queue the stored one stays, and so does its description.
+    if (savedQueue === undefined) return { lastPlayedAt };
+    const { shuffleOrder, isMixedQueue } = parseSavedQueueDetails(
+        body,
+        savedQueue?.length ?? 0,
+    );
+    return {
+        lastPlayedAt,
+        shuffleOrder: shuffleOrder ?? Prisma.DbNull,
+        isMixedQueue,
+    };
+}
+
+/**
  * @openapi
  * /api/playback-state:
  *   get:
@@ -205,39 +300,109 @@ router.get("/", playbackStateLimiter, requireAuth, async (req, res) => {
         // Opportunistically migrate legacy state to this device without removing legacy.
         // Multiple active devices can copy once and then diverge independently.
         if (deviceId !== "legacy") {
-            await upsertPlaybackStateWithAudiobookRetry({
-                where: { userId_deviceId: { userId, deviceId } },
-                update: {
-                    playbackType: legacyState.playbackType,
-                    trackId: legacyState.trackId,
-                    audiobookId: legacyState.audiobookId,
-                    podcastId: legacyState.podcastId,
-                    queue: legacyState.queue ?? Prisma.DbNull,
-                    currentIndex: legacyState.currentIndex,
-                    isShuffle: legacyState.isShuffle,
-                    isPlaying: legacyState.isPlaying,
-                    currentTime: legacyState.currentTime,
-                },
-                create: {
-                    userId,
-                    deviceId,
-                    playbackType: legacyState.playbackType,
-                    trackId: legacyState.trackId,
-                    audiobookId: legacyState.audiobookId,
-                    podcastId: legacyState.podcastId,
-                    queue: legacyState.queue ?? Prisma.DbNull,
-                    currentIndex: legacyState.currentIndex,
-                    isShuffle: legacyState.isShuffle,
-                    isPlaying: legacyState.isPlaying,
-                    currentTime: legacyState.currentTime,
-                },
-            });
+            return res.json(await copyLegacyState(legacyState, deviceId));
         }
 
         res.json(legacyState);
     } catch (error) {
         logger.error("Get playback state error:", error);
         res.status(500).json({ error: "Failed to get playback state" });
+    }
+});
+
+/**
+ * @openapi
+ * /api/playback-state/continue:
+ *   get:
+ *     summary: Find a recent music queue from another device of the same account
+ *     description: >-
+ *       Read-only. Returns the newest consistent music queue played in the last
+ *       24 hours on another device. Each entry is resolved for the caller's
+ *       account. Device identifiers and stream URLs are never returned.
+ *     tags: [Playback State]
+ *     security:
+ *       - apiKeyAuth: []
+ *     parameters:
+ *       - in: header
+ *         name: X-Playback-Device-Id
+ *         required: true
+ *         schema:
+ *           type: string
+ *         description: Receiving device identifier. "legacy" identifiers are rejected.
+ *     responses:
+ *       200:
+ *         description: Lookup result
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               required: [status]
+ *               properties:
+ *                 status:
+ *                   type: string
+ *                   enum: [available, stale, unsupported, none]
+ *                   description: >-
+ *                     stale: only older music queues exist. unsupported: the
+ *                     recent queue mixes music with podcast episodes or is
+ *                     inconsistent.
+ *                 snapshot:
+ *                   type: object
+ *                   description: Present only when status is available
+ *                   required: [lastPlayedAt, currentIndex, currentTime, isShuffle, shuffleOrder, items]
+ *                   properties:
+ *                     lastPlayedAt:
+ *                       type: string
+ *                       format: date-time
+ *                     currentIndex:
+ *                       type: integer
+ *                     currentTime:
+ *                       type: number
+ *                       description: Start position in seconds, inside the current track
+ *                     isShuffle:
+ *                       type: boolean
+ *                     shuffleOrder:
+ *                       type: array
+ *                       nullable: true
+ *                       items:
+ *                         type: integer
+ *                     items:
+ *                       type: array
+ *                       items:
+ *                         type: object
+ *                         required: [availability, track]
+ *                         properties:
+ *                           availability:
+ *                             type: string
+ *                             enum: [available, removed, peer_offline, provider_unavailable]
+ *                           track:
+ *                             type: object
+ *       400:
+ *         description: Missing or legacy device identifier
+ *       401:
+ *         description: Not authenticated
+ */
+// Find a recent music queue from another device. Never changes stored state.
+router.get("/continue", playbackStateLimiter, requireAuth, async (req, res) => {
+    const deviceId = parseReceivingDeviceId(req.header("X-Playback-Device-Id"));
+    if (!deviceId) {
+        return sendRouteError(
+            res,
+            400,
+            "A playback device identifier is required",
+        );
+    }
+    try {
+        res.json(await findPlaybackContinuation(req.user!.id, deviceId));
+    } catch (error) {
+        sendRouteFailure(
+            res,
+            logger,
+            [
+                "Continue playback lookup error:",
+                "Failed to find a queue to continue",
+            ],
+            error,
+        );
     }
 });
 
@@ -295,6 +460,32 @@ router.get("/", playbackStateLimiter, requireAuth, async (req, res) => {
  *                 type: boolean
  *               currentTime:
  *                 type: number
+ *               shuffleOrder:
+ *                 type: array
+ *                 description: >-
+ *                   Play order as indices of the submitted queue. Stored only
+ *                   when it lists every saved queue index exactly once.
+ *                 items:
+ *                   type: integer
+ *               mixedQueue:
+ *                 type: boolean
+ *                 description: >-
+ *                   True when the full queue mixes tracks and podcast episodes,
+ *                   including entries outside the submitted part.
+ *               lastHeardAgoSeconds:
+ *                 type: integer
+ *                 minimum: 0
+ *                 maximum: 604800
+ *                 description: >-
+ *                   Seconds since this client last played the submitted queue,
+ *                   0 while it plays. Omit it when this client has not played
+ *                   the queue. Without a valid value, other devices are not
+ *                   offered the queue.
+ *               listenTogether:
+ *                 type: boolean
+ *                 description: >-
+ *                   True while the queue belongs to a Listen Together group.
+ *                   Other devices are not offered a group queue.
  *     responses:
  *       200:
  *         description: Playback state updated
@@ -346,39 +537,7 @@ router.post("/", playbackStateLimiter, requireAuth, async (req, res) => {
             : 0;
 
         // `undefined` means caller omitted queue and we should preserve persisted value.
-        let safeQueue: any[] | null | undefined = undefined;
-        if (hasExplicitQueue) {
-            safeQueue = null;
-            if (queue.length > 0) {
-                // Only keep essential fields from each queue item to reduce JSON size.
-                try {
-                    safeQueue = queue
-                        .slice(0, 100)
-                        .filter((item: any) => item && item.id)
-                        .map((item: any) => {
-                            // Mixed-media queues: podcast episode entries are
-                            // persisted in their own compact shape.
-                            if (item.itemType === "episode") {
-                                return sanitizeEpisodeQueueItem(item);
-                            }
-                            return sanitizeTrackQueueItem(item);
-                        })
-                        .filter(
-                            (item: Record<string, unknown> | null) =>
-                                item !== null,
-                        );
-                    if (safeQueue.length === 0) {
-                        safeQueue = null;
-                    }
-                } catch (sanitizeError: any) {
-                    logger.error(
-                        "[PlaybackState] Queue sanitization failed:",
-                        sanitizeError?.message,
-                    );
-                    safeQueue = null;
-                }
-            }
-        }
+        const safeQueue = hasExplicitQueue ? sanitizeQueue(queue) : undefined;
 
         const safeCurrentIndexFromPayload = hasExplicitCurrentIndex
             ? Math.max(0, currentIndex)
@@ -412,7 +571,11 @@ router.post("/", playbackStateLimiter, requireAuth, async (req, res) => {
             updatePayload.currentTime = safeCurrentTime;
         }
 
+        const continuation = buildContinuationFields(req.body, safeQueue);
+        Object.assign(updatePayload, continuation);
+
         const createPayload: Prisma.PlaybackStateUncheckedCreateInput = {
+            ...continuation,
             userId,
             deviceId,
             playbackType,

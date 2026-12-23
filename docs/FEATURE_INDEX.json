@@ -27,6 +27,7 @@
             "home",
             "library",
             "library-health",
+            "listening-preferences",
             "podcast",
             "requests",
             "search",
@@ -244,6 +245,46 @@
                     "homepageRuntime.test.ts"
                 ],
                 "backend_contract": []
+            }
+        },
+        {
+            "id": "listening-preferences",
+            "name": "Listening Preferences",
+            "description": "Optional, private artist and genre choices for new listeners: a Home prompt, a searchable editor with a playable preview, and hints that shape Favorites radio and Recommended For You until listening history takes over",
+            "frontend": {
+                "feature_dirs": ["listening-preferences", "home", "settings"],
+                "routes": ["/listening-preferences", "/", "/settings"]
+            },
+            "backend": {
+                "routes": [
+                    "listeningPreferences.ts",
+                    "listeningPreferencesRequest.ts",
+                    "recommendations.ts"
+                ],
+                "services": [
+                    "listenerTaste/",
+                    "libraryRadioGenreCandidates.ts",
+                    "libraryRadioStationSelection.ts"
+                ]
+            },
+            "tests": {
+                "backend_route": [
+                    "listeningPreferencesRuntime.test.ts",
+                    "recommendationsRuntime.test.ts"
+                ],
+                "backend_contract": [
+                    "listenerTasteProfilePostgres.integration.test.ts",
+                    "listenerTasteSelectionPostgres.integration.test.ts",
+                    "preferencePlan.test.ts",
+                    "tastePolicy.test.ts",
+                    "tasteSelection.test.ts",
+                    "pickerPages.test.ts"
+                ],
+                "frontend": [
+                    "listeningPreferences.component.test.ts",
+                    "apiListeningPreferences.test.ts",
+                    "tasteDraft.test.ts"
+                ]
             }
         },
         {
@@ -960,6 +1001,26 @@
             }
         },
         {
+            "id": "playback-state",
+            "name": "Playback State & Continue From Another Device",
+            "description": "Per-account, per-device queue and position saves (frontend/lib/audio-playback-context.tsx, frontend/lib/audio/savedQueueWindow.ts) with background restoration (frontend/lib/playbackRestoration.ts), plus the explicit restore of a recent music queue from another device (frontend/components/player/ContinueFromDevice.tsx, frontend/hooks/useContinueFromDevice.ts, frontend/hooks/useRestoreQueue.ts)",
+            "frontend": {
+                "feature_dirs": ["home"],
+                "routes": ["/", "/queue"]
+            },
+            "backend": {
+                "routes": ["playbackState.ts", "playbackStateRequest.ts"],
+                "services": [
+                    "playbackContinuation.ts",
+                    "playbackContinuationPolicy.ts"
+                ]
+            },
+            "tests": {
+                "backend_route": ["playbackStateRuntime.test.ts"],
+                "backend_contract": []
+            }
+        },
+        {
             "id": "queue-reorder",
             "name": "Queue Drag-and-Drop Reorder",
             "description": "Drag-and-drop reordering for the Now Playing queue (upcoming tracks and podcast episodes), sharing drop math (frontend/components/track/reorderDnd.ts) with playlist reordering and routed through a moveQueueItem primitive (frontend/lib/audio-controls-context.tsx) that also fixes shuffle-order remapping",
@@ -968,7 +1029,7 @@
                 "routes": ["/queue"]
             },
             "backend": {
-                "routes": ["playbackState.ts"],
+                "routes": [],
                 "services": []
             },
             "tests": {

@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { loadForYouSeedArtistIds } from "../services/listenerTaste/forYouSeeds";
 import { loadTrackRecommendations } from "../services/trackRecommendations";
 import { logger } from "../utils/logger";
 import { prismaErrorSummary } from "../utils/prismaErrors";
@@ -19,6 +20,7 @@ router.use(requireAuthOrToken);
  * /api/recommendations/for-you:
  *   get:
  *     summary: Get personalized artist recommendations based on listening history
+ *     description: Saved artist preferences fill missing seeds while the caller has played fewer than three artists.
  *     tags: [Recommendations]
  *     security:
  *       - apiKeyAuth: []
@@ -41,63 +43,18 @@ router.get("/for-you", async (req, res) => {
         const userId = req.user!.id;
         const limitNum = parseInt(limit as string, 10);
 
-        // Get user's most played artists
-        const recentPlays = await prisma.play.findMany({
-            where: {
-                userId,
-                track: {
-                    ...TRACK_VISIBLE_WHERE,
-                    ...TRACK_BROWSE_WHERE,
-                },
-            },
-            orderBy: { playedAt: "desc" },
-            take: 50,
-            include: {
-                track: {
-                    include: {
-                        album: {
-                            include: {
-                                artist: true,
-                            },
-                        },
-                    },
-                },
-            },
-        });
+        const seedArtistIds = await loadForYouSeedArtistIds(userId);
 
-        // Count plays per artist
-        const artistPlayCounts = new Map<
-            string,
-            { artist: any; count: number }
-        >();
-        for (const play of recentPlays) {
-            if (!play.track) {
-                continue;
-            }
-            const artist = play.track.album.artist;
-            const existing = artistPlayCounts.get(artist.id);
-            if (existing) {
-                existing.count++;
-            } else {
-                artistPlayCounts.set(artist.id, { artist, count: 1 });
-            }
-        }
-
-        // Sort by play count and get top 3 seed artists
-        const topArtists = Array.from(artistPlayCounts.values())
-            .sort((a, b) => b.count - a.count)
-            .slice(0, 3);
-
-        if (topArtists.length === 0) {
-            // No listening history, return empty recommendations
+        if (seedArtistIds.length === 0) {
+            // No listening history or saved artists, return empty recommendations
             return res.json({ artists: [] });
         }
 
-        // Get similar artists for each top artist
+        // Get similar artists for each seed artist
         const allSimilarArtists = await Promise.all(
-            topArtists.map(async ({ artist }) => {
+            seedArtistIds.map(async (fromArtistId) => {
                 const similar = await prisma.similarArtist.findMany({
-                    where: { fromArtistId: artist.id },
+                    where: { fromArtistId },
                     orderBy: { weight: "desc" },
                     take: 10,
                     include: {

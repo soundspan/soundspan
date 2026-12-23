@@ -57,6 +57,10 @@ mock.module("@/lib/audio-volume-mode-context", {
     },
 });
 
+mock.module("@/components/player/ContinueFromDevice", {
+    namedExports: { ContinueFromDeviceButton: () => null },
+});
+
 mock.module("lucide-react", {
     namedExports: {
         Play: Icon,

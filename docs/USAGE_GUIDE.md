@@ -27,6 +27,29 @@ Moving from another server? Instead of creating an account, select `Restore from
 - The Vibe Map in the main navigation plots your analyzed library as an explorable similarity map. Laying out the map is slow, so it is built once and kept for about a day; the chip in the bottom-right corner says when it was built and how many songs it covers. Songs analyzed after that build appear on the next one, and the server starts that next build on its own, in the background, once enough new songs have been analyzed (at least 50 and at least a tenth of the map); the current map stays on screen until the fresh one is ready. Very large libraries show a sample of songs (the chip says `Sample` and how many songs it was drawn from, for example `sample of 7,500 from 21,000 songs`); the same songs stay on the map from one build to the next, and raising `VIBE_MAP_WORKER_MEMORY_MB` lets the map hold more of them. A song that is not in the sample still gets a spot when it plays: the map places it next to its closest sampled songs, marks the beacon with a dashed ring, and `Find on map` flies there. If a newer audio analysis is still running, the chip shows a `Re-analyzing` badge with how far along it is; the map keeps using the previous results and switches to the new ones automatically once enough songs are done. If a rebuild fails, the chip says so and the server tries again on its own. When you leave the Vibe Map and come back within a few minutes, it shows the map it already loaded instead of fetching it again.
 - Artists and albums you browse are remembered locally. Repeat visits load instantly, and the pages keep working during MusicBrainz outages. Entries untouched for 180 days are cleaned up automatically.
 
+### Listening preferences
+
+Tell soundspan what you like before you have a listening history. This step is optional.
+
+1. Select `Choose` on the `Pick a few artists or genres` card on Home. If the card is not there, open `Settings -> Account` and select `Edit` next to `Listening preferences`.
+2. Pick up to 20 artists and 20 genres. Artists alone or genres alone are enough. Use the search field to find more. Your picks stay visible while you search.
+3. Select `Preview choices` to see up to 20 matching tracks. Select `Play preview` to hear them.
+4. Select `Save`.
+
+Select `Skip` on the card, or `Skip for now` on the page, to hide the card on all your devices. You can still open the page from Settings.
+
+- Your choices shape the `Favorites` radio station until you play your first track, from your library or a streaming service. They also fill in `Recommended For You` on Home until you have played three different artists on any source. That section suggests artists similar to the ones you picked, so genres alone do not change it.
+- The influence of your choices fades as you listen. It ends after 50 different tracks.
+- Tracks you dislike stay out of previews and out of radio that uses your choices.
+- `Preview choices` and `Save` do not change your history, likes or playlists, and they never download music. Tracks that you play from a preview count as normal listening.
+- A saved radio playlist keeps its tracks when you change your choices. It changes only when you select `Regenerate` or `Add more tracks` on it.
+- Only you can see your choices. They are not shared with other users or with other servers.
+- Music that only another server has is marked `Peer`. While that server is offline, its tracks stay out of previews and out of radio that uses your choices.
+- An artist that leaves the library is marked `Not in library`. It stays in your choices until you remove it, and works again if the artist returns.
+- If the library is empty or still being scanned, come back when the scan finishes. The card stays on Home until you save or skip.
+
+`Reset` clears your saved choices. It does not bring the card back.
+
 ### Blending songs with Alchemy
 
 Alchemy on the Vibe Map finds songs that match a mix of songs you pick. You can also add songs with a sound you want to avoid.
@@ -93,7 +116,30 @@ After the files arrive and the next library scan matches the song to them, only 
 
 Soundspan saves the queue, selected media, playback position, play intent, shuffle and repeat settings for each account. It can also restore the signed-in account’s server state for this device. Volume, mute and player layout apply to the whole browser profile.
 
+A reload keeps shuffle on but does not keep the shuffled order. The queue then plays in list order. Turn shuffle off and on again to create another order.
+
 Soundspan leaves browser playback entries without an account untouched. It cannot restore an unsynced queue from those entries. Account separation in the player does not encrypt browser storage. Use separate browser profiles to keep locally saved data private from other people who use the device.
+
+## Continue From Another Device
+
+WARNING: Continuing replaces the queue on the second device. Nothing changes until you confirm.
+
+1. Sign in with the same account on both devices.
+2. Play music on the first device. Then pause it.
+3. Open the queue page or the player’s `Up Next` panel on the second device. Home also shows this option while the player is empty.
+4. Choose `Continue from another device`. The `Up Next` panel shows it as a devices icon.
+5. Check the track, the position and the list of skipped entries.
+6. Choose `Continue here`.
+
+Playback starts at the saved position, with the same order and shuffle setting. A track that was within five seconds of its end starts from the beginning. Volume, mute and repeat stay as they are on the second device. The first device keeps its own queue, and it does not pause or play.
+
+- Soundspan offers the latest music queue played in the last 24 hours. It keeps up to 100 entries around the current track.
+- When Soundspan is open in several tabs, the last tab that saved decides what is offered.
+- Soundspan skips tracks that left the library, tracks from an offline peer and tracks from a streaming service that is not connected.
+- When the current track cannot play, you can start with the next track that can.
+- Queues that mix music with podcast episodes are not offered. Audiobooks and podcasts keep [their own progress](#podcast-behavior).
+- Queues from Listen Together and from Subsonic apps are not offered. Leave a Listen Together group before you continue a queue.
+- Soundspan cancels the request when you press Play or Pause, seek, or change the queue before you confirm.
 
 ## Artist Playback Order
 

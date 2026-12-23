@@ -1,3 +1,5 @@
+import { notePlaybackIntent } from "../playback-intent-revision";
+
 /** Origin of a playback action that may change or retry the active track. */
 export type PlaybackAdvanceOrigin = "error" | "manual" | null;
 
@@ -25,6 +27,7 @@ export function writePlaybackAdvanceOrigin(
     origin: PlaybackAdvanceOrigin,
     originatingTrackId: string | null,
 ): void {
+    if (origin === "manual") notePlaybackIntent();
     playbackAdvanceOriginRef.current = origin
         ? { origin, originatingTrackId }
         : null;

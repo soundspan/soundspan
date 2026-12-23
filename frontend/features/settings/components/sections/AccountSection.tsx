@@ -5,6 +5,7 @@ import { SettingsSection, SettingsRow, SettingsInput } from "../ui";
 import { useAuth } from "@/lib/auth-context";
 import { api } from "@/lib/api";
 import { useTwoFactor } from "../../hooks/useTwoFactor";
+import { ListeningPreferencesRow } from "./ListeningPreferencesRow";
 import { Modal } from "@/components/ui/Modal";
 import { InlineStatus, StatusType } from "@/components/ui/InlineStatus";
 import Image from "next/image";
@@ -213,6 +214,8 @@ export function AccountSection({ settings, onUpdate }: AccountSectionProps) {
                 >
                     <span className="text-sm text-gray-400">{user?.role}</span>
                 </SettingsRow>
+
+                <ListeningPreferencesRow />
 
                 {/* Email */}
                 <SettingsRow

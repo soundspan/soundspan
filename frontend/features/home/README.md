@@ -17,6 +17,7 @@ Start-here guide for `frontend/features/home`.
 | --- | --- |
 | `components/ArtistsGrid.tsx` | components |
 | `components/AudiobooksGrid.tsx` | components |
+| `components/ContinueFromDeviceRow.tsx` | components |
 | `components/ContinueListening.tsx` | components |
 | `components/FeaturedPlaylistsGrid.tsx` | components |
 | `components/HomeHero.tsx` | components |
@@ -28,6 +29,8 @@ Start-here guide for `frontend/features/home`.
 | `components/StaticPlaylistCard.tsx` | components |
 | `hooks/useHomeData.ts` | hooks |
 | `types.ts` | root |
+
+Home also renders `TastePromptCard` from [`listening-preferences`](../listening-preferences/README.md) while the listener's taste setup is pending.
 
 ## Update Rule
 

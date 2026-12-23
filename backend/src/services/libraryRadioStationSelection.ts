@@ -4,7 +4,6 @@ import { buildTrackPreferenceScoreMapForUser } from "./libraryTrackPreferences";
 import { applyTrackPreferenceOrderBias } from "./trackPreference";
 import { config } from "../config";
 import { prisma } from "../utils/db";
-import { escapeLikePattern } from "../utils/likePattern";
 import { logger } from "../utils/logger";
 import {
     TRACK_BROWSE_WHERE,
@@ -18,9 +17,18 @@ import {
 } from "../utils/libraryRadioPredicates";
 import { transformRadioTrack } from "./libraryRadioTrackResponse";
 import { loadRadioIdCandidatePool } from "./libraryRadioCache";
+import {
+    selectGenreIds,
+    type RadioSelectionClient,
+} from "./libraryRadioGenreCandidates";
+import { sampleTrackIds } from "./libraryRadioRandomSample";
+import {
+    loadTasteHints,
+    selectableTrackWhere,
+    selectTasteTrackIds,
+} from "./listenerTaste/tasteHints";
 
 const selectionLogger = logger.child("LibraryRadioStationSelection");
-type RadioSelectionClient = Prisma.TransactionClient | typeof prisma;
 
 export const LIBRARY_RADIO_PLAYLIST_TYPES = [
     "genre",
@@ -58,31 +66,12 @@ export interface LibraryRadioStationSelection {
 
 const stationVisibility = { ...TRACK_VISIBLE_WHERE, ...TRACK_BROWSE_WHERE };
 
-// Sample the indexed random key, wrapping once when the pivot is near the end.
-async function sampleStationIds(
+function sampleStationIds(
     client: RadioSelectionClient,
     take: number,
-    unplayedBy?: string,
+    extra: Prisma.TrackWhereInput = {},
 ): Promise<string[]> {
-    const pivot = Math.random();
-    const where = {
-        ...stationVisibility,
-        ...(unplayedBy === undefined
-            ? {}
-            : { plays: { none: { userId: unplayedBy } } }),
-    };
-    const page = (random: Prisma.FloatFilter, size: number) =>
-        client.track.findMany({
-            where: { ...where, random },
-            orderBy: { random: "asc" },
-            select: { id: true },
-            take: size,
-        });
-    const rows = await page({ gte: pivot }, take);
-    if (rows.length < take) {
-        rows.push(...(await page({ lt: pivot }, take - rows.length)));
-    }
-    return rows.map((row) => row.id);
+    return sampleTrackIds(client, { ...stationVisibility, ...extra }, take);
 }
 
 async function playedStationIds(
@@ -108,7 +97,9 @@ async function selectDiscoveryIds(
     client: RadioSelectionClient,
     { limit, userId }: LibraryRadioStationSelectionInput,
 ): Promise<string[]> {
-    const unplayed = await sampleStationIds(client, limit * 4, userId);
+    const unplayed = await sampleStationIds(client, limit * 4, {
+        plays: { none: { userId } },
+    });
     if (unplayed.length >= limit) return unplayed;
 
     const leastPlayed = await playedStationIds(
@@ -133,7 +124,40 @@ async function selectFavoritesIds(
     if (mostPlayed.length > 0) return mostPlayed;
 
     selectionLogger.debug("No favorites play data, using random tracks");
-    return sampleStationIds(client, limit * 4);
+    const hinted = await selectHintedIds(client, userId, limit);
+    return hinted ?? sampleStationIds(client, limit * 4);
+}
+
+/**
+ * Select from the saved artists and genres of a listener who has never played
+ * anything, on any source. Returns null when choices must not steer.
+ */
+async function selectHintedIds(
+    client: RadioSelectionClient,
+    userId: string,
+    limit: number,
+): Promise<string[] | null> {
+    const anyPlay = await client.play.findFirst({
+        where: { userId },
+        select: { id: true },
+    });
+    if (anyPlay) return null;
+    const hints = await loadTasteHints(userId, client);
+    if (hints.artistIds.length + hints.genres.length === 0) return null;
+    return selectTasteTrackIds(
+        {
+            userId,
+            choices: hints,
+            limit,
+            weight: hints.weight,
+            fillerIds: await sampleStationIds(
+                client,
+                limit * 4,
+                selectableTrackWhere(),
+            ),
+        },
+        client,
+    );
 }
 
 async function selectDecadeIds(
@@ -153,80 +177,6 @@ async function selectDecadeIds(
         LIMIT ${limit * 4}
     `;
     return tracks.map((track) => track.id);
-}
-
-async function selectTrackLevelGenreIds(
-    client: RadioSelectionClient,
-    pattern: string,
-    limit: number,
-) {
-    const tracks = await client.$queryRaw<{ id: string }[]>`
-        SELECT t.id
-        FROM "Track" t
-        WHERE ${VISIBLE_TRACK_SQL} AND ${TRACK_BROWSE_SQL} AND (
-            EXISTS (
-                SELECT 1 FROM unnest(t."lastfmTags") AS tag(name)
-                WHERE LOWER(tag.name) LIKE ${pattern} ESCAPE '\\'
-            )
-            OR EXISTS (
-                SELECT 1 FROM unnest(t."essentiaGenres") AS eg(name)
-                WHERE LOWER(eg.name) LIKE ${pattern} ESCAPE '\\'
-            )
-        )
-        ORDER BY random()
-        LIMIT ${limit * 4}
-    `;
-    return tracks.map((track) => track.id);
-}
-
-async function selectArtistLevelGenreIds(
-    client: RadioSelectionClient,
-    pattern: string,
-    limit: number,
-) {
-    const tracks = await client.$queryRaw<{ id: string }[]>`
-        SELECT DISTINCT t.id, random() AS sort_key
-        FROM "Artist" ar
-        JOIN "Album" a ON a."artistId" = ar.id
-        JOIN "Track" t ON t."albumId" = a.id
-        WHERE ${VISIBLE_TRACK_SQL} AND ${TRACK_BROWSE_SQL} AND (
-            (ar.genres IS NOT NULL AND EXISTS (
-                SELECT 1 FROM jsonb_array_elements_text(ar.genres::jsonb) AS g(genre)
-                WHERE LOWER(g.genre) LIKE ${pattern} ESCAPE '\\'
-            ))
-            OR (ar."userGenres" IS NOT NULL AND EXISTS (
-                SELECT 1 FROM jsonb_array_elements_text(ar."userGenres"::jsonb) AS ug(genre)
-                WHERE LOWER(ug.genre) LIKE ${pattern} ESCAPE '\\'
-            ))
-        )
-        ORDER BY sort_key
-        LIMIT ${limit * 4}
-    `;
-    return tracks.map((track) => track.id);
-}
-
-async function selectGenreIds(
-    client: RadioSelectionClient,
-    value: string | undefined,
-    limit: number,
-) {
-    const genre = (value ?? "").toLowerCase();
-    const pattern = `%${escapeLikePattern(genre)}%`;
-    const trackLevelIds = await selectTrackLevelGenreIds(
-        client,
-        pattern,
-        limit,
-    );
-    if (trackLevelIds.length >= limit) return trackLevelIds;
-
-    const artistLevelIds = await selectArtistLevelGenreIds(
-        client,
-        pattern,
-        limit,
-    );
-    const ids = [...new Set([...trackLevelIds, ...artistLevelIds])];
-    selectionLogger.debug(`Found ${ids.length} tracks for genre "${genre}"`);
-    return ids;
 }
 
 const WORKOUT_GENRES = [

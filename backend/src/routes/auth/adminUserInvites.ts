@@ -14,6 +14,7 @@ import {
     loadUsableInviteCode,
     recordInviteCodeUsage,
 } from "../../services/inviteCodes";
+import { NEW_LISTENER_TASTE_PROFILE } from "../../services/listenerTaste/tastePolicy";
 import type { LoginUser } from "../../services/oidcAccountResolution";
 import {
     cleanupReservedUserForDeletion,
@@ -349,6 +350,7 @@ export default function registerAdminUserInviteRoutes(router: Router): void {
                         passwordHash,
                         role: role || "user",
                         onboardingComplete: true, // Skip onboarding for created users
+                        tasteProfile: NEW_LISTENER_TASTE_PROFILE,
                     },
                 });
 
@@ -864,6 +866,7 @@ export default function registerAdminUserInviteRoutes(router: Router): void {
                     passwordHash,
                     role: "user",
                     onboardingComplete: true,
+                    tasteProfile: NEW_LISTENER_TASTE_PROFILE,
                 },
             });
             await tx.userSettings.create({
