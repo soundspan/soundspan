@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
     ALCHEMY_DIRECTIONS,
+    MAX_SEED_WEIGHT,
     type AlchemyDirection,
 } from "../services/vibeAlchemyBlend";
 
@@ -41,33 +42,59 @@ type Parsed<T> = { ok: true; value: T } | { ok: false; error: string };
 
 const trackIdsSchema = z.array(z.string().min(1));
 const directionsSchema = z.array(z.enum(ALCHEMY_DIRECTIONS));
-const weightsSchema = z.array(z.number().min(0));
+const weightsSchema = z.array(z.number().min(0).max(MAX_SEED_WEIGHT));
 
 function reject(error: string): { ok: false; error: string } {
     return { ok: false, error };
 }
 
-/** Coerce like `Number`, but return NaN for objects that refuse coercion. */
-function coerceNumber(value: unknown): number {
+/** A JSON object such as `{"toString": null}` throws when it is converted. */
+function canConvert(
+    value: unknown,
+    convert: (value: unknown) => unknown,
+): boolean {
     try {
-        return Number(value);
+        convert(value);
+        return true;
     } catch {
-        return Number.NaN;
+        return false;
     }
 }
 
 /** Bound the result count. Zero and values without a number mean the default. */
 function resolveLimit(requested: unknown): number {
-    const limit = coerceNumber(requested || DEFAULT_ALCHEMY_LIMIT);
+    if (!canConvert(requested, Number)) return DEFAULT_ALCHEMY_LIMIT;
+    const limit = Number(requested || DEFAULT_ALCHEMY_LIMIT);
     if (Number.isNaN(limit)) return DEFAULT_ALCHEMY_LIMIT;
     return Math.trunc(Math.min(Math.max(1, limit), MAX_ALCHEMY_LIMIT));
 }
 
-function resolvePermissiveWeights(count: number, weights: unknown): number[] {
-    if (!Array.isArray(weights) || weights.length !== count) {
-        return Array<number>(count).fill(1);
+function parsePermissiveWeights(raw: unknown, count: number): Parsed<number[]> {
+    if (!Array.isArray(raw) || raw.length !== count) {
+        return { ok: true, value: Array<number>(count).fill(1) };
     }
-    return weights.map((weight) => Math.max(0, weight as number));
+    if (!raw.every((weight) => canConvert(weight, Number))) {
+        return reject(
+            "weights must contain values that can be read as numbers",
+        );
+    }
+    return { ok: true, value: raw.map((weight) => Math.max(0, weight)) };
+}
+
+function parsePositiveRequest(
+    trackIds: unknown[],
+    rawWeights: unknown,
+    limit: number,
+): Parsed<PositiveAlchemyRequest> {
+    if (!trackIds.every((trackId) => canConvert(trackId, String))) {
+        return reject("trackIds must contain values that can be read as text");
+    }
+    const weights = parsePermissiveWeights(rawWeights, trackIds.length);
+    if (!weights.ok) return weights;
+    return {
+        ok: true,
+        value: { trackIds, weights: weights.value, directions: null, limit },
+    };
 }
 
 /** Name the duplicate rule that the ids break, or return null. */
@@ -111,13 +138,11 @@ function parseStrictWeights(raw: unknown, count: number): Parsed<number[]> {
         );
     }
     const weights = weightsSchema.safeParse(raw);
-    if (!weights.success) {
-        return reject("weights must contain only finite numbers of 0 or more");
-    }
-    const total = weights.data.reduce((sum, weight) => sum + weight, 0);
-    return Number.isFinite(total)
+    return weights.success
         ? { ok: true, value: weights.data }
-        : reject("weights must have a finite sum");
+        : reject(
+              `weights must contain only numbers from 0 to ${MAX_SEED_WEIGHT}`,
+          );
 }
 
 function parseDirectionalRequest(
@@ -167,21 +192,7 @@ export function parseAlchemyRequest(body: unknown): Parsed<AlchemyRequest> {
         return reject("Maximum 10 ingredient tracks allowed");
     }
     const resolvedLimit = resolveLimit(limit);
-    if (directions !== undefined) {
-        return parseDirectionalRequest(
-            trackIds,
-            directions,
-            weights,
-            resolvedLimit,
-        );
-    }
-    return {
-        ok: true,
-        value: {
-            trackIds,
-            weights: resolvePermissiveWeights(trackIds.length, weights),
-            directions: null,
-            limit: resolvedLimit,
-        },
-    };
+    return directions === undefined
+        ? parsePositiveRequest(trackIds, weights, resolvedLimit)
+        : parseDirectionalRequest(trackIds, directions, weights, resolvedLimit);
 }

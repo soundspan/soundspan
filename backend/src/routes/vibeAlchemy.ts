@@ -66,7 +66,8 @@ async function loadSeedEmbeddings(
 
 /**
  * Blend under the positive-only contract. All-zero weights would divide by
- * zero and fill the vector with NaN, which pgvector rejects.
+ * zero and fill the vector with NaN, which pgvector rejects. A zero vector has
+ * no cosine distance to any track.
  */
 function buildPositiveQuery(
     embeddings: number[][],
@@ -80,7 +81,10 @@ function buildPositiveQuery(
             error: "weights must sum to a positive value",
         };
     }
-    return { ok: true, vector: blendEmbeddings(embeddings, weights) };
+    const vector = blendEmbeddings(embeddings, weights);
+    return vector.every((value) => value === 0)
+        ? { ok: false, status: 422, error: BLEND_FAILURE_MESSAGES.more_cancels }
+        : { ok: true, vector };
 }
 
 function buildAlchemyQuery(
@@ -165,7 +169,7 @@ function buildAlchemyQuery(
  *                     description: One direction for each track ID. At least one "more" track needs a weight above 0.
  *                   weights:
  *                     type: array
- *                     items: { type: number, minimum: 0 }
+ *                     items: { type: number, minimum: 0, maximum: 100 }
  *                     minItems: 2
  *                     maxItems: 10
  *                     description: One weight for each track ID. Defaults to equal weights. A weight of 0 has no influence.
@@ -227,9 +231,10 @@ function buildAlchemyQuery(
  *                           arousal: { type: number, nullable: true }
  *       400:
  *         description: >-
- *           Fewer than 2 or more than 10 track IDs, or weights without a positive sum. With `directions`, also a
- *           length mismatch, an unknown direction, an empty or non-string ID, a repeated track, an invalid weight,
- *           or no "more" track with a weight above 0.
+ *           Fewer than 2 or more than 10 track IDs. Without `directions`, also weights without a positive sum, or a
+ *           weight or ID that cannot be converted. With `directions`, also a length mismatch, an unknown direction,
+ *           an empty or non-string ID, a repeated track, a weight outside 0 to 100, or no "more" track with a
+ *           weight above 0.
  *         content:
  *           application/json:
  *             schema:
@@ -248,21 +253,29 @@ function buildAlchemyQuery(
  *                 error: { type: string, example: Not authenticated }
  *                 code: { type: string, enum: [AUTH_REQUIRED] }
  *       404:
- *         description: One or more tracks have no embedding in the active space
+ *         description: One or more tracks have no embedding in the active space, or audio analysis is turned off
  *         content:
  *           application/json:
  *             schema:
- *               type: object
- *               required: [error, missingTrackIds]
- *               properties:
- *                 error: { type: string, description: Names the first missing track ID }
- *                 missingTrackIds:
- *                   type: array
- *                   items: { type: string }
+ *               oneOf:
+ *                 - title: Missing embeddings
+ *                   type: object
+ *                   required: [error, missingTrackIds]
+ *                   properties:
+ *                     error: { type: string, description: Names the first missing track ID }
+ *                     missingTrackIds:
+ *                       type: array
+ *                       items: { type: string }
+ *                 - title: Feature disabled
+ *                   type: object
+ *                   required: [error, code]
+ *                   properties:
+ *                     error: { type: string, example: feature disabled }
+ *                     code: { type: string, enum: [FEATURE_DISABLED] }
  *       422:
  *         description: >-
- *           Only with `directions`. The "more" or "less" tracks cancel each other out, or their embeddings
- *           cannot be combined.
+ *           The tracks cancel each other out, so the blend has no direction. With `directions`, also embeddings
+ *           that cannot be combined.
  *         content:
  *           application/json:
  *             schema:
@@ -270,6 +283,11 @@ function buildAlchemyQuery(
  *               required: [error]
  *               properties:
  *                 error: { type: string }
+ *       429:
+ *         description: Request rate limit exceeded
+ *         content:
+ *           text/html:
+ *             schema: { type: string, example: "Too many requests from this IP, please try again later." }
  *       500:
  *         description: The blend failed unexpectedly
  *         content:

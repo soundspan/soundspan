@@ -39,7 +39,7 @@ Alchemy on the Vibe Map finds songs that match a mix of songs you pick. You can 
 6. Press `Blend`.
 7. Press `Play blend` to play the results.
 
-The songs you picked never appear in the results. When you change a song, a slider or a direction, the results clear and you blend again. `Less like` affects only this blend. It does not dislike the song or change your recommendations. If the songs you picked pull in opposite directions, or a song has no vibe data yet, the panel says so and what to change.
+The songs you picked never appear in the results. When you change a song, a slider or a direction, the results clear and you blend again. `Less like` affects only this blend. It does not dislike the song or change your recommendations. If the songs on one side cancel each other out, or a song has no vibe data yet, the panel says so and what to change.
 
 ### Sharing a song
 

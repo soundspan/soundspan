@@ -27,9 +27,13 @@ export const MAX_STEER = 0.7;
  */
 export const MIN_CENTROID_NORM = 1e-3;
 
+/** Largest weight a directional seed can have. */
+export const MAX_SEED_WEIGHT = 100;
+
 /** One ingredient: its embedding, its influence and its direction. */
 export interface AlchemySeed {
     embedding: number[];
+    /** From 0 to MAX_SEED_WEIGHT; the request parser enforces it. */
     weight: number;
     direction: AlchemyDirection;
 }
@@ -50,10 +54,8 @@ function areCombinable(seeds: readonly AlchemySeed[]): boolean {
     const dimension = seeds[0]?.embedding.length ?? 0;
     return (
         dimension > 0 &&
-        Number.isFinite(sumWeights(seeds)) &&
         seeds.every(
-            ({ embedding, weight }) =>
-                weight >= 0 &&
+            ({ embedding }) =>
                 embedding.length === dimension &&
                 embedding.every(Number.isFinite),
         )

@@ -257,6 +257,48 @@ describe("alchemy without directions", () => {
         expect(mockRunAnnQuery).not.toHaveBeenCalled();
     });
 
+    it.each([
+        [
+            "weight",
+            { trackIds: ["a", "gone"], weights: [1, { toString: null }] },
+            "weights must contain values that can be read as numbers",
+        ],
+        [
+            "track ID",
+            { trackIds: ["a", { toString: null }] },
+            "trackIds must contain values that can be read as text",
+        ],
+    ])(
+        "answers 400 for a %s that cannot be coerced",
+        async (_name, body, error) => {
+            const res = await postAlchemy(body);
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body).toEqual({ error });
+            expect(mockQueryRaw).not.toHaveBeenCalled();
+        },
+    );
+
+    it("ignores an unreadable weight in an array of the wrong length", async () => {
+        const res = await postAlchemy({
+            trackIds: ["a", "b"],
+            weights: [{ toString: null }],
+        });
+
+        expect(res.statusCode).toBe(200);
+        expect(res.body.weights).toEqual([1, 1]);
+    });
+
+    it("answers 422 when the tracks cancel to a zero vector", async () => {
+        const res = await postAlchemy({ trackIds: ["a", "minus-a"] });
+
+        expect(res.statusCode).toBe(422);
+        expect(res.body).toEqual({
+            error: 'The "more" tracks cancel each other out. Change their weights or remove one.',
+        });
+        expect(mockRunAnnQuery).not.toHaveBeenCalled();
+    });
+
     it("reports a missing embedding before it checks the weights", async () => {
         const res = await postAlchemy({
             trackIds: ["a", "gone", "lost"],
@@ -288,8 +330,7 @@ describe("alchemy with directions", () => {
     const IDS = "trackIds must contain non-empty strings";
     const WEIGHT_COUNT =
         "weights must be an array with one entry for each track ID";
-    const WEIGHT_VALUES =
-        "weights must contain only finite numbers of 0 or more";
+    const WEIGHT_VALUES = "weights must contain only numbers from 0 to 100";
     const NO_MORE = 'At least one "more" track needs a weight above 0';
 
     it("steers away from the less track and echoes the directions", async () => {
@@ -398,11 +439,7 @@ describe("alchemy with directions", () => {
             { weights: [1, Number.POSITIVE_INFINITY] },
             WEIGHT_VALUES,
         ],
-        [
-            "weights whose sum overflows",
-            { weights: [Number.MAX_VALUE, Number.MAX_VALUE] },
-            "weights must have a finite sum",
-        ],
+        ["a weight above 100", { weights: [1, 100.1] }, WEIGHT_VALUES],
         ["only less tracks", { directions: ["less", "less"] }, NO_MORE],
         ["a more track without weight", { weights: [0, 1] }, NO_MORE],
     ])("rejects %s before any read", async (_name, overrides, error) => {
@@ -416,6 +453,17 @@ describe("alchemy with directions", () => {
         expect(res.body).toEqual({ error });
         expect(mockQueryRaw).not.toHaveBeenCalled();
         expect(mockRunAnnQuery).not.toHaveBeenCalled();
+    });
+
+    it("accepts weights at both ends of the range", async () => {
+        const res = await postAlchemy({
+            trackIds: ["a", "b"],
+            directions: ["more", "less"],
+            weights: [100, 0],
+        });
+
+        expect(res.statusCode).toBe(200);
+        expect(res.body.weights).toEqual([100, 0]);
     });
 
     it("lists every track without an embedding", async () => {
