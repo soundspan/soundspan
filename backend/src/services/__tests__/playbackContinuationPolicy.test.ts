@@ -2,7 +2,6 @@ import {
     CONTINUE_WINDOW_MS,
     chooseContinuation,
     clampContinuationPosition,
-    isSameListening,
     parseShuffleOrder,
     resolveContinuationItem,
     type SavedPlaybackRow,
@@ -212,30 +211,6 @@ describe("chooseContinuation", () => {
             status: "unsupported",
         });
         expect(chooseContinuation([], now)).toEqual({ status: "none" });
-    });
-});
-
-describe("isSameListening", () => {
-    const at = (mediaId: string | null, ...ids: string[]) => ({
-        mediaId,
-        queue: ids.map(music),
-    });
-
-    it.each([
-        ["the same track", at("a", "a"), at("a", "z", "a"), true],
-        ["a later window", at("a", "a", "b"), at("k", "a", "k"), true],
-        ["an earlier track", at("k", "a", "k"), at("a", "a"), true],
-        ["a save without a queue", at("a", "a", "b"), at("b"), true],
-        ["another queue", at("a", "a", "b"), at("x", "b", "x"), false],
-        ["no current media", at(null), at(null), false],
-    ])("compares a stored queue with %s", (_name, stored, saved, expected) => {
-        expect(isSameListening(stored, saved)).toBe(expected);
-    });
-
-    it("treats a malformed stored queue as unrelated", () => {
-        expect(
-            isSameListening({ mediaId: "a", queue: { a: 1 } }, at("b", "b")),
-        ).toBe(false);
     });
 });
 

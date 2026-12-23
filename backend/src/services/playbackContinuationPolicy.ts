@@ -187,35 +187,6 @@ function classifyRow(row: SavedPlaybackRow): RowKind {
     };
 }
 
-/** Current media and queue of a stored row or an incoming save. */
-export interface SnapshotIdentity {
-    mediaId: string | null;
-    /** Undefined when a save leaves the stored queue in place. */
-    queue: unknown;
-}
-
-const queueIdsSchema = z.array(z.object({ id: z.string() })).catch([]);
-
-function containsMedia(queue: unknown, mediaId: string | null): boolean {
-    if (!mediaId) return false;
-    return queueIdsSchema.parse(queue).some(({ id }) => id === mediaId);
-}
-
-/**
- * Tell whether a paused save still describes the queue that was played. The
- * saved window moves with the current entry, so whole queues are not compared.
- */
-export function isSameListening(
-    stored: SnapshotIdentity,
-    saved: SnapshotIdentity,
-): boolean {
-    return (
-        (stored.mediaId !== null && stored.mediaId === saved.mediaId) ||
-        containsMedia(saved.queue, stored.mediaId) ||
-        containsMedia(stored.queue, saved.mediaId)
-    );
-}
-
 /** Choose the first recent music queue. Rows must be ordered by last playback, newest first. */
 export function chooseContinuation(
     rows: readonly SavedPlaybackRow[],

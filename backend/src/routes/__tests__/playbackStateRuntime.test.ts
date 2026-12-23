@@ -55,6 +55,7 @@ jest.mock("../../services/remoteLibrary/providers", () => ({
 }));
 
 import router from "../playbackState";
+import { resolveLastPlayedAt } from "../playbackStateRequest";
 import { requireAuth } from "../../middleware/auth";
 import { playbackStateLimiter } from "../../middleware/rateLimiter";
 import { prisma as prismaClient, Prisma as PrismaClient } from "../../utils/db";
@@ -844,46 +845,62 @@ describe("saving a queue for another device", () => {
         mockUpsert.mockReset().mockResolvedValue({});
     });
 
-    it("records playback while the device plays", async () => {
-        await save({ isPlaying: true });
-        expect(written().update.lastPlayedAt).toBeInstanceOf(Date);
-        expect(written().create.lastPlayedAt).toBeInstanceOf(Date);
+    const now = new Date("2026-05-02T12:00:00.000Z");
+    const ago = (seconds: number) => new Date(now.getTime() - seconds * 1000);
+
+    it.each([
+        ["a playing tab", { isPlaying: true, lastHeardAgoSeconds: 0 }, now],
+        ["a pause", { isPlaying: false, lastHeardAgoSeconds: 1 }, ago(1)],
+        [
+            "a page closed hours after its pause",
+            { isPlaying: false, lastHeardAgoSeconds: 10_800 },
+            ago(10_800),
+        ],
+        [
+            "the oldest accepted age",
+            { isPlaying: false, lastHeardAgoSeconds: 604_800 },
+            ago(604_800),
+        ],
+        ["a client without the age that plays", { isPlaying: true }, now],
+        ["an idle tab", { isPlaying: false }, null],
+        ["a client that reports nothing", {}, null],
+        ["an age over a week", { lastHeardAgoSeconds: 604_801 }, null],
+        ["a negative age", { lastHeardAgoSeconds: -1 }, null],
+        ["a fraction", { lastHeardAgoSeconds: 1.5 }, null],
+        ["text", { isPlaying: true, lastHeardAgoSeconds: "0" }, null],
+        [
+            "a group queue",
+            { isPlaying: true, lastHeardAgoSeconds: 0, listenTogether: true },
+            null,
+        ],
+    ])("resolves the playback time of %s", (_name, body, expected) => {
+        expect(resolveLastPlayedAt(body, now)).toEqual(expected);
+    });
+
+    it("writes the playback time in one step without reading the stored row", async () => {
+        await save({ isPlaying: false, lastHeardAgoSeconds: 60 });
+        const { update, create } = written();
+        const age = Date.now() - update.lastPlayedAt.getTime();
+        expect(age).toBeGreaterThanOrEqual(60_000);
+        expect(age).toBeLessThan(65_000);
+        expect(create.lastPlayedAt).toEqual(update.lastPlayedAt);
+        mockUpsert.mockClear();
+        await save({ isPlaying: false });
+        expect(written().update.lastPlayedAt).toBeNull();
         expect(mockFindUnique).not.toHaveBeenCalled();
     });
 
-    it("records the pause that ends playback", async () => {
-        mockFindUnique.mockResolvedValueOnce({
-            isPlaying: true,
-            trackId: "a",
-            lastPlayedAt: new Date(0),
-        });
-        await save({ isPlaying: false });
-        expect(written().update.lastPlayedAt.getTime()).toBeGreaterThan(0);
-    });
-
-    it.each([
-        [
-            "an idle tab with the played queue",
-            { isPlaying: false, lastPlayedAt: new Date(0), trackId: "a" },
-        ],
-        ["a copied legacy row", { isPlaying: true, lastPlayedAt: null }],
-        ["a first save", null],
-    ])("keeps the stored playback time for %s", async (_name, stored) => {
-        mockFindUnique.mockResolvedValueOnce(stored);
-        await save({ isPlaying: false });
-        expect(written().update).not.toHaveProperty("lastPlayedAt");
-        expect(written().create).not.toHaveProperty("lastPlayedAt");
-    });
-
-    it("does not let an idle tab's other queue inherit the playback time", async () => {
-        mockFindUnique.mockResolvedValueOnce({
-            isPlaying: true,
-            lastPlayedAt: new Date(0),
-            trackId: "played",
-            queue: [{ id: "played" }],
-        });
-        await save({ isPlaying: false, queue: [{ id: "a" }] });
-        expect(written().update.lastPlayedAt).toBeNull();
+    it("finds episodes that saving cuts off", async () => {
+        const queue = Array.from({ length: 100 }, (_, id) => ({
+            id: `t${id}`,
+        }));
+        const episode = { itemType: "episode", id: "pod:ep" };
+        await save({ queue: [...queue, episode] });
+        expect(written().update.queue).toHaveLength(100);
+        expect(written().update.isMixedQueue).toBe(true);
+        mockUpsert.mockClear();
+        await save({ queue: [episode, episode] });
+        expect(written().update.isMixedQueue).toBe(false);
     });
 
     it("stores whether the full queue is mixed with each saved queue", async () => {

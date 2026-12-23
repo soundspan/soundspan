@@ -175,11 +175,12 @@ function testSelection() {
     it("orders by last playback, not by the last write", async () => {
         await storeSnapshot("listener", "desktop", "local-1", HOUR_MS);
         await storeSnapshot("listener", "tablet", "local-2", 2 * HOUR_MS);
-        // A background save moves updatedAt without any playback.
+        // Closing the page moves updatedAt long after the playback ended.
         await save("listener", "tablet", {
             trackId: "local-2",
             queue: queueOf("local-2"),
             isPlaying: false,
+            lastHeardAgoSeconds: 7200,
         }).expect(200);
         const { body } = await continueFrom("listener", "phone");
         expect(currentTrackId(body)).toBe("local-1");
@@ -233,15 +234,25 @@ function testConcurrentSaves() {
         expect(rows).toEqual(devices.map(() => ({ trackId: "local-1" })));
     });
 
-    it("withdraws the offer when an idle tab saves another queue", async () => {
-        await save("listener", "desktop", { isPlaying: true }).expect(200);
-        await save("listener", "desktop", {
+    it("never offers an idle tab's queue while two tabs share a device", async () => {
+        const playing = { isPlaying: true, lastHeardAgoSeconds: 0 };
+        const idle = {
             isPlaying: false,
-            trackId: "removed",
-            queue: queueOf("removed"),
-        }).expect(200);
+            trackId: "local-2",
+            queue: queueOf("local-2"),
+        };
+        for (let round = 0; round < 10; round += 1) {
+            await Promise.all([
+                save("listener", "desktop", playing).expect(200),
+                save("listener", "desktop", idle).expect(200),
+            ]);
+            const { body } = await continueFrom("listener", "phone");
+            if (body.status === "none") continue;
+            expect(currentTrackId(body)).toBe("local-1");
+        }
+        await save("listener", "desktop", playing).expect(200);
         const { body } = await continueFrom("listener", "phone");
-        expect(body).toEqual({ status: "none" });
+        expect(currentTrackId(body)).toBe("local-1");
     });
 
     it("does not offer a queue with episodes outside the saved part", async () => {
@@ -259,6 +270,7 @@ function testSavedQueue() {
         await save("listener", "desktop", { isPlaying: true }).expect(200);
         await save("listener", "desktop", {
             isPlaying: false,
+            lastHeardAgoSeconds: 1,
             isShuffle: true,
             shuffleOrder: [1, 0],
             currentTime: 87.5,

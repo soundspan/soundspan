@@ -12,17 +12,11 @@ import { isForeignKeyViolationOn } from "../utils/prismaErrors";
 import { sendRouteError, sendRouteFailure } from "../utils/routeErrorResponse";
 import type { PlaybackState } from "@prisma/client";
 import { findPlaybackContinuation } from "../services/playbackContinuation";
+import { MAX_SAVED_QUEUE_ITEMS } from "../services/playbackContinuationPolicy";
 import {
-    isSameListening,
-    MAX_SAVED_QUEUE_ITEMS,
-    type SnapshotIdentity,
-} from "../services/playbackContinuationPolicy";
-import {
-    parsePlaybackActivity,
     parseReceivingDeviceId,
     parseSavedQueueDetails,
-    resolveMediaId,
-    type PlaybackActivity,
+    resolveLastPlayedAt,
 } from "./playbackStateRequest";
 
 const router = express.Router();
@@ -241,69 +235,20 @@ function sanitizeQueue(queue: any[]): any[] | null {
     }
 }
 
-/**
- * Resolves the playback time of a save that does not play. Undefined keeps the
- * stored value. A row without a playback time stays that way: rows copied from
- * "legacy" or saved by a group can claim to be playing without any playback
- * on this device. An unrelated queue, such as one from an idle tab, does not
- * inherit the time.
- */
-async function resolveStoppedAt(
-    userId: string,
-    deviceId: string,
-    activity: PlaybackActivity,
-    saved: SnapshotIdentity,
-): Promise<Date | null | undefined> {
-    const stored = await prisma.playbackState.findUnique({
-        where: { userId_deviceId: { userId, deviceId } },
-        select: {
-            isPlaying: true,
-            lastPlayedAt: true,
-            trackId: true,
-            podcastId: true,
-            audiobookId: true,
-            queue: true,
-        },
-    });
-    if (!stored?.lastPlayedAt) return undefined;
-    const played = { mediaId: resolveMediaId(stored), queue: stored.queue };
-    if (!isSameListening(played, saved)) return null;
-    return activity === "paused" && stored.isPlaying ? new Date() : undefined;
-}
-
-async function resolveLastPlayedAt(
-    userId: string,
-    deviceId: string,
-    activity: PlaybackActivity,
-    saved: SnapshotIdentity,
-): Promise<Date | null | undefined> {
-    if (activity === "group") return null;
-    if (activity === "playing") return new Date();
-    return resolveStoppedAt(userId, deviceId, activity, saved);
-}
-
-/** Columns that let another device continue this queue. Omitted keys keep their stored value. */
-async function buildContinuationFields(
-    userId: string,
-    deviceId: string,
-    body: Record<string, unknown>,
+/** Columns that let another device continue this queue. */
+function buildContinuationFields(
+    body: unknown,
     savedQueue: readonly unknown[] | null | undefined,
 ) {
-    const lastPlayedAt = await resolveLastPlayedAt(
-        userId,
-        deviceId,
-        parsePlaybackActivity(body),
-        { mediaId: resolveMediaId(body), queue: savedQueue },
-    );
-    const time = lastPlayedAt === undefined ? {} : { lastPlayedAt };
-    if (savedQueue === undefined) return time;
-    // These describe the stored queue, so they change together with it.
+    const lastPlayedAt = resolveLastPlayedAt(body, new Date());
+    // Without a submitted queue the stored one stays, and so does its description.
+    if (savedQueue === undefined) return { lastPlayedAt };
     const { shuffleOrder, isMixedQueue } = parseSavedQueueDetails(
         body,
         savedQueue?.length ?? 0,
     );
     return {
-        ...time,
+        lastPlayedAt,
         shuffleOrder: shuffleOrder ?? Prisma.DbNull,
         isMixedQueue,
     };
@@ -527,6 +472,15 @@ router.get("/continue", playbackStateLimiter, requireAuth, async (req, res) => {
  *                 description: >-
  *                   True when the full queue mixes tracks and podcast episodes,
  *                   including entries outside the submitted part.
+ *               lastHeardAgoSeconds:
+ *                 type: integer
+ *                 minimum: 0
+ *                 maximum: 604800
+ *                 description: >-
+ *                   Seconds since this client last played the submitted queue,
+ *                   0 while it plays. Omit it when this client has not played
+ *                   the queue. Other devices are then not offered the queue
+ *                   unless isPlaying is true.
  *               listenTogether:
  *                 type: boolean
  *                 description: >-
@@ -617,12 +571,7 @@ router.post("/", playbackStateLimiter, requireAuth, async (req, res) => {
             updatePayload.currentTime = safeCurrentTime;
         }
 
-        const continuation = await buildContinuationFields(
-            userId,
-            deviceId,
-            req.body,
-            safeQueue,
-        );
+        const continuation = buildContinuationFields(req.body, safeQueue);
         Object.assign(updatePayload, continuation);
 
         const createPayload: Prisma.PlaybackStateUncheckedCreateInput = {
