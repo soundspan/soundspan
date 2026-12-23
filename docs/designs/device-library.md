@@ -44,6 +44,12 @@ Browsers report free space in rough steps, and Chromium can report far more than
 
 Transfers run only while soundspan is open, one track at a time. A Web Lock keeps two tabs from transferring at the same time. Browsers without Web Locks rely on the unique keys. Each verified part is stored at once, so a transfer continues with the missing parts. A 409 discards the parts and starts the track again, at most twice.
 
+The whole file counts against the budget. Only the missing parts need free space. A transfer that stops for lack of budget or space keeps its verified parts. Cancel deletes them.
+
+Transfers of all tabs also share a second lock. The activation of a waiting service worker needs that lock alone, so it waits for every tab. Without Web Locks a tab checks only its own transfers.
+
+Artwork for the device is requested with the bearer token and goes past the image cache of the service worker. That cache is shared between accounts. Its keys are bare URLs, because Cache Storage keeps the headers of a key request.
+
 A lost connection, a full budget, a full device or an ended session stops the queue. An unavailable or damaged file stops only its own track.
 
 Encoding a long recording can outlast the proxy timeout. The client repeats the prepare call, and the server joins it to the running encode.
@@ -58,23 +64,30 @@ The sign-in state has three values: signed in, signed out, and offline library.
 | The server rejects the session | Saved music locks. |
 | 30 days pass without a confirmation by the server | Saved music locks until the listener reconnects. |
 | The device clock is set back by more than 10 minutes | Saved music locks until the listener reconnects. |
-| Sign-out | The listener chooses to delete the music or to keep it locked. |
+| Sign-out with saved music | The listener chooses to delete the music or to keep it locked. |
+| Sign-out while the browser cannot read its storage | The listener is asked too, and the suggestion is to keep. Without a question soundspan deletes only when a read proved that nothing is stored. |
 | Another account signs in | It sees only its own music. |
 | 30 days pass after a rejection without a new sign-in | The next launch deletes the music of that account. |
 
-A marker in local storage ties the stored session to one account. The API client deletes it together with the tokens. A new session can therefore never open the music of the previous one.
+A marker in local storage ties the stored session to one account. The API client deletes it together with the tokens. A new session can therefore never open the music of the previous one. An unlock also needs a stored token, and the origin and API base in the marker must match the server that the page talks to.
 
-An expired access token that cannot be renewed yet is not a rejection. The API client deletes the tokens when the server rejects them, and only then does the music lock.
+`DeviceAccess` holds one account at a time. It reads the marker before the first request, so a rejection still knows which account to lock after the tokens are gone. Each sign-in, rejection, sign-out and server answer starts a new generation. An unlock that began in an earlier generation never opens anything, however late the storage answers.
+
+An expired access token that cannot be renewed yet is not a rejection. The API client marks such a 401, and it deletes the tokens only when the server rejects them. A 401 without the code `AUTH_REQUIRED` comes from a proxy and is no rejection either.
 
 In the offline library state the API client sends nothing except the session check. It repeats the check every 30 seconds, when the browser reports a connection and when the page becomes visible.
 
+Actions that need the server are disabled in that state: likes, playlists, artist radio, Match Vibe and Continue from another device. The personal station requests nothing and refills after the reconnect. Every React Query mutation runs at once and fails without a connection. A paused mutation would replay later, over changes that the listener or another device made in between. After a reconnect the player saves its queue with the time since it was last heard.
+
 ## Offline page
 
-`frontend/public/sw-device-shell.js` keeps one version of `/on-this-device` while the device has saved music. A version is the complete HTML with its headers and every script, style and font that the HTML names, directly or through another file. The worker writes a new version into its own cache and then replaces one index entry. An incomplete version is deleted.
+`frontend/public/sw-device-shell.js` keeps one version of `/on-this-device` while the device has saved music. A version is the complete HTML with its headers and every script, style and font that the HTML names, directly or through another file. The worker writes a new version into its own cache and then replaces one index entry. Every named file is required, because scripts load the player later. A version that misses one is deleted, and the previous version stays.
+
+The worker answers each request to keep or drop the page. The app repeats a failed or unanswered request with growing pauses. It asks again when another worker takes over, because an older worker does not know the request.
 
 The cached HTML and its Content Security Policy header carry the same nonce. The nonce repeats on each offline launch, so it protects less there than a fresh one. Using it needs an injection into the static HTML, and that HTML contains no user content.
 
-The worker opens the page only after a page load fails or gets no answer for 10 seconds. It never answers an API request. A worker update waits until playback and transfers are idle.
+The worker opens the page only after a page load fails or gets no answer for 10 seconds. It never answers an API request. A worker update waits until playback and the transfers of all tabs are idle.
 
 ## Playback
 
@@ -84,7 +97,7 @@ Without a server the player looks for the next saved track in queue order and vi
 
 ## Plays
 
-The outbox implements the `PlayTransport` interface of the play recorder. It stores the play id, the start time and the completion. Delivery runs in one tab at a time and in order. A play leaves the outbox only after the server accepted it. The play id makes a repeat harmless. Plays older than 30 days and plays that the server refuses are dropped with a notice. The outbox holds at most 5,000 plays.
+The outbox implements the `PlayTransport` interface of the play recorder. It stores the play id, the start time and the completion. Delivery runs in one tab at a time and in order. A play leaves the outbox only after the server accepted it. The play id makes a repeat harmless. A play belongs to the account that was signed in when it was sent. If the session ends before the server answers, the play waits for the next sign-in of that account. Plays older than 30 days and plays that the server refuses are dropped with a notice. The outbox holds at most 5,000 plays.
 
 ## Browser support
 

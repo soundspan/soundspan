@@ -2,8 +2,6 @@
 
 The native engine is the **default** direct-playback backend: it drives a single browser-owned `<audio>` element instead of Howler.js, implements the same `AudioEngine` contract as the other backends, and plugs into the hybrid runtime router — no orchestrator changes. Howler remains the gated fallback: set `STREAMING_ENGINE_MODE=howler` to revert a deployment, and the Android WebView platform pin selects Howler automatically.
 
-Tracked in GH issue #42.
-
 ## Why It Exists
 
 Howler's abstractions carry a workaround tax for this app's direct-stream playback:
@@ -52,7 +50,7 @@ Selection is explicit and unit-tested (`frontend/lib/audio-engine/engineSelectio
 
 Key behaviors:
 
-- **Native is a direct mode.** Direct stream URLs are used exactly as in howler mode. (The Video.js segmented/DASH engine was removed in issue #534; direct playback is the only path.)
+- **Native is a direct mode.** Direct stream URLs are used exactly as in howler mode. (The Video.js segmented/DASH engine was removed; direct playback is the only path.)
 - **End detection** is the native `ended` event only — it is media-pipeline driven and fires under background timer throttling. No heartbeat/polling monitors; position updates come from `timeupdate` plus a 1 s ticker.
 - **Saved files** play from object URLs. `DeviceFileUrls` in `frontend/lib/deviceLibrary/fileUrls.ts` owns them. Load and preload of a track get the same URL. A URL stays valid while the engine has it loaded or preloaded, so an engine recovery can reload it. The orchestrator handles a broken copy itself: it marks the copy as missing and selects the stream, or skips the track without a server.
 - **Seeks** are direct `currentTime` assignments. A seek requested while loading is stored and applied on `loadedmetadata` (load-bearing for podcast/audiobook resume-at-position). A ~300 ms seek mark suppresses stale positions instead of lock flags and timers.
@@ -116,7 +114,7 @@ metric log identity likewise moved from `[SegmentedStreaming][Metric]` to
 `[Playback.Metric]`, and client-ingestion errors moved from the
 `[SegmentedStreaming]` scope to `[Playback]`. (The segmented manifest,
 segment, and session traces themselves were removed with the segmented
-engine in issue #534.)
+engine.)
 
 Compare playback errors by `MEDIA_ERR` code, start latency and recovery attempts over the same observation period for both engines. The `NativeAudioEngine` logger tags `playback_start_latency`, `recovery_attempt`, `playback_error` and `load_retry_applied` with `engineMode: native`.
 
@@ -138,3 +136,8 @@ The criteria for evaluating any deployment that reverts to `howler` and consider
 ## Rollout
 
 The engine matrix is native (default) plus Howler (the permanent gated fallback). The Tauri adapter and the Video.js segmented engine were removed; crossfade and true bit-perfect hi-res output remain out of scope (impossible from web APIs).
+
+## References
+
+- [Native engine proposal](https://github.com/soundspan/soundspan/issues/42)
+- [Removal of the segmented engine](https://github.com/soundspan/soundspan/issues/534)

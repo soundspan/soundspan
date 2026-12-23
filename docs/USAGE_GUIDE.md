@@ -187,7 +187,7 @@ You need:
 2. Choose `Save to this device`. For one song, open its menu and choose `Save to this device`.
 3. Keep soundspan open until all tracks are saved.
 
-Saving stops when you close soundspan and continues when you open it again. Phones can also pause it while the screen is off. A track plays from the device only after all of it has arrived and was checked.
+Saving stops when you close soundspan and continues when you open it again. When the device or your budget is full, the parts that arrived stay on the device. Choose `Cancel` to free their space. Phones can also pause it while the screen is off. A track plays from the device only after all of it has arrived and was checked.
 
 ### Manage saved music
 
@@ -214,7 +214,8 @@ soundspan prefers the saved copy over streaming, even with a connection.
 Open soundspan as usual. When it cannot reach the server, it opens `On this device` with your queue, your position and your shuffle order. This can take a few seconds when the server does not answer at all. Other pages need the server.
 
 - Songs that are not on the device are skipped with a message.
-- Match Vibe, lyrics, likes and Listen Together need the server.
+- Match Vibe, artist radio, lyrics, likes, playlists, `Continue from another device` and Listen Together need the server.
+- `My station` stays on, but it adds songs only after you reconnect.
 - Your plays are kept on the device. They reach your history and your scrobbling services once, after you reconnect. Plays older than 30 days are dropped with a message.
 
 Offline access lasts 30 days after your last connection to the server. After that, connect once to continue.
@@ -225,6 +226,8 @@ When you sign out, soundspan asks what to do with saved music:
 
 - `Remove from this device` deletes it, together with plays that were not sent yet.
 - `Keep for my next sign-in` locks it. Only your account can open it again.
+
+soundspan also asks when it cannot check what is stored on the device. It asks nothing when the device holds no music of yours.
 
 Another account on the same browser never sees your saved music. If your session expires or your account is removed, your music locks at once. It is deleted when soundspan opens 30 days later without a new sign-in.
 
