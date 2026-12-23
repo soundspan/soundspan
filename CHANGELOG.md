@@ -10,8 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Listening preferences.** New listeners can pick up to 20 artists and 20 genres from a card on Home, or skip it. Anyone can edit or reset the choices under `Settings -> Account`. The choices shape Favorites radio before the first play and Recommended For You until a listener has played three artists. Their influence fades to zero at 50 different played tracks. Disliked tracks stay out of these selections. Choices are private to each listener.
+- **Personal station.** Select `Play my station` on Home or Radio for a mix of familiar and unplayed songs that refills before the queue ends. Tune variety and energy on the Radio page, and choose between your library and all sources. Disliked songs stay out. Songs you add, shuffle and pause keep working. Automatic Match Vibe waits while the station is on.
 
 ### Changed
+
+- The Shuffle All tile and the Radio page state that it plays up to 100 random songs.
 
 ### Fixed
 

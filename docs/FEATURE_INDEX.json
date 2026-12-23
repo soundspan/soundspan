@@ -31,7 +31,8 @@
             "requests",
             "search",
             "settings",
-            "social"
+            "social",
+            "station"
         ]
     },
     "features": [
@@ -232,6 +233,7 @@
                     "radioPlaylistService.ts",
                     "radioPlaylistIdentity.ts",
                     "libraryRadioBuilder.ts",
+                    "libraryRadioCache.ts",
                     "libraryRadioStationSelection.ts"
                 ]
             },
@@ -283,6 +285,36 @@
                     "listeningPreferences.component.test.ts",
                     "apiListeningPreferences.test.ts",
                     "tasteDraft.test.ts"
+                ]
+            }
+        },
+        {
+            "id": "personal-station",
+            "name": "Personal Station",
+            "description": "Continuous private station: tunable mix of familiar and unplayed songs, queue refills before the end, library-only or all sources, and a diverse random fallback",
+            "frontend": {
+                "feature_dirs": ["station", "home"],
+                "routes": ["/radio", "/"]
+            },
+            "backend": {
+                "routes": ["station.ts", "stationRequest.ts"],
+                "services": ["personalStation/", "listenerTaste/"]
+            },
+            "tests": {
+                "backend_route": ["stationRuntime.test.ts"],
+                "backend_contract": [
+                    "personalStationPostgres.integration.test.ts",
+                    "stationCandidates.test.ts",
+                    "stationEvaluation.test.ts",
+                    "stationRanker.test.ts",
+                    "stationMetrics.test.ts"
+                ],
+                "frontend": [
+                    "personalStation.component.test.ts",
+                    "stationTuning.component.test.ts",
+                    "stationQueue.test.ts",
+                    "stationRefill.test.ts",
+                    "apiStation.test.ts"
                 ]
             }
         },

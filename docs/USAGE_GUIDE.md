@@ -23,7 +23,7 @@ Moving from another server? Instead of creating an account, select `Restore from
 - Search also lists the albums of those streaming songs under **Albums from your streaming services**, below **Your Albums**: up to six, each with a provider badge, on the `All` and `My Library` tabs. It matches the words of your search (up to six) against the album title and artist. An album already in your library is not listed again
 - Search understands artist and album names, tolerates typos, and ranks near-misses by similarity instead of alphabetically
 - Discovery search supports preview/download/subscription actions
-- Explore and `/radio` station tiles (Quick Start, genres, decades) open a generated station playlist you can inspect before playing; Shuffle All still starts playback immediately
+- Explore and `/radio` station tiles (Quick Start, genres, decades) open a generated station playlist you can inspect before playing; Shuffle All starts playing up to 100 random songs immediately
 - The Vibe Map in the main navigation plots your analyzed library as an explorable similarity map. Laying out the map is slow, so it is built once and kept for about a day; the chip in the bottom-right corner says when it was built and how many songs it covers. Songs analyzed after that build appear on the next one, and the server starts that next build on its own, in the background, once enough new songs have been analyzed (at least 50 and at least a tenth of the map); the current map stays on screen until the fresh one is ready. Very large libraries show a sample of songs (the chip says `Sample` and how many songs it was drawn from, for example `sample of 7,500 from 21,000 songs`); the same songs stay on the map from one build to the next, and raising `VIBE_MAP_WORKER_MEMORY_MB` lets the map hold more of them. A song that is not in the sample still gets a spot when it plays: the map places it next to its closest sampled songs, marks the beacon with a dashed ring, and `Find on map` flies there. If a newer audio analysis is still running, the chip shows a `Re-analyzing` badge with how far along it is; the map keeps using the previous results and switches to the new ones automatically once enough songs are done. If a rebuild fails, the chip says so and the server tries again on its own. When you leave the Vibe Map and come back within a few minutes, it shows the map it already loaded instead of fetching it again.
 - Artists and albums you browse are remembered locally. Repeat visits load instantly, and the pages keep working during MusicBrainz outages. Entries untouched for 180 days are cleaned up automatically.
 
@@ -48,6 +48,35 @@ Select `Skip` on the card, or `Skip for now` on the page, to hide the card on al
 - If the library is empty or still being scanned, come back when the scan finishes. The card stays on Home until you save or skip.
 
 `Reset` clears your saved choices. It does not bring the card back.
+
+### Your personal station
+
+`My station` plays a mix of songs you know and songs you have not played. It adds more songs before the queue ends, so the music keeps going.
+
+WARNING: Starting the station replaces your current queue.
+
+1. Open Home or `Radio`.
+2. Select `Play my station`.
+
+Tune the station on the `Radio` page. Changes save by themselves and apply to the next songs. The current song and songs you added stay.
+
+| Control | What it does |
+| --- | --- |
+| `Variety` | Moves between `Familiar` songs that you liked or played and `Discovery` songs that you have not played |
+| `Energy` | Moves between `Calm` and `Energetic`. `Any energy` turns this control off |
+| `My library` | Plays only files stored on your server |
+| `All sources` | Adds online servers that you are connected to, and songs you liked on TIDAL or YouTube Music while the provider is connected. Remote songs keep their source badge |
+
+- The station leaves out songs you disliked, including other copies of the same recording.
+- It avoids songs from the last 24 hours and too many songs by one artist. In a small library it loosens these limits step by step and then repeats songs.
+- Songs without audio analysis still play when you set an energy.
+- You can add songs, use `Play next`, skip, shuffle and pause. The station keeps running.
+- Your station ends when you play something else instead, clear the queue, use Match Vibe, start an audiobook or a podcast, join a Listen Together group, or sign out. Select `Turn off my station` to keep the queue and stop adding songs.
+- A page reload keeps the station on.
+- The station does not start in Listen Together.
+- It never downloads music. Your tuning and history are private to your account.
+
+If the station finds nothing more to play, it says so and tries again when the next song starts. Add music, or choose `All sources`.
 
 ### Sharing a song
 
@@ -124,6 +153,17 @@ For local playback, soundspan checks the source path, byte size and modification
 Player quality badges show the codec and bitrate or the bit depth and sample rate. The mini player and full player share lookups for the same listener and track. For local playback, the badge prefers the playback version when available. Stream Info also shows the source file details.
 
 TIDAL and YouTube Music badges show **Unknown** while quality information is missing. A YouTube Music lookup follows the public or linked connection selected for the current video. Quality settings can change these estimates while a track plays. The badge does not measure the audio bytes in transit.
+
+### Automatic Match Vibe
+
+When the last song of a music queue starts, soundspan looks for up to 50 songs that sound similar. If it finds some, they follow the last song, ordered by similarity. Shuffle turns off and vibe mode turns on. This needs vibe analysis on the server and an analyzed last song. Without a match, playback stops at the end of the queue.
+
+Automatic matching stays off in these cases:
+
+- `Repeat` is on.
+- You are in a Listen Together group.
+- `My station` is on. The station adds its own songs.
+- A podcast or an audiobook is playing.
 
 ### Volume Leveling
 

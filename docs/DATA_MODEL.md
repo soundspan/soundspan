@@ -2,7 +2,7 @@
 
 Entity relationships, classification, and resolution chains for soundspan's Prisma schema.
 
-Schema source: `backend/prisma/schema.prisma` (72 models, 1614 lines)
+Schema source: `backend/prisma/schema.prisma` (73 models, 1633 lines)
 
 ## Entity Relationship Overview
 
@@ -27,6 +27,7 @@ erDiagram
     User ||--o{ ScrobbleConnection : configures
     User ||--o| ListenerTasteProfile : has
     User ||--o{ ListenerArtistPreference : prefers
+    User ||--o| PersonalStationSettings : tunes
     User ||--o{ ListenerGenrePreference : prefers
 
     Artist ||--o{ Album : has
@@ -294,10 +295,11 @@ password and no other linked identity.
 | `ListenerTasteProfile`               | Taste setup status per user. Every account-creation path writes a `PENDING` row with the user. No row means an existing listener who is never prompted |
 | `ListenerArtistPreference`           | Saved artist choice with `position`. `artistId` becomes null when the artist row is deleted. The `artistMbid` and `artistName` snapshots then find the artist again by MBID, or by one matching normalized name. Unique by user and artist |
 | `ListenerGenrePreference`            | Saved genre choice: case-folded `genre`, display `label` and `position`. Unique by user and genre |
+| `PersonalStationSettings`            | Personal station tuning per user: `familiarity` 0 to 100, `energy` 0 to 100 or null for any energy, and `sources`. No row means 50, any energy and `LIBRARY`. Deleted with the user |
 
 The listener taste rows are private starting hints. Only the owning listener can read them. The taste
 service lowers their weight from 1 with no history to 0 at 50 distinct played tracks. They feed
-previews, Favorites radio before the first play on any source, and missing Recommended For You seeds. They
+previews, Favorites radio before the first play on any source, missing Recommended For You seeds and the personal station. They
 never feed Discover Weekly or another path that can acquire music.
 
 ### Content & Media
@@ -434,6 +436,7 @@ Album loads → check TrackMapping for existing mappings
 | --------------------- | ------------------------------------------------------------------ | --------------------------------------------------------------- |
 | `ListenSource`        | `LIBRARY`, `DISCOVERY`, `DISCOVERY_KEPT`, `TIDAL`, `YOUTUBE_MUSIC` | `Play.source`                                                   |
 | `ListenerTasteStatus` | `PENDING`, `COMPLETED`, `SKIPPED`                                  | `ListenerTasteProfile.status`                                   |
+| `StationSources`      | `LIBRARY`, `ALL`                                                   | `PersonalStationSettings.sources`                               |
 | `DiscoverStatus`      | `ACTIVE`, `LIKED`, `MOVED`, `DELETED`                              | `DiscoveryAlbum.status`                                         |
 | `AlbumLocation`       | `LIBRARY`, `DISCOVER`, `REMOTE`, `FEDERATED`, `CATALOG`            | `Album.location`                                                |
 | `TrackOrigin`         | `LOCAL`, `FEDERATED`                                               | `Track.origin`                                                  |

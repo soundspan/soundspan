@@ -328,6 +328,7 @@ The backend lane seeds 1,000 artists, 8,000 albums, 100,000 active tracks,
 20,000 soft-removed tracks, 50,000 embeddings in one space, and 25,000 Redis
 status/reservation keys. It checks keyset backfills, bounded removed-track
 purging, Library Health list/count behavior, vibe and loudness coverage,
+personal station refills with a 2-second p95 ceiling,
 registry-based worker status, the shared rate-limit store, and full-queue
 admission. Database query-shape ceilings are 5-10 seconds. Redis operation
 ceilings are 2 seconds. These broad ceilings catch pathological plans and
