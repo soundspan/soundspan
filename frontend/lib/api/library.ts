@@ -22,7 +22,8 @@ import {
 /** Library browse origins accepted by the artists, albums, and tracks lists. */
 export type LibraryBrowseOrigin = "all" | "local" | "peers" | "remote";
 
-function isRadioTrack(value: unknown): value is Track {
+/** Narrow a radio response entry to a playable track. */
+export function isRadioTrack(value: unknown): value is Track {
     return (
         isApiRecord(value) &&
         typeof value.id === "string" &&

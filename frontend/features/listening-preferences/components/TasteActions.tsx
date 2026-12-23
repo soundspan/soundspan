@@ -1,0 +1,124 @@
+"use client";
+
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/Button";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { hasApiErrorStatus } from "@/lib/api/core";
+import type { ListeningPreferences } from "@/lib/api/listeningPreferences";
+import {
+    useResetListeningPreferences,
+    useSaveListeningPreferences,
+    useSkipListeningPreferences,
+} from "../hooks/useListeningPreferences";
+import { isEmptyDraft, type TasteDraft } from "../tasteDraft";
+
+interface TasteActionsProps {
+    userId: string;
+    saved: ListeningPreferences;
+    draft: TasteDraft;
+}
+
+function saveErrorMessage(error: unknown): string {
+    return hasApiErrorStatus(error, 409)
+        ? "Some choices are no longer in your library. Remove the marked ones and save again."
+        : "Could not save. Your choices are still here.";
+}
+
+function ResetButton({ userId }: { userId: string }) {
+    const [isConfirming, setIsConfirming] = useState(false);
+    const reset = useResetListeningPreferences(userId);
+    // This button unmounts on success, which would drop a mutate callback.
+    const clear = async () => {
+        try {
+            await reset.mutateAsync();
+            toast.success("Preferences cleared");
+        } catch {
+            toast.error("Could not clear your preferences");
+        }
+    };
+    return (
+        <>
+            <Button
+                variant="danger"
+                className="min-h-10"
+                isLoading={reset.isPending}
+                onClick={() => setIsConfirming(true)}
+            >
+                Reset
+            </Button>
+            <ConfirmDialog
+                isOpen={isConfirming}
+                onClose={() => setIsConfirming(false)}
+                onConfirm={() => void clear()}
+                title="Reset listening preferences?"
+                message="This clears your saved artists and genres. Your history, likes and playlists stay as they are."
+                confirmText="Reset"
+            />
+        </>
+    );
+}
+
+function SkipButton({ userId }: { userId: string }) {
+    const router = useRouter();
+    const skip = useSkipListeningPreferences(userId);
+    const leave = async () => {
+        try {
+            await skip.mutateAsync();
+            router.push("/");
+        } catch {
+            toast.error("Could not skip. Try again.");
+        }
+    };
+    return (
+        <Button
+            variant="ghost"
+            className="min-h-10"
+            isLoading={skip.isPending}
+            onClick={() => void leave()}
+        >
+            Skip for now
+        </Button>
+    );
+}
+
+/** Save, skip and reset controls with a retry after a failed save. */
+export function TasteActions({ userId, saved, draft }: TasteActionsProps) {
+    const save = useSaveListeningPreferences(userId);
+    const isEmpty = isEmptyDraft(draft);
+    const hasSaved = saved.artists.length + saved.genres.length > 0;
+    return (
+        <div className="border-t border-white/10 pt-6">
+            {save.isError && (
+                <p role="alert" className="mb-3 text-sm text-red-300">
+                    {saveErrorMessage(save.error)}
+                </p>
+            )}
+            {isEmpty && (
+                <p className="mb-3 text-sm text-white/60">
+                    {hasSaved
+                        ? "Pick at least one to save, or use Reset to clear your saved choices."
+                        : "Pick at least one artist or genre to save."}
+                </p>
+            )}
+            <div className="flex flex-wrap gap-3">
+                <Button
+                    variant="primary"
+                    className="min-h-10"
+                    disabled={isEmpty}
+                    isLoading={save.isPending}
+                    onClick={() =>
+                        save.mutate(draft, {
+                            onSuccess: () => toast.success("Preferences saved"),
+                        })
+                    }
+                >
+                    {save.isError ? "Try saving again" : "Save"}
+                </Button>
+                {saved.status === "PENDING" && <SkipButton userId={userId} />}
+                {hasSaved && <ResetButton userId={userId} />}
+            </div>
+        </div>
+    );
+}

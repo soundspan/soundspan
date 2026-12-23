@@ -20,6 +20,7 @@ import { AudiobooksGrid } from "@/features/home/components/AudiobooksGrid";
 import { StaticPlaylistCard } from "@/features/home/components/StaticPlaylistCard";
 import { YouTubeBadge } from "@/components/ui/YouTubeBadge";
 import { LastFmBadge } from "@/components/ui/LastFmBadge";
+import { TastePromptCard } from "@/features/listening-preferences/components/TastePromptCard";
 import { useFeatures } from "@/lib/features-context";
 import { useHomeData } from "@/features/home/hooks/useHomeData";
 
@@ -78,6 +79,8 @@ export default function HomePage() {
 
             <div className="relative max-w-[1800px] mx-auto px-4 sm:px-6 pb-8">
                 <div className="space-y-8">
+                    <TastePromptCard />
+
                     {/* Continue Listening */}
                     {recentlyListened.length > 0 && (
                         <section>
