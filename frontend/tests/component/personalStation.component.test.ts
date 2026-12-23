@@ -4,7 +4,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { act, createElement, useEffect, type ReactNode } from "react";
 import { toast } from "sonner";
-import type { StationBatchRequest } from "../../lib/api/station";
+import type { StationBatch, StationBatchRequest } from "../../lib/api/station";
 import {
     readPendingTrackStart,
     settlePendingTrackStart,
@@ -28,10 +28,12 @@ const songs = (prefix: string, count: number, extra: Partial<Track> = {}) =>
     Array.from({ length: count }, (_, index) =>
         song(`${prefix}${index}`, extra),
     );
-type Reply = { tracks: Track[]; exhausted: boolean };
-const reply = (tracks: Track[]): Reply => ({
+type Reply = StationBatch;
+const reply = (tracks: Track[], extra: Partial<Reply> = {}): Reply => ({
     tracks,
     exhausted: tracks.length === 0,
+    sources: null,
+    ...extra,
 });
 
 let session = 0;
@@ -448,6 +450,114 @@ test("choosing only the library drops upcoming remote songs at once", async () =
     assert.deepEqual(queueIds(), ["a0", "a1"]);
     await release(reply(songs("b", 10)));
     assert.deepEqual(queueIds().slice(0, 2), ["a0", "b0"]);
+});
+
+test("a source change that empties the queue refills it", async () => {
+    answerOnce(remote);
+    await run(({ station }) => station.start());
+    await run(({ controls }) => controls.playNow(song("mine")));
+    const release = holdAnswers();
+    await run(({ station }) => station.retune("LIBRARY"));
+    // The played remote song leaves too, so a new shuffle cannot repeat it.
+    assert.deepEqual(queueIds(), ["mine"]);
+    assert.equal(status(), "playing");
+    await release(reply(songs("b", 10)));
+    assert.deepEqual(queueIds().slice(0, 2), ["mine", "b0"]);
+    assert.equal(status(), "playing");
+});
+
+test("a long session keeps 50 played songs and still reports the others", async () => {
+    let batch = 0;
+    answer = async () => reply(songs(`batch${(batch += 1)}-`, 10));
+    await run(({ station }) => station.start());
+    const start = view.read().state.playOccurrence;
+    await skip(70);
+    const { state } = view.read();
+    assert.equal(state.currentIndex, 50);
+    assert.equal(state.currentTrack?.id, state.queue[50].id);
+    assert.equal(state.currentTrack?.id, "batch8-0");
+    assert.equal(state.playOccurrence, start + 70);
+    const { recentTracks } = next.mock.calls.at(-1)!.arguments[0];
+    assert.equal(recentTracks[0].id, "batch1-0");
+    assert.equal(
+        new Set(recentTracks.map((ref) => ref.id)).size,
+        recentTracks.length,
+    );
+});
+
+test("refills resume after a failure deep in a long session", async () => {
+    // One id throughout: only the play occurrence tells two entries apart.
+    const load = async () =>
+        reply(Array.from({ length: 10 }, () => song("same")));
+    answer = load;
+    await run(({ station }) => station.start());
+    await skip(60);
+    answer = () =>
+        Promise.reject(Object.assign(new Error("refused"), { status: 400 }));
+    for (let song = 0; song < 10 && status() === "playing"; song += 1) {
+        await skip(1);
+    }
+    assert.equal(status(), "failed");
+    assert.equal(view.read().state.currentIndex, 50);
+    answer = load;
+    const requests = next.mock.callCount();
+    await settle();
+    assert.equal(next.mock.callCount(), requests);
+    await skip(1);
+    assert.equal(status(), "playing");
+    assert.equal(next.mock.callCount(), requests + 1);
+});
+
+/** A station that switched to the library and has five songs left. */
+async function startLibraryStation() {
+    await startStation();
+    answerOnce(songs("b", 5));
+    await run(({ station }) => station.retune("LIBRARY"));
+    assert.deepEqual(queueIds(), ["a0", "b0", "b1", "b2", "b3", "b4"]);
+}
+
+test("the station follows a source change from another device", async () => {
+    await startLibraryStation();
+    next.mock.resetCalls();
+    answer = async () => reply(remote, { sources: "ALL" });
+    await skip(1);
+    assert.equal(next.mock.callCount(), 1);
+    assert.equal(queueIds().includes("tidal:9"), true);
+    assert.equal(status(), "playing");
+    await settle();
+    assert.equal(next.mock.callCount(), 1);
+});
+
+for (const [name, tracks] of [
+    ["songs that must leave again", remote],
+    ["no readable song", []],
+] as const) {
+    test(`a batch with ${name} waits for the next song`, async () => {
+        await startLibraryStation();
+        next.mock.resetCalls();
+        answer = async () =>
+            reply([...tracks], { sources: "LIBRARY", exhausted: false });
+        await skip(1);
+        await settle();
+        assert.equal(next.mock.callCount(), 1);
+        assert.equal(status(), "failed");
+        await skip(1);
+        assert.equal(next.mock.callCount(), 2);
+    });
+}
+
+test("the playing remote song leaves once playback moves on", async () => {
+    answerOnce(remote);
+    await run(({ station }) => station.start());
+    const release = holdAnswers();
+    await run(({ station }) => station.retune("LIBRARY"));
+    await release(reply(songs("b", 10)));
+    assert.deepEqual(queueIds().slice(0, 2), ["tidal:0", "b0"]);
+    await skip(1);
+    assert.equal(view.read().state.currentTrack?.id, "b0");
+    assert.equal(view.read().state.currentIndex, 0);
+    assert.equal(queueIds().includes("tidal:0"), false);
+    assert.equal(status(), "playing");
 });
 
 test("an exhausted station says so once, tries again later and blocks Match Vibe", async () => {

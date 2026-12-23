@@ -1,7 +1,10 @@
 import { Router, type Request, type Response } from "express";
 import { asyncHandler } from "../middleware/asyncHandler";
 import { requireAuth } from "../middleware/auth";
-import { nextStationTracks } from "../services/personalStation/personalStation";
+import {
+    nextStationTracks,
+    StationSourcesUnavailableError,
+} from "../services/personalStation/personalStation";
 import {
     loadStationTuning,
     saveStationTuning,
@@ -144,7 +147,7 @@ async function handlePutSettings(req: Request, res: Response) {
  *           application/json:
  *             schema:
  *               type: object
- *               required: [tracks, relaxation, exhausted]
+ *               required: [tracks, relaxation, exhausted, sources]
  *               properties:
  *                 tracks:
  *                   type: array
@@ -158,15 +161,32 @@ async function handlePutSettings(req: Request, res: Response) {
  *                 exhausted:
  *                   type: boolean
  *                   description: True when no eligible track is left
+ *                 sources:
+ *                   type: string
+ *                   enum: [LIBRARY, ALL]
+ *                   description: The saved source setting that selected this batch
  *       400:
  *         description: Invalid request
  *       401:
  *         description: Not authenticated
+ *       503:
+ *         description: A source failed and no other track is available. Retry later.
  */
 async function handleNext(req: Request, res: Response) {
     const parsed = parseStationRequest(req.body);
     if (!parsed.ok) return sendRouteError(res, 400, parsed.error);
-    return res.json(await nextStationTracks(req.user!.id, parsed.value));
+    try {
+        return res.json(await nextStationTracks(req.user!.id, parsed.value));
+    } catch (error) {
+        if (!(error instanceof StationSourcesUnavailableError)) throw error;
+        res.set("Retry-After", "5");
+        return sendRouteError(
+            res,
+            503,
+            "Some music sources are not available. Try again.",
+            { code: "STATION_SOURCES_UNAVAILABLE" },
+        );
+    }
 }
 
 router.get("/personal/settings", asyncHandler(handleGetSettings));

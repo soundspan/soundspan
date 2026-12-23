@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { requestStationBatch } from "../../lib/station/stationRefill.ts";
 
-const batch = { tracks: [], exhausted: false };
+const batch = { tracks: [], exhausted: false, sources: null };
 const failure = (status?: number) =>
     Object.assign(new Error("failed"), status ? { status } : {});
 

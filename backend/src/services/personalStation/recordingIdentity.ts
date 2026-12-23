@@ -67,6 +67,18 @@ export function providerIdentityKeys(
     ];
 }
 
+/** Distinct values of one identity kind, such as every `track` id. */
+export function identityValues(
+    keys: readonly string[],
+    kind: string,
+): string[] {
+    const prefix = `${kind}:`;
+    const values = keys
+        .filter((key) => key.startsWith(prefix))
+        .map((key) => key.slice(prefix.length));
+    return [...new Set(values)];
+}
+
 /** Whether a recording has at least one of the given identities. */
 export function hasAnyKey(
     item: { keys: readonly string[] },

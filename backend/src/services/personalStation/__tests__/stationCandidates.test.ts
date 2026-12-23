@@ -3,11 +3,7 @@ import {
     trackIdentityKeys,
     type TrackIdentityRow,
 } from "../recordingIdentity";
-import {
-    mergeRecordings,
-    resolveStationEnergy,
-    splitDisliked,
-} from "../stationCandidates";
+import { mergeRecordings, resolveStationEnergy } from "../stationCandidates";
 import { song } from "./stationFixtures";
 
 const row = (
@@ -113,15 +109,6 @@ describe("recordings with several copies", () => {
         expect(candidates).toHaveLength(1);
         expect(suppressedIds).toEqual([]);
     });
-});
-
-it("drops a recording when any of its copies is disliked", () => {
-    const { allowed, disliked } = splitDisliked(
-        [fromRow("copy", { recordingMbid: "m" }), fromRow("other", {})],
-        new Set(["mbid:m"]),
-    );
-    expect(idsOf(allowed)).toEqual(["other"]);
-    expect(idsOf(disliked)).toEqual(["copy"]);
 });
 
 describe("stored energy", () => {

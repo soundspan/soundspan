@@ -17,6 +17,8 @@ import { toTrackRef } from "@/lib/trackRef";
 export const STATION_BATCH_SIZE = 10;
 /** Load more when this many songs or fewer are left. */
 export const STATION_REFILL_THRESHOLD = 5;
+/** Played station songs that stay in the queue. */
+export const MAX_PLAYED_STATION_SONGS = 50;
 /** Limits of the station endpoint. */
 const MAX_RECENT_TRACKS = 200;
 const MAX_RECENT_ARTISTS = 50;
@@ -28,6 +30,10 @@ export interface QueuePosition {
     isShuffle: boolean;
     shuffleIndices: number[];
 }
+
+/** Whether a song streams from a peer or a provider. */
+export const isRemoteSong = (track: Track): boolean =>
+    Boolean(track.streamSource);
 
 /** Mark songs as added by one station. */
 export function tagStationTracks(
@@ -54,17 +60,31 @@ export function isRunningLow(position: QueuePosition): boolean {
     return listUpcomingIndices(position).length <= STATION_REFILL_THRESHOLD;
 }
 
-/** Remove upcoming items that match. The playing item and history stay. */
-export function dropUpcoming(
+/** Queue positions in play order, split at the playing item. */
+function splitPlayOrder(position: QueuePosition) {
+    const upcoming = listUpcomingIndices(position);
+    const ahead = new Set(upcoming);
+    const { queue, currentIndex, isShuffle, shuffleIndices } = position;
+    const all =
+        isShuffle && shuffleIndices.length > 0
+            ? shuffleIndices
+            : queue.map((_item, index) => index);
+    return {
+        played: all.filter(
+            (index) => index !== currentIndex && !ahead.has(index),
+        ),
+        upcoming,
+    };
+}
+
+/** Remove queue positions. The playing item always stays. */
+function dropPositions(
     position: QueuePosition,
-    shouldDrop: (item: QueueItem) => boolean,
+    indices: readonly number[],
 ): QueuePosition {
     const { queue, currentIndex, isShuffle, shuffleIndices } = position;
-    const dropped = new Set(
-        listUpcomingIndices(position).filter((index) =>
-            shouldDrop(queue[index]),
-        ),
-    );
+    const dropped = new Set(indices);
+    dropped.delete(currentIndex);
     if (dropped.size === 0) return position;
     const newIndex = new Map<number, number>();
     queue.forEach((_item, index) => {
@@ -77,6 +97,65 @@ export function dropUpcoming(
         shuffleIndices: shuffleIndices.flatMap(
             (index) => newIndex.get(index) ?? [],
         ),
+    };
+}
+
+/** Remove upcoming items that match. The playing item and history stay. */
+export function dropUpcoming(
+    position: QueuePosition,
+    shouldDrop: (item: QueueItem) => boolean,
+): QueuePosition {
+    const { upcoming } = splitPlayOrder(position);
+    return dropPositions(
+        position,
+        upcoming.filter((index) => shouldDrop(position.queue[index])),
+    );
+}
+
+/** A smaller queue and the played songs that left it, oldest first. */
+export interface TrimmedQueue {
+    position: QueuePosition;
+    heard: HeardSong[];
+}
+
+/** Remove the remote songs that a station added, played or not. */
+export function dropRemoteStationSongs(
+    position: QueuePosition,
+    stationId: string,
+): TrimmedQueue {
+    const { queue } = position;
+    const isRemote = (index: number) => {
+        const item = queue[index];
+        return (
+            isStationItem(item, stationId) &&
+            !isEpisodeQueueItem(item) &&
+            isRemoteSong(item)
+        );
+    };
+    const { played, upcoming } = splitPlayOrder(position);
+    const heard = played.filter(isRemote);
+    return {
+        position: dropPositions(position, [
+            ...heard,
+            ...upcoming.filter(isRemote),
+        ]),
+        heard: describeSongs(heard.map((index) => queue[index])),
+    };
+}
+
+/** Keep only the newest played station songs, so the queue cannot grow forever. */
+export function trimPlayedSongs(
+    position: QueuePosition,
+    stationId: string,
+): TrimmedQueue {
+    const { queue } = position;
+    const played = splitPlayOrder(position).played.filter((index) =>
+        isStationItem(queue[index], stationId),
+    );
+    const old = played.slice(0, -MAX_PLAYED_STATION_SONGS);
+    return {
+        position: dropPositions(position, old),
+        heard: describeSongs(old.map((index) => queue[index])),
     };
 }
 
@@ -110,34 +189,48 @@ function toStationRef(track: Track): StationTrackRef | null {
     }
 }
 
-/** Songs in play order: history, the playing song, then upcoming songs. */
-function tracksInPlayOrder(position: QueuePosition): Track[] {
-    const upcoming = listUpcomingIndices(position);
-    const ahead = new Set(upcoming);
-    const { queue, isShuffle, shuffleIndices } = position;
-    const all =
-        isShuffle && shuffleIndices.length > 0
-            ? shuffleIndices
-            : queue.map((_item, index) => index);
-    const heard = all.filter((index) => !ahead.has(index));
-    return [...heard, ...upcoming].flatMap((index) => {
-        const item = queue[index];
-        return item && !isEpisodeQueueItem(item) ? [item] : [];
-    });
+/** A song as the server hears about it. */
+export interface HeardSong {
+    ref: StationTrackRef | null;
+    artist: string;
 }
 
-/** Describe the queue to the server, newest last. */
+function describeSongs(items: readonly QueueItem[]): HeardSong[] {
+    return items.flatMap((item) =>
+        isEpisodeQueueItem(item)
+            ? []
+            : [{ ref: toStationRef(item), artist: item.artist?.name ?? "" }],
+    );
+}
+
+/** Add songs that left the queue to the ones that left it before. */
+export const rememberHeard = (
+    before: readonly HeardSong[],
+    heard: readonly HeardSong[],
+): HeardSong[] => [...before, ...heard].slice(-MAX_RECENT_TRACKS);
+
+/**
+ * Describe the queue to the server, newest last. `heard` holds played songs
+ * that already left the queue.
+ */
 export function buildStationRequest(
     position: QueuePosition,
+    heard: readonly HeardSong[] = [],
 ): StationBatchRequest {
-    const tracks = tracksInPlayOrder(position);
+    const { queue, currentIndex } = position;
+    const { played, upcoming } = splitPlayOrder(position);
+    const order = [...played, currentIndex, ...upcoming];
+    const songs = [
+        ...heard,
+        ...describeSongs(order.flatMap((index) => queue[index] ?? [])),
+    ];
     return {
         limit: STATION_BATCH_SIZE,
-        recentTracks: tracks
-            .flatMap((track) => toStationRef(track) ?? [])
+        recentTracks: songs
+            .flatMap(({ ref }) => ref ?? [])
             .slice(-MAX_RECENT_TRACKS),
-        recentArtists: tracks
-            .map((track) => track.artist?.name ?? "")
+        recentArtists: songs
+            .map(({ artist }) => artist)
             .filter((name) => name.length > 0)
             .slice(-MAX_RECENT_ARTISTS),
     };

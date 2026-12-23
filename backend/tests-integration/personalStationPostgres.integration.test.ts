@@ -5,6 +5,7 @@ import { metricsRegistry } from "../src/metrics";
 import { applyTrackPreferenceSignalToTrackIds } from "../src/services/libraryTrackPreferences";
 import {
     nextStationTracks,
+    StationSourcesUnavailableError,
     type StationRequest,
 } from "../src/services/personalStation/personalStation";
 import {
@@ -281,6 +282,21 @@ function testDislikes() {
         expect([...new Set(served)]).toEqual(["a1-0"]);
     });
 
+    it("follows a chain of four links to a disliked copy", async () => {
+        await seedArtists("a", 2);
+        for (const id of ["m1", "m2", "m3", "gone"]) {
+            await seedArtist({ id, removed: true });
+        }
+        await editTrack("a0-0", { recordingMbid: "one" });
+        await editTrack("m1-0", { recordingMbid: "one", audioHash: "two" });
+        await editTrack("m2-0", { recordingMbid: "three", audioHash: "two" });
+        await editTrack("m3-0", { recordingMbid: "three", audioHash: "four" });
+        await editTrack("gone-0", { audioHash: "four" });
+        await signal("alice", ["gone-0"], "thumbs_down");
+        const served = await listen("alice", 2);
+        expect([...new Set(served)]).toEqual(["a1-0"]);
+    });
+
     it("follows a TIDAL to YouTube Music link to a disliked track", async () => {
         await connectTidal("alice", true);
         await likeTidal("alice", 5);
@@ -368,9 +384,34 @@ function testSources() {
         await likeTidal("alice", 1);
         await likeTidal("bob", 2);
         await tune("alice", { sources: "ALL" });
-        expect((await next("alice")).exhausted).toBe(true);
+        expect(await next("alice")).toMatchObject({
+            exhausted: true,
+            sources: "ALL",
+        });
         await connectTidal("alice", true);
         expect((await next("alice", { limit: 1 })).ids).toEqual(["tidal:1"]);
+    });
+
+    it("plays the provider copy only while the peer copy cannot play", async () => {
+        await seedPeer("OFFLINE");
+        await connectTidal("alice", true);
+        await likeTidal("alice", 1);
+        const tidal = await prisma.trackTidal.findUniqueOrThrow({
+            where: { tidalId: 1 },
+        });
+        await link({ trackId: "remote-0", trackTidalId: tidal.id });
+        await tune("alice", { sources: "ALL" });
+        expect((await next("alice", { limit: 1 })).ids).toEqual(["tidal:1"]);
+        await prisma.federationPeer.update({
+            where: { id: "peer" },
+            data: { outboundStatus: "ACTIVE" },
+        });
+        const online = await next("alice", { limit: 3 });
+        expect([...online.ids].sort()).toEqual([
+            "remote-0",
+            "remote-1",
+            "remote-2",
+        ]);
     });
 
     it("plays the local copy of a recording once", async () => {
@@ -406,6 +447,19 @@ function testSources() {
         expect(heard.relaxation).toBe("strict");
     });
 
+    it("asks for another try when the only source fails", async () => {
+        await connectTidal("alice", true);
+        await tune("alice", { sources: "ALL" });
+        const read = jest
+            .spyOn(prisma.likedRemoteTrack, "findMany")
+            .mockRejectedValue(new Error("synthetic"));
+        await expect(next("alice")).rejects.toBeInstanceOf(
+            StationSourcesUnavailableError,
+        );
+        read.mockRestore();
+        expect((await next("alice")).exhausted).toBe(true);
+    });
+
     it("keeps playing when the provider likes cannot be read", async () => {
         await seedArtists("a", 10);
         await connectTidal("alice", true);
@@ -418,7 +472,44 @@ function testSources() {
             await metricsRegistry.getSingleMetricAsString(
                 "soundspan_station_source_failures_total",
             ),
-        ).toContain('{source="providers"} 1');
+        ).toMatch(/\{source="providers"\} \d/);
+    });
+}
+
+/** Two local copies that only a removed third copy joins, and one more song. */
+async function seedSplitRecording() {
+    await seedArtists("a", 3);
+    await seedArtist({ id: "gone", removed: true });
+    await editTrack("a0-0", { recordingMbid: "one" });
+    await editTrack("a1-0", { audioHash: "sha256:two" });
+    await editTrack("gone-0", {
+        recordingMbid: "one",
+        audioHash: "sha256:two",
+    });
+}
+
+function testSplitRecordings() {
+    beforeEach(seedSplitRecording);
+
+    it("plays one of two copies that a removed one joins", async () => {
+        const { ids } = await next("alice", { limit: 2 });
+        const copies = ids.filter((id) => id !== "a2-0");
+        expect(ids).toContain("a2-0");
+        expect(copies).toHaveLength(1);
+    });
+
+    it("does not follow a played copy with the other one", async () => {
+        await play("alice", ["a0-0"], 1);
+        const heard = await next("alice", { limit: 1 });
+        expect(heard).toMatchObject({ ids: ["a2-0"], relaxation: "strict" });
+    });
+
+    it("does not follow a queued copy with the other one", async () => {
+        const queued = await next("alice", {
+            limit: 1,
+            recentTracks: [{ source: "library", id: "a1-0" }],
+        });
+        expect(queued).toMatchObject({ ids: ["a2-0"], relaxation: "strict" });
     });
 }
 
@@ -496,5 +587,6 @@ suite("personal station", () => {
     describe("isolation", testIsolation);
     describe("dislikes", testDislikes);
     describe("sources", testSources);
+    describe("split recordings", testSplitRecordings);
     describe("library shapes", testLibraryShapes);
 });

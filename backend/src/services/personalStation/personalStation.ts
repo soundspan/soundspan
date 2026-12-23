@@ -16,7 +16,11 @@ import { rankWithFallback } from "./stationPolicy";
 import { buildStationPool, type StationPool } from "./stationPool";
 import { STATION_RECENT_WINDOW_MS } from "./stationRanker";
 import { loadStationTuning } from "./stationSettings";
-import type { StationRelaxation, StationSelection } from "./stationTypes";
+import type {
+    StationRelaxation,
+    StationSelection,
+    StationSourceMode,
+} from "./stationTypes";
 
 /** One refill request of the player. */
 export interface StationRequest {
@@ -33,6 +37,16 @@ export interface StationBatch {
     relaxation: StationRelaxation;
     /** True when no eligible track is left. */
     exhausted: boolean;
+    /** Source setting that selected this batch. */
+    sources: StationSourceMode;
+}
+
+/** A source failed and nothing else can play. Trying again can help. */
+export class StationSourcesUnavailableError extends Error {
+    constructor() {
+        super("Station sources are unavailable");
+        this.name = "StationSourcesUnavailableError";
+    }
 }
 
 /** Clock and random source, replaceable in tests. */
@@ -53,6 +67,7 @@ async function loadPool(
         loadDislikedTrackIds(userId),
         loadStationHistory(userId, request.recentTracks, runtime.now),
     ]);
+    const failedSources = new Set<string>();
     const pool = await buildStationPool({
         scope: createStationScope({
             userId,
@@ -66,9 +81,12 @@ async function loadPool(
         history,
         limit: request.limit,
         rng: runtime.rng,
-        onSourceFailure: recordStationSourceFailure,
+        onSourceFailure: (source) => {
+            failedSources.add(source);
+            recordStationSourceFailure(source);
+        },
     });
-    return { tuning, history, pool };
+    return { tuning, history, pool, hasFailure: failedSources.size > 0 };
 }
 
 /** Turn selected candidates into player tracks, in play order. */
@@ -94,10 +112,11 @@ async function selectBatch(
 ) {
     const now = runtime.now();
     const { rng } = runtime;
-    const { tuning, history, pool } = await loadPool(userId, request, {
-        now,
-        rng,
-    });
+    const { tuning, history, pool, hasFailure } = await loadPool(
+        userId,
+        request,
+        { now, rng },
+    );
     recordStationDuplicates(pool.suppressedIds.size);
     const selection = rankWithFallback({
         candidates: pool.candidates,
@@ -109,8 +128,11 @@ async function selectBatch(
         rng,
     });
     const tracks = await toPlayerTracks(selection, pool);
+    if (tracks.length === 0 && hasFailure) {
+        throw new StationSourcesUnavailableError();
+    }
     const { relaxation, outcome } = selection;
-    return { tracks, relaxation, outcome };
+    return { tracks, relaxation, outcome, sources: tuning.sources };
 }
 
 /** Select, load and measure the next batch for one listener. */
@@ -122,7 +144,7 @@ export async function nextStationTracks(
     const startedAt = performance.now();
     const seconds = () => (performance.now() - startedAt) / 1000;
     try {
-        const { tracks, relaxation, outcome } = await selectBatch(
+        const { tracks, relaxation, outcome, sources } = await selectBatch(
             userId,
             request,
             runtime,
@@ -133,7 +155,7 @@ export async function nextStationTracks(
             relaxation,
             seconds(),
         );
-        return { tracks, relaxation, exhausted };
+        return { tracks, relaxation, exhausted, sources };
     } catch (error) {
         recordStationRefill("failed", "none", seconds());
         throw error;

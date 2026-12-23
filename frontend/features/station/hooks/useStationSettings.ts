@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef } from "react";
 import {
     skipToken,
     useMutation,
@@ -16,16 +16,59 @@ import { useStation } from "@/lib/station/station-context";
 /** Time without a change before the tuning is saved. */
 const SAVE_DELAY_MS = 500;
 
-/** Unsaved tuning. Every edit gets the next revision. */
+/**
+ * Unsaved tuning of one listener. It lives in the query cache, so leaving the
+ * page during a save keeps it. Signing in or out clears that cache.
+ */
 interface TuningDraft {
     settings: StationSettings;
+    /** Grows with every edit. */
     revision: number;
+    /** Lets a waiting station start. */
+    release: () => void;
 }
 
-/** Save tuning in order, then apply it to the running station. */
+function useTuningDraft(userId: string) {
+    const client = useQueryClient();
+    const { holdTuning } = useStation();
+    const queryKey = queryKeys.stationSettingsDraft(userId);
+    const { data: draft } = useQuery<TuningDraft | null>({
+        queryKey,
+        queryFn: skipToken,
+        staleTime: Infinity,
+        gcTime: Infinity,
+    });
+    // The cache notifies in a later task. A slider must follow the pointer.
+    const [, showNow] = useReducer((count: number) => count + 1, 0);
+    const read = () => client.getQueryData<TuningDraft | null>(queryKey);
+    const edit = (settings: StationSettings) => {
+        const before = read();
+        const release = holdTuning();
+        client.setQueryData<TuningDraft>(queryKey, {
+            settings,
+            revision: (before?.revision ?? 0) + 1,
+            release,
+        });
+        before?.release();
+        showNow();
+    };
+    /** Forget the draft, unless a newer edit still waits for its own save. */
+    const settle = (saved: TuningDraft) => {
+        if (read()?.revision !== saved.revision) return;
+        // Null tells every mounted view. Removing the entry would not.
+        client.setQueryData(queryKey, null);
+        saved.release();
+    };
+    return { draft, read, edit, settle };
+}
+
+/**
+ * Save the newest tuning and apply it to the running station. Saves of one
+ * listener run in order. A save without anything left to store does nothing.
+ */
 function useSaveSettings(
     userId: string,
-    onSettled: (revision: number) => void,
+    { read, settle }: ReturnType<typeof useTuningDraft>,
 ) {
     const client = useQueryClient();
     const { retune } = useStation();
@@ -33,23 +76,26 @@ function useSaveSettings(
     return useMutation({
         mutationKey: queryKeys.stationSettingsWrite(userId),
         scope: { id: `station-settings:${userId}` },
-        onMutate: () => ({ isCurrent: api.captureSession() }),
-        mutationFn: ({ settings }: TuningDraft) =>
-            api.saveStationSettings(settings),
-        onSuccess: async (saved, _draft, { isCurrent }) => {
-            // A read that started before the write must not land last.
-            await client.cancelQueries({ queryKey });
-            if (!isCurrent()) return;
-            client.setQueryData(queryKey, saved);
-            retune(saved.sources);
+        mutationFn: async (isCurrent: () => boolean) => {
+            const draft = read();
+            if (!draft || !isCurrent()) return;
+            try {
+                const saved = await api.saveStationSettings(draft.settings);
+                // A read that started before the write must not land last.
+                await client.cancelQueries({ queryKey });
+                if (!isCurrent()) return;
+                client.setQueryData(queryKey, saved);
+                retune(saved.sources);
+            } finally {
+                settle(draft);
+            }
         },
-        onError: (_error, _draft, context) => {
-            if (!context?.isCurrent()) return;
+        onError: (_error, isCurrent) => {
+            if (!isCurrent()) return;
             toast.error("Could not save your station settings", {
                 id: "station-settings",
             });
         },
-        onSettled: (_saved, _error, { revision }) => onSettled(revision),
     });
 }
 
@@ -77,35 +123,6 @@ function useDebouncedTask() {
     return schedule;
 }
 
-/** Hold the newest edit until its own save settles. */
-function useTuningDraft() {
-    const { holdTuning } = useStation();
-    const [draft, setDraft] = useState<TuningDraft | null>(null);
-    const latest = useRef<{ revision: number; release: () => void }>({
-        revision: 0,
-        release: () => {},
-    });
-    const edit = useCallback(
-        (settings: StationSettings): TuningDraft => {
-            const release = holdTuning();
-            latest.current.release();
-            const revision = latest.current.revision + 1;
-            latest.current = { revision, release };
-            const next = { settings, revision };
-            setDraft(next);
-            return next;
-        },
-        [holdTuning],
-    );
-    const settle = useCallback((revision: number) => {
-        // A newer edit is still waiting for its own save.
-        if (revision !== latest.current.revision) return;
-        setDraft(null);
-        latest.current.release();
-    }, []);
-    return { draft, edit, settle };
-}
-
 /**
  * The listener's tuning with unsaved edits on top. Edits are saved after a
  * short pause. A failed save returns to the stored values.
@@ -117,19 +134,18 @@ export function useStationSettings(userId: string) {
             ? ({ signal }) => api.getStationSettings(signal)
             : skipToken,
     });
-    const { draft, edit, settle } = useTuningDraft();
+    const tuning = useTuningDraft(userId);
     const schedule = useDebouncedTask();
-    const { mutate } = useSaveSettings(userId, settle);
-    const settings = draft?.settings ?? data;
+    const { mutate } = useSaveSettings(userId, tuning);
+    const settings = tuning.draft?.settings ?? data;
 
     const update = (change: Partial<StationSettings>) => {
-        if (!settings) return;
-        const next = edit({ ...settings, ...change });
+        // Two quick changes can land before the next render.
+        const latest = tuning.read()?.settings ?? data;
+        if (!latest) return;
+        tuning.edit({ ...latest, ...change });
         const isCurrent = api.captureSession();
-        schedule(() => {
-            if (isCurrent()) mutate(next);
-            else settle(next.revision);
-        });
+        schedule(() => mutate(isCurrent));
     };
     return { settings, isError, refetch, update };
 }

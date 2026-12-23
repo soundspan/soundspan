@@ -2,6 +2,8 @@
  * Songs from the listener's own provider likes. Reads stored rows only: no
  * provider search, discovery or acquisition.
  */
+import { config } from "../../config";
+import { trackPlayableNowWhere } from "../../utils/librarySorting";
 import { sampleUniform } from "../artistSlotAllocation";
 import { loadRemoteLibrarySet, toLibraryRemoteTrack } from "../remoteLibrary";
 import { hydrateRemoteLibraryTracks } from "../remoteLibrary/remoteDisplayHydration";
@@ -55,7 +57,10 @@ export async function loadProviderLane(
     take: number,
     rng: () => number,
 ): Promise<ProviderLane> {
-    const { tracks } = await loadRemoteLibrarySet(userId);
+    const { tracks } = await loadRemoteLibrarySet(userId, {
+        // A copy on an offline peer cannot replace a song that can play.
+        counterpart: trackPlayableNowWhere(config.features.federation),
+    });
     const isRecent = (row: RemoteLibraryTrack) =>
         hasAnyKey({ keys: keysOf(row) }, recentKeys);
     const open = sampleUniform(

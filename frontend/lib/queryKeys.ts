@@ -196,9 +196,11 @@ export const queryKeys = {
     listeningChoices: (kind: "artists" | "genres", q: string) =>
         ["listening-preferences", "choices", kind, q] as const,
 
-    // Personal station tuning and its mutation key
+    // Personal station tuning, its unsaved edits and its mutation key
     stationSettings: (userId: string) =>
         ["station-settings", "saved", userId] as const,
+    stationSettingsDraft: (userId: string) =>
+        ["station-settings", "draft", userId] as const,
     stationSettingsWrite: (userId: string) =>
         ["station-settings", "write", userId] as const,
 

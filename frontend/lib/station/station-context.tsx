@@ -38,14 +38,17 @@ import {
 import {
     buildStationRequest,
     dropUpcoming,
-    isStationItem,
     tagStationTracks,
 } from "./stationQueue";
 import type { StationRefillResult } from "./stationRefill";
-import { createStationSession, writeStationSession } from "./stationSession";
+import {
+    createStationSession,
+    followSources,
+    writeStationSession,
+} from "./stationSession";
 import { createTuningGate } from "./tuningGate";
 import { useStationLoader } from "./useStationLoader";
-import { applyPosition, useStationRefill } from "./useStationRefill";
+import { useStationRefill } from "./useStationRefill";
 import { useStationSession } from "./useStationSession";
 
 /** What the station is doing. */
@@ -125,7 +128,7 @@ function useStationStart(engine: StationEngine, retunesRef: RefObject<number>) {
             0,
         );
         resume();
-        store.set(session);
+        store.set(followSources(session, result.batch));
     }, [latest, loadFirst, resume, store]);
 
     return useCallback(async () => {
@@ -144,8 +147,7 @@ function useStationRetune(
     engine: StationEngine,
     retunesRef: RefObject<number>,
 ) {
-    const { player, store, loader, refill } = engine;
-    const latest = useLatestRef(player);
+    const { store, loader, refill } = engine;
     const { resume } = refill;
     return useCallback(
         (sources: StationSourceMode) => {
@@ -158,21 +160,10 @@ function useStationRetune(
                 ...session,
                 tuningVersion: session.tuningVersion + 1,
                 replacePending: true,
+                isLocalOnly: sources === "LIBRARY",
             });
-            if (sources !== "LIBRARY") return;
-            // Remote songs leave at once, even when the next request fails.
-            applyPosition(
-                latest.current,
-                dropUpcoming(
-                    latest.current,
-                    (item) =>
-                        isStationItem(item, session.stationId) &&
-                        !isEpisodeQueueItem(item) &&
-                        Boolean(item.streamSource),
-                ),
-            );
         },
-        [latest, loader, resume, retunesRef, store],
+        [loader, resume, retunesRef, store],
     );
 }
 

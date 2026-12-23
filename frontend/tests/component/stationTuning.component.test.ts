@@ -74,13 +74,17 @@ const settle = (ms = 10) =>
 /** Longer than the pause before a save. */
 const saved = () => settle(600);
 
-async function mount(t: TestContext, showTuning = true) {
+const createClient = () =>
+    new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+async function mount(
+    t: TestContext,
+    showTuning = true,
+    client = createClient(),
+) {
     const { createRoot } = await import("react-dom/client");
     const { StationCard } =
         await import("../../features/station/components/StationCard");
-    const client = new QueryClient({
-        defaultOptions: { queries: { retry: false } },
-    });
     const container = document.createElement("div");
     document.body.append(container);
     const root = createRoot(container);
@@ -196,6 +200,37 @@ test("an earlier save leaves a newer change alone", async (t) => {
     assert.equal(slider("Variety").value, "60");
     assert.equal(holds, 0);
 });
+
+for (const fails of [false, true]) {
+    test(`returning during a slow save keeps the edits when it ${fails ? "fails" : "succeeds"}`, async (t) => {
+        const client = createClient();
+        const releases: (() => void)[] = [];
+        server.save = () => new Promise((resolve) => releases.push(resolve));
+        const first = await mount(t, true, client);
+        await slide("Variety", 100);
+        await first.unmount();
+        await settle();
+        assert.equal(server.saves.length, 1);
+        await mount(t, true, client);
+        assert.equal(slider("Variety").value, "100");
+        await press("All sources");
+        await saved();
+        server.fails = fails;
+        await React.act(async () => releases.shift()?.());
+        await settle();
+        // The second save holds both edits.
+        assert.deepEqual(server.saves[1], {
+            familiarity: 0,
+            energy: null,
+            sources: "ALL",
+        });
+        await React.act(async () => releases.shift()?.());
+        await settle();
+        assert.equal(slider("Variety").value, fails ? "50" : "100");
+        assert.equal(isPressed("All sources"), !fails);
+        assert.equal(holds, 0);
+    });
+}
 
 test("the ends of the slider promise a tendency, not a guarantee", async (t) => {
     await mount(t);

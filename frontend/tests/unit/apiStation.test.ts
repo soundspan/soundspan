@@ -13,6 +13,7 @@ const StationApi = WithStation(Base as never) as unknown as new () => {
     getNextStationTracks(request: object): Promise<{
         tracks: { id: string }[];
         exhausted: boolean;
+        sources: string | null;
     }>;
 };
 const client = new StationApi();
@@ -47,6 +48,9 @@ test("keeps only playable songs of a batch", async () => {
         ["a"],
     );
     assert.equal(batch.exhausted, false);
+    assert.equal(batch.sources, null);
+    reply = { tracks: [], exhausted: true, sources: "ALL" };
+    assert.equal((await client.getNextStationTracks({})).sources, "ALL");
     reply = { error: "old server" };
     await assert.rejects(client.getNextStationTracks({}));
 });
