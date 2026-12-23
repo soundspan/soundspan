@@ -10,19 +10,20 @@ Soundspan 2.9.0 adds music you can save to your device and play without a connec
 to 2.9.0. Complete the 2.0.0 breaking changes first. See
 [Upgrading from an earlier version](#upgrading-from-an-earlier-version).
 
-- From 2.8.0, no manual steps are required. Six small database migrations run at startup. Back up first, as with every upgrade.
+- From 2.8.0, no manual steps are required with the default settings. Six database migrations run at startup. One of them copies song details onto existing plays, so a very large play history needs more time. Back up first, as with every upgrade.
+- If you set `RUN_DB_MIGRATIONS_ON_STARTUP=false`, run `npm run db:migrate` from the upgraded backend before you start the services.
 - From 2.7.x or earlier, follow the [2.8.0 migration procedure](https://github.com/soundspan/soundspan/blob/2.9.0/docs/UPGRADING.md#recording-size-migration) as well. It needs downtime and free disk space.
 - On split Compose and Kubernetes, stop all old instances before you start the new version. If old and new instances run together, some plays can count twice.
 - Reload open player tabs after the upgrade. A tab that still runs the old player keeps the old counting.
 
-**Scrobbling changes for connected accounts.** Library songs and songs from connected servers now scrobble from the web player. Before, only TIDAL and YouTube Music songs did. A song counts after half its length or 4 minutes, so skipped songs are no longer scrobbled. Read the [upgrade guide](https://github.com/soundspan/soundspan/blob/2.9.0/docs/UPGRADING.md#290-plays-are-counted-when-heard-and-web-plays-scrobble).
+**Scrobbling changes for connected accounts.** Library songs and songs from connected servers now scrobble from the web player. Before, only TIDAL and YouTube Music songs did. A song scrobbles after half its length or 4 minutes, whichever comes first. Songs of 30 seconds or less do not scrobble, and neither do songs you skip early. Read the [upgrade guide](https://github.com/soundspan/soundspan/blob/2.9.0/docs/UPGRADING.md#290-plays-are-counted-when-heard-and-web-plays-scrobble).
 
 ## Added
 
-- **Music on this device.** Open an album and choose **Save to this device**. Saved music plays without a connection from **On this device**, which also shows progress and storage. It works for music stored on your server, and it needs HTTPS or `localhost`. Offline access lasts 30 days after your last connection. When you sign out, you choose whether the saved music stays. See [Playing music without a connection](https://github.com/soundspan/soundspan/blob/2.9.0/docs/USAGE_GUIDE.md#playing-music-without-a-connection).
+- **Music on this device.** Open an album and choose **Save to this device**. Saved music plays without a connection from **On this device**, which also shows progress and storage. Before you disconnect, open that page and wait until it no longer says that it is getting ready for offline use. The player uses the saved copy when you are connected too. To change its quality, remove it and save it again. It works for music stored on your server, and it needs HTTPS or `localhost`. Offline access lasts 30 days after your last connection. When you sign out, you choose whether the saved music stays. See [Playing music without a connection](https://github.com/soundspan/soundspan/blob/2.9.0/docs/USAGE_GUIDE.md#playing-music-without-a-connection).
 - **Personal station.** Select **Play my station** on Home or Radio. It mixes songs you know with songs you have not played, and it adds more before the queue ends. Tune variety, energy and sources on the Radio page. Automatic Match Vibe waits while the station is on.
 - **Statistics and Year in review.** My History shows your top recordings, artists and albums, listening days and discoveries for a period or a calendar year. Only you can see them. They count plays, not minutes.
-- **Continue from another device.** Open a music queue that you played on another device in the last 24 hours. The other device is not changed.
+- **Continue from another device.** Open a music queue that you played on another device in the last 24 hours. The other device is not changed, but it must run the updated player. Soundspan saves up to 100 songs around the current one. Listen Together queues and queues with podcasts are not offered.
 - **Listening preferences.** New listeners can pick artists and genres on Home, or skip it. Anyone can change the choices under **Settings → Account**.
 - **Less like this.** On the Vibe Map, set an Alchemy ingredient to **More like** or **Less like**.
 
@@ -33,9 +34,9 @@ to 2.9.0. Complete the 2.0.0 breaking changes first. See
 
 ## Fixed
 
-- A song counts once, when it is heard. Preloading, reconnecting and seeking no longer add plays.
-- Songs played with the screen locked count and scrobble.
-- My History keeps the title, artist and album of a song after the song is deleted. For songs deleted before this upgrade, the details cannot be restored.
+- A song enters your history once, when you start to hear it. Preloading, reconnecting and seeking no longer add plays.
+- Songs played with the screen locked enter your history and scrobble.
+- Statistics keep the title, artist and album of a song after it is deleted. The **Recent** list does not show plays of deleted songs. For songs deleted before this upgrade, the details cannot be restored.
 - When a queue holds the same song twice, moving to the other entry starts it from the beginning.
 - Adding a song that is already in an Alchemy blend keeps the results on screen.
 
@@ -59,6 +60,7 @@ None documented in this release.
 - Helm chart `soundspan/soundspan` version `2.9.0` from [the chart repository](https://soundspan.github.io/soundspan/index.yaml)
 
 ```bash
+helm repo add soundspan https://soundspan.github.io/soundspan
 helm repo update
 helm upgrade --install soundspan soundspan/soundspan --version 2.9.0
 ```
@@ -78,7 +80,7 @@ None documented in this release.
 
 The migrations add columns, tables and indexes, and copy song details onto existing plays. They remove no data.
 
-API clients keep their play counting. Clients that call `POST /api/plays` keep their behavior until they send the optional `playId`. See [scrobbling](https://github.com/soundspan/soundspan/blob/2.9.0/docs/INTEGRATIONS.md#lastfm-and-listenbrainz-scrobbling).
+API clients keep their play counting. Clients that call `POST /api/plays` without a `playId` are recorded and scrobbled at once, as before. The fields `playedAt` and `completed` need a `playId`. A request that sends one of them without it gets a 400 answer. See [scrobbling](https://github.com/soundspan/soundspan/blob/2.9.0/docs/INTEGRATIONS.md#lastfm-and-listenbrainz-scrobbling).
 
 ## Upgrading from an earlier version
 

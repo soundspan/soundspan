@@ -17,8 +17,8 @@ here for anything newer.
 
 ## The short version for most installs
 
-**Upgrading from 2.8.0 to 2.9.0?** No manual steps are required. Soundspan
-runs six small database migrations on startup. Read
+**Upgrading from 2.8.0 to 2.9.0?** No manual steps are required with the
+default settings. Soundspan runs six database migrations on startup. Read
 [what changes for scrobbling](#290-plays-are-counted-when-heard-and-web-plays-scrobble).
 
 **Upgrading from 2.7.x or earlier?** You also cross the 2.8.0 migration, which
@@ -114,7 +114,7 @@ version cannot restore a backup that includes this migration.
 
 | Upgrading across | Action needed? |
 | ---------------- | -------------- |
-| [**2.9.0**](#290-plays-are-counted-when-heard-and-web-plays-scrobble) | Usually none. Six small database migrations run at startup. Library songs played in the web player now reach connected Last.fm and ListenBrainz accounts. Stop all old instances first, or some plays can count twice. Reload open player tabs. From a version before 2.8.0, also follow the 2.8.0 row. |
+| [**2.9.0**](#290-plays-are-counted-when-heard-and-web-plays-scrobble) | Usually none. Six database migrations run at startup. Library songs played in the web player now reach connected Last.fm and ListenBrainz accounts. Stop all old instances first, or some plays can count twice. Reload open player tabs. From a version before 2.8.0, also follow the 2.8.0 row. |
 | [**2.8.0**](#recording-size-migration) | Automatic migration at startup. Back up first. Allow downtime and disk space for table rewrites. Stop old workers before upgrading. |
 | **2.7.5** | From 2.7.3 or the withdrawn 2.7.4, update the chart or all image pins to 2.7.5. Restart and reload open player tabs. No database migration or settings change is required. |
 | **2.7.4** | **Withdrawn.** Skip this version. If you installed it, replace all 2.7.4 pins with a supported release. You can return to 2.7.3 without reverting a database migration or changing settings. |
@@ -145,6 +145,9 @@ Most installs need to do nothing. Six database migrations run at startup. They
 add columns to the play history and the saved playback state, copy song details
 onto existing plays, build two indexes on existing tables, and create the
 tables for listening preferences and the personal station. They remove no data.
+A very large play history needs more time. If you set
+`RUN_DB_MIGRATIONS_ON_STARTUP=false`, run `npm run db:migrate` from the upgraded
+backend before you start the services.
 
 **Plays made during a rolling update may count twice.** While old and new
 instances run together, an updated player that reaches an old instance records
@@ -155,8 +158,8 @@ What users with a connected Last.fm or ListenBrainz account will notice:
 
 - Library songs and songs from connected servers played in the web player now
   reach the connected services. Before, only TIDAL and YouTube Music plays did.
-- Skipped songs are not scrobbled. A song counts after half its length or
-  4 minutes. Before, TIDAL and YouTube Music songs were scrobbled at the start.
+- Skipped songs are not scrobbled. A song scrobbles after half its length or
+  4 minutes. Songs of 30 seconds or less do not scrobble. Before, TIDAL and YouTube Music songs were scrobbled at the start.
 - The web player sends now-playing updates.
 
 Reload open player tabs after the upgrade. A tab that still runs the old
@@ -167,8 +170,9 @@ or on `localhost`. Everything else works over `http://` as before. See
 [the usage guide](USAGE_GUIDE.md#playing-music-without-a-connection).
 
 **If you use an API client:** clients that stream directly keep their
-server-side play counting. Clients that call `POST /api/plays` keep their
-behavior until they send the optional `playId`. See
+server-side play counting. Clients that call `POST /api/plays` without a
+`playId` are recorded and scrobbled at once, as before. The fields `playedAt` and
+`completed` need a `playId`. Without it, the server answers 400. See
 [Last.fm and ListenBrainz Scrobbling](INTEGRATIONS.md#lastfm-and-listenbrainz-scrobbling).
 
 ## 2.7.0: cookies, the request API, and database changes
