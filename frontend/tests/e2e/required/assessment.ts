@@ -5,7 +5,12 @@ export interface JourneyCase {
     file: string;
     title: string;
     expectedStatus: TestCase["expectedStatus"];
-    results: ReadonlyArray<Pick<TestResult, "status" | "retry" | "duration">>;
+    results: ReadonlyArray<
+        Pick<TestResult, "status" | "retry" | "duration"> & {
+            /** Line in the test file where the first error surfaced. */
+            errorLine?: number;
+        }
+    >;
 }
 
 /** Required suite-relative paths and test identities. A matching count alone is insufficient. */
@@ -108,15 +113,25 @@ function passedOnce(test: JourneyCase): boolean {
     );
 }
 
+/** Name a failed case by its required title. Error text stays private. */
+function describeFailure(title: string, group: readonly JourneyCase[]): string {
+    const result = group.find((item) => item.title === title)?.results[0];
+    if (!result) return `- ${title}: did not run`;
+    const line = result.errorLine ? ` at line ${result.errorLine}` : "";
+    return `- ${title}: ${result.status}${line}`;
+}
+
 function inspectGroup(
     cases: readonly JourneyCase[],
     [file, name, titles]: (typeof requiredJourneys)[number],
 ) {
     const group = cases.filter((item) => item.file === file);
     const count = titles.length;
-    const passed = titles.filter((title) =>
-        group.some((item) => item.title === title && passedOnce(item)),
-    ).length;
+    const failed = titles.filter(
+        (title) =>
+            !group.some((item) => item.title === title && passedOnce(item)),
+    );
+    const passed = count - failed.length;
     const ok = group.length === count && passed === count;
     const duration = group.reduce(
         (ms, item) => ms + (item.results[0]?.duration ?? 0),
@@ -124,6 +139,7 @@ function inspectGroup(
     );
     return {
         ok,
+        failures: failed.map((title) => describeFailure(title, group)),
         row: `| ${name} | ${ok ? "PASS" : "FAIL"} | ${passed}/${count} | ${Math.round(duration)} ms |`,
     };
 }
@@ -140,6 +156,7 @@ export function assessJourneys(cases: readonly JourneyCase[]) {
     );
     const passed =
         cases.length === expected && groups.every((group) => group.ok);
+    const failures = groups.flatMap((group) => group.failures);
     const markdown = [
         "## Required Chromium journeys",
         "",
@@ -147,6 +164,7 @@ export function assessJourneys(cases: readonly JourneyCase[]) {
         "| --- | --- | ---: | ---: |",
         ...groups.map((group) => group.row),
         "",
+        ...(failures.length > 0 ? ["Not passed:", "", ...failures, ""] : []),
         `Collected ${cases.length} of ${expected} required tests. Each must pass once without a retry.`,
         "",
     ].join("\n");

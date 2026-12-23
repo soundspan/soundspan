@@ -84,6 +84,18 @@ test("rejects incorrect outcomes, skips, retries and tests that never finished",
     );
 });
 
+test("names each required case that did not pass, with its line", () => {
+    const [first, second, ...others] = cases;
+    const result = { status: "timedOut", retry: 0, duration: 5 } as const;
+    const { markdown } = assessJourneys([
+        { ...first, results: [{ ...result, errorLine: 42 }] },
+        ...others,
+    ]);
+    assert.ok(markdown.includes(`- ${first.title}: timedOut at line 42\n`));
+    assert.ok(markdown.includes(`- ${second.title}: did not run\n`));
+    assert.equal(markdown.includes(others[0].title), false);
+});
+
 test("keeps fixture names and untrusted test metadata out of the summary", () => {
     const failure = { ...cases[0], title: "private title", results: [] };
     const report = assessJourneys([

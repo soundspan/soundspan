@@ -29,7 +29,15 @@ export default class RequiredJourneyReporter implements Reporter {
                         .join("/"),
                     title: test.title,
                     expectedStatus: test.expectedStatus,
-                    results: test.results,
+                    results: test.results.map((result) => ({
+                        status: result.status,
+                        retry: result.retry,
+                        duration: result.duration,
+                        errorLine: result.errors.find(
+                            ({ location }) =>
+                                location?.file === test.location.file,
+                        )?.location?.line,
+                    })),
                 })),
             );
             const status =

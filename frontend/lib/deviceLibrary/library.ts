@@ -89,6 +89,9 @@ export interface DeviceLibraryDependencies
     onFailure(operation: string, reason: string): void;
 }
 
+/** How long a request waits for the account's music to open. */
+const OPEN_WAIT_MS = 10_000;
+
 const CLOSED: DeviceLibraryState = {
     phase: "closed",
     scope: null,
@@ -159,6 +162,28 @@ export class DeviceLibrary {
             this.report("open", error);
             this.publish({ phase: "failed" });
         }
+    }
+
+    /**
+     * Waits for the lists of the account. A page shows its buttons before
+     * this browser has opened them. It also ends when opening fails or takes
+     * too long, and a request then answers that the library is closed.
+     */
+    whenOpen(limitMs = OPEN_WAIT_MS): Promise<void> {
+        const isSettled = () =>
+            this.state.settings !== null || this.state.phase === "failed";
+        if (isSettled()) return Promise.resolve();
+        return new Promise((resolve) => {
+            const finish = () => {
+                clearTimeout(timer);
+                unsubscribe();
+                resolve();
+            };
+            const timer = setTimeout(finish, limitMs);
+            const unsubscribe = this.subscribe(() => {
+                if (isSettled()) finish();
+            });
+        });
     }
 
     /** Shows that this browser refused the storage for the account. */
