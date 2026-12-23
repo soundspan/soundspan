@@ -23,11 +23,13 @@ import {
     type QueueAdvanceAction,
 } from "@/lib/audio/queue-advance-policy";
 import { useAudioState } from "@/lib/audio-state-context";
+import { isServerUnreachable } from "@/lib/deviceLibrary/connection";
 import { isListenTogetherActiveOrPending } from "@/lib/listen-together-session";
 import { usePlaybackStorage } from "@/lib/playbackStorage";
 import { isEpisodeQueueItem } from "@/lib/queue-item";
 import { withStationRules } from "./stationControls";
 import {
+    showConnectionNeeded,
     showGroupRefusal,
     showStartFailure,
     showStationNotice,
@@ -128,6 +130,7 @@ function useStationStart(engine: StationEngine, retunesRef: RefObject<number>) {
 
     return useCallback(async () => {
         if (isListenTogetherActiveOrPending()) return showGroupRefusal();
+        if (isServerUnreachable()) return showConnectionNeeded();
         setIsStarting(true);
         try {
             await loadAndPlay();

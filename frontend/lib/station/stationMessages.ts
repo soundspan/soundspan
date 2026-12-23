@@ -31,6 +31,11 @@ export function showGroupRefusal(): void {
     });
 }
 
+/** Explain that songs come from the server. */
+export function showConnectionNeeded(): void {
+    toast.error("Your station needs a connection to the server", NOTICE);
+}
+
 /** Explain a failed start. An older server does not know the endpoint. */
 export function showStartFailure(error: unknown): void {
     if (hasApiErrorStatus(error, 404)) {

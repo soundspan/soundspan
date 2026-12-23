@@ -282,15 +282,13 @@ export function FullPlayer() {
         showVersion,
         loading: featuresLoading,
     } = useFeatures();
-    const { isVibeLoading, handleVibeToggle } = useVibeToggle(
+    const { isVibeLoading, isVibeDisabled, handleVibeToggle } = useVibeToggle(
         vibeMode,
         startVibeMode,
         stopVibeMode,
     );
-    const { isRadioLoading, handleStartRadio } = useArtistRadio(
-        currentTrack,
-        setUpcoming,
-    );
+    const { isRadioLoading, isRadioDisabled, handleStartRadio } =
+        useArtistRadio(currentTrack, setUpcoming);
 
     const handleBarClick = useCallback(
         (e: React.MouseEvent<HTMLDivElement>) => {
@@ -629,7 +627,7 @@ export function FullPlayer() {
                                 playbackType === "track" && (
                                     <button
                                         onClick={handleStartRadio}
-                                        disabled={isRadioLoading}
+                                        disabled={isRadioDisabled}
                                         className="flex items-center justify-center w-8 h-8 text-gray-400 hover:text-white transition-all duration-200 hover:scale-110 disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:scale-100"
                                         title="Start artist radio"
                                         aria-label="Start Radio"
@@ -652,7 +650,7 @@ export function FullPlayer() {
                             {!featuresLoading && vibeEmbeddings && (
                                 <button
                                     onClick={handleVibeToggle}
-                                    disabled={isVibeLoading}
+                                    disabled={isVibeDisabled}
                                     className={cn(
                                         "flex items-center justify-center w-8 h-8 transition-all duration-200 hover:scale-110 disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:scale-100",
                                         vibeMode

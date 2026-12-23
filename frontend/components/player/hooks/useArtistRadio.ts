@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { toast } from "sonner";
+import { useServerUnreachable } from "@/hooks/useServerUnreachable";
 import { api } from "@/lib/api";
 import type { AudioControlsContextType } from "@/lib/audio-controls-types";
 import type { Track } from "@/lib/audio-state-context";
@@ -11,6 +12,7 @@ export function useArtistRadio(
     preferArtistName = false,
 ) {
     const [isRadioLoading, setIsRadioLoading] = useState(false);
+    const isUnreachable = useServerUnreachable();
 
     async function handleStartRadio() {
         if (!track?.artist?.id) return;
@@ -37,5 +39,6 @@ export function useArtistRadio(
             setIsRadioLoading(false);
         }
     }
-    return { isRadioLoading, handleStartRadio };
+    const isRadioDisabled = isRadioLoading || isUnreachable;
+    return { isRadioLoading, isRadioDisabled, handleStartRadio };
 }

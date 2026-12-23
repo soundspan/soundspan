@@ -11,8 +11,8 @@ import {
     useRef,
 } from "react";
 import { api } from "./api";
+import { useServerUnreachable } from "../hooks/useServerUnreachable";
 import { useVisibilityGatedInterval } from "../hooks/useVisibilityGatedInterval";
-import { SERVER_RECONNECTED_EVENT } from "./deviceLibrary/connection";
 import { frontendLogger as sharedFrontendLogger } from "./logger";
 import type { VibeSystemStatus } from "./api/settings";
 
@@ -64,6 +64,7 @@ const FeaturesContext = createContext<FeaturesState | undefined>(undefined);
 export function FeaturesProvider({ children }: { children: ReactNode }) {
     const [state, setState] = useState<FeaturesState>(defaultState);
     const isMountedRef = useRef(false);
+    const isUnreachable = useServerUnreachable();
     const refreshFeatures = useCallback(async () => {
         try {
             const [features, uiSettings] = await Promise.all([
@@ -115,14 +116,12 @@ export function FeaturesProvider({ children }: { children: ReactNode }) {
 
     useEffect(() => {
         isMountedRef.current = true;
+        // Runs again after a reconnect.
         void safeRefresh();
-        const onReconnect = () => void safeRefresh();
-        window.addEventListener(SERVER_RECONNECTED_EVENT, onReconnect);
         return () => {
             isMountedRef.current = false;
-            window.removeEventListener(SERVER_RECONNECTED_EVENT, onReconnect);
         };
-    }, [safeRefresh]);
+    }, [safeRefresh, isUnreachable]);
 
     const value = useMemo(() => state, [state]);
 

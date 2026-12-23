@@ -38,6 +38,7 @@ import { toast } from "sonner";
 import { SeekSlider } from "./SeekSlider";
 import { useFeatures } from "@/lib/features-context";
 import { api } from "@/lib/api";
+import { useServerUnreachable } from "@/hooks/useServerUnreachable";
 import { useVibeToggle } from "./hooks/useVibeToggle";
 import { useArtistRadio } from "./hooks/useArtistRadio";
 import { TidalBadge } from "@/components/ui/TidalBadge";
@@ -104,17 +105,19 @@ export function OverlayPlayer() {
 
     // Swipe state for track skipping
     const overlayRef = useRef<HTMLDivElement | null>(null);
-    const { isVibeLoading, handleVibeToggle } = useVibeToggle(
+    const { isVibeLoading, isVibeDisabled, handleVibeToggle } = useVibeToggle(
         vibeMode,
         startVibeMode,
         stopVibeMode,
     );
-    const { isRadioLoading, handleStartRadio } = useArtistRadio(
-        currentTrack,
-        setUpcoming,
-        currentTrack?.streamSource === "tidal" ||
-            currentTrack?.streamSource === "youtube",
-    );
+    const isUnreachable = useServerUnreachable();
+    const { isRadioLoading, isRadioDisabled, handleStartRadio } =
+        useArtistRadio(
+            currentTrack,
+            setUpcoming,
+            currentTrack?.streamSource === "tidal" ||
+                currentTrack?.streamSource === "youtube",
+        );
     const [isPlaylistSelectorOpen, setIsPlaylistSelectorOpen] = useState(false);
 
     const { vibeEmbeddings, loading: featuresLoading } = useFeatures();
@@ -582,6 +585,7 @@ export function OverlayPlayer() {
                                                     />
 
                                                     <button
+                                                        disabled={isUnreachable}
                                                         onClick={() =>
                                                             setIsPlaylistSelectorOpen(
                                                                 true,
@@ -602,7 +606,7 @@ export function OverlayPlayer() {
                                                                     handleStartRadio
                                                                 }
                                                                 disabled={
-                                                                    isRadioLoading
+                                                                    isRadioDisabled
                                                                 }
                                                                 className="flex h-11 w-11 items-center justify-center rounded-full text-gray-400 hover:text-white hover:bg-white/10 transition-colors"
                                                                 title="Start artist radio"
@@ -629,7 +633,7 @@ export function OverlayPlayer() {
                                                                     handleVibeToggle
                                                                 }
                                                                 disabled={
-                                                                    isVibeLoading
+                                                                    isVibeDisabled
                                                                 }
                                                                 className={cn(
                                                                     "flex h-11 w-11 items-center justify-center rounded-full transition-colors",

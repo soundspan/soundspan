@@ -13,6 +13,7 @@ import {
 } from "react";
 import { usePlaybackRestoration } from "@/hooks/usePlaybackRestoration";
 import { useLastHeard } from "@/hooks/useLastHeard";
+import { useServerUnreachable } from "@/hooks/useServerUnreachable";
 import { useAudioState } from "./audio-state-context";
 import { playbackStateMachine, type PlaybackState } from "./audio";
 import { api } from "@/lib/api";
@@ -709,6 +710,15 @@ export function AudioPlaybackProvider({ children }: { children: ReactNode }) {
         isPlaying,
         savePlaybackProgressToServer,
     ]);
+
+    // The server missed everything that was played while it was unreachable.
+    const isUnreachable = useServerUnreachable();
+    const wasUnreachableRef = useRef(isUnreachable);
+    useEffect(() => {
+        const isReconnect = wasUnreachableRef.current && !isUnreachable;
+        wasUnreachableRef.current = isUnreachable;
+        if (isReconnect) void latestSaveRef.current(true);
+    }, [isUnreachable]);
 
     // Best-effort persistence on tab close/navigation.
     useEffect(() => {

@@ -12,6 +12,7 @@ import {
     useContinueFromDevice,
     type ContinueView,
 } from "@/hooks/useContinueFromDevice";
+import { useServerUnreachable } from "@/hooks/useServerUnreachable";
 import { useAudioState, type Track } from "@/lib/audio-state-context";
 import {
     formatPlayedAgo,
@@ -221,10 +222,12 @@ export function ContinueFromDeviceDialog({ onClose }: { onClose: () => void }) {
 /** Open the continue dialog from a queue. The compact form shows only its icon. */
 export function ContinueFromDeviceButton({ compact }: { compact?: boolean }) {
     const [isOpen, setIsOpen] = useState(false);
+    const isUnreachable = useServerUnreachable();
     return (
         <>
             <Button
                 variant={compact ? "ghost" : "secondary"}
+                disabled={isUnreachable}
                 onClick={() => setIsOpen(true)}
                 className={cn("min-h-10", compact && "min-w-10 p-0")}
                 aria-label={compact ? LABEL : undefined}

@@ -486,6 +486,26 @@ test("a failed refill waits for the next song", async () => {
     assert.equal(queueIds().length, 21);
 });
 
+test("the station asks nothing of an unreachable server and refills later", async (t) => {
+    const { setOfflineLibrary } =
+        await import("../../lib/deviceLibrary/connection");
+    t.after(() => setOfflineLibrary(false));
+    await startStation();
+    await act(async () => setOfflineLibrary(true));
+    await skip(5);
+    await run(({ station }) => station.start());
+    assert.equal(next.mock.callCount(), 1);
+    assert.equal(status(), "playing");
+    assert.deepEqual(notices, [
+        "Your station needs a connection to the server",
+    ]);
+    answer = async () => reply(songs("b", 10));
+    await act(async () => setOfflineLibrary(false));
+    await settle();
+    assert.equal(next.mock.callCount(), 2);
+    assert.equal(queueIds().length, 20);
+});
+
 test("the station refuses to start in a group", async () => {
     localStorage.setItem(pendingGroupKey, "1");
     await run(({ station }) => station.start());

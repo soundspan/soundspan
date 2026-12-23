@@ -4,17 +4,25 @@
  */
 
 let isLibraryOffline = false;
-
-/** Sent on `window` when the app can use its server again. */
-export const SERVER_RECONNECTED_EVENT = "soundspan:server-reconnected";
+const listeners = new Set<() => void>();
 
 /** Enters or leaves the mode in which only saved music is available. */
 export function setOfflineLibrary(isOffline: boolean): void {
-    const isReconnect = isLibraryOffline && !isOffline;
+    if (isLibraryOffline === isOffline) return;
     isLibraryOffline = isOffline;
-    if (isReconnect && typeof window !== "undefined") {
-        window.dispatchEvent?.(new Event(SERVER_RECONNECTED_EVENT));
-    }
+    listeners.forEach((listener) => listener());
+}
+
+/** Calls the listener whenever the answer of this module can change. */
+export function subscribeToConnection(listener: () => void): () => void {
+    listeners.add(listener);
+    window.addEventListener("online", listener);
+    window.addEventListener("offline", listener);
+    return () => {
+        listeners.delete(listener);
+        window.removeEventListener("online", listener);
+        window.removeEventListener("offline", listener);
+    };
 }
 
 /** True while the app runs from this device without a server session check. */

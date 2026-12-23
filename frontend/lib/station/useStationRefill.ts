@@ -5,6 +5,7 @@ import { useLatestRef } from "@/hooks/useLatestRef";
 import type { useAudioState } from "@/lib/audio-state-context";
 import { isListenTogetherActiveOrPending } from "@/lib/listen-together-session";
 import type { TrackQueueItem } from "@/lib/queue-item";
+import { useServerUnreachable } from "@/hooks/useServerUnreachable";
 import { showStationNotice, type StationNotice } from "./stationMessages";
 import {
     appendShuffleIndices,
@@ -136,6 +137,7 @@ export function useStationRefill(options: StationRefillOptions) {
         if (store.current()) store.set(null);
     }, [loader, refillPause, store]);
     const { session } = store;
+    const isUnreachable = useServerUnreachable();
 
     useEffect(() => {
         if (!session) return;
@@ -150,13 +152,24 @@ export function useStationRefill(options: StationRefillOptions) {
             end();
             return;
         }
+        // Without a server the queue plays out. A reconnect runs this again.
         const isWaiting =
+            isUnreachable ||
             isStarting ||
             loader.isBusy() ||
             refillPause.isPausedAt(advanceKey(player));
         if (isWaiting) return;
         if (session.replacePending || isRunningLow(player)) void loadMore();
-    }, [session, player, isStarting, loader, refillPause, loadMore, end]);
+    }, [
+        session,
+        player,
+        isUnreachable,
+        isStarting,
+        loader,
+        refillPause,
+        loadMore,
+        end,
+    ]);
 
     return useMemo(
         () => ({ notice: refillPause.notice, end, resume: refillPause.clear }),

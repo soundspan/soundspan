@@ -13,7 +13,7 @@ import { shouldRetryQuery } from "./queryRetryPolicy";
  * - refetchOnWindowFocus: Disabled for music app - we don't want to interrupt playback
  * - retry: Number of times to retry failed requests
  */
-function makeQueryClient() {
+export function makeQueryClient() {
     return new QueryClient({
         defaultOptions: {
             queries: {
@@ -38,6 +38,10 @@ function makeQueryClient() {
             mutations: {
                 // Mutations generally don't need retry for user actions
                 retry: false,
+                // Run at once, also offline, and fail. A paused write would
+                // replay on reconnect, after the listener or another device
+                // has changed the same data.
+                networkMode: "always",
             },
         },
     });

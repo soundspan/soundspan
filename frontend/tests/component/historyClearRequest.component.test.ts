@@ -110,8 +110,14 @@ test("a clear fails offline and is never sent on reconnect", async () => {
         clear = () => mutateAsync("all");
         return null;
     }
-    const client = new QueryClient({
-        defaultOptions: { mutations: { retry: 3, retryDelay: 1 } },
+    const { makeQueryClient } = await import("../../lib/query-client");
+    const client = makeQueryClient();
+    client.setDefaultOptions({
+        mutations: {
+            ...client.getDefaultOptions().mutations,
+            retry: 3,
+            retryDelay: 1,
+        },
     });
     const root = createRoot(document.createElement("div"));
     onlineManager.setOnline(false);

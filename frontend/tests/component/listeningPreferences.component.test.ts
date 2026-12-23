@@ -190,8 +190,11 @@ async function mount(t: TestContext, kind: "page" | "card") {
         await import("../../features/listening-preferences/components/TastePromptCard");
     const node = document.body.appendChild(document.createElement("div"));
     const root = createRoot(node);
-    const client = new QueryClient({
-        defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+    const { makeQueryClient } = await import("../../lib/query-client");
+    const client = makeQueryClient();
+    client.setDefaultOptions({
+        ...client.getDefaultOptions(),
+        queries: { retry: false, gcTime: Infinity },
     });
     const show = (target: "page" | "card" | null) =>
         React.act(async () => {

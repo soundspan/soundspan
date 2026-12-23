@@ -14,6 +14,7 @@ import {
     AudioWaveform,
     Radio,
 } from "lucide-react";
+import { useServerUnreachable } from "@/hooks/useServerUnreachable";
 import { cn } from "@/utils/cn";
 import { useAudioControls } from "@/lib/audio-controls-context";
 import type { Track } from "@/lib/audio-state-context";
@@ -73,9 +74,11 @@ export function TrackOverflowMenu({
     const controls = useAudioControls();
     const isRemote = isRemoteTrack(track);
 
-    const effectiveShowMatchVibe = showMatchVibe && !isRemote;
-    const effectiveShowVibeMap = showVibeMap && !isRemote;
-    const showShare = canShareTrack(track);
+    // Without a server only the queue actions can work.
+    const canReachServer = !useServerUnreachable();
+    const effectiveShowMatchVibe = showMatchVibe && !isRemote && canReachServer;
+    const effectiveShowVibeMap = showVibeMap && !isRemote && canReachServer;
+    const showShare = canShareTrack(track) && canReachServer;
 
     // Artist href
     const artistHref = track.artist
@@ -331,7 +334,7 @@ export function TrackOverflowMenu({
                             />
                         )}
 
-                        {showAddToPlaylist && (
+                        {showAddToPlaylist && canReachServer && (
                             <MenuButton
                                 onClick={handleAddToPlaylist}
                                 icon={<Plus className="h-4 w-4" />}
@@ -355,7 +358,7 @@ export function TrackOverflowMenu({
                             />
                         )}
 
-                        {showGoToArtist && artistHref && (
+                        {showGoToArtist && canReachServer && artistHref && (
                             <MenuButton
                                 onClick={handleGoToArtist}
                                 icon={<User className="h-4 w-4" />}
@@ -363,7 +366,7 @@ export function TrackOverflowMenu({
                             />
                         )}
 
-                        {showGoToAlbum && albumHref && (
+                        {showGoToAlbum && canReachServer && albumHref && (
                             <MenuButton
                                 onClick={handleGoToAlbum}
                                 icon={<Disc3 className="h-4 w-4" />}
@@ -388,6 +391,7 @@ export function TrackOverflowMenu({
                         )}
 
                         {showStartRadio &&
+                            canReachServer &&
                             ((isRemote && track.artist?.name) ||
                                 (!isRemote && track.artist?.id)) && (
                                 <MenuButton

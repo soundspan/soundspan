@@ -1540,6 +1540,19 @@ test("a reload and a later page close keep the real age of the paused queue", as
     assert.equal(lastSave().lastHeardAgoSeconds, 7260);
 });
 
+test("a reconnect saves the queue heard offline with its real age", async (t) => {
+    t.after(() => setOfflineLibrary(false));
+    t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-05-02") });
+    setOfflineLibrary(true);
+    await hearQueue(t, "one");
+    assert.equal(api.savePlaybackState.mock.callCount(), 0);
+    t.mock.timers.tick(3_600_000);
+    await act(async () => setOfflineLibrary(false));
+    assert.equal(api.savePlaybackState.mock.callCount(), 1);
+    assert.equal(lastSave().trackId, track.id);
+    assert.equal(lastSave().lastHeardAgoSeconds, 3600);
+});
+
 test("playback that a browser blocks after a reload keeps the time of the page exit", async (t) => {
     t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-05-02") });
     await hearQueue(t, "one");
