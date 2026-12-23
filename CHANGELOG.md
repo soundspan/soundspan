@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Play history counts a song once, when it is heard. Preloaded songs, reconnects and seeks add no plays. Repeating a song adds one play per repetition.
 - The stored play history keeps each song's title, artist and album after the track is deleted, a peer is removed or an unused streaming track is cleaned up.
 - `HEAD` requests to the stream endpoint record no play.
+- Songs played with the screen locked count and scrobble when they were heard long enough.
 - **Security.** The vibe provider and the All-in-One image ship transformers 5.27.1, which fixes CVE-2026-145808. Soundspan never runs the affected `transformers serve` command. The Prisma command-line tool resolves mysql2 3.27.0, which fixes CVE-2026-139877. Soundspan does not use MySQL.
 
 ## [2.8.0] - 2026-12-21

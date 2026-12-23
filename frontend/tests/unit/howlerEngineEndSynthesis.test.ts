@@ -87,8 +87,10 @@ class StubHowl {
         return false;
     }
 
-    seek(): number {
-        return 0;
+    position = 0;
+    seek(target?: number): number {
+        if (target !== undefined) this.position = target;
+        return this.position;
     }
 
     stop(): this {
@@ -520,4 +522,54 @@ test("Android WebView streams long-form media over HTML audio and music over Web
     assert.equal(latest().options.html5, true);
     engine.load("/api/audiobooks/fixture/stream");
     assert.equal(latest().options.html5, true);
+});
+
+for (const kind of ["HTML audio", "Web Audio"] as const) {
+    test(`${kind} announces the position to the player before it is left`, async (t) => {
+        const { engine } = fixture(t);
+        const { HowlerEngineAdapter } =
+            await import("../../lib/audio-engine/howlerEngineAdapter");
+        const { HybridRuntimeAudioEngine } =
+            await import("../../lib/audio-engine");
+        const player = new HybridRuntimeAudioEngine({
+            howlerEngine: new HowlerEngineAdapter({ engine }),
+        });
+        const left: number[] = [];
+        player.on("positionleave", ({ timeSec }) => left.push(timeSec));
+        const play = (src: string) => {
+            engine.load(src, true);
+            const howl = latest();
+            howl.finishLoad();
+            if (kind === "HTML audio") howl._sounds[0]._node.currentTime = 110;
+            else {
+                // A GainNode has no clock.
+                Reflect.set(howl._sounds[0], "_node", { gain: {} });
+                howl.position = 110;
+            }
+            left.length = 0;
+            assert.equal(engine.getActualCurrentTime(), 110);
+        };
+        const leaves = {
+            load: () => engine.load("https://stream.example/next.flac"),
+            reload: () => engine.reload(),
+            stop: () => engine.stop(),
+            seek: () => engine.seek(10),
+        };
+        for (const [name, leave] of Object.entries(leaves)) {
+            play(`https://stream.example/${name}.flac`);
+            leave();
+            assert.deepEqual(left, [110], name);
+        }
+    });
+}
+
+test("Web Audio detects a track that is near its end by position", (t) => {
+    const { engine } = fixture(t);
+    engine.load(first, true);
+    latest().finishLoad();
+    Reflect.set(latest()._sounds[0], "_node", { gain: {} });
+    latest().position = 120;
+    assert.equal(engine.hasTrackEnded(), false);
+    latest().position = 239.95;
+    assert.equal(engine.hasTrackEnded(), true);
 });

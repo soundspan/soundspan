@@ -100,7 +100,13 @@ class FakeAudioEngine {
         }
     }
 
+    // Both real engines announce a position before they leave it.
+    private announceLeave(): void {
+        this.emit("positionleave", { timeSec: this.actualCurrentTime });
+    }
+
     load(...args: unknown[]): void {
+        this.announceLeave();
         this.loadCalls.push({ args });
     }
 
@@ -115,17 +121,21 @@ class FakeAudioEngine {
     }
 
     stop(): void {
+        this.announceLeave();
         this.playing = false;
         this.stopCalls += 1;
     }
 
     seek(timeSec: number): void {
+        this.announceLeave();
         this.currentTime = timeSec;
         this.actualCurrentTime = timeSec;
         this.seekCalls.push(timeSec);
+        this.emit("seek", { timeSec });
     }
 
     reload(): void {
+        this.announceLeave();
         this.reloadCalls += 1;
     }
 
@@ -3501,4 +3511,148 @@ test("a pause credits the progress made while the screen was locked", async () =
     await flushAsync();
 
     assert.deepEqual(apiCalls.completePlay, [apiCalls.logPlay[0].playId]);
+});
+
+/** Audio keeps playing while the locked screen freezes every progress event. */
+const freeze = (seconds: number): void => {
+    mock.timers.tick(seconds * 1_000);
+    engine.currentTime += seconds;
+    engine.actualCurrentTime += seconds;
+};
+
+const startFrozenSelection = async (): Promise<string> => {
+    await flushAsync();
+    engine.currentTime = 0;
+    engine.actualCurrentTime = 0;
+    engine.emit("load", { durationSec: engine.duration });
+    engine.playing = true;
+    engine.emit("play");
+    return new Date().toISOString();
+};
+
+const selectIndex = (index: number): void => {
+    audioState.currentIndex = index;
+    audioState.currentTrack = audioState.queue[index] as Track;
+    audioState.playOccurrence += 1;
+    rerenderOrchestrator();
+};
+
+const startFrozenPlayback = async (): Promise<string> => {
+    mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });
+    playbackState.isPlaying = true;
+    engine.duration = 210;
+    audioState.queue = ["one", "two", "three"].map((id) => makeTrack(id));
+    audioState.currentTrack = audioState.queue[0] as Track;
+    renderOrchestrator();
+    return startFrozenSelection();
+};
+
+test("three songs that advance on a locked screen are three finished plays", async () => {
+    const startTimes = [await startFrozenPlayback()];
+    for (const index of [1, 2, 3]) {
+        freeze(210);
+        engine.playing = false;
+        engine.emit("end");
+        if (index === 3) break;
+        selectIndex(index);
+        mock.timers.tick(500);
+        startTimes.push(await startFrozenSelection());
+    }
+    await flushAsync();
+
+    assert.deepEqual(
+        apiCalls.logPlay.map(({ trackId, playedAt, completed }) => ({
+            trackId,
+            playedAt,
+            completed,
+        })),
+        ["one", "two", "three"].map((trackId, index) => ({
+            trackId,
+            playedAt: startTimes[index],
+            completed: true,
+        })),
+    );
+    assert.equal(new Set(apiCalls.logPlay.map((play) => play.playId)).size, 3);
+});
+
+test("a start that stalls until its end records nothing", async () => {
+    await startFrozenPlayback();
+    mock.timers.tick(20_000);
+    engine.playing = false;
+    engine.emit("end");
+    await flushAsync();
+    assert.equal(apiCalls.logPlay.length, 0);
+});
+
+const departures: Record<string, () => void> = {
+    "the next song": () => selectIndex(1),
+    "the same song again": () => selectIndex(0),
+    "a podcast": () => {
+        audioState.currentTrack = null;
+        audioState.currentPodcast = { id: "show:episode", duration: 600 };
+        audioState.playbackType = "podcast";
+        rerenderOrchestrator();
+    },
+    "an empty queue": () => {
+        audioState.currentTrack = null;
+        audioState.playbackType = null;
+        rerenderOrchestrator();
+    },
+    "a seek": () => engine.seek(5),
+    "a pause": () => {
+        engine.playing = false;
+        engine.emit("pause");
+    },
+    "a source reload": () => engine.reload(),
+    "a player unmount": () => hookRuntime.unmount(),
+};
+for (const [name, leave] of Object.entries(departures)) {
+    test(`${name} credits what was heard while progress was frozen`, async () => {
+        await startFrozenPlayback();
+        freeze(120);
+        leave();
+        await flushAsync();
+
+        assert.deepEqual(
+            apiCalls.logPlay.map(({ trackId, completed }) => ({
+                trackId,
+                completed,
+            })),
+            [{ trackId: "one", completed: true }],
+        );
+    });
+}
+
+test("a sign-out closes the session before the player can report", async () => {
+    await startFrozenPlayback();
+    playSeconds(1, 5);
+    await flushAsync();
+    assert.equal(apiCalls.logPlay.length, 1);
+    freeze(120);
+
+    sessionGeneration += 1;
+    hookRuntime.unmount();
+    await flushAsync();
+    assert.equal(apiCalls.logPlay.length, 1);
+    assert.equal(apiCalls.completePlay.length, 0);
+});
+
+test("selecting the playing song again on a locked screen counts both plays", async () => {
+    await startFrozenPlayback();
+    freeze(120);
+    selectIndex(0);
+    freeze(60);
+    selectIndex(1);
+    await flushAsync();
+
+    assert.deepEqual(
+        apiCalls.logPlay.map(({ trackId, completed }) => ({
+            trackId,
+            completed,
+        })),
+        [
+            { trackId: "one", completed: true },
+            { trackId: "one", completed: undefined },
+        ],
+    );
 });

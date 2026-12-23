@@ -1,11 +1,16 @@
 /**
  * Pure policy for one heard play of one track.
  *
- * A session starts when the engine position advances, which proves that audio
- * is playing and not buffering. Pauses, seeks, stalls and source reloads keep
- * the session. Reaching the end finishes it, and playing again from the
- * beginning starts the next one. Pauses and the end also count as positions,
- * because browsers freeze progress timers while the screen is locked.
+ * The trusted position is the last engine position that belongs to audible
+ * playback, with its wall time. Later positions credit heard time against it,
+ * but never more than the time that elapsed. Browsers freeze progress timers
+ * while the screen is locked, so playback starts and seeks set the trusted
+ * position, and everything that leaves it is credited first.
+ *
+ * A session starts when the position advances, which proves that audio is
+ * playing and not buffering. Pauses, seeks, stalls and source reloads keep the
+ * session. Reaching the end finishes it, and playing again from the beginning
+ * starts the next one.
  *
  * Completion follows the Last.fm rule for scrobbles: the track is longer than
  * 30 seconds and was heard for half its duration or 4 minutes, whichever is
@@ -38,13 +43,14 @@ export type PlaySessionEvent =
           durationSec: number | null;
       }
     | {
-          type: "paused";
+          /** The engine stops at, or is about to leave, the trusted position. */
+          type: "left";
           /** Null when the engine position belongs to another source. */
           positionSec: number | null;
           atMs: number;
           durationSec: number | null;
       }
-    | { type: "seeked"; positionSec: number }
+    | { type: "seeked"; positionSec: number; atMs: number; isPlaying: boolean }
     | { type: "ended"; atMs: number; durationSec: number | null };
 
 export interface PlaySessionStep {
@@ -140,14 +146,18 @@ export function advancePlaySession(
                 event.positionSec,
                 event,
             );
-        case "paused": {
+        case "left": {
             const step = creditStop(state, event.positionSec, event);
             return { ...step, state: { ...step.state, last: null } };
         }
         case "seeked": {
             const ended =
                 state.ended && event.positionSec <= RESTART_WINDOW_SEC;
-            return { state: { ...state, ended, last: null }, actions: [] };
+            // Playback continues from the target even if no progress follows.
+            const last = event.isPlaying
+                ? { positionSec: event.positionSec, atMs: event.atMs }
+                : null;
+            return { state: { ...state, ended, last }, actions: [] };
         }
         case "ended": {
             const step = creditStop(state, event.durationSec, event);

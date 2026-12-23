@@ -133,7 +133,7 @@ export function useForegroundRecovery({
                             handledAtMs: now,
                         };
                         advancePlayIntentAtMsRef.current = now;
-                        reportTrackEnd(currentTrackRef.current);
+                        reportTrackEnd();
                         orchestratorLogger.info(
                             "Foreground recovery advancing ended track",
                             {

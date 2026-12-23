@@ -34,6 +34,7 @@ export type HowlerEventType =
     | "stop"
     | "end"
     | "seek"
+    | "positionleave"
     | "volume"
     | "load"
     | "loaderror"
@@ -155,6 +156,7 @@ class HowlerEngine {
             "stop",
             "end",
             "seek",
+            "positionleave",
             "volume",
             "load",
             "loaderror",
@@ -319,6 +321,7 @@ class HowlerEngine {
      */
     seek(time: number): void {
         if (!this.howl) return;
+        this.announceLeave();
 
         // Set seek lock - this prevents timeupdate from emitting stale values
         this.isSeeking = true;
@@ -334,6 +337,12 @@ class HowlerEngine {
         // Arm before dispatch. A listener may start a new seek or load.
         this.seekTimeoutId = setTimeout(() => this.clearSeek(), 300);
         this.emit("seek", { time });
+    }
+
+    /** Lets listeners read the position that the engine is about to leave. */
+    private announceLeave(): void {
+        if (this.howl)
+            this.emit("positionleave", { time: this.getActualCurrentTime() });
     }
 
     /**
@@ -471,7 +480,8 @@ class HowlerEngine {
 
     /**
      * Get the ACTUAL current time from the HTML5 audio element
-     * This is more accurate than Howler's reported position after failed seeks
+     * This is more accurate than Howler's reported position after failed seeks.
+     * Web Audio nodes have no clock, so Howler's own position is used there.
      */
     getActualCurrentTime(): number {
         if (!this.howl) return 0;
@@ -480,12 +490,11 @@ class HowlerEngine {
             // Access the underlying HTML5 audio element
             const sounds = (
                 this.howl as unknown as {
-                    _sounds?: Array<{ _node?: HTMLAudioElement }>;
+                    _sounds?: Array<{ _node?: { currentTime?: unknown } }>;
                 }
             )._sounds;
-            if (sounds && sounds.length > 0 && sounds[0]._node) {
-                return sounds[0]._node.currentTime || 0;
-            }
+            const nodeTime = sounds?.[0]?._node?.currentTime;
+            if (typeof nodeTime === "number") return nodeTime || 0;
         } catch {
             // Fallback to Howler's reported time
         }
@@ -816,6 +825,7 @@ class HowlerEngine {
     }
 
     private releaseAttempt(): void {
+        this.announceLeave();
         if (this.loadRetry) clearTimeout(this.loadRetry);
         this.loadRetry = null;
         this.clearPlayRetry();
