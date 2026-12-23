@@ -253,7 +253,7 @@ password and no other linked identity.
 
 | Entity                          | Purpose                                                                                           |
 | ------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `Play`                          | Play history — links to `Track?`, `TrackTidal?`, `TrackYtMusic?`, `ListenSource` enum. `clientPlayId?` is unique per user and makes logging a play idempotent; `completedAt?` marks a finished listen; `recordedTrackKey?` (`library:<id>`, `tidal:<tidalId>` or `ytmusic:<videoId>`), `recordedTitle?`, `recordedArtist?` and `recordedAlbum?` keep the identity and metadata when the linked track is deleted. Repeat checks compare the key, and statistics group plays of deleted tracks by it |
+| `Play`                          | Play history — links to `Track?`, `TrackTidal?`, `TrackYtMusic?`, `ListenSource` enum. `clientPlayId?` is unique per user and makes logging a play idempotent; `completedAt?` marks a finished listen; `recordedTrackKey?` (`library:<id>`, `tidal:<tidalId>` or `ytmusic:<videoId>`), `recordedTitle?`, `recordedArtist?` and `recordedAlbum?` keep the identity and metadata when the linked track is deleted. Repeat checks compare the key |
 | `PlaybackState`                 | Per-user per-device queue/position state                                                          |
 | `SyncGroup` / `SyncGroupMember` | Listen Together sessions; `membershipFence` rejects commits from expired distributed lease holders |
 | `ListeningState`                | Resume position for audiobooks/podcasts                                                           |

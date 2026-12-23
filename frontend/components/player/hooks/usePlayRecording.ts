@@ -91,9 +91,10 @@ export function usePlayRecording({
                 type: "position",
                 positionSec: payload.timeSec,
                 atMs: Date.now(),
+                // Metadata holds whole seconds: 30.8 s is stored as 30.
                 durationSec: knownDuration(
-                    track.duration,
                     audioEngine.getDuration(),
+                    track.duration,
                 ),
             });
         };

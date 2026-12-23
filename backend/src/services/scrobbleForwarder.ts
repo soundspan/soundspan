@@ -1,3 +1,4 @@
+import type { JobOptions } from "bull";
 import { prisma } from "../utils/db";
 import { redisFailureReason } from "../utils/ioredisErrors";
 import { logger } from "../utils/logger";
@@ -88,6 +89,19 @@ async function resolveTrack(
         : null;
 }
 
+function jobOptions(
+    { service, kind }: ScrobbleJobData,
+    { playId }: ScrobbleForwardingEvent,
+): JobOptions {
+    return {
+        // Bull ignores an add whose job id it still holds, so a repeated
+        // enqueue of the same play cannot submit it twice.
+        ...(playId ? { jobId: `${service}-${kind}-${playId}` } : {}),
+        // A retried now-playing update could replace the one of a newer song.
+        ...(kind === "now_playing" ? { attempts: 1 } : {}),
+    };
+}
+
 /** Fans a music event out to each enabled, connected provider queue lane. */
 export async function forwardScrobble(
     event: ScrobbleForwardingEvent,
@@ -114,13 +128,7 @@ export async function forwardScrobble(
             listenedAtSeconds,
             track: event.track,
         };
-        // Bull ignores an add whose job id it still holds, so a repeated
-        // enqueue of the same play cannot submit it twice.
-        return event.playId
-            ? scrobbleQueue.add("submit", data, {
-                  jobId: `${data.service}-${data.kind}-${event.playId}`,
-              })
-            : scrobbleQueue.add("submit", data);
+        return scrobbleQueue.add("submit", data, jobOptions(data, event));
     });
     const results = await Promise.allSettled(jobs);
     const rejected = results.find((result) => result.status === "rejected");

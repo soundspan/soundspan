@@ -50,6 +50,7 @@ import {
     type PlayAtEvent,
 } from "@/lib/listen-together-socket";
 import {
+    applySnapshotQueue,
     canIssueListenTogetherHostPlaybackCommand,
     computeCompensatedTargetMs,
     isStaleGroupEvent,
@@ -595,8 +596,7 @@ export function ListenTogetherProvider({ children }: { children: ReactNode }) {
 
             // Set queue + track
             state.setPlaybackType("track");
-            state.setQueue(mappedQueue);
-            state.setCurrentIndex(safeIndex);
+            applySnapshotQueue(state, mappedQueue, safeIndex);
             state.setCurrentTrack(targetTrack);
             state.setCurrentAudiobook(null);
             state.setCurrentPodcast(null);

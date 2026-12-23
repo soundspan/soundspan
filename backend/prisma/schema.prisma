@@ -678,8 +678,8 @@ model Play {
   /// Set once, when the play qualifies as a finished listen
   completedAt      DateTime?
   /// Track identity at record time: library:<Track.id>, tidal:<tidalId> or
-  /// ytmusic:<videoId>. Survives removal of the referenced track. Repeat checks
-  /// compare it, and statistics group plays of deleted tracks by it.
+  /// ytmusic:<videoId>. Survives removal of the referenced track. A repeat with the
+  /// same client id must name the same key.
   recordedTrackKey String?
   /// Track metadata at record time; survives removal of the referenced track
   recordedTitle    String?

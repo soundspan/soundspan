@@ -71,11 +71,12 @@ describe("forwardScrobble", () => {
                     userId: "user-1",
                     listenedAtSeconds: 1_700_000_000,
                 }),
+                {},
             );
         }
     });
 
-    it("gives each service and kind of a recorded play a stable job id", async () => {
+    it("gives a recorded play stable job ids and only scrobbles retries", async () => {
         findMany.mockResolvedValue([
             { service: "lastfm" },
             { service: "listenbrainz" },
@@ -89,6 +90,9 @@ describe("forwardScrobble", () => {
             playId: "play-1",
         });
 
+        expect(add.mock.calls.map(([, , options]) => options.attempts)).toEqual(
+            [undefined, undefined, undefined, undefined, 1, 1],
+        );
         const jobIds = add.mock.calls.map(([, , options]) => options.jobId);
         expect(jobIds.slice(0, 2)).toEqual(jobIds.slice(2, 4));
         expect(new Set(jobIds).size).toBe(4);

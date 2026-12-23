@@ -202,6 +202,13 @@ export const queues = [
     scrobbleQueue,
 ];
 
+/** Bull appends the limiter group, here the user id, to a grouped job id. */
+function loggableJobId(job: Bull.Job): Bull.JobId {
+    const groupSuffix = `:${job.data?.userId}`;
+    const id = String(job.id);
+    return id.endsWith(groupSuffix) ? id.slice(0, -groupSuffix.length) : job.id;
+}
+
 // Add error handlers to all queues to prevent unhandled exceptions
 queues.forEach((queue) => {
     queue.on("error", (error) => {
@@ -211,7 +218,9 @@ queues.forEach((queue) => {
     });
 
     queue.on("stalled", (job) => {
-        log.warn(`Bull job stalled (${queue.name})`, { jobId: job.id });
+        log.warn(`Bull job stalled (${queue.name})`, {
+            jobId: loggableJobId(job),
+        });
     });
 });
 

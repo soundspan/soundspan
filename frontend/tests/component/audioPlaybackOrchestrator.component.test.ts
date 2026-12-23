@@ -3396,3 +3396,23 @@ test("a stale end during a reload of the same song keeps its play", async () => 
 
     assert.equal(apiCalls.logPlay.length, 1);
 });
+
+for (const { engineSec, metadataSec, completes } of [
+    { engineSec: 30.8, metadataSec: 30, completes: 1 },
+    { engineSec: 30, metadataSec: 31, completes: 0 },
+    { engineSec: 0, metadataSec: 31, completes: 1 },
+    { engineSec: Number.NaN, metadataSec: 30, completes: 0 },
+]) {
+    test(`a ${engineSec} s source with ${metadataSec} s metadata completes ${completes} times`, async () => {
+        mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });
+        playbackState.isPlaying = true;
+        audioState.currentTrack = makeTrack("short", { duration: metadataSec });
+        audioState.queue = [audioState.currentTrack];
+        engine.duration = engineSec;
+        renderOrchestrator();
+        await loadAndPlay(0, 25);
+
+        assert.equal(apiCalls.logPlay.length, 1);
+        assert.equal(apiCalls.completePlay.length, completes);
+    });
+}

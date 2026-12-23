@@ -551,6 +551,7 @@ const providerAudioState = {
     },
     selectQueueIndex: (index: number) => {
         providerAudioState.setCurrentIndex(index);
+        providerAudioStateCalls.selectedIndex.push(index);
     },
     setCurrentTrack: (track: MockTrack | null) => {
         providerAudioState.currentTrack = track;
@@ -563,6 +564,7 @@ const providerAudioState = {
 };
 const providerAudioStateCalls = {
     currentIndex: [] as number[],
+    selectedIndex: [] as number[],
     currentTrack: [] as Array<MockTrack | null>,
 };
 
@@ -878,6 +880,7 @@ function resetProviderHarness(isHost: boolean, currentIndex: number): void {
         group.playback.queue[currentIndex] ?? null;
     providerAudioState.playbackType = "track";
     providerAudioStateCalls.currentIndex = [];
+    providerAudioStateCalls.selectedIndex = [];
     providerAudioStateCalls.currentTrack = [];
 }
 
@@ -2089,4 +2092,36 @@ test("engine load reports ready without waiting for the polling timer", async (t
     await host.act(() => emitProviderEngineLoad());
 
     assert.equal(providerSocketState.reportReadyCalls, 1);
+});
+
+test("a follower replays the same song only when a snapshot moves within the same queue", async (t) => {
+    const guest = await mountListenTogetherProvider(false, 0);
+    t.after(guest.unmount);
+    let stateVersion = 1;
+    const receive = (ids: string[], currentIndex: number) => {
+        stateVersion += 1;
+        const group = makeGroup(false, 0);
+        const playback = {
+            ...group.playback,
+            queue: ids.map(makeTrack),
+            currentIndex,
+            stateVersion,
+            trackId: ids[currentIndex],
+        };
+        return guest.act(() =>
+            guest.callbacks().onGroupState({ ...group, playback }),
+        );
+    };
+    await receive(["same", "same"], 0);
+    providerAudioStateCalls.selectedIndex = [];
+
+    await receive(["same", "same"], 0);
+    assert.deepEqual(providerAudioStateCalls.selectedIndex, []);
+
+    await receive(["same", "same"], 1);
+    assert.deepEqual(providerAudioStateCalls.selectedIndex, [1]);
+
+    await receive(["same"], 0);
+    assert.equal(providerAudioState.currentIndex, 0);
+    assert.deepEqual(providerAudioStateCalls.selectedIndex, [1]);
 });
