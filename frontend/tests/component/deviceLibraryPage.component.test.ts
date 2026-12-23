@@ -196,6 +196,26 @@ test("an album button follows the album onto the device", async () => {
     assert.deepEqual(order, [1, undefined]);
 });
 
+test("a press before the device library is open still saves, once", async () => {
+    const { SaveToDeviceButton } =
+        await import("../../features/device-library/components/SaveToDeviceButton");
+    await render(
+        React.createElement(SaveToDeviceButton, {
+            tracks: [makeTrack("a"), makeTrack("b")],
+            albumOrder: new Map(),
+        }),
+    );
+    await act(async () => library.close());
+    const addTransfers = mock.method(storage, "addTransfers");
+    await press("Save to this device");
+    await press("Save to this device");
+    assert.equal(addTransfers.mock.callCount(), 0);
+    await act(async () => library.open(SCOPE));
+    assert.match(text(), /Saving 0 of 2/);
+    assert.equal(addTransfers.mock.callCount(), 1);
+    addTransfers.mock.restore();
+});
+
 test("sign-out asks about saved music and accepts every answer", async () => {
     const { DeviceLibraryProvider } =
         await import("../../features/device-library/components/DeviceLibraryProvider");

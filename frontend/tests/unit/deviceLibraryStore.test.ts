@@ -81,6 +81,36 @@ test("an album is saved one track at a time and only once", async () => {
     assert.deepEqual(await library.save(album), { status: "nothingToSave" });
 });
 
+test("a request waits for a library that is still opening", async (t) => {
+    const { library } = await setUp();
+    library.close();
+    const waits: string[] = [];
+    const wait = library.whenOpen().then(() => waits.push("open"));
+    await nextTurn();
+    assert.deepEqual(waits, []);
+    assert.deepEqual(await library.save([makeTrack("one")]), {
+        status: "closed",
+    });
+    await library.open(SCOPE);
+    await wait;
+    assert.deepEqual(await library.save([makeTrack("one")]), {
+        status: "queued",
+        count: 1,
+    });
+    await settled(library);
+
+    // A failure and a browser that never answers end the wait too.
+    library.close();
+    const failed = library.whenOpen();
+    library.markFailed();
+    await failed;
+    library.close();
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const late = library.whenOpen(5_000);
+    t.mock.timers.tick(5_000);
+    await late;
+});
+
 /** Lets background work that no transfer waits for finish. */
 const nextTurn = () => new Promise((resolve) => setImmediate(resolve));
 
