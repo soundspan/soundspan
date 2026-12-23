@@ -1,18 +1,15 @@
-/** One selection of a queue entry. The same track can appear in several entries. */
+/** One selection of a queue entry. Queue edits keep it, and every new selection changes it. */
 export interface QueueOccurrence {
-    queue: readonly unknown[];
-    index: number;
     trackId: string | null | undefined;
+    playOccurrence: number;
 }
 
 let pending: { occurrence: QueueOccurrence; seconds: number } | null = null;
 
-/** The only place that decides whether two selections are the same one. */
 function isSameOccurrence(left: QueueOccurrence, right: QueueOccurrence) {
     return (
         left.trackId === right.trackId &&
-        left.queue === right.queue &&
-        left.index === right.index
+        left.playOccurrence === right.playOccurrence
     );
 }
 

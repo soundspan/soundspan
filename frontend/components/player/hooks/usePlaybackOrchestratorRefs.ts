@@ -152,7 +152,6 @@ export function usePlaybackOrchestratorRefs({
     );
     const queueLengthRef = useRef(queueLength);
     const playbackTypeRef = useRef(playbackType);
-    const lastLoggedRemotePlayKeyRef = useRef<string | null>(null);
     const activeEngineTrackIdRef = useRef<string | null>(null);
     const activeEngineLoadIdRef = useRef<number>(-1);
     const engineEventHandlersRef =
@@ -247,7 +246,6 @@ export function usePlaybackOrchestratorRefs({
         currentTimeSnapshotTrackIdRef,
         queueLengthRef,
         playbackTypeRef,
-        lastLoggedRemotePlayKeyRef,
         activeEngineTrackIdRef,
         activeEngineLoadIdRef,
         engineEventHandlersRef,

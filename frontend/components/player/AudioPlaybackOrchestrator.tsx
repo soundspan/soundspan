@@ -77,6 +77,7 @@ export const AudioPlaybackOrchestrator = memo(
             setPlaybackType,
             queue,
             currentIndex,
+            playOccurrence,
             isShuffle,
             shuffleIndices,
         } = useAudioState();
@@ -191,8 +192,7 @@ export const AudioPlaybackOrchestrator = memo(
             currentTrack,
             playbackType,
             queueLength: queue.length,
-            isPlaying,
-            isBuffering,
+            playOccurrence,
             setStreamProfile,
         });
         H.useQueueRecoveryEffects({
@@ -470,6 +470,7 @@ export const AudioPlaybackOrchestrator = memo(
                         };
                     }
                     trackEndWatchdogRef.current?.clear();
+                    H.reportTrackEnd(currentTrackRef.current);
                 }
 
                 // Save final progress for audiobooks/podcasts
@@ -953,9 +954,8 @@ export const AudioPlaybackOrchestrator = memo(
         });
         // A load can finish after the listener selects another occurrence.
         const liveOccurrenceRef = useLatestRef({
-            queue,
-            index: currentIndex,
             trackId: playbackType === "track" ? currentTrack?.id : null,
+            playOccurrence,
         });
         // Load and play audio when track changes
         useEffect(() => {

@@ -5,11 +5,24 @@ import { type ApiClientConstructor, type ApiData } from "./core";
 /** Add play-history operations to an API client base class. */
 export function WithPlays<TBase extends ApiClientConstructor>(Base: TBase) {
     abstract class PlaysApi extends Base {
-        // Play tracking
-        async logPlay(trackRef: AddToPlaylistRef) {
+        /** Log a play once per playId. Repeats return the same play. */
+        async logPlay(
+            play: AddToPlaylistRef & {
+                playId: string;
+                playedAt?: string;
+                completed?: boolean;
+            },
+        ) {
             return this.request<ApiData>("/plays", {
                 method: "POST",
-                body: JSON.stringify(trackRef),
+                body: JSON.stringify(play),
+            });
+        }
+
+        /** Mark a logged play as a finished listen. Safe to repeat. */
+        async completePlay(playId: string) {
+            return this.request<ApiData>(`/plays/${playId}/complete`, {
+                method: "POST",
             });
         }
 

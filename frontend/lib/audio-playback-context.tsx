@@ -474,9 +474,8 @@ export function AudioPlaybackProvider({ children }: { children: ReactNode }) {
         if (currentTrackEpoch === lastTrackResetEpochRef.current) return;
         lastTrackResetEpochRef.current = currentTrackEpoch;
         const continuedAt = readPendingTrackStart({
-            queue: state.queue,
-            index: state.currentIndex,
             trackId: state.currentTrack.id,
+            playOccurrence: state.playOccurrence,
         });
         const resume =
             continuedAt ??
@@ -495,8 +494,7 @@ export function AudioPlaybackProvider({ children }: { children: ReactNode }) {
         isHydrated,
         state.playbackType,
         state.currentTrack?.id,
-        state.queue,
-        state.currentIndex,
+        state.playOccurrence,
         trackPersistenceEpoch,
     ]);
 

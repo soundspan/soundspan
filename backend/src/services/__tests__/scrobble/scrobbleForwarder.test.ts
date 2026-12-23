@@ -1,5 +1,6 @@
 const findMany = jest.fn();
 const add = jest.fn();
+const warn = jest.fn();
 
 jest.mock("../../../utils/db", () => ({
     prisma: { scrobbleConnection: { findMany } },
@@ -8,7 +9,11 @@ jest.mock("../../../workers/queues", () => ({
     scrobbleQueue: { add },
 }));
 jest.mock("../../../utils/logger", () => ({
-    logger: { child: () => ({ warn: jest.fn() }) },
+    logger: {
+        child: () => ({
+            warn: (...args: unknown[]) => warn(...args),
+        }),
+    },
 }));
 
 import {
@@ -28,6 +33,9 @@ const event = {
         durationSeconds: 240,
     },
 };
+
+const privateFailure = () =>
+    Object.assign(new Error("user-1 played Track"), { code: "ECONNREFUSED" });
 
 describe("forwardScrobble", () => {
     beforeEach(() => {
@@ -63,8 +71,31 @@ describe("forwardScrobble", () => {
                     userId: "user-1",
                     listenedAtSeconds: 1_700_000_000,
                 }),
+                {},
             );
         }
+    });
+
+    it("gives a recorded play stable job ids and only scrobbles retries", async () => {
+        findMany.mockResolvedValue([
+            { service: "lastfm" },
+            { service: "listenbrainz" },
+        ]);
+
+        await forwardScrobble({ ...event, playId: "play-1" });
+        await forwardScrobble({ ...event, playId: "play-1" });
+        await forwardScrobble({
+            ...event,
+            kind: "now_playing",
+            playId: "play-1",
+        });
+
+        expect(add.mock.calls.map(([, , options]) => options.attempts)).toEqual(
+            [undefined, undefined, undefined, undefined, 1, 1],
+        );
+        const jobIds = add.mock.calls.map(([, , options]) => options.jobId);
+        expect(jobIds.slice(0, 2)).toEqual(jobIds.slice(2, 4));
+        expect(new Set(jobIds).size).toBe(4);
     });
 
     it.each(["audiobook", "podcast"] as const)(
@@ -82,5 +113,24 @@ describe("forwardScrobble", () => {
 
         expect(() => forwardScrobbleIsolated(event)).not.toThrow();
         await new Promise((resolve) => setImmediate(resolve));
+    });
+
+    it.each([
+        ["a lookup", () => findMany.mockRejectedValue(privateFailure())],
+        [
+            "an enqueue",
+            () => {
+                findMany.mockResolvedValue([{ service: "lastfm" }]);
+                add.mockRejectedValue(privateFailure());
+            },
+        ],
+    ])("logs %s failure without user or track data", async (_case, fail) => {
+        fail();
+
+        forwardScrobbleIsolated(event);
+        await new Promise((resolve) => setImmediate(resolve));
+
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(warn.mock.calls[0][1]).toEqual({ reason: "ECONNREFUSED" });
     });
 });

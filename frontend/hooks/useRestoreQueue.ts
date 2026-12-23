@@ -27,7 +27,7 @@ function selectQueue(player: Player, restore: QueueRestore) {
     player.setCurrentAudiobook(null);
     player.setCurrentPodcast(null);
     player.setQueue(restore.queue);
-    player.setCurrentIndex(restore.currentIndex);
+    player.selectQueueIndex(restore.currentIndex);
     player.setCurrentTrack(restore.queue[restore.currentIndex]);
     player.setIsShuffle(restore.isShuffle);
     player.setShuffleIndices(restore.shuffleOrder);
@@ -52,9 +52,12 @@ export function useRestoreQueue({
                 return false;
             persistEpisodeProgressBeforeSwitch(track.id);
             selectMedia(track.id);
-            const occurrence = { queue, index: currentIndex };
+            // selectQueue starts the next occurrence.
             setPendingTrackStart(
-                { ...occurrence, trackId: track.id },
+                {
+                    trackId: track.id,
+                    playOccurrence: player.playOccurrence + 1,
+                },
                 position,
             );
             saveTrackPosition(keys, track.id, position);

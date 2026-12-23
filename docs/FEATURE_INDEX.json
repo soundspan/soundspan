@@ -1102,6 +1102,37 @@
             }
         },
         {
+            "id": "play-history",
+            "name": "Play History & Scrobbling",
+            "description": "Heard plays recorded once per client play id with metadata snapshots, a pure play-session policy in the web player (frontend/lib/audio/playSession.ts), and single-winner completion that forwards one scrobble to Last.fm and ListenBrainz",
+            "frontend": {
+                "feature_dirs": ["settings"],
+                "routes": ["/my-history"]
+            },
+            "backend": {
+                "routes": ["plays.ts", "playRequest.ts", "playTarget.ts"],
+                "services": ["playRecorder.ts", "scrobbleForwarder.ts"],
+                "workers": ["processors/scrobbleProcessor.ts"]
+            },
+            "tests": {
+                "backend_route": [
+                    "playsCore.test.ts",
+                    "playsHistoryCompat.test.ts",
+                    "playsIdentified.test.ts",
+                    "playRequest.test.ts"
+                ],
+                "backend_contract": [
+                    "scrobbleForwarder.test.ts",
+                    "playRecorderPostgres.integration.test.ts"
+                ],
+                "frontend": [
+                    "playSession.test.ts",
+                    "playRecorder.test.ts",
+                    "audioPlaybackOrchestrator.component.test.ts"
+                ]
+            }
+        },
+        {
             "id": "music-requests",
             "name": "Music Requests",
             "description": "Non-admin album request queue: request buttons on album, artist, and release surfaces, a paged role-aware requests page with admin retry, decline reasons, and bulk actions, a pending-count badge, request notifications with album deep links, a re-request cooldown for declined albums, and a fulfillment reconciler feeding the existing download path",

@@ -72,6 +72,7 @@ import {
     libraryDeletionLogger,
 } from "../../utils/libraryDeletion";
 import { deleteTrackAndRecomputeAlbum } from "../../services/trackDeletion";
+import { recordStreamPlay } from "../../services/playRecorder";
 import {
     parsePlaybackSourceOrder,
     rankPlaybackSource,
@@ -900,6 +901,12 @@ tracksBrowseRouter.get(
  *           type: string
  *           enum: [original, high, medium, low]
  *         description: Streaming quality (defaults to user preference)
+ *       - in: query
+ *         name: recordPlay
+ *         schema:
+ *           type: string
+ *           enum: [client]
+ *         description: Send "client" when the client logs plays through /api/plays. Without it the server logs a play for the stream request.
  *     responses:
  *       200:
  *         description: Audio stream
@@ -961,7 +968,9 @@ export async function handleStreamTrack(
             track = fallbackTrack;
         }
 
-        await recordStreamPlay(userId, track.id, track.title);
+        if (shouldRecordStreamPlay(req)) {
+            await recordStreamPlay(userId, track.id);
+        }
 
         if (canProxyPeer && federationPeer && track.remoteId) {
             const served = await proxyLibraryPeerStream({
@@ -1001,22 +1010,9 @@ export async function handleStreamTrack(
     }
 }
 
-async function recordStreamPlay(
-    userId: string,
-    trackId: string,
-    title: string,
-): Promise<void> {
-    const recent = await prisma.play.findFirst({
-        where: {
-            userId,
-            trackId,
-            playedAt: { gte: new Date(Date.now() - 30 * 1000) },
-        },
-        orderBy: { playedAt: "desc" },
-    });
-    if (recent) return;
-    await prisma.play.create({ data: { userId, trackId } });
-    logger.debug("[STREAM] Logged new play for track:", title);
+/** Clients that report heard plays themselves opt out of request counting. */
+function shouldRecordStreamPlay(req: Request<{ id: string }>): boolean {
+    return req.method !== "HEAD" && req.query.recordPlay !== "client";
 }
 
 async function resolveStreamQuality(

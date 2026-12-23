@@ -10,10 +10,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Continue from another device.** Open a music queue that you played on another device in the last 24 hours. Soundspan shows the track, position and any entries it must skip before it replaces the queue. It never changes the other device. Find it on the queue page, in the player’s Up Next panel and, while nothing is loaded, on Home.
+- `POST /api/plays` accepts a `playId`, so retries never duplicate a play or its scrobble. `POST /api/plays/{playId}/complete` marks a finished listen and scrobbles it once. A `playId` request can carry the original `playedAt` time.
+- `GET /api/library/tracks/{id}/stream` accepts `recordPlay=client` from clients that log their own plays.
 
 ### Changed
 
+- **Scrobbling from the web player.** Library and peer songs reach Last.fm and ListenBrainz. The player sends a now-playing update when a song starts and one scrobble after half the song or 4 minutes. Skipped TIDAL and YouTube Music songs are not scrobbled.
+
 ### Fixed
+
+- Play history counts a song once, when it is heard. Preloaded songs, reconnects and seeks add no plays. Repeating a song adds one play per repetition.
+- The stored play history keeps each song's title, artist and album after the track is deleted, a peer is removed or an unused streaming track is cleaned up.
+- `HEAD` requests to the stream endpoint record no play.
+- **Security.** The vibe provider and the All-in-One image ship transformers 5.27.1, which fixes CVE-2026-145808. Soundspan never runs the affected `transformers serve` command. The Prisma command-line tool resolves mysql2 3.27.0, which fixes CVE-2026-139877. Soundspan does not use MySQL.
 
 ## [2.8.0] - 2026-12-21
 

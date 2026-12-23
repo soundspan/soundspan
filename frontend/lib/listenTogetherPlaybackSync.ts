@@ -1,3 +1,4 @@
+import type { useAudioState } from "@/lib/audio-state-context";
 import type { ListenTogetherSessionSnapshot } from "@/lib/listen-together-session";
 
 const FOLLOWER_DRIFT_SEEK_THRESHOLD_SEC = 1.5;
@@ -111,4 +112,56 @@ export function computeCompensatedTargetMs(
         Math.max(maxCompensationMs, 0),
     );
     return Math.max(positionMs, 0) + compensationMs;
+}
+
+type QueuePosition = Pick<
+    ReturnType<typeof useAudioState>,
+    "queue" | "currentIndex"
+>;
+
+type QueueState = QueuePosition &
+    Pick<
+        ReturnType<typeof useAudioState>,
+        "setQueue" | "setCurrentIndex" | "selectQueueIndex"
+    >;
+
+/**
+ * Tells whether a group snapshot moved to another entry of the same queue.
+ * That entry is a new occurrence even if it holds the same song. In an edited
+ * queue the playing entry itself may have moved, so its index proves nothing.
+ */
+export function isSnapshotReselection(
+    previous: QueuePosition,
+    next: QueuePosition,
+): boolean {
+    return (
+        previous.currentIndex !== next.currentIndex &&
+        previous.queue.length === next.queue.length &&
+        previous.queue.every((item, index) => item.id === next.queue[index].id)
+    );
+}
+
+/**
+ * Follows a group move within the current queue. Rewinding the playing entry
+ * keeps its occurrence, for the host as well as for the followers.
+ */
+export function selectGroupEntry(
+    state: Pick<QueueState, "currentIndex"> &
+        Pick<QueueState, "setCurrentIndex" | "selectQueueIndex">,
+    index: number,
+): void {
+    if (index === state.currentIndex) state.setCurrentIndex(index);
+    else state.selectQueueIndex(index);
+}
+
+/** Applies the queue and index of an authoritative group snapshot. */
+export function applySnapshotQueue(
+    state: QueueState,
+    queue: QueuePosition["queue"],
+    currentIndex: number,
+): void {
+    const isReselection = isSnapshotReselection(state, { queue, currentIndex });
+    state.setQueue(queue);
+    if (isReselection) state.selectQueueIndex(currentIndex);
+    else state.setCurrentIndex(currentIndex);
 }

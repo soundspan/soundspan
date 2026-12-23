@@ -102,6 +102,8 @@ route file is intentionally incremental (per touched file), not a big-bang.
 | `backend/src/routes/playbackStateRequest.ts` | Playback save and continue request parsing; not a router |
 | `backend/src/routes/playlistImport.ts`     | `/api/import`                                                                                         |
 | `backend/src/routes/playlists.ts`          | `/api/playlists`                                                                                      |
+| `backend/src/routes/playRequest.ts`        | Play request validation; not a router                                                                 |
+| `backend/src/routes/playTarget.ts`         | Matches play requests to stored tracks; not a router                                                  |
 | `backend/src/routes/plays.ts`              | `/api/plays`                                                                                          |
 | `backend/src/routes/podcastEpisodeResponse.ts` | Episode playback headers and stream cleanup |
 | `backend/src/routes/podcastEpisodeStream.ts` | Subscriber checks and episode playback handlers |

@@ -188,4 +188,24 @@ describe("workers/queues", () => {
             { jobId: "job-1" },
         );
     });
+
+    it("logs a stalled scrobble without the user id that Bull appends", () => {
+        const { bullCtor, logger } = loadQueues("redis://cache.example:6379/0");
+        const index = bullCtor.mock.calls.findIndex(
+            ([name]: any[]) => name === "scrobble-forwarding",
+        );
+        const [, options] = bullCtor.mock.calls[index];
+        const data = { userId: "user-1", kind: "scrobble" };
+        const group = data[options.limiter.groupKey as keyof typeof data];
+        const stalledHandler = bullCtor.mock.results[
+            index
+        ].value.on.mock.calls.find((call: any[]) => call[0] === "stalled")?.[1];
+
+        stalledHandler({ id: `lastfm-scrobble-play-1:${group}`, data });
+
+        expect(logger.warn).toHaveBeenCalledWith(
+            "Bull job stalled (scrobble-forwarding)",
+            { jobId: "lastfm-scrobble-play-1" },
+        );
+    });
 });

@@ -1230,6 +1230,7 @@ test("a used player starts a continued queue at the saved position and keeps its
     });
     await act(async () => player.read().status.setCurrentTime(9));
     const queue = [track, older, track];
+    const selected = player.read().state.playOccurrence;
     await act(async () => {
         const restored = player.read().controls.restoreQueue({
             queue,
@@ -1242,6 +1243,7 @@ test("a used player starts a continued queue at the saved position and keeps its
     });
     const { state, progress, status, output } = player.read();
     assert.deepEqual(state.queue, queue);
+    assert.equal(state.playOccurrence, selected + 1);
     assert.equal(state.currentIndex, 2);
     assert.equal(state.currentTrack?.id, track.id);
     assert.equal(progress.currentTime, 87.5);
@@ -1354,4 +1356,46 @@ test("a queued pause cannot save under the next account", async () => {
     const saves = api.savePlaybackState.mock.callCount();
     await act(async () => slow.resolve(null));
     assert.equal(api.savePlaybackState.mock.callCount(), saves);
+});
+
+test("only selecting an entry starts a new occurrence of the current song", async () => {
+    await player.open("one");
+    const occurrence = () => player.read().state.playOccurrence;
+    await act(async () => player.read().controls.playTracks([older, track]));
+    const selected = occurrence();
+
+    await act(async () => player.read().controls.playNext(older));
+    await act(async () => player.read().controls.addToQueue(track));
+    await act(async () => player.read().controls.moveQueueItem(1, 2));
+    await act(async () => player.read().controls.removeFromQueue(3));
+    assert.equal(occurrence(), selected);
+
+    await act(async () => player.read().controls.playNow(older));
+    assert.equal(player.read().state.currentTrack?.id, older.id);
+    assert.equal(player.read().state.currentIndex, 1);
+    assert.notEqual(occurrence(), selected);
+
+    const replayed = occurrence();
+    await act(async () => player.read().controls.removeFromQueue(0));
+    assert.equal(player.read().state.currentIndex, 0);
+    assert.equal(occurrence(), replayed);
+});
+
+test("a group host keeps the occurrence on rewind and starts one on navigation", async (t) => {
+    await player.open("one");
+    await act(async () => player.read().controls.playTracks([track, track], 0));
+    const { socket } = await joinGroup(t);
+    t.mock.method(socket, "previous", async () => {});
+    t.mock.method(socket, "next", async () => {});
+    await act(async () => player.read().status.setCurrentTime(42));
+    const playing = player.read().state.playOccurrence;
+
+    await act(async () => player.read().controls.previous());
+    assert.equal(player.read().progress.currentTime, 0);
+    assert.equal(player.read().state.currentIndex, 0);
+    assert.equal(player.read().state.playOccurrence, playing);
+
+    await act(async () => player.read().controls.next());
+    assert.equal(player.read().state.currentIndex, 1);
+    assert.notEqual(player.read().state.playOccurrence, playing);
 });

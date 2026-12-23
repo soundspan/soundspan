@@ -2,6 +2,7 @@
 
 import {
     createContext,
+    useCallback,
     useContext,
     useState,
     useEffect,
@@ -141,6 +142,8 @@ interface AudioStateContextType {
     // Queue state (unified mixed-media queue: tracks + podcast episodes)
     queue: QueueItem[];
     currentIndex: number;
+    /** Changes each time a queue entry is selected to play, even the same song. */
+    playOccurrence: number;
     isShuffle: boolean;
     repeatMode: "off" | "one" | "all";
     isRepeat: boolean;
@@ -166,7 +169,10 @@ interface AudioStateContextType {
         type: SetStateAction<"track" | "audiobook" | "podcast" | null>,
     ) => void;
     setQueue: (queue: SetStateAction<QueueItem[]>) => void;
+    /** Follow the playing entry after a queue edit. */
     setCurrentIndex: (index: SetStateAction<number>) => void;
+    /** Select a queue entry to play. This starts a new occurrence. */
+    selectQueueIndex: (index: number) => void;
     setIsShuffle: (shuffle: SetStateAction<boolean>) => void;
     setRepeatMode: (mode: SetStateAction<"off" | "one" | "all">) => void;
     setShuffleIndices: (indices: SetStateAction<number[]>) => void;
@@ -277,6 +283,11 @@ function useStoredQueue(keys: PlaybackStorageKeys) {
     const [currentIndex, setCurrentIndex] = useState(() =>
         normalizeQueueIndex(readStorage(keys.CURRENT_INDEX), queue.length),
     );
+    const [playOccurrence, setPlayOccurrence] = useState(0);
+    const selectQueueIndex = useCallback((index: number) => {
+        setCurrentIndex(index);
+        setPlayOccurrence((previous) => previous + 1);
+    }, []);
     const [isShuffle, setIsShuffle] = useState(
         () => readStorage(keys.IS_SHUFFLE) === "true",
     );
@@ -286,10 +297,12 @@ function useStoredQueue(keys: PlaybackStorageKeys) {
             setQueue,
             currentIndex,
             setCurrentIndex,
+            playOccurrence,
+            selectQueueIndex,
             isShuffle,
             setIsShuffle,
         }),
-        [queue, currentIndex, isShuffle],
+        [queue, currentIndex, playOccurrence, selectQueueIndex, isShuffle],
     );
 }
 

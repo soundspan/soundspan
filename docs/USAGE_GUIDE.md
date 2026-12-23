@@ -138,7 +138,11 @@ Scrobbling sends the music you play in soundspan to your listening-history servi
 
 Once connected, each service has its own on/off toggle, so you can pause forwarding without disconnecting. `Disconnect` removes the stored credential.
 
-What gets sent: finished tracks (scrobbles) and now-playing updates, for music you play in the app or through a connected Subsonic client. Scrobbling never delays or blocks playback — if a service is down, deliveries retry in the background and are dropped after repeated failures. If a service rejects your stored credential, the connection is switched off and you are asked to reconnect.
+What gets sent from the web player: a now-playing update when a song starts, and a scrobble when you finish listening to it. A song counts as finished when it is longer than 30 seconds and you heard at least half of it, or 4 minutes of a long one. Skipped songs stay in your soundspan history but are not scrobbled. Skipping ahead inside a song does not count as listening. This covers your library, songs from connected servers, TIDAL, and YouTube Music. Podcasts and audiobooks are never sent. In a Listen Together group, each member's own plays go to their own accounts.
+
+Connected Subsonic clients send plays too. The client decides when a song counts as finished.
+
+Scrobbling never delays or blocks playback — if a service is down, finished scrobbles retry in the background and are dropped after repeated failures. A now-playing update that fails is dropped without a retry. If a service rejects your stored credential, the connection is switched off and you are asked to reconnect.
 
 ## Social and History
 

@@ -673,18 +673,31 @@ model TranscodedFile {
 }
 
 model Play {
-  id             String        @id @default(cuid())
-  userId         String
-  trackId        String?
-  trackTidalId   String?
-  trackYtMusicId String?
-  playedAt       DateTime      @default(now())
-  source         ListenSource  @default(LIBRARY)
-  track          Track?        @relation(fields: [trackId], references: [id], onDelete: SetNull)
-  trackTidal     TrackTidal?   @relation(fields: [trackTidalId], references: [id], onDelete: SetNull)
-  trackYtMusic   TrackYtMusic? @relation(fields: [trackYtMusicId], references: [id], onDelete: SetNull)
-  user           User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id               String        @id @default(cuid())
+  userId           String
+  trackId          String?
+  trackTidalId     String?
+  trackYtMusicId   String?
+  playedAt         DateTime      @default(now())
+  source           ListenSource  @default(LIBRARY)
+  /// Client-generated UUID that makes recording this play idempotent for the user
+  clientPlayId     String?
+  /// Set once, when the play qualifies as a finished listen
+  completedAt      DateTime?
+  /// Track identity at record time: library:<Track.id>, tidal:<tidalId> or
+  /// ytmusic:<videoId>. Survives removal of the referenced track. A repeat with the
+  /// same client id must name the same key.
+  recordedTrackKey String?
+  /// Track metadata at record time; survives removal of the referenced track
+  recordedTitle    String?
+  recordedArtist   String?
+  recordedAlbum    String?
+  track            Track?        @relation(fields: [trackId], references: [id], onDelete: SetNull)
+  trackTidal       TrackTidal?   @relation(fields: [trackTidalId], references: [id], onDelete: SetNull)
+  trackYtMusic     TrackYtMusic? @relation(fields: [trackYtMusicId], references: [id], onDelete: SetNull)
+  user             User          @relation(fields: [userId], references: [id], onDelete: Cascade)
 
+  @@unique([userId, clientPlayId])
   @@index([userId, playedAt])
   @@index([trackId])
   @@index([trackTidalId])
