@@ -3,8 +3,13 @@ import { after, afterEach, beforeEach, mock, test } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { act, createElement, useEffect, type ReactNode } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { toast } from "sonner";
-import type { StationBatch, StationBatchRequest } from "../../lib/api/station";
+import type {
+    StationBatch,
+    StationBatchRequest,
+    StationSettings,
+} from "../../lib/api/station";
 import {
     readPendingTrackStart,
     settlePendingTrackStart,
@@ -41,6 +46,14 @@ let answer: () => Promise<Reply> = async () => reply([]);
 const next = mock.fn((_request: StationBatchRequest, _signal: AbortSignal) =>
     answer(),
 );
+/** Tuning on the server. Another device can change it. */
+let stored: StationSettings = {
+    familiarity: 50,
+    energy: null,
+    sources: "LIBRARY",
+};
+let readSettings = async () => stored;
+const saves: StationSettings[] = [];
 const vibe = mock.fn(async (_id: string) => ({ tracks: songs("vibe", 2) }));
 const api = {
     captureSession: () => {
@@ -55,6 +68,12 @@ const api = {
     getPodcast: async () => null,
     getVibeSimilarTracks: vibe,
     getNextStationTracks: next,
+    getStationSettings: () => readSettings(),
+    saveStationSettings: async (settings: StationSettings) => {
+        saves.push(settings);
+        stored = settings;
+        return settings;
+    },
 };
 const notices: string[] = [];
 // sonner ships separate CJS and ESM builds, so patch the shared object.
@@ -82,7 +101,11 @@ async function createStation() {
         await import("../../lib/station/station-context");
     const { StationGroupGuard } =
         await import("../../lib/station/StationGroupGuard");
-    const root = createRoot(document.createElement("div"));
+    const { StationTuning } =
+        await import("../../features/station/components/StationTuning");
+    const client = new QueryClient();
+    const container = document.createElement("div");
+    const root = createRoot(container);
     const useSnapshot = () => ({
         state: useAudioState(),
         controls: useAudioControls(),
@@ -113,10 +136,16 @@ async function createStation() {
                 createElement(Probe, { key: "probe" }),
             ],
         );
-    const render = () =>
+    const render = (extra?: ReactNode) =>
         act(async () =>
             root.render(
                 nest(
+                    (children) =>
+                        createElement(
+                            QueryClientProvider,
+                            { client },
+                            children,
+                        ),
                     (children) =>
                         createElement(
                             AudioStateProvider,
@@ -128,7 +157,12 @@ async function createStation() {
                     (children) =>
                         createElement(AudioControlsProvider, null, children),
                     (children) =>
-                        createElement(StationProvider, null, children),
+                        createElement(
+                            StationProvider,
+                            { userId: "alice" },
+                            children,
+                            extra,
+                        ),
                 ),
             ),
         );
@@ -137,7 +171,17 @@ async function createStation() {
         return probe.current;
     };
     await render();
-    return { read, render, unmount: () => act(async () => root.unmount()) };
+    return {
+        read,
+        render,
+        container,
+        showTuning: () =>
+            render(createElement(StationTuning, { userId: "alice" })),
+        unmount: async () => {
+            await act(async () => root.unmount());
+            client.clear();
+        },
+    };
 }
 
 let view: Awaited<ReturnType<typeof createStation>>;
@@ -178,6 +222,8 @@ beforeEach(async () => {
     session += 1;
     group.isInGroup = false;
     notices.length = 0;
+    saves.length = 0;
+    stored = { familiarity: 50, energy: null, sources: "LIBRARY" };
     vibe.mock.resetCalls();
     next.mock.resetCalls();
     answer = async () => reply([]);
@@ -526,6 +572,59 @@ test("the station follows a source change from another device", async () => {
     assert.equal(status(), "playing");
     await settle();
     assert.equal(next.mock.callCount(), 1);
+});
+
+test("the controls show the source in use, and the next save keeps it", async () => {
+    await view.showTuning();
+    await settle();
+    const pressed = (label: string) =>
+        Array.from(view.container.querySelectorAll("button"))
+            .find((node) => node.textContent === label)
+            ?.getAttribute("aria-pressed") === "true";
+    const slide = (value: number) =>
+        act(async () => {
+            const input = view.container.querySelector("input");
+            assert.ok(input);
+            Object.getOwnPropertyDescriptor(
+                HTMLInputElement.prototype,
+                "value",
+            )?.set?.call(input, String(value));
+            input.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+    await startLibraryStation();
+    assert.equal(pressed("My library"), true);
+    // Another device saves All sources while a slider edit is pending here.
+    stored = { ...stored, sources: "ALL" };
+    answer = async () => reply(remote, { sources: "ALL" });
+    await slide(80);
+    await skip(1);
+    assert.equal(pressed("All sources"), true);
+    assert.equal(view.container.querySelector("input")?.value, "80");
+    await act(async () => void (await wait(600)));
+    assert.deepEqual(saves, [
+        { familiarity: 20, energy: null, sources: "ALL" },
+    ]);
+});
+
+test("a slow first settings read cannot bring back the old source", async () => {
+    const old = { ...stored };
+    let finish: (settings: StationSettings) => void = () => {};
+    readSettings = () =>
+        new Promise((resolve) => {
+            finish = resolve;
+        });
+    await view.showTuning();
+    readSettings = async () => stored;
+    // Another device saves All sources before the first read returns.
+    stored = { ...stored, sources: "ALL" };
+    answer = async () => reply(remote, { sources: "ALL" });
+    await run(({ station }) => station.start());
+    await act(async () => finish(old));
+    await settle();
+    const all = Array.from(view.container.querySelectorAll("button")).find(
+        (node) => node.textContent === "All sources",
+    );
+    assert.equal(all?.getAttribute("aria-pressed"), "true");
 });
 
 for (const [name, tracks] of [

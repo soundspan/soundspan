@@ -65,7 +65,7 @@ Each level only fills places that the levels before it left open.
 - A start waits for tuning edits that are not saved yet. When the tuning changes while the first batch loads, the player discards the batch and asks again before it plays.
 - The queue keeps the 50 newest played station songs. The session remembers older ones, up to 200, for the next requests.
 - Switching to `LIBRARY` also removes the played remote songs of the station, so a new shuffle cannot bring them back. The current one leaves when playback moves on.
-- Each batch names the source setting that the server applied. The session follows it, because another device can change it. A batch without a usable song counts as a failed refill.
+- Each batch names the source setting that the server applied. The session follows it, because another device can change it. The Radio controls show it too, and unsaved edits stay. A batch without a usable song counts as a failed refill, unless the server reports exhaustion.
 - A tuning change replaces station songs that did not play. The current song and songs the listener queued stay. A song that the listener queues loses the station id.
 - A refill keeps the play occurrence, so it never starts a second play of the current song. When one song follows itself, the second entry plays from the beginning and counts as its own play.
 - Replies are dropped after a tuning, queue or account change.

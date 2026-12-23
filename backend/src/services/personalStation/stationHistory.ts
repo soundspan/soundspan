@@ -4,7 +4,12 @@
  */
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../../utils/db";
-import { providerIdentityKeys, trackIdentityKeys } from "./recordingIdentity";
+import {
+    providerIdentityKeys,
+    trackIdentityKeys,
+    type ProviderIdentityRow,
+    type TrackIdentityRow,
+} from "./recordingIdentity";
 import { STATION_RECENT_WINDOW_MS } from "./stationRanker";
 import type { StationHistory } from "./stationTypes";
 
@@ -75,6 +80,21 @@ async function loadServed(
         loadServedTidal(idsFrom(refs, "tidal")),
         loadServedYouTube(idsFrom(refs, "youtube")),
     ]);
+    return matchServed(refs, { library, tidal, youtube });
+}
+
+/** Stored rows of the reported queue items. */
+export interface ServedRows {
+    library: readonly TrackIdentityRow[];
+    tidal: readonly (ProviderIdentityRow & { tidalId: number })[];
+    youtube: readonly (ProviderIdentityRow & { videoId: string })[];
+}
+
+/** Recording identities in the order of the queue. Unknown items are skipped. */
+export function matchServed(
+    refs: readonly StationTrackRef[],
+    { library, tidal, youtube }: ServedRows,
+): string[][] {
     const keys = new Map<string, string[]>([
         ...library.map(
             (row) => [`library:${row.id}`, trackIdentityKeys(row)] as const,
@@ -115,7 +135,25 @@ async function loadRecentPlays(
             trackYtMusic: { select: { id: true, mappings: providerMappings } },
         },
     });
-    return plays.map(({ playedAt, track, trackTidal, trackYtMusic }) => ({
+    return plays.map(toHeardPlay);
+}
+
+/** One stored play and the row that it names. */
+export interface PlayRow {
+    playedAt: Date;
+    track: TrackIdentityRow | null;
+    trackTidal: ProviderIdentityRow | null;
+    trackYtMusic: ProviderIdentityRow | null;
+}
+
+/** Describe a play by its recording. A removed row leaves no identity. */
+export function toHeardPlay({
+    playedAt,
+    track,
+    trackTidal,
+    trackYtMusic,
+}: PlayRow): StationHistory["plays"][number] {
+    return {
         playedAt: playedAt.getTime(),
         keys: [
             ...(track ? trackIdentityKeys(track) : []),
@@ -124,7 +162,7 @@ async function loadRecentPlays(
                 ? providerIdentityKeys("youtube", trackYtMusic)
                 : []),
         ],
-    }));
+    };
 }
 
 /** Load what the station must not repeat yet. */

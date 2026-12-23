@@ -48,6 +48,44 @@ function toProviderCandidate(
 }
 
 /**
+ * Pick rows at random. Songs the listener heard or queued recently only fill
+ * places that stay open.
+ */
+export function sampleProviderRows(
+    rows: readonly RemoteLibraryTrack[],
+    recentKeys: ReadonlySet<string>,
+    take: number,
+    rng: () => number,
+): RemoteLibraryTrack[] {
+    const isRecent = (row: RemoteLibraryTrack) =>
+        hasAnyKey({ keys: keysOf(row) }, recentKeys);
+    const open = sampleUniform(
+        rows.filter((row) => !isRecent(row)),
+        take,
+        rng,
+    );
+    const recent = sampleUniform(
+        rows.filter(isRecent),
+        take - open.length,
+        rng,
+    );
+    return [...open, ...recent];
+}
+
+/** Player payloads and candidates of the rows that can stream. */
+export function toProviderLane(
+    rows: readonly HydratedRemoteLibraryTrack[],
+): ProviderLane {
+    const lane: ProviderLane = { candidates: [], payloads: new Map() };
+    for (const row of rows.filter(isStreamable)) {
+        const payload = toLibraryRemoteTrack(row);
+        lane.payloads.set(payload.id, payload);
+        lane.candidates.push(toProviderCandidate(row, payload));
+    }
+    return lane;
+}
+
+/**
  * Sample liked TIDAL and YouTube Music songs of connected providers. Songs
  * the listener heard or queued recently only fill places that stay open.
  */
@@ -61,24 +99,6 @@ export async function loadProviderLane(
         // A copy on an offline peer cannot replace a song that can play.
         counterpart: trackPlayableNowWhere(config.features.federation),
     });
-    const isRecent = (row: RemoteLibraryTrack) =>
-        hasAnyKey({ keys: keysOf(row) }, recentKeys);
-    const open = sampleUniform(
-        tracks.filter((row) => !isRecent(row)),
-        take,
-        rng,
-    );
-    const recent = sampleUniform(
-        tracks.filter(isRecent),
-        take - open.length,
-        rng,
-    );
-    const hydrated = await hydrateRemoteLibraryTracks([...open, ...recent]);
-    const lane: ProviderLane = { candidates: [], payloads: new Map() };
-    for (const row of hydrated.filter(isStreamable)) {
-        const payload = toLibraryRemoteTrack(row);
-        lane.payloads.set(payload.id, payload);
-        lane.candidates.push(toProviderCandidate(row, payload));
-    }
-    return lane;
+    const sampled = sampleProviderRows(tracks, recentKeys, take, rng);
+    return toProviderLane(await hydrateRemoteLibraryTracks(sampled));
 }

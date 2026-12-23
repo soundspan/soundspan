@@ -67,6 +67,36 @@ export interface StationPool {
     recordings: RecordingResolver;
 }
 
+/** Reads behind the pool. Each lane returns at most the requested size. */
+export interface StationPoolReaders {
+    liked: typeof loadLikedLane;
+    mostPlayed: typeof loadMostPlayedLane;
+    recent: typeof loadRecentLane;
+    taste: typeof loadTasteLane;
+    unplayed: typeof loadUnplayedLane;
+    leastPlayed: typeof loadLeastPlayedLane;
+    providers: typeof loadProviderLane;
+    randomPages: typeof randomTrackPages;
+    createResolver: () => RecordingResolver;
+    withoutDisliked: (
+        userId: string,
+        candidates: readonly StationCandidate[],
+    ) => Promise<StationCandidate[]>;
+}
+
+const databaseReaders: StationPoolReaders = {
+    liked: loadLikedLane,
+    mostPlayed: loadMostPlayedLane,
+    recent: loadRecentLane,
+    taste: loadTasteLane,
+    unplayed: loadUnplayedLane,
+    leastPlayed: loadLeastPlayedLane,
+    providers: loadProviderLane,
+    randomPages: randomTrackPages,
+    createResolver: createRecordingResolver,
+    withoutDisliked,
+};
+
 async function orWhenFailed<T>(
     source: StationOptionalSource,
     read: Promise<T>,
@@ -84,6 +114,7 @@ async function orWhenFailed<T>(
 
 function loadProviders(
     input: StationPoolInput,
+    readers: StationPoolReaders,
     recentKeys: ReadonlySet<string>,
 ): Promise<ProviderLane> {
     const none: ProviderLane = { candidates: [], payloads: new Map() };
@@ -91,7 +122,7 @@ function loadProviders(
     if (scope.sources !== "ALL") return Promise.resolve(none);
     return orWhenFailed(
         "providers",
-        loadProviderLane(scope.userId, recentKeys, LANE_SIZE.providers, rng),
+        readers.providers(scope.userId, recentKeys, LANE_SIZE.providers, rng),
         none,
         input,
     );
@@ -99,15 +130,16 @@ function loadProviders(
 
 async function loadLibraryLanes(
     input: StationPoolInput,
+    readers: StationPoolReaders,
 ): Promise<StationCandidate[]> {
     const { scope, rng } = input;
     const lanes = await Promise.all([
-        loadLikedLane(scope, LANE_SIZE.liked, rng),
-        loadMostPlayedLane(scope, LANE_SIZE.mostPlayed),
-        loadRecentLane(scope, LANE_SIZE.recent),
-        orWhenFailed("taste", loadTasteLane(scope, LANE_SIZE.taste), [], input),
-        loadUnplayedLane(scope, LANE_SIZE.unplayed, rng),
-        loadLeastPlayedLane(scope, LANE_SIZE.leastPlayed),
+        readers.liked(scope, LANE_SIZE.liked, rng),
+        readers.mostPlayed(scope, LANE_SIZE.mostPlayed),
+        readers.recent(scope, LANE_SIZE.recent),
+        orWhenFailed("taste", readers.taste(scope, LANE_SIZE.taste), [], input),
+        readers.unplayed(scope, LANE_SIZE.unplayed, rng),
+        readers.leastPlayed(scope, LANE_SIZE.leastPlayed),
     ]);
     return lanes.flat();
 }
@@ -115,13 +147,14 @@ async function loadLibraryLanes(
 /** Merge new rows into the pool and drop every disliked recording. */
 async function admit(
     userId: string,
+    readers: StationPoolReaders,
     pool: StationPool,
     rows: readonly StationCandidate[],
 ): Promise<StationPool> {
     const { candidates, suppressedIds } = mergeRecordings(
         await pool.recordings.resolve([...pool.candidates, ...rows]),
     );
-    const allowed = await withoutDisliked(userId, candidates);
+    const allowed = await readers.withoutDisliked(userId, candidates);
     return {
         ...pool,
         candidates: allowed.slice(0, STATION_POOL_LIMIT),
@@ -138,18 +171,19 @@ interface TopUp {
 /** Add random library pages until the pool is good enough or nothing is left. */
 async function topUp(
     input: StationPoolInput,
+    readers: StationPoolReaders,
     start: StationPool,
     { where, maxPages, isEnough }: TopUp,
 ): Promise<StationPool> {
     let pool = start;
     if (isEnough(pool)) return pool;
-    const pages = randomTrackPages(
+    const pages = readers.randomPages(
         where,
         { size: FALLBACK_PAGE_SIZE, maxPages, lane: "fresh" },
         input.rng,
     );
     for await (const rows of pages) {
-        pool = await admit(input.scope.userId, pool, rows);
+        pool = await admit(input.scope.userId, readers, pool, rows);
         if (isEnough(pool)) break;
     }
     return pool;
@@ -158,6 +192,7 @@ async function topUp(
 /** Load, merge and top up the candidates of one refill. */
 export async function buildStationPool(
     input: StationPoolInput,
+    readers: StationPoolReaders = databaseReaders,
 ): Promise<StationPool> {
     const { scope, history, limit } = input;
     const recentKeys = new Set([
@@ -167,20 +202,21 @@ export async function buildStationPool(
     const usable = (pool: StationPool) =>
         pool.candidates.filter((track) => !hasAnyKey(track, recentKeys)).length;
     const [library, providers] = await Promise.all([
-        loadLibraryLanes(input),
-        loadProviders(input, recentKeys),
+        loadLibraryLanes(input, readers),
+        loadProviders(input, readers, recentKeys),
     ]);
     const lanes = await admit(
         scope.userId,
+        readers,
         {
             candidates: [],
             payloads: providers.payloads,
             suppressedIds: new Set(),
-            recordings: createRecordingResolver(),
+            recordings: readers.createResolver(),
         },
         [...library, ...providers.candidates],
     );
-    const fresh = await topUp(input, lanes, {
+    const fresh = await topUp(input, readers, lanes, {
         where: scope.open,
         maxPages: FALLBACK_MAX_PAGES,
         isEnough: (pool) => usable(pool) >= limit * POOL_DEPTH,
@@ -188,7 +224,7 @@ export async function buildStationPool(
     // Too few usable tracks: add recent ones, so that a small library repeats
     // after the longest possible gap.
     if (usable(fresh) >= limit) return fresh;
-    return topUp(input, fresh, {
+    return topUp(input, readers, fresh, {
         where: scope.allowed,
         maxPages: FALLBACK_MAX_PAGES,
         isEnough: (pool) => pool.candidates.length >= STATION_POOL_LIMIT,

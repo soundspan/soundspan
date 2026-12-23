@@ -306,8 +306,15 @@
                 "backend_route": ["stationRuntime.test.ts"],
                 "backend_contract": [
                     "personalStationPostgres.integration.test.ts",
+                    "personalStation.test.ts",
+                    "recordingLinks.test.ts",
                     "stationCandidates.test.ts",
+                    "stationDislikes.test.ts",
                     "stationEvaluation.test.ts",
+                    "stationHistory.test.ts",
+                    "stationLibrary.test.ts",
+                    "stationPool.test.ts",
+                    "stationProviders.test.ts",
                     "stationRanker.test.ts",
                     "stationMetrics.test.ts"
                 ],
@@ -1222,6 +1229,11 @@
                     "statisticsPeriod.test.ts",
                     "listeningTrend.test.ts",
                     "recordingRanking.test.ts",
+                    "catalogLinks.test.ts",
+                    "copyPlays.test.ts",
+                    "playableTracks.test.ts",
+                    "recordingCopyMapping.test.ts",
+                    "statisticsResponse.test.ts",
                     "listeningInsights.test.ts",
                     "listeningStatisticsPostgres.integration.test.ts",
                     "listeningStatistics.scale.integration.test.ts"
