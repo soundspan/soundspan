@@ -1185,6 +1185,7 @@ mock.module("sonner", {
             error: (message: string) => {
                 toastErrors.push(message);
             },
+            info: () => {},
         },
     },
 });
@@ -3665,7 +3666,8 @@ async function installDeviceFiles(t: TestContext, savedIds: string[]) {
         return sourceOf(id);
     });
     t.mock.method(deviceFileUrls, "reject", (id: string) => saved.delete(id));
-    // The components load the CommonJS build, which module mocks miss.
+    // The components load the CommonJS build. Older Node 24 releases do not
+    // apply module mocks to it, newer ones do. This works with both.
     const { toast } = createRequire(import.meta.url)(
         "sonner",
     ) as typeof import("sonner");
