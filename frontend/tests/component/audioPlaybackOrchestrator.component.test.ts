@@ -3696,9 +3696,10 @@ test("a second seek before Howler resumes keeps the time heard afterward", async
 test("seeks on a paused song add no listening time", async () => {
     await startFrozenPlayback();
     playSeconds(1, 5);
+    seekInsideHowler(5, 10);
     engine.playing = false;
     engine.emit("pause");
-    seekInsideHowler(5, 20);
+    seekInsideHowler(10, 20);
     seekInsideHowler(20, 60);
     mock.timers.tick(120_000);
     engine.actualCurrentTime = 180;

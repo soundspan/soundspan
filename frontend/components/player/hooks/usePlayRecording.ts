@@ -143,7 +143,7 @@ export function usePlayRecording({
             observePosition(audioEngine.getActualCurrentTime());
         // Howler pauses HTML audio inside a seek and resumes it later without a
         // play event. Playback therefore goes on through any number of seeks
-        // until a real pause.
+        // until a real pause or a new source.
         let continuesAfterSeek = false;
         const onLeave = () => {
             continuesAfterSeek ||= audioEngine.isPlaying();
@@ -152,6 +152,9 @@ export function usePlayRecording({
         const onPause = () => {
             continuesAfterSeek = false;
             playTracker.observe(sampleLeft());
+        };
+        const onLoad = () => {
+            continuesAfterSeek = false;
         };
         const onSeek: AudioEngineEventHandler<"seek"> = (payload) =>
             playTracker.observe({
@@ -162,12 +165,14 @@ export function usePlayRecording({
             });
 
         audioEngine.on("timeupdate", onPosition);
+        audioEngine.on("load", onLoad);
         audioEngine.on("play", onPlay);
         audioEngine.on("pause", onPause);
         audioEngine.on("positionleave", onLeave);
         audioEngine.on("seek", onSeek);
         return () => {
             audioEngine.off("timeupdate", onPosition);
+            audioEngine.off("load", onLoad);
             audioEngine.off("play", onPlay);
             audioEngine.off("pause", onPause);
             audioEngine.off("positionleave", onLeave);
