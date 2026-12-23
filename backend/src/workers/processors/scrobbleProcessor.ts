@@ -47,7 +47,10 @@ export async function processScrobble(
     }
     const data = parsed.data;
     try {
-        await submitScrobbleJob(data);
+        if ((await submitScrobbleJob(data)) === "superseded") {
+            recordScrobbleOutcome(data.service, "dropped");
+            return "dropped";
+        }
         recordScrobbleOutcome(data.service, "submitted");
         return "submitted";
     } catch (error: unknown) {

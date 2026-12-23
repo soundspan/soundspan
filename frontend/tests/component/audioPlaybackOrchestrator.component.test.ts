@@ -3253,6 +3253,7 @@ const playSeconds = (fromSec: number, toSec: number): void => {
     for (let sec = fromSec; sec <= toSec; sec += 1) {
         mock.timers.tick(1_000);
         engine.currentTime = sec;
+        engine.actualCurrentTime = sec;
         engine.emit("timeupdate", { timeSec: sec });
     }
 };
@@ -3449,7 +3450,8 @@ test("a late start report carries its start time and cannot replace a newer song
     logPlayFailures = 1;
     renderOrchestrator();
     await loadAndPlay(0, 1);
-    const startedAt = new Date(Date.now()).toISOString();
+    // The first position came one second before the start was recognized.
+    const startedAt = new Date(Date.now() - 1_000).toISOString();
 
     audioState.currentTrack = audioState.queue[1] as Track;
     audioState.currentIndex = 1;
@@ -3570,3 +3572,64 @@ for (const path of ["end event", "foreground recovery"] as const) {
         assert.deepEqual(apiCalls.completePlay, [apiCalls.logPlay[0].playId]);
     });
 }
+
+test("a song paused and resumed on the lock screen completes at its end", async () => {
+    mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });
+    playbackState.isPlaying = true;
+    engine.duration = 210;
+    renderOrchestrator();
+    await loadAndPlay(0, 20);
+    const freeze = (seconds: number) => {
+        mock.timers.tick(seconds * 1_000);
+        engine.actualCurrentTime += seconds;
+    };
+
+    freeze(50);
+    engine.playing = false;
+    engine.emit("pause");
+    mock.timers.tick(600_000);
+    await flushAsync();
+    assert.equal(apiCalls.completePlay.length, 0);
+
+    engine.playing = true;
+    engine.emit("play");
+    freeze(140);
+    engine.playing = false;
+    engine.emit("end");
+    await flushAsync();
+
+    assert.deepEqual(apiCalls.completePlay, [apiCalls.logPlay[0].playId]);
+});
+
+test("a song first recognized at its end is reported once, as finished", async () => {
+    mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });
+    playbackState.isPlaying = true;
+    engine.duration = 210;
+    renderOrchestrator();
+    await loadAndPlay(0, 0);
+    const startedAt = new Date().toISOString();
+    mock.timers.tick(210_000);
+    engine.playing = false;
+    engine.emit("end");
+    await flushAsync();
+
+    assert.equal(apiCalls.logPlay.length, 1);
+    assert.equal(apiCalls.logPlay[0].playedAt, startedAt);
+    assert.equal(apiCalls.logPlay[0].completed, true);
+    assert.equal(apiCalls.completePlay.length, 0);
+});
+
+test("a pause credits the progress made while the screen was locked", async () => {
+    mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });
+    playbackState.isPlaying = true;
+    engine.duration = 210;
+    renderOrchestrator();
+    await loadAndPlay(0, 40);
+    mock.timers.tick(70_000);
+    engine.actualCurrentTime = 110;
+    engine.playing = false;
+    engine.emit("pause");
+    await flushAsync();
+
+    assert.deepEqual(apiCalls.completePlay, [apiCalls.logPlay[0].playId]);
+});
