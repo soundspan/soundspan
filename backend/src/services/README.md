@@ -154,6 +154,7 @@ WARNING: Station pools are private to one listener. Do not store them in `librar
 | `backend/src/services/libraryRadioBuilder.ts` | Core |
 | `backend/src/services/libraryRadioCache.ts` | Shared, listener-independent radio pools and genre and decade aggregates in Redis |
 | `backend/src/services/libraryRadioGenreCandidates.ts` | Genre station predicates and candidate pools shared with listener taste |
+| `backend/src/services/libraryRadioRandomSample.ts` | Pivot sampling over the indexed random track key |
 | `backend/src/services/libraryRadioStationSelection.ts` | Shared Quick Start, genre, and decade radio selection |
 | `backend/src/services/libraryRadioTrackResponse.ts` | Library-radio playback response mapping |
 | `backend/src/services/libraryOrphanCleanup.ts` | Deletes non-CATALOG library parents after their final track row is purged |
@@ -233,6 +234,8 @@ WARNING: Station pools are private to one listener. Do not store them in `librar
 | `backend/src/services/outboundUrlSafety.ts` | Core |
 | `backend/src/services/personalStation/` | Private continuous station: tuning, candidate pool, ranking and fallback. See [Personal station](#personal-station) |
 | `backend/src/services/pinnedLookup.ts` | Per-connection DNS lookup restricted to one host and its approved addresses |
+| `backend/src/services/playRecorder.ts` | Only writer of `Play` rows: metadata snapshots, idempotent plays, single-scrobble completion |
+| `backend/src/services/playTrackKey.ts` | Track identity stored with each play |
 | `backend/src/services/playlistImportErrors.ts` | Safe diagnostics for playlist imports |
 | `backend/src/services/playlistImportPreview.ts` | Shared playlist preview schema and source counts |
 | `backend/src/services/playlistImportService.ts` | Playlist matching and import |
@@ -329,6 +332,7 @@ WARNING: Station pools are private to one listener. Do not store them in `librar
 | `backend/src/services/umapProjection.ts` | Core |
 | `backend/src/services/unifiedTrackResponse.ts` | Core |
 | `backend/src/services/userDeletion.ts` | Transactional deletion reservation, last-admin guards, and marker cancellation |
+| `backend/src/services/vibeAlchemyBlend.ts` | Pure vector math that blends "more" and "less" alchemy seeds into one query |
 | `backend/src/services/vibeAnalysisCleanup.ts` | Core |
 | `backend/src/services/vibeCalibration.ts` | Vibe distance calibration |
 | `backend/src/services/vibeEmbedJobs.ts` | Provider-backed audio embedding job lifecycle |

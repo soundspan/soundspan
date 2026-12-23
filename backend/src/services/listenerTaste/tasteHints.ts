@@ -7,6 +7,7 @@
  * that can acquire music.
  */
 import { Prisma } from "@prisma/client";
+import pLimit from "p-limit";
 import { config } from "../../config";
 import { prisma } from "../../utils/db";
 import {
@@ -24,19 +25,26 @@ import {
 } from "../libraryRadioGenreCandidates";
 import { buildTrackPreferenceScoreMapForUser } from "../libraryTrackPreferences";
 import { sampleUniform } from "../artistSlotAllocation";
+import { sampleTrackIds } from "../libraryRadioRandomSample";
+import { TRACK_DISLIKE_ENTITY_TYPE } from "../trackPreference";
 import { loadArtistsForSavedRows } from "./playableArtists";
+import { readSavedChoices } from "./savedChoices";
 import {
+    MAX_PREFERRED_ARTISTS,
+    MAX_PREFERRED_GENRES,
     resolveSavedArtists,
     TASTE_HISTORY_LIMIT,
     tasteHintWeight,
 } from "./tastePolicy";
 import { composeTasteSelection, type TasteCandidate } from "./tasteSelection";
 
-/** Tracks read for all chosen artists together. */
-const MAX_ARTIST_CANDIDATES = 5_000;
-/** Genre pools read per selection. Each one scans the tag columns. */
-const MAX_GENRE_LANES = 6;
-/** Candidates kept per lane, as a multiple of the requested size. */
+/** Artists sampled at the same time. */
+const ARTIST_READ_CONCURRENCY = 4;
+/** Genre pools normally read per selection. Each one scans the tag columns. */
+const USUAL_GENRE_LANES = 6;
+/** Dislikes excluded inside the artist query. PostgreSQL limits bound values. */
+const MAX_EXCLUDED_DISLIKES = 30_000;
+/** Tracks sampled per artist, as a multiple of the requested size. */
 const LANE_DEPTH = 2;
 
 /** The choices that steer a selection. */
@@ -56,20 +64,9 @@ async function countDistinctPlayedTracks(
     userId: string,
 ): Promise<number> {
     const rows = await client.play.groupBy({
-        by: ["trackId", "trackTidalId", "trackYtMusicId"],
-        where: {
-            userId,
-            OR: [
-                { trackId: { not: null } },
-                { trackTidalId: { not: null } },
-                { trackYtMusicId: { not: null } },
-            ],
-        },
-        orderBy: [
-            { trackId: "asc" },
-            { trackTidalId: "asc" },
-            { trackYtMusicId: "asc" },
-        ],
+        by: ["recordedTrackKey"],
+        where: { userId, recordedTrackKey: { not: null } },
+        orderBy: { recordedTrackKey: "asc" },
         take: TASTE_HISTORY_LIMIT,
     });
     return rows.length;
@@ -80,18 +77,8 @@ export async function loadTasteHints(
     userId: string,
     client: RadioSelectionClient = prisma,
 ): Promise<TasteHints> {
-    const [rows, genres, played] = await Promise.all([
-        client.listenerArtistPreference.findMany({
-            where: { userId },
-            orderBy: { position: "asc" },
-        }),
-        client.listenerGenrePreference.findMany({
-            where: { userId },
-            orderBy: { position: "asc" },
-            select: { genre: true },
-        }),
-        countDistinctPlayedTracks(client, userId),
-    ]);
+    const { artists: rows, genres } = await readSavedChoices(client, userId);
+    const played = await countDistinctPlayedTracks(client, userId);
     const playable = await loadArtistsForSavedRows(client, rows);
     return {
         artistIds: resolveSavedArtists(rows, playable).flatMap(({ artist }) =>
@@ -112,48 +99,55 @@ export function selectableTrackWhere(
     };
 }
 
-async function loadArtistLanes(
-    client: RadioSelectionClient,
-    artistIds: string[],
-    includePeers: boolean,
-): Promise<string[][]> {
-    if (artistIds.length === 0) return [];
-    const rows = await client.track.findMany({
-        where: {
-            ...selectableTrackWhere(includePeers),
-            album: {
-                ...TRACK_VISIBLE_WHERE.album,
-                artistId: { in: artistIds },
-            },
-        },
-        select: { id: true, album: { select: { artistId: true } } },
-        orderBy: { random: "asc" },
-        take: MAX_ARTIST_CANDIDATES,
-    });
-    const lanes = new Map<string, string[]>();
-    for (const row of rows) {
-        const lane = lanes.get(row.album.artistId) ?? [];
-        lane.push(row.id);
-        lanes.set(row.album.artistId, lane);
-    }
-    return [...lanes.values()];
-}
-
-async function loadGenreLanes(
+async function loadDislikedTrackIds(
     client: RadioSelectionClient,
     userId: string,
-    genres: string[],
-    limit: number,
-    includePeers: boolean,
+): Promise<string[]> {
+    const rows = await client.dislikedEntity.findMany({
+        where: { userId, entityType: TRACK_DISLIKE_ENTITY_TYPE },
+        select: { entityId: true },
+        take: MAX_EXCLUDED_DISLIKES,
+    });
+    const ids = rows.map((row) => row.entityId);
+    const scores = await buildTrackPreferenceScoreMapForUser(
+        userId,
+        ids,
+        client,
+    );
+    return ids.filter((id) => (scores.get(id) ?? 0) < 0);
+}
+
+/** Whether the choices may come from peers. */
+const includesPeers = ({ localOnly }: TasteTrackSelection): boolean =>
+    config.features.federation && localOnly !== true;
+
+/**
+ * Sample each chosen artist on its own, so an artist with thousands of tracks
+ * cannot crowd out one with a single track.
+ */
+async function loadArtistLanes(
+    client: RadioSelectionClient,
+    selection: TasteTrackSelection,
 ): Promise<string[][]> {
-    const eligible = Prisma.sql`${trackPlayableNowSql(includePeers)}
-        AND ${notDislikedSql(userId)}`;
-    const lanes: string[][] = [];
-    // One at a time: each read scans the library and can share a transaction.
-    for (const genre of sampleUniform(genres, MAX_GENRE_LANES)) {
-        lanes.push(await selectGenreIds(client, genre, limit, eligible));
-    }
-    return lanes;
+    const { userId, choices, limit } = selection;
+    if (choices.artistIds.length === 0) return [];
+    const disliked = await loadDislikedTrackIds(client, userId);
+    const sampleArtist = (artistId: string) =>
+        sampleTrackIds(
+            client,
+            {
+                ...selectableTrackWhere(includesPeers(selection)),
+                id: { notIn: disliked },
+                album: { ...TRACK_VISIBLE_WHERE.album, artistId },
+            },
+            limit * LANE_DEPTH,
+        );
+    const slots = pLimit(ARTIST_READ_CONCURRENCY);
+    return Promise.all(
+        sampleUniform(choices.artistIds, MAX_PREFERRED_ARTISTS).map((id) =>
+            slots(() => sampleArtist(id)),
+        ),
+    );
 }
 
 /** Drop tracks the listener dislikes or cannot play now, and attach artist ids. */
@@ -198,42 +192,77 @@ export interface TasteTrackSelection {
 }
 
 /**
+ * Read the chosen genres in random order, one at a time: each read scans the
+ * library and can share a transaction. The caller stops when it has enough.
+ */
+async function* readGenreLanes(
+    client: RadioSelectionClient,
+    selection: TasteTrackSelection,
+): AsyncGenerator<TasteCandidate[]> {
+    const { userId, choices, limit } = selection;
+    const eligible = Prisma.sql`${trackPlayableNowSql(includesPeers(selection))}
+        AND ${notDislikedSql(userId)}`;
+    // Many tagged tracks by one artist fill only that artist's share.
+    const fillsSelection = (lane: TasteCandidate[]) =>
+        composeTasteSelection({
+            lanes: [lane],
+            filler: [],
+            limit,
+            hintShare: 1,
+            artistShareCeiling: config.generationDiversity.shareCeiling,
+        }).length >= limit;
+    for (const genre of sampleUniform(choices.genres, MAX_PREFERRED_GENRES)) {
+        const lane: TasteCandidate[] = [];
+        const checked = new Set<string>();
+        const addToLane = async (ids: string[]) => {
+            const fresh = ids.filter((id) => !checked.has(id));
+            for (const id of fresh) checked.add(id);
+            const allowed = await loadAllowedCandidates(client, userId, fresh);
+            lane.push(...allowed.values());
+        };
+        const isEnough = async (tagged: string[]) => {
+            await addToLane(tagged);
+            return fillsSelection(lane);
+        };
+        await addToLane(
+            await selectGenreIds(client, genre, limit, eligible, isEnough),
+        );
+        yield lane;
+    }
+}
+
+/**
  * Select at most `limit` track ids that can play now. Disliked tracks and
  * tracks of an offline peer never appear, filler included, and one artist
- * cannot exceed the configured share. Without filler, choices that have no allowed track select nothing.
+ * cannot exceed the configured share. Without filler, choices that have no
+ * allowed track select nothing.
  */
 export async function selectTasteTrackIds(
     selection: TasteTrackSelection,
     client: RadioSelectionClient = prisma,
 ): Promise<string[]> {
-    const { userId, choices, limit, weight = 1, fillerIds = [] } = selection;
-    const includePeers =
-        config.features.federation && selection.localOnly !== true;
-    const artistLanes = await loadArtistLanes(
-        client,
-        choices.artistIds,
-        includePeers,
-    );
-    const genreLanes = await loadGenreLanes(
-        client,
-        userId,
-        choices.genres,
-        limit,
-        includePeers,
-    );
-    const lanes = [...artistLanes, ...genreLanes].map((lane) =>
-        sampleUniform(lane, limit * LANE_DEPTH),
-    );
+    const { userId, limit, weight = 1, fillerIds = [] } = selection;
+    const artistLanes = await loadArtistLanes(client, selection);
     const allowed = await loadAllowedCandidates(client, userId, [
-        ...lanes.flat(),
+        ...artistLanes.flat(),
         ...fillerIds,
     ]);
     const pick = (ids: string[]) => ids.flatMap((id) => allowed.get(id) ?? []);
-    return composeTasteSelection({
-        lanes: lanes.map(pick),
-        filler: pick(fillerIds),
-        limit,
-        hintShare: weight,
-        artistShareCeiling: config.generationDiversity.shareCeiling,
-    });
+    const lanes = artistLanes.map(pick);
+    const compose = (filler: TasteCandidate[]) =>
+        composeTasteSelection({
+            lanes,
+            filler,
+            limit,
+            hintShare: weight,
+            artistShareCeiling: config.generationDiversity.shareCeiling,
+        });
+    const isShort = () => compose([]).length < Math.ceil(limit * weight);
+    let genresRead = 0;
+    for await (const lane of readGenreLanes(client, selection)) {
+        lanes.push(lane);
+        genresRead += 1;
+        if (genresRead >= USUAL_GENRE_LANES && !isShort()) break;
+    }
+    return compose(pick(fillerIds));
 }

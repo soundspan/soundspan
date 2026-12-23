@@ -21,6 +21,8 @@ export interface ScrobbleJobData {
     userId: string;
     kind: ScrobbleKind;
     listenedAtSeconds: number;
+    /** Exact start of a now-playing song, to detect that a later one started. */
+    startedAtMs?: number;
     track: ScrobbleTrack;
 }
 
@@ -30,6 +32,7 @@ export const scrobbleJobSchema: z.ZodType<ScrobbleJobData> = z.strictObject({
     userId: z.string().min(1).max(128),
     kind: z.enum(["scrobble", "now_playing"]),
     listenedAtSeconds: z.number().int().safe().positive(),
+    startedAtMs: z.number().int().safe().positive().optional(),
     track: z.strictObject({
         artist: z.string().min(1).max(1_000),
         title: z.string().min(1).max(1_000),

@@ -15,7 +15,7 @@ export type ChoiceKind = "artists" | "genres";
 export interface DraftChoice {
     /** Artist id or genre. Null for a saved artist that is unavailable. */
     value: string | null;
-    /** Saved row id, used to keep an unavailable artist. */
+    /** Saved row id. Absent for a pick that was never saved. */
     preferenceId?: string;
     label: string;
     available: boolean;
@@ -86,13 +86,16 @@ export function isEmptyDraft(draft: TasteDraft): boolean {
     return draft.artists.length + draft.genres.length === 0;
 }
 
-/** Convert the draft to the request body. */
+/**
+ * Convert the draft to the request body. A saved artist is sent by its saved
+ * row, so it is kept even if the artist left the library since it was loaded.
+ */
 export function toChoicesInput(draft: TasteDraft): ListeningChoicesInput {
     return {
         artists: draft.artists.map((choice) =>
-            choice.value === null
-                ? { preferenceId: choice.preferenceId ?? "" }
-                : { artistId: choice.value },
+            choice.preferenceId === undefined
+                ? { artistId: choice.value ?? "" }
+                : { preferenceId: choice.preferenceId },
         ),
         genres: draft.genres.flatMap((choice) => choice.value ?? []),
     };
@@ -113,7 +116,7 @@ export function markRejected(
 ): TasteDraft {
     const rejected = rejectedValues(data);
     const mark = (choice: DraftChoice) =>
-        rejected.has(choice.value ?? choice.preferenceId)
+        rejected.has(choice.preferenceId ?? choice.value)
             ? { ...choice, available: false }
             : choice;
     return {

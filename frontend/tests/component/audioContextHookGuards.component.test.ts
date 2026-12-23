@@ -199,6 +199,7 @@ test("useListenTogether resolves within provider with deterministic mocked depen
         setPlaybackType: noop,
         setQueue: noop,
         setCurrentIndex: noop,
+        selectQueueIndex: noop,
         setCurrentTrack: noop,
         setCurrentAudiobook: noop,
         setCurrentPodcast: noop,

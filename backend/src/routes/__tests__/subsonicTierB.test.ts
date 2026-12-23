@@ -697,10 +697,13 @@ describe("subsonic Tier B handlers", () => {
     });
 
     it("scrobbles only submission=true entries when mixed submission flags are provided", async () => {
-        mockTrackFindMany.mockResolvedValue([
-            { id: "track-1" },
-            { id: "track-2" },
-        ]);
+        mockTrackFindMany.mockResolvedValue(
+            ["track-1", "track-2"].map((id) => ({
+                id,
+                title: `Song ${id}`,
+                album: { title: "Album", artist: { name: "Artist" } },
+            })),
+        );
 
         await handleScrobble(
             buildReq({
@@ -718,7 +721,13 @@ describe("subsonic Tier B handlers", () => {
         expect(createManyArg.data).toHaveLength(1);
         expect(createManyArg.data[0].trackId).toBe("track-2");
         expect(createManyArg.data[0].userId).toBe("user-1");
-        expect(createManyArg.data[0].playedAt).toBeInstanceOf(Date);
+        expect(createManyArg.data[0]).toMatchObject({
+            playedAt: new Date("2023-11-14T22:14:20.000Z"),
+            recordedTrackKey: "library:track-2",
+            recordedTitle: "Song track-2",
+            recordedArtist: "Artist",
+            recordedAlbum: "Album",
+        });
         expect(mockForwardTrackReferenceIsolated).toHaveBeenNthCalledWith(1, {
             userId: "user-1",
             mediaType: "music",

@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import { after, beforeEach, mock, test, type TestContext } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+    onlineManager,
+    QueryClient,
+    QueryClientProvider,
+} from "@tanstack/react-query";
 import React from "react";
 import { queryKeys } from "../../lib/queryKeys";
 
@@ -35,6 +39,8 @@ const server = {
     recommend: undefined as
         | ((signal: AbortSignal) => Promise<{ artists: { id: string }[] }>)
         | undefined,
+    artwork: undefined as
+        ((signal: AbortSignal) => Promise<{ tracks: object[] }>) | undefined,
     skipFails: false,
     previews: [] as object[],
 };
@@ -81,6 +87,16 @@ const api = {
         ),
         nextCursor: null,
     }),
+    getRadioTracks: (
+        _type: string,
+        _value: string | undefined,
+        _limit: number,
+        signal: AbortSignal,
+    ) => {
+        assert.ok(server.artwork, "Unexpected radio read");
+        return server.artwork(signal);
+    },
+    getCoverArtUrl: (id: string) => `http://localhost/${id}.jpg`,
     previewListeningChoices: async () => server.previews,
 };
 
@@ -105,6 +121,7 @@ beforeEach(() => {
     server.skip = undefined;
     server.reset = undefined;
     server.recommend = undefined;
+    server.artwork = undefined;
     server.skipFails = false;
     server.previews = [];
 });
@@ -441,6 +458,115 @@ test("recommendations read before a save cannot replace the new ones", async (t)
     await settle();
     assert.ok(shows("Shelf: new"));
     assert.equal(signals[0].aborted, true);
+});
+
+test("Favorites artwork read before a save cannot replace the new one", async (t) => {
+    const { RadioStationMosaic } =
+        await import("../../app/radio/RadioStationMosaic");
+    const cover = (coverArt: string) => ({
+        tracks: [
+            {
+                id: coverArt,
+                artist: { id: "artist", name: "Artist" },
+                album: { id: coverArt, title: "Album", coverArt },
+            },
+        ],
+    });
+    const { client } = await mount(t, "page");
+    let answerOld: (page: { tracks: object[] }) => void = () => undefined;
+    const signals: AbortSignal[] = [];
+    server.artwork = (signal) => {
+        signals.push(signal);
+        return signals.length === 1
+            ? new Promise((resolve) => {
+                  answerOld = resolve;
+              })
+            : Promise.resolve(cover("new"));
+    };
+    await attach(t, client, () =>
+        React.createElement(RadioStationMosaic, {
+            filter: { type: "favorites" },
+        }),
+    );
+    const artwork = () =>
+        JSON.stringify(
+            client.getQueriesData({
+                queryKey: queryKeys.radioMosaicType("favorites"),
+            }),
+        );
+    server.save = async (choices) => savedFrom(choices);
+    await press("Portishead");
+    await press("Save");
+    await until(() => artwork().includes("new"), "new artwork");
+    await React.act(async () => answerOld(cover("old")));
+    await settle();
+    assert.ok(!artwork().includes("old"));
+    assert.equal(signals[0].aborted, true);
+});
+
+test("a successful reset clears an earlier save error", async (t) => {
+    server.accounts.alice = savedFrom({ artists: [], genres: ["dub"] });
+    await mount(t, "page");
+    server.save = async () => {
+        throw new Error("offline");
+    };
+    await press("Portishead");
+    await press("Save");
+    await until(() => shows("Your choices are still here"), "save error");
+    await press("Reset");
+    const confirm = buttons().filter((node) => nameOf(node) === "Reset");
+    await React.act(async () => confirm.at(-1)?.click());
+    await until(() => shows("0 artists and 0 genres selected"), "cleared");
+    await settle();
+    assert.ok(!shows("Your choices are still here"));
+    assert.ok(findButton("Save"));
+});
+
+test("a reset confirmed offline fails and is never sent on reconnect", async (t) => {
+    t.after(() => onlineManager.setOnline(true));
+    server.accounts.alice = savedFrom({ artists: [], genres: ["dub"] });
+    await mount(t, "page");
+    await press("Portishead");
+    let attempts = 0;
+    server.reset = async () => {
+        attempts += 1;
+        if (!onlineManager.isOnline()) throw new Error("offline");
+    };
+    onlineManager.setOnline(false);
+    await press("Reset");
+    const confirm = buttons().filter((node) => nameOf(node) === "Reset");
+    await React.act(async () => confirm.at(-1)?.click());
+    await settle();
+    assert.equal(attempts, 1);
+    await React.act(async () => onlineManager.setOnline(true));
+    await settle();
+    assert.equal(attempts, 1);
+    assert.equal(server.accounts.alice.status, "COMPLETED");
+    assert.ok(findButton("Remove Portishead"));
+    assert.equal(findButton("Save")?.disabled, false);
+});
+
+test("picks cannot change while a reset is pending", async (t) => {
+    server.accounts.alice = savedFrom({ artists: [], genres: ["dub"] });
+    await mount(t, "page");
+    let finish: () => void = () => undefined;
+    server.reset = () =>
+        new Promise((resolve) => {
+            finish = resolve;
+        });
+    await press("Reset");
+    const confirm = buttons().filter((node) => nameOf(node) === "Reset");
+    await React.act(async () => confirm.at(-1)?.click());
+    await settle();
+    const locked = () =>
+        ["Portishead", "Dub", "Remove dub"].map(
+            (name) => findButton(name)?.disabled,
+        );
+    assert.deepEqual(locked(), [true, true, true]);
+    await React.act(async () => finish());
+    await until(() => shows("0 artists and 0 genres selected"), "cleared");
+    await press("Portishead");
+    assert.ok(findButton("Remove Portishead"));
 });
 
 test("an account switch hides the draft and ignores a late save", async (t) => {

@@ -70,6 +70,7 @@ import {
     resolvePlaybackTimeUpperBound,
 } from "@/lib/audio-playback-normalization";
 import { resetPersistedTrackStartPosition } from "@/lib/persisted-playback-position";
+import { selectGroupEntry } from "@/lib/listenTogetherPlaybackSync";
 import { resolveListenTogetherNavigationIndex } from "@/lib/listen-together-navigation";
 import { writePlaybackAdvanceOrigin } from "@/lib/audio-engine/playbackAdvanceOrigin";
 import type { PlaybackAdvanceOrigin } from "@/lib/audio-engine/playbackAdvanceOrigin";
@@ -432,7 +433,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
             // captures them, leaving the player paused after the track loads.
             playbackState.setIsPlaying(false);
             state.setRepeatOneCount(0);
-            state.setCurrentIndex(targetIndex);
+            selectGroupEntry(state, targetIndex);
             state.setCurrentTrack(targetTrack);
             playbackState.setCurrentTime(0);
             playbackState.setIsPlaying(true);
@@ -474,7 +475,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
             state.setCurrentAudiobook(null);
             state.setCurrentPodcast(null);
             state.setQueue([track]);
-            state.setCurrentIndex(0);
+            state.selectQueueIndex(0);
             playbackState.setIsPlaying(true);
             playbackState.setCurrentTime(0);
             state.setShuffleIndices([0]);
@@ -548,7 +549,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
             state.setCurrentAudiobook(null);
             state.setCurrentPodcast(null);
             state.setQueue(tracks);
-            state.setCurrentIndex(normalizedStartIndex);
+            state.selectQueueIndex(normalizedStartIndex);
             state.setCurrentTrack(startTrack);
             playbackState.setIsPlaying(true);
             playbackState.setCurrentTime(0);
@@ -779,7 +780,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
             }
 
             resetPersistedTrackStartPosition(keys, item.id);
-            state.setCurrentIndex(index);
+            state.selectQueueIndex(index);
             state.setCurrentAudiobook(null);
             state.setCurrentPodcast(null);
             state.setPlaybackType("track");
@@ -1043,7 +1044,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                 resetPersistedTrackStartPosition(keys, validTracks[0].id);
                 state.setPlaybackType("track");
                 state.setQueue(validTracks);
-                state.setCurrentIndex(0);
+                state.selectQueueIndex(0);
                 state.setCurrentTrack(validTracks[0]);
                 state.setCurrentAudiobook(null);
                 state.setCurrentPodcast(null);
@@ -1197,7 +1198,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                 resetPersistedTrackStartPosition(keys, track.id);
                 state.setPlaybackType("track");
                 state.setQueue([track]);
-                state.setCurrentIndex(0);
+                state.selectQueueIndex(0);
                 state.setCurrentTrack(track);
                 state.setCurrentAudiobook(null);
                 state.setCurrentPodcast(null);
@@ -1295,7 +1296,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                 state.setCurrentAudiobook(null);
                 state.setCurrentPodcast(null);
                 state.setQueue([track]);
-                state.setCurrentIndex(0);
+                state.selectQueueIndex(0);
                 playbackState.setIsPlaying(true);
                 playbackState.setCurrentTime(0);
                 state.setShuffleIndices([0]);
@@ -1324,7 +1325,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
             resetPersistedTrackStartPosition(keys, track.id);
             state.setQueue(newQueue);
             state.setShuffleIndices(newShuffleIndices);
-            state.setCurrentIndex(insertAt);
+            state.selectQueueIndex(insertAt);
             state.setCurrentTrack(track);
             state.setCurrentPodcast(null);
             state.setPlaybackType("track");
@@ -1667,7 +1668,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                 const playbackState = getPlaybackView();
                 resetPersistedTrackStartPosition(keys, tracks[0].id);
                 latest.setQueue(tracks);
-                latest.setCurrentIndex(0);
+                latest.selectQueueIndex(0);
                 latest.setCurrentTrack(tracks[0]);
                 latest.setPlaybackType("track");
                 playbackState.setIsPlaying(true);

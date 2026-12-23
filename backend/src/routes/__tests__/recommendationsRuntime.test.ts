@@ -16,6 +16,7 @@ jest.mock("../../utils/db", () => ({
     prisma: {
         play: {
             findMany: jest.fn(),
+            groupBy: jest.fn(),
         },
         similarArtist: {
             findMany: jest.fn(),
@@ -32,8 +33,6 @@ jest.mock("../../utils/db", () => ({
             findUnique: jest.fn(),
             findMany: jest.fn(),
         },
-        trackTidal: { groupBy: jest.fn() },
-        trackYtMusic: { groupBy: jest.fn() },
         track: {
             findUnique: jest.fn(),
             findMany: jest.fn(),
@@ -75,8 +74,7 @@ const mockOwnedAlbumFindMany = prisma.ownedAlbum.findMany as jest.Mock;
 const mockAlbumGroupBy = prisma.album.groupBy as jest.Mock;
 const mockAlbumFindMany = prisma.album.findMany as jest.Mock;
 const mockAlbumFindUnique = prisma.album.findUnique as jest.Mock;
-const mockTidalGroupBy = prisma.trackTidal.groupBy as jest.Mock;
-const mockYtMusicGroupBy = prisma.trackYtMusic.groupBy as jest.Mock;
+const mockPlayGroupBy = prisma.play.groupBy as jest.Mock;
 const mockArtistFindUnique = prisma.artist.findUnique as jest.Mock;
 const mockArtistFindMany = prisma.artist.findMany as jest.Mock;
 const mockTrackFindUnique = prisma.track.findUnique as jest.Mock;
@@ -104,8 +102,7 @@ describe("recommendations routes runtime", () => {
         jest.clearAllMocks();
 
         mockPlayFindMany.mockResolvedValue([]);
-        mockTidalGroupBy.mockResolvedValue([]);
-        mockYtMusicGroupBy.mockResolvedValue([]);
+        mockPlayGroupBy.mockResolvedValue([]);
         mockLoadTasteHints.mockResolvedValue({
             artistIds: [],
             genres: [],
@@ -274,36 +271,31 @@ describe("recommendations routes runtime", () => {
             expect(await seedsFor(three, 1)).toEqual(["a", "b", "c"]);
         });
 
+        const recorded = (...names: string[]) =>
+            names.map((recordedArtist) => ({ recordedArtist }));
+
         it("counts artists from the whole history, not only recent plays", async () => {
-            mockArtistFindMany.mockResolvedValue([
-                { name: "a" },
-                { name: "old-1" },
-                { name: "old-2" },
-            ]);
+            mockPlayGroupBy.mockResolvedValue(recorded("a", "old-1", "old-2"));
             expect(await seedsFor(playsOf("a", "a"), 1)).toEqual(["a"]);
         });
 
-        it("counts provider artists once across case and sources", async () => {
-            mockArtistFindMany.mockResolvedValue([{ name: "Air" }]);
-            mockTidalGroupBy.mockResolvedValue([
-                { artist: "AIR" },
-                { artist: "Moby" },
+        it("counts one artist once across letter case", async () => {
+            mockPlayGroupBy.mockResolvedValue(recorded("AIR", "Air", "Moby"));
+            expect(await seedsFor(playsOf("a"), 1)).toEqual([
+                "a",
+                "saved-1",
+                "played-1",
             ]);
-            mockYtMusicGroupBy.mockResolvedValue([{ artist: "moby" }]);
-            const filled = ["a", "saved-1", "played-1"];
-            expect(await seedsFor(playsOf("a"), 1)).toEqual(filled);
-            mockSimilarArtistFindMany.mockClear();
-            mockYtMusicGroupBy.mockResolvedValue([{ artist: "Zero 7" }]);
-            expect(await seedsFor(playsOf("a"), 1)).toEqual(["a"]);
         });
 
-        it("reads past a full page of spellings of one provider artist", async () => {
-            const spellings = Array.from({ length: 20 }, (_, index) => ({
-                artist: `${" ".repeat(index)}Moby`,
-            }));
-            mockTidalGroupBy
-                .mockResolvedValueOnce(spellings)
-                .mockResolvedValueOnce([{ artist: "P1" }, { artist: "P2" }]);
+        it("reads past a full page of spellings of one artist", async () => {
+            const spellings = Array.from(
+                { length: 20 },
+                (_, index) => `${" ".repeat(index)}Moby`,
+            );
+            mockPlayGroupBy
+                .mockResolvedValueOnce(recorded(...spellings))
+                .mockResolvedValueOnce(recorded("P1", "P2"));
             expect(await seedsFor(playsOf("a"), 1)).toEqual(["a"]);
         });
     });

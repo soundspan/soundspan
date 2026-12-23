@@ -16,7 +16,13 @@
  * feature values are already in the candidate payload / origin lookup.
  */
 
-import { ChevronDown, ChevronRight, Loader2, X } from "lucide-react";
+import {
+    ChevronDown,
+    ChevronRight,
+    FlaskConical,
+    Loader2,
+    X,
+} from "lucide-react";
 import { useState } from "react";
 import { COMPASS_DIRECTIONS, type CompassDirection } from "./travelCompass";
 import type { CompassCandidate } from "./travelCompass";
@@ -238,6 +244,17 @@ function TravelHeader({ view }: { view: TravelView }) {
             <p className="text-xs text-gray-400 mb-1">
                 From <span className="text-white">{view.currentTitle}</span>
             </p>
+            <button
+                type="button"
+                onClick={view.addToBlend}
+                className="mb-2 inline-flex items-center gap-2 min-h-[40px] px-3 py-2 rounded-lg border border-white/10 text-[13px] text-gray-300 hover:text-white hover:bg-white/5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/60"
+            >
+                <FlaskConical className="w-4 h-4" aria-hidden="true" />
+                <span>
+                    Add to blend
+                    <span className="sr-only">: {view.currentTitle}</span>
+                </span>
+            </button>
         </>
     );
 }

@@ -5,7 +5,6 @@
  */
 import type { ListenerTasteStatus, Prisma } from "@prisma/client";
 import { prisma } from "../../utils/db";
-import type { RadioSelectionClient } from "../libraryRadioGenreCandidates";
 import { findCatalogGenres } from "./genreCatalog";
 import {
     loadArtistsForSavedRows,
@@ -19,6 +18,11 @@ import {
     type PlannedGenreRow,
     type RejectedChoices,
 } from "./preferencePlan";
+import {
+    readSavedArtists,
+    readSavedChoices,
+    readSavedGenres,
+} from "./savedChoices";
 import { normalizeGenre, resolveSavedArtists } from "./tastePolicy";
 
 /** A saved artist as its listener sees it. */
@@ -52,31 +56,15 @@ export class UnavailableChoicesError extends Error {
     }
 }
 
-const byPosition = { position: "asc" } as const;
-
-function readSavedArtists(client: RadioSelectionClient, userId: string) {
-    return client.listenerArtistPreference.findMany({
-        where: { userId },
-        orderBy: byPosition,
-    });
-}
-
-function readSavedGenres(client: RadioSelectionClient, userId: string) {
-    return client.listenerGenrePreference.findMany({
-        where: { userId },
-        orderBy: byPosition,
-    });
-}
-
 /** Read the listener's status and choices, matched to the current library. */
 export async function getListeningPreferences(
     userId: string,
 ): Promise<ListeningPreferences> {
-    const [profile, rows, genres] = await Promise.all([
-        prisma.listenerTasteProfile.findUnique({ where: { userId } }),
-        readSavedArtists(prisma, userId),
-        readSavedGenres(prisma, userId),
-    ]);
+    const {
+        profile,
+        artists: rows,
+        genres,
+    } = await readSavedChoices(prisma, userId);
     const playable = await loadArtistsForSavedRows(prisma, rows);
     return {
         status: profile?.status ?? null,

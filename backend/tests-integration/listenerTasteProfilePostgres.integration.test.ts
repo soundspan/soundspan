@@ -182,6 +182,44 @@ function testStatusTransitions() {
         expect((await loadTasteHints("bob")).artistIds).toEqual([]);
     });
 
+    it("never reads a mix of two sets during a concurrent replace", async () => {
+        await seedListener("alice");
+        await seedArtist({ id: "a", genres: ["dub"] });
+        await seedArtist({ id: "b", genres: ["ska"] });
+        const sets = [
+            { ...pickArtists("a"), genres: ["dub"] },
+            { ...pickArtists("b"), genres: ["ska"] },
+        ];
+        await saveListeningPreferences("alice", sets[0]);
+        const seen = new Set<string>();
+        let writing = true;
+        const write = async () => {
+            for (let round = 1; round <= 40; round += 1) {
+                await saveListeningPreferences("alice", sets[round % 2]);
+            }
+            writing = false;
+        };
+        const read = async () => {
+            while (writing) {
+                const { artists, genres } =
+                    await getListeningPreferences("alice");
+                const ids = artists.map((artist) => artist.artistId);
+                const names = genres.map((genre) => genre.genre);
+                seen.add([...ids, ...names].join());
+                const hints = await loadTasteHints("alice");
+                seen.add([...hints.artistIds, ...hints.genres].join());
+            }
+        };
+        await Promise.all([
+            write().finally(() => {
+                writing = false;
+            }),
+            read(),
+            read(),
+        ]);
+        expect([...seen].sort()).toEqual(["a,dub", "b,ska"]);
+    });
+
     it("keeps one complete set after concurrent saves", async () => {
         await seedListener("alice");
         for (const id of ["a", "b", "c"]) await seedArtist({ id });

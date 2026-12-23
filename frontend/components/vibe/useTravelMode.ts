@@ -34,6 +34,8 @@ export interface TravelView {
     setDirection: (direction: CompassDirection) => void;
     navigate: (id: string) => void;
     queue: (id: string) => void;
+    /** Start an alchemy blend with the current track. */
+    addToBlend: () => void;
     close: () => void;
 }
 
@@ -199,8 +201,9 @@ export function useTravelMode(args: UseTravelModeArgs): TravelView | null {
     const derived = useTravelDerivations(args, currentId, request.neighbors);
     const actions = useTravelActions(args, derived.byId);
     if (args.state.mode !== "travel") return null;
+    const originId = args.state.currentId;
     return {
-        currentId: args.state.currentId,
+        currentId: originId,
         currentTitle: args.titleOf(args.state.currentId),
         breadcrumbTitles: args.state.breadcrumb.map((id) => ({
             id,
@@ -217,6 +220,7 @@ export function useTravelMode(args: UseTravelModeArgs): TravelView | null {
             args.dispatch({ type: "SET_DIRECTION", direction }),
         navigate: actions.navigate,
         queue: actions.queue,
+        addToBlend: () => args.dispatch({ type: "ADD_ALCHEMY", id: originId }),
         close: args.exitToExplore,
     };
 }

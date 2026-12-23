@@ -62,6 +62,9 @@ function writeOptions(userId: string) {
     return {
         mutationKey: queryKeys.listeningPreferencesWrite(userId),
         scope: { id: `listening-preferences:${userId}` },
+        // Fail at once while offline. A paused write would replay on reconnect
+        // and could undo choices saved on another device meanwhile.
+        networkMode: "always" as const,
         onMutate: () => ({ isCurrent: api.captureSession() }),
     };
 }

@@ -42,6 +42,7 @@ Select `Skip` on the card, or `Skip for now` on the page, to hide the card on al
 - The influence of your choices fades as you listen. It ends after 50 different tracks.
 - Tracks you dislike stay out of previews and out of radio that uses your choices.
 - `Preview choices` and `Save` do not change your history, likes or playlists, and they never download music. Tracks that you play from a preview count as normal listening.
+- A saved radio playlist keeps its tracks when you change your choices. It changes only when you select `Regenerate` or `Add more tracks` on it.
 - Only you can see your choices. They are not shared with other users or with other servers.
 - Music that only another server has is marked `Peer`. While that server is offline, its tracks stay out of previews and out of radio that uses your choices.
 - An artist that leaves the library is marked `Not in library`. It stays in your choices until you remove it, and works again if the artist returns.
@@ -77,6 +78,20 @@ Tune the station on the `Radio` page. Changes save by themselves and apply to th
 - It never downloads music. Your tuning and history are private to your account.
 
 If the station finds nothing more to play, it says so and tries again when the next song starts. Add music, or choose `All sources`.
+
+### Blending songs with Alchemy
+
+Alchemy on the Vibe Map finds songs that match a mix of songs you pick. You can also add songs with a sound you want to avoid.
+
+1. Click or tap a song on the map. The song plays and the Travel panel opens.
+2. Press `Add to blend`. With a keyboard, you can `Ctrl`-click or `⌘`-click a song instead.
+3. Click or tap more songs. A blend takes 2 to 10 songs.
+4. Choose `More like` or `Less like` for each song. At least one song must be set to `More like`.
+5. Move a song's slider to change how much it counts.
+6. Press `Blend`.
+7. Press `Play blend` to play the results.
+
+The songs you picked never appear in the results. When you change a song, a slider or a direction, the results clear and you blend again. `Less like` affects only this blend. It does not dislike the song or change your recommendations. If the songs on one side cancel each other out, or a song has no vibe data yet, the panel says so and what to change.
 
 ### Sharing a song
 
@@ -178,7 +193,11 @@ Scrobbling sends the music you play in soundspan to your listening-history servi
 
 Once connected, each service has its own on/off toggle, so you can pause forwarding without disconnecting. `Disconnect` removes the stored credential.
 
-What gets sent: finished tracks (scrobbles) and now-playing updates, for music you play in the app or through a connected Subsonic client. Scrobbling never delays or blocks playback — if a service is down, deliveries retry in the background and are dropped after repeated failures. If a service rejects your stored credential, the connection is switched off and you are asked to reconnect.
+What gets sent from the web player: a now-playing update when a song starts, and a scrobble when you finish listening to it. A song counts as finished when it is longer than 30 seconds and you heard at least half of it, or 4 minutes of a long one. Skipped songs stay in your soundspan history but are not scrobbled. Skipping ahead inside a song does not count as listening. This covers your library, songs from connected servers, TIDAL, and YouTube Music. Podcasts and audiobooks are never sent. In a Listen Together group, each member's own plays go to their own accounts.
+
+Connected Subsonic clients send plays too. The client decides when a song counts as finished.
+
+Scrobbling never delays or blocks playback — if a service is down, finished scrobbles retry in the background and are dropped after repeated failures. A now-playing update that fails is dropped without a retry. If a service rejects your stored credential, the connection is switched off and you are asked to reconnect.
 
 ## Social and History
 

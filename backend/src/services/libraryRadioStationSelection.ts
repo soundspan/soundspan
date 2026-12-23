@@ -21,6 +21,7 @@ import {
     selectGenreIds,
     type RadioSelectionClient,
 } from "./libraryRadioGenreCandidates";
+import { sampleTrackIds } from "./libraryRadioRandomSample";
 import {
     loadTasteHints,
     selectableTrackWhere,
@@ -65,26 +66,12 @@ export interface LibraryRadioStationSelection {
 
 const stationVisibility = { ...TRACK_VISIBLE_WHERE, ...TRACK_BROWSE_WHERE };
 
-// Sample the indexed random key, wrapping once when the pivot is near the end.
-async function sampleStationIds(
+function sampleStationIds(
     client: RadioSelectionClient,
     take: number,
     extra: Prisma.TrackWhereInput = {},
 ): Promise<string[]> {
-    const pivot = Math.random();
-    const where = { ...stationVisibility, ...extra };
-    const page = (random: Prisma.FloatFilter, size: number) =>
-        client.track.findMany({
-            where: { ...where, random },
-            orderBy: { random: "asc" },
-            select: { id: true },
-            take: size,
-        });
-    const rows = await page({ gte: pivot }, take);
-    if (rows.length < take) {
-        rows.push(...(await page({ lt: pivot }, take - rows.length)));
-    }
-    return rows.map((row) => row.id);
+    return sampleTrackIds(client, { ...stationVisibility, ...extra }, take);
 }
 
 async function playedStationIds(
