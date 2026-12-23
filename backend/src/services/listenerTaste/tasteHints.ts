@@ -7,6 +7,7 @@
  * that can acquire music.
  */
 import { Prisma } from "@prisma/client";
+import pLimit from "p-limit";
 import { config } from "../../config";
 import { prisma } from "../../utils/db";
 import {
@@ -24,10 +25,12 @@ import {
 } from "../libraryRadioGenreCandidates";
 import { buildTrackPreferenceScoreMapForUser } from "../libraryTrackPreferences";
 import { sampleUniform } from "../artistSlotAllocation";
+import { sampleTrackIds } from "../libraryRadioRandomSample";
 import { TRACK_DISLIKE_ENTITY_TYPE } from "../trackPreference";
 import { loadArtistsForSavedRows } from "./playableArtists";
 import { readSavedChoices } from "./savedChoices";
 import {
+    MAX_PREFERRED_ARTISTS,
     MAX_PREFERRED_GENRES,
     resolveSavedArtists,
     TASTE_HISTORY_LIMIT,
@@ -35,13 +38,13 @@ import {
 } from "./tastePolicy";
 import { composeTasteSelection, type TasteCandidate } from "./tasteSelection";
 
-/** Tracks read for all chosen artists together. */
-const MAX_ARTIST_CANDIDATES = 5_000;
+/** Artists sampled at the same time. */
+const ARTIST_READ_CONCURRENCY = 4;
 /** Genre pools normally read per selection. Each one scans the tag columns. */
 const USUAL_GENRE_LANES = 6;
 /** Dislikes excluded inside the artist query. PostgreSQL limits bound values. */
 const MAX_EXCLUDED_DISLIKES = 30_000;
-/** Candidates kept per artist, as a multiple of the requested size. */
+/** Tracks sampled per artist, as a multiple of the requested size. */
 const LANE_DEPTH = 2;
 
 /** The choices that steer a selection. */
@@ -115,32 +118,32 @@ async function loadDislikedTrackIds(
     return ids.filter((id) => (scores.get(id) ?? 0) < 0);
 }
 
+/**
+ * Sample each chosen artist on its own, so an artist with thousands of tracks
+ * cannot crowd out one with a single track.
+ */
 async function loadArtistLanes(
     client: RadioSelectionClient,
-    userId: string,
-    artistIds: string[],
+    { userId, choices, limit }: TasteTrackSelection,
 ): Promise<string[][]> {
-    if (artistIds.length === 0) return [];
-    const rows = await client.track.findMany({
-        where: {
-            ...selectableTrackWhere(),
-            id: { notIn: await loadDislikedTrackIds(client, userId) },
-            album: {
-                ...TRACK_VISIBLE_WHERE.album,
-                artistId: { in: artistIds },
+    if (choices.artistIds.length === 0) return [];
+    const disliked = await loadDislikedTrackIds(client, userId);
+    const sampleArtist = (artistId: string) =>
+        sampleTrackIds(
+            client,
+            {
+                ...selectableTrackWhere(),
+                id: { notIn: disliked },
+                album: { ...TRACK_VISIBLE_WHERE.album, artistId },
             },
-        },
-        select: { id: true, album: { select: { artistId: true } } },
-        orderBy: { random: "asc" },
-        take: MAX_ARTIST_CANDIDATES,
-    });
-    const lanes = new Map<string, string[]>();
-    for (const row of rows) {
-        const lane = lanes.get(row.album.artistId) ?? [];
-        lane.push(row.id);
-        lanes.set(row.album.artistId, lane);
-    }
-    return [...lanes.values()];
+            limit * LANE_DEPTH,
+        );
+    const slots = pLimit(ARTIST_READ_CONCURRENCY);
+    return Promise.all(
+        sampleUniform(choices.artistIds, MAX_PREFERRED_ARTISTS).map((id) =>
+            slots(() => sampleArtist(id)),
+        ),
+    );
 }
 
 /** Drop tracks the listener dislikes or cannot play now, and attach artist ids. */
@@ -209,16 +212,14 @@ export async function selectTasteTrackIds(
     selection: TasteTrackSelection,
     client: RadioSelectionClient = prisma,
 ): Promise<string[]> {
-    const { userId, choices, limit, weight = 1, fillerIds = [] } = selection;
-    const artistIds = (
-        await loadArtistLanes(client, userId, choices.artistIds)
-    ).map((lane) => sampleUniform(lane, limit * LANE_DEPTH));
+    const { userId, limit, weight = 1, fillerIds = [] } = selection;
+    const artistLanes = await loadArtistLanes(client, selection);
     const allowed = await loadAllowedCandidates(client, userId, [
-        ...artistIds.flat(),
+        ...artistLanes.flat(),
         ...fillerIds,
     ]);
     const pick = (ids: string[]) => ids.flatMap((id) => allowed.get(id) ?? []);
-    const lanes = artistIds.map(pick);
+    const lanes = artistLanes.map(pick);
     const compose = (filler: TasteCandidate[]) =>
         composeTasteSelection({
             lanes,

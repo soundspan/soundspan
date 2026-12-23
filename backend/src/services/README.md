@@ -146,6 +146,7 @@ WARNING: Do not feed the hints to Discover Weekly or to any other path that can 
 | `backend/src/services/libraryDownloadProcessor.ts` | Shared provider-backed library album download orchestration and fallback handoff |
 | `backend/src/services/libraryRadioBuilder.ts` | Core |
 | `backend/src/services/libraryRadioGenreCandidates.ts` | Genre station predicates and candidate pools shared with listener taste |
+| `backend/src/services/libraryRadioRandomSample.ts` | Pivot sampling over the indexed random track key |
 | `backend/src/services/libraryRadioStationSelection.ts` | Shared Quick Start, genre, and decade radio selection |
 | `backend/src/services/libraryRadioTrackResponse.ts` | Library-radio playback response mapping |
 | `backend/src/services/libraryOrphanCleanup.ts` | Deletes non-CATALOG library parents after their final track row is purged |

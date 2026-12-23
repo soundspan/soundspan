@@ -83,23 +83,63 @@ describe("genre reads", () => {
     });
 });
 
+interface LibraryTrack {
+    id: string;
+    artistId: string;
+    random: number;
+}
+
+const tracksOf = (artistId: string, count: number): LibraryTrack[] =>
+    Array.from({ length: count }, (_, index) => ({
+        id: `${artistId}-${index}`,
+        artistId,
+        random: index / count,
+    }));
+
+/** Answer the artist sample and the id lookup from an in-memory library. */
+function serveLibrary(library: LibraryTrack[]) {
+    const { MAX_SAFE_INTEGER } = Number;
+    trackFindMany.mockImplementation(async ({ where, take }) => {
+        const matches = where.id.in
+            ? library.filter((track) => where.id.in.includes(track.id))
+            : library.filter(
+                  (track) =>
+                      track.artistId === where.album.artistId &&
+                      !where.id.notIn.includes(track.id) &&
+                      track.random >= (where.random.gte ?? 0) &&
+                      track.random < (where.random.lt ?? 1),
+              );
+        return matches
+            .slice(0, take ?? MAX_SAFE_INTEGER)
+            .map(({ id, artistId }) => ({ id, album: { artistId } }));
+    });
+}
+
 describe("artist reads", () => {
     it("finds the one liked track among many disliked ones", async () => {
-        const library = Array.from({ length: 200 }, (_, index) => `t${index}`);
-        const disliked = library.slice(0, 199);
+        const library = tracksOf("artist", 200);
+        serveLibrary(library);
         dislikedFindMany.mockImplementation(async () =>
-            disliked.map((entityId) => ({ entityId, dislikedAt: new Date() })),
-        );
-        trackFindMany.mockImplementation(async ({ where }) =>
-            library
-                .filter((id) =>
-                    where.id.in
-                        ? where.id.in.includes(id)
-                        : !where.id.notIn.includes(id),
-                )
-                .map((id) => ({ id, album })),
+            library.slice(0, 199).map(({ id }) => ({
+                entityId: id,
+                dislikedAt: new Date(),
+            })),
         );
         const choices = { artistIds: ["artist"], genres: [] };
-        expect(await select(choices)).toEqual(["t199"]);
+        expect(await select(choices)).toEqual(["artist-199"]);
+    });
+
+    it("always offers a one-track artist beside a huge one, and varies the rest", async () => {
+        serveLibrary([...tracksOf("huge", 10_000), ...tracksOf("small", 1)]);
+        const choices = { artistIds: ["huge", "small"], genres: [] };
+        const seen = new Set<string>();
+        for (const pivot of [0, 0.2, 0.4, 0.6, 0.8, 0.95]) {
+            jest.spyOn(Math, "random").mockReturnValue(pivot);
+            const ids = await select(choices);
+            expect(ids).toHaveLength(5);
+            expect(ids).toContain("small-0");
+            for (const id of ids) seen.add(id);
+        }
+        expect(seen.size).toBe(6 * 4 + 1);
     });
 });

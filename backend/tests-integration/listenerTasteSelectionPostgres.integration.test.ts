@@ -554,6 +554,16 @@ function testInitialSelection() {
         expect(preview.map((track) => track.id)).toEqual(["deep-119"]);
     });
 
+    it("keeps a one-track artist beside one with many tracks", async () => {
+        await seedArtist({ id: "huge", tracks: 300, random: 0.1 });
+        await seedArtist({ id: "small", random: 0.9 });
+        const preview = await previewTasteTracks("alice", {
+            artists: [{ artistId: "huge" }, { artistId: "small" }],
+            genres: [],
+        });
+        expect(preview.map((track) => track.id)).toContain("small-0");
+    });
+
     it("lets listening history take over", async () => {
         await saveListeningPreferences("alice", {
             artists: [{ artistId: "favorite" }],
