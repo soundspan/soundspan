@@ -11,7 +11,19 @@ import {
     useCallback,
 } from "react";
 import { useRouter, usePathname } from "next/navigation";
-import { api } from "./api";
+import { api, hasApiErrorStatus } from "./api";
+import {
+    closeDeviceLibrary,
+    endDeviceSession,
+    isServerFailure,
+    lockRejectedAccount,
+    unlockOfflineAccount,
+} from "./offlineAuth";
+import {
+    isOfflineLibrary,
+    setOfflineLibrary,
+} from "./deviceLibrary/connection";
+import { DEVICE_LIBRARY_PATH } from "./deviceLibrary/accountKey";
 import { getQueryClient } from "@/lib/query-client";
 import { frontendLogger as sharedFrontendLogger } from "@/lib/logger";
 
@@ -25,7 +37,12 @@ interface User {
 }
 
 interface AuthContextType {
+    /** True only after the server confirmed the session. */
     isAuthenticated: boolean;
+    /** True while saved music plays without a server. `user` is the owner. */
+    isOfflineLibrary: boolean;
+    /** True when the offline page opened, but nothing may be shown. */
+    isOfflineLocked: boolean;
     isLoading: boolean;
     user: User | null;
     login: (
@@ -33,7 +50,8 @@ interface AuthContextType {
         password: string,
         token?: string,
     ) => Promise<void>;
-    logout: () => Promise<void>;
+    /** Signs out. Saved music is deleted unless the listener keeps it. */
+    logout: (options?: { keepDeviceFiles?: boolean }) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -69,11 +87,50 @@ async function signedOutDestination(signal: AbortSignal) {
     }
 }
 
+type Connection = "online" | "offline" | "locked";
+
+/** A server that hangs must not keep saved music locked for long. */
+const OFFLINE_UNLOCK_DELAY_MS = 5_000;
+const RECONNECT_INTERVAL_MS = 30_000;
+const MAX_TIMER_MS = 2_147_483_647;
+
+/**
+ * Calls `onReconnect` when a check can succeed again, and `onExpired` when
+ * offline access ends.
+ */
+function useOfflineSession(
+    remainingMs: number | null,
+    onReconnect: () => void,
+    onExpired: () => void,
+) {
+    useEffect(() => {
+        if (remainingMs === null) return;
+        const onVisible = () => {
+            if (!document.hidden) onReconnect();
+        };
+        const interval = setInterval(onVisible, RECONNECT_INTERVAL_MS);
+        const expiry = setTimeout(
+            onExpired,
+            Math.min(remainingMs, MAX_TIMER_MS),
+        );
+        window.addEventListener("online", onReconnect);
+        document.addEventListener("visibilitychange", onVisible);
+        return () => {
+            clearInterval(interval);
+            clearTimeout(expiry);
+            window.removeEventListener("online", onReconnect);
+            document.removeEventListener("visibilitychange", onVisible);
+        };
+    }, [remainingMs, onReconnect, onExpired]);
+}
+
 /**
  * Renders the AuthProvider component.
  */
 export function AuthProvider({ children }: { children: ReactNode }) {
     const [isAuthenticated, setIsAuthenticated] = useState(false);
+    const [connection, setConnection] = useState<Connection>("online");
+    const [offlineMs, setOfflineMs] = useState<number | null>(null);
     const [user, setUser] = useState<User | null>(null);
     const [isLoading, setIsLoading] = useState(true);
     const router = useRouter();
@@ -86,17 +143,53 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setIsLoading(false);
     }, []);
 
+    const enterOffline = useCallback(async (signal: AbortSignal) => {
+        const account = await unlockOfflineAccount();
+        if (!account || signal.aborted) return false;
+        setOfflineLibrary(true);
+        setUser(account.user);
+        setOfflineMs(account.remainingMs);
+        setConnection("offline");
+        setIsLoading(false);
+        return true;
+    }, []);
+
+    const leaveOffline = useCallback((next: Connection) => {
+        setOfflineLibrary(false);
+        setOfflineMs(null);
+        setConnection(next);
+    }, []);
+
+    const acceptUser = useCallback(
+        (userData: User) => {
+            leaveOffline("online");
+            setUser(userData);
+            setIsAuthenticated(true);
+        },
+        [leaveOffline],
+    );
+
     useEffect(() => {
         const controller = new AbortController();
         startup.current = controller;
         const { signal } = controller;
         acceptRedirectToken();
+        const isPublic = isPublicPath(pathname);
+        // Ends the early unlock as soon as the server answers.
+        const early = new AbortController();
+        const unlock = isPublic
+            ? undefined
+            : setTimeout(
+                  () => void enterOffline(early.signal),
+                  OFFLINE_UNLOCK_DELAY_MS,
+              );
         const checkAuth = async () => {
             try {
                 const userData = await api.getCurrentUser(signal);
+                clearTimeout(unlock);
+                early.abort();
                 if (signal.aborted) return;
-                setUser(userData);
-                setIsAuthenticated(true);
+                acceptUser(userData);
                 if (
                     userData.onboardingComplete === false &&
                     pathname !== "/onboarding"
@@ -108,11 +201,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                 ) {
                     router.push("/");
                 }
-            } catch {
+            } catch (error) {
+                clearTimeout(unlock);
                 if (signal.aborted) return;
+                const isUnreachable = isServerFailure(error);
+                if (isUnreachable && !isPublic) {
+                    if (isOfflineLibrary() || (await enterOffline(signal))) {
+                        return;
+                    }
+                    if (signal.aborted) return;
+                }
+                if (hasApiErrorStatus(error, 401)) void lockRejectedAccount();
+                leaveOffline("online");
                 setIsAuthenticated(false);
                 setUser(null);
-                if (isPublicPath(pathname)) return;
+                if (isPublic) return;
+                // Without a server, a redirect would reload this same page.
+                if (isUnreachable && pathname === DEVICE_LIBRARY_PATH) {
+                    setConnection("locked");
+                    return;
+                }
                 const destination = await signedOutDestination(signal);
                 if (!signal.aborted) router.push(destination);
             } finally {
@@ -120,7 +228,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             }
         };
         void checkAuth();
-        return () => controller.abort();
+        return () => {
+            clearTimeout(unlock);
+            early.abort();
+            controller.abort();
+        };
         // Authentication is checked on mount, not on each navigation.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
@@ -138,8 +250,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
                 finishStartup();
                 getQueryClient().clear();
-                setUser(userData);
-                setIsAuthenticated(true);
+                acceptUser(userData);
 
                 // Redirect based on onboarding status
                 if (userData.onboardingComplete === false) {
@@ -152,34 +263,65 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                 throw error;
             }
         },
-        [router, finishStartup],
+        [router, finishStartup, acceptUser],
     );
 
     const clearLocalUser = useCallback(() => {
+        leaveOffline("online");
         setIsAuthenticated(false);
         setUser(null);
         getQueryClient().clear();
-    }, []);
+    }, [leaveOffline]);
 
-    const logout = useCallback(async () => {
-        // The JWT logout endpoint acknowledges sign-out but holds no server session.
-        const pending = api.logout();
-        finishStartup();
-        clearLocalUser();
-        router.push("/login");
+    const reconnect = useCallback(async () => {
         try {
-            await pending;
-        } catch {
-            sharedFrontendLogger
-                .child("Auth")
-                .warn(
-                    "Local sign-out completed without server acknowledgement",
-                );
+            const userData = await api.getCurrentUser();
+            // A sign-out or a rejection can finish before this answer.
+            if (!isOfflineLibrary()) return;
+            acceptUser(userData);
+            void getQueryClient().invalidateQueries();
+        } catch (error) {
+            // Only a rejection locks. Any other failure is checked again.
+            if (!hasApiErrorStatus(error, 401) || !isOfflineLibrary()) return;
+            await lockRejectedAccount();
+            clearLocalUser();
+            router.push("/login");
         }
-    }, [router, clearLocalUser, finishStartup]);
+    }, [router, acceptUser, clearLocalUser]);
+
+    const expireOffline = useCallback(() => {
+        closeDeviceLibrary();
+        clearLocalUser();
+        setConnection("locked");
+    }, [clearLocalUser]);
+
+    useOfflineSession(offlineMs, reconnect, expireOffline);
+
+    const logout = useCallback(
+        async ({ keepDeviceFiles = false } = {}) => {
+            const deviceSession = endDeviceSession(keepDeviceFiles);
+            // The JWT logout endpoint acknowledges sign-out but holds no server session.
+            const pending = api.logout();
+            finishStartup();
+            clearLocalUser();
+            router.push("/login");
+            await deviceSession;
+            try {
+                await pending;
+            } catch {
+                sharedFrontendLogger
+                    .child("Auth")
+                    .warn(
+                        "Local sign-out completed without server acknowledgement",
+                    );
+            }
+        },
+        [router, clearLocalUser, finishStartup],
+    );
 
     useEffect(() => {
         const handleSessionExpired = () => {
+            void lockRejectedAccount();
             clearLocalUser();
             if (!isPublicPath(window.location.pathname)) {
                 router.push("/login");
@@ -219,12 +361,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const contextValue = useMemo(
         () => ({
             isAuthenticated,
+            isOfflineLibrary: connection === "offline",
+            isOfflineLocked: connection === "locked",
             isLoading,
             user,
             login,
             logout,
         }),
-        [isAuthenticated, isLoading, user, login, logout],
+        [isAuthenticated, connection, isLoading, user, login, logout],
     );
 
     return (

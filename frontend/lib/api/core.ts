@@ -7,6 +7,8 @@ import {
     withRequestDeadline,
     type RequestLifetime,
 } from "./requestLifetime";
+import { DEVICE_ACCOUNT_KEY } from "../deviceLibrary/accountKey";
+import { isOfflineLibrary } from "../deviceLibrary/connection";
 
 const AUTH_TOKEN_KEY = "auth_token";
 const REFRESH_TOKEN_KEY = "refresh_token";
@@ -32,6 +34,8 @@ interface ApiRequestOptions extends RequestInit {
     timeoutMs?: number;
     /** Reads a successful response that is not JSON. */
     readBody?: (response: Response) => Promise<unknown>;
+    /** Sends the request even while only saved music is available. */
+    isReconnect?: boolean;
 }
 
 interface ApiOperation {
@@ -275,6 +279,7 @@ export abstract class ApiClientCore {
         if (typeof window !== "undefined") {
             localStorage.removeItem(AUTH_TOKEN_KEY);
             localStorage.removeItem(REFRESH_TOKEN_KEY);
+            localStorage.removeItem(DEVICE_ACCOUNT_KEY);
         }
     }
 
@@ -674,8 +679,13 @@ export abstract class ApiClientCore {
             silent404,
             timeoutMs = DEFAULT_API_TIMEOUT_MS,
             readBody,
+            isReconnect = false,
             ...init
         } = options;
+        // Same error type as a failed fetch, so callers need no new case.
+        if (isOfflineLibrary() && !isReconnect) {
+            throw new TypeError("The server is unreachable");
+        }
         const generation = this.sessionGeneration;
         const key = sharedGetKey(endpoint, generation, options);
         const existing = key && this.inFlightGetRequests.get(key);
