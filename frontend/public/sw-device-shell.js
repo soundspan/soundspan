@@ -66,13 +66,11 @@ async function fetchShellFile(path) {
 }
 
 /** Stores one file and returns the paths of the files that it needs. */
-async function storeShellFile(cache, path, isRequired) {
+async function storeShellFile(cache, path) {
     const response = await fetchShellFile(path);
-    if (!response) {
-        // A script can name a file that the server does not have.
-        if (!isRequired) return [];
-        throw new Error("The offline page is incomplete");
-    }
+    // Scripts load the player and other parts later, so a file that only
+    // another file names is as necessary as one that the page names.
+    if (!response) throw new Error("The offline page is incomplete");
     const text = /\.(?:js|css)$/.test(path)
         ? await response.clone().text()
         : "";
@@ -91,8 +89,7 @@ async function storeShellAssets(cache, required) {
             throw new Error("The offline page has too many files");
         }
         stored.add(path);
-        const isRequired = required.includes(path);
-        waiting.push(...(await storeShellFile(cache, path, isRequired)));
+        waiting.push(...(await storeShellFile(cache, path)));
     }
     return [...stored];
 }
@@ -149,7 +146,10 @@ async function dropDeviceShell() {
     await deleteOtherShells(null);
 }
 
-/** Runs keep and drop requests in order. A failure keeps the old version. */
+/**
+ * Runs keep and drop requests in order. A failure keeps the old version. The
+ * result says whether the request is done, so that the page can repeat it.
+ */
 function handleShellMessage(type) {
     const work =
         type === "KEEP_DEVICE_SHELL"
@@ -158,8 +158,12 @@ function handleShellMessage(type) {
               ? dropDeviceShell
               : null;
     if (!work) return null;
-    shellWork = shellWork.then(work).catch(() => undefined);
-    return shellWork;
+    const done = shellWork.then(work).then(
+        () => true,
+        () => false,
+    );
+    shellWork = done;
+    return done;
 }
 
 function isShellCache(name) {

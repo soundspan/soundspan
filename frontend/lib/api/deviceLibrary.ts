@@ -106,6 +106,7 @@ export function WithDeviceLibrary<TBase extends ApiClientConstructor>(
             }
             return this.request(coverUrl.slice(prefix.length - 1), {
                 signal,
+                cache: "no-store",
                 readBody: (response) => response.blob(),
             });
         }

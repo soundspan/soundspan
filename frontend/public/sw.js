@@ -39,15 +39,26 @@ function isImageRoute(pathname) {
  * Build a stable cache key for image requests by stripping the rotating
  * auth token query param (it rotates daily and would otherwise invalidate
  * the whole art cache every day). Size/format params stay in the key.
- * The original request (with token) is still used for the network fetch.
+ * The key is a bare URL, because Cache Storage keeps the headers of a key
+ * request, and those can hold credentials.
  */
-function getImageCacheKey(request, url) {
-    if (!url.searchParams.has("token")) {
-        return request;
-    }
+function getImageCacheKey(url) {
     const keyUrl = new URL(url.toString());
     keyUrl.searchParams.delete("token");
-    return new Request(keyUrl.toString(), { headers: request.headers });
+    return keyUrl.toString();
+}
+
+/** Delete images whose stored key still carries a credential. */
+async function deleteCredentialEntries() {
+    for (const name of [IMAGE_CACHE_NAME, IMAGE_METADATA_CACHE_NAME]) {
+        const cache = await caches.open(name);
+        const keys = await cache.keys();
+        await Promise.all(
+            keys
+                .filter((key) => key.headers.has("Authorization"))
+                .map((key) => cache.delete(key, { ignoreVary: true })),
+        );
+    }
 }
 
 /**
@@ -173,11 +184,16 @@ self.addEventListener("message", (event) => {
         self.skipWaiting();
     }
     const shellWork = deviceShell.handleMessage(event.data?.type);
-    if (shellWork) event.waitUntil(shellWork);
+    if (shellWork) {
+        event.waitUntil(
+            shellWork.then((ok) => event.ports?.[0]?.postMessage({ ok })),
+        );
+    }
 });
 
 // Activate event - clean up old caches
 self.addEventListener("activate", (event) => {
+    event.waitUntil(deleteCredentialEntries());
     event.waitUntil(
         caches.keys().then((cacheNames) => {
             return Promise.all(
@@ -236,6 +252,9 @@ self.addEventListener("fetch", (event) => {
     // Skip Next.js image optimization endpoint
     if (url.pathname.startsWith("/_next/image")) return;
 
+    // Accounts share the image cache, so an authorized request stays out of it.
+    if (request.headers.has("Authorization")) return;
+
     // Handle image routes with cache-first strategy + request throttling
     if (isImageRoute(url.pathname)) {
         event.respondWith(
@@ -246,7 +265,7 @@ self.addEventListener("fetch", (event) => {
                 );
                 // Key the cache on the token-stripped URL so daily token rotation
                 // doesn't re-download the whole art cache.
-                const cacheKey = getImageCacheKey(request, url);
+                const cacheKey = getImageCacheKey(url);
 
                 // Try cache first (ignoreVary: the same browser always sends the
                 // same Accept header for image requests)

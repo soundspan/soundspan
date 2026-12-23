@@ -10,16 +10,31 @@ const publicFile = (name: string) =>
 
 class FakeCache {
     readonly entries = new Map<string, Response>();
+    readonly credentials = new Set<string>();
     private key = (request: string | Request) =>
         new URL(typeof request === "string" ? request : request.url, ORIGIN)
             .pathname;
     async put(request: string | Request, response: Response) {
         this.entries.set(this.key(request), response);
+        const holdsCredential =
+            typeof request !== "string" && request.headers.has("Authorization");
+        if (holdsCredential) this.credentials.add(this.key(request));
     }
     async match(request: string | Request) {
         return this.entries.get(this.key(request))?.clone();
     }
     async addAll() {}
+    async keys() {
+        return [...this.entries.keys()].map((path) => ({
+            url: ORIGIN + path,
+            headers: new Headers(
+                this.credentials.has(path) ? { Authorization: "x" } : {},
+            ),
+        }));
+    }
+    async delete(request: string | Request) {
+        return this.entries.delete(this.key(request));
+    }
 }
 
 /** Builds the files of one deployment. Names carry its version. */
@@ -31,10 +46,7 @@ function deployment(version: string): Map<string, string> {
             PAGE,
             `<script src="${script}"></script><link href="${style}">page ${version}`,
         ],
-        [
-            script,
-            `load("static/chunks/lazy-${version}.js","static/chunks/x.js")`,
-        ],
+        [script, `load("static/chunks/lazy-${version}.js")`],
         [`/_next/static/chunks/lazy-${version}.js`, "lazy"],
         [style, `src: url(../media/font-${version}.woff2)`],
         [`/_next/static/media/font-${version}.woff2`, "font"],
@@ -111,16 +123,29 @@ function startWorker(stores = new Map<string, FakeCache>()) {
         listeners.get(type)!(event);
         return work;
     };
-    const send = (type: string) =>
-        Promise.all(dispatch("message", { data: { type } }));
+    /** Resolves with the worker's answer. */
+    const send = async (type: string) => {
+        const answers: { ok: boolean }[] = [];
+        const port = {
+            postMessage: (answer: { ok: boolean }) => answers.push(answer),
+        };
+        await Promise.all(
+            dispatch("message", { data: { type }, ports: [port] }),
+        );
+        return answers[0]?.ok;
+    };
     /** Undefined means that the browser handles the request itself. */
-    const request = async (path: string, mode = "cors") => {
+    const request = async (
+        path: string,
+        mode = "cors",
+        headers: Record<string, string> = {},
+    ) => {
         const [answer] = dispatch("fetch", {
             request: {
                 url: ORIGIN + path,
                 method: "GET",
                 mode,
-                headers: new Headers(),
+                headers: new Headers(headers),
             },
         });
         return (await answer) as Response | undefined;
@@ -200,13 +225,19 @@ test("a new deployment replaces the page only when it is complete", async () => 
     await worker.send("KEEP_DEVICE_SHELL");
     assert.deepEqual(worker.shells(), [first]);
 
-    worker.server.files = deployment("v2");
-    worker.server.files.delete("/_next/static/chunks/main-v2.js");
-    await worker.send("KEEP_DEVICE_SHELL");
-    assert.deepEqual(worker.shells(), [first]);
+    for (const missing of [
+        "/_next/static/chunks/main-v2.js",
+        "/_next/static/chunks/lazy-v2.js",
+        "/_next/static/media/font-v2.woff2",
+    ]) {
+        worker.server.files = deployment("v2");
+        worker.server.files.delete(missing);
+        assert.equal(await worker.send("KEEP_DEVICE_SHELL"), false, missing);
+        assert.deepEqual(worker.shells(), [first]);
+    }
 
     worker.server.files = deployment("v2");
-    await worker.send("KEEP_DEVICE_SHELL");
+    assert.equal(await worker.send("KEEP_DEVICE_SHELL"), true);
     assert.equal(worker.shells().length, 1);
     assert.notEqual(worker.shells()[0], first);
     worker.server.isUp = false;
@@ -236,4 +267,25 @@ test("removing the last file removes the page", async () => {
     await worker.send("DROP_DEVICE_SHELL");
     assert.deepEqual(worker.shells(), []);
     assert.equal(await worker.request(PAGE, "navigate"), undefined);
+});
+
+test("artwork requests never leave a credential in the shared cache", async () => {
+    const cover = "/api/library/cover-art/one";
+    const worker = startWorker();
+    worker.server.files.set(cover, "image");
+    const authorized = { Authorization: "Bearer secret" };
+    assert.equal(await worker.request(cover, "cors", authorized), undefined);
+
+    const image = await worker.request(`${cover}?token=secret`, "no-cors");
+    assert.equal(await image!.text(), "image");
+    const images = worker.stores.get("soundspan-images-v3")!;
+    assert.deepEqual([...images.entries.keys()], [cover]);
+    assert.equal(images.credentials.size, 0);
+
+    // An earlier worker stored the request together with its headers.
+    const old = "/api/library/cover-art/old";
+    images.entries.set(old, new Response("image"));
+    images.credentials.add(old);
+    await worker.activate();
+    assert.deepEqual([...images.entries.keys()], [cover]);
 });
