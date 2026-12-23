@@ -52,6 +52,7 @@ let stored: StationSettings = {
     energy: null,
     sources: "LIBRARY",
 };
+let readSettings = async () => stored;
 const saves: StationSettings[] = [];
 const vibe = mock.fn(async (_id: string) => ({ tracks: songs("vibe", 2) }));
 const api = {
@@ -67,7 +68,7 @@ const api = {
     getPodcast: async () => null,
     getVibeSimilarTracks: vibe,
     getNextStationTracks: next,
-    getStationSettings: async () => stored,
+    getStationSettings: () => readSettings(),
     saveStationSettings: async (settings: StationSettings) => {
         saves.push(settings);
         stored = settings;
@@ -603,6 +604,27 @@ test("the controls show the source in use, and the next save keeps it", async ()
     assert.deepEqual(saves, [
         { familiarity: 20, energy: null, sources: "ALL" },
     ]);
+});
+
+test("a slow first settings read cannot bring back the old source", async () => {
+    const old = { ...stored };
+    let finish: (settings: StationSettings) => void = () => {};
+    readSettings = () =>
+        new Promise((resolve) => {
+            finish = resolve;
+        });
+    await view.showTuning();
+    readSettings = async () => stored;
+    // Another device saves All sources before the first read returns.
+    stored = { ...stored, sources: "ALL" };
+    answer = async () => reply(remote, { sources: "ALL" });
+    await run(({ station }) => station.start());
+    await act(async () => finish(old));
+    await settle();
+    const all = Array.from(view.container.querySelectorAll("button")).find(
+        (node) => node.textContent === "All sources",
+    );
+    assert.equal(all?.getAttribute("aria-pressed"), "true");
 });
 
 for (const [name, tracks] of [

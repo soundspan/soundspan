@@ -19,7 +19,14 @@ export function useAppliedSources(userId: string | undefined): ApplySources {
             if (!userId || sources === null) return;
             const queryKey = queryKeys.stationSettings(userId);
             const cached = client.getQueryData<StationSettings>(queryKey);
-            if (!cached || cached.sources === sources) return;
+            if (!cached) {
+                // A read under way can hold the setting from before the change.
+                void client
+                    .cancelQueries({ queryKey })
+                    .then(() => client.invalidateQueries({ queryKey }));
+                return;
+            }
+            if (cached.sources === sources) return;
             client.setQueryData<StationSettings>(queryKey, {
                 ...cached,
                 sources,

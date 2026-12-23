@@ -305,8 +305,15 @@
                 "backend_route": ["stationRuntime.test.ts"],
                 "backend_contract": [
                     "personalStationPostgres.integration.test.ts",
+                    "personalStation.test.ts",
+                    "recordingLinks.test.ts",
                     "stationCandidates.test.ts",
+                    "stationDislikes.test.ts",
                     "stationEvaluation.test.ts",
+                    "stationHistory.test.ts",
+                    "stationLibrary.test.ts",
+                    "stationPool.test.ts",
+                    "stationProviders.test.ts",
                     "stationRanker.test.ts",
                     "stationMetrics.test.ts"
                 ],

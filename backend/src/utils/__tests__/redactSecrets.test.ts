@@ -52,13 +52,14 @@ it.each(["a.", "a-", '"\\', "'\\", "://"])(
         const input = pattern
             .repeat(Math.ceil(size / pattern.length))
             .slice(0, size);
-        // The fastest run shows the pattern's cost. A single run also measures
-        // the other work of a busy CI machine.
+        // The median ignores a single slow run on a busy CI machine. A slow
+        // pattern exceeds the limit in most runs.
         const runs = Array.from({ length: 5 }, () => {
             const start = performance.now();
             redactSecrets(input);
             return performance.now() - start;
         });
-        expect(Math.min(...runs)).toBeLessThan(50);
+        const [, , median] = runs.sort((a, b) => a - b);
+        expect(median).toBeLessThan(50);
     },
 );
