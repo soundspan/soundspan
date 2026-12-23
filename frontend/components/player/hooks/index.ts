@@ -20,6 +20,7 @@ export {
     useProgressPersistence,
     useProgressSaveCallbacks,
 } from "./useProgressPersistence";
+export { useRepeatedSelection } from "./useRepeatedSelection";
 export { useQueueRecoveryEffects } from "./useQueueRecoveryEffects";
 export { useLoudnessNormalization } from "./useLoudnessNormalization";
 export { useTrackRecovery } from "./useTrackRecovery";

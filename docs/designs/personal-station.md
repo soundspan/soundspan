@@ -62,12 +62,13 @@ Each level only fills places that the levels before it left open.
 
 - The player asks for ten songs when five or fewer are left in play order, shuffle included. One request runs at a time. A failed request retries after 1 and 4 seconds, then waits for the next song.
 - A refill appends songs. It never changes the play state, the current song or the position.
+- When the last song ends while a refill is loading, playback goes on as soon as the songs arrive. A pause, Play, a new selection or the end of the station cancels that.
 - A start waits for tuning edits that are not saved yet. When the tuning changes while the first batch loads, the player discards the batch and asks again before it plays.
 - The queue keeps the 50 newest played station songs. The session remembers older ones, up to 200, for the next requests.
 - Switching to `LIBRARY` also removes the played remote songs of the station, so a new shuffle cannot bring them back. The current one leaves when playback moves on.
 - Each batch names the source setting that the server applied. The session follows it, because another device can change it. The Radio controls show it too, and unsaved edits stay. A batch without a usable song counts as a failed refill, unless the server reports exhaustion.
 - A tuning change replaces station songs that did not play. The current song and songs the listener queued stay. A song that the listener queues loses the station id.
-- A refill keeps the play occurrence, so it never starts a second play of the current song. When one song follows itself, the second entry plays from the beginning and counts as its own play.
+- A refill keeps the play occurrence, so it never starts a second play of the current song.
 - Replies are dropped after a tuning, queue or account change.
 - Replacing or clearing the queue, a queue continued from another device, Match Vibe, a Listen Together group and signing out end the station. So does playback of a podcast or an audiobook, also one from the queue. A restored queue without station ids also ends it.
 - Automatic Match Vibe waits while a station is on.

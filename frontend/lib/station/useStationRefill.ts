@@ -107,10 +107,12 @@ interface StationRefillOptions {
     /** A start is loading, so its request must not be replaced. */
     isStarting: boolean;
     applySources: ApplySources;
+    /** Tells a player that ran out of songs to go on. */
+    onSupplied: () => void;
 }
 
 function useLoadMore(
-    { player, store, loader, applySources }: StationRefillOptions,
+    { player, store, loader, applySources, onSupplied }: StationRefillOptions,
     refillPause: ReturnType<typeof useRefillPause>,
 ) {
     const latest = useLatestRef(player);
@@ -155,8 +157,11 @@ function useLoadMore(
             isEmptied: running.isEmptied && isEmpty,
         });
         if (isEmpty) refillPause.pause("exhausted", live.playOccurrence);
-        else refillPause.clear();
-    }, [store, loader, latest, refillPause, applySources]);
+        else {
+            refillPause.clear();
+            onSupplied();
+        }
+    }, [store, loader, latest, refillPause, applySources, onSupplied]);
 }
 
 /** Keep songs coming while a station runs, and end it when its queue is gone. */

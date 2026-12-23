@@ -4,15 +4,14 @@
  * belong to the listener.
  */
 import type { AudioControlsContextType } from "@/lib/audio-controls-types";
-import type { QueueAdvanceAction } from "@/lib/audio/queue-advance-policy";
 import { claimTrack } from "./stationQueue";
+import type { NaturalEnd } from "./useNaturalEnd";
 
 /** The session operations that player actions need. */
 export interface StationGate {
     isActive: () => boolean;
     end: () => void;
-    /** Prepare a move to a queue entry that repeats the current song. */
-    prepareMove: (action: QueueAdvanceAction) => void;
+    naturalEnd: NaturalEnd;
 }
 
 type ReplacingActions = Pick<
@@ -94,22 +93,30 @@ function addingActions(controls: AudioControlsContextType): AddingActions {
     };
 }
 
-function movingActions(
+/** Tell a song that ended by itself from a decision of the listener. */
+function transportActions(
     controls: AudioControlsContextType,
-    { prepareMove }: StationGate,
-): Pick<AudioControlsContextType, "next" | "advanceQueue" | "previous"> {
+    { naturalEnd }: StationGate,
+): Pick<
+    AudioControlsContextType,
+    "advanceQueue" | "pause" | "play" | "resume"
+> {
     return {
-        next: () => {
-            prepareMove("next");
-            controls.next();
-        },
         advanceQueue: (origin) => {
-            prepareMove("next");
+            if (origin === null) naturalEnd.mark();
             controls.advanceQueue(origin);
         },
-        previous: () => {
-            prepareMove("previous");
-            controls.previous();
+        pause: (options) => {
+            naturalEnd.forget();
+            controls.pause(options);
+        },
+        play: () => {
+            naturalEnd.forget();
+            controls.play();
+        },
+        resume: (options) => {
+            naturalEnd.forget();
+            controls.resume(options);
         },
     };
 }
@@ -123,6 +130,6 @@ export function withStationRules(
         ...controls,
         ...replacingActions(controls, gate),
         ...addingActions(controls),
-        ...movingActions(controls, gate),
+        ...transportActions(controls, gate),
     };
 }
