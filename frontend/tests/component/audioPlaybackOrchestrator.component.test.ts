@@ -3,6 +3,11 @@ import {
     buildEpisodeQueueItem,
     type EpisodeQueueItem,
 } from "../../lib/queue-item";
+import {
+    claimPendingTrackStart,
+    discardPendingTrackStart,
+    setPendingTrackStart,
+} from "../../lib/audio/pendingTrackStart";
 import * as realPlaybackRecoveryPolicy from "../../lib/audio-engine/playbackRecoveryPolicy";
 import {
     isPlaybackAutoRestartSuppressed,
@@ -2019,6 +2024,68 @@ test("deferred autoplay seeks then reasserts play intent", async () => {
     assert.equal(decisionFields?.deferAutoplay, true);
     assert.equal(decisionFields?.shouldAutoPlayOnLoad, true);
     assert.equal(decisionFields?.startTime, 37);
+});
+
+async function openUsedPlayer(): Promise<Track[]> {
+    const tracks = [makeTrack("first"), makeTrack("second")];
+    audioState.queue = tracks;
+    audioState.currentTrack = tracks[0];
+    playbackState.isPlaying = true;
+    renderOrchestrator();
+    await flushAsync();
+    return tracks;
+}
+
+test("a used player loads a continued track at its saved position", async () => {
+    const tracks = await openUsedPlayer();
+    engine.emit("load", { durationSec: 210 });
+    await flushAsync();
+    setPendingTrackStart({ queue: tracks, index: 1, trackId: "second" }, 87);
+    selectTrack(tracks, 1);
+    await flushAsync();
+    assert.equal(engine.loadCalls.at(-1)?.args[1], false);
+    engine.emit("load", { durationSec: 210 });
+    await flushAsync();
+    assert.deepEqual(engine.seekCalls, [87]);
+    assert.ok(engine.playCalls >= 1);
+    discardPendingTrackStart();
+});
+
+test("selecting another occurrence discards a continued position", async () => {
+    const tracks = await openUsedPlayer();
+    engine.emit("load", { durationSec: 210 });
+    await flushAsync();
+    const occurrence = { queue: tracks, index: 0, trackId: "second" };
+    setPendingTrackStart(occurrence, 87);
+    selectTrack(tracks, 1);
+    engine.emit("load", { durationSec: 210 });
+    await flushAsync();
+    assert.deepEqual(engine.seekCalls, []);
+    assert.equal(claimPendingTrackStart("engine", occurrence), null);
+});
+
+test("continuing a track that is still loading replaces its start position", async () => {
+    const tracks = await openUsedPlayer();
+    const continued = [{ ...tracks[0] }];
+    setPendingTrackStart({ queue: continued, index: 0, trackId: "first" }, 87);
+    audioState.queue = continued;
+    selectTrack(continued, 0);
+    engine.emit("load", { durationSec: 210 });
+    await flushAsync();
+    assert.equal(engine.loadCalls.length, 1);
+    assert.deepEqual(engine.seekCalls, [87]);
+});
+
+test("a loaded track leaves no continued position for its next load", async () => {
+    const tracks = await openUsedPlayer();
+    engine.emit("load", { durationSec: 210 });
+    await flushAsync();
+    const continued = [{ ...tracks[0] }];
+    const occurrence = { queue: continued, index: 0, trackId: "first" };
+    setPendingTrackStart(occurrence, 87);
+    audioState.queue = continued;
+    selectTrack(continued, 0);
+    assert.equal(claimPendingTrackStart("engine", occurrence), null);
 });
 
 test("user pause during autoplay loading clears the load play intent", async () => {

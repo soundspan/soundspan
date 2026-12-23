@@ -44,6 +44,10 @@ const state = {
     playbackType: "track" as string | null,
 };
 
+mock.module("@/components/player/ContinueFromDevice", {
+    namedExports: { ContinueFromDeviceButton: () => null },
+});
+
 mock.module("lucide-react", {
     namedExports: {
         Music: trackOverflowIcon,

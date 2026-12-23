@@ -25,6 +25,11 @@ import {
     shouldAttemptRecoveryOnUnexpectedPause,
 } from "./audioPlaybackOrchestratorPolicy";
 import { usePlaybackStorage } from "@/lib/playbackStorage";
+import {
+    claimLoadingTrackStart,
+    claimPendingTrackStart,
+    discardPendingTrackStart,
+} from "@/lib/audio/pendingTrackStart";
 import { readPersistedTrackPosition } from "@/lib/persisted-playback-position";
 import { playbackStateMachine } from "@/lib/audio";
 import { useQueryClient } from "@tanstack/react-query";
@@ -966,7 +971,11 @@ export const AudioPlaybackOrchestrator = memo(
                 clearStartupPlaybackRecovery,
                 clearTransientTrackRecovery,
             });
-            if (!load) return;
+            if (!load) {
+                // A source that stays loaded was moved by a seek instead.
+                if (!isLoadingRef.current) discardPendingTrackStart();
+                return;
+            }
             const { thisLoadId, hasAdvancePlayIntent } = load;
 
             let trackStart = 0;
@@ -977,7 +986,13 @@ export const AudioPlaybackOrchestrator = memo(
                         isListenTogetherActiveOrPending(),
                 });
                 hasSeenTrackLoadRef.current = true;
-                if (resume)
+                const continuedAt = claimPendingTrackStart("engine", {
+                    queue,
+                    index: currentIndex,
+                    trackId: currentTrack.id,
+                });
+                if (continuedAt !== null) trackStart = continuedAt;
+                else if (resume)
                     trackStart = readPersistedTrackPosition(
                         keys,
                         currentTrack.id,
@@ -1108,9 +1123,13 @@ export const AudioPlaybackOrchestrator = memo(
                                 ? thisLoadId
                                 : -1;
 
-                        if (startTime > 0) {
-                            audioEngine.seek(startTime);
-                            setCurrentTime(startTime);
+                        const resumeAt =
+                            claimLoadingTrackStart(
+                                activeEngineTrackIdRef.current,
+                            ) ?? startTime;
+                        if (resumeAt > 0) {
+                            audioEngine.seek(resumeAt);
+                            setCurrentTime(resumeAt);
                         }
 
                         applyCurrentOutputState();

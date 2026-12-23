@@ -1214,3 +1214,108 @@ test("automatic engine playback keeps a pending pause from the signed-in server"
     assert.equal(player.read().state.currentTrack?.id, track.id);
     assert.equal(player.read().status.isPlaying, false);
 });
+
+const lastSave = () =>
+    api.savePlaybackState.mock.calls.at(-1)?.arguments[0] as Record<
+        string,
+        unknown
+    >;
+
+test("a used player starts a continued queue at the saved position and keeps its output", async () => {
+    await player.open("one");
+    await act(async () => {
+        player.read().controls.playTracks([older]);
+        player.read().state.setRepeatMode("all");
+        player.read().output.setVolume(0.22);
+    });
+    await act(async () => player.read().status.setCurrentTime(9));
+    const queue = [track, older, track];
+    await act(async () => {
+        const restored = player.read().controls.restoreQueue({
+            queue,
+            currentIndex: 2,
+            position: 87.5,
+            isShuffle: true,
+            shuffleOrder: [2, 0, 1],
+        });
+        assert.equal(restored, true);
+    });
+    const { state, progress, status, output } = player.read();
+    assert.deepEqual(state.queue, queue);
+    assert.equal(state.currentIndex, 2);
+    assert.equal(state.currentTrack?.id, track.id);
+    assert.equal(progress.currentTime, 87.5);
+    assert.equal(status.isPlaying, true);
+    assert.deepEqual(state.shuffleIndices, [2, 0, 1]);
+    assert.equal(state.repeatMode, "all");
+    assert.equal(output.volume, 0.22);
+    await act(async () => player.read().controls.pause());
+    assert.deepEqual(lastSave().shuffleOrder, [2, 0, 1]);
+    assert.equal(lastSave().currentTime, 87.5);
+    await act(async () => player.read().controls.next());
+    assert.equal(player.read().state.currentIndex, 0);
+});
+
+test("another selection before the continued track loads starts at the beginning", async () => {
+    await player.open("one");
+    await act(async () => {
+        const { controls } = player.read();
+        controls.restoreQueue({
+            queue: [track],
+            currentIndex: 0,
+            position: 87.5,
+            isShuffle: false,
+            shuffleOrder: [],
+        });
+        controls.playTracks([track]);
+    });
+    await act(async () => player.read().controls.playTracks([older]));
+    await act(async () => player.read().controls.playTracks([track]));
+    assert.equal(player.read().progress.currentTime, 0);
+});
+
+test("continuing the current track moves the loaded source", async () => {
+    const { audioSeekEmitter } = await import("../../lib/audio-seek-emitter");
+    await player.open("one");
+    await act(async () => player.read().controls.playTracks([track]));
+    await act(async () => player.read().controls.pause());
+    const seeks: number[] = [];
+    const unsubscribe = audioSeekEmitter.subscribe((time) => seeks.push(time));
+    await act(async () => {
+        player.read().controls.restoreQueue({
+            queue: [older, { ...track }],
+            currentIndex: 1,
+            position: 60,
+            isShuffle: false,
+            shuffleOrder: [],
+        });
+    });
+    unsubscribe();
+    assert.deepEqual(seeks, [60]);
+    assert.equal(player.read().progress.currentTime, 60);
+    assert.equal(player.read().status.isPlaying, true);
+    assert.equal(player.read().state.currentIndex, 1);
+});
+
+test("a group keeps its queue and marks its saves", async () => {
+    await player.open("one");
+    await act(async () => player.read().controls.playTracks([track]));
+    localStorage.setItem("soundspan_listen_together_membership_pending", "1");
+    await act(async () => {
+        const restored = player.read().controls.restoreQueue({
+            queue: [older],
+            currentIndex: 0,
+            position: 10,
+            isShuffle: false,
+            shuffleOrder: [],
+        });
+        assert.equal(restored, false);
+    });
+    assert.equal(player.read().state.currentTrack?.id, track.id);
+    await act(async () => player.read().controls.pause());
+    assert.equal(lastSave().listenTogether, true);
+    localStorage.removeItem("soundspan_listen_together_membership_pending");
+    await act(async () => player.read().controls.play());
+    await act(async () => player.read().controls.pause());
+    assert.equal("listenTogether" in lastSave(), false);
+});

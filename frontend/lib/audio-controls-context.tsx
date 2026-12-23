@@ -50,6 +50,7 @@ import {
 } from "./audio/episode-resume";
 import { loadQueuedEpisode } from "./audio/queuedEpisode";
 import { useProgressWriter } from "@/hooks/useProgressWriter";
+import { useRestoreQueue } from "@/hooks/useRestoreQueue";
 import {
     buildEpisodeQueueItem,
     episodeQueueItemFromPodcast,
@@ -1806,6 +1807,14 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
         [storage, state, getActiveListenTogetherSession, getPlaybackView],
     );
 
+    const restoreQueue = useRestoreQueue({
+        beginAdvance,
+        selectMedia,
+        persistEpisodeProgressBeforeSwitch,
+        getPlaybackView,
+        seek,
+    });
+
     const skipForward = useCallback(
         (seconds: number = 30) => {
             seek(getPlaybackView().currentTime + seconds);
@@ -1907,6 +1916,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
             removeFromQueue,
             moveQueueItem,
             clearQueue,
+            restoreQueue,
             setUpcoming,
             toggleShuffle,
             toggleRepeat,
@@ -1943,6 +1953,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
             removeFromQueue,
             moveQueueItem,
             clearQueue,
+            restoreQueue,
             setUpcoming,
             toggleShuffle,
             toggleRepeat,

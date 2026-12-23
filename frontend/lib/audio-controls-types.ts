@@ -6,6 +6,7 @@ import type {
 } from "./audio-state-context";
 import type { ProgressSave } from "./audio/progressWriter";
 import type { PlaybackAdvanceOrigin } from "./audio-engine/playbackAdvanceOrigin";
+import type { QueueRestore } from "./audio/continuePlan";
 import type { EpisodeQueueItem } from "./queue-item";
 import type { Episode } from "@/features/podcast/types";
 
@@ -59,6 +60,8 @@ export interface AudioControlsContextType {
      */
     moveQueueItem: (fromIndex: number, toIndex: number) => void;
     clearQueue: () => void;
+    /** Replace the personal queue at a saved position. Return false in a group or an ended session. */
+    restoreQueue: (restore: QueueRestore) => boolean;
     /** Return true only when the queue changed. A radio seed must still be current. */
     setUpcoming: (
         tracks: Track[],
