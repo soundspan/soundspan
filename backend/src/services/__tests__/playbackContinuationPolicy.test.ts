@@ -219,12 +219,14 @@ describe("resolveContinuationItem", () => {
         new Map([[value.id, value]]);
     const connected = { tidal: true, youtube: true };
     const disconnected = { tidal: false, youtube: false };
+    const noPeers = new Set<string>();
 
     it("refreshes a library entry with loudness the snapshot lacks", () => {
         const item = resolveContinuationItem(
             saved(),
             catalog(catalogRow()),
             disconnected,
+            noPeers,
         );
         expect(item).toMatchObject({
             availability: "available",
@@ -247,7 +249,7 @@ describe("resolveContinuationItem", () => {
 
     it("keeps the saved title of an entry that left the library", () => {
         expect(
-            resolveContinuationItem(saved(), new Map(), disconnected),
+            resolveContinuationItem(saved(), new Map(), disconnected, noPeers),
         ).toMatchObject({
             availability: "removed",
             track: { title: "Saved title", source: "local" },
@@ -255,16 +257,18 @@ describe("resolveContinuationItem", () => {
     });
 
     it.each([
-        ["ACTIVE", "available", true],
-        ["OFFLINE", "peer_offline", false],
+        ["ACTIVE", ["peer"], "available", true],
+        ["ACTIVE", ["another"], "peer_offline", false],
+        ["OFFLINE", [], "peer_offline", false],
     ] as const)(
-        "labels an entry from an %s peer as %s",
-        (status, availability, online) => {
+        "labels an entry from an %s peer, with peers %j playable, as %s",
+        (status, playablePeers, availability, online) => {
             expect(
                 resolveContinuationItem(
                     saved({ streamSource: "peer" }),
                     catalog(peerRow(status)),
                     disconnected,
+                    new Set(playablePeers),
                 ),
             ).toMatchObject({
                 availability,
@@ -297,6 +301,7 @@ describe("resolveContinuationItem", () => {
                 saved({ streamSource, ...identity }),
                 new Map(),
                 providers,
+                noPeers,
             );
             expect(item.availability).toBe(availability);
             expect(item.track).toMatchObject({

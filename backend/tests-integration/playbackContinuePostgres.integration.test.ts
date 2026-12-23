@@ -1,6 +1,7 @@
 import express from "express";
 import type { Client } from "pg";
 import request from "supertest";
+import { config } from "../src/config";
 import { prisma } from "../src/utils/db";
 import {
     applyScaleMigrations,
@@ -309,6 +310,44 @@ function testSavedQueue() {
         }).expect(200);
         const { body } = await continueFrom("listener", "phone");
         expect(body).toEqual({ status: "none" });
+    });
+
+    it("offers peer entries only while the peer can stream", async () => {
+        await save("listener", "desktop", {
+            isPlaying: true,
+            lastHeardAgoSeconds: 0,
+            queue: queueOf("local-1", "peer-1"),
+        }).expect(200);
+        const offered = async () => {
+            const { body } = await continueFrom("listener", "phone");
+            const { availability, track } = body.snapshot.items[1];
+            return [availability, track.peer.online];
+        };
+        const update = (data: object) =>
+            prisma.federationPeer.update({ where: { id: "peer" }, data });
+        const paired = {
+            outboundStatus: "ACTIVE",
+            baseUrl: "https://peer.example",
+            outboundToken: "test-token",
+        };
+        const { federation } = config.features;
+        try {
+            config.features.federation = true;
+            await update(paired);
+            expect(await offered()).toEqual(["available", true]);
+            await update({ outboundToken: null });
+            expect(await offered()).toEqual(["peer_offline", false]);
+            await update(paired);
+            config.features.federation = false;
+            expect(await offered()).toEqual(["peer_offline", false]);
+        } finally {
+            config.features.federation = federation;
+            await update({
+                outboundStatus: "OFFLINE",
+                baseUrl: null,
+                outboundToken: null,
+            });
+        }
     });
 
     it("resolves entries under the receiving account", async () => {
