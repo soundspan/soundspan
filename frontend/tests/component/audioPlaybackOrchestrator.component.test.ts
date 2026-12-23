@@ -3487,3 +3487,18 @@ test("a song first recognized at its end is reported once, as finished", async (
     assert.equal(apiCalls.logPlay[0].completed, true);
     assert.equal(apiCalls.completePlay.length, 0);
 });
+
+test("a pause credits the progress made while the screen was locked", async () => {
+    mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });
+    playbackState.isPlaying = true;
+    engine.duration = 210;
+    renderOrchestrator();
+    await loadAndPlay(0, 40);
+    mock.timers.tick(70_000);
+    engine.actualCurrentTime = 110;
+    engine.playing = false;
+    engine.emit("pause");
+    await flushAsync();
+
+    assert.deepEqual(apiCalls.completePlay, [apiCalls.logPlay[0].playId]);
+});
