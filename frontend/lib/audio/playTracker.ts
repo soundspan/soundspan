@@ -12,12 +12,23 @@ export interface PlaySelection {
     /** Changes when an entry is selected, not when the queue is edited. */
     occurrence: number;
     track: AddToPlaylistRef;
+    /** Duration from metadata, for engines that do not know it. */
+    durationSec: number | null;
 }
 
 /** Turns player events into recorded plays. */
 export interface PlayTracker {
-    /** Follows the player's selection. Null means that no music is selected. */
-    select(selection: PlaySelection | null): void;
+    /** The selection that engine positions belong to until the next select. */
+    current(): PlaySelection | null;
+    /**
+     * Follows the player's selection. Null means that no music is selected.
+     * A replaced selection is credited with `sampleLeft` first, so call this
+     * while the engine still holds the outgoing source.
+     */
+    select(
+        selection: PlaySelection | null,
+        sampleLeft: () => PlaySessionEvent,
+    ): void;
     observe(event: PlaySessionEvent): void;
 }
 
@@ -27,29 +38,33 @@ export function createPlayTracker(recorder: PlayRecorder): PlayTracker {
     let state = NEW_PLAY_SESSION;
     let complete: (() => void) | null = null;
 
+    const observe = (event: PlaySessionEvent) => {
+        if (!selection) return;
+        const step = advancePlaySession(state, event);
+        state = step.state;
+        const isStart = step.actions.includes("start");
+        const isComplete = step.actions.includes("complete");
+        if (isStart && state.startedAtMs !== null) {
+            const startedAt = new Date(state.startedAtMs);
+            if (isComplete) {
+                recorder.recordFinished(selection.track, startedAt);
+            } else complete = recorder.begin(selection.track, startedAt);
+        } else if (isComplete) complete?.();
+    };
+
     return {
-        select(next) {
+        current: () => selection,
+        select(next, sampleLeft) {
             const isSameOccurrence =
                 selection?.trackId === next?.trackId &&
                 selection?.occurrence === next?.occurrence;
             if (!isSameOccurrence) {
+                observe(sampleLeft());
                 state = NEW_PLAY_SESSION;
                 complete = null;
             }
             selection = next;
         },
-        observe(event) {
-            if (!selection) return;
-            const step = advancePlaySession(state, event);
-            state = step.state;
-            const isStart = step.actions.includes("start");
-            const isComplete = step.actions.includes("complete");
-            if (isStart && state.startedAtMs !== null) {
-                const startedAt = new Date(state.startedAtMs);
-                if (isComplete) {
-                    recorder.recordFinished(selection.track, startedAt);
-                } else complete = recorder.begin(selection.track, startedAt);
-            } else if (isComplete) complete?.();
-        },
+        observe,
     };
 }

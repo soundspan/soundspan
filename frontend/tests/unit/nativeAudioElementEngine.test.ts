@@ -1525,3 +1525,44 @@ test("destroy removes both blocked-start listeners and its retry timer", async (
         0,
     );
 });
+
+test("the position is announced before load, reload, stop and seek leave it", () => {
+    const harness = createHarness();
+    const element = () => harness.mainElement();
+    const left: number[] = [];
+    harness.engine.on("positionleave", ({ timeSec }) => {
+        assert.equal(element().currentTime, timeSec);
+        left.push(timeSec);
+    });
+    const play = (url: string) => {
+        harness.engine.load(url, { autoplay: true });
+        element().duration = 200;
+        element().fire("loadedmetadata");
+        left.length = 0;
+    };
+
+    const leaves = {
+        load: () => harness.engine.load("https://stream.example/next.flac"),
+        reload: () => harness.engine.reload(),
+        stop: () => harness.engine.stop(),
+        seek: () => harness.engine.seek(10),
+    };
+    for (const [name, leave] of Object.entries(leaves)) {
+        play(`https://stream.example/${name}.flac`);
+        element().currentTime = 110;
+        leave();
+        assert.equal(left[0], 110, name);
+        assert.notEqual(element().currentTime, 110, name);
+    }
+});
+
+test("an autoplay load announces the load before playback starts", () => {
+    const harness = createHarness();
+    harness.engine.load("https://stream.example/auto.flac", { autoplay: true });
+    harness.mainElement().duration = 200;
+    harness.mainElement().fire("loadedmetadata");
+    harness.mainElement().fire("playing");
+    const types = eventTypes(harness);
+    assert.ok(types.includes("load"));
+    assert.ok(types.lastIndexOf("play") > types.indexOf("load"));
+});
