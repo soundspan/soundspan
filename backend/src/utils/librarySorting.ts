@@ -98,6 +98,17 @@ export const TRACK_BROWSE_WHERE = {
 } satisfies Prisma.TrackWhereInput;
 
 /**
+ * Peers that can stream now: the checks of
+ * `routes/library/federationStreamPeer.ts`. `gt: ""` rejects both a missing
+ * and an empty value.
+ */
+export const STREAMABLE_PEER_WHERE = {
+    outboundStatus: "ACTIVE",
+    baseUrl: { gt: "" },
+    outboundToken: { gt: "" },
+} satisfies Prisma.FederationPeerWhereInput;
+
+/**
  * Tracks this server can stream right now: local files, and peer tracks whose
  * peer passes the same checks as `routes/library/federationStreamPeer.ts`.
  * Combine it with the visibility predicates. An offline peer is temporary, so
@@ -113,14 +124,7 @@ export function trackPlayableNowWhere(
             {
                 origin: "FEDERATED",
                 remoteId: { not: null },
-                // `gt: ""` rejects both a missing and an empty value.
-                federationPeer: {
-                    is: {
-                        outboundStatus: "ACTIVE",
-                        baseUrl: { gt: "" },
-                        outboundToken: { gt: "" },
-                    },
-                },
+                federationPeer: { is: { ...STREAMABLE_PEER_WHERE } },
             },
         ],
     };

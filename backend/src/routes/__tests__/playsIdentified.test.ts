@@ -62,6 +62,7 @@ const prisma = {
     },
 };
 
+jest.mock("../../services/playbackAvailability", () => ({}));
 jest.mock("../../middleware/auth", () => ({
     requireAuth: (req: Request, _res: Response, next: NextFunction) => {
         const id = req.header("x-user") ?? "alice";
