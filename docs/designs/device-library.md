@@ -75,7 +75,7 @@ A marker in local storage ties the stored session to one account. The API client
 
 `DeviceAccess` holds one account at a time. It reads the marker before the first request, so a rejection still knows which account to lock after the tokens are gone. It also holds the time of the last confirmation, which is the one deadline for every state. Each sign-in, rejection, sign-out and server answer starts a new generation. An unlock that began in an earlier generation never opens anything, however late the storage answers.
 
-An expired access token that cannot be renewed yet is not a rejection. The API client marks such a 401, and it deletes the tokens only when the server rejects them. A 401 without the code `AUTH_REQUIRED` comes from a proxy and is no rejection either.
+An expired access token that cannot be renewed yet is not a rejection. The API client marks such a 401, and it deletes the tokens only when the server rejects them. A 401 or 403 without the code `AUTH_REQUIRED` comes from a proxy and is no rejection either. When a proxy refuses the token refresh, the app signs out and the music locks, but the time until its deletion does not start.
 
 In the offline library state the API client sends nothing except the session check. The locked page repeats it too, so it opens by itself when the server is back. The app repeats the check every 30 seconds, when the browser reports a connection and when the page becomes visible.
 
@@ -85,7 +85,7 @@ Actions that need the server are disabled in that state: likes, playlists, artis
 
 `frontend/public/sw-device-shell.js` keeps one version of `/on-this-device` while the device has saved music. A version is the complete HTML with its headers and every script, style and font that the HTML names, directly or through another file. The worker writes a new version into its own cache and then replaces one index entry. Every named file is required, because scripts load the player later. A version that misses one is deleted, and the previous version stays.
 
-The worker answers each request to keep or drop the page. The app repeats a failed or unanswered request with growing pauses. It asks again when another worker takes over, because an older worker does not know the request. It waits at most 10 seconds for a worker, and it repeats a failed registration. While no version is stored, the page tells the listener that soundspan cannot open without a connection yet.
+The worker answers each request to keep or drop the page. The app repeats a failed or unanswered request with growing pauses. It asks again when another worker takes over, because an older worker does not know the request. It waits at most 10 seconds for a worker, and it repeats a failed registration. While music is saved and the worker has not confirmed a version, the page says that it gets ready. If that fails or takes longer than 8 seconds, it says that soundspan cannot open without a connection yet.
 
 `AppShellSync` owns the state that the worker should have. It reads from storage whether any account has a saved file, after every operation that can change the answer: a finished save, a removal, a sign-out and the sweep. Every change sends a request. A change back also sends one, because the worker can still be busy with the opposite request, and it completes requests in order. Tabs tell each other about their requests.
 
@@ -98,6 +98,8 @@ The worker opens the page only after a page load fails or gets no answer for 10 
 `DeviceFileUrls` creates and revokes every object URL. The player and the audio engine hold a URL by role: current, next, loaded and preloaded. A URL is revoked when no role holds its track. That can be later than it can be chosen: the engine may finish a copy that was removed or replaced, but a new selection gets only what the list of saved files names. Load and preload get the same URL, because the engines match preloads by URL. The copy on the device is preferred online too. After a launch the player waits at most one second for the list of saved files before it loads or preloads, because it restores its selection before the server has confirmed the account.
 
 Without a server the player looks for the next saved track in queue order and visits each entry at most once. A selection that cannot play stays in the queue. A broken copy is marked as missing. The player then uses the stream, or skips the track without a server.
+
+The quality badge describes the source that plays. For a saved copy it shows the format and bitrate of the copy, and the app asks the server for no quality data.
 
 ## Plays
 

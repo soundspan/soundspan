@@ -3653,6 +3653,7 @@ async function installDeviceFiles(t: TestContext, savedIds: string[]) {
         url: `blob:${id}`,
         mimeType: "audio/flac",
         format: "flac",
+        bitrateKbps: 900,
     });
     t.mock.method(deviceFileUrls, "lookup", (id: string) => {
         if (!saved.has(id)) return { status: "none" };
@@ -3689,6 +3690,16 @@ test("a saved track plays from this device and shares its URL with preload", asy
     renderOrchestrator();
     await flushAsync();
     assert.deepEqual(engine.loadCalls[0].args, ["blob:track-1", true, "flac"]);
+    // The badge must never describe the stream that does not play.
+    const published = playbackCalls.setStreamProfile.filter(Boolean);
+    assert.deepEqual(published, [
+        {
+            mode: "direct",
+            sourceType: "device",
+            codec: "FLAC",
+            bitrateKbps: 900,
+        },
+    ]);
     assert.deepEqual(engine.preloadCalls, [
         { url: "blob:track-2", format: "flac" },
     ]);

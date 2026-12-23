@@ -130,9 +130,13 @@ function useQuality(userId: string, target: Target | null) {
 function sourceTarget(
     track: Track | null,
     access: ReturnType<typeof useProviderStatus>,
-    loaded: PlaybackStreamProfile["youtube"],
+    profile: PlaybackStreamProfile | null,
 ): Target | null {
-    if (!track || !access.userId) return null;
+    // A saved copy describes itself. The server's file does not play.
+    if (!track || !access.userId || profile?.sourceType === "device") {
+        return null;
+    }
+    const loaded = profile?.youtube;
     const { available, isStatusResolved, checkedAt, status } = access;
     const { streamSource, tidalTrackId, youtubeVideoId, id } = track;
     if (streamSource === "youtube") {
@@ -151,6 +155,8 @@ function sourceTarget(
         return { source: "tidal", id: tidalTrackId, checkedAt };
     }
     if (streamSource && streamSource !== "peer") return null;
+    // Until the source is chosen it can still be a saved copy.
+    if (!streamSource && !profile) return null;
     return id && !id.startsWith("lastfm-") ? { source: "local", id } : null;
 }
 
@@ -357,6 +363,23 @@ export function resolvePlaybackQualityBadgeFromStreamSource(
     });
 }
 
+const LOSSLESS_COPIES = ["FLAC", "WAV"];
+
+/** Quality of the saved copy that plays, or null for a stream. */
+function readSavedQuality(
+    profile: PlaybackStreamProfile | null,
+): LocalTrackQuality | null {
+    if (profile?.sourceType !== "device") return null;
+    const codec = profile.codec ?? "Unknown";
+    return {
+        codec,
+        bitrate: profile.bitrateKbps,
+        sampleRate: null,
+        bitDepth: null,
+        lossless: LOSSLESS_COPIES.includes(codec),
+    };
+}
+
 /** Share a listener's quality probes. File statistics describe the source and the badge prefers the playback representation. */
 export function useStreamBitrate() {
     const { currentTrack, playbackType } = useAudioState();
@@ -367,7 +390,7 @@ export function useStreamBitrate() {
         enabled: source === "youtube" || source === "tidal",
         recheckKey: track?.id,
     });
-    const target = sourceTarget(track, access, streamProfile?.youtube);
+    const target = sourceTarget(track, access, streamProfile);
     const direct =
         !source &&
         streamProfile?.sourceType === "local" &&
@@ -382,7 +405,8 @@ export function useStreamBitrate() {
     const bitrate = reading?.bitrate ?? null;
     const codec = reading?.codec ?? null;
     const tidalQuality = reading?.tidalQuality ?? null;
-    const localQuality = reading?.localQuality ?? null;
+    const localQuality =
+        readSavedQuality(streamProfile) ?? reading?.localQuality ?? null;
     const effective = resolveEffectiveLocalPlaybackQuality({
         sourceQuality: localQuality,
         playbackQuality: playback?.localQuality ?? null,

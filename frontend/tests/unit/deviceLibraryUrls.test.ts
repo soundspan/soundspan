@@ -5,7 +5,7 @@ import {
     findPlayableFile,
 } from "../../lib/deviceLibrary/fileUrls";
 import type { SavedFile } from "../../lib/deviceLibrary/types";
-import { makeFile } from "../fixtures/deviceLibrary";
+import { makeFile, makeTrack } from "../fixtures/deviceLibrary";
 
 function setUp(files: SavedFile[]) {
     const live = new Set<string>();
@@ -109,6 +109,19 @@ test("a file removed during its read is not offered", async () => {
     assert.equal(await pending, null);
     assert.equal(live.size, 0);
     assert.deepEqual(missing, []);
+});
+
+test("a copy names its own bitrate", async () => {
+    const track = makeTrack("a", { duration: 100 });
+    for (const [fields, expected] of [
+        [{ quality: "low" }, 128],
+        [{ quality: "original", byteLength: 11_250_000 }, 900],
+        [{ quality: "original", track: { ...track, duration: 0 } }, null],
+    ] as const) {
+        const { urls } = setUp([makeFile({ trackId: "a", track, ...fields })]);
+        urls.hold("current", "a");
+        assert.equal((await urls.prepare("a"))?.bitrateKbps, expected);
+    }
 });
 
 test("a skipped track leaves no URL behind", async () => {

@@ -186,7 +186,7 @@ You need:
 1. Open an album from your library.
 2. Choose `Save to this device`. For one song, open its menu and choose `Save to this device`.
 3. Keep soundspan open until all tracks are saved.
-4. Open `On this device`. If it says that soundspan cannot open without a connection yet, keep the page open until the message disappears.
+4. Open `On this device`. Keep the page open until the message `Getting ready for offline use` disappears. If it says that soundspan cannot open without a connection yet, wait until that message disappears too, or reload the page.
 
 Saving stops when you close soundspan and continues when you open it again. When the device or your budget is full, the parts that arrived stay on the device. Choose `Cancel` to free their space. Phones can also pause it while the screen is off. A track plays from the device only after all of it has arrived and was checked.
 

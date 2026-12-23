@@ -134,7 +134,10 @@ function SourceStats({ badge, reading }: InfoProps) {
     const { currentTrack } = useAudioState();
     const { streamProfile } = usePlaybackStatus();
     const local = badge.variant === "local";
-    const file = local ? currentTrack?.filePath?.split(/[/\\]/).at(-1) : null;
+    const isCopy = streamProfile?.sourceType === "device";
+    // The name belongs to the file on the server, not to the copy.
+    const file =
+        local && !isCopy ? currentTrack?.filePath?.split(/[/\\]/).at(-1) : null;
     const direct =
         local && streamProfile?.sourceType === "local" && streamProfile.mode;
     return (
@@ -146,6 +149,7 @@ function SourceStats({ badge, reading }: InfoProps) {
             <StatRow label="File" value={file} />
             <AudioStats badge={badge} reading={reading} />
             {direct && <StatRow label="Delivery" value="Direct" />}
+            {isCopy && <StatRow label="Delivery" value="On this device" />}
         </div>
     );
 }

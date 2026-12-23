@@ -1,3 +1,4 @@
+import { QUALITY_KBPS } from "./transferPolicy";
 import type { DeviceQuality, SavedFile } from "./types";
 
 /** A playable copy on this device. */
@@ -6,6 +7,8 @@ export interface DeviceSource {
     mimeType: string;
     /** Howler needs a format, because an object URL has no extension. */
     format: string | undefined;
+    /** Null when the length of the track is unknown. */
+    bitrateKbps: number | null;
 }
 
 /** Answer that the player gets without waiting. */
@@ -46,6 +49,17 @@ const FORMATS: Record<string, string> = {
     "audio/opus": "opus",
     "audio/wav": "wav",
 };
+
+/** An encoded copy has the rate of its preset. An original has its average. */
+function estimateBitrateKbps({
+    quality,
+    byteLength,
+    track,
+}: SavedFile): number | null {
+    if (quality !== "original") return QUALITY_KBPS[quality];
+    const seconds = track.duration;
+    return seconds > 0 ? Math.round((byteLength * 8) / seconds / 1000) : null;
+}
 
 /** Finds the best saved copy of a track. */
 export function findPlayableFile(
@@ -147,6 +161,7 @@ export class DeviceFileUrls {
             url: this.deps.createUrl(blob),
             mimeType: file.mimeType,
             format: FORMATS[file.mimeType],
+            bitrateKbps: estimateBitrateKbps(file),
         };
         this.sources.set(fileId, { trackId, source });
         return source;

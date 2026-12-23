@@ -51,7 +51,8 @@ import {
 /** Direct stream hints for the active load. The engine keeps the URL private. */
 export interface PlaybackStreamProfile {
     mode: "direct";
-    sourceType: "local" | "peer" | "tidal" | "ytmusic" | "unknown";
+    /** "device" is a saved copy. It plays without the server. */
+    sourceType: "local" | "peer" | "tidal" | "ytmusic" | "device" | "unknown";
     codec: string | null;
     bitrateKbps: number | null;
     youtube?: YouTubeMusicRoute;

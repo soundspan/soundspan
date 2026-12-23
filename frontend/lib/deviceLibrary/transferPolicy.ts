@@ -15,7 +15,11 @@ export const DEFAULT_BUDGET_BYTES = 5 * GIB;
 const SPACE_MARGIN = 1.05;
 /** Average for 16-bit FLAC. The server names the exact size later. */
 const ORIGINAL_KBPS = 900;
-const QUALITY_KBPS: Record<Exclude<DeviceQuality, "original">, number> = {
+/** Bitrate of each encoder preset of the server. */
+export const QUALITY_KBPS: Record<
+    Exclude<DeviceQuality, "original">,
+    number
+> = {
     high: 320,
     medium: 192,
     low: 128,

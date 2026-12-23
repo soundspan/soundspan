@@ -43,6 +43,7 @@ let listener: string;
 let current: Row | null;
 let playbackType: string;
 let local: boolean;
+let copy: { codec: string; bitrateKbps: number } | undefined;
 let loaded: { videoId: string; usePublic: boolean } | undefined;
 let linked: boolean;
 let enabled: boolean;
@@ -54,6 +55,7 @@ beforeEach(() => {
     current = null;
     playbackType = "track";
     local = false;
+    copy = undefined;
     loaded = undefined;
     linked = true;
     enabled = true;
@@ -84,11 +86,13 @@ mock.module("@/lib/audio-context", {
     exports: {
         useAudioState: () => ({ currentTrack: current, playbackType }),
         usePlaybackStatus: () => ({
-            streamProfile: local
-                ? { mode: "direct", sourceType: "local" }
-                : loaded
-                  ? { mode: "direct", sourceType: "ytmusic", youtube: loaded }
-                  : null,
+            streamProfile: copy
+                ? { mode: "direct", sourceType: "device", ...copy }
+                : local
+                  ? { mode: "direct", sourceType: "local" }
+                  : loaded
+                    ? { mode: "direct", sourceType: "ytmusic", youtube: loaded }
+                    : null,
         }),
     },
 });
@@ -478,4 +482,19 @@ test("peer stream info identifies the peer and omits directory names", async (t)
     await until(() => details().includes("192 kbps"));
     assert.match(details(), /ServiceOther libraryFilesong.mp3/);
     assert.doesNotMatch(details(), /private|path|Delivery/);
+});
+
+test("a saved copy shows its own quality and asks the server nothing", async (t) => {
+    current = { id: "saved" };
+    // The source is not chosen yet.
+    const view = await mount(t);
+    assert.equal(view.read().qualityBadge, null);
+    copy = { codec: "MP3", bitrateKbps: 128 };
+    await view.render();
+    assert.equal(view.read().qualityBadge?.label, "MP3 · 128 kbps");
+    assert.equal(view.read().localQuality?.lossless, false);
+    copy = { codec: "FLAC", bitrateKbps: 900 };
+    await view.render();
+    assert.equal(view.read().qualityBadge?.label, "FLAC");
+    assert.deepEqual(calls, []);
 });

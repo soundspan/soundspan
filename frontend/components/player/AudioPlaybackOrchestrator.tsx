@@ -1052,7 +1052,6 @@ export const AudioPlaybackOrchestrator = memo(
                         currentPodcast?.duration ||
                         0,
                 );
-                setStreamProfile(profile);
 
                 let capturedLoadPlayIntent: DesiredLoadPlayIntent | null = null;
 
@@ -1122,13 +1121,14 @@ export const AudioPlaybackOrchestrator = memo(
                     // Passing autoplay=true here would cause Howler's onload to
                     // play() from position 0 before handleLoaded can seek,
                     // producing overlapping audio streams.
-                    H.loadPlaybackSource(
+                    const savedProfile = H.loadPlaybackSource(
                         source,
                         playbackType === "track"
                             ? (currentTrack?.id ?? null)
                             : null,
                         deferAutoplay ? false : shouldAutoPlayOnLoad,
                     );
+                    setStreamProfile(savedProfile ?? profile);
                     applyCurrentOutputState();
 
                     if (playbackType === "podcast" && currentPodcast) {
