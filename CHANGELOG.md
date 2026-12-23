@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The track buttons in the desktop player stay in place when the stream quality appears. On windows between 1025 and 1359 pixels wide they moved down by 2 pixels.
 - Builds of the audio analyzer and All-in-One images do not fail when `essentia.upf.edu` is down. They copy the MusiCNN models from a project image and check the same SHA-256 checksums.
 - All images of one nightly build get the same `main-<sha>` tag with a seven-character commit. Some older All-in-One and vibe provider tags have eight.
 

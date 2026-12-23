@@ -85,13 +85,18 @@ async function loadPlayer(
     page: Page,
     width: number,
     height = 850,
-    options: { featuresReady?: Promise<void>; inGroup?: boolean } = {},
+    options: {
+        featuresReady?: Promise<void>;
+        qualityReady?: Promise<void>;
+        inGroup?: boolean;
+    } = {},
 ) {
     await isolateBrowser(page);
     await page.setViewportSize({ width, height });
     await page.route("**/api/**", async (route) => {
         const path = new URL(route.request().url()).pathname;
         if (path === "/api/system/features") await options.featuresReady;
+        if (path.endsWith("/audio-info")) await options.qualityReady;
         if (path === "/api/listen-together/mine" && options.inGroup) {
             return route.fulfill({ json: groupFixture() });
         }
@@ -410,6 +415,28 @@ for (const width of [390, 1080, 1440]) {
         }
     });
 }
+
+// Only this width range stacks the stream quality above the track actions.
+test("track actions stay in place as stream quality loads at 1080px", async ({
+    page,
+}) => {
+    const quality = Promise.withResolvers<void>();
+    await loadPlayer(page, 1080, 850, { qualityReady: quality.promise });
+    const radio = page.getByRole("button", { name: "Start Radio" });
+    const { trigger } = streamControls(page);
+    try {
+        await expect(
+            page.getByRole("button", { name: "Match Vibe" }),
+        ).toBeVisible();
+        await expect(trigger).toHaveCount(0);
+        const initial = await radio.boundingBox();
+        quality.resolve();
+        await expect(trigger).toBeVisible();
+        expect(await radio.boundingBox()).toEqual(initial);
+    } finally {
+        quality.resolve();
+    }
+});
 
 async function expectSteadyPlayback(page: Page) {
     const pause = page.getByRole("button", { name: "Pause", exact: true });

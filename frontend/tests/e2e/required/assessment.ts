@@ -97,6 +97,7 @@ export const requiredJourneys = [
             "track actions stay in place as features load at 390px",
             "track actions stay in place as features load at 1080px",
             "track actions stay in place as features load at 1440px",
+            "track actions stay in place as stream quality loads at 1080px",
             "restored player stays usable through playback and overlay at 390px",
             "restored player stays usable through playback and overlay at 1080px",
         ],
