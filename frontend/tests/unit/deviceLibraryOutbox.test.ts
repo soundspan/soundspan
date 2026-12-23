@@ -12,6 +12,8 @@ const DAY = 24 * 60 * 60 * 1000;
 const NOW = 100 * DAY;
 const httpError = (status: number) =>
     Object.assign(new Error(`HTTP ${status}`), { status });
+const rejection = () =>
+    Object.assign(httpError(401), { data: { code: "AUTH_REQUIRED" } });
 const heard = (playId: string, ageMs = 0): HeardPlay => ({
     playId,
     startedAt: new Date(NOW - ageMs),
@@ -53,8 +55,8 @@ function setUp() {
 test("offline plays are sent once, in order, even when delivery repeats", async () => {
     const context = setUp();
     const { outbox, server, log, storage } = context;
-    await outbox.add(heard("second", 1_000), false);
-    await outbox.add(heard("first", 2_000), true);
+    await outbox.add(SCOPE, heard("second", 1_000), false);
+    await outbox.add(SCOPE, heard("first", 2_000), true);
     assert.equal(await outbox.complete("second"), true);
     await outbox.flush();
     assert.deepEqual(log, []);
@@ -70,8 +72,8 @@ test("offline plays are sent once, in order, even when delivery repeats", async 
 test("a response that got lost does not lose or double a play", async () => {
     const context = setUp();
     const { outbox, server, storage, deliver } = context;
-    await outbox.add(heard("one"), false);
-    await outbox.add(heard("two"), false);
+    await outbox.add(SCOPE, heard("one"), false);
+    await outbox.add(SCOPE, heard("two"), false);
     context.isOffline = false;
     context.deliver = async (play) => {
         await deliver(play);
@@ -89,7 +91,7 @@ test("a response that got lost does not lose or double a play", async () => {
 test("a play that finishes during its delivery is sent again as finished", async () => {
     const context = setUp();
     const { outbox, server, deliver } = context;
-    await outbox.add(heard("one"), false);
+    await outbox.add(SCOPE, heard("one"), false);
     context.isOffline = false;
     context.deliver = async (play) => {
         context.deliver = deliver;
@@ -106,9 +108,9 @@ test("a play that finishes during its delivery is sent again as finished", async
 test("old and refused plays are dropped with a notice", async () => {
     const context = setUp();
     const { outbox, deliver, storage, server } = context;
-    await outbox.add(heard("old", 31 * DAY), true);
-    await outbox.add(heard("refused", 2), true);
-    await outbox.add(heard("fine", 1), true);
+    await outbox.add(SCOPE, heard("old", 31 * DAY), true);
+    await outbox.add(SCOPE, heard("refused", 2), true);
+    await outbox.add(SCOPE, heard("fine", 1), true);
     context.isOffline = false;
     context.deliver = async (play) => {
         if (play.playId === "refused") throw httpError(404);
@@ -122,10 +124,10 @@ test("old and refused plays are dropped with a notice", async () => {
 
 test("a rejected session keeps the plays for the next sign-in", async () => {
     const context = setUp();
-    await context.outbox.add(heard("one"), true);
+    await context.outbox.add(SCOPE, heard("one"), true);
     context.isOffline = false;
     context.deliver = async () => {
-        throw httpError(401);
+        throw rejection();
     };
     await context.outbox.flush();
     assert.equal(context.storage.plays.size, 1);
@@ -176,6 +178,33 @@ test("a connection that breaks during a report keeps the play", async () => {
     assert.equal(context.storage.plays.get("one")?.completed, true);
     failWith(httpError(400));
     await assert.rejects(transport.start(heard("two"), false), { status: 400 });
+});
+
+test("a token that cannot be renewed yet does not cost a play", async () => {
+    const context = setUp();
+    context.isOffline = false;
+    const { transport, failWith } = setUpTransport(context);
+    failWith(Object.assign(rejection(), { isRefreshUnavailable: true }));
+    await transport.start(heard("one"), false);
+    assert.equal(context.scheduled.length, 1);
+    await context.outbox.flush();
+    assert.deepEqual([...context.server.keys()], ["one"]);
+});
+
+test("a play that meets a rejection waits for its own account", async () => {
+    const context = setUp();
+    context.isOffline = false;
+    const { transport, failWith } = setUpTransport(context);
+    failWith(rejection());
+    const sent = transport.recordCompleted(heard("one"));
+    // The rejection locks this account before the play is stored.
+    context.scope = "scope-b";
+    await sent;
+    await context.outbox.flush();
+    assert.equal(context.server.size, 0);
+    context.scope = SCOPE;
+    await context.outbox.flush();
+    assert.equal(context.server.get("one"), true);
 });
 
 test("without a device library failures stay with the recorder", async () => {

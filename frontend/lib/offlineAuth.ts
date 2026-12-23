@@ -1,11 +1,13 @@
-import { api, hasApiErrorStatus } from "@/lib/api";
+import { api, hasApiErrorStatus, isSessionRejection } from "@/lib/api";
 import type { OfflineAccount } from "@/lib/deviceLibrary/access";
 import {
     closeDeviceLibrary,
     deviceAccess,
+    deviceLibrary,
     getUnsupportedReason,
     openDeviceLibrary,
 } from "@/lib/deviceLibrary/runtime";
+import { isScopeOf } from "@/lib/deviceLibrary/scope";
 import { frontendLogger } from "@/lib/logger";
 
 /**
@@ -23,32 +25,29 @@ const log = frontendLogger.child("OfflineAuth");
  */
 export function isServerFailure(error: unknown): boolean {
     if (!(error instanceof Error)) return true;
-    if (hasApiErrorStatus(error, 401)) return !isSessionRejected(error);
+    if (hasApiErrorStatus(error, 401)) return !isSessionRejection(error);
     if (!("status" in error)) return error.message !== "Session changed";
     const { status } = error;
     return typeof status === "number" && (status === 408 || status >= 500);
-}
-
-/**
- * True when the server rejected the stored session. The API client removes
- * the tokens then. A 401 with a usable refresh token only means that the
- * token could not be renewed yet, or that a proxy asked for its own sign-in.
- */
-export function isSessionRejected(error: unknown): boolean {
-    const canRenew = Boolean(api.getToken() && api.getRefreshToken());
-    return hasApiErrorStatus(error, 401) && !canRenew;
 }
 
 /** Opens saved music for the stored session when offline access allows it. */
 export async function unlockOfflineAccount(): Promise<OfflineAccount | null> {
     if (getUnsupportedReason()) return null;
     try {
-        const account = await deviceAccess.findOfflineAccount();
-        if (account) await openDeviceLibrary(account.scope);
-        return account;
+        return await deviceAccess.unlock(openDeviceLibrary);
     } catch {
         log.warn("Offline access could not be checked");
         return null;
+    }
+}
+
+/** Ends a pending unlock and locks the music of any other account. */
+export function acceptServerSession(userId: string): void {
+    deviceAccess.accept();
+    const { scope } = deviceLibrary.getState();
+    if (scope && !isScopeOf(scope, { ...api.getServerIdentity(), userId })) {
+        closeDeviceLibrary();
     }
 }
 
@@ -62,11 +61,11 @@ export async function lockRejectedAccount(): Promise<void> {
     }
 }
 
-/** Ends access to saved music and deletes it unless the listener keeps it. */
-export async function endDeviceSession(keepFiles: boolean): Promise<void> {
+/** Ends access to saved music. It deletes nothing unless told to. */
+export async function endDeviceSession(removeFiles: boolean): Promise<void> {
     closeDeviceLibrary();
     try {
-        await deviceAccess.signOut(keepFiles);
+        await deviceAccess.signOut(removeFiles);
     } catch {
         log.error("Saved music could not be removed at sign-out");
     }

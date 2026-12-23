@@ -1,9 +1,13 @@
 import type { DeviceProfile } from "./types";
 
-/** Where saved music belongs. Nothing reads across scopes. */
-export interface DeviceScope {
+/** The server that a page talks to. */
+export interface DeviceServerIdentity {
     origin: string;
     apiBase: string;
+}
+
+/** Where saved music belongs. Nothing reads across scopes. */
+export interface DeviceScope extends DeviceServerIdentity {
     userId: string;
 }
 
@@ -16,6 +20,27 @@ const CLOCK_TOLERANCE_MS = 10 * 60 * 1000;
 /** Builds the key that every stored record of one account carries. */
 export function toScopeKey({ origin, apiBase, userId }: DeviceScope): string {
     return JSON.stringify([origin, apiBase, userId]);
+}
+
+/** True when a stored key belongs to this server, and to the given user. */
+export function isScopeOf(
+    key: string,
+    server: DeviceServerIdentity & { userId?: string },
+): boolean {
+    try {
+        const parts: unknown = JSON.parse(key);
+        if (!Array.isArray(parts) || parts.length !== 3) return false;
+        const [origin, apiBase, userId] = parts;
+        return (
+            origin === server.origin &&
+            apiBase === server.apiBase &&
+            typeof userId === "string" &&
+            userId !== "" &&
+            (server.userId === undefined || server.userId === userId)
+        );
+    } catch {
+        return false;
+    }
 }
 
 /** Milliseconds of offline access that remain. Zero means locked. */

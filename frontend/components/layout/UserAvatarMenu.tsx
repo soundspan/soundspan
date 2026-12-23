@@ -120,7 +120,7 @@ export function UserAvatarMenu() {
         try {
             const choice = await confirmSignOut();
             if (!choice) return;
-            await logout({ keepDeviceFiles: choice === "keep" });
+            await logout({ removeDeviceFiles: choice === "remove" });
             toast.success("Logged out successfully");
         } catch (error) {
             sharedFrontendLogger.error("Logout error:", error);

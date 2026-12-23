@@ -1,6 +1,6 @@
 import { api } from "@/lib/api";
 import { frontendLogger } from "@/lib/logger";
-import { createDeviceAccess, type AccountMarker } from "./access";
+import { DeviceAccess, type AccountMarker } from "./access";
 import { DEVICE_ACCOUNT_KEY } from "./accountKey";
 import { syncAppShell } from "./appShell";
 import { isServerUnreachable } from "./connection";
@@ -148,7 +148,7 @@ export const deviceFileUrls = new DeviceFileUrls({
 
 const accountMarker: AccountMarker = {
     read: () =>
-        typeof window === "undefined"
+        typeof localStorage === "undefined"
             ? null
             : localStorage.getItem(DEVICE_ACCOUNT_KEY),
     write: (scope) => localStorage.setItem(DEVICE_ACCOUNT_KEY, scope),
@@ -156,11 +156,17 @@ const accountMarker: AccountMarker = {
 };
 
 /** Offline access of accounts on this device. */
-export const deviceAccess = createDeviceAccess({
+export const deviceAccess = new DeviceAccess({
     storage,
     marker: accountMarker,
     now: () => Date.now(),
+    hasSession: () => Boolean(api.getToken?.()),
+    readServer: () => api.getServerIdentity(),
 });
+// The first token refresh can end before React starts.
+if (typeof window !== "undefined" && accountMarker.read()) {
+    deviceAccess.capture();
+}
 
 const droppedPlayListeners = new Set<(count: number) => void>();
 

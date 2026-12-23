@@ -3,6 +3,9 @@ import { createContext, useContext } from "react";
 /** What happens to saved music at sign-out. Null keeps the listener signed in. */
 export type SignOutChoice = "remove" | "keep" | null;
 
+/** Why the listener has to choose. */
+export type SignOutQuestion = "music" | "unknown";
+
 interface DeviceLibraryContextValue {
     artwork: ReadonlyMap<string, string>;
     /** Resolves at once when this device has no saved music. */
@@ -12,7 +15,7 @@ interface DeviceLibraryContextValue {
 /** Provided by DeviceLibraryProvider. The default has no saved music. */
 export const DeviceLibraryContext = createContext<DeviceLibraryContextValue>({
     artwork: new Map(),
-    confirmSignOut: async () => "remove",
+    confirmSignOut: async () => "keep",
 });
 
 /** Object URLs of saved covers, by cover id. */

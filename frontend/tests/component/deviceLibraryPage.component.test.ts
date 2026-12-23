@@ -4,6 +4,7 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import React, { act } from "react";
 import type { Root } from "react-dom/client";
 import type { Track } from "../../lib/audio-state-context";
+import type { DeviceContents } from "../../lib/deviceLibrary/access";
 import { DeviceLibrary } from "../../lib/deviceLibrary/library";
 import {
     makeFile,
@@ -45,6 +46,7 @@ const library = new DeviceLibrary({
 });
 
 let unsupported: string | null = null;
+let contents: DeviceContents = "empty";
 const auth = {
     isAuthenticated: false,
     isOfflineLibrary: false,
@@ -58,7 +60,7 @@ mock.module("@/lib/deviceLibrary/runtime", {
         readDeviceArtwork: async () => new Map(),
         onDroppedPlays: () => () => {},
         openDeviceLibrary: async () => {},
-        deviceAccess: {},
+        deviceAccess: { readContents: async () => contents },
         playOutbox: {},
         sweepDeviceStorage: async () => {},
     },
@@ -203,18 +205,28 @@ test("sign-out asks about saved music and accepts every answer", async () => {
         ),
     );
     assert.equal(await confirm(), "remove");
-    storage.seed({ files: [makeFile()] });
-    await act(() => library.refresh());
-    for (const [button, choice] of [
-        ["Remove from this device", "remove"],
-        ["Keep for my next sign-in", "keep"],
-        ["Close", null],
+    const suggestions = [];
+    for (const [stored, button, choice] of [
+        ["music", "Remove from this device", "remove"],
+        ["music", "Keep for my next sign-in", "keep"],
+        ["unknown", "Keep for my next sign-in", "keep"],
+        ["unknown", "Close", null],
     ] as const) {
+        contents = stored;
         let answer!: ReturnType<typeof confirm>;
         await act(async () => {
             answer = confirm();
         });
+        const [, first] = document.querySelectorAll('[role="dialog"] button');
+        suggestions.push(first.textContent);
         await press(button);
         assert.equal(await answer, choice);
     }
+    // Unknown contents must never lead with a deletion.
+    assert.deepEqual(suggestions, [
+        "Remove from this device",
+        "Remove from this device",
+        "Keep for my next sign-in",
+        "Keep for my next sign-in",
+    ]);
 });

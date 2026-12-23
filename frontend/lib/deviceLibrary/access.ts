@@ -1,4 +1,10 @@
-import { remainingOfflineAccess, toScopeKey, type DeviceScope } from "./scope";
+import {
+    isScopeOf,
+    remainingOfflineAccess,
+    toScopeKey,
+    type DeviceScope,
+    type DeviceServerIdentity,
+} from "./scope";
 import { DEFAULT_BUDGET_BYTES } from "./transferPolicy";
 import { DeviceStorageFullError, type DeviceStorage } from "./storage";
 import type { DeviceProfile } from "./types";
@@ -11,7 +17,12 @@ export interface OfflineAccount {
     user: DeviceUser;
     scope: string;
     remainingMs: number;
+    /** False once a rejection, sign-out or other session replaced it. */
+    isCurrent(): boolean;
 }
+
+/** What this device holds for the account that signs out. */
+export type DeviceContents = "empty" | "music" | "unknown";
 
 /** Ties the stored session to one account. The API client removes it. */
 export interface AccountMarker {
@@ -24,16 +35,20 @@ interface AccessDependencies {
     storage: DeviceStorage;
     marker: AccountMarker;
     now(): number;
+    /** True while the browser holds a session that the server may confirm. */
+    hasSession(): boolean;
+    /** The server that this page talks to. */
+    readServer(): DeviceServerIdentity;
 }
 
 function createProfile(
     scope: string,
-    user: DeviceUser,
+    { id, username, displayName, role }: DeviceUser,
     checkedAt: number,
 ): DeviceProfile {
     return {
         scope,
-        user,
+        user: { id, username, displayName, role },
         checkedAt,
         rejectedAt: null,
         budgetBytes: DEFAULT_BUDGET_BYTES,
@@ -41,82 +56,138 @@ function createProfile(
     };
 }
 
-/**
- * Decides who may use saved music without the server. A failed storage call
- * means no offline access. It never blocks a normal sign-in.
- */
-export function createDeviceAccess({
-    storage,
-    marker,
-    now,
-}: AccessDependencies) {
-    let activeScope: string | null = null;
+const CONTENTS_TIMEOUT_MS = 3_000;
 
-    return {
-        /** Records that the server just confirmed this account. */
-        async confirm(scope: DeviceScope, user: DeviceUser): Promise<string> {
-            const key = toScopeKey(scope);
-            activeScope = key;
-            marker.write(key);
-            const known = await storage.readProfile(key);
-            const { id, username, displayName, role } = user;
-            const profile = createProfile(
-                key,
-                { id, username, displayName, role },
-                now(),
-            );
-            const confirmed = {
+function timeoutAfter(delayMs: number): Promise<DeviceContents> {
+    return new Promise((resolve) =>
+        setTimeout(() => resolve("unknown"), delayMs),
+    );
+}
+
+/**
+ * Decides who may use saved music without the server.
+ *
+ * It holds one account at a time. Each change of the session starts a new
+ * generation, and an unlock of an earlier generation never succeeds. The held
+ * account survives the removal of the tokens, so that a rejection still knows
+ * which account to lock.
+ */
+export class DeviceAccess {
+    private generation = 0;
+    private scope: string | null = null;
+
+    constructor(private readonly deps: AccessDependencies) {}
+
+    /**
+     * Holds the account of the stored session. Call it when the app starts,
+     * because the first answer of the server can already remove the tokens.
+     */
+    capture(): void {
+        this.scope = this.readStoredScope();
+    }
+
+    /** The marker counts only with a session, and only for this server. */
+    private readStoredScope(): string | null {
+        const { hasSession, marker, readServer } = this.deps;
+        const scope = marker.read();
+        const isUsable =
+            scope !== null && hasSession() && isScopeOf(scope, readServer());
+        return isUsable ? scope : null;
+    }
+
+    private replace(scope: string | null): void {
+        this.generation += 1;
+        this.scope = scope;
+    }
+
+    /** The server answered. A pending unlock is no longer needed. */
+    accept(): void {
+        this.replace(null);
+    }
+
+    /** Records that the server just confirmed this account. */
+    async confirm(scope: DeviceScope, user: DeviceUser): Promise<string> {
+        const key = toScopeKey(scope);
+        const { storage, marker, now } = this.deps;
+        this.replace(key);
+        marker.write(key);
+        const known = await storage.readProfile(key);
+        const profile = createProfile(key, user, now());
+        try {
+            await storage.writeProfile({
                 ...profile,
                 budgetBytes: known?.budgetBytes ?? profile.budgetBytes,
                 quality: known?.quality ?? profile.quality,
-            };
-            try {
-                await storage.writeProfile(confirmed);
-            } catch (error) {
-                // A full device must not lock music that is already saved.
-                const isFull = error instanceof DeviceStorageFullError;
-                if (!known || !isFull) throw error;
-            }
-            return key;
-        },
+            });
+        } catch (error) {
+            // A full device must not lock music that is already saved.
+            const isFull = error instanceof DeviceStorageFullError;
+            if (!known || !isFull) throw error;
+        }
+        return key;
+    }
 
-        /**
-         * Finds the account of the stored session if it may play offline. The
-         * app calls it first, so a later rejection knows which account to lock.
-         */
-        async findOfflineAccount(): Promise<OfflineAccount | null> {
-            const scope = marker.read();
-            activeScope = scope;
-            if (!scope) return null;
-            const profile = await storage.readProfile(scope);
-            if (!profile) return null;
-            const remainingMs = remainingOfflineAccess(profile, now());
-            if (remainingMs === 0) return null;
-            const files = await storage.listFiles(scope);
-            return files.length > 0
-                ? { user: profile.user, scope, remainingMs }
-                : null;
-        },
+    /**
+     * Opens the saved music of the held account if it may play offline. The
+     * result is null when the session changed at any point on the way.
+     */
+    async unlock(
+        open: (scope: string) => Promise<void>,
+    ): Promise<OfflineAccount | null> {
+        const { generation, scope } = this;
+        if (!scope) return null;
+        const isCurrent = () =>
+            this.generation === generation && this.readStoredScope() === scope;
+        const { storage, now } = this.deps;
+        const profile = await storage.readProfile(scope);
+        const remainingMs = profile
+            ? remainingOfflineAccess(profile, now())
+            : 0;
+        if (!profile || remainingMs === 0) return null;
+        const files = await storage.listFiles(scope);
+        if (files.length === 0 || !isCurrent()) return null;
+        await open(scope);
+        return isCurrent()
+            ? { user: profile.user, scope, remainingMs, isCurrent }
+            : null;
+    }
 
-        /** Locks the account after the server rejected its session. */
-        async reject(): Promise<void> {
-            const scope = activeScope;
-            activeScope = null;
-            marker.clear();
-            if (!scope) return;
-            const profile = await storage.readProfile(scope);
-            if (!profile || profile.rejectedAt !== null) return;
-            await storage.writeProfile({ ...profile, rejectedAt: now() });
-        },
+    /** Locks the account after the server rejected its session. */
+    async reject(): Promise<void> {
+        const { scope } = this;
+        this.replace(null);
+        this.deps.marker.clear();
+        if (!scope) return;
+        const { storage, now } = this.deps;
+        const profile = await storage.readProfile(scope);
+        if (!profile || profile.rejectedAt !== null) return;
+        await storage.writeProfile({ ...profile, rejectedAt: now() });
+    }
 
-        /** Locks or deletes the account's music after an explicit sign-out. */
-        async signOut(keepFiles: boolean): Promise<void> {
-            const scope = activeScope;
-            activeScope = null;
-            marker.clear();
-            if (scope && !keepFiles) await storage.deleteScope(scope);
-        },
-    };
+    /** Reads what a sign-out would delete. A failed read proves nothing. */
+    async readContents(): Promise<DeviceContents> {
+        const { scope } = this;
+        if (!scope) return "empty";
+        const { storage } = this.deps;
+        const count = async (): Promise<DeviceContents> => {
+            const rows = await Promise.all([
+                storage.listFiles(scope),
+                storage.listTransfers(scope),
+                storage.listPlays(scope),
+            ]);
+            return rows.some((list) => list.length > 0) ? "music" : "empty";
+        };
+        return Promise.race([
+            count().catch(() => "unknown" as const),
+            timeoutAfter(CONTENTS_TIMEOUT_MS),
+        ]);
+    }
+
+    /** Locks the account's music after a sign-out, or deletes it on request. */
+    async signOut(removeFiles: boolean): Promise<void> {
+        const { scope } = this;
+        this.replace(null);
+        this.deps.marker.clear();
+        if (scope && removeFiles) await this.deps.storage.deleteScope(scope);
+    }
 }
-
-export type DeviceAccess = ReturnType<typeof createDeviceAccess>;

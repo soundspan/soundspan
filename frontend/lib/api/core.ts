@@ -27,6 +27,8 @@ interface ApiError extends Error {
     status?: number;
     retryAfterMs?: number;
     data?: Record<string, unknown>;
+    /** The session may still be valid. Its token could not be renewed yet. */
+    isRefreshUnavailable?: boolean;
 }
 
 interface ApiRequestOptions extends RequestInit {
@@ -108,6 +110,16 @@ export function hasApiErrorStatus(
         typeof error.status === "number" &&
         error.status === status
     );
+}
+
+/**
+ * True when the server rejected the session. A 401 from a proxy, or one whose
+ * token could not be renewed yet, is no rejection.
+ */
+export function isSessionRejection(error: unknown): boolean {
+    if (!hasApiErrorStatus(error, 401)) return false;
+    const { data, isRefreshUnavailable }: ApiError = error;
+    return data?.code === "AUTH_REQUIRED" && !isRefreshUnavailable;
 }
 
 /** Optional status fields returned by service connection tests. */
@@ -621,6 +633,9 @@ export abstract class ApiClientCore {
         if (refresh === "rejected") {
             return this.createAuthError(response.status, data);
         }
+        // Without a refresh token nothing can renew the session.
+        error.isRefreshUnavailable =
+            refresh === "unavailable" && this.getRefreshToken() !== null;
         return refresh === "ok" && this.isCurrentSession(generation)
             ? null
             : error;

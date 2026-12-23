@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createDeviceAccess } from "../../lib/deviceLibrary/access";
+import { DeviceAccess } from "../../lib/deviceLibrary/access";
 import {
     isAbandoned,
     OFFLINE_ACCESS_MS,
@@ -21,8 +21,13 @@ const alice = { id: "alice", username: "alice", role: "user" };
 
 function setUp() {
     const storage = new MemoryDeviceStorage();
-    const session = { marker: null as string | null, now: 100 * DAY };
-    const access = createDeviceAccess({
+    const session = {
+        marker: null as string | null,
+        now: 100 * DAY,
+        hasToken: true,
+        apiBase: "",
+    };
+    const access = new DeviceAccess({
         storage,
         marker: {
             read: () => session.marker,
@@ -30,58 +35,72 @@ function setUp() {
             clear: () => (session.marker = null),
         },
         now: () => session.now,
+        hasSession: () => session.hasToken,
+        readServer: () => ({
+            origin: "https://music.test",
+            apiBase: session.apiBase,
+        }),
     });
+    const opened: string[] = [];
+    /** Unlocks like a fresh start of the app does. */
+    const unlock = (
+        open: (scope: string) => Promise<void> = async (scope) =>
+            void opened.push(scope),
+    ) => {
+        access.capture();
+        return access.unlock(open);
+    };
     const saveMusic = (scope: string) =>
         storage.seed({ files: [makeFile({ scope })] });
-    return { storage, session, access, saveMusic };
+    return { storage, session, access, saveMusic, unlock, opened };
 }
 
 test("a confirmed account with saved music may play offline for 30 days", async () => {
-    const { access, session, saveMusic } = setUp();
+    const { access, unlock, session, saveMusic } = setUp();
     const scope = await access.confirm(scopeOf("alice"), alice);
-    assert.equal(await access.findOfflineAccount(), null);
+    assert.equal(await unlock(), null);
     saveMusic(scope);
     session.now += 30 * DAY - 1;
-    const account = await access.findOfflineAccount();
+    const account = await unlock();
     assert.equal(account?.user.id, "alice");
     assert.equal(account?.remainingMs, 1);
     session.now += 1;
-    assert.equal(await access.findOfflineAccount(), null);
+    assert.equal(await unlock(), null);
     await access.confirm(scopeOf("alice"), alice);
-    assert.notEqual(await access.findOfflineAccount(), null);
+    assert.notEqual(await unlock(), null);
 });
 
 test("music of another account or server never unlocks", async () => {
-    const { access, session, saveMusic } = setUp();
+    const { access, unlock, session, saveMusic } = setUp();
     saveMusic(await access.confirm(scopeOf("alice"), alice));
     await access.confirm(scopeOf("bob"), { ...alice, id: "bob" });
-    assert.equal(await access.findOfflineAccount(), null);
+    assert.equal(await unlock(), null);
     session.marker = null;
-    assert.equal(await access.findOfflineAccount(), null);
+    assert.equal(await unlock(), null);
     const other = { ...scopeOf("alice"), origin: "https://other.test" };
     assert.notEqual(toScopeKey(other), toScopeKey(scopeOf("alice")));
 });
 
 test("a rejected session locks and keeps the files", async () => {
-    const { access, session, storage, saveMusic } = setUp();
+    const { access, unlock, session, storage, saveMusic } = setUp();
     const scope = await access.confirm(scopeOf("alice"), alice);
     saveMusic(scope);
     await access.reject();
     session.marker = scope;
-    assert.equal(await access.findOfflineAccount(), null);
+    assert.equal(await unlock(), null);
     assert.equal(storage.files.size, 1);
     await access.confirm(scopeOf("alice"), alice);
-    assert.notEqual(await access.findOfflineAccount(), null);
+    assert.notEqual(await unlock(), null);
 });
 
 test("sign-out deletes the music or keeps it locked", async () => {
-    for (const keepFiles of [false, true]) {
-        const { access, session, storage, saveMusic } = setUp();
+    for (const removeFiles of [true, false]) {
+        const { access, unlock, session, storage, saveMusic } = setUp();
         saveMusic(await access.confirm(scopeOf("alice"), alice));
-        await access.signOut(keepFiles);
-        assert.equal(storage.files.size, keepFiles ? 1 : 0);
+        await access.signOut(removeFiles);
+        assert.equal(storage.files.size, removeFiles ? 0 : 1);
         assert.equal(session.marker, null);
-        assert.equal(await access.findOfflineAccount(), null);
+        assert.equal(await unlock(), null);
     }
 });
 
@@ -97,6 +116,87 @@ test("a full device keeps saved music available", async () => {
         access.confirm(scopeOf("bob"), { ...alice, id: "bob" }),
         DeviceStorageFullError,
     );
+});
+
+test("only a session of this server unlocks the captured account", async () => {
+    const { access, session, saveMusic, unlock, opened } = setUp();
+    saveMusic(await access.confirm(scopeOf("alice"), alice));
+    session.apiBase = "https://other-api.test";
+    assert.equal(await unlock(), null);
+    session.apiBase = "";
+    session.hasToken = false;
+    assert.equal(await unlock(), null);
+    assert.deepEqual(opened, []);
+    session.hasToken = true;
+    assert.notEqual(await unlock(), null);
+});
+
+for (const [name, end] of [
+    ["rejection", (access: DeviceAccess) => access.reject()],
+    ["sign-out", (access: DeviceAccess) => access.signOut(false)],
+    ["server answer", async (access: DeviceAccess) => access.accept()],
+    [
+        "sign-in of another account",
+        (access: DeviceAccess) =>
+            access.confirm(scopeOf("bob"), { ...alice, id: "bob" }),
+    ],
+] as const) {
+    test(`a ${name} ends an unlock that is still opening`, async () => {
+        const { access, session, saveMusic, unlock } = setUp();
+        const scope = await access.confirm(scopeOf("alice"), alice);
+        saveMusic(scope);
+        const opening = Promise.withResolvers<void>();
+        const started = Promise.withResolvers<void>();
+        const pending = unlock(() => {
+            started.resolve();
+            return opening.promise;
+        });
+        await started.promise;
+        await end(access);
+        // Even a marker that comes back cannot revive this unlock.
+        session.marker = scope;
+        opening.resolve();
+        assert.equal(await pending, null);
+    });
+}
+
+test("an unlocked account loses its access with the session", async () => {
+    const { access, saveMusic, unlock } = setUp();
+    saveMusic(await access.confirm(scopeOf("alice"), alice));
+    const account = await unlock();
+    assert.equal(account?.isCurrent(), true);
+    await access.reject();
+    assert.equal(account?.isCurrent(), false);
+});
+
+test("a rejection after the tokens are gone still marks the account", async () => {
+    const { access, session, storage } = setUp();
+    const scope = await access.confirm(scopeOf("alice"), alice);
+    access.capture();
+    session.marker = null;
+    session.hasToken = false;
+    await access.reject();
+    assert.equal(storage.profiles.get(scope)?.rejectedAt, session.now);
+});
+
+test("contents count as empty only after a successful read", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const { access, storage, saveMusic } = setUp();
+    assert.equal(await access.readContents(), "empty");
+    const scope = await access.confirm(scopeOf("alice"), alice);
+    assert.equal(await access.readContents(), "empty");
+    const { listFiles } = storage;
+    storage.listFiles = async () => {
+        throw new Error("Storage failed");
+    };
+    assert.equal(await access.readContents(), "unknown");
+    storage.listFiles = () => new Promise(() => {});
+    const pending = access.readContents();
+    t.mock.timers.tick(3_000);
+    assert.equal(await pending, "unknown");
+    storage.listFiles = listFiles;
+    saveMusic(scope);
+    assert.equal(await access.readContents(), "music");
 });
 
 test("a clock set back does not extend offline access", () => {

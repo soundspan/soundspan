@@ -28,16 +28,12 @@ import { useDeviceLibrary } from "../hooks/useDeviceLibrary";
 import {
     DeviceLibraryContext,
     type SignOutChoice,
+    type SignOutQuestion,
 } from "../deviceLibraryContext";
 import { SignOutDialog } from "./SignOutDialog";
 
 const HOUR_MS = 60 * 60 * 1000;
 const log = frontendLogger.child("DeviceLibrary");
-
-function toDeviceUser(user: DeviceUser): DeviceUser {
-    const { id, username, displayName, role } = user;
-    return { id, username, displayName, role };
-}
 
 async function confirmAccount(user: DeviceUser): Promise<string> {
     const identity = api.getServerIdentity();
@@ -67,7 +63,7 @@ function useConfirmedAccount(): void {
         const isCurrent = api.captureSession();
         let isActive = true;
         const run = async () => {
-            const scope = await confirmAccount(toDeviceUser(current));
+            const scope = await confirmAccount(current);
             if (!isActive || !isCurrent()) return;
             await openDeviceLibrary(scope);
             if (isActive) await catchUp();
@@ -121,23 +117,28 @@ function useAbandonedMusicCleanup(): void {
     }, []);
 }
 
-function useSignOutChoice(hasFiles: boolean) {
-    const [isOpen, setIsOpen] = useState(false);
+/**
+ * Asks before a sign-out, unless a read proved that nothing is stored. An
+ * empty list in memory proves nothing, because storage can still be opening.
+ */
+function useSignOutChoice() {
+    const [question, setQuestion] = useState<SignOutQuestion | null>(null);
     const answer = useRef<((choice: SignOutChoice) => void) | null>(null);
-    const confirmSignOut = useCallback(() => {
-        if (!hasFiles) return Promise.resolve<SignOutChoice>("remove");
-        setIsOpen(true);
-        return new Promise<SignOutChoice>((resolve) => {
+    const confirmSignOut = useCallback(async (): Promise<SignOutChoice> => {
+        const contents = await deviceAccess.readContents();
+        if (contents === "empty") return "remove";
+        setQuestion(contents);
+        return new Promise((resolve) => {
             answer.current?.(null);
             answer.current = resolve;
         });
-    }, [hasFiles]);
+    }, []);
     const choose = useCallback((choice: SignOutChoice) => {
-        setIsOpen(false);
+        setQuestion(null);
         answer.current?.(choice);
         answer.current = null;
     }, []);
-    return { isOpen, confirmSignOut, choose };
+    return { question, confirmSignOut, choose };
 }
 
 /** Runs the device library for the whole app and shares its artwork. */
@@ -145,9 +146,7 @@ export function DeviceLibraryProvider({ children }: { children: ReactNode }) {
     const { isOfflineLibrary } = useAuth();
     const { scope, files } = useDeviceLibrary();
     const artwork = useDeviceArtworkUrls(scope, files.length);
-    const { isOpen, confirmSignOut, choose } = useSignOutChoice(
-        files.length > 0,
-    );
+    const { question, confirmSignOut, choose } = useSignOutChoice();
     useConfirmedAccount();
     useDroppedPlayNotice();
     useAbandonedMusicCleanup();
@@ -166,7 +165,7 @@ export function DeviceLibraryProvider({ children }: { children: ReactNode }) {
     return (
         <DeviceLibraryContext.Provider value={value}>
             {children}
-            <SignOutDialog isOpen={isOpen} onChoose={choose} />
+            <SignOutDialog question={question} onChoose={choose} />
         </DeviceLibraryContext.Provider>
     );
 }

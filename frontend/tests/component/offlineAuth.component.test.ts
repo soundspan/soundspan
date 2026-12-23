@@ -3,6 +3,12 @@ import { after, afterEach, beforeEach, mock, test } from "node:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import React, { act } from "react";
 import type { Root } from "react-dom/client";
+import { DeviceAccess } from "../../lib/deviceLibrary/access";
+import {
+    makeFile,
+    makeProfile,
+    MemoryDeviceStorage,
+} from "../fixtures/deviceLibrary";
 
 GlobalRegistrator.register({ url: "http://localhost/on-this-device" });
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -12,17 +18,29 @@ const DAY = 24 * 60 * 60 * 1000;
 const alice = { id: "alice", username: "alice", role: "user" };
 const httpError = (status: number) =>
     Object.assign(new Error(`HTTP ${status}`), { status });
+const rejection = () =>
+    Object.assign(httpError(401), { data: { code: "AUTH_REQUIRED" } });
 /** The API client removes the tokens when the server rejects them. */
 const rejectSession = () => {
     api.clearToken();
-    return httpError(401);
+    return rejection();
 };
 const offline = () => new TypeError("Failed to fetch");
 
 let pathname = "/library";
-let account: { user: typeof alice; scope: string; remainingMs: number } | null;
+let now = 100 * DAY;
+let openLibrary: () => Promise<void> = async () => {};
+let storage = new MemoryDeviceStorage();
+const marker = {
+    read: () => localStorage.getItem("soundspan_device_account"),
+    write: (scope: string) =>
+        localStorage.setItem("soundspan_device_account", scope),
+    clear: () => localStorage.removeItem("soundspan_device_account"),
+};
+const SCOPE = JSON.stringify(["http://localhost", "", "alice"]);
 const events: string[] = [];
 const push = mock.fn();
+let access: DeviceAccess;
 mock.module("next/navigation", {
     namedExports: {
         usePathname: () => pathname,
@@ -33,13 +51,17 @@ mock.module("@/lib/deviceLibrary/runtime", {
     namedExports: {
         getUnsupportedReason: () => null,
         openDeviceLibrary: async (scope: string) => {
-            events.push(`open ${scope}`);
+            events.push(`open ${scope === SCOPE}`);
+            await openLibrary();
         },
         closeDeviceLibrary: () => events.push("close"),
+        deviceLibrary: { getState: () => ({ scope: null }) },
         deviceAccess: {
-            findOfflineAccount: async () => account,
-            reject: async () => events.push("reject"),
-            signOut: async (keep: boolean) => events.push(`signOut ${keep}`),
+            accept: () => access.accept(),
+            unlock: (open: (scope: string) => Promise<void>) =>
+                access.unlock(open),
+            reject: () => access.reject(),
+            signOut: async (remove: boolean) => events.push(`remove ${remove}`),
         },
     },
 });
@@ -54,10 +76,26 @@ let check: () => Promise<unknown>;
 beforeEach(async () => {
     ({ api } = await import("../../lib/api"));
     pathname = "/library";
-    account = { user: alice, scope: "scope", remainingMs: 30 * DAY };
+    now = 100 * DAY;
+    openLibrary = async () => {};
+    storage = new MemoryDeviceStorage().seed({
+        files: [makeFile({ scope: SCOPE })],
+    });
+    await storage.writeProfile(
+        makeProfile({ scope: SCOPE, user: alice, checkedAt: now }),
+    );
     events.length = 0;
     push.mock.resetCalls();
     api.setToken("access", "pair");
+    marker.write(SCOPE);
+    access = new DeviceAccess({
+        storage,
+        marker,
+        now: () => now,
+        hasSession: () => Boolean(api.getToken()),
+        readServer: () => api.getServerIdentity(),
+    });
+    access.capture();
     mock.method(api, "getCurrentUser", () => check());
 });
 
@@ -102,7 +140,11 @@ const ONLINE = { ...LOCKED_OUT, isAuthenticated: true, user: "alice" };
 for (const [name, error] of [
     ["an unreachable server", offline()],
     ["a gateway error", httpError(502)],
-    ["a token that cannot be renewed yet", httpError(401)],
+    [
+        "a token that cannot be renewed yet",
+        Object.assign(rejection(), { isRefreshUnavailable: true }),
+    ],
+    ["a proxy that asks for its own sign-in", httpError(401)],
 ] as const) {
     test(`${name} opens saved music and nothing else`, async () => {
         check = async () => {
@@ -113,7 +155,7 @@ for (const [name, error] of [
         );
         await launch();
         assert.deepEqual(mode(), OFFLINE);
-        assert.deepEqual(events, ["open scope"]);
+        assert.deepEqual(events, ["open true"]);
         assert.equal(push.mock.callCount(), 0);
         await assert.rejects(api.get("/playback-state"), TypeError);
         assert.equal(send.mock.callCount(), 0);
@@ -127,12 +169,13 @@ test("a rejected session locks saved music even when it exists", async () => {
     mock.method(api, "request", async () => ({ hasAccount: true }));
     await launch();
     assert.deepEqual(mode(), LOCKED_OUT);
-    assert.deepEqual(events, ["close", "reject"]);
+    assert.deepEqual(events, ["close"]);
+    assert.equal(storage.profiles.get(SCOPE)?.rejectedAt, now);
     assert.equal(push.mock.calls.at(-1)?.arguments[0], "/login");
 });
 
 test("a session without offline access goes to sign-in", async () => {
-    account = null;
+    storage.files.clear();
     check = async () => {
         throw offline();
     };
@@ -143,7 +186,7 @@ test("a session without offline access goes to sign-in", async () => {
 });
 
 test("the offline page stays locked instead of redirecting in a loop", async () => {
-    account = null;
+    storage.files.clear();
     pathname = "/on-this-device";
     check = async () => {
         throw offline();
@@ -165,6 +208,23 @@ test("a server that hangs does not keep saved music locked", async (t) => {
     assert.deepEqual(mode(), ONLINE);
 });
 
+test("a rejection during a slow unlock keeps the music locked", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const answer = Promise.withResolvers<unknown>();
+    const opening = Promise.withResolvers<void>();
+    check = () => answer.promise;
+    openLibrary = () => opening.promise;
+    mock.method(api, "request", async () => ({ hasAccount: true }));
+    await launch();
+    await act(async () => t.mock.timers.tick(5_000));
+    assert.deepEqual(events, ["open true"]);
+    await act(async () => answer.reject(rejectSession()));
+    await act(async () => opening.resolve());
+    assert.deepEqual(mode(), LOCKED_OUT);
+    assert.equal(storage.profiles.get(SCOPE)?.rejectedAt, now);
+    assert.equal(push.mock.calls.at(-1)?.arguments[0], "/login");
+});
+
 test("reconnecting restores the session of the same account", async () => {
     check = async () => {
         throw offline();
@@ -172,12 +232,8 @@ test("reconnecting restores the session of the same account", async () => {
     await launch();
     await act(async () => window.dispatchEvent(new Event("online")));
     assert.deepEqual(mode(), OFFLINE);
-    const { SERVER_RECONNECTED_EVENT, isOfflineLibrary } =
+    const { isOfflineLibrary } =
         await import("../../lib/deviceLibrary/connection");
-    const onReconnect = mock.fn();
-    window.addEventListener(SERVER_RECONNECTED_EVENT, onReconnect, {
-        once: true,
-    });
     const { getQueryClient } = await import("../../lib/query-client");
     // A refetch that starts too early fails like the offline one.
     const refetch = mock.method(
@@ -189,7 +245,6 @@ test("reconnecting restores the session of the same account", async () => {
     await act(async () => window.dispatchEvent(new Event("online")));
     assert.deepEqual(mode(), ONLINE);
     assert.equal(refetch.mock.callCount(), 1);
-    assert.equal(onReconnect.mock.callCount(), 1);
 });
 
 test("a rejection on reconnect locks saved music", async () => {
@@ -202,13 +257,14 @@ test("a rejection on reconnect locks saved music", async () => {
     };
     await act(async () => window.dispatchEvent(new Event("online")));
     assert.deepEqual(mode(), LOCKED_OUT);
-    assert.deepEqual(events.slice(1), ["close", "reject"]);
+    assert.deepEqual(events.slice(1), ["close"]);
+    assert.equal(storage.profiles.get(SCOPE)?.rejectedAt, now);
     assert.equal(push.mock.calls.at(-1)?.arguments[0], "/login");
 });
 
 test("offline access ends while the app stays open", async (t) => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
-    account = { user: alice, scope: "scope", remainingMs: 60_000 };
+    now += 30 * DAY - 60_000;
     check = async () => {
         throw offline();
     };
@@ -222,11 +278,11 @@ test("offline access ends while the app stays open", async (t) => {
 test("sign-out applies the choice about saved music", async () => {
     check = async () => alice;
     mock.method(api, "logout", async () => undefined);
-    for (const keepDeviceFiles of [true, false]) {
+    for (const removeDeviceFiles of [undefined, true]) {
         await launch();
-        await act(async () => auth.logout({ keepDeviceFiles }));
-        assert.equal(events.at(-1), `signOut ${keepDeviceFiles}`);
+        await act(async () => auth.logout({ removeDeviceFiles }));
+        assert.equal(events.at(-1), `remove ${removeDeviceFiles ?? false}`);
         assert.deepEqual(mode(), LOCKED_OUT);
-        if (keepDeviceFiles) await act(async () => root.unmount());
+        if (!removeDeviceFiles) await act(async () => root.unmount());
     }
 });

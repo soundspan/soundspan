@@ -1,3 +1,4 @@
+import { isSessionRejection } from "@/lib/api/core";
 import type { HeardPlay, PlayTransport } from "@/lib/audio/playRecorder";
 import { OFFLINE_ACCESS_MS } from "./scope";
 import type { DeviceStorage } from "./storage";
@@ -26,15 +27,20 @@ interface OutboxDependencies {
     onFailure(): void;
 }
 
-/** What to do with a play that the server did not accept. */
+/**
+ * What to do with a play that the server did not accept. "stop" means that
+ * the session ended, so the play waits for the next sign-in of its account.
+ */
 export function classifyDeliveryFailure(
     error: unknown,
 ): "retry" | "drop" | "stop" {
+    if (isSessionRejection(error)) return "stop";
     const status =
         error instanceof Error && "status" in error ? error.status : null;
     if (typeof status !== "number") return "retry";
-    if (status === 401 || status === 403) return "stop";
-    const isTemporary = status === 408 || status === 429 || status >= 500;
+    // Any other 401 passes once the token is renewed or a proxy lets it in.
+    const isTemporary =
+        status === 401 || status === 408 || status === 429 || status >= 500;
     return isTemporary ? "retry" : "drop";
 }
 
@@ -58,15 +64,18 @@ export class PlayOutbox {
 
     constructor(private readonly deps: OutboxDependencies) {}
 
-    /** True when a play can be kept on this device. */
-    isAvailable(): boolean {
-        return this.deps.getScope() !== null;
+    /** Account that owns a play heard right now. Null keeps no plays. */
+    getOwner(): string | null {
+        return this.deps.getScope();
     }
 
-    async add(play: HeardPlay, completed: boolean): Promise<void> {
-        const { storage, getScope } = this.deps;
-        const scope = getScope();
-        if (!scope) throw new Error("Play outbox is closed");
+    /** Keeps a play for its account, also when that account just locked. */
+    async add(
+        scope: string,
+        play: HeardPlay,
+        completed: boolean,
+    ): Promise<void> {
+        const { storage } = this.deps;
         await storage.putPlay({
             scope,
             playId: play.playId,
@@ -173,13 +182,15 @@ export function createOutboxTransport(
         completed: boolean,
         send: () => Promise<unknown>,
     ): Promise<unknown> => {
-        if (!outbox.isAvailable()) return send();
-        if (isServerUnreachable()) return outbox.add(play, completed);
+        // The answer can come after the account changed.
+        const owner = outbox.getOwner();
+        if (!owner) return send();
+        if (isServerUnreachable()) return outbox.add(owner, play, completed);
         try {
             return await send();
         } catch (error) {
-            if (classifyDeliveryFailure(error) !== "retry") throw error;
-            return outbox.add(play, completed);
+            if (classifyDeliveryFailure(error) === "drop") throw error;
+            return outbox.add(owner, play, completed);
         }
     };
     return {

@@ -161,3 +161,30 @@ test("keeps direct auth refresh 401 handling unchanged without the marker", asyn
         client.clearToken();
     }
 });
+
+test("an outage of the refresh is reported apart from a rejection", async (testContext) => {
+    const { isSessionRejection } = await import("../../lib/api/core");
+    const client = new TestApiClient("http://soundspan.test");
+    client.setToken("access-old", "refresh-old");
+    let refreshStatus = 503;
+    mockFetch(testContext, (url) =>
+        url.endsWith("/api/auth/refresh")
+            ? Response.json({}, { status: refreshStatus })
+            : Response.json({ code: "AUTH_REQUIRED" }, { status: 401 }),
+    );
+    const readFailure = () =>
+        client.get("/plays").then(
+            () => null,
+            (error: unknown) => error,
+        );
+
+    const outage = await readFailure();
+    assert.equal((outage as { status?: number }).status, 401);
+    assert.equal(isSessionRejection(outage), false);
+    assert.equal(client.getToken(), "access-old");
+
+    refreshStatus = 401;
+    assert.equal(isSessionRejection(await readFailure()), true);
+    client.setToken("access-only");
+    assert.equal(isSessionRejection(await readFailure()), true);
+});

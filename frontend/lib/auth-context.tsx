@@ -11,12 +11,12 @@ import {
     useCallback,
 } from "react";
 import { useRouter, usePathname } from "next/navigation";
-import { api } from "./api";
+import { api, isSessionRejection } from "./api";
 import {
+    acceptServerSession,
     closeDeviceLibrary,
     endDeviceSession,
     isServerFailure,
-    isSessionRejected,
     lockRejectedAccount,
     unlockOfflineAccount,
 } from "./offlineAuth";
@@ -51,8 +51,8 @@ interface AuthContextType {
         password: string,
         token?: string,
     ) => Promise<void>;
-    /** Signs out. Saved music is deleted unless the listener keeps it. */
-    logout: (options?: { keepDeviceFiles?: boolean }) => Promise<void>;
+    /** Signs out. Saved music stays locked unless the listener removes it. */
+    logout: (options?: { removeDeviceFiles?: boolean }) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -146,7 +146,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const enterOffline = useCallback(async (signal: AbortSignal) => {
         const account = await unlockOfflineAccount();
-        if (!account || signal.aborted) return false;
+        if (signal.aborted || !account?.isCurrent()) return false;
         setOfflineLibrary(true);
         setUser(account.user);
         setOfflineMs(account.remainingMs);
@@ -164,6 +164,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const acceptUser = useCallback(
         (userData: User) => {
             const wasOffline = isOfflineLibrary();
+            acceptServerSession(userData.id);
             leaveOffline("online");
             setUser(userData);
             setIsAuthenticated(true);
@@ -179,16 +180,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const { signal } = controller;
         acceptRedirectToken();
         const isPublic = isPublicPath(pathname);
-        // Ends the early unlock as soon as the server answers.
-        const early = new AbortController();
         const unlock = isPublic
             ? undefined
             : setTimeout(
-                  () => void enterOffline(early.signal),
+                  () => void enterOffline(signal),
                   OFFLINE_UNLOCK_DELAY_MS,
               );
         const signOutAfter = async (error: unknown) => {
-            if (isSessionRejected(error)) void lockRejectedAccount();
+            if (isSessionRejection(error)) void lockRejectedAccount();
             leaveOffline("online");
             setIsAuthenticated(false);
             setUser(null);
@@ -212,7 +211,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             try {
                 const userData = await api.getCurrentUser(signal);
                 clearTimeout(unlock);
-                early.abort();
                 if (signal.aborted) return;
                 acceptUser(userData);
                 if (
@@ -236,7 +234,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         void checkAuth();
         return () => {
             clearTimeout(unlock);
-            early.abort();
             controller.abort();
         };
         // Authentication is checked on mount, not on each navigation.
@@ -287,7 +284,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             acceptUser(userData);
         } catch (error) {
             // Only a rejection locks. Any other failure is checked again.
-            if (!isSessionRejected(error) || !isOfflineLibrary()) return;
+            if (!isSessionRejection(error) || !isOfflineLibrary()) return;
             await lockRejectedAccount();
             clearLocalUser();
             router.push("/login");
@@ -303,8 +300,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     useOfflineSession(offlineMs, reconnect, expireOffline);
 
     const logout = useCallback(
-        async ({ keepDeviceFiles = false } = {}) => {
-            const deviceSession = endDeviceSession(keepDeviceFiles);
+        async ({ removeDeviceFiles = false } = {}) => {
+            const deviceSession = endDeviceSession(removeDeviceFiles);
             // The JWT logout endpoint acknowledges sign-out but holds no server session.
             const pending = api.logout();
             finishStartup();
