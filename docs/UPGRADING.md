@@ -139,9 +139,8 @@ Anything not listed: drop-in.
 
 Most installs need to do nothing. Six database migrations run at startup. They
 add columns to the play history and the saved playback state, copy song details
-onto existing plays, build two indexes on existing
-tables, and create the tables for listening
-preferences and the personal station. They remove no data.
+onto existing plays, build two indexes on existing tables, and create the
+tables for listening preferences and the personal station. They remove no data.
 
 **Plays made during a rolling update may count twice.** While old and new
 instances run together, an updated player that reaches an old instance records
