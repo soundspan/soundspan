@@ -73,6 +73,9 @@ export async function seedTasteArtist(seed: TasteArtistSeed): Promise<void> {
 
 /** Remove everything the taste suites create, users included. */
 export async function clearTasteLibrary(): Promise<void> {
+    // Deleting a linked song empties its side of the mapping, and two emptied
+    // mappings collide in the unique index. Delete the mappings first.
+    await prisma.trackMapping.deleteMany();
     await prisma.artist.deleteMany();
     await prisma.trackTidal.deleteMany();
     await prisma.trackYtMusic.deleteMany();
