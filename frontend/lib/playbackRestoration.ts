@@ -189,7 +189,11 @@ function applyQueue({ player, startup }: Restore, snapshot: Snapshot) {
     const changed = queue && !queuesMatchByTrackId(player.queue, queue);
     if (!startup && (!queue?.length || (!changed && snapshot.type !== "track")))
         return;
-    if (changed) player.setQueue(queue);
+    if (changed) {
+        player.setQueue(queue);
+        // The saved order belongs to the queue that this one replaces.
+        player.setShuffleIndices([]);
+    }
     if (queue) player.setCurrentIndex(index);
     if (shuffle !== undefined) player.setIsShuffle(shuffle);
 }

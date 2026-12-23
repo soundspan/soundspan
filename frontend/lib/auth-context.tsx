@@ -183,6 +183,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                   () => void enterOffline(early.signal),
                   OFFLINE_UNLOCK_DELAY_MS,
               );
+        const signOutAfter = async (error: unknown) => {
+            if (hasApiErrorStatus(error, 401)) void lockRejectedAccount();
+            leaveOffline("online");
+            setIsAuthenticated(false);
+            setUser(null);
+            if (isPublic) return;
+            // Without a server, a redirect would reload this same page.
+            if (isServerFailure(error) && pathname === DEVICE_LIBRARY_PATH) {
+                setConnection("locked");
+                return;
+            }
+            const destination = await signedOutDestination(signal);
+            if (!signal.aborted) router.push(destination);
+        };
+        const handleFailure = async (error: unknown) => {
+            if (isServerFailure(error) && !isPublic) {
+                if (isOfflineLibrary() || (await enterOffline(signal))) return;
+                if (signal.aborted) return;
+            }
+            await signOutAfter(error);
+        };
         const checkAuth = async () => {
             try {
                 const userData = await api.getCurrentUser(signal);
@@ -203,26 +224,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                 }
             } catch (error) {
                 clearTimeout(unlock);
-                if (signal.aborted) return;
-                const isUnreachable = isServerFailure(error);
-                if (isUnreachable && !isPublic) {
-                    if (isOfflineLibrary() || (await enterOffline(signal))) {
-                        return;
-                    }
-                    if (signal.aborted) return;
-                }
-                if (hasApiErrorStatus(error, 401)) void lockRejectedAccount();
-                leaveOffline("online");
-                setIsAuthenticated(false);
-                setUser(null);
-                if (isPublic) return;
-                // Without a server, a redirect would reload this same page.
-                if (isUnreachable && pathname === DEVICE_LIBRARY_PATH) {
-                    setConnection("locked");
-                    return;
-                }
-                const destination = await signedOutDestination(signal);
-                if (!signal.aborted) router.push(destination);
+                if (!signal.aborted) await handleFailure(error);
             } finally {
                 if (!signal.aborted) setIsLoading(false);
             }

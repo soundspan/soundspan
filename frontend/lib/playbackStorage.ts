@@ -22,6 +22,8 @@ export function createPlaybackStorageKeys(userId: string | null | undefined) {
         QUEUE: key("queue"),
         CURRENT_INDEX: key("current_index"),
         IS_SHUFFLE: key("is_shuffle"),
+        SHUFFLE_INDICES: key("shuffle_indices"),
+        LOUDNESS: key("loudness"),
         REPEAT_MODE: key("repeat_mode"),
         IS_PLAYING: key("is_playing"),
         CURRENT_TIME: key("current_time"),

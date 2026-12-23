@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, type RefObject } from "react";
 import type { useAudioState } from "@/lib/audio-state-context";
+import { isServerUnreachable } from "@/lib/deviceLibrary/connection";
 import { frontendLogger } from "@/lib/logger";
 import {
     isAuthExpiryError,
@@ -65,6 +66,7 @@ function startRestoration({
             !mounted ||
             busy ||
             !storage.isCurrent() ||
+            isServerUnreachable() ||
             (!startup && document.hidden)
         )
             return;

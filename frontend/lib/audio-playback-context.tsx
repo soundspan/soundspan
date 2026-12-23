@@ -21,6 +21,7 @@ import {
 } from "@/lib/storage-migration";
 import { PLAYBACK_PROGRESS_SAVE_INTERVAL_MS } from "@/lib/playback-state-cadence";
 import { resolveMachinePlaybackIntent } from "@/lib/playback-intent";
+import { isServerUnreachable } from "./deviceLibrary/connection";
 import { usePlaybackStorage } from "./playbackStorage";
 import type { YouTubeMusicRoute } from "./audio-engine/audioPlaybackTrackPolicy";
 import {
@@ -549,6 +550,8 @@ export function AudioPlaybackProvider({ children }: { children: ReactNode }) {
         async (force = false) => {
             if (!isHydrated || !state.playbackType) return;
             if (progressSaveInFlightRef.current || awaitingSelection()) return;
+            // The queue stays in this browser and wins after a reconnect.
+            if (isServerUnreachable()) return;
 
             const invocationSnapshot: PlaybackPersistenceSnapshot = {
                 playbackType: state.playbackType,

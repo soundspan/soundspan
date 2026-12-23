@@ -115,7 +115,20 @@ async function flushAsync() {
     }
 }
 
-async function mountProbe() {
+async function mountProbe(userId?: string) {
+    const { createPlaybackStorageKeys, PlaybackStorageContext } =
+        await import("../../lib/playbackStorage");
+    const storage = {
+        keys: createPlaybackStorageKeys(userId),
+        isCurrent: () => true,
+        clearRemote: async () => true,
+    };
+    const createProbe = () =>
+        React.createElement(
+            PlaybackStorageContext.Provider,
+            { value: storage },
+            React.createElement(Probe),
+        );
     ({ useLoudnessNormalization: useLoudnessNormalizationHook } =
         await import("../../components/player/hooks/useLoudnessNormalization"));
     const { createRoot } = await import("react-dom/client");
@@ -123,13 +136,13 @@ async function mountProbe() {
     document.body.appendChild(container);
     const root = createRoot(container);
     await React.act(async () => {
-        root.render(React.createElement(Probe));
+        root.render(createProbe());
         await flushAsync();
     });
     return {
         rerender: async () => {
             await React.act(async () => {
-                root.render(React.createElement(Probe));
+                root.render(createProbe());
                 await Promise.resolve();
                 await Promise.resolve();
             });
@@ -366,4 +379,25 @@ test("a reload burst coalesces into a single queued fetch", async (t) => {
     assert.equal(gainRef.current, 1);
 
     await mounted.unmount();
+});
+
+test("the last loaded preferences level music without a server", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+    localStorage.clear();
+    audioState.currentTrack = LOUD_TRACK;
+    const online = await mountProbe("one");
+    await settleRamp(t);
+    await online.unmount();
+    for (const [userId, factor] of [
+        ["one", LOUD_TRACK_FACTOR],
+        ["two", 1],
+    ] as const) {
+        gainRef.current = 1;
+        settingsFailures = 9;
+        featuresFailures = 9;
+        const offline = await mountProbe(userId);
+        await settleRamp(t);
+        assert.ok(Math.abs(gainRef.current - factor) < 1e-9, userId);
+        await offline.unmount();
+    }
 });

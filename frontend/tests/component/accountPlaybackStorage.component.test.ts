@@ -10,6 +10,7 @@ import {
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { act, createElement, useEffect } from "react";
 import { toast } from "sonner";
+import { setOfflineLibrary } from "../../lib/deviceLibrary/connection";
 import { createPlaybackStorageKeys } from "../../lib/playbackStorage";
 
 GlobalRegistrator.register();
@@ -188,6 +189,7 @@ test("saves the queue and player state under the account that selected them", as
         state.setCurrentIndex(1);
         state.setPlaybackType("track");
         state.setIsShuffle(true);
+        state.setShuffleIndices([1, 0]);
         state.setRepeatMode("one");
         output.setVolume(0.22);
     });
@@ -197,6 +199,7 @@ test("saves the queue and player state under the account that selected them", as
     assert.equal(player.read().state.currentTrack, null);
     assert.equal(player.read().progress.currentTime, 0);
     assert.equal(player.read().state.isShuffle, false);
+    assert.deepEqual(player.read().state.shuffleIndices, []);
     assert.equal(player.read().state.repeatMode, "off");
     assert.equal(player.read().output.volume, 0.22);
     await player.open("one");
@@ -209,7 +212,25 @@ test("saves the queue and player state under the account that selected them", as
     assert.equal(state.currentTrack?.id, track.id);
     assert.equal(progress.currentTime, 33.25);
     assert.equal(state.isShuffle, true);
+    assert.deepEqual(state.shuffleIndices, [1, 0]);
     assert.equal(state.repeatMode, "one");
+});
+
+test("music played without a server wins over an older server queue", async (t) => {
+    t.after(() => setOfflineLibrary(false));
+    t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-02-01") });
+    api.getPlaybackState.mock.mockImplementation(async () => server);
+    setOfflineLibrary(true);
+    await player.open("listener");
+    await act(async () => player.read().controls.playTracks([older]));
+    assert.equal(api.getPlaybackState.mock.callCount(), 0);
+    assert.equal(api.savePlaybackState.mock.callCount(), 0);
+
+    setOfflineLibrary(false);
+    await player.open("another");
+    await player.open("listener");
+    assert.equal(api.getPlaybackState.mock.callCount(), 2);
+    assert.equal(player.read().state.currentTrack?.id, older.id);
 });
 
 test("restores a server queue and keeps its position on the first save", async () => {

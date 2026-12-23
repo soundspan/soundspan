@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import {
     buildEpisodeQueueItem,
     type EpisodeQueueItem,
@@ -11,7 +12,14 @@ import {
     setPlaybackAutoRestartSuppressed,
     writePlaybackAdvanceOrigin,
 } from "../../lib/audio-engine/playbackAdvanceOrigin";
-import { afterEach, before, beforeEach, mock, test } from "node:test";
+import {
+    afterEach,
+    before,
+    beforeEach,
+    mock,
+    test,
+    type TestContext,
+} from "node:test";
 
 type PlaybackType = "track" | "audiobook" | "podcast" | null;
 
@@ -453,6 +461,8 @@ const preemptChecks: Array<{
 }> = [];
 
 const toastErrors: string[] = [];
+const deviceMessages: string[] = [];
+const selectedQueueIndices: number[] = [];
 const listenTogetherHostTrackOperations: string[] = [];
 const listenTogetherResyncCalls: string[] = [];
 const migratingStorageItems = new Map<string, string>();
@@ -534,6 +544,8 @@ const resetRecordedCalls = (): void => {
     }
     preemptChecks.length = 0;
     toastErrors.length = 0;
+    deviceMessages.length = 0;
+    selectedQueueIndices.length = 0;
     listenTogetherHostTrackOperations.length = 0;
     listenTogetherResyncCalls.length = 0;
     migratingStorageItems.clear();
@@ -812,6 +824,9 @@ mock.module("@/lib/audio-controls-context", {
             },
             nextPodcastEpisode: () => {
                 controlCalls.nextPodcastEpisode += 1;
+            },
+            playQueueIndex: (index: number) => {
+                selectedQueueIndices.push(index);
             },
             startVibeMode: async () => {
                 controlCalls.startVibeMode += 1;
@@ -3439,3 +3454,139 @@ for (const path of ["end event", "foreground recovery"] as const) {
         assert.deepEqual(apiCalls.completePlay, [apiCalls.logPlay[0].playId]);
     });
 }
+
+/** Replaces the saved files of this device. Copies start without a URL. */
+async function installDeviceFiles(t: TestContext, savedIds: string[]) {
+    const { deviceFileUrls } = await import("../../lib/deviceLibrary/runtime");
+    const { setOfflineLibrary } =
+        await import("../../lib/deviceLibrary/connection");
+    const saved = new Set(savedIds);
+    const ready = new Set<string>();
+    const sourceOf = (id: string) => ({
+        url: `blob:${id}`,
+        mimeType: "audio/flac",
+        format: "flac",
+    });
+    t.mock.method(deviceFileUrls, "lookup", (id: string) => {
+        if (!saved.has(id)) return { status: "none" };
+        return ready.has(id)
+            ? { status: "ready", source: sourceOf(id) }
+            : { status: "pending" };
+    });
+    t.mock.method(deviceFileUrls, "prepare", async (id: string) => {
+        if (!saved.has(id)) return null;
+        ready.add(id);
+        return sourceOf(id);
+    });
+    t.mock.method(deviceFileUrls, "reject", (id: string) => saved.delete(id));
+    // The components load the CommonJS build, which module mocks miss.
+    const { toast } = createRequire(import.meta.url)(
+        "sonner",
+    ) as typeof import("sonner");
+    for (const kind of ["info", "error"] as const) {
+        t.mock.method(toast, kind, (text: string) => deviceMessages.push(text));
+    }
+    t.after(() => setOfflineLibrary(false));
+    return { setOffline: setOfflineLibrary };
+}
+
+const loadedUrls = () => engine.loadCalls.map((call) => call.args[0]);
+
+test("a saved track plays from this device and shares its URL with preload", async (t) => {
+    await installDeviceFiles(t, ["track-1", "track-2"]);
+    playbackState.isPlaying = true;
+    renderOrchestrator();
+    await flushAsync();
+    assert.deepEqual(engine.loadCalls[0].args, ["blob:track-1", true, "flac"]);
+    assert.deepEqual(engine.preloadCalls, [
+        { url: "blob:track-2", format: "flac" },
+    ]);
+    selectTrack(audioState.queue as Track[], 1);
+    await flushAsync();
+    assert.deepEqual(loadedUrls(), ["blob:track-1", "blob:track-2"]);
+});
+
+test("a copy that becomes ready late cannot replace a newer selection", async (t) => {
+    await installDeviceFiles(t, ["track-1"]);
+    playbackState.isPlaying = true;
+    renderOrchestrator();
+    selectTrack(audioState.queue as Track[], 1);
+    await flushAsync();
+    assert.deepEqual(loadedUrls(), ["https://stream.test/direct/track-2"]);
+});
+
+test("without a server the queue skips to the next saved track at once", async (t) => {
+    const device = await installDeviceFiles(t, ["track-3"]);
+    device.setOffline(true);
+    audioState.queue = ["track-1", "track-2", "track-3"].map((id) =>
+        makeTrack(id),
+    );
+    playbackState.isPlaying = true;
+    renderOrchestrator();
+    await flushAsync();
+    assert.deepEqual(selectedQueueIndices, [2]);
+    assert.deepEqual(deviceMessages, [
+        '"Track track-1" is not on this device. Skipped.',
+    ]);
+    assert.deepEqual(engine.loadCalls, []);
+    assert.deepEqual(engine.preloadCalls, []);
+});
+
+test("without a server a single unsaved track waits for Play", async (t) => {
+    const device = await installDeviceFiles(t, []);
+    device.setOffline(true);
+    audioState.queue = [audioState.currentTrack!];
+    audioState.repeatMode = "all";
+    playbackState.isPlaying = true;
+    renderOrchestrator();
+    await flushAsync();
+    assert.equal(audioState.currentTrack?.id, "track-1");
+    assert.equal(playbackState.isPlaying, false);
+    assert.deepEqual(deviceMessages, [
+        '"Track track-1" is not on this device. Connect to play it.',
+    ]);
+    assert.deepEqual(engine.loadCalls, []);
+
+    rerenderOrchestrator();
+    device.setOffline(false);
+    playbackState.isPlaying = true;
+    rerenderOrchestrator();
+    rerenderOrchestrator();
+    await flushAsync();
+    assert.deepEqual(loadedUrls(), ["https://stream.test/direct/track-1"]);
+    assert.equal(engine.playCalls, 0);
+});
+
+test("a broken copy falls back to the stream and keeps a one-item queue", async (t) => {
+    await installDeviceFiles(t, ["track-1"]);
+    audioState.queue = [audioState.currentTrack!];
+    playbackState.isPlaying = true;
+    renderOrchestrator();
+    await flushAsync();
+    await emitFatalLoadError();
+    rerenderOrchestrator();
+    await flushAsync();
+    assert.equal(audioState.currentTrack?.id, "track-1");
+    assert.deepEqual(loadedUrls(), [
+        "blob:track-1",
+        "https://stream.test/direct/track-1",
+    ]);
+    assert.equal(engine.loadCalls[1].args[1], true);
+});
+
+test("a stream that dies without a server skips the network retries", async (t) => {
+    mock.timers.enable();
+    const device = await installDeviceFiles(t, ["track-2"]);
+    playbackState.isPlaying = true;
+    renderOrchestrator();
+    await flushAsync();
+    engine.emit("load", { durationSec: 210 });
+    device.setOffline(true);
+    engine.emit("playerror", { error: new Error("network error") });
+    await flushAsync();
+    rerenderOrchestrator();
+    await flushAsync();
+    mock.timers.tick(60_000);
+    assert.equal(engine.reloadCalls, 0);
+    assert.deepEqual(selectedQueueIndices, [1]);
+});

@@ -12,7 +12,9 @@ import {
     type NextTrackPreloadInput,
 } from "@/lib/audio-engine/nextTrackPreloadPolicy";
 import { resolveTrackFormatHint } from "../audioPlaybackOrchestratorPolicy";
-import { audioEngine } from "@/lib/audio-engine/audioPlaybackOrchestratorRuntime";
+import { isServerUnreachable } from "@/lib/deviceLibrary/connection";
+import { deviceFileUrls } from "@/lib/deviceLibrary/runtime";
+import { preloadPlaybackSource } from "./deviceSource";
 
 interface QueueSelection extends Omit<ResolveQueueAdvanceInput, "action"> {
     queue: readonly QueueItem[];
@@ -38,8 +40,16 @@ function preloadNextTrack(
     const track = selection.queue[next.index];
     if (!track || isEpisodeQueueItem(track) || track.id === previousId)
         return null;
+    if (
+        isServerUnreachable() &&
+        deviceFileUrls.lookup(track.id).status === "none"
+    )
+        return null;
     const { url } = selectTrackStream(track, selection.youtubeLinked, api);
-    audioEngine.preload(url, resolveTrackFormatHint(track));
+    preloadPlaybackSource(
+        { url, format: resolveTrackFormatHint(track) },
+        track.id,
+    );
     return track.id;
 }
 
