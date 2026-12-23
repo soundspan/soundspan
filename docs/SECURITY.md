@@ -21,7 +21,7 @@ never added automatically.
 
 ## npm dependency overrides
 
-The backend dependency graph receives the `uuid` `^8.3.2` range through Bull 4
+The backend dependency graph receives the `uuid` `^8.3.0` range through Bull 4
 and resolves it to `11.1.1` through a temporary override. The complete active
 register and removal policy live in
 [`DEPENDENCY_OVERRIDES.md`](DEPENDENCY_OVERRIDES.md).
