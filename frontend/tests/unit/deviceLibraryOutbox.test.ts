@@ -19,6 +19,8 @@ const httpError = (status: number) =>
     Object.assign(new Error(`HTTP ${status}`), { status });
 const rejection = () =>
     Object.assign(httpError(401), { data: { code: "AUTH_REQUIRED" } });
+const refusal = (status: number) =>
+    Object.assign(httpError(status), { data: { code: "PLAY_REFUSED" } });
 const heard = (playId: string, ageMs = 0): HeardPlay => ({
     playId,
     startedAt: new Date(NOW - ageMs),
@@ -120,13 +122,32 @@ test("old and refused plays are dropped with a notice", async () => {
     await outbox.add(OWNER, heard("fine", 1), true);
     context.isOffline = false;
     context.deliver = async (play) => {
-        if (play.playId === "refused") throw httpError(404);
+        if (play.playId === "refused") throw refusal(404);
         return deliver(play);
     };
     await outbox.flush();
     assert.deepEqual([...server.keys()], ["fine"]);
     assert.equal(context.dropped, 2);
     assert.equal(storage.plays.size, 0);
+});
+
+test("a gateway that denies a play does not cost it", async () => {
+    for (const status of [400, 401, 403, 404]) {
+        const context = setUp();
+        const { outbox, deliver, storage, server } = context;
+        await outbox.add(OWNER, heard("one"), true);
+        context.isOffline = false;
+        context.deliver = async () => {
+            throw httpError(status);
+        };
+        await outbox.flush();
+        assert.equal(storage.plays.size, 1, `HTTP ${status}`);
+        assert.equal(context.scheduled.length, 1);
+        assert.equal(context.dropped, 0);
+        context.deliver = deliver;
+        await outbox.flush();
+        assert.equal(server.get("one"), true);
+    }
 });
 
 test("a rejected session keeps the plays for the next sign-in", async () => {
@@ -183,7 +204,7 @@ test("a connection that breaks during a report keeps the play", async () => {
     failWith(new TypeError("Failed to fetch"));
     await transport.complete(heard("one"));
     assert.equal(context.storage.plays.get("one")?.completed, true);
-    failWith(httpError(400));
+    failWith(refusal(400));
     await assert.rejects(transport.start(heard("two"), false), { status: 400 });
 });
 

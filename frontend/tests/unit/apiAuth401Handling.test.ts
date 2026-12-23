@@ -245,21 +245,48 @@ for (const [name, answer, isRejected] of [
     });
 }
 
-test("a rejection without a refresh token can end the session", async (testContext) => {
+test("a rejection ends a session that has no refresh token", async (testContext) => {
+    const rejections = trackRejections(testContext);
+    const client = new TestApiClient("http://soundspan.test");
+    mockFetch(testContext, () =>
+        Response.json({ code: "AUTH_REQUIRED" }, { status: 401 }),
+    );
+    // A page without a session has none to end.
+    await assert.rejects(client.get("/tracks/1"), { status: 401 });
+    assert.deepEqual(rejections, []);
+
+    client.setToken("access-only");
+    await assert.rejects(client.get("/tracks/1"), { status: 401 });
+    assert.deepEqual(rejections, [true]);
+    assert.equal(client.getToken(), null);
+    assert.deepEqual(client.getSessionExpiry(), { isRejected: true });
+    client.setToken("next-access");
+    assert.equal(client.getSessionExpiry(), null);
+});
+
+test("a late rejection of an older session leaves the next one alone", async (testContext) => {
+    const rejections = trackRejections(testContext);
+    const answer = Promise.withResolvers<Response>();
+    const client = new TestApiClient("http://soundspan.test");
+    client.setToken("access-only");
+    mockFetch(testContext, () => answer.promise);
+    const pending = assert.rejects(client.get("/tracks/1"));
+    client.clearToken();
+    client.setToken("next-access");
+    answer.resolve(Response.json({ code: "AUTH_REQUIRED" }, { status: 401 }));
+    await pending;
+    assert.deepEqual(rejections, []);
+    assert.equal(client.getToken(), "next-access");
+});
+
+test("a gateway answer does not end a session without a refresh token", async (testContext) => {
     const rejections = trackRejections(testContext);
     const client = new TestApiClient("http://soundspan.test");
     client.setToken("access-only");
     mockFetch(testContext, () =>
-        Response.json({ code: "AUTH_REQUIRED" }, { status: 401 }),
+        Response.json({ message: "Sign in" }, { status: 401 }),
     );
-    const error = await client.get("/auth/me").then(
-        () => null,
-        (reason: unknown) => reason,
-    );
-    client.endRejectedSession(new TypeError("Failed to fetch"));
+    await assert.rejects(client.get("/tracks/1"), { status: 401 });
     assert.deepEqual(rejections, []);
-    client.endRejectedSession(error);
-    client.endRejectedSession(error);
-    assert.deepEqual(rejections, [true]);
-    assert.equal(client.getToken(), null);
+    assert.equal(client.getToken(), "access-only");
 });

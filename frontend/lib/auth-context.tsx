@@ -215,7 +215,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                   OFFLINE_UNLOCK_DELAY_MS,
               );
         const signOutAfter = async (error: unknown) => {
-            if (isSessionRejection(error)) void lockRejectedAccount();
             setConnection("online");
             setIsAuthenticated(false);
             setUser(null);
@@ -312,10 +311,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             if (liveConnection.current === "online") return;
             acceptUser(userData);
         } catch (error) {
-            // Only a rejection locks. Any other failure is checked again.
+            // A rejected session already ended through its event. This is a
+            // page without tokens. Any other failure is checked again.
             if (liveConnection.current === "online") return;
             if (!isSessionRejection(error)) return;
-            await lockRejectedAccount();
             clearLocalUser();
             router.push("/login");
         }
@@ -356,11 +355,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     );
 
     useEffect(() => {
-        const handleSessionExpired = (event: Event) => {
-            const { isRejected } = (event as CustomEvent<SessionExpiry>).detail;
-            // A proxy that ended the session locks the music. Only soundspan
-            // can start the time after which it is deleted.
+        // A proxy that ended the session locks the music. Only soundspan can
+        // start the time after which it is deleted.
+        const lockMusic = ({ isRejected }: SessionExpiry) =>
             void (isRejected ? lockRejectedAccount() : endDeviceSession(false));
+        // The first token refresh can end before this listener exists.
+        const missed = api.getSessionExpiry();
+        if (missed) lockMusic(missed);
+        const handleSessionExpired = (event: Event) => {
+            lockMusic((event as CustomEvent<SessionExpiry>).detail);
             clearLocalUser();
             if (!isPublicPath(window.location.pathname)) {
                 router.push("/login");

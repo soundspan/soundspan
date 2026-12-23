@@ -79,11 +79,8 @@ function useConfirmedAccount(): void {
             const fresh = await api.getCurrentUser();
             if (isActive && isCurrent()) await confirmAccount(fresh);
         };
-        const tryRenew = () =>
-            void renew().catch((error: unknown) => {
-                // Any failure but a rejection is tried again later.
-                if (isActive && isCurrent()) api.endRejectedSession(error);
-            });
+        // The API client ends a rejected session. Other failures pass.
+        const tryRenew = () => void renew().catch(() => undefined);
         const onOnline = () => {
             tryRenew();
             void catchUp().catch(() =>

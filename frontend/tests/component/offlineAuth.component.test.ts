@@ -20,9 +20,14 @@ const httpError = (status: number) =>
     Object.assign(new Error(`HTTP ${status}`), { status });
 const rejection = () =>
     Object.assign(httpError(401), { data: { code: "AUTH_REQUIRED" } });
-/** The API client removes the tokens when the server rejects them. */
+/** The API client ends the session when the server rejects it. */
 const rejectSession = () => {
     api.clearToken();
+    window.dispatchEvent(
+        new CustomEvent("auth:session-expired", {
+            detail: { isRejected: true },
+        }),
+    );
     return rejection();
 };
 const offline = () => new TypeError("Failed to fetch");
@@ -177,6 +182,7 @@ for (const [name, error] of [
 
 test("a rejected session locks saved music even when it exists", async () => {
     check = async () => {
+        await Promise.resolve();
         throw rejectSession();
     };
     mock.method(api, "request", async () => ({ hasAccount: true }));
@@ -186,6 +192,21 @@ test("a rejected session locks saved music even when it exists", async () => {
     assert.equal(storage.profiles.get(SCOPE)?.rejectedAt, now);
     assert.equal(push.mock.calls.at(-1)?.arguments[0], "/login");
 });
+
+for (const isRejected of [true, false]) {
+    test(`a session that ended before the app started counts as rejected: ${isRejected}`, async () => {
+        api.clearToken();
+        mock.method(api, "getSessionExpiry", () => ({ isRejected }));
+        mock.method(api, "request", async () => ({ hasAccount: true }));
+        check = async () => {
+            throw rejection();
+        };
+        await launch();
+        assert.deepEqual(mode(), LOCKED_OUT);
+        const { rejectedAt } = storage.profiles.get(SCOPE)!;
+        assert.equal(rejectedAt, isRejected ? now : null);
+    });
+}
 
 test("a session without offline access goes to sign-in", async () => {
     storage.files.clear();

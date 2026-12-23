@@ -1,4 +1,4 @@
-import { isSessionRejection } from "@/lib/api/core";
+import { hasApiErrorCode, isSessionRejection } from "@/lib/api/core";
 import type { HeardPlay, PlayTransport } from "@/lib/audio/playRecorder";
 import { OFFLINE_ACCESS_MS } from "./scope";
 import type { DeviceStorage } from "./storage";
@@ -34,20 +34,16 @@ interface OutboxDependencies {
 }
 
 /**
- * What to do with a play that the server did not accept. "stop" means that
- * the session ended, so the play waits for the next sign-in of its account.
+ * What to do with a play that was not accepted. "stop" means that the session
+ * ended, so the play waits for the next sign-in of its account. Only soundspan
+ * can refuse a play for good. A gateway can deny any request with any status,
+ * and it lets the same request through later.
  */
 export function classifyDeliveryFailure(
     error: unknown,
 ): "retry" | "drop" | "stop" {
     if (isSessionRejection(error)) return "stop";
-    const status =
-        error instanceof Error && "status" in error ? error.status : null;
-    if (typeof status !== "number") return "retry";
-    // Any other 401 passes once the token is renewed or a proxy lets it in.
-    const isTemporary =
-        status === 401 || status === 408 || status === 429 || status >= 500;
-    return isTemporary ? "retry" : "drop";
+    return hasApiErrorCode(error, "PLAY_REFUSED") ? "drop" : "retry";
 }
 
 /** Splits waiting plays into those to send and those that are too old. */

@@ -288,16 +288,13 @@ test("a rejected renewal reaches the shared locking path", async (t) => {
     Object.assign(auth, { isAuthenticated: true, user: { id: "a" } });
     // Onboarding issues an access token without a refresh token.
     api.setToken("access-only");
-    const answers = [
-        new TypeError("Failed to fetch"),
-        Object.assign(new Error("Not authenticated"), {
-            status: 401,
-            data: { code: "AUTH_REQUIRED" },
-        }),
+    const answers: (() => Response)[] = [
+        () => {
+            throw new TypeError("Failed to fetch");
+        },
+        () => Response.json({ code: "AUTH_REQUIRED" }, { status: 401 }),
     ];
-    t.mock.method(api, "getCurrentUser", async () => {
-        throw answers.shift();
-    });
+    t.mock.method(globalThis, "fetch", async () => answers.shift()!());
     const expired = mock.fn();
     window.addEventListener("auth:session-expired", expired);
     t.after(() => window.removeEventListener("auth:session-expired", expired));

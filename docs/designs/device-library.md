@@ -75,7 +75,7 @@ A marker in local storage ties the stored session to one account. The API client
 
 `DeviceAccess` holds one account at a time. It reads the marker before the first request, so a rejection still knows which account to lock after the tokens are gone. It also holds the time of the last confirmation, which is the one deadline for every state. Each sign-in, rejection, sign-out and server answer starts a new generation. An unlock that began in an earlier generation never opens anything, however late the storage answers.
 
-An expired access token that cannot be renewed yet is not a rejection. The API client marks such a 401, and it deletes the tokens only when the server rejects them. A 401 or 403 without the code `AUTH_REQUIRED` comes from a proxy and is no rejection either. When a proxy refuses the token refresh, the app signs out and the music locks, but the time until its deletion does not start.
+An expired access token that cannot be renewed yet is not a rejection. The API client marks such a 401, and it deletes the tokens only when the server rejects them. A session without a refresh token ends at the first rejection of any request. A 401 or 403 without the code `AUTH_REQUIRED` comes from a proxy and is no rejection either. When a proxy refuses the token refresh, the app signs out and the music locks, but the time until its deletion does not start.
 
 In the offline library state the API client sends nothing except the session check. The locked page repeats it too, so it opens by itself when the server is back. The app repeats the check every 30 seconds, when the browser reports a connection and when the page becomes visible.
 
@@ -91,7 +91,7 @@ The worker answers each request to keep or drop the page. The app repeats a fail
 
 The cached HTML and its Content Security Policy header carry the same nonce. The nonce repeats on each offline launch, so it protects less there than a fresh one. Using it needs an injection into the static HTML, and that HTML contains no user content.
 
-The worker opens the page only after a page load fails or gets no answer for 10 seconds. It never answers an API request. A worker update waits until playback and the transfers of all tabs are idle.
+The worker opens the page only after a page load fails, gets no answer for 10 seconds or gets a 502, 503 or 504. A proxy sends those while the server behind it is down. Every other answer reaches the browser unchanged. It never answers an API request. A worker update waits until playback and the transfers of all tabs are idle.
 
 ## Playback
 
@@ -103,7 +103,7 @@ The quality badge describes the source that plays. For a saved copy it shows the
 
 ## Plays
 
-The outbox implements the `PlayTransport` interface of the play recorder. It stores the play id, the start time and the completion. Delivery runs in one tab at a time and in order. A play leaves the outbox only after the server accepted it. The play id makes a repeat harmless. A play belongs to the account that was signed in when it was sent. If the session ends before the server answers, the play waits for the next sign-in of that account. The outbox stores a play only while the profile that owned it exists, in the same transaction. A play that fails after the listener deleted the account's music is therefore gone too, also when the account signed in again. Plays older than 30 days and plays that the server refuses are dropped with a notice. The outbox holds at most 5,000 plays.
+The outbox implements the `PlayTransport` interface of the play recorder. It stores the play id, the start time and the completion. Delivery runs in one tab at a time and in order. A play leaves the outbox only after the server accepted it. The play id makes a repeat harmless. A play belongs to the account that was signed in when it was sent. If the session ends before the server answers, the play waits for the next sign-in of that account. The outbox stores a play only while the profile that owned it exists, in the same transaction. A play that fails after the listener deleted the account's music is therefore gone too, also when the account signed in again. Plays older than 30 days and plays that soundspan refuses with the code `PLAY_REFUSED` are dropped with a notice. Any other failure keeps the play, because a proxy can deny a request with every status. The outbox holds at most 5,000 plays.
 
 ## Browser support
 

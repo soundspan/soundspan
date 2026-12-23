@@ -22,6 +22,8 @@ const SHELL_ASSET_PATTERN =
 const SHELL_CSS_URL_PATTERN = /url\(\s*["']?([^"')]+)["']?\s*\)/g;
 // A home server that is out of reach often drops packets without an answer.
 const NAVIGATION_TIMEOUT_MS = 10_000;
+// A proxy answers with these while the server behind it is down.
+const GATEWAY_FAILURES = [502, 503, 504];
 // How long a failed navigation proves that the server is silent.
 const SILENCE_MS = 15_000;
 
@@ -197,20 +199,26 @@ async function openPageOrShell(request, url) {
     if (!shell) return fetch(request);
     const isShellPage = url.pathname === SHELL_PATH;
     // The redirect below already proved that the server is silent.
-    if (!isShellPage || !isServerSilent()) {
-        try {
-            const response = await fetchNavigation(request);
+    if (isShellPage && isServerSilent()) {
+        return (await matchShell(shell, SHELL_PATH)) ?? fetch(request);
+    }
+    let failure;
+    try {
+        const response = await fetchNavigation(request);
+        if (!GATEWAY_FAILURES.includes(response.status)) {
             silentUntil = 0;
             return response;
-        } catch (error) {
-            silentUntil = Date.now() + SILENCE_MS;
-            if (!isShellPage) return Response.redirect(SHELL_PATH, 302);
-            const page = await matchShell(shell, SHELL_PATH);
-            if (page) return page;
-            throw error;
         }
+        failure = { response };
+    } catch (error) {
+        failure = { error };
     }
-    return (await matchShell(shell, SHELL_PATH)) ?? fetch(request);
+    silentUntil = Date.now() + SILENCE_MS;
+    if (!isShellPage) return Response.redirect(SHELL_PATH, 302);
+    const page = await matchShell(shell, SHELL_PATH);
+    if (page) return page;
+    if (failure.response) return failure.response;
+    throw failure.error;
 }
 
 async function openShellAsset(request, url) {

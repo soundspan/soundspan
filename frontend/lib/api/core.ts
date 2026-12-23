@@ -136,6 +136,13 @@ export function isSessionRejection(error: unknown): boolean {
     return data?.code === "AUTH_REQUIRED" && !isRefreshUnavailable;
 }
 
+/** Compares the machine-readable code that only soundspan sends. */
+export function hasApiErrorCode(error: unknown, code: string): boolean {
+    if (!(error instanceof Error)) return false;
+    const { data }: ApiError = error;
+    return data?.code === code;
+}
+
 /** Optional status fields returned by service connection tests. */
 export interface ServiceTestResult {
     success?: boolean;
@@ -189,6 +196,7 @@ export abstract class ApiClientCore {
     protected tokenInitialized: boolean = false;
     private readonly inFlightGetRequests = new Map<string, Promise<unknown>>();
     private refreshPromise: Promise<TokenRefreshResult> | null = null;
+    private sessionExpiry: SessionExpiry | null = null;
     private sessionGeneration = 0;
     private proactiveRefreshTimer: ReturnType<typeof setTimeout> | null = null;
     private proactiveRefreshAtMs: number | null = null;
@@ -297,6 +305,7 @@ export abstract class ApiClientCore {
     // Clear both JWT tokens
     clearToken() {
         this.sessionGeneration += 1;
+        this.sessionExpiry = null;
         this.refreshPromise = null;
         this.inFlightGetRequests.clear();
         this.token = null;
@@ -309,6 +318,14 @@ export abstract class ApiClientCore {
         }
     }
 
+    /**
+     * How the last session ended, until another one starts. A stored session
+     * can end before the app listens for the event.
+     */
+    getSessionExpiry(): SessionExpiry | null {
+        return this.sessionExpiry;
+    }
+
     private expireSession(
         status: number,
         data: Record<string, unknown>,
@@ -319,19 +336,12 @@ export abstract class ApiClientCore {
 
     private endSession(isRejected: boolean): void {
         this.clearToken();
-        if (typeof window === "undefined") return;
         const detail: SessionExpiry = { isRejected };
+        this.sessionExpiry = detail;
+        if (typeof window === "undefined") return;
         window.dispatchEvent(
             new CustomEvent(SESSION_EXPIRED_EVENT, { detail }),
         );
-    }
-
-    /**
-     * Ends the session after `error` when soundspan rejected it. A session
-     * without a refresh token has no refresh that could report the rejection.
-     */
-    endRejectedSession(error: unknown): void {
-        if (this.token && isSessionRejection(error)) this.endSession(true);
     }
 
     private createAuthError(
@@ -668,14 +678,23 @@ export abstract class ApiClientCore {
         if (refresh === "rejected") {
             return this.createAuthError(response.status, data);
         }
-        // Without a refresh token nothing can renew the session. A proxy that
-        // refused the renewal says nothing about the session.
+        const canRenewLater = this.getRefreshToken() !== null;
+        const isStillCurrent = this.isCurrentSession(generation);
+        // Nothing can renew this session, so the answer is final. A call
+        // without a token has no session to end.
+        if (
+            refresh === "unavailable" &&
+            !canRenewLater &&
+            isStillCurrent &&
+            this.token
+        ) {
+            return this.expireSession(response.status, data);
+        }
+        // A proxy that refused the renewal says nothing about the session.
         error.isRefreshUnavailable =
             refresh === "refused" ||
-            (refresh === "unavailable" && this.getRefreshToken() !== null);
-        return refresh === "ok" && this.isCurrentSession(generation)
-            ? null
-            : error;
+            (refresh === "unavailable" && canRenewLater);
+        return refresh === "ok" && isStillCurrent ? null : error;
     }
 
     private reportFailure(

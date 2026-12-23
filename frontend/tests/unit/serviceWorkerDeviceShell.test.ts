@@ -58,7 +58,13 @@ function deployment(version: string): Map<string, string> {
 
 function startWorker(stores = new Map<string, FakeCache>()) {
     const listeners = new Map<string, (event: object) => void>();
-    const server = { files: deployment("v1"), isUp: true, requests: 0 };
+    const server = {
+        files: deployment("v1"),
+        isUp: true,
+        /** Status that every request gets instead of its file. */
+        failure: null as number | null,
+        requests: 0,
+    };
     const caches = {
         open: async (name: string) => {
             if (!stores.has(name)) stores.set(name, new FakeCache());
@@ -79,6 +85,9 @@ function startWorker(stores = new Map<string, FakeCache>()) {
         if (!server.isUp) throw new TypeError("Failed to fetch");
         const url = typeof request === "string" ? request : request.url;
         const { pathname } = new URL(url, ORIGIN);
+        if (server.failure) {
+            return new Response("proxy", { status: server.failure });
+        }
         const body = server.files.get(pathname);
         return new Response(body ?? "missing", {
             status: body === undefined ? 404 : 200,
@@ -302,4 +311,33 @@ test("artwork requests never leave a credential in the shared cache", async () =
     images.credentials.add(old);
     await worker.activate();
     assert.deepEqual([...images.entries.keys()], [cover]);
+});
+
+test("a proxy without its server opens the saved page", async () => {
+    const worker = startWorker();
+    await worker.send("KEEP_DEVICE_SHELL");
+    for (const status of [502, 503, 504]) {
+        worker.server.failure = status;
+        const start = await worker.request("/library", "navigate");
+        assert.equal(isRedirectToPage(start), true, `HTTP ${status}`);
+        const page = await worker.request(PAGE, "navigate");
+        assert.match(await page!.text(), /page v1/);
+        worker.server.failure = null;
+        const next = await worker.request("/library", "navigate");
+        assert.equal(isRedirectToPage(next), false);
+    }
+    for (const status of [401, 404, 500]) {
+        worker.server.failure = status;
+        const answer = await worker.request("/library", "navigate");
+        assert.equal(answer?.status, status);
+    }
+});
+
+test("a proxy failure stays visible without a saved page", async () => {
+    const worker = startWorker();
+    await worker.send("DROP_DEVICE_SHELL");
+    worker.server.failure = 502;
+    const answer = await worker.request("/library", "navigate");
+    assert.equal(answer?.status ?? 502, 502);
+    assert.equal(isRedirectToPage(answer), false);
 });
