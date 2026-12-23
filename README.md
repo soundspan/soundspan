@@ -228,6 +228,8 @@ Trademark disclaimer: soundspan is an open-source project. All product names, lo
 
 soundspan is released under the [GNU General Public License v3.0](LICENSE).
 
+The audio analyzer and All-in-One images include Essentia MusiCNN models from the Music Technology Group, Universitat Pompeu Fabra. These models have a separate license that allows non-commercial use only. See the [model notice](services/audio-analyzer/models/NOTICE.md).
+
 ---
 
 ## Acknowledgments

@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
+const modelMirrorDirectory = "services/audio-analyzer/models";
 const dockerfilePaths = [
     "Dockerfile",
     "backend/Dockerfile",
@@ -14,6 +15,7 @@ const dockerfilePaths = [
     "services/tidal-streamer/Dockerfile",
     "services/ytmusic-streamer/Dockerfile",
     "services/vibe-provider-dclap/Dockerfile",
+    `${modelMirrorDirectory}/Dockerfile`,
 ];
 
 const serviceDockerfilePaths = [
@@ -44,6 +46,9 @@ const chartComponentDockerfiles = new Map([
     ["ytmusicStreamer", "services/ytmusic-streamer/Dockerfile"],
     ["audioAnalyzer", "services/audio-analyzer/Dockerfile"],
 ]);
+
+// Local directories that image-builds.yml, Compose and Bake pass as named contexts.
+const namedBuildContexts = new Set(["media-metadata-contract"]);
 
 const binaryPackageProviders = new Map([["pgrep", "procps"]]);
 
@@ -79,6 +84,42 @@ function fromImageReferences(dockerfile) {
         }
     }
     return references;
+}
+
+function joinContinuations(dockerfile) {
+    return dockerfile.replace(/\\\r?\n\s*/g, " ");
+}
+
+function copyFromImageReferences(dockerfile) {
+    const stages = new Set(
+        dockerfileStages(dockerfile).flatMap((stage, index) => [
+            stage.name,
+            String(index),
+        ]),
+    );
+    return [
+        ...joinContinuations(dockerfile).matchAll(
+            /^\s*COPY\s+(?:--\S+\s+)*?--from=(\S+)/gim,
+        ),
+    ]
+        .map((match) => match[1])
+        .filter(
+            (reference) =>
+                !stages.has(reference) && !namedBuildContexts.has(reference),
+        );
+}
+
+function modelMirrorDownloads(dockerfile) {
+    return joinContinuations(dockerfile)
+        .split(/\r?\n/)
+        .filter((line) => /^\s*ADD\s/i.test(line) && line.includes(".pb"))
+        .map((line) => {
+            const digest = line.match(
+                /--checksum=sha256:([0-9a-f]{64})\s/,
+            )?.[1];
+            const file = line.match(/https:\/\/\S+\/([^/\s]+\.pb)\s/)?.[1];
+            return `${digest ?? "no checksum"}  ${file ?? line}`;
+        });
 }
 
 function isExternalImage(reference) {
@@ -425,16 +466,38 @@ function createEntrypointFixture(t) {
     return fixtureDirectory;
 }
 
-test("1. Dockerfile external base images are pinned by digest", () => {
+test("1. Dockerfile external images are pinned by digest", () => {
     for (const relativePath of dockerfilePaths) {
-        const references = fromImageReferences(readRepoFile(relativePath));
-        for (const reference of references.filter(isExternalImage)) {
-            assert.ok(
-                reference.includes("@sha256:"),
-                `${relativePath}: external FROM image ${reference} must contain @sha256:`,
+        const dockerfile = readRepoFile(relativePath);
+        const references = [
+            ...fromImageReferences(dockerfile).filter(isExternalImage),
+            ...copyFromImageReferences(dockerfile),
+        ];
+        for (const reference of references) {
+            assert.match(
+                reference,
+                /@sha256:[0-9a-f]{64}$/,
+                `${relativePath}: external image ${reference} must end in a sha256 digest`,
             );
         }
     }
+});
+
+test("1a. image reference parsing finds every external COPY source", () => {
+    const dockerfile = [
+        "FROM node:24-slim AS build",
+        "FROM node:24-slim",
+        "COPY --from=build /a /a",
+        "COPY --from=0 /b /b",
+        "COPY --from=nginx /c /c",
+        "COPY --link \\",
+        "    --from=ghcr.io/example/tool:1 /d /d",
+    ].join("\n");
+
+    assert.deepEqual(copyFromImageReferences(dockerfile), [
+        "nginx",
+        "ghcr.io/example/tool:1",
+    ]);
 });
 
 test("2. backend api-runtime uses compiled output without raw TypeScript", () => {
@@ -875,4 +938,60 @@ test("15. final Node runtime stages remove npm tooling", () => {
             `${label}: runtime commands must not invoke npm or npx`,
         );
     }
+});
+
+test("16. runtime images take the MusiCNN models from one verified mirror", () => {
+    const consumers = ["Dockerfile", "services/audio-analyzer/Dockerfile"];
+    const mirrorReferences = new Set();
+
+    for (const relativePath of consumers) {
+        const dockerfile = readRepoFile(relativePath);
+        const references = copyFromImageReferences(dockerfile).filter(
+            (reference) => reference.includes("/soundspan-essentia-models:"),
+        );
+        assert.ok(
+            references.length > 0,
+            `${relativePath}: must copy the models from the mirror image`,
+        );
+        references.forEach((reference) => mirrorReferences.add(reference));
+
+        assert.doesNotMatch(
+            dockerfile,
+            /essentia\.upf\.edu/,
+            `${relativePath}: builds must not depend on the upstream model host`,
+        );
+        assert.ok(
+            dockerCopySources(dockerfile).includes(
+                `${modelMirrorDirectory}/SHA256SUMS`,
+            ),
+            `${relativePath}: checksums must come from the repository, not the mirror`,
+        );
+        assert.match(
+            dockerfile,
+            /^RUN cd \/app\/models && sha256sum --strict -c SHA256SUMS$/m,
+            `${relativePath}: must verify every model file`,
+        );
+    }
+
+    assert.equal(
+        mirrorReferences.size,
+        1,
+        "both images must use the same mirror digest",
+    );
+});
+
+test("17. the model mirror downloads exactly the files in SHA256SUMS", () => {
+    const expected = readRepoFile(`${modelMirrorDirectory}/SHA256SUMS`)
+        .trimEnd()
+        .split("\n");
+    const downloads = modelMirrorDownloads(
+        readRepoFile(`${modelMirrorDirectory}/Dockerfile`),
+    );
+
+    assert.deepEqual(downloads.sort(), expected.sort());
+    assert.deepEqual(
+        modelMirrorDownloads("ADD https://example.test/extra.pb /models/"),
+        ["no checksum  extra.pb"],
+        "a download without a checksum must not be skipped",
+    );
 });
