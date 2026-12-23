@@ -1,0 +1,199 @@
+import { api } from "@/lib/api";
+import { frontendLogger } from "@/lib/logger";
+import { createDeviceAccess, type AccountMarker } from "./access";
+import { DEVICE_ACCOUNT_KEY } from "./accountKey";
+import { syncAppShell } from "./appShell";
+import { isServerUnreachable } from "./connection";
+import { DeviceFileUrls } from "./fileUrls";
+import { createIndexedDbStorage } from "./indexedDbStorage";
+import { DeviceLibrary, type DeviceLibraryDependencies } from "./library";
+import { PlayOutbox } from "./playOutbox";
+import {
+    findUnsupportedReason,
+    readBrowserCapabilities,
+    type UnsupportedReason,
+} from "./support";
+
+/**
+ * Composition of the device library for the browser. Modules with decisions
+ * take their dependencies as arguments. Only this file reads globals.
+ */
+
+const log = frontendLogger.child("DeviceLibrary");
+const CHANNEL_NAME = "soundspan-device-library";
+/** Artwork requests have this size on the device page and in the player. */
+const ARTWORK_SIZE_PX = 640;
+
+const storage = createIndexedDbStorage();
+
+function createChannel(): BroadcastChannel | null {
+    if (typeof BroadcastChannel === "undefined") return null;
+    const channel = new BroadcastChannel(CHANNEL_NAME);
+    channel.onmessage = () => void deviceLibrary.refresh().catch(() => {});
+    return channel;
+}
+
+let channel: BroadcastChannel | null = null;
+
+async function digest(bytes: ArrayBuffer): Promise<string> {
+    const hash = await crypto.subtle.digest("SHA-256", bytes);
+    return Array.from(new Uint8Array(hash), (byte) =>
+        byte.toString(16).padStart(2, "0"),
+    ).join("");
+}
+
+function wait(delayMs: number, signal: AbortSignal): Promise<void> {
+    return new Promise((resolve, reject) => {
+        signal.throwIfAborted();
+        const stop = () => {
+            clearTimeout(timer);
+            reject(signal.reason);
+        };
+        const timer = setTimeout(() => {
+            signal.removeEventListener("abort", stop);
+            resolve();
+        }, delayMs);
+        signal.addEventListener("abort", stop, { once: true });
+    });
+}
+
+/** Runs work under a lock that all tabs share, when the browser has locks. */
+async function withLock(
+    name: string,
+    work: () => Promise<void>,
+    signal?: AbortSignal,
+): Promise<void> {
+    if (!navigator.locks) return work();
+    await navigator.locks.request(name, signal ? { signal } : {}, work);
+}
+
+async function readSpace() {
+    if (!navigator.storage?.estimate) return null;
+    const { usage, quota } = await navigator.storage.estimate();
+    return usage === undefined || quota === undefined
+        ? null
+        : { usageBytes: usage, quotaBytes: quota };
+}
+
+const libraryDependencies: DeviceLibraryDependencies = {
+    storage,
+    api: {
+        prepare: (trackId, quality, signal) =>
+            api.prepareDeviceFile(trackId, quality, signal),
+        fetchPart: (file, index, signal) =>
+            api.getDeviceFilePart(file, index, signal),
+        fetchArtwork: (coverId, signal) =>
+            api.getDeviceArtwork(
+                api.getCoverArtUrl(coverId, ARTWORK_SIZE_PX, false),
+                signal,
+            ),
+    },
+    digest,
+    createId: () => crypto.randomUUID(),
+    now: () => Date.now(),
+    wait,
+    isServerUnreachable,
+    withTransferLock: (scope, signal, work) =>
+        withLock(`soundspan-transfer:${scope}`, work, signal),
+    readSpace,
+    isPersistent: async () => (await navigator.storage?.persisted?.()) ?? false,
+    requestPersistence: async () =>
+        (await navigator.storage?.persist?.()) ?? false,
+    reconcile: (files) =>
+        api.reconcileDeviceFiles(
+            files.map(({ trackId, version, quality }) => ({
+                trackId,
+                version,
+                quality,
+            })),
+        ),
+    announceChange: () => channel?.postMessage("changed"),
+    onContentChange: syncAppShell,
+    onArtworkFailure: () => log.warn("Artwork could not be saved"),
+    onFailure: (operation, reason) =>
+        log.warn("Device library operation failed", { operation, reason }),
+};
+
+/** Saved music of the open account. */
+export const deviceLibrary = new DeviceLibrary(libraryDependencies);
+
+/** Opens the saved music of one account and follows changes in other tabs. */
+export async function openDeviceLibrary(scope: string): Promise<void> {
+    channel ??= createChannel();
+    await deviceLibrary.open(scope);
+}
+
+/** Locks the saved music of this tab. It deletes nothing. */
+export function closeDeviceLibrary(): void {
+    deviceFileUrls.close();
+    deviceLibrary.close();
+}
+
+/** Object URLs of saved music. */
+export const deviceFileUrls = new DeviceFileUrls({
+    listFiles: () => deviceLibrary.getState().files,
+    readFile: (file) => storage.readFile(file),
+    onMissing: (file) => {
+        log.warn("A saved file is missing");
+        void deviceLibrary.markMissing(file).catch(() => {});
+    },
+    createUrl: (blob) => URL.createObjectURL(blob),
+    revokeUrl: (url) => URL.revokeObjectURL(url),
+});
+
+const accountMarker: AccountMarker = {
+    read: () =>
+        typeof window === "undefined"
+            ? null
+            : localStorage.getItem(DEVICE_ACCOUNT_KEY),
+    write: (scope) => localStorage.setItem(DEVICE_ACCOUNT_KEY, scope),
+    clear: () => localStorage.removeItem(DEVICE_ACCOUNT_KEY),
+};
+
+/** Offline access of accounts on this device. */
+export const deviceAccess = createDeviceAccess({
+    storage,
+    marker: accountMarker,
+    now: () => Date.now(),
+});
+
+const droppedPlayListeners = new Set<(count: number) => void>();
+
+/** Reports plays that were too old or that the server refused. */
+export function onDroppedPlays(listener: (count: number) => void): () => void {
+    droppedPlayListeners.add(listener);
+    return () => droppedPlayListeners.delete(listener);
+}
+
+/** Plays that wait for the server. */
+export const playOutbox = new PlayOutbox({
+    storage,
+    getScope: () => {
+        const { phase, scope } = deviceLibrary.getState();
+        return phase === "ready" ? scope : null;
+    },
+    isServerUnreachable,
+    deliver: ({ playId, playedAt, completed, track }) =>
+        api.logPlay({
+            ...track,
+            playId,
+            playedAt: new Date(playedAt).toISOString(),
+            completed,
+        }),
+    withLock: (scope, work) => withLock(`soundspan-plays:${scope}`, work),
+    schedule: (work, delayMs) => void setTimeout(work, delayMs),
+    now: () => Date.now(),
+    onDropped: (count) =>
+        droppedPlayListeners.forEach((listener) => listener(count)),
+    onFailure: () => log.warn("Waiting plays could not be sent"),
+});
+
+/** Reads the artwork that belongs to saved music. */
+export function readDeviceArtwork(scope: string): Promise<Map<string, Blob>> {
+    return storage.listArtwork(scope);
+}
+
+/** Returns why this browser cannot save music, or null when it can. */
+export function getUnsupportedReason(): UnsupportedReason | null {
+    return findUnsupportedReason(readBrowserCapabilities());
+}

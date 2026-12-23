@@ -30,6 +30,8 @@ interface ApiError extends Error {
 interface ApiRequestOptions extends RequestInit {
     silent404?: boolean;
     timeoutMs?: number;
+    /** Reads a successful response that is not JSON. */
+    readBody?: (response: Response) => Promise<unknown>;
 }
 
 interface ApiOperation {
@@ -37,6 +39,7 @@ interface ApiOperation {
     generation: number;
     options: RequestInit;
     silent404?: boolean;
+    readBody?: ApiRequestOptions["readBody"];
     lifetime: RequestLifetime;
 }
 
@@ -635,7 +638,10 @@ export abstract class ApiClientCore {
         const { lifetime, endpoint, generation } = request;
         for (let attempt = 0; attempt <= MAX_AUTH_RETRIES; attempt++) {
             const response = await this.dispatch(request);
-            const data = await readApiJson(response, lifetime);
+            const data =
+                response.ok && request.readBody
+                    ? await request.readBody(response)
+                    : await readApiJson(response, lifetime);
             lifetime.check();
             if (!response.ok) {
                 const failure = await this.resolveHttpFailure(
@@ -667,6 +673,7 @@ export abstract class ApiClientCore {
         const {
             silent404,
             timeoutMs = DEFAULT_API_TIMEOUT_MS,
+            readBody,
             ...init
         } = options;
         const generation = this.sessionGeneration;
@@ -682,6 +689,7 @@ export abstract class ApiClientCore {
                     generation,
                     lifetime,
                     silent404,
+                    readBody,
                     options: init,
                 }),
         );

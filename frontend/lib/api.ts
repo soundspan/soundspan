@@ -6,6 +6,7 @@ import { WithConnectors } from "./api/connectors";
 import { WithEnrichment } from "./api/enrichment";
 import { WithFederation } from "./api/federation";
 import { WithPeerPlaylists } from "./api/peerPlaylists";
+import { WithDeviceLibrary } from "./api/deviceLibrary";
 import { WithDiscover } from "./api/discover";
 import { WithDownloads } from "./api/downloads";
 import { WithImports } from "./api/imports";
@@ -501,7 +502,9 @@ class ApiClient extends WithRequests(
                                                                                                     WithPlaylists(
                                                                                                         WithLibrary(
                                                                                                             WithBackup(
-                                                                                                                ApiClientCore,
+                                                                                                                WithDeviceLibrary(
+                                                                                                                    ApiClientCore,
+                                                                                                                ),
                                                                                                             ),
                                                                                                         ),
                                                                                                     ),
