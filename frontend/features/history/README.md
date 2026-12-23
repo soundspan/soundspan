@@ -27,7 +27,8 @@ year in review. Data comes from `/api/plays` and `/api/plays/statistics` through
 
 - Statistics count plays. Never derive listening time from track durations.
 - The page is private. Add no share action, public link or presence signal.
-  Never send a ranking to a Listen Together group.
+  Never send a ranking or the history around a clicked song to a Listen
+  Together group.
 - Every key sits under `queryKeys.playHistoryAll()`. Clearing history cancels
   running reads and resets that prefix, so no cached view shows a deleted play.
 

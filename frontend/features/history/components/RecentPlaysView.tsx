@@ -22,6 +22,7 @@ import {
     type PlayHistoryEntry,
 } from "@/lib/api/plays";
 import type { Track } from "@/lib/audio-state-context";
+import { useGroupListening } from "../hooks/useGroupListening";
 import { useRecentPlays } from "../hooks/usePlayHistory";
 import {
     buildHistoryQueue,
@@ -111,6 +112,7 @@ interface RecentPlaysViewProps {
 export function RecentPlaysView({ onPlayTracks }: RecentPlaysViewProps) {
     const router = useRouter();
     const { data, error, isFetching, refetch } = useRecentPlays();
+    const { isGroupListening, isGroupListeningNow } = useGroupListening();
     if (!data) {
         return error ? (
             <LoadError
@@ -136,7 +138,9 @@ export function RecentPlaysView({ onPlayTracks }: RecentPlaysViewProps) {
         );
     }
     const play = (entry: PlayHistoryEntry) => {
-        const queue = buildHistoryQueue(data, entry);
+        // A group gets the clicked song only, never the history around it.
+        const isShared = isGroupListening || isGroupListeningNow();
+        const queue = buildHistoryQueue(isShared ? [entry] : data, entry);
         if (queue) onPlayTracks(queue.tracks, queue.startIndex);
     };
     return (

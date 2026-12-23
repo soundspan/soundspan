@@ -145,7 +145,7 @@ Scrobbling never delays or blocks playback — if a service is down, finished sc
 
 ### Recent
 
-`Recent` lists your latest plays, up to 200. Click a song to play it, or open its menu to add it to the queue or a playlist. A song that was removed from the library stays in the list with a `REMOVED` label and cannot be played. A song from a connected server that is offline has an `OFFLINE` label and cannot be played until the server returns. A song whose entry was deleted entirely is not listed here, but its plays still count in `Statistics`.
+`Recent` lists your latest plays, up to 200. Click a song to play it and the songs after it (in a Listen Together session, only that song is shared), or open its menu to add it to the queue or a playlist. A song that was removed from the library stays in the list with a `REMOVED` label and cannot be played. A song from a connected server that is offline has an `OFFLINE` label and cannot be played until the server returns. A song whose entry was deleted entirely is not listed here, but its plays still count in `Statistics`.
 
 ### Statistics
 

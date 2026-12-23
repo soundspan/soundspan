@@ -393,11 +393,44 @@ test("a song of an offline peer names the peer and cannot be played", async () =
     );
 });
 
+test("a click in Recent queues the history around the song outside a group", async () => {
+    state.recent = async () => [play("p1", "a"), play("p2", "b")];
+    const page = await mountPage();
+    await settle(() => page.text().includes("Title b"));
+    await React.act(async () =>
+        page.container
+            .querySelector<HTMLElement>('[data-track-id="b"]')
+            ?.click(),
+    );
+    assert.deepEqual(state.queues, [{ ids: ["a", "b"], startIndex: 1 }]);
+});
+
 for (const [name, enter] of [
     ["active", () => (together.isInGroup = true)],
     ["loading", () => (together.isLoading = true)],
     ["pending", () => (session.activeOrPending = true)],
 ] as const) {
+    test(`a click in Recent shares one song while a group is ${name}`, async () => {
+        enter();
+        state.recent = async () => ["a", "b", "c"].map((id) => play(id, id));
+        const page = await mountPage();
+        await settle(() => page.text().includes("Title b"));
+        await React.act(async () =>
+            page.container
+                .querySelector<HTMLElement>('[data-track-id="b"]')
+                ?.click(),
+        );
+        assert.deepEqual(state.queues, [{ ids: ["b"], startIndex: 0 }]);
+    });
+
+    test(`a click in Statistics shares one song while a group is ${name}`, async () => {
+        enter();
+        const page = await mountPage("view=statistics");
+        await settle(() => page.text().includes("Top recordings"));
+        await page.click("Play Title two");
+        assert.deepEqual(state.queues, [{ ids: ["two"], startIndex: 0 }]);
+    });
+
     test(`highlights stay private while a group is ${name}`, async () => {
         enter();
         const page = await mountPage("view=year&year=2025");
