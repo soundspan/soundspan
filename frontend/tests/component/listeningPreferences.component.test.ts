@@ -4,6 +4,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import React from "react";
+import { queryKeys } from "../../lib/queryKeys";
 
 GlobalRegistrator.register({ url: "http://localhost/listening-preferences" });
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
@@ -28,6 +29,8 @@ const server = {
     accounts: {} as Record<string, Saved>,
     library: library as Record<string, object[]>,
     save: undefined as ((choices: Choices) => Promise<Saved>) | undefined,
+    read: undefined as (() => Promise<Saved>) | undefined,
+    skip: undefined as (() => Promise<void>) | undefined,
     skipFails: false,
     previews: [] as object[],
 };
@@ -48,7 +51,8 @@ const api = {
         const owner = account;
         return () => owner === account;
     },
-    getListeningPreferences: async () => server.accounts[account],
+    getListeningPreferences: () =>
+        server.read?.() ?? Promise.resolve(server.accounts[account]),
     saveListeningPreferences: async (choices: Choices) => {
         const owner = account;
         assert.ok(server.save, "Unexpected save");
@@ -57,6 +61,7 @@ const api = {
         return saved;
     },
     skipListeningPreferences: async () => {
+        await server.skip?.();
         if (server.skipFails) throw new Error("offline");
         server.accounts[account] = { ...pending, status: "SKIPPED" };
     },
@@ -89,6 +94,8 @@ beforeEach(() => {
     server.accounts = { alice: pending, bob: pending };
     server.library = library;
     server.save = undefined;
+    server.read = undefined;
+    server.skip = undefined;
     server.skipFails = false;
     server.previews = [];
 });
@@ -175,7 +182,7 @@ async function mount(t: TestContext, kind: "page" | "card") {
         node.remove();
     });
     await show(kind);
-    return { show };
+    return { show, client };
 }
 
 test("a failed save keeps the draft across navigation and a retry stores it", async (t) => {
@@ -200,7 +207,7 @@ test("a failed save keeps the draft across navigation and a retry stores it", as
     assert.deepEqual(sent, [
         { artists: [{ artistId: "a1" }], genres: ["dub"] },
     ]);
-    assert.equal(findButton("Skip for now"), undefined);
+    assert.ok(!findButton("Skip for now"));
 });
 
 test("a rejected choice is marked in words and can be removed", async (t) => {
@@ -275,6 +282,58 @@ test("the Home card shows only for a pending setup and survives a failed skip", 
     assert.equal(shows("Pick a few artists or genres"), false);
 });
 
+test("a read that started before a save cannot restore the old choices", async (t) => {
+    const { client } = await mount(t, "page");
+    await press("Portishead");
+    let answer: (saved: Saved) => void = () => undefined;
+    server.read = () =>
+        new Promise((resolve) => {
+            answer = resolve;
+        });
+    await React.act(async () => {
+        void client.invalidateQueries({
+            queryKey: queryKeys.listeningPreferences("alice"),
+        });
+    });
+    server.save = async (choices) => savedFrom(choices);
+    await press("Save");
+    await until(() => Boolean(findButton("Reset")), "saved state");
+    await React.act(async () => answer(pending));
+    await settle();
+    assert.ok(shows("1 artist and 0 genres selected"));
+    assert.ok(!findButton("Skip for now"));
+});
+
+test("one write at a time: every action waits for the pending one", async (t) => {
+    server.accounts.alice = {
+        ...savedFrom({ artists: [], genres: ["dub"] }),
+        status: "PENDING",
+    };
+    await mount(t, "page");
+    const names = ["Save", "Skip for now", "Reset"];
+    const disabled = () => names.map((name) => findButton(name)?.disabled);
+    await until(() => Boolean(findButton("Reset")), "actions");
+    assert.deepEqual(disabled(), [false, false, false]);
+    let fail: () => void = () => undefined;
+    const hang = () =>
+        new Promise<never>((_, reject) => {
+            fail = () => reject(new Error("offline"));
+        });
+    server.skip = hang;
+    await press("Skip for now");
+    assert.deepEqual(disabled(), [true, true, true]);
+    await React.act(async () => fail());
+    await settle();
+    assert.deepEqual(disabled(), [false, false, false]);
+    server.save = hang;
+    await press("Save");
+    assert.deepEqual(disabled(), [true, true, true]);
+    await React.act(async () => fail());
+    await settle();
+    names[0] = "Try saving again";
+    assert.deepEqual(disabled(), [false, false, false]);
+});
+
 test("an account switch hides the draft and ignores a late save", async (t) => {
     const { show } = await mount(t, "page");
     let finish: (saved: Saved) => void = () => undefined;
@@ -287,7 +346,7 @@ test("an account switch hides the draft and ignores a late save", async (t) => {
     account = "bob";
     await show("page");
     await until(() => Boolean(findButton("Portishead")), "library for bob");
-    assert.equal(findButton("Remove Portishead"), undefined);
+    assert.ok(!findButton("Remove Portishead"));
     await React.act(async () =>
         finish(savedFrom({ artists: [{ artistId: "a1" }], genres: [] })),
     );
@@ -323,7 +382,7 @@ test("a preview plays its tracks, keeps peer music labelled and expires with the
     assert.deepEqual(played, [[server.previews, 0]]);
     assert.ok(shows("Family"));
     await press("Dub");
-    assert.equal(findButton("Play preview"), undefined);
+    assert.ok(!findButton("Play preview"));
 });
 
 test("reset asks first, then clears the saved choices", async (t) => {

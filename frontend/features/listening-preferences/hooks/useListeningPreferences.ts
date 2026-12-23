@@ -23,7 +23,16 @@ import {
 export function useListeningPreferences(userId: string | undefined) {
     return useQuery({
         queryKey: queryKeys.listeningPreferences(userId ?? ""),
-        queryFn: userId ? () => api.getListeningPreferences() : skipToken,
+        queryFn: userId
+            ? ({ signal }) => api.getListeningPreferences(signal)
+            : skipToken,
+    });
+}
+
+/** Stop reads that started before a write, so an old reply cannot land last. */
+function cancelPreferenceReads(client: QueryClient, userId: string) {
+    return client.cancelQueries({
+        queryKey: queryKeys.listeningPreferences(userId),
     });
 }
 
@@ -78,7 +87,8 @@ export function useSaveListeningPreferences(userId: string) {
         mutationFn: (draft: TasteDraft) =>
             api.saveListeningPreferences(toChoicesInput(draft)),
         onMutate: () => ({ isCurrent: api.captureSession() }),
-        onSuccess: (saved, draft, { isCurrent }) => {
+        onSuccess: async (saved, draft, { isCurrent }) => {
+            await cancelPreferenceReads(client, userId);
             if (!isCurrent()) return;
             client.setQueryData(queryKeys.listeningPreferences(userId), saved);
             if (client.getQueryData(draftKey) === draft) {
@@ -100,11 +110,12 @@ export function useSkipListeningPreferences(userId: string) {
     const client = useQueryClient();
     return useMutation({
         mutationFn: () => api.skipListeningPreferences(),
-        onSuccess: () => {
+        onSuccess: async () => {
+            await cancelPreferenceReads(client, userId);
             client.removeQueries({
                 queryKey: queryKeys.listeningPreferencesDraft(userId),
             });
-            return client.invalidateQueries({
+            await client.invalidateQueries({
                 queryKey: queryKeys.listeningPreferences(userId),
             });
         },
@@ -117,6 +128,7 @@ export function useResetListeningPreferences(userId: string) {
     return useMutation({
         mutationFn: () => api.resetListeningPreferences(),
         onSuccess: async () => {
+            await cancelPreferenceReads(client, userId);
             client.removeQueries({
                 queryKey: queryKeys.listeningPreferencesDraft(userId),
             });

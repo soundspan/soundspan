@@ -33,7 +33,8 @@ Individual assignments and backfills use the same score writer. Each transaction
 
 `backend/src/services/listenerTaste/tasteHints.ts` is the interface for other features.
 `loadTasteHints(userId)` returns the playable saved artist ids, the saved genres and a weight. The weight is 1 with no history and 0 from 50 distinct played tracks.
-`selectTasteTrackIds` turns choices into playable track ids. It drops disliked tracks, caps each artist's share and fills the remaining share from neutral ids that the caller supplies.
+`selectTasteTrackIds` turns choices into playable track ids. It drops disliked tracks and tracks that cannot play now, caps each artist's share and fills the remaining share from neutral ids that the caller supplies.
+`trackPlayableNowWhere` in `backend/src/utils/librarySorting.ts` is the shared predicate for tracks that can play now. A track of an offline peer is left out, but its artist stays available.
 Both functions accept a transaction client. Both only read.
 
 WARNING: Do not feed the hints to Discover Weekly or to any other path that can acquire music.

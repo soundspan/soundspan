@@ -20,15 +20,24 @@ interface TasteActionsProps {
     draft: TasteDraft;
 }
 
+interface ResetButtonProps {
+    reset: ReturnType<typeof useResetListeningPreferences>;
+    disabled: boolean;
+}
+
+interface SkipButtonProps {
+    skip: ReturnType<typeof useSkipListeningPreferences>;
+    disabled: boolean;
+}
+
 function saveErrorMessage(error: unknown): string {
     return hasApiErrorStatus(error, 409)
         ? "Some choices are no longer in your library. Remove the marked ones and save again."
         : "Could not save. Your choices are still here.";
 }
 
-function ResetButton({ userId }: { userId: string }) {
+function ResetButton({ reset, disabled }: ResetButtonProps) {
     const [isConfirming, setIsConfirming] = useState(false);
-    const reset = useResetListeningPreferences(userId);
     // This button unmounts on success, which would drop a mutate callback.
     const clear = async () => {
         try {
@@ -43,6 +52,7 @@ function ResetButton({ userId }: { userId: string }) {
             <Button
                 variant="danger"
                 className="min-h-10"
+                disabled={disabled}
                 isLoading={reset.isPending}
                 onClick={() => setIsConfirming(true)}
             >
@@ -60,9 +70,8 @@ function ResetButton({ userId }: { userId: string }) {
     );
 }
 
-function SkipButton({ userId }: { userId: string }) {
+function SkipButton({ skip, disabled }: SkipButtonProps) {
     const router = useRouter();
-    const skip = useSkipListeningPreferences(userId);
     const leave = async () => {
         try {
             await skip.mutateAsync();
@@ -75,6 +84,7 @@ function SkipButton({ userId }: { userId: string }) {
         <Button
             variant="ghost"
             className="min-h-10"
+            disabled={disabled}
             isLoading={skip.isPending}
             onClick={() => void leave()}
         >
@@ -86,6 +96,10 @@ function SkipButton({ userId }: { userId: string }) {
 /** Save, skip and reset controls with a retry after a failed save. */
 export function TasteActions({ userId, saved, draft }: TasteActionsProps) {
     const save = useSaveListeningPreferences(userId);
+    const skip = useSkipListeningPreferences(userId);
+    const reset = useResetListeningPreferences(userId);
+    // One write at a time, so the last press decides the stored result.
+    const isWriting = save.isPending || skip.isPending || reset.isPending;
     const isEmpty = isEmptyDraft(draft);
     const hasSaved = saved.artists.length + saved.genres.length > 0;
     return (
@@ -106,7 +120,7 @@ export function TasteActions({ userId, saved, draft }: TasteActionsProps) {
                 <Button
                     variant="primary"
                     className="min-h-10"
-                    disabled={isEmpty}
+                    disabled={isEmpty || isWriting}
                     isLoading={save.isPending}
                     onClick={() =>
                         save.mutate(draft, {
@@ -116,8 +130,10 @@ export function TasteActions({ userId, saved, draft }: TasteActionsProps) {
                 >
                     {save.isError ? "Try saving again" : "Save"}
                 </Button>
-                {saved.status === "PENDING" && <SkipButton userId={userId} />}
-                {hasSaved && <ResetButton userId={userId} />}
+                {saved.status === "PENDING" && (
+                    <SkipButton skip={skip} disabled={isWriting} />
+                )}
+                {hasSaved && <ResetButton reset={reset} disabled={isWriting} />}
             </div>
         </div>
     );

@@ -43,7 +43,7 @@ Select `Skip` on the card, or `Skip for now` on the page, to hide the card on al
 - Tracks you dislike stay out of previews and out of radio that uses your choices.
 - `Preview choices` and `Save` do not change your history, likes or playlists, and they never download music. Tracks that you play from a preview count as normal listening.
 - Only you can see your choices. They are not shared with other users or with other servers.
-- Music that only another server has is marked `Peer`.
+- Music that only another server has is marked `Peer`. While that server is offline, its tracks stay out of previews and out of radio that uses your choices.
 - An artist that leaves the library is marked `Not in library`. It stays in your choices until you remove it, and works again if the artist returns.
 - If the library is empty or still being scanned, come back when the scan finishes. The card stays on Home until you save or skip.
 

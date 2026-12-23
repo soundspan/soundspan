@@ -124,9 +124,13 @@ export function WithListeningPreferences<TBase extends ApiClientConstructor>(
     Base: TBase,
 ) {
     abstract class ListeningPreferencesApi extends Base {
-        async getListeningPreferences(): Promise<ListeningPreferences> {
+        async getListeningPreferences(
+            signal?: AbortSignal,
+        ): Promise<ListeningPreferences> {
             return parsePreferences(
-                await this.request<unknown>("/listening-preferences"),
+                await this.request<unknown>("/listening-preferences", {
+                    signal,
+                }),
             );
         }
 
