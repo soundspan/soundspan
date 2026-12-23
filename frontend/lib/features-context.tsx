@@ -12,6 +12,7 @@ import {
 } from "react";
 import { api } from "./api";
 import { useVisibilityGatedInterval } from "../hooks/useVisibilityGatedInterval";
+import { SERVER_RECONNECTED_EVENT } from "./deviceLibrary/connection";
 import { frontendLogger as sharedFrontendLogger } from "./logger";
 import type { VibeSystemStatus } from "./api/settings";
 
@@ -115,8 +116,11 @@ export function FeaturesProvider({ children }: { children: ReactNode }) {
     useEffect(() => {
         isMountedRef.current = true;
         void safeRefresh();
+        const onReconnect = () => void safeRefresh();
+        window.addEventListener(SERVER_RECONNECTED_EVENT, onReconnect);
         return () => {
             isMountedRef.current = false;
+            window.removeEventListener(SERVER_RECONNECTED_EVENT, onReconnect);
         };
     }, [safeRefresh]);
 

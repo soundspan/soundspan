@@ -172,9 +172,24 @@ test("reconnecting restores the session of the same account", async () => {
     await launch();
     await act(async () => window.dispatchEvent(new Event("online")));
     assert.deepEqual(mode(), OFFLINE);
+    const { SERVER_RECONNECTED_EVENT, isOfflineLibrary } =
+        await import("../../lib/deviceLibrary/connection");
+    const onReconnect = mock.fn();
+    window.addEventListener(SERVER_RECONNECTED_EVENT, onReconnect, {
+        once: true,
+    });
+    const { getQueryClient } = await import("../../lib/query-client");
+    // A refetch that starts too early fails like the offline one.
+    const refetch = mock.method(
+        getQueryClient(),
+        "invalidateQueries",
+        async () => assert.equal(isOfflineLibrary(), false),
+    );
     check = async () => alice;
     await act(async () => window.dispatchEvent(new Event("online")));
     assert.deepEqual(mode(), ONLINE);
+    assert.equal(refetch.mock.callCount(), 1);
+    assert.equal(onReconnect.mock.callCount(), 1);
 });
 
 test("a rejection on reconnect locks saved music", async () => {

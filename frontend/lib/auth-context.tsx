@@ -163,9 +163,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const acceptUser = useCallback(
         (userData: User) => {
+            const wasOffline = isOfflineLibrary();
             leaveOffline("online");
             setUser(userData);
             setIsAuthenticated(true);
+            // Queries that failed without a server must run again.
+            if (wasOffline) void getQueryClient().invalidateQueries();
         },
         [leaveOffline],
     );
@@ -282,7 +285,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             // A sign-out or a rejection can finish before this answer.
             if (!isOfflineLibrary()) return;
             acceptUser(userData);
-            void getQueryClient().invalidateQueries();
         } catch (error) {
             // Only a rejection locks. Any other failure is checked again.
             if (!isSessionRejected(error) || !isOfflineLibrary()) return;
