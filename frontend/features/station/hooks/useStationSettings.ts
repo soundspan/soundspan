@@ -21,7 +21,10 @@ const SAVE_DELAY_MS = 500;
  * page during a save keeps it. Signing in or out clears that cache.
  */
 interface TuningDraft {
-    settings: StationSettings;
+    /** Only what the listener changed. The rest follows the stored values. */
+    changes: Partial<StationSettings>;
+    /** Stored values at the time of the edit, in case the cache lost them. */
+    stored: StationSettings;
     /** Grows with every edit. */
     revision: number;
     /** Lets a waiting station start. */
@@ -41,11 +44,15 @@ function useTuningDraft(userId: string) {
     // The cache notifies in a later task. A slider must follow the pointer.
     const [, showNow] = useReducer((count: number) => count + 1, 0);
     const read = () => client.getQueryData<TuningDraft | null>(queryKey);
-    const edit = (settings: StationSettings) => {
+    const edit = (
+        stored: StationSettings,
+        change: Partial<StationSettings>,
+    ) => {
         const before = read();
         const release = holdTuning();
         client.setQueryData<TuningDraft>(queryKey, {
-            settings,
+            changes: { ...before?.changes, ...change },
+            stored,
             revision: (before?.revision ?? 0) + 1,
             release,
         });
@@ -82,7 +89,13 @@ function useSaveSettings(
             const draft = read();
             if (!draft || !isCurrent()) return;
             try {
-                const saved = await api.saveStationSettings(draft.settings);
+                const stored =
+                    client.getQueryData<StationSettings>(queryKey) ??
+                    draft.stored;
+                const saved = await api.saveStationSettings({
+                    ...stored,
+                    ...draft.changes,
+                });
                 // A read that started before the write must not land last.
                 await client.cancelQueries({ queryKey });
                 if (!isCurrent()) return;
@@ -139,13 +152,11 @@ export function useStationSettings(userId: string) {
     const tuning = useTuningDraft(userId);
     const schedule = useDebouncedTask();
     const { mutate } = useSaveSettings(userId, tuning);
-    const settings = tuning.draft?.settings ?? data;
+    const settings = data && { ...data, ...tuning.draft?.changes };
 
     const update = (change: Partial<StationSettings>) => {
-        // Two quick changes can land before the next render.
-        const latest = tuning.read()?.settings ?? data;
-        if (!latest) return;
-        tuning.edit({ ...latest, ...change });
+        if (!data) return;
+        tuning.edit(data, change);
         const isCurrent = api.captureSession();
         schedule(() => mutate(isCurrent));
     };

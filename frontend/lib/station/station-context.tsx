@@ -45,6 +45,7 @@ import {
     writeStationSession,
 } from "./stationSession";
 import { createTuningGate } from "./tuningGate";
+import { useAppliedSources } from "./useAppliedSources";
 import { useStationLoader } from "./useStationLoader";
 import { useStationRefill } from "./useStationRefill";
 import { useStationSession } from "./useStationSession";
@@ -71,14 +72,30 @@ export interface StationContextType {
 const StationContext = createContext<StationContextType | undefined>(undefined);
 
 /** The session, its loader and its refills for the mounted listener. */
-function useStationEngine() {
+function useStationEngine(userId: string | undefined) {
     const player = useAudioState();
     const store = useStationSession(player.queue);
     const loader = useStationLoader();
     const [isStarting, setIsStarting] = useState(false);
     const [gate] = useState(createTuningGate);
-    const refill = useStationRefill({ player, store, loader, isStarting });
-    return { player, store, loader, refill, gate, isStarting, setIsStarting };
+    const applySources = useAppliedSources(userId);
+    const refill = useStationRefill({
+        player,
+        store,
+        loader,
+        isStarting,
+        applySources,
+    });
+    return {
+        player,
+        store,
+        loader,
+        refill,
+        gate,
+        isStarting,
+        setIsStarting,
+        applySources,
+    };
 }
 
 type StationEngine = ReturnType<typeof useStationEngine>;
@@ -106,7 +123,7 @@ function useFirstBatch(
 }
 
 function useStationStart(engine: StationEngine, retunesRef: RefObject<number>) {
-    const { player, store, refill, setIsStarting } = engine;
+    const { player, store, refill, setIsStarting, applySources } = engine;
     const loadFirst = useFirstBatch(engine, retunesRef);
     const controls = useAudioControls();
     const latest = useLatestRef({ player, controls });
@@ -118,6 +135,7 @@ function useStationStart(engine: StationEngine, retunesRef: RefObject<number>) {
         if (result.kind === "stale") return;
         if (result.kind === "failed") return showStartFailure(result.error);
         if (isListenTogetherActiveOrPending()) return showGroupRefusal();
+        applySources(result.batch);
         const { tracks } = result.batch;
         if (tracks.length === 0) return showStationNotice("exhausted");
         const session = createStationSession();
@@ -127,7 +145,7 @@ function useStationStart(engine: StationEngine, retunesRef: RefObject<number>) {
         );
         resume();
         store.set(followSources(session, result.batch));
-    }, [latest, loadFirst, resume, store]);
+    }, [latest, loadFirst, resume, store, applySources]);
 
     return useCallback(async () => {
         if (isListenTogetherActiveOrPending()) return showGroupRefusal();
@@ -208,9 +226,15 @@ function useEndOnSignOut() {
  * Runs the personal station of the signed-in listener. It also adjusts the
  * player actions of its children, so that replacing the queue ends the station.
  */
-export function StationProvider({ children }: { children: ReactNode }) {
+export function StationProvider({
+    userId,
+    children,
+}: {
+    userId?: string;
+    children?: ReactNode;
+}) {
     const controls = useAudioControls();
-    const engine = useStationEngine();
+    const engine = useStationEngine(userId);
     const retunesRef = useRef(0);
     const start = useStationStart(engine, retunesRef);
     const retune = useStationRetune(engine, retunesRef);

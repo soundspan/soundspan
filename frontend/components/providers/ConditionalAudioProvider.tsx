@@ -39,7 +39,7 @@ export function ConditionalAudioProvider({
             <AudioStateProvider userId={user?.id}>
                 <AudioPlaybackProvider>
                     <AudioControlsProvider>
-                        <StationProvider>
+                        <StationProvider userId={user?.id}>
                             {/* AudioRuntimeElement bridges engine selection with legacy-safe fallback */}
                             <AudioRuntimeElement />
                             <ListenTogetherProvider>

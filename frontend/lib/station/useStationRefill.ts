@@ -22,6 +22,7 @@ import {
     tidyStationQueue,
     type StationSession,
 } from "./stationSession";
+import type { ApplySources } from "./useAppliedSources";
 import type { StationLoader } from "./useStationLoader";
 import type { StationSessionStore } from "./useStationSession";
 
@@ -93,10 +94,11 @@ interface StationRefillOptions {
     loader: StationLoader;
     /** A start is loading, so its request must not be replaced. */
     isStarting: boolean;
+    applySources: ApplySources;
 }
 
 function useLoadMore(
-    { player, store, loader }: StationRefillOptions,
+    { player, store, loader, applySources }: StationRefillOptions,
     refillPause: ReturnType<typeof useRefillPause>,
 ) {
     const latest = useLatestRef(player);
@@ -117,6 +119,7 @@ function useLoadMore(
             return;
         }
         const { batch } = result;
+        applySources(batch);
         // The queue can be trimmed during the request.
         const running = followSources(store.current() ?? session, batch);
         const tracks = keepableTracks(running, batch);
@@ -137,7 +140,7 @@ function useLoadMore(
         });
         if (isEmpty) refillPause.pause("exhausted", live.playOccurrence);
         else refillPause.clear();
-    }, [store, loader, latest, refillPause]);
+    }, [store, loader, latest, refillPause, applySources]);
 }
 
 /** Keep songs coming while a station runs, and end it when its queue is gone. */
