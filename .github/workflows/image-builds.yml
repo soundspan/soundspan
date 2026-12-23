@@ -237,7 +237,8 @@ jobs:
 
             - name: Get short SHA
               id: sha
-              run: echo "short=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+              # git rev-parse --short picks a length per clone, so matrix legs can disagree.
+              run: echo "short=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
 
             - name: Determine image tags
               id: tag-config

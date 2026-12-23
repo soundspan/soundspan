@@ -462,7 +462,9 @@ def test_analysis_tuning_env_is_parameterized() -> None:
     for filename, digest in TOKENIZER_SHA256.items():
         path = f"/app/vibe-provider-dclap/tokenizer/{filename}"
         assert f"{digest}  {path}" in dockerfile
-    assert dockerfile.count("sha256sum -c -") == 19
+    # Three DCLAP artifacts and six tokenizer files. The Dockerfile hygiene suite
+    # covers the MusiCNN models, which use a checksum file.
+    assert dockerfile.count("sha256sum -c -") == 9
     assert "services/vibe-provider-dclap/LICENSE" in dockerfile
     assert "services/vibe-provider-dclap/NOTICE.md" in dockerfile
     assert 'TRANSFORMERS_OFFLINE="1"' in provider

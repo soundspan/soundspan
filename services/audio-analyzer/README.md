@@ -3,6 +3,11 @@
 The audio analyzer consumes local track jobs and persists MusicCNN/Essentia
 features, EBU R128 loudness, and Chromaprint fingerprints.
 
+The image copies the MusiCNN models from a project mirror and checks them against
+[`models/SHA256SUMS`](models/SHA256SUMS). See
+[Essentia model mirror](../../docs/DEPLOYMENT.md#essentia-model-mirror) and the
+[model license notice](models/NOTICE.md).
+
 Fingerprinting uses the image-provided `fpcalc` binary. It is silently optional
 at runtime: a missing binary logs one warning and does not fail track analysis.
 Every computed fingerprint is stored before any external lookup, so later

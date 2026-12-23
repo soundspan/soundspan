@@ -244,6 +244,49 @@ Then run `docker compose --profile worker up -d`.
 - The `backend` and `backend-worker` targets share the same Dockerfile (`backend/Dockerfile`) but use different build stages (`api-runtime` and `worker-runtime` respectively).
 - The `core` group is the most common choice for local development builds.
 
+### Essentia model mirror
+
+The audio analyzer and All-in-One images copy the MusiCNN models from
+`ghcr.io/soundspan/soundspan-essentia-models` by digest. A build needs `ghcr.io`.
+It does not need `essentia.upf.edu`.
+
+[`services/audio-analyzer/models/`](../services/audio-analyzer/models) defines the
+mirror. Its [`SHA256SUMS`](../services/audio-analyzer/models/SHA256SUMS) file is the
+source of truth for the model files. Every image build checks the copied files
+against it and fails on a difference.
+
+The models have their own license. It allows non-commercial use only. See the
+[model notice](../services/audio-analyzer/models/NOTICE.md). The images carry this
+notice and the upstream license in `/app/licenses/essentia-models`.
+
+**Warning:** Do not replace a model file. A different file changes the analysis
+output, and every library must then be analyzed again.
+
+To publish the mirror again after a change to the notice or the Dockerfile:
+
+1. Sign in to `ghcr.io` with an account that can write packages.
+2. Create a `docker-container` builder. The default builder cannot rewrite the
+   timestamps, so its digest is not reproducible.
+
+    ```bash
+    docker buildx create --name essentia-models --driver docker-container
+    ```
+
+3. Build and push the image from the repository root. This is the only step that
+   contacts `essentia.upf.edu`.
+
+    ```bash
+    SOURCE_DATE_EPOCH=0 docker buildx build services/audio-analyzer/models \
+      --builder essentia-models \
+      --platform linux/amd64 --provenance=false --sbom=false \
+      --output type=image,name=ghcr.io/soundspan/soundspan-essentia-models:musicnn-1,push=true,rewrite-timestamp=true
+    ```
+
+4. Make sure that the package is public. Otherwise, source builds cannot pull it.
+5. Put the printed manifest digest in both `Dockerfile` and
+   `services/audio-analyzer/Dockerfile`.
+6. Keep the old digest in the registry. Older commits need it to build.
+
 ## Updating a Deployment
 
 ### AIO or other prebuilt images
@@ -352,6 +395,8 @@ docker pull ghcr.io/soundspan/soundspan:main
 
 Main-channel builds may be unstable and are not recommended for production.
 If you need deterministic rollbacks, use immutable `main-<sha>` tags.
+`<sha>` is the start of the commit hash, usually seven characters. The
+[package page](https://github.com/orgs/soundspan/packages) lists the exact tags.
 
 ## Linux bind-mount note for `/data`
 

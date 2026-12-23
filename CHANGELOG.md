@@ -10,7 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The audio analyzer and All-in-One images include the license notice of the Essentia MusiCNN models in `/app/licenses/essentia-models`. The models are unchanged and allow non-commercial use only.
+
 ### Fixed
+
+- Builds of the audio analyzer and All-in-One images do not fail when `essentia.upf.edu` is down. They copy the MusiCNN models from a project image and check the same SHA-256 checksums.
+- All images of one nightly build get the same `main-<sha>` tag with a seven-character commit. Some older All-in-One and vibe provider tags have eight.
 
 ## [2.9.0] - 2026-12-23
 
