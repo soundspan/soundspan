@@ -1,0 +1,195 @@
+import {
+    normalizeAlbumTitle,
+    normalizeArtistName,
+} from "../../utils/artistNormalization";
+import type { CopyPlays, RecordingCopy } from "./recordingCopy";
+
+/** Play count of anything that can be ranked. */
+interface Ranked {
+    /** Stable tie-breaker and identity. */
+    key: string;
+    plays: number;
+    lastPlayedAt: Date;
+}
+
+/** One recording, with the plays of all its copies in the period. */
+export interface RankedRecording extends Ranked {
+    /** The copy that names the recording and plays it. */
+    copy: RecordingCopy;
+}
+
+/** One artist, with the plays of their recordings. */
+export interface RankedArtist extends Ranked {
+    name: string;
+    artistId: string | null;
+}
+
+/** One album, with the plays of its recordings. */
+export interface RankedAlbum extends Ranked {
+    title: string;
+    artistName: string;
+    albumId: string | null;
+    coverArt: string | null;
+}
+
+function compareKeys(left: string, right: string): number {
+    if (left === right) return 0;
+    return left < right ? -1 : 1;
+}
+
+function compareRanked(left: Ranked, right: Ranked): number {
+    return (
+        right.plays - left.plays ||
+        right.lastPlayedAt.getTime() - left.lastPlayedAt.getTime() ||
+        compareKeys(left.key, right.key)
+    );
+}
+
+interface Candidate {
+    copy: RecordingCopy;
+    plays: number;
+    lastPlayedMs: number;
+}
+
+/** Orders copies: playable first, then most played, latest and key. */
+function compareCandidates(left: Candidate, right: Candidate): number {
+    return (
+        Number(left.copy.unplayableReason !== null) -
+            Number(right.copy.unplayableReason !== null) ||
+        right.plays - left.plays ||
+        right.lastPlayedMs - left.lastPlayedMs ||
+        compareKeys(left.copy.key, right.copy.key)
+    );
+}
+
+function collectCandidates(
+    copies: ReadonlyMap<string, RecordingCopy>,
+    playsByKey: ReadonlyMap<string, CopyPlays>,
+    groupOf: (key: string) => string,
+): Map<string, Candidate[]> {
+    const groups = new Map<string, Candidate[]>();
+    for (const copy of copies.values()) {
+        const played = playsByKey.get(copy.key);
+        // An unplayed provider copy may need an account the listener lacks.
+        if (!played && !copy.library) continue;
+        const candidate = {
+            copy,
+            plays: played?.plays ?? 0,
+            lastPlayedMs: played?.lastPlayedAt.getTime() ?? 0,
+        };
+        const group = groupOf(copy.key);
+        const candidates = groups.get(group);
+        if (candidates) candidates.push(candidate);
+        else groups.set(group, [candidate]);
+    }
+    return groups;
+}
+
+function toRankedRecording(
+    candidates: readonly Candidate[],
+): RankedRecording | null {
+    const played = candidates.filter(({ plays }) => plays > 0);
+    if (played.length === 0) return null;
+    const [representative] = [...candidates].sort(compareCandidates);
+    const [key] = played.map(({ copy }) => copy.key).sort(compareKeys);
+    return {
+        key,
+        copy: representative.copy,
+        plays: played.reduce((total, { plays }) => total + plays, 0),
+        lastPlayedAt: new Date(
+            played.reduce(
+                (latest, { lastPlayedMs }) => Math.max(latest, lastPlayedMs),
+                Number.NEGATIVE_INFINITY,
+            ),
+        ),
+    };
+}
+
+/** Ranks the recordings played in a period, after grouping their copies. */
+export function rankRecordings(
+    copies: ReadonlyMap<string, RecordingCopy>,
+    periodPlays: readonly CopyPlays[],
+    groupOf: (key: string) => string,
+): RankedRecording[] {
+    const playsByKey = new Map(periodPlays.map((plays) => [plays.key, plays]));
+    return [...collectCandidates(copies, playsByKey, groupOf).values()]
+        .map(toRankedRecording)
+        .filter((recording) => recording !== null)
+        .sort(compareRanked);
+}
+
+/** Adds the plays of ranked recordings that share a key, then ranks the sums. */
+function rankBy<T extends Ranked>(
+    recordings: readonly RankedRecording[],
+    describe: (recording: RankedRecording) => T | null,
+    merge: (kept: T, added: T) => T,
+): T[] {
+    const totals = new Map<string, T>();
+    for (const recording of recordings) {
+        const item = describe(recording);
+        if (!item) continue;
+        const kept = totals.get(item.key);
+        if (!kept) {
+            totals.set(item.key, item);
+            continue;
+        }
+        const lastPlayedAt =
+            kept.lastPlayedAt > item.lastPlayedAt
+                ? kept.lastPlayedAt
+                : item.lastPlayedAt;
+        const plays = kept.plays + item.plays;
+        totals.set(item.key, { ...merge(kept, item), plays, lastPlayedAt });
+    }
+    return [...totals.values()].sort(compareRanked);
+}
+
+/** Ranks artists by name, so copies from different sources count together. */
+export function rankArtists(
+    recordings: readonly RankedRecording[],
+): RankedArtist[] {
+    return rankBy<RankedArtist>(
+        recordings,
+        ({ copy, plays, lastPlayedAt }) => {
+            if (!copy.artist?.name) return null;
+            const { id: artistId, name } = copy.artist;
+            const key = normalizeArtistName(name);
+            return { key, name, artistId, plays, lastPlayedAt };
+        },
+        (kept, added) => ({
+            ...kept,
+            artistId: kept.artistId ?? added.artistId,
+        }),
+    );
+}
+
+/** Ranks albums by artist and title, for the same reason. */
+export function rankAlbums(
+    recordings: readonly RankedRecording[],
+): RankedAlbum[] {
+    return rankBy<RankedAlbum>(
+        recordings,
+        ({ copy, plays, lastPlayedAt }) => {
+            if (!copy.album?.title || !copy.artist?.name) return null;
+            const { id: albumId, title, coverArt } = copy.album;
+            const artistName = copy.artist.name;
+            const key = JSON.stringify([
+                normalizeArtistName(artistName),
+                normalizeAlbumTitle(title),
+            ]);
+            return {
+                key,
+                title,
+                artistName,
+                albumId,
+                coverArt,
+                plays,
+                lastPlayedAt,
+            };
+        },
+        (kept, added) => ({
+            ...kept,
+            albumId: kept.albumId ?? added.albumId,
+            coverArt: kept.coverArt ?? added.coverArt,
+        }),
+    );
+}

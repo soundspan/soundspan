@@ -4,10 +4,18 @@ import { logger } from "../utils/logger";
 import { requireAuth } from "../middleware/auth";
 import { prisma } from "../utils/db";
 import { parseBoundedInt } from "../utils/queryParams";
-import { sendInternalRouteError } from "../utils/routeErrorResponse";
-import { z } from "zod";
+import { isPostgresQueryCanceled } from "../utils/prismaErrors";
 import {
-    type UnifiedTrackResponse,
+    sendInternalRouteError,
+    sendRouteError,
+} from "../utils/routeErrorResponse";
+import { z } from "zod";
+import { getListeningStatistics } from "../services/listeningStatistics";
+import {
+    HISTORY_TRACK_INCLUDE,
+    toHistoryTrackShape,
+} from "../services/playHistoryTrack";
+import {
     normalizeLocalTrack,
     normalizeTidalTrack,
     normalizeYtMusicTrack,
@@ -30,6 +38,7 @@ import {
     type PlayIdentity,
     type PlayTrackRequest,
 } from "./playRequest";
+import { parsePlayStatisticsRequest } from "./playStatisticsRequest";
 import { isPlayOfTrack, resolvePlayTarget } from "./playTarget";
 
 const router = Router();
@@ -119,6 +128,76 @@ router.get("/summary", async (req, res) => {
     } catch (error) {
         logger.error("Get play summary error:", error);
         res.status(500).json({ error: "Failed to get play history summary" });
+    }
+});
+
+/**
+ * @openapi
+ * /api/plays/statistics:
+ *   get:
+ *     summary: Get private listening statistics for a period
+ *     description: >-
+ *       Counts the plays of the authenticated user. It never reports listening
+ *       time, because plays do not store how long they were heard. Periods
+ *       start and end at midnight in the given time zone. Copies of a recording
+ *       count as one recording when federation or a trusted provider mapping
+ *       links them, or when they share a MusicBrainz recording id or an audio
+ *       hash. Rankings order by plays, then by the latest play, then by id.
+ *       Artists are ranked by name, and albums by artist and title.
+ *     tags: [Plays]
+ *     security:
+ *       - apiKeyAuth: []
+ *     parameters:
+ *       - in: query
+ *         name: period
+ *         required: true
+ *         schema:
+ *           type: string
+ *           enum: [30d, 90d, 365d, all, year]
+ *         description: Rolling periods cover today and the local days before it. The current year ends with today.
+ *       - in: query
+ *         name: year
+ *         schema:
+ *           type: integer
+ *           minimum: 1970
+ *         description: Calendar year, up to the current one. Required with period=year and rejected with any other period.
+ *       - in: query
+ *         name: timezone
+ *         required: true
+ *         schema:
+ *           type: string
+ *         description: IANA time zone name, such as Europe/Paris
+ *     responses:
+ *       200:
+ *         description: Statistics for the period
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ListeningStatistics'
+ *       400:
+ *         description: Invalid period, year or time zone, or an invalid combination
+ *       401:
+ *         description: Not authenticated
+ *       503:
+ *         description: The statistics took too long to compute
+ */
+// GET /plays/statistics
+router.get("/statistics", async (req, res) => {
+    const now = new Date();
+    const parsed = parsePlayStatisticsRequest(req.query, now);
+    if (!parsed.ok) return sendRouteError(res, 400, parsed.error);
+    try {
+        const userId = req.user!.id;
+        res.setHeader("Cache-Control", "private, no-store");
+        return res.json(
+            await getListeningStatistics(userId, parsed.value, now),
+        );
+    } catch (error) {
+        logger.error("Get listening statistics error:", error);
+        if (isPostgresQueryCanceled(error)) {
+            return sendRouteError(res, 503, "Statistics took too long");
+        }
+        return sendInternalRouteError(res, "Failed to get statistics");
     }
 });
 
@@ -482,28 +561,7 @@ router.get("/", async (req, res) => {
             orderBy: { playedAt: "desc" },
             take: limit,
             include: {
-                track: {
-                    include: {
-                        federationPeer: {
-                            select: {
-                                id: true,
-                                name: true,
-                                outboundStatus: true,
-                            },
-                        },
-                        album: {
-                            include: {
-                                artist: {
-                                    select: {
-                                        id: true,
-                                        name: true,
-                                        mbid: true,
-                                    },
-                                },
-                            },
-                        },
-                    },
-                },
+                track: { include: HISTORY_TRACK_INCLUDE },
                 trackTidal: true,
                 trackYtMusic: true,
             },
@@ -560,52 +618,3 @@ router.get("/", async (req, res) => {
 });
 
 export default router;
-const toHistoryTrackShape = (
-    normalized: UnifiedTrackResponse,
-    isRemoved = false,
-) => {
-    const base = {
-        id: normalized.id,
-        title: normalized.title,
-        displayTitle: normalized.displayTitle ?? null,
-        duration: normalized.duration,
-        trackNo: normalized.trackNo,
-        source: normalized.source,
-        provider: normalized.provider,
-        filePath: normalized.filePath ?? null,
-        artist: normalized.artist,
-        album: {
-            ...normalized.album,
-            artist: normalized.artist,
-        },
-        ...(isRemoved
-            ? {
-                  playback: {
-                      isPlayable: false,
-                      reason: "track_removed" as const,
-                      message:
-                          "Playback is unavailable because this track was removed from the library.",
-                  },
-              }
-            : {}),
-    };
-
-    if (normalized.source === "tidal") {
-        return {
-            ...base,
-            streamSource: "tidal" as const,
-            tidalTrackId: normalized.provider.tidalTrackId,
-        };
-    }
-    if (normalized.source === "youtube") {
-        return {
-            ...base,
-            streamSource: "youtube" as const,
-            youtubeVideoId: normalized.provider.youtubeVideoId,
-        };
-    }
-    if (normalized.source === "federated") {
-        return { ...base, streamSource: "peer" as const };
-    }
-    return base;
-};
