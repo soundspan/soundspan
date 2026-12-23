@@ -178,6 +178,7 @@ WARNING: Station pools are private to one listener. Do not store them in `librar
 | `backend/src/services/lidarr/lidarrTagService.ts` | Lidarr discovery-tag lifecycle and artist tagging |
 | `backend/src/services/listenerTaste/` | Private artist and genre choices: storage, pickers, preview, and [recommendation hints](#listener-taste) |
 | `backend/src/services/listeningStatistics/index.ts` | Private play statistics for one listener, from one repeatable-read snapshot |
+| `backend/src/services/listeningStatistics/catalogLinks.ts` | Pure choice of rows to load, copies and links behind the recording catalog |
 | `backend/src/services/listeningStatistics/copyPlays.ts` | Pure sums of plays per track key |
 | `backend/src/services/listeningStatistics/listeningInsights.ts` | Pure source counts, discoveries, library coverage and data quality |
 | `backend/src/services/listeningStatistics/listeningTrend.ts` | Pure zero-filled daily or monthly trend |

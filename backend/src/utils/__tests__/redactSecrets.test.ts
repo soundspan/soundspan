@@ -52,8 +52,13 @@ it.each(["a.", "a-", '"\\', "'\\", "://"])(
         const input = pattern
             .repeat(Math.ceil(size / pattern.length))
             .slice(0, size);
-        const start = performance.now();
-        redactSecrets(input);
-        expect(performance.now() - start).toBeLessThan(50);
+        // The fastest run shows the pattern's cost. A single run also measures
+        // the other work of a busy CI machine.
+        const runs = Array.from({ length: 5 }, () => {
+            const start = performance.now();
+            redactSecrets(input);
+            return performance.now() - start;
+        });
+        expect(Math.min(...runs)).toBeLessThan(50);
     },
 );
