@@ -248,6 +248,15 @@ function loadCachedValue<T>(
     });
 }
 
+/** Loads a named library snapshot under the shared version and cache lifetime. */
+export async function loadVersionedLibraryValue<T>(
+    name: string,
+    validate: (value: unknown) => value is T,
+    fill: () => Promise<T>,
+): Promise<T> {
+    return loadCachedValue(await cacheKey(name), validate, fill);
+}
+
 function normalizeCount(value: bigint): number {
     const count = Number(value);
     if (!isSafePositiveInteger(count)) {

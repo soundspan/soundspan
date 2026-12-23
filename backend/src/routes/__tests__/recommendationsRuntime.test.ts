@@ -51,6 +51,11 @@ jest.mock("../../utils/redis", () => ({
     },
 }));
 
+const mockLoadTasteHints = jest.fn();
+jest.mock("../../services/listenerTaste/tasteHints", () => ({
+    loadTasteHints: (...args: unknown[]) => mockLoadTasteHints(...args),
+}));
+
 import router from "../recommendations";
 import { prisma } from "../../utils/db";
 import { logger } from "../../utils/logger";
@@ -95,6 +100,11 @@ describe("recommendations routes runtime", () => {
         jest.clearAllMocks();
 
         mockPlayFindMany.mockResolvedValue([]);
+        mockLoadTasteHints.mockResolvedValue({
+            artistIds: [],
+            genres: [],
+            weight: 1,
+        });
         mockSimilarArtistFindMany.mockResolvedValue([]);
         mockOwnedAlbumFindMany.mockResolvedValue([]);
         mockAlbumGroupBy.mockResolvedValue([]);
@@ -202,6 +212,51 @@ describe("recommendations routes runtime", () => {
             }),
         );
         expect(mockRedisMGet).toHaveBeenCalledWith(["hero:r1", "hero:r3"]);
+    });
+
+    describe("for-you seeds", () => {
+        const playsOf = (...ids: string[]) =>
+            ids.map((id) => ({ track: { album: { artist: { id } } } }));
+        const seedsFor = async (
+            plays: ReturnType<typeof playsOf>,
+            weight: number,
+        ) => {
+            mockPlayFindMany.mockResolvedValue(plays);
+            mockLoadTasteHints.mockResolvedValue({
+                artistIds: ["saved-1", "played-1", "saved-2", "saved-3"],
+                genres: [],
+                weight,
+            });
+            const req = { user: { id: "u1" }, query: {} } as any;
+            await getForYou(req, createRes());
+            return mockSimilarArtistFindMany.mock.calls.map(
+                ([query]) => query.where.fromArtistId,
+            );
+        };
+
+        it("fills missing seeds with saved artists behind played ones", async () => {
+            const plays = playsOf("played-2", "played-1", "played-1");
+            expect(await seedsFor(plays, 0.9)).toEqual([
+                "played-1",
+                "played-2",
+                "saved-1",
+            ]);
+        });
+
+        it("starts a listener without history from saved artists", async () => {
+            expect(await seedsFor([], 1)).toEqual([
+                "saved-1",
+                "played-1",
+                "saved-2",
+            ]);
+        });
+
+        it("ignores saved artists once three artists are played or the weight is zero", async () => {
+            const three = playsOf("a", "b", "c", "d");
+            expect(await seedsFor(three, 1)).toEqual(["a", "b", "c"]);
+            mockSimilarArtistFindMany.mockClear();
+            expect(await seedsFor(playsOf("a"), 0)).toEqual(["a"]);
+        });
     });
 
     it("returns 500 for for-you query failures", async () => {

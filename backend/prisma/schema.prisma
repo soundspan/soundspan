@@ -67,6 +67,9 @@ model User {
   federationPeersCreated    FederationPeer[]
   federationPlaylistFollows FederationPlaylistFollow[]
   scrobbleConnections       ScrobbleConnection[]
+  tasteProfile              ListenerTasteProfile?
+  artistPreferences         ListenerArtistPreference[]
+  genrePreferences          ListenerGenrePreference[]
 }
 
 model UserSettings {
@@ -103,6 +106,40 @@ model ScrobbleConnection {
 
   @@unique([userId, service])
   @@index([userId])
+}
+
+// Private starting hints for recommendations. A missing profile means the
+// account predates the feature: never prompt, always allow opt-in.
+model ListenerTasteProfile {
+  userId    String              @id
+  status    ListenerTasteStatus @default(PENDING)
+  updatedAt DateTime            @updatedAt
+  user      User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model ListenerArtistPreference {
+  id         String  @id @default(cuid())
+  userId     String
+  artistId   String?
+  artistMbid String? // Snapshot used to find the artist again after its row is deleted
+  artistName String // Canonical-name snapshot for display and re-resolution
+  position   Int
+  user       User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  artist     Artist? @relation(fields: [artistId], references: [id], onDelete: SetNull)
+
+  @@unique([userId, artistId])
+  @@index([artistId])
+}
+
+model ListenerGenrePreference {
+  id       String @id @default(cuid())
+  userId   String
+  genre    String // Case-folded value matched by the genre station predicates
+  label    String
+  position Int
+  user     User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, genre])
 }
 
 model InviteCode {
@@ -329,6 +366,7 @@ model Artist {
   tracksTidal          TrackTidal[]
   tracksYtMusic        TrackYtMusic[]
   federationPeer       FederationPeer?             @relation(fields: [peerId], references: [id], onDelete: Cascade)
+  listenerPreferences  ListenerArtistPreference[]
 
   @@unique([peerId, remoteId])
   @@index([name])
@@ -1404,6 +1442,12 @@ model EnrichmentFailure {
   @@index([entityType, resolved])
   @@index([skipped])
   @@index([lastFailedAt])
+}
+
+enum ListenerTasteStatus {
+  PENDING
+  COMPLETED
+  SKIPPED
 }
 
 enum DiscoverStatus {

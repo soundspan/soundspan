@@ -14,6 +14,7 @@ describe("api entrypoint runtime behavior", () => {
         "../routes/social",
         "../routes/systemSettings",
         "../routes/listeningState",
+        "../routes/listeningPreferences",
         "../routes/playbackState",
         "../routes/offline",
         "../routes/playlists",
@@ -780,6 +781,10 @@ describe("api entrypoint runtime behavior", () => {
             "/api/listening-state": [
                 "api-limiter",
                 route("../routes/listeningState"),
+            ],
+            "/api/listening-preferences": [
+                "api-limiter",
+                route("../routes/listeningPreferences"),
             ],
             "/api/playback-state": [route("../routes/playbackState")],
             "/api/offline": ["api-limiter", route("../routes/offline")],
