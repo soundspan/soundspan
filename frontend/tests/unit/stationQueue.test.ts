@@ -5,10 +5,14 @@ import {
     appendShuffleIndices,
     buildStationRequest,
     claimTrack,
+    dropRemoteStationSongs,
     dropUpcoming,
     isRunningLow,
     isStationItem,
+    MAX_PLAYED_STATION_SONGS,
+    rememberHeard,
     tagStationTracks,
+    trimPlayedSongs,
     type QueuePosition,
 } from "../../lib/station/stationQueue.ts";
 
@@ -86,6 +90,77 @@ test("dropping in shuffle order keeps the order of what stays", () => {
         result.shuffleIndices.map((index) => result.queue[index].id),
         ["b", "c", "too", "mine"],
     );
+});
+
+const remote = (id: string, stationId?: string) =>
+    track(id, { stationId, streamSource: "peer" });
+
+test("leaving remote sources drops played and upcoming station songs only", () => {
+    const queue = [
+        remote("heard", "s"),
+        remote("mine"),
+        remote("playing", "s"),
+        station("local"),
+        remote("next", "s"),
+    ];
+    // Played: heard, mine. Playing: playing. Upcoming: next, local.
+    const { position: kept, heard } = dropRemoteStationSongs(
+        position(queue, 2, [0, 1, 2, 4, 3]),
+        "s",
+    );
+    assert.deepEqual(ids(kept.queue), ["mine", "playing", "local"]);
+    assert.equal(kept.queue[kept.currentIndex].id, "playing");
+    assert.deepEqual(kept.shuffleIndices, [0, 1, 2]);
+    // Upcoming songs were not heard.
+    assert.deepEqual(
+        heard.map(({ ref }) => ref?.id),
+        ["heard"],
+    );
+});
+
+test("the queue keeps 50 played station songs and everything else", () => {
+    const played = Array.from({ length: 60 }, (_, index) =>
+        station(`p${index}`),
+    );
+    const queue = [track("mine"), ...played, station("now"), station("next")];
+    const { position: kept, heard } = trimPlayedSongs(position(queue, 61), "s");
+    assert.equal(kept.queue.length, 1 + MAX_PLAYED_STATION_SONGS + 2);
+    assert.deepEqual(ids(kept.queue).slice(0, 2), ["mine", "p10"]);
+    assert.equal(kept.queue[kept.currentIndex].id, "now");
+    assert.equal(heard.length, 10);
+    const { recentTracks } = buildStationRequest(kept, heard);
+    assert.equal(recentTracks.length, queue.length);
+    assert.equal(recentTracks[0].id, "p0");
+    assert.equal(recentTracks.at(-1)?.id, "next");
+});
+
+test("trimming follows the shuffle order", () => {
+    const queue = Array.from({ length: 53 }, (_, index) =>
+        station(`p${index}`),
+    );
+    // The highest position played first. Position 0 plays now.
+    const order = queue.map((_item, index) => 52 - index);
+    const { position: kept, heard } = trimPlayedSongs(
+        position(queue, 0, order),
+        "s",
+    );
+    assert.deepEqual(
+        heard.map(({ ref }) => ref?.id),
+        ["p52", "p51"],
+    );
+    assert.equal(kept.queue[kept.currentIndex].id, "p0");
+    assert.equal(kept.shuffleIndices.length, 51);
+    assert.equal(kept.shuffleIndices.at(-1), 0);
+});
+
+test("songs that left the queue are remembered up to the request limit", () => {
+    const heard = Array.from({ length: 150 }, (_, index) => ({
+        ref: { source: "library" as const, id: `h${index}` },
+        artist: "a",
+    }));
+    const all = rememberHeard(heard, heard);
+    assert.equal(all.length, 200);
+    assert.equal(all.at(-1)?.ref?.id, "h149");
 });
 
 test("appending extends a shuffle order and leaves an empty one empty", () => {

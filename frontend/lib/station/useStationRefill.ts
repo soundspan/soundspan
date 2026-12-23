@@ -12,10 +12,12 @@ import {
     dropUpcoming,
     isRunningLow,
     isStationItem,
+    rememberHeard,
     tagStationTracks,
+    trimPlayedSongs,
     type QueuePosition,
 } from "./stationQueue";
-import { hasStationItems, type StationSession } from "./stationSession";
+import { ownsQueue, type StationSession } from "./stationSession";
 import type { StationLoader } from "./useStationLoader";
 import type { StationSessionStore } from "./useStationSession";
 
@@ -104,10 +106,14 @@ function useLoadMore(
         const position = session.replacePending
             ? withoutPlanned(latest.current, session)
             : latest.current;
-        const result = await loader.load(buildStationRequest(position));
+        const result = await loader.load(
+            buildStationRequest(position, session.heard),
+        );
         if (result.kind === "stale" || isListenTogetherActiveOrPending())
             return;
         const live = latest.current;
+        // The queue can be trimmed during the request.
+        const running = store.current() ?? session;
         if (result.kind === "failed") {
             refillPause.pause("failed", advanceKey(live));
             return;
@@ -116,9 +122,14 @@ function useLoadMore(
         const tagged = tagStationTracks(tracks, session.stationId);
         if (session.replacePending) {
             replacePlanned(live, session, tagged);
-            store.set({ ...session, replacePending: false });
+            store.set({
+                ...running,
+                replacePending: false,
+                isEmptied: running.isEmptied && tagged.length === 0,
+            });
         } else if (tagged.length > 0) {
             appendTracks(live, tagged);
+            if (running.isEmptied) store.set({ ...running, isEmptied: false });
         }
         if (tagged.length > 0) refillPause.clear();
         else refillPause.pause("exhausted", advanceKey(live));
@@ -144,10 +155,19 @@ export function useStationRefill(options: StationRefillOptions) {
             player.playbackType === "podcast" ||
             player.playbackType === "audiobook" ||
             player.vibeMode ||
-            !hasStationItems(player.queue, session) ||
+            !ownsQueue(player.queue, session) ||
             isListenTogetherActiveOrPending()
         ) {
             end();
+            return;
+        }
+        const trimmed = trimPlayedSongs(player, session.stationId);
+        if (trimmed.heard.length > 0) {
+            applyPosition(player, trimmed.position);
+            store.set({
+                ...session,
+                heard: rememberHeard(session.heard, trimmed.heard),
+            });
             return;
         }
         const isWaiting =
@@ -156,7 +176,16 @@ export function useStationRefill(options: StationRefillOptions) {
             refillPause.isPausedAt(advanceKey(player));
         if (isWaiting) return;
         if (session.replacePending || isRunningLow(player)) void loadMore();
-    }, [session, player, isStarting, loader, refillPause, loadMore, end]);
+    }, [
+        session,
+        store,
+        player,
+        isStarting,
+        loader,
+        refillPause,
+        loadMore,
+        end,
+    ]);
 
     return useMemo(
         () => ({ notice: refillPause.notice, end, resume: refillPause.clear }),

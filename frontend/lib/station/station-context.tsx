@@ -36,11 +36,17 @@ import {
 import {
     buildStationRequest,
     dropUpcoming,
-    isStationItem,
+    dropRemoteStationSongs,
+    rememberHeard,
     tagStationTracks,
 } from "./stationQueue";
 import type { StationRefillResult } from "./stationRefill";
-import { createStationSession, writeStationSession } from "./stationSession";
+import {
+    createStationSession,
+    ownsQueue,
+    writeStationSession,
+    type StationSession,
+} from "./stationSession";
 import { createTuningGate } from "./tuningGate";
 import { useStationLoader } from "./useStationLoader";
 import { applyPosition, useStationRefill } from "./useStationRefill";
@@ -151,23 +157,24 @@ function useStationRetune(
             if (!session) return;
             loader.cancel();
             resume();
-            store.set({
+            const changed: StationSession = {
                 ...session,
                 tuningVersion: session.tuningVersion + 1,
                 replacePending: true,
-            });
-            if (sources !== "LIBRARY") return;
+            };
+            if (sources !== "LIBRARY") return store.set(changed);
             // Remote songs leave at once, even when the next request fails.
-            applyPosition(
+            // Played ones leave too, or a new shuffle would bring them back.
+            const { position, heard } = dropRemoteStationSongs(
                 latest.current,
-                dropUpcoming(
-                    latest.current,
-                    (item) =>
-                        isStationItem(item, session.stationId) &&
-                        !isEpisodeQueueItem(item) &&
-                        Boolean(item.streamSource),
-                ),
+                session.stationId,
             );
+            applyPosition(latest.current, position);
+            store.set({
+                ...changed,
+                heard: rememberHeard(session.heard, heard),
+                isEmptied: !ownsQueue(position.queue, session),
+            });
         },
         [latest, loader, resume, retunesRef, store],
     );

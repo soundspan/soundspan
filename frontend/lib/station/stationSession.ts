@@ -6,7 +6,7 @@ import {
     writeMigratingStorageItem,
 } from "@/lib/storage-migration";
 import type { QueueItem } from "@/lib/queue-item";
-import { isStationItem } from "./stationQueue";
+import { isStationItem, type HeardSong } from "./stationQueue";
 
 /** A running station. */
 export interface StationSession {
@@ -16,6 +16,10 @@ export interface StationSession {
     tuningVersion: number;
     /** The upcoming station songs still follow the previous tuning. */
     replacePending: boolean;
+    /** Played songs that already left the queue, oldest first. */
+    heard: HeardSong[];
+    /** A source change removed every station song. The next ones are loading. */
+    isEmptied: boolean;
 }
 
 /** Start a session with an id that no earlier station used. */
@@ -26,29 +30,50 @@ export function createStationSession(): StationSession {
         stationId: `${Date.now().toString(36)}-${random}`,
         tuningVersion: 0,
         replacePending: false,
+        heard: [],
+        isEmptied: false,
     };
 }
 
-/** Whether the queue still holds a song of this station. */
-export const hasStationItems = (
+/** Whether the queue still belongs to this station. */
+export const ownsQueue = (
     queue: readonly QueueItem[],
-    { stationId }: StationSession,
-): boolean => queue.some((item) => isStationItem(item, stationId));
+    { stationId, isEmptied }: StationSession,
+): boolean =>
+    (isEmptied && queue.length > 0) ||
+    queue.some((item) => isStationItem(item, stationId));
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+    typeof value === "object" && value !== null;
+
+function isHeardSong(value: unknown): value is HeardSong {
+    if (!isRecord(value) || typeof value.artist !== "string") return false;
+    const { ref } = value;
+    if (ref === null) return true;
+    return (
+        isRecord(ref) &&
+        typeof ref.id === "string" &&
+        (ref.source === "library" ||
+            ref.source === "tidal" ||
+            ref.source === "youtube")
+    );
+}
 
 function parseSession(raw: string | null): StationSession | null {
     if (!raw) return null;
     try {
         const value: unknown = JSON.parse(raw);
         if (!value || typeof value !== "object") return null;
-        const { stationId, tuningVersion, replacePending } = value as Partial<
-            Record<keyof StationSession, unknown>
-        >;
+        const { stationId, tuningVersion, replacePending, heard, isEmptied } =
+            value as Partial<Record<keyof StationSession, unknown>>;
         if (typeof stationId !== "string" || !stationId) return null;
         return {
             stationId,
             tuningVersion:
                 typeof tuningVersion === "number" ? tuningVersion : 0,
             replacePending: replacePending === true,
+            heard: Array.isArray(heard) ? heard.filter(isHeardSong) : [],
+            isEmptied: isEmptied === true,
         };
     } catch {
         return null;
@@ -61,7 +86,7 @@ export function readStationSession(
     queue: readonly QueueItem[],
 ): StationSession | null {
     const session = parseSession(readMigratingStorageItem(key));
-    return session && hasStationItems(queue, session) ? session : null;
+    return session && ownsQueue(queue, session) ? session : null;
 }
 
 /** Store the session, or remove it when the station ended. */

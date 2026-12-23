@@ -450,6 +450,39 @@ test("choosing only the library drops upcoming remote songs at once", async () =
     assert.deepEqual(queueIds().slice(0, 2), ["a0", "b0"]);
 });
 
+test("a source change that empties the queue refills it", async () => {
+    answerOnce(remote);
+    await run(({ station }) => station.start());
+    await run(({ controls }) => controls.playNow(song("mine")));
+    const release = holdAnswers();
+    await run(({ station }) => station.retune("LIBRARY"));
+    // The played remote song leaves too, so a new shuffle cannot repeat it.
+    assert.deepEqual(queueIds(), ["mine"]);
+    assert.equal(status(), "playing");
+    await release(reply(songs("b", 10)));
+    assert.deepEqual(queueIds().slice(0, 2), ["mine", "b0"]);
+    assert.equal(status(), "playing");
+});
+
+test("a long session keeps 50 played songs and still reports the others", async () => {
+    let batch = 0;
+    answer = async () => reply(songs(`batch${(batch += 1)}-`, 10));
+    await run(({ station }) => station.start());
+    const start = view.read().state.playOccurrence;
+    await skip(70);
+    const { state } = view.read();
+    assert.equal(state.currentIndex, 50);
+    assert.equal(state.currentTrack?.id, state.queue[50].id);
+    assert.equal(state.currentTrack?.id, "batch8-0");
+    assert.equal(state.playOccurrence, start + 70);
+    const { recentTracks } = next.mock.calls.at(-1)!.arguments[0];
+    assert.equal(recentTracks[0].id, "batch1-0");
+    assert.equal(
+        new Set(recentTracks.map((ref) => ref.id)).size,
+        recentTracks.length,
+    );
+});
+
 test("an exhausted station says so once, tries again later and blocks Match Vibe", async () => {
     await startStation(3);
     assert.equal(status(), "exhausted");
