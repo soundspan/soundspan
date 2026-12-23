@@ -24,11 +24,13 @@ interface TasteActionsProps {
 interface ResetButtonProps {
     reset: ReturnType<typeof useResetListeningPreferences>;
     disabled: boolean;
+    onDone: () => void;
 }
 
 interface SkipButtonProps {
     skip: ReturnType<typeof useSkipListeningPreferences>;
     disabled: boolean;
+    onDone: () => void;
 }
 
 function saveErrorMessage(error: unknown): string {
@@ -37,11 +39,14 @@ function saveErrorMessage(error: unknown): string {
         : "Could not save. Your choices are still here.";
 }
 
-function ResetButton({ reset, disabled }: ResetButtonProps) {
+function ResetButton({ reset, disabled, onDone }: ResetButtonProps) {
     const [isConfirming, setIsConfirming] = useState(false);
     const clear = () =>
         reset.mutate(undefined, {
-            onSuccess: () => toast.success("Preferences cleared"),
+            onSuccess: () => {
+                onDone();
+                toast.success("Preferences cleared");
+            },
             onError: () => toast.error("Could not clear your preferences"),
         });
     return (
@@ -67,13 +72,16 @@ function ResetButton({ reset, disabled }: ResetButtonProps) {
     );
 }
 
-function SkipButton({ skip, disabled }: SkipButtonProps) {
+function SkipButton({ skip, disabled, onDone }: SkipButtonProps) {
     const router = useRouter();
     // A mutate callback does not run after the listener leaves this page, so a
     // late reply cannot navigate away from somewhere else.
     const leave = () =>
         skip.mutate(undefined, {
-            onSuccess: () => router.push("/"),
+            onSuccess: () => {
+                onDone();
+                router.push("/");
+            },
             onError: () => toast.error("Could not skip. Try again."),
         });
     return (
@@ -126,9 +134,19 @@ export function TasteActions({ userId, saved, draft }: TasteActionsProps) {
                     {save.isError ? "Try saving again" : "Save"}
                 </Button>
                 {saved.status === "PENDING" && (
-                    <SkipButton skip={skip} disabled={isWriting} />
+                    <SkipButton
+                        skip={skip}
+                        disabled={isWriting}
+                        onDone={save.reset}
+                    />
                 )}
-                {hasSaved && <ResetButton reset={reset} disabled={isWriting} />}
+                {hasSaved && (
+                    <ResetButton
+                        reset={reset}
+                        disabled={isWriting}
+                        onDone={save.reset}
+                    />
+                )}
             </div>
         </div>
     );

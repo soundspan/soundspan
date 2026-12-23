@@ -34,6 +34,7 @@ import {
     listGenreChoices,
 } from "../src/services/listenerTaste/tastePickers";
 import { previewTasteTracks } from "../src/services/listenerTaste/tastePreview";
+import { playTrackKey } from "../src/services/playTrackKey";
 import { applyTrackPreferenceSignalToTrackIds } from "../src/services/libraryTrackPreferences";
 
 const url = process.env.INTEGRATION_DATABASE_URL;
@@ -87,11 +88,25 @@ async function readGenrePages(q: string, limit: number) {
     throw new Error("Genre paging did not end");
 }
 
+/** A library play as the recorder stores it. */
+const libraryPlay = (trackId: string, artist: string, playedAt?: Date) => ({
+    userId: "alice",
+    trackId,
+    playedAt,
+    recordedTrackKey: playTrackKey({ source: "local", trackId }),
+    recordedArtist: artist,
+});
+
 const playTidal = (userId: string, tidalId: number, artist: string) =>
     prisma.play.create({
         data: {
             user: { connect: { id: userId } },
             source: "TIDAL",
+            recordedTrackKey: playTrackKey({
+                source: "tidal",
+                tidalTrackId: tidalId,
+            }),
+            recordedArtist: artist,
             trackTidal: {
                 create: {
                     tidalId,
@@ -391,11 +406,13 @@ function testForYouSeeds() {
         });
         const play = (trackId: string, count: number, year: number) =>
             prisma.play.createMany({
-                data: Array.from({ length: count }, () => ({
-                    userId: "alice",
-                    trackId,
-                    playedAt: new Date(Date.UTC(year, 0)),
-                })),
+                data: Array.from({ length: count }, () =>
+                    libraryPlay(
+                        trackId,
+                        trackId.split("-")[0],
+                        new Date(Date.UTC(year, 0)),
+                    ),
+                ),
             });
         await play("a-0", 50, 2026);
         await play("b-0", 1, 2020);
@@ -404,22 +421,16 @@ function testForYouSeeds() {
         expect(await loadForYouSeedArtistIds("alice")).toEqual(["a"]);
     });
 
-    it("counts played artists whose music is hidden or removed", async () => {
+    it("counts played artists whose music was permanently deleted", async () => {
         for (const id of ["a", "b", "c", "wish"]) await seedArtist({ id });
         await saveListeningPreferences("alice", {
             artists: [{ artistId: "wish" }],
             genres: [],
         });
         await prisma.play.createMany({
-            data: ["a-0", "b-0", "c-0"].map((trackId) => ({
-                userId: "alice",
-                trackId,
-            })),
+            data: ["a", "b", "c"].map((id) => libraryPlay(`${id}-0`, id)),
         });
-        await prisma.track.updateMany({
-            where: { id: { in: ["b-0", "c-0"] } },
-            data: { removedAt: new Date() },
-        });
+        await prisma.artist.deleteMany({ where: { id: { in: ["b", "c"] } } });
         expect(await loadForYouSeedArtistIds("alice")).toEqual(["a"]);
     });
 
@@ -431,7 +442,7 @@ function testForYouSeeds() {
             genres: [],
         });
         await prisma.play.create({
-            data: { userId: "alice", trackId: "air-0" },
+            data: libraryPlay("air-0", "Air"),
         });
         await playTidal("alice", 1, "AIR");
         await playTidal("alice", 2, "Moby");
@@ -440,6 +451,7 @@ function testForYouSeeds() {
             data: {
                 user: { connect: { id: "alice" } },
                 source: "YOUTUBE_MUSIC",
+                recordedArtist: "Zero 7",
                 trackYtMusic: {
                     create: {
                         videoId: "video",
@@ -549,15 +561,17 @@ function testInitialSelection() {
         });
         const play = (count: number) =>
             prisma.play.createMany({
-                data: Array.from({ length: count }, (_, index) => ({
-                    userId: "alice",
-                    trackId: `neutral-${index}-0`,
-                })),
+                data: Array.from({ length: count }, (_, index) =>
+                    libraryPlay(`neutral-${index}-0`, `neutral-${index}`),
+                ),
             });
         await play(10);
         await play(10);
         expect((await loadTasteHints("alice")).weight).toBeCloseTo(0.8);
+        await prisma.artist.delete({ where: { id: "neutral-9" } });
+        expect((await loadTasteHints("alice")).weight).toBeCloseTo(0.8);
         expect(favoriteIds(await favoritesRadio("alice"))).toEqual([]);
+        await seedArtist({ id: "neutral-9" });
         await play(50);
         expect((await loadTasteHints("alice")).weight).toBe(0);
     });

@@ -206,6 +206,8 @@ function testStatusTransitions() {
                 const ids = artists.map((artist) => artist.artistId);
                 const names = genres.map((genre) => genre.genre);
                 seen.add([...ids, ...names].join());
+                const hints = await loadTasteHints("alice");
+                seen.add([...hints.artistIds, ...hints.genres].join());
             }
         };
         await Promise.all([

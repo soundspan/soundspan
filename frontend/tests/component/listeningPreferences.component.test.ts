@@ -500,6 +500,24 @@ test("Favorites artwork read before a save cannot replace the new one", async (t
     assert.equal(signals[0].aborted, true);
 });
 
+test("a successful reset clears an earlier save error", async (t) => {
+    server.accounts.alice = savedFrom({ artists: [], genres: ["dub"] });
+    await mount(t, "page");
+    server.save = async () => {
+        throw new Error("offline");
+    };
+    await press("Portishead");
+    await press("Save");
+    await until(() => shows("Your choices are still here"), "save error");
+    await press("Reset");
+    const confirm = buttons().filter((node) => nameOf(node) === "Reset");
+    await React.act(async () => confirm.at(-1)?.click());
+    await until(() => shows("0 artists and 0 genres selected"), "cleared");
+    await settle();
+    assert.ok(!shows("Your choices are still here"));
+    assert.ok(findButton("Save"));
+});
+
 test("picks cannot change while a reset is pending", async (t) => {
     server.accounts.alice = savedFrom({ artists: [], genres: ["dub"] });
     await mount(t, "page");

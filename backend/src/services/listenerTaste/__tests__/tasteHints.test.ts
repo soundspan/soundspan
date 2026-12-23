@@ -16,6 +16,7 @@ jest.mock("../../../utils/db", () => ({
 }));
 jest.mock("../../libraryRadioGenreCandidates", () => ({ selectGenreIds }));
 
+import { config } from "../../../config";
 import { selectTasteTrackIds } from "../tasteHints";
 
 const genres = Array.from({ length: 20 }, (_, index) => `genre-${index}`);
@@ -23,6 +24,7 @@ const album = { artistId: "artist" };
 const select = (choices: { artistIds: string[]; genres: string[] }) =>
     selectTasteTrackIds({ userId: "alice", choices, limit: 5 });
 
+afterEach(() => jest.restoreAllMocks());
 beforeEach(() => {
     jest.resetAllMocks();
     dislikedFindMany.mockResolvedValue([]);
@@ -49,6 +51,29 @@ describe("genre reads", () => {
         ]);
         expect(await select({ artistIds: [], genres })).toHaveLength(5);
         expect(selectGenreIds).toHaveBeenCalledTimes(6);
+    });
+
+    it("reads on while the artist cap leaves the result short", async () => {
+        jest.replaceProperty(config.generationDiversity, "shareCeiling", 0.4);
+        const crowd = Array.from(
+            { length: 30 },
+            (_, index) => `crowd-${index}`,
+        );
+        const others = ["b-1", "c-1", "d-1"];
+        trackFindMany.mockImplementation(async ({ where }) =>
+            where.id.in.map((id: string) => ({
+                id,
+                album: { artistId: id.split("-")[0] },
+            })),
+        );
+        for (const varied of genres) {
+            selectGenreIds.mockImplementation(async (_client, genre) =>
+                genre === varied ? others : crowd,
+            );
+            const ids = await select({ artistIds: [], genres });
+            expect(ids).toHaveLength(5);
+            expect(ids).toEqual(expect.arrayContaining(others));
+        }
     });
 
     it("counts a track shared by several genres once", async () => {
