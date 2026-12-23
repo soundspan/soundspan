@@ -1,3 +1,4 @@
+import { parseContinueLookup } from "../audio/continueResponse";
 import type { AddToPlaylistRef } from "../trackRef";
 import { type ApiClientConstructor, type ApiData } from "./core";
 
@@ -48,13 +49,25 @@ export function WithPlays<TBase extends ApiClientConstructor>(Base: TBase) {
             });
         }
 
-        // Playback State (cross-device sync)
+        // Each device keeps its own playback state.
         async getPlaybackState() {
             return this.request<ApiData>("/playback-state", {
                 headers: {
                     "X-Playback-Device-Id": this.getPlaybackDeviceId(),
                 },
             });
+        }
+
+        /** Find a recent music queue from another device without changing either one. */
+        async getPlaybackContinuation(signal?: AbortSignal) {
+            return parseContinueLookup(
+                await this.request<unknown>("/playback-state/continue", {
+                    headers: {
+                        "X-Playback-Device-Id": this.getPlaybackDeviceId(),
+                    },
+                    signal,
+                }),
+            );
         }
 
         async savePlaybackState(state: {
@@ -67,6 +80,10 @@ export function WithPlays<TBase extends ApiClientConstructor>(Base: TBase) {
             isShuffle?: boolean;
             isPlaying?: boolean;
             currentTime?: number;
+            shuffleOrder?: number[];
+            listenTogether?: boolean;
+            lastHeardAgoSeconds?: number;
+            mixedQueue?: boolean;
         }) {
             return this.request<ApiData>("/playback-state", {
                 method: "POST",

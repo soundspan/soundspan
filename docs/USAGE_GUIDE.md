@@ -116,7 +116,30 @@ After the files arrive and the next library scan matches the song to them, only 
 
 Soundspan saves the queue, selected media, playback position, play intent, shuffle and repeat settings for each account. It can also restore the signed-in account’s server state for this device. Volume, mute and player layout apply to the whole browser profile.
 
+A reload keeps shuffle on but does not keep the shuffled order. The queue then plays in list order. Turn shuffle off and on again to create another order.
+
 Soundspan leaves browser playback entries without an account untouched. It cannot restore an unsynced queue from those entries. Account separation in the player does not encrypt browser storage. Use separate browser profiles to keep locally saved data private from other people who use the device.
+
+## Continue From Another Device
+
+WARNING: Continuing replaces the queue on the second device. Nothing changes until you confirm.
+
+1. Sign in with the same account on both devices.
+2. Play music on the first device. Then pause it.
+3. Open the queue page or the player’s `Up Next` panel on the second device. Home also shows this option while the player is empty.
+4. Choose `Continue from another device`. The `Up Next` panel shows it as a devices icon.
+5. Check the track, the position and the list of skipped entries.
+6. Choose `Continue here`.
+
+Playback starts at the saved position, with the same order and shuffle setting. A track that was within five seconds of its end starts from the beginning. Volume, mute and repeat stay as they are on the second device. The first device keeps its own queue, and it does not pause or play.
+
+- Soundspan offers the latest music queue played in the last 24 hours. It keeps up to 100 entries around the current track.
+- When Soundspan is open in several tabs, the last tab that saved decides what is offered.
+- Soundspan skips tracks that left the library, tracks from an offline peer and tracks from a streaming service that is not connected.
+- When the current track cannot play, you can start with the next track that can.
+- Queues that mix music with podcast episodes are not offered. Audiobooks and podcasts keep [their own progress](#podcast-behavior).
+- Queues from Listen Together and from Subsonic apps are not offered. Leave a Listen Together group before you continue a queue.
+- Soundspan cancels the request when you press Play or Pause, seek, or change the queue before you confirm.
 
 ## Artist Playback Order
 

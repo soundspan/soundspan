@@ -11,6 +11,7 @@ import { MixCard } from "@/components/MixCard";
 import { HomeHero } from "@/features/home/components/HomeHero";
 import { PeerPlaylistsShelf } from "@/features/social/components/PeerPlaylistsShelf";
 import { SectionHeader } from "@/components/layout/SectionHeader";
+import { ContinueFromDeviceRow } from "@/features/home/components/ContinueFromDeviceRow";
 import { ContinueListening } from "@/features/home/components/ContinueListening";
 import { ArtistsGrid } from "@/features/home/components/ArtistsGrid";
 import { PopularArtistsGrid } from "@/features/home/components/PopularArtistsGrid";
@@ -79,6 +80,7 @@ export default function HomePage() {
 
             <div className="relative max-w-[1800px] mx-auto px-4 sm:px-6 pb-8">
                 <div className="space-y-8">
+                    <ContinueFromDeviceRow />
                     <TastePromptCard />
 
                     {/* Continue Listening */}

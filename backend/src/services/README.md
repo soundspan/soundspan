@@ -232,6 +232,8 @@ WARNING: Do not feed the hints to Discover Weekly or to any other path that can 
 | `backend/src/services/playlistImportService.ts` | Playlist matching and import |
 | `backend/src/services/playlistMutationLock.ts` | Shared Playlist-first lock and ordinary item-mutation transactions |
 | `backend/src/services/playlistTrackResolution.ts` | Core |
+| `backend/src/services/playbackContinuation.ts` | Read-only lookup of a recent music queue from another device |
+| `backend/src/services/playbackContinuationPolicy.ts` | Pure snapshot eligibility, position and per-entry availability rules |
 | `backend/src/services/playbackTrace.ts` | Playback telemetry |
 | `backend/src/services/podcastCache.ts` | Core |
 | `backend/src/services/podcastDownload.ts` | Bounded episode downloads, file validation and cache cleanup |

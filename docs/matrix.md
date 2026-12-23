@@ -55,8 +55,12 @@ Hard Caps (enforced, user-facing)
 │ Listen Together queue after       │ 500 tracks total; adds are truncated to │ backend/src/services/listenTogetherManager.ts│
 │ creation                          │ the remaining capacity                  │                                              │
 ├───────────────────────────────────┼─────────────────────────────────────────┼──────────────────────────────────────────────┤
-│ Persisted playback queue          │ 100 tracks (silently truncated on both  │ frontend/lib/audio-playback-context.tsx,     │
+│ Persisted playback queue          │ 100 tracks (silently truncated on both  │ frontend/lib/audio/savedQueueWindow.ts,      │
 │                                   │ ends)                                   │ backend/src/routes/playbackState.ts          │
+├───────────────────────────────────┼─────────────────────────────────────────┼──────────────────────────────────────────────┤
+│ Continue from another device      │ Last played within 24 hours; newest 10  │ backend/src/services/                        │
+│                                   │ device snapshots are checked            │ playbackContinuationPolicy.ts,               │
+│                                   │                                         │ playbackContinuation.ts                      │
 ├───────────────────────────────────┼─────────────────────────────────────────┼──────────────────────────────────────────────┤
 │ Playlist tracks                   │ No cap                                  │ —                                            │
 ├───────────────────────────────────┼─────────────────────────────────────────┼──────────────────────────────────────────────┤
