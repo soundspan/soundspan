@@ -1,4 +1,7 @@
 // soundspan Service Worker
+/* global handleShellMessage, isShellCache, respondFromDeviceShell */
+importScripts("/sw-device-shell.js");
+
 const CACHE_NAME = "soundspan-v1";
 const IMAGE_CACHE_NAME = "soundspan-images-v3";
 const IMAGE_METADATA_CACHE_NAME = "soundspan-images-metadata-v2";
@@ -169,6 +172,8 @@ self.addEventListener("message", (event) => {
     if (event.data?.type === "SKIP_WAITING") {
         self.skipWaiting();
     }
+    const shellWork = handleShellMessage(event.data?.type);
+    if (shellWork) event.waitUntil(shellWork);
 });
 
 // Activate event - clean up old caches
@@ -181,7 +186,8 @@ self.addEventListener("activate", (event) => {
                         (name) =>
                             name !== CACHE_NAME &&
                             name !== IMAGE_CACHE_NAME &&
-                            name !== IMAGE_METADATA_CACHE_NAME,
+                            name !== IMAGE_METADATA_CACHE_NAME &&
+                            !isShellCache(name),
                     )
                     .map((name) => caches.delete(name)),
             );
@@ -204,6 +210,14 @@ self.addEventListener("fetch", (event) => {
 
     // Skip streaming endpoints
     if (url.pathname.includes("/stream")) return;
+
+    // A device with saved music can open its offline page and that page's
+    // files. Every other request keeps the paths below.
+    const shellResponse = respondFromDeviceShell(request, url);
+    if (shellResponse) {
+        event.respondWith(shellResponse);
+        return;
+    }
 
     // Avoid intercepting Next.js route transitions and navigation documents.
     // Let the browser/Next runtime fetch these directly so route changes are never

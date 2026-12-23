@@ -1,0 +1,239 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import vm from "node:vm";
+
+const ORIGIN = "https://music.test";
+const PAGE = "/on-this-device";
+const publicFile = (name: string) =>
+    readFileSync(new URL(`../../public/${name}`, import.meta.url), "utf8");
+
+class FakeCache {
+    readonly entries = new Map<string, Response>();
+    private key = (request: string | Request) =>
+        new URL(typeof request === "string" ? request : request.url, ORIGIN)
+            .pathname;
+    async put(request: string | Request, response: Response) {
+        this.entries.set(this.key(request), response);
+    }
+    async match(request: string | Request) {
+        return this.entries.get(this.key(request))?.clone();
+    }
+    async addAll() {}
+}
+
+/** Builds the files of one deployment. Names carry its version. */
+function deployment(version: string): Map<string, string> {
+    const script = `/_next/static/chunks/main-${version}.js`;
+    const style = `/_next/static/chunks/style-${version}.css`;
+    return new Map([
+        [
+            PAGE,
+            `<script src="${script}"></script><link href="${style}">page ${version}`,
+        ],
+        [
+            script,
+            `load("static/chunks/lazy-${version}.js","static/chunks/x.js")`,
+        ],
+        [`/_next/static/chunks/lazy-${version}.js`, "lazy"],
+        [style, `src: url(../media/font-${version}.woff2)`],
+        [`/_next/static/media/font-${version}.woff2`, "font"],
+        ["/runtime-config", "config"],
+        ["/manifest.webmanifest", "manifest"],
+        ["/assets/images/soundspan.webp", "logo"],
+    ]);
+}
+
+function startWorker(stores = new Map<string, FakeCache>()) {
+    const listeners = new Map<string, (event: object) => void>();
+    const server = { files: deployment("v1"), isUp: true, requests: 0 };
+    const caches = {
+        open: async (name: string) => {
+            if (!stores.has(name)) stores.set(name, new FakeCache());
+            return stores.get(name)!;
+        },
+        has: async (name: string) => stores.has(name),
+        keys: async () => [...stores.keys()],
+        delete: async (name: string) => stores.delete(name),
+        match: async (request: Request) => {
+            for (const store of stores.values()) {
+                const found = await store.match(request);
+                if (found) return found;
+            }
+        },
+    };
+    const fetchFile = async (request: string | Request) => {
+        server.requests += 1;
+        if (!server.isUp) throw new TypeError("Failed to fetch");
+        const url = typeof request === "string" ? request : request.url;
+        const { pathname } = new URL(url, ORIGIN);
+        const body = server.files.get(pathname);
+        return new Response(body ?? "missing", {
+            status: body === undefined ? 404 : 200,
+            headers: { "Content-Security-Policy": `nonce for ${pathname}` },
+        });
+    };
+    const context = vm.createContext({
+        caches,
+        crypto,
+        fetch: fetchFile,
+        Response: Object.assign(
+            function (...args: ConstructorParameters<typeof Response>) {
+                return new Response(...args);
+            },
+            {
+                json: (value: unknown) => Response.json(value),
+                redirect: (path: string, status: number) =>
+                    Response.redirect(ORIGIN + path, status),
+            },
+        ),
+        URL,
+        setTimeout,
+        clearTimeout,
+        importScripts: (path: string) =>
+            vm.runInContext(publicFile(path.slice(1)), context),
+        self: {
+            location: { origin: ORIGIN },
+            addEventListener: (type: string, listener: () => void) =>
+                listeners.set(type, listener),
+            clients: { claim() {} },
+            skipWaiting() {},
+        },
+    });
+    vm.runInContext(publicFile("sw.js"), context);
+    const dispatch = (type: string, fields: object) => {
+        const work: Promise<unknown>[] = [];
+        const event = {
+            ...fields,
+            waitUntil: (task: Promise<unknown>) => work.push(task),
+            respondWith: (task: Promise<unknown>) => work.push(task),
+        };
+        listeners.get(type)!(event);
+        return work;
+    };
+    const send = (type: string) =>
+        Promise.all(dispatch("message", { data: { type } }));
+    /** Undefined means that the browser handles the request itself. */
+    const request = async (path: string, mode = "cors") => {
+        const [answer] = dispatch("fetch", {
+            request: {
+                url: ORIGIN + path,
+                method: "GET",
+                mode,
+                headers: new Headers(),
+            },
+        });
+        return (await answer) as Response | undefined;
+    };
+    return {
+        stores,
+        server,
+        send,
+        request,
+        activate: () => Promise.all(dispatch("activate", {})),
+        shells: () =>
+            [...stores.keys()].filter((name) => name.includes("shell-v-")),
+    };
+}
+
+const isRedirectToPage = (response: Response | undefined) =>
+    response?.status === 302 &&
+    response.headers.get("Location") === ORIGIN + PAGE;
+
+test("a device with saved music opens its complete page offline", async () => {
+    const worker = startWorker();
+    await worker.send("KEEP_DEVICE_SHELL");
+    worker.server.isUp = false;
+    const start = await worker.request("/library", "navigate");
+    assert.equal(isRedirectToPage(start), true);
+    const page = await worker.request(PAGE, "navigate");
+    assert.match(await page!.text(), /page v1/);
+    assert.match(
+        page!.headers.get("Content-Security-Policy")!,
+        /on-this-device/,
+    );
+    for (const path of deployment("v1").keys()) {
+        const response = await worker.request(path);
+        assert.equal(response?.status, 200, path);
+    }
+});
+
+test("without saved music page loads stay with the browser", async () => {
+    const worker = startWorker();
+    await worker.send("DROP_DEVICE_SHELL");
+    assert.equal(await worker.request("/library", "navigate"), undefined);
+    assert.equal(
+        await worker.request("/_next/static/chunks/main-v1.js"),
+        undefined,
+    );
+});
+
+test("the server answers page loads whenever it can", async () => {
+    const worker = startWorker();
+    await worker.send("KEEP_DEVICE_SHELL");
+    worker.server.files.set(PAGE, "fresh page");
+    const page = await worker.request(PAGE, "navigate");
+    assert.equal(await page!.text(), "fresh page");
+    const missing = await worker.request("/unknown", "navigate");
+    assert.equal(missing!.status, 404);
+});
+
+test("API requests are never answered from or stored in the page cache", async () => {
+    const worker = startWorker();
+    await worker.send("KEEP_DEVICE_SHELL");
+    worker.server.isUp = false;
+    assert.equal(await worker.request("/api/auth/me"), undefined);
+    assert.equal(await worker.request("/api/docs", "navigate"), undefined);
+    const stored = worker
+        .shells()
+        .flatMap((name) => [...worker.stores.get(name)!.entries.keys()]);
+    assert.equal(
+        stored.some((path) => path.startsWith("/api")),
+        false,
+    );
+});
+
+test("a new deployment replaces the page only when it is complete", async () => {
+    const worker = startWorker();
+    await worker.send("KEEP_DEVICE_SHELL");
+    const [first] = worker.shells();
+    await worker.send("KEEP_DEVICE_SHELL");
+    assert.deepEqual(worker.shells(), [first]);
+
+    worker.server.files = deployment("v2");
+    worker.server.files.delete("/_next/static/chunks/main-v2.js");
+    await worker.send("KEEP_DEVICE_SHELL");
+    assert.deepEqual(worker.shells(), [first]);
+
+    worker.server.files = deployment("v2");
+    await worker.send("KEEP_DEVICE_SHELL");
+    assert.equal(worker.shells().length, 1);
+    assert.notEqual(worker.shells()[0], first);
+    worker.server.isUp = false;
+    await worker.request("/", "navigate");
+    const page = await worker.request(PAGE, "navigate");
+    assert.match(await page!.text(), /page v2/);
+});
+
+test("the page survives a worker update and a restart", async () => {
+    const worker = startWorker();
+    await worker.send("KEEP_DEVICE_SHELL");
+    worker.stores.set("soundspan-old", new FakeCache());
+    await worker.activate();
+    assert.equal(worker.stores.has("soundspan-old"), false);
+
+    const restarted = startWorker(worker.stores);
+    restarted.server.isUp = false;
+    const start = await restarted.request("/", "navigate");
+    assert.equal(isRedirectToPage(start), true);
+    const page = await restarted.request(PAGE, "navigate");
+    assert.match(await page!.text(), /page v1/);
+});
+
+test("removing the last file removes the page", async () => {
+    const worker = startWorker();
+    await worker.send("KEEP_DEVICE_SHELL");
+    await worker.send("DROP_DEVICE_SHELL");
+    assert.deepEqual(worker.shells(), []);
+    assert.equal(await worker.request(PAGE, "navigate"), undefined);
+});

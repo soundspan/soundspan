@@ -70,3 +70,39 @@ test("defers an update for the active listener and ignores unowned play intent",
         detach.mock.calls.some((call) => call.arguments[0] === "statechange"),
     );
 });
+
+test("defers an update while this tab saves music", async (t) => {
+    const { createRoot } = await import("react-dom/client");
+    const { deviceLibrary } = await import("../../lib/deviceLibrary/runtime");
+    const { ServiceWorkerRegistration } =
+        await import("../../components/ServiceWorkerRegistration");
+    let isTransferring = true;
+    t.mock.method(deviceLibrary, "isTransferring", () => isTransferring);
+    const send = mock.fn();
+    const registration = Object.assign(new EventTarget(), {
+        waiting: { postMessage: send },
+        installing: null,
+        scope: "/",
+    });
+    Object.defineProperty(navigator, "serviceWorker", {
+        value: Object.assign(new EventTarget(), {
+            register: async () => registration,
+        }),
+        configurable: true,
+    });
+    auth.user = { id: "saving" };
+    auth.isLoading = false;
+    const root = createRoot(document.createElement("div"));
+    try {
+        await act(async () =>
+            root.render(createElement(ServiceWorkerRegistration)),
+        );
+        assert.equal(send.mock.callCount(), 0);
+        isTransferring = false;
+        document.dispatchEvent(new Event("visibilitychange"));
+        assert.equal(send.mock.callCount(), 1);
+    } finally {
+        await act(async () => root.unmount());
+        Reflect.deleteProperty(navigator, "serviceWorker");
+    }
+});

@@ -3,6 +3,7 @@
 import { useEffect, useMemo } from "react";
 import { useAuth } from "@/lib/auth-context";
 import { useLatestRef } from "@/hooks/useLatestRef";
+import { deviceLibrary } from "@/lib/deviceLibrary/runtime";
 import { createPlaybackStorageKeys } from "@/lib/playbackStorage";
 import { createFrontendLogger } from "@/lib/logger";
 import { readMigratingStorageItem } from "@/lib/storage-migration";
@@ -27,7 +28,7 @@ function maybeActivateWaitingWorker(
     if (defer) {
         if (!deferredLogRef.value) {
             deferredLogRef.value = true;
-            logger.info("Update deferred until playback is idle", {
+            logger.info("Update deferred until playback and saves are idle", {
                 context,
             });
         }
@@ -97,7 +98,7 @@ function watchWaiting(
     };
 }
 
-/** Defer service worker activation during the current listener's playback. */
+/** Defer service worker activation during playback and saves to this device. */
 export function ServiceWorkerRegistration() {
     const { user, isLoading } = useAuth();
     const key = useMemo(
@@ -112,6 +113,7 @@ export function ServiceWorkerRegistration() {
         let stop: (() => void) | undefined;
         const shouldDefer = () =>
             playback.current.isLoading ||
+            deviceLibrary.isTransferring() ||
             readMigratingStorageItem(playback.current.key) === "true";
         const onChange = () => logger.info("Service worker controller updated");
         navigator.serviceWorker.addEventListener("controllerchange", onChange);
