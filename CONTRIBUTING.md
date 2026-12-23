@@ -84,7 +84,7 @@ Summary:
 - Frontend CI-gated tests: unit tests under `frontend/tests/unit/`, component tests under `frontend/tests/component/`, and the standalone typecheck
 - [Required Chromium journeys](docs/TESTING.md#required-chromium-journeys) use an isolated production frontend. Full E2E and predeploy runs use the configured server.
 - Backend manual diagnostics (not Jest): `backend/scripts/manual-tests/`
-- Python sidecars: all five sidecars have `pytest` suites under `services/*/tests/`
+- Python sidecars: all four sidecars have `pytest` suites under `services/*/tests/`
 
 Key backend commands:
 

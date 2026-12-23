@@ -538,19 +538,19 @@ function toPlayRow(play: IdentifiedPlay): Play {
  *       200:
  *         description: The completed play
  *       400:
- *         description: playId is not a UUID
+ *         description: playId is not a UUID, with the code PLAY_REFUSED
  *       401:
  *         description: Not authenticated
  *       404:
- *         description: The user has no play with this id
+ *         description: The user has no play with this id, with the code PLAY_REFUSED
  */
 // POST /plays/:playId/complete
 router.post("/:playId/complete", async (req, res) => {
     const playId = parsePlayId(req.params.playId);
-    if (!playId) return res.status(400).json({ error: "Invalid playId" });
+    if (!playId) return refusePlay(res, 400, "Invalid playId");
     try {
         const play = await completePlay(req.user!.id, playId);
-        if (!play) return res.status(404).json({ error: "Play not found" });
+        if (!play) return refusePlay(res, 404, "Play not found");
         return res.json(toPlayRow(play));
     } catch (error) {
         logger.error("Complete play error:", error);

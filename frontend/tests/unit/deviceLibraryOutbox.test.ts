@@ -208,6 +208,24 @@ test("a connection that breaks during a report keeps the play", async () => {
     await assert.rejects(transport.start(heard("two"), false), { status: 400 });
 });
 
+test("a play deleted from the history while it ran does not return", async () => {
+    const context = setUp();
+    context.isOffline = false;
+    const { transport, failWith } = setUpTransport(context);
+    await transport.start(heard("one"), false);
+    failWith(refusal(404));
+    await assert.rejects(transport.complete(heard("one")), { status: 404 });
+    await context.outbox.flush();
+    assert.equal(context.storage.plays.size, 0);
+    assert.equal(context.server.size, 0);
+
+    // A gateway can answer 404 too. That says nothing about the play.
+    await transport.start(heard("two"), false).catch(() => undefined);
+    failWith(httpError(404));
+    await transport.complete(heard("two"));
+    assert.equal(context.storage.plays.get("two")?.completed, true);
+});
+
 test("a token that cannot be renewed yet does not cost a play", async () => {
     const context = setUp();
     context.isOffline = false;
