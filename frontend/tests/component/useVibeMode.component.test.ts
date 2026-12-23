@@ -23,14 +23,17 @@ GlobalRegistrator.register();
 interface Deferred<T> {
     promise: Promise<T>;
     resolve: (value: T) => void;
+    reject: (reason: unknown) => void;
 }
 
 function deferred<T>(): Deferred<T> {
     let resolve!: (value: T) => void;
-    const promise = new Promise<T>((done) => {
+    let reject!: (reason: unknown) => void;
+    const promise = new Promise<T>((done, fail) => {
         resolve = done;
+        reject = fail;
     });
-    return { promise, resolve };
+    return { promise, resolve, reject };
 }
 
 const apiCalls: {
@@ -38,12 +41,14 @@ const apiCalls: {
     getVibeMoods: number;
     journey: Deferred<unknown>[];
     alchemy: Deferred<unknown>[];
+    alchemyArgs: unknown[][];
     playlists: Deferred<{ id: string }>[];
 } = {
     getVibeSimilarTracks: [],
     getVibeMoods: 0,
     journey: [],
     alchemy: [],
+    alchemyArgs: [],
     playlists: [],
 };
 
@@ -63,7 +68,8 @@ mock.module("@/lib/api", {
                 apiCalls.journey.push(request);
                 return request.promise;
             },
-            vibeAlchemy: () => {
+            vibeAlchemy: (...args: unknown[]) => {
+                apiCalls.alchemyArgs.push(args);
                 const request = deferred<unknown>();
                 apiCalls.alchemy.push(request);
                 return request.promise;
@@ -116,6 +122,7 @@ beforeEach(() => {
     apiCalls.getVibeMoods = 0;
     apiCalls.journey.length = 0;
     apiCalls.alchemy.length = 0;
+    apiCalls.alchemyArgs.length = 0;
     apiCalls.playlists.length = 0;
 });
 
@@ -451,5 +458,153 @@ test("journey teardown resets saving before the mode is re-entered", async () =>
         await apiCalls.playlists[0].promise;
     });
     assert.equal(h.latest().journey?.saving, false);
+    await h.unmount();
+});
+
+type VibeHarness = Awaited<ReturnType<typeof mountVibe>>;
+
+/** Mount the hook in alchemy mode with t2 and t3 as ingredients. */
+async function mountAlchemy(): Promise<VibeHarness> {
+    const h = await mountVibe();
+    for (const id of ["t2", "t3"]) {
+        await h.act(() =>
+            h.latest().onDotClick(id, { ctrlOrMeta: true, shift: false }),
+        );
+    }
+    return h;
+}
+
+function alchemyResult(id: string) {
+    return {
+        id,
+        title: `${id} title`,
+        distance: 0.2,
+        similarity: 0.9,
+        artist: { id: `ar-${id}`, name: `${id} artist` },
+        album: { id: `al-${id}`, title: "", coverUrl: null },
+    };
+}
+
+async function settleBlend(
+    h: VibeHarness,
+    outcome: { tracks: unknown[] } | Error,
+): Promise<void> {
+    const request = apiCalls.alchemy[apiCalls.alchemy.length - 1];
+    await h.act(async () => {
+        if (outcome instanceof Error) request.reject(outcome);
+        else request.resolve(outcome);
+        await request.promise.catch(() => undefined);
+    });
+}
+
+test("alchemy omits directions until a track is set to less", async () => {
+    const h = await mountAlchemy();
+
+    await h.act(() => h.latest().alchemy?.blend());
+    await h.act(() => h.latest().alchemy?.setPolarity("t3", "less"));
+    await h.act(() => h.latest().alchemy?.blend());
+
+    assert.deepEqual(apiCalls.alchemyArgs, [
+        [["t2", "t3"], [1, 1], 20, undefined],
+        [["t2", "t3"], [1, 1], 20, ["more", "less"]],
+    ]);
+    await h.unmount();
+});
+
+test("alchemy drops shown results and a stale response when a direction changes", async () => {
+    const h = await mountAlchemy();
+    await h.act(() => h.latest().alchemy?.blend());
+    await settleBlend(h, { tracks: [alchemyResult("r1")] });
+    assert.equal(h.latest().alchemy?.results.length, 1);
+
+    // Pressing the option that is already active changes nothing.
+    await h.act(() => h.latest().alchemy?.setPolarity("t3", "more"));
+    assert.equal(h.latest().alchemy?.results.length, 1);
+
+    await h.act(() => h.latest().alchemy?.setPolarity("t3", "less"));
+    assert.deepEqual(h.latest().alchemy?.results, []);
+    assert.equal(h.latest().alchemy?.hasBlended, false);
+
+    await h.act(() => h.latest().alchemy?.blend());
+    await h.act(() => h.latest().alchemy?.setPolarity("t3", "more"));
+    assert.equal(h.latest().alchemy?.loading, false);
+    await settleBlend(h, { tracks: [alchemyResult("stale")] });
+    assert.deepEqual(h.latest().alchemy?.results, []);
+    assert.equal(h.latest().alchemy?.hasBlended, false);
+    await h.unmount();
+});
+
+test("alchemy does not request a blend without a more track", async () => {
+    const h = await mountAlchemy();
+    await h.act(() => h.latest().alchemy?.setPolarity("t2", "less"));
+    assert.equal(h.latest().alchemy?.blendBlocker, null);
+    await h.act(() => h.latest().alchemy?.setPolarity("t3", "less"));
+    assert.match(h.latest().alchemy?.blendBlocker ?? "", /More like/);
+
+    await h.act(() => h.latest().alchemy?.blend());
+    assert.equal(apiCalls.alchemy.length, 0);
+    await h.unmount();
+});
+
+test("a rejected alchemy blend shows the server message and can run again", async () => {
+    const h = await mountAlchemy();
+    await h.act(() => h.latest().alchemy?.blend());
+    await settleBlend(
+        h,
+        Object.assign(new Error('The "more" tracks cancel each other out.'), {
+            status: 422,
+        }),
+    );
+    assert.equal(
+        h.latest().alchemy?.error,
+        'The "more" tracks cancel each other out.',
+    );
+    assert.equal(h.latest().alchemy?.loading, false);
+    assert.equal(h.latest().alchemy?.hasBlended, false);
+
+    await h.act(() => h.latest().alchemy?.blend());
+    assert.equal(h.latest().alchemy?.error, null);
+    await settleBlend(h, { tracks: [] });
+    assert.equal(h.latest().alchemy?.hasBlended, true);
+    assert.deepEqual(h.latest().alchemy?.results, []);
+    await h.unmount();
+});
+
+test("playing an alchemy blend queues its results in order", async () => {
+    const h = await mountAlchemy();
+    await h.act(() => h.latest().alchemy?.setPolarity("t3", "less"));
+    await h.act(() => h.latest().alchemy?.blend());
+    await h.act(() => h.latest().alchemy?.play());
+    assert.deepEqual(controlsCalls.playTracks, []);
+
+    await settleBlend(h, {
+        tracks: [alchemyResult("r1"), alchemyResult("r2")],
+    });
+    await h.act(() => h.latest().alchemy?.play());
+
+    assert.deepEqual(controlsCalls.playTracks, [["r1", "r2"]]);
+    await h.unmount();
+});
+
+test("travel adds its current track to a blend, then plain taps add more", async () => {
+    const h = await mountVibe();
+    const tap = { ctrlOrMeta: false, shift: false };
+    await h.act(() => h.latest().onDotClick("t2", tap));
+    await h.act(() => h.latest().onDotClick("t3", tap));
+
+    await h.act(() => h.latest().travel?.addToBlend());
+    assert.equal(h.latest().mode, "alchemy");
+    await h.act(() => h.latest().onDotClick("t4", tap));
+
+    assert.deepEqual(
+        h
+            .latest()
+            .alchemy?.ingredients.map(({ id, polarity }) => [id, polarity]),
+        [
+            ["t3", "more"],
+            ["t4", "more"],
+        ],
+    );
+    assert.deepEqual(controlsCalls.playTrack, ["t2", "t3"]);
     await h.unmount();
 });

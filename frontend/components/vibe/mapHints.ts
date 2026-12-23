@@ -30,7 +30,7 @@ export function hintForMode(mode: MapMode, ctx: HintContext = {}): string {
                 ? "Click any dot to set the journey's destination"
                 : "Pick a destination track or mood, then start the journey";
         case "alchemy":
-            return "Click dots to add ingredients · blend 2–10 tracks";
+            return "Click or tap dots to add ingredients · blend 2–10 tracks";
         case "explore":
         default:
             return "Click a dot to play & travel · Shift-click queues · Ctrl-click blends";

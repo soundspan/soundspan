@@ -7,7 +7,13 @@ import { api } from "@/lib/api";
 import type { MapTrack } from "./types";
 import { annotateOnMap, waypointToTrack } from "./journeyTracks";
 import type { VibeListItem, VibeResultRow } from "./vibeListItem";
-import type { ModeAction, ModeState } from "./vibeModeMachine";
+import {
+    blendBlocker,
+    blendErrorMessage,
+    buildBlendRequest,
+    ingredientTitle,
+} from "./alchemyBlend";
+import type { ModeAction, ModeState, SeedPolarity } from "./vibeModeMachine";
 import type { VibeControls } from "./useVibeMode";
 
 const BLEND_LIMIT = 20;
@@ -17,6 +23,7 @@ export interface AlchemyIngredientView {
     title: string;
     artist: string;
     weight: number;
+    polarity: SeedPolarity;
     onMap: boolean;
 }
 
@@ -25,10 +32,14 @@ export interface AlchemyView {
     results: VibeListItem[];
     loading: boolean;
     error: string | null;
-    canBlend: boolean;
+    /** A blend finished for the current ingredients, with or without results. */
+    hasBlended: boolean;
+    /** What the ingredient list still needs before it can blend, or null. */
+    blendBlocker: string | null;
     quantiles: readonly number[] | null;
     remove: (id: string) => void;
     setWeight: (id: string, weight: number) => void;
+    setPolarity: (id: string, polarity: SeedPolarity) => void;
     blend: () => void;
     play: () => void;
     clear: () => void;
@@ -49,7 +60,10 @@ export interface UseAlchemyMode {
     highlightIds: ReadonlySet<string> | null;
 }
 
-function useBlendRequest(state: ModeState) {
+function useBlendRequest(
+    state: ModeState,
+    trackById: ReadonlyMap<string, MapTrack>,
+) {
     const [rows, setRows] = useState<VibeResultRow[] | null>(null);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -67,27 +81,26 @@ function useBlendRequest(state: ModeState) {
         }
     }, [inAlchemy, invalidate]);
     const run = useCallback(() => {
-        if (state.mode !== "alchemy" || state.ingredients.length < 2) return;
+        if (state.mode !== "alchemy" || blendBlocker(state.ingredients)) return;
+        const { trackIds, weights, directions } = buildBlendRequest(
+            state.ingredients,
+        );
         const request = ++generation.current;
         setLoading(true);
         setError(null);
         setRows(null);
-        api.vibeAlchemy(
-            state.ingredients.map((item) => item.id),
-            state.ingredients.map((item) => item.weight),
-            BLEND_LIMIT,
-        )
+        api.vibeAlchemy(trackIds, weights, BLEND_LIMIT, directions)
             .then((response) => {
                 if (request === generation.current) setRows(response.tracks);
             })
-            .catch(() => {
+            .catch((failure: unknown) => {
                 if (request === generation.current)
-                    setError("Couldn't blend those tracks");
+                    setError(blendErrorMessage(failure, trackById));
             })
             .finally(() => {
                 if (request === generation.current) setLoading(false);
             });
-    }, [state]);
+    }, [state, trackById]);
     return { rows, loading, error, invalidate, run };
 }
 
@@ -100,23 +113,50 @@ function ingredientViews(
         const track = trackById.get(ingredient.id);
         return {
             id: ingredient.id,
-            title: track?.title ?? ingredient.id,
+            title: ingredientTitle(ingredient.id, trackById),
             artist: track?.artist ?? "",
             weight: ingredient.weight,
+            polarity: ingredient.polarity,
             onMap: !!track,
         };
     });
 }
 
+/** Ingredient edits. Each one retires the blend it no longer describes. */
+function useIngredientActions(
+    { state, dispatch }: UseAlchemyModeArgs,
+    invalidate: () => void,
+) {
+    const edit = useCallback(
+        (action: ModeAction) => {
+            dispatch(action);
+            invalidate();
+        },
+        [dispatch, invalidate],
+    );
+    const addIngredient = useCallback(
+        (id: string) => edit({ type: "ADD_ALCHEMY", id }),
+        [edit],
+    );
+    const remove = (id: string) => edit({ type: "REMOVE_ALCHEMY", id });
+    const setWeight = (id: string, weight: number) =>
+        edit({ type: "SET_WEIGHT", id, weight });
+    const setPolarity = (id: string, polarity: SeedPolarity) => {
+        const current =
+            state.mode === "alchemy" &&
+            state.ingredients.find((item) => item.id === id)?.polarity;
+        // Pressing the active option again is not a change: keep the results.
+        if (current !== polarity) edit({ type: "SET_POLARITY", id, polarity });
+    };
+    return { addIngredient, remove, setWeight, setPolarity };
+}
+
 /** Derive the alchemy tray and its result highlight set. */
 export function useAlchemyMode(args: UseAlchemyModeArgs): UseAlchemyMode {
-    const blend = useBlendRequest(args.state);
-    const addIngredient = useCallback(
-        (id: string) => {
-            args.dispatch({ type: "ADD_ALCHEMY", id });
-            blend.invalidate();
-        },
-        [args.dispatch, blend.invalidate],
+    const blend = useBlendRequest(args.state, args.trackById);
+    const { addIngredient, ...edits } = useIngredientActions(
+        args,
+        blend.invalidate,
     );
     const play = useCallback(() => {
         if (blend.rows?.length) {
@@ -138,16 +178,10 @@ export function useAlchemyMode(args: UseAlchemyModeArgs): UseAlchemyMode {
                   results,
                   loading: blend.loading,
                   error: blend.error,
-                  canBlend: args.state.ingredients.length >= 2,
+                  hasBlended: blend.rows !== null,
+                  blendBlocker: blendBlocker(args.state.ingredients),
                   quantiles: args.quantiles,
-                  remove: (id: string) => {
-                      args.dispatch({ type: "REMOVE_ALCHEMY", id });
-                      blend.invalidate();
-                  },
-                  setWeight: (id: string, weight: number) => {
-                      args.dispatch({ type: "SET_WEIGHT", id, weight });
-                      blend.invalidate();
-                  },
+                  ...edits,
                   blend: blend.run,
                   play,
                   clear: args.exitToExplore,

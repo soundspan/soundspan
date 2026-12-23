@@ -112,6 +112,25 @@ test("alchemy: SET_WEIGHT clamps into the weight range", () => {
     assert.equal(state.ingredients[0].weight, MIN_WEIGHT);
 });
 
+test("alchemy: ingredients start as more, and SET_POLARITY changes only its target", () => {
+    let state = enterAlchemy("t1");
+    state = vibeModeReducer(state, { type: "ADD_ALCHEMY", id: "t2" });
+    state = vibeModeReducer(state, { type: "SET_WEIGHT", id: "t2", weight: 2 });
+    state = vibeModeReducer(state, {
+        type: "SET_POLARITY",
+        id: "t2",
+        polarity: "less",
+    });
+
+    assert.deepEqual(state, {
+        mode: "alchemy",
+        ingredients: [
+            { id: "t1", weight: 1, polarity: "more" },
+            { id: "t2", weight: 2, polarity: "less" },
+        ],
+    });
+});
+
 test("mode-scoped actions are no-ops outside their mode", () => {
     // A stale panel callback firing after a mode switch must never corrupt
     // the new mode's state.
@@ -129,6 +148,14 @@ test("mode-scoped actions are no-ops outside their mode", () => {
         explore,
     );
     const travel = enterTravel();
+    assert.equal(
+        vibeModeReducer(travel, {
+            type: "SET_POLARITY",
+            id: "t1",
+            polarity: "less",
+        }),
+        travel,
+    );
     assert.equal(
         vibeModeReducer(travel, { type: "SET_STEPS", steps: 5 }),
         travel,

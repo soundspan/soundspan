@@ -22,9 +22,13 @@ export const MIN_WEIGHT = 0.1;
 export const MAX_WEIGHT = 2;
 export const DEFAULT_WEIGHT = 1;
 
+/** Whether an alchemy seed pulls results toward its sound or pushes them away. */
+export type SeedPolarity = "more" | "less";
+
 export interface Ingredient {
     id: string;
     weight: number;
+    polarity: SeedPolarity;
 }
 
 export type ModeState =
@@ -57,7 +61,8 @@ export type ModeAction =
     | { type: "SET_STEPS"; steps: number }
     | { type: "ADD_ALCHEMY"; id: string }
     | { type: "REMOVE_ALCHEMY"; id: string }
-    | { type: "SET_WEIGHT"; id: string; weight: number };
+    | { type: "SET_WEIGHT"; id: string; weight: number }
+    | { type: "SET_POLARITY"; id: string; polarity: SeedPolarity };
 
 export const clampSteps = (n: number): number =>
     Math.min(MAX_JOURNEY_STEPS, Math.max(MIN_JOURNEY_STEPS, Math.round(n)));
@@ -114,7 +119,23 @@ function addAlchemy(state: ModeState, id: string): ModeState {
         return state;
     return {
         mode: "alchemy",
-        ingredients: [...ingredients, { id, weight: DEFAULT_WEIGHT }],
+        ingredients: [
+            ...ingredients,
+            { id, weight: DEFAULT_WEIGHT, polarity: "more" },
+        ],
+    };
+}
+
+function updateIngredient(
+    state: AlchemyState,
+    id: string,
+    change: Partial<Omit<Ingredient, "id">>,
+): ModeState {
+    return {
+        mode: "alchemy",
+        ingredients: state.ingredients.map((ingredient) =>
+            ingredient.id === id ? { ...ingredient, ...change } : ingredient,
+        ),
     };
 }
 
@@ -127,15 +148,15 @@ function reduceAlchemy(state: AlchemyState, action: ModeAction): ModeState {
             ? { mode: "explore" }
             : { mode: "alchemy", ingredients };
     }
+    if (action.type === "SET_POLARITY") {
+        return updateIngredient(state, action.id, {
+            polarity: action.polarity,
+        });
+    }
     if (action.type !== "SET_WEIGHT") return state;
-    return {
-        mode: "alchemy",
-        ingredients: state.ingredients.map((ingredient) =>
-            ingredient.id === action.id
-                ? { ...ingredient, weight: clampWeight(action.weight) }
-                : ingredient,
-        ),
-    };
+    return updateIngredient(state, action.id, {
+        weight: clampWeight(action.weight),
+    });
 }
 
 /** Apply one exclusive-mode transition. */
