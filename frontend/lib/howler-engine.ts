@@ -259,7 +259,9 @@ class HowlerEngine {
             src.includes("/api/podcasts/") || src.includes("/api/audiobooks/");
         return {
             src: [src],
-            html5: longForm || !android,
+            // Web Audio reads its source with a request, and the content
+            // security policy forbids requests to saved files (blob URLs).
+            html5: longForm || !android || src.startsWith("blob:"),
             autoplay: false,
             preload: true,
             volume: this.state.isMuted ? 0 : this.state.volume,

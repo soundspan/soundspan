@@ -39,3 +39,17 @@ export function toAlbumPlaybackTrack(track: Track, album: Album) {
         }),
     };
 }
+
+/** Orders album tracks by disc and track number. */
+export function toAlbumOrder(
+    tracks: readonly Track[],
+): ReadonlyMap<string, number> {
+    const tracksPerDisc = 10_000;
+    return new Map(
+        tracks.map((track) => [
+            track.id,
+            (track.discNumber ?? track.discNo ?? 1) * tracksPerDisc +
+                (track.trackNumber ?? track.trackNo ?? 0),
+        ]),
+    );
+}

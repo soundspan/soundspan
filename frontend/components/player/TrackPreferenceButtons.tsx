@@ -6,6 +6,7 @@ import {
     useTrackPreference,
     type TrackPreferenceMetadata,
 } from "@/hooks/useTrackPreference";
+import { useServerUnreachable } from "@/hooks/useServerUnreachable";
 import { cn } from "@/utils/cn";
 
 interface TrackPreferenceButtonsProps {
@@ -62,6 +63,7 @@ function TrackPreferenceButtonsContent({
     canSetTrackPreference,
     onLikeToggle,
 }: TrackPreferenceButtonsContentProps) {
+    const isUnreachable = useServerUnreachable();
     const isLiked = preferenceSignal === "thumbs_up";
     const label = isLiked ? "Unlike" : "Like";
 
@@ -82,7 +84,11 @@ function TrackPreferenceButtonsContent({
                     baseButtonClass,
                     isLiked ? "text-white" : "text-white/70 hover:text-white",
                 )}
-                disabled={!canSetTrackPreference || isPreferenceSaving}
+                disabled={
+                    !canSetTrackPreference ||
+                    isPreferenceSaving ||
+                    isUnreachable
+                }
                 aria-label={label}
                 aria-pressed={isLiked}
                 title={label}

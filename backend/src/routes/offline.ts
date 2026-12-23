@@ -9,10 +9,12 @@ import {
     LOCAL_TRACK_WHERE,
     TRACK_VISIBLE_WHERE,
 } from "../utils/librarySorting";
+import { offlineDeviceRoutes } from "./offlineDevice";
 
 const router = Router();
 
 router.use(requireAuth);
+router.use(offlineDeviceRoutes);
 
 const qualitySchema = z.enum(["original", "high", "medium", "low"]);
 
@@ -30,7 +32,11 @@ const completeTrackSchema = z.object({
  * @openapi
  * /api/offline/albums/{id}/download:
  *   post:
- *     summary: Create a download job for an album's tracks
+ *     summary: List an album's local tracks with their stream URLs
+ *     description: >-
+ *       For API clients that keep their own files and report them with
+ *       POST /api/offline/tracks/{id}/complete. The server stores no job. A
+ *       client that saves verified files uses POST /api/offline/tracks/{id}/prepare.
  *     tags: [Offline]
  *     parameters:
  *       - in: path
@@ -48,10 +54,44 @@ const completeTrackSchema = z.object({
  *               quality:
  *                 type: string
  *                 enum: [original, high, medium, low]
- *                 description: Audio quality for download
+ *                 description: Audio quality for download. Defaults to the playback quality in the user's settings.
  *     responses:
  *       200:
- *         description: Download job created with track stream URLs
+ *         description: Tracks with stream URLs and an estimated total size
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 albumId:
+ *                   type: string
+ *                 albumTitle:
+ *                   type: string
+ *                 artistName:
+ *                   type: string
+ *                 quality:
+ *                   type: string
+ *                   enum: [original, high, medium, low]
+ *                 tracks:
+ *                   type: array
+ *                   items:
+ *                     type: object
+ *                     properties:
+ *                       trackId:
+ *                         type: string
+ *                       title:
+ *                         type: string
+ *                       trackNo:
+ *                         type: integer
+ *                       duration:
+ *                         type: integer
+ *                         description: Seconds
+ *                       streamUrl:
+ *                         type: string
+ *                         description: Path relative to /api. Streaming it records a play unless the client adds recordPlay=client.
+ *                 estimatedSizeMb:
+ *                   type: number
+ *                   description: Estimate from an average file size for each quality
  *       400:
  *         description: Cache size limit exceeded or invalid request
  *       404:
@@ -132,7 +172,7 @@ router.post("/albums/:id/download", async (req, res) => {
             }
         }
 
-        // Create download job (tracks to be downloaded by mobile client)
+        // The API client fetches the tracks. The server keeps no job.
         const downloadJob = {
             albumId: album.id,
             albumTitle: album.title,
@@ -164,7 +204,10 @@ router.post("/albums/:id/download", async (req, res) => {
  * @openapi
  * /api/offline/tracks/{id}/complete:
  *   post:
- *     summary: Mark a track download as complete
+ *     summary: Record that an API client keeps a track file
+ *     description: >-
+ *       Creates or updates one record for the user, track and quality. The
+ *       record does not name a device, so clients on two devices share it.
  *     tags: [Offline]
  *     parameters:
  *       - in: path
@@ -203,10 +246,12 @@ router.post("/albums/:id/download", async (req, res) => {
  *         description: Cached track record created or updated
  *       400:
  *         description: Invalid request
+ *       404:
+ *         description: Track not found or not stored on this server
  *       401:
  *         description: Not authenticated
  */
-// POST /offline/tracks/:id/complete (called by mobile after download)
+// POST /offline/tracks/:id/complete (called by API clients after a download)
 router.post("/tracks/:id/complete", async (req, res) => {
     try {
         const userId = req.user!.id;
@@ -312,11 +357,15 @@ function groupCachedAlbums(cachedTracks: readonly CachedTrack[]) {
  * @openapi
  * /api/offline/albums:
  *   get:
- *     summary: Get all offline-cached albums for the current user
+ *     summary: List the albums that API clients reported as kept
+ *     description: >-
+ *       Lists the user's records from POST /api/offline/tracks/{id}/complete.
+ *       It does not list music saved by the web app, which keeps its index on
+ *       the device. The call deletes records of tracks removed from the library.
  *     tags: [Offline]
  *     responses:
  *       200:
- *         description: List of cached albums with track details and sizes
+ *         description: Albums with their recorded tracks and sizes
  *       401:
  *         description: Not authenticated
  */
@@ -348,7 +397,8 @@ router.get("/albums", async (req, res) => {
  * @openapi
  * /api/offline/albums/{id}:
  *   delete:
- *     summary: Remove a cached album from offline storage
+ *     summary: Delete an album's records of files kept by API clients
+ *     description: Deletes server records only. It deletes no file on any device.
  *     tags: [Offline]
  *     parameters:
  *       - in: path
@@ -359,7 +409,7 @@ router.get("/albums", async (req, res) => {
  *         description: Album ID
  *     responses:
  *       200:
- *         description: Album removed from cache
+ *         description: Records deleted, with the number of deleted records
  *       401:
  *         description: Not authenticated
  */
@@ -403,11 +453,12 @@ router.delete("/albums/:id", async (req, res) => {
  * @openapi
  * /api/offline/stats:
  *   get:
- *     summary: Get offline cache usage statistics
+ *     summary: Get totals of the files that API clients reported
+ *     description: Adds up the sizes that clients sent. The web app does not report saved music here.
  *     tags: [Offline]
  *     responses:
  *       200:
- *         description: Cache usage stats including size and track count
+ *         description: Reported size, configured limit and track count
  *       401:
  *         description: Not authenticated
  */

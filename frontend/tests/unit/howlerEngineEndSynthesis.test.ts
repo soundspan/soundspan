@@ -522,6 +522,10 @@ test("Android WebView streams long-form media over HTML audio and music over Web
     assert.equal(latest().options.html5, true);
     engine.load("/api/audiobooks/fixture/stream");
     assert.equal(latest().options.html5, true);
+    // The content security policy forbids Web Audio to request a saved file.
+    engine.load("blob:https://music.example/saved", false, "flac");
+    assert.equal(latest().options.html5, true);
+    assert.deepEqual(latest().options.format, ["flac"]);
 });
 
 for (const kind of ["HTML audio", "Web Audio"] as const) {

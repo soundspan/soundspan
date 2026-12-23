@@ -6,6 +6,7 @@ import { WithConnectors } from "./api/connectors";
 import { WithEnrichment } from "./api/enrichment";
 import { WithFederation } from "./api/federation";
 import { WithPeerPlaylists } from "./api/peerPlaylists";
+import { WithDeviceLibrary } from "./api/deviceLibrary";
 import { WithDiscover } from "./api/discover";
 import { WithDownloads } from "./api/downloads";
 import { WithImports } from "./api/imports";
@@ -46,7 +47,12 @@ import type { LoudnessTrackMeasurements } from "./audio-engine/loudnessGainPolic
 import type { ResolvedMediaSource } from "@soundspan/media-metadata-contract";
 
 export { vibeErrorMessage } from "./api/vibe";
-export { hasApiErrorStatus } from "./api/core";
+export {
+    hasApiErrorStatus,
+    isSessionRejection,
+    SESSION_EXPIRED_EVENT,
+    type SessionExpiry,
+} from "./api/core";
 
 // Mood Mix Types (Legacy - for old presets endpoint)
 export interface MoodPreset {
@@ -505,7 +511,9 @@ class ApiClient extends WithRequests(
                                                                                                             WithBackup(
                                                                                                                 WithListeningPreferences(
                                                                                                                     WithStation(
-                                                                                                                        ApiClientCore,
+                                                                                                                        WithDeviceLibrary(
+                                                                                                                            ApiClientCore,
+                                                                                                                        ),
                                                                                                                     ),
                                                                                                                 ),
                                                                                                             ),

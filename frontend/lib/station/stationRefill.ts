@@ -18,7 +18,7 @@ export interface StationRefillRequest {
 }
 
 /** Server answers that a retry cannot change. */
-function isPermanent(error: unknown): boolean {
+export function isPermanent(error: unknown): boolean {
     if (!(error instanceof Error) || !("status" in error)) return false;
     const { status } = error;
     return (

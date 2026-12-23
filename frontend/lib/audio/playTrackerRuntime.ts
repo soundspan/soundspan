@@ -1,5 +1,8 @@
 import { api } from "@/lib/api";
 import { frontendLogger } from "@/lib/logger";
+import { isServerUnreachable } from "@/lib/deviceLibrary/connection";
+import { createOutboxTransport } from "@/lib/deviceLibrary/playOutbox";
+import { playOutbox } from "@/lib/deviceLibrary/runtime";
 import { createPlayRecorder, type PlayTransport } from "./playRecorder";
 import { createPlayTracker } from "./playTracker";
 
@@ -23,7 +26,11 @@ const apiPlayTransport: PlayTransport = {
 /** Play tracker of the single web player, shared by the player hooks. */
 export const playTracker = createPlayTracker(
     createPlayRecorder({
-        transport: apiPlayTransport,
+        transport: createOutboxTransport(
+            apiPlayTransport,
+            playOutbox,
+            isServerUnreachable,
+        ),
         captureSession: () => api.captureSession(),
         onFailure: (stage) =>
             frontendLogger

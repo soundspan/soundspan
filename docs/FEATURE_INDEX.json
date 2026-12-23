@@ -21,6 +21,7 @@
             "auth",
             "audiobook",
             "backup",
+            "device-library",
             "discover",
             "explore",
             "history",
@@ -1245,6 +1246,47 @@
                     "playSession.test.ts",
                     "playRecorder.test.ts",
                     "audioPlaybackOrchestrator.component.test.ts"
+                ]
+            }
+        },
+        {
+            "id": "device-library",
+            "name": "Saved Music (Offline Playback)",
+            "description": "Owned albums and tracks saved in the browser in verified parts, a page that opens without a server through the service worker, playback from object URLs, 30-day offline access for the stored session, and an outbox that delivers offline plays once",
+            "frontend": {
+                "feature_dirs": ["device-library", "album"],
+                "routes": ["/on-this-device"]
+            },
+            "backend": {
+                "routes": [
+                    "offline.ts",
+                    "offlineDevice.ts",
+                    "offlineDeviceRequest.ts"
+                ],
+                "services": ["deviceTrackFile.ts", "localTrackFile.ts"],
+                "workers": []
+            },
+            "tests": {
+                "backend_route": [
+                    "offlineRuntime.test.ts",
+                    "offlineDeviceRequest.test.ts"
+                ],
+                "backend_contract": [
+                    "deviceTrackFile.test.ts",
+                    "deviceTransferPostgres.integration.test.ts"
+                ],
+                "frontend": [
+                    "deviceLibraryAccess.test.ts",
+                    "deviceLibraryModel.test.ts",
+                    "deviceLibraryOfflineQueue.test.ts",
+                    "deviceLibraryOutbox.test.ts",
+                    "deviceLibraryStore.test.ts",
+                    "deviceLibraryTransfer.test.ts",
+                    "deviceLibraryUrls.test.ts",
+                    "serviceWorkerDeviceShell.test.ts",
+                    "deviceLibraryPage.component.test.ts",
+                    "offlineAuth.component.test.ts",
+                    "deviceLibrary.journey.ts"
                 ]
             }
         },

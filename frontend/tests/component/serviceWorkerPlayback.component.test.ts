@@ -70,3 +70,125 @@ test("defers an update for the active listener and ignores unowned play intent",
         detach.mock.calls.some((call) => call.arguments[0] === "statechange"),
     );
 });
+
+test("defers an update while this tab saves music", async (t) => {
+    const { createRoot } = await import("react-dom/client");
+    const { deviceLibrary } = await import("../../lib/deviceLibrary/runtime");
+    const { ServiceWorkerRegistration } =
+        await import("../../components/ServiceWorkerRegistration");
+    let isTransferring = true;
+    t.mock.method(deviceLibrary, "isTransferring", () => isTransferring);
+    const send = mock.fn();
+    const registration = Object.assign(new EventTarget(), {
+        waiting: { postMessage: send },
+        installing: null,
+        scope: "/",
+    });
+    Object.defineProperty(navigator, "serviceWorker", {
+        value: Object.assign(new EventTarget(), {
+            register: async () => registration,
+        }),
+        configurable: true,
+    });
+    auth.user = { id: "saving" };
+    auth.isLoading = false;
+    const root = createRoot(document.createElement("div"));
+    try {
+        await act(async () =>
+            root.render(createElement(ServiceWorkerRegistration)),
+        );
+        assert.equal(send.mock.callCount(), 0);
+        isTransferring = false;
+        document.dispatchEvent(new Event("visibilitychange"));
+        assert.equal(send.mock.callCount(), 1);
+    } finally {
+        await act(async () => root.unmount());
+        Reflect.deleteProperty(navigator, "serviceWorker");
+    }
+});
+
+test("defers an update while another tab saves music", async () => {
+    const { createRoot } = await import("react-dom/client");
+    const { ServiceWorkerRegistration } =
+        await import("../../components/ServiceWorkerRegistration");
+    let isHeldByOtherTab = true;
+    const send = mock.fn();
+    const waiting = Object.assign(new EventTarget(), {
+        state: "installed",
+        postMessage: send,
+    });
+    const registration = Object.assign(new EventTarget(), {
+        waiting,
+        installing: null,
+        scope: "/",
+    });
+    Object.defineProperty(navigator, "serviceWorker", {
+        value: Object.assign(new EventTarget(), {
+            register: async () => registration,
+        }),
+        configurable: true,
+    });
+    Object.defineProperty(navigator, "locks", {
+        value: {
+            request: async (
+                _name: string,
+                _options: object,
+                work: (lock: object | null) => Promise<boolean>,
+            ) => work(isHeldByOtherTab ? null : {}),
+        },
+        configurable: true,
+    });
+    auth.user = { id: "other-tab" };
+    auth.isLoading = false;
+    const root = createRoot(document.createElement("div"));
+    try {
+        await act(async () =>
+            root.render(createElement(ServiceWorkerRegistration)),
+        );
+        assert.equal(send.mock.callCount(), 0);
+        isHeldByOtherTab = false;
+        document.dispatchEvent(new Event("visibilitychange"));
+        assert.equal(send.mock.callCount(), 1);
+    } finally {
+        waiting.state = "activated";
+        waiting.dispatchEvent(new Event("statechange"));
+        await act(async () => root.unmount());
+        Reflect.deleteProperty(navigator, "serviceWorker");
+        Reflect.deleteProperty(navigator, "locks");
+    }
+});
+
+test("a failed registration is tried again until it works", async (t) => {
+    const { createRoot } = await import("react-dom/client");
+    const { ServiceWorkerRegistration } =
+        await import("../../components/ServiceWorkerRegistration");
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const registration = Object.assign(new EventTarget(), {
+        waiting: null,
+        installing: null,
+        scope: "/",
+    });
+    let failures = 2;
+    const register = mock.fn(async () => {
+        if (failures-- > 0) throw new Error("Registration failed");
+        return registration;
+    });
+    Object.defineProperty(navigator, "serviceWorker", {
+        value: Object.assign(new EventTarget(), { register }),
+        configurable: true,
+    });
+    const root = createRoot(document.createElement("div"));
+    try {
+        await act(async () =>
+            root.render(createElement(ServiceWorkerRegistration)),
+        );
+        assert.equal(register.mock.callCount(), 1);
+        for (const delayMs of [5_000, 30_000, 10 * 60_000]) {
+            await act(async () => t.mock.timers.tick(delayMs));
+        }
+        assert.equal(register.mock.callCount(), 3);
+    } finally {
+        await act(async () => root.unmount());
+        Reflect.deleteProperty(navigator, "serviceWorker");
+    }
+});

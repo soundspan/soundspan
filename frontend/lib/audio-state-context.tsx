@@ -306,8 +306,24 @@ function useStoredQueue(keys: PlaybackStorageKeys) {
     );
 }
 
-function usePlayerModes(keys: PlaybackStorageKeys) {
-    const [shuffleIndices, setShuffleIndices] = useState<number[]>([]);
+/** Accepts a saved shuffle order only when it covers the restored queue. */
+function readShuffleIndices(
+    keys: PlaybackStorageKeys,
+    queueLength: number,
+): number[] {
+    const saved = readJson(keys.SHUFFLE_INDICES);
+    if (!Array.isArray(saved) || saved.length !== queueLength) return [];
+    const isComplete = Array.from(
+        { length: queueLength },
+        (_, index) => index,
+    ).every((index) => saved.includes(index));
+    return isComplete ? saved : [];
+}
+
+function usePlayerModes(keys: PlaybackStorageKeys, queueLength: number) {
+    const [shuffleIndices, setShuffleIndices] = useState<number[]>(() =>
+        readShuffleIndices(keys, queueLength),
+    );
     const [repeatMode, setRepeatMode] = useState<"off" | "one" | "all">(() => {
         const mode = readStorage(keys.REPEAT_MODE);
         return mode === "one" || mode === "all" ? mode : "off";
@@ -320,6 +336,14 @@ function usePlayerModes(keys: PlaybackStorageKeys) {
     useEffect(
         () => writeMigratingStorageItem(keys.REPEAT_MODE, repeatMode),
         [repeatMode, keys],
+    );
+    useEffect(
+        () =>
+            writeMigratingStorageItem(
+                keys.SHUFFLE_INDICES,
+                JSON.stringify(shuffleIndices),
+            ),
+        [shuffleIndices, keys],
     );
     return useMemo(
         () => ({
@@ -442,7 +466,7 @@ function AudioStateStore({ children }: { children: ReactNode }) {
     const { keys } = usePlaybackStorage();
     const media = useCurrentMedia(keys);
     const list = useStoredQueue(keys);
-    const modes = usePlayerModes(keys);
+    const modes = usePlayerModes(keys, list.queue.length);
     const volumeModeValue = useDeviceOutput(keys);
     const [isHydrated] = useState(() => typeof window !== "undefined");
     const [lastServerSync, setLastServerSync] = useState<Date | null>(null);

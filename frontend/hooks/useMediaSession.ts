@@ -46,18 +46,11 @@ export function useMediaSession() {
         }
     }, [currentTrack, currentAudiobook, currentPodcast]);
 
-    // Convert relative URLs to absolute (required for iOS)
-    const getAbsoluteUrl = useCallback((url: string): string => {
-        if (!url) return "";
-        if (url.startsWith("http://") || url.startsWith("https://")) {
-            return url;
-        }
-        // Construct absolute URL
-        if (typeof window !== "undefined") {
-            return `${window.location.origin}${url}`;
-        }
-        return url;
-    }, []);
+    // iOS needs absolute URLs. A cover on this device already has a blob: URL.
+    const getAbsoluteUrl = useCallback(
+        (url: string): string => new URL(url, window.location.origin).href,
+        [],
+    );
 
     useEffect(() => {
         // Check if Media Session API is supported

@@ -43,8 +43,12 @@ let listener: string;
 let current: Row | null;
 let playbackType: string;
 let local: boolean;
+/** Another track than the selected one, or null before any load. */
+let loadedFor: string | null | undefined;
+let copy: { codec: string; bitrateKbps: number } | undefined;
 let loaded: { videoId: string; usePublic: boolean } | undefined;
 let linked: boolean;
+let isOffline: boolean;
 let enabled: boolean;
 let load: (call: Call) => Promise<string>;
 
@@ -54,8 +58,11 @@ beforeEach(() => {
     current = null;
     playbackType = "track";
     local = false;
+    copy = undefined;
+    loadedFor = undefined;
     loaded = undefined;
     linked = true;
+    isOffline = false;
     enabled = true;
     load = async (call) => call.listener;
 });
@@ -75,7 +82,7 @@ mock.module("@/lib/auth-context", {
     exports: {
         useAuth: () => ({
             user: listener ? { id: listener } : null,
-            isAuthenticated: !!listener,
+            isAuthenticated: !!listener && !isOffline,
             isLoading: false,
         }),
     },
@@ -83,15 +90,19 @@ mock.module("@/lib/auth-context", {
 mock.module("@/lib/audio-context", {
     exports: {
         useAudioState: () => ({ currentTrack: current, playbackType }),
-        usePlaybackStatus: () => ({
-            streamProfile: local
-                ? { mode: "direct", sourceType: "local" }
-                : loaded
-                  ? { mode: "direct", sourceType: "ytmusic", youtube: loaded }
-                  : null,
-        }),
+        usePlaybackStatus: () => ({ streamProfile: readProfile() }),
     },
 });
+/** What the player published for the source that it loaded. */
+function readProfile() {
+    const trackId = loadedFor ?? current?.id;
+    if (!trackId || loadedFor === null) return null;
+    const base = { mode: "direct", trackId };
+    if (copy) return { ...base, sourceType: "device", ...copy };
+    if (local) return { ...base, sourceType: "local" };
+    if (loaded) return { ...base, sourceType: "ytmusic", youtube: loaded };
+    return { ...base, sourceType: "unknown" };
+}
 mock.module("@/lib/api", {
     exports: {
         api: {
@@ -367,6 +378,7 @@ test("an expired negative check is retried only on a different track", async (t)
 
 test("a failed read clears the badge and retries on a future visit", async (t) => {
     current = { id: "recoverable" };
+    local = true;
     load = async () => {
         throw new Error("offline");
     };
@@ -479,3 +491,50 @@ test("peer stream info identifies the peer and omits directory names", async (t)
     assert.match(details(), /ServiceOther libraryFilesong.mp3/);
     assert.doesNotMatch(details(), /private|path|Delivery/);
 });
+
+test("a saved copy shows its own quality and asks the server nothing", async (t) => {
+    current = { id: "saved" };
+    // The previous track streamed, and this one has no source yet.
+    local = true;
+    loadedFor = "streamed";
+    const view = await mount(t);
+    assert.equal(view.read().qualityBadge, null);
+    local = false;
+    loadedFor = undefined;
+    copy = { codec: "MP3", bitrateKbps: 128 };
+    await view.render();
+    assert.equal(view.read().qualityBadge?.label, "MP3 · 128 kbps");
+    copy = { codec: "FLAC", bitrateKbps: 900 };
+    await view.render();
+    assert.equal(view.read().qualityBadge?.label, "FLAC");
+    assert.deepEqual(calls, []);
+});
+
+test("a cold offline launch shows the badge of the saved copy", async (t) => {
+    current = { id: "saved" };
+    copy = { codec: "MP3", bitrateKbps: 128 };
+    isOffline = true;
+    const view = await mount(t);
+    assert.equal(view.read().qualityBadge?.label, "MP3 · 128 kbps");
+    listener = "";
+    await view.render();
+    assert.equal(view.read().qualityBadge, null);
+    assert.deepEqual(calls, []);
+});
+
+for (const [codec, row] of [
+    ["M4A", null],
+    ["OGG", null],
+    ["MP3", "LosslessNo"],
+    ["FLAC", "LosslessYes"],
+] as const) {
+    test(`stream info says of a saved ${codec} file: ${row}`, async (t) => {
+        current = { id: "saved", filePath: "music/song.flac" };
+        copy = { codec, bitrateKbps: 900 };
+        const { details } = await renderInfo(t);
+        assert.match(details(), /DeliveryOn this device/);
+        assert.doesNotMatch(details(), /song\.flac/);
+        if (row) assert.match(details(), new RegExp(row));
+        else assert.doesNotMatch(details(), /Lossless/);
+    });
+}

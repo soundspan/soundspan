@@ -10,7 +10,15 @@ import {
     type LoudnessMode,
 } from "@/lib/audio-engine/loudnessGainPolicy";
 import { useAudioState } from "@/lib/audio-state-context";
+import {
+    usePlaybackStorage,
+    type PlaybackStorageKeys,
+} from "@/lib/playbackStorage";
 import { isEpisodeQueueItem } from "@/lib/queue-item";
+import {
+    readMigratingStorageItem,
+    writeMigratingStorageItem,
+} from "@/lib/storage-migration";
 import { USER_SETTINGS_UPDATED_EVENT } from "@/lib/userSettingsEvents";
 import {
     startGainTransition,
@@ -50,6 +58,29 @@ function extractTargetLufs(features: unknown): number | null {
         : null;
 }
 
+function saveLoudnessPrefs(
+    keys: PlaybackStorageKeys,
+    prefs: { mode: string | null; targetLufs: number | null },
+): void {
+    writeMigratingStorageItem(keys.LOUDNESS, JSON.stringify(prefs));
+}
+
+/** Reads the last loaded preferences, so that leveling works offline. */
+function readLoudnessPrefs(keys: PlaybackStorageKeys): LoudnessPrefs | null {
+    try {
+        const saved: unknown = JSON.parse(
+            readMigratingStorageItem(keys.LOUDNESS) ?? "null",
+        );
+        const { mode, targetLufs } = saved as Partial<LoudnessPrefs>;
+        const parsedMode = parseLoudnessMode(mode);
+        return parsedMode && Number.isFinite(targetLufs)
+            ? { mode: parsedMode, targetLufs: Number(targetLufs) }
+            : null;
+    } catch {
+        return null;
+    }
+}
+
 /**
  * Reads the user's loudness mode and the server target directly from the
  * API (deliberately not through react-query or the features context: this
@@ -59,6 +90,7 @@ function extractTargetLufs(features: unknown): number | null {
  * settings page announces a save.
  */
 function useLoudnessPrefs(): LoudnessPrefs {
+    const { keys } = usePlaybackStorage();
     // Mode stays "off" until the stored preference loads, so gain is never
     // applied speculatively.
     const [prefs, setPrefs] = useState<LoudnessPrefs>({
@@ -75,11 +107,15 @@ function useLoudnessPrefs(): LoudnessPrefs {
             extractMode: extractLoudnessMode,
             extractTarget: extractTargetLufs,
             retryDelaysMs: PREFS_RETRY_DELAYS_MS,
-            onSnapshot: ({ mode, targetLufs }) => {
+            onSnapshot: ({ mode, targetLufs, complete }) => {
+                if (complete) saveLoudnessPrefs(keys, { mode, targetLufs });
+                const saved = complete ? null : readLoudnessPrefs(keys);
                 setPrefs((prev) => {
                     const next = {
-                        mode: (mode as LoudnessMode | null) ?? prev.mode,
-                        targetLufs: targetLufs ?? prev.targetLufs,
+                        mode:
+                            parseLoudnessMode(mode) ?? saved?.mode ?? prev.mode,
+                        targetLufs:
+                            targetLufs ?? saved?.targetLufs ?? prev.targetLufs,
                     };
                     return next.mode === prev.mode &&
                         next.targetLufs === prev.targetLufs
@@ -100,7 +136,7 @@ function useLoudnessPrefs(): LoudnessPrefs {
                 loader.reload,
             );
         };
-    }, []);
+    }, [keys]);
 
     return prefs;
 }

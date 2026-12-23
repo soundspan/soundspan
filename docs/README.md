@@ -83,6 +83,7 @@ This index is the central navigation page for all project documentation under `d
 
 | Document                                                                                                     | Status       | Purpose                                                                         |
 | ------------------------------------------------------------------------------------------------------------ | ------------ | ------------------------------------------------------------------------------- |
+| [`designs/device-library.md`](designs/device-library.md)                                                       | Shipped (partial) | Music saved in the browser for offline playback: transfers, storage, offline access and browser support |
 | [`designs/personal-station.md`](designs/personal-station.md)                                                 | Shipped (partial) | Continuous personal station: candidate pool, ranking, relaxation order and rollout thresholds |
 | [`designs/loudness-and-transitions.md`](designs/loudness-and-transitions.md)                                 | Shipped (partial) | Loudness normalization (LUFS/ReplayGain) and analysis-driven smart transitions  |
 | [`designs/federation-protocol-compat.md`](designs/federation-protocol-compat.md)                             | Approved     | Tolerant envelope parsing and capability advertisement for additive federation fields |

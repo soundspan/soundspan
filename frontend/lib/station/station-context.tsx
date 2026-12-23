@@ -18,10 +18,12 @@ import {
     useAudioControls,
 } from "@/lib/audio-controls-context";
 import { useAudioState } from "@/lib/audio-state-context";
+import { isServerUnreachable } from "@/lib/deviceLibrary/connection";
 import { isListenTogetherActiveOrPending } from "@/lib/listen-together-session";
 import { usePlaybackStorage } from "@/lib/playbackStorage";
 import { withStationRules } from "./stationControls";
 import {
+    showConnectionNeeded,
     showGroupRefusal,
     showStartFailure,
     showStationNotice,
@@ -148,6 +150,7 @@ function useStationStart(engine: StationEngine, retunesRef: RefObject<number>) {
 
     return useCallback(async () => {
         if (isListenTogetherActiveOrPending()) return showGroupRefusal();
+        if (isServerUnreachable()) return showConnectionNeeded();
         setIsStarting(true);
         try {
             await loadAndPlay();

@@ -60,6 +60,19 @@ export const requiredJourneys = [
         ],
     ],
     [
+        "required/deviceLibrary.journey.ts",
+        "Saved music",
+        [
+            "a saved album plays, seeks and advances after a cold start without a server",
+            "reconnecting twice delivers each offline play once",
+            "sign-out keeps saved music locked or removes it",
+            "an evicted file is marked and skipped, and a full queue keeps playing",
+            "an interrupted save is never playable and continues where it stopped",
+            "a full device stops the save and keeps finished tracks",
+            "a browser without a secure context explains why it cannot save",
+        ],
+    ],
+    [
         "playerLayout.spec.ts",
         "Player layout",
         [

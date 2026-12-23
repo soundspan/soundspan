@@ -307,7 +307,10 @@ describe("plays history compatibility", () => {
         const missingRes = createRes();
         await createPlayHandler(missingReq, missingRes);
         expect(missingRes.statusCode).toBe(404);
-        expect(missingRes.body).toEqual({ error: "Track not found" });
+        expect(missingRes.body).toEqual({
+            error: "Track not found",
+            code: "PLAY_REFUSED",
+        });
 
         const okReq = {
             session: { userId: "user-1" },

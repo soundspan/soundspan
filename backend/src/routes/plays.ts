@@ -1,4 +1,4 @@
-import { Router } from "express";
+import { Router, type Response } from "express";
 import type { Play } from "@prisma/client";
 import { logger } from "../utils/logger";
 import { requireAuth } from "../middleware/auth";
@@ -8,6 +8,7 @@ import { isPostgresQueryCanceled } from "../utils/prismaErrors";
 import {
     sendInternalRouteError,
     sendRouteError,
+    type RouteErrorExtras,
 } from "../utils/routeErrorResponse";
 import { z } from "zod";
 import { getListeningStatistics } from "../services/listeningStatistics";
@@ -384,22 +385,22 @@ router.delete("/history", async (req, res) => {
  *       200:
  *         description: The logged play, or the existing play when playId repeats
  *       400:
- *         description: Invalid request body
+ *         description: Invalid request body, with the code PLAY_REFUSED
  *       401:
  *         description: Not authenticated
  *       404:
- *         description: Track not found
+ *         description: Track not found, with the code PLAY_REFUSED
  *       409:
- *         description: playId already belongs to a play of another track
+ *         description: playId already belongs to a play of another track, with the code PLAY_REFUSED
  */
 // POST /plays
 router.post("/", async (req, res) => {
     const receivedAt = new Date();
     const parsed = parsePlayRequest(req.body, receivedAt);
     if (!parsed.ok) {
-        return res
-            .status(400)
-            .json({ error: "Invalid request", details: parsed.issues });
+        return refusePlay(res, 400, "Invalid request", {
+            details: parsed.issues,
+        });
     }
     try {
         const userId = req.user!.id;
@@ -408,12 +409,14 @@ router.post("/", async (req, res) => {
             ? await recordIdentifiedPlay(userId, track, identity, receivedAt)
             : await recordAnonymousPlay(userId, track);
         if (outcome === "track_not_found") {
-            return res.status(404).json({ error: "Track not found" });
+            return refusePlay(res, 404, "Track not found");
         }
         if (outcome === "different_track") {
-            return res
-                .status(409)
-                .json({ error: "playId already belongs to another track" });
+            return refusePlay(
+                res,
+                409,
+                "playId already belongs to another track",
+            );
         }
         return res.json(outcome);
     } catch (error) {
@@ -421,6 +424,22 @@ router.post("/", async (req, res) => {
         res.status(500).json({ error: "Failed to log play" });
     }
 });
+
+/**
+ * Refuses a play for good. A client that keeps plays drops one only on this
+ * code, because a proxy can answer with the same status.
+ */
+function refusePlay(
+    res: Response,
+    status: 400 | 404 | 409,
+    message: string,
+    extras: RouteErrorExtras = {},
+) {
+    return sendRouteError(res, status, message, {
+        ...extras,
+        code: "PLAY_REFUSED",
+    });
+}
 
 /** Records and scrobbles one play for a client that sends no play id. */
 async function recordAnonymousPlay(
@@ -519,19 +538,19 @@ function toPlayRow(play: IdentifiedPlay): Play {
  *       200:
  *         description: The completed play
  *       400:
- *         description: playId is not a UUID
+ *         description: playId is not a UUID, with the code PLAY_REFUSED
  *       401:
  *         description: Not authenticated
  *       404:
- *         description: The user has no play with this id
+ *         description: The user has no play with this id, with the code PLAY_REFUSED
  */
 // POST /plays/:playId/complete
 router.post("/:playId/complete", async (req, res) => {
     const playId = parsePlayId(req.params.playId);
-    if (!playId) return res.status(400).json({ error: "Invalid playId" });
+    if (!playId) return refusePlay(res, 400, "Invalid playId");
     try {
         const play = await completePlay(req.user!.id, playId);
-        if (!play) return res.status(404).json({ error: "Play not found" });
+        if (!play) return refusePlay(res, 404, "Play not found");
         return res.json(toPlayRow(play));
     } catch (error) {
         logger.error("Complete play error:", error);

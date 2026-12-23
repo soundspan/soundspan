@@ -82,6 +82,8 @@ The frontend generates a new unpredictable nonce for each request. Next applies 
 
 Nonce propagation requires dynamic rendering, so Next static optimization, ISR, and default CDN document caching are disabled. Static assets remain cacheable. The policy contains no deployment hostname. Browser API, cover-art, provider-thumbnail, playback, and Listen Together requests use same-origin frontend proxy paths by default. Enforcing CSP does not support a separately originated `NEXT_PUBLIC_API_URL`; use `NEXT_PUBLIC_API_PATH_MODE=proxy` or the default unset configuration before enforcement.
 
+Music saved in the browser plays from `blob:` URLs. `media-src` and `img-src` allow them, and `connect-src` does not. The player therefore never requests a saved file with fetch. The service worker stores the offline page together with its policy header, so the policy also applies without a connection.
+
 The policy defaults to `Content-Security-Policy-Report-Only`. Use this rollout sequence:
 
 1. Leave `CSP_ENFORCE` unset or set it to `false`.
@@ -157,7 +159,9 @@ Every authenticated request uses an explicit credential transport — there is n
 | Federation peer API | Dedicated opaque `Authorization: Bearer` peer credential | No automatic expiry. | Rotate the credential, revoke the peer, or delete the peer. |
 | Internal sidecar requests | `x-internal-secret` header | No automatic expiry. | Rotate `INTERNAL_API_SECRET` across the backend and sidecars, then restart them. |
 
+- The web app stores both tokens in browser local storage. Sign-out deletes them.
 - Token refresh uses `/api/auth/refresh`.
+- [Music saved in the browser](SECURITY.md#music-saved-in-the-browser) opens without the server for up to 30 days after the last confirmed session. It needs HTTPS, because browsers offer service workers only in a secure context.
 - `SESSION_SECRET` remains required as the JWT signing fallback when `JWT_SECRET` is unset.
 - Encryption key validity is checked at startup.
 - The OIDC flow, queue-dashboard, and backup-download cookies follow the scheme the browser used when `SECURE_COOKIES` is unset: an HTTPS request, as the trusted proxy chain reports it in `X-Forwarded-Proto`, gets `Secure` cookies, and a plain-HTTP request gets cookies the browser keeps, so backup downloads and the queue dashboard work on either. Set `SECURE_COOKIES=true` to force `Secure` cookies when your HTTPS proxy does not send `X-Forwarded-Proto`, or `false` to force plain cookies. On an HTTPS request the OIDC flow cookie keeps its `__Host-` prefix, and soundspan ignores an unprefixed copy that a sibling subdomain or a plain-HTTP page could plant.

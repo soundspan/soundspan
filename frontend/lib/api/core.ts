@@ -7,6 +7,8 @@ import {
     withRequestDeadline,
     type RequestLifetime,
 } from "./requestLifetime";
+import { DEVICE_ACCOUNT_KEY } from "../deviceLibrary/accountKey";
+import { isOfflineLibrary } from "../deviceLibrary/connection";
 
 const AUTH_TOKEN_KEY = "auth_token";
 const REFRESH_TOKEN_KEY = "refresh_token";
@@ -25,11 +27,17 @@ interface ApiError extends Error {
     status?: number;
     retryAfterMs?: number;
     data?: Record<string, unknown>;
+    /** The session may still be valid. Its token could not be renewed yet. */
+    isRefreshUnavailable?: boolean;
 }
 
 interface ApiRequestOptions extends RequestInit {
     silent404?: boolean;
     timeoutMs?: number;
+    /** Reads a successful response that is not JSON. */
+    readBody?: (response: Response) => Promise<unknown>;
+    /** Sends the request even while only saved music is available. */
+    isReconnect?: boolean;
 }
 
 interface ApiOperation {
@@ -37,6 +45,7 @@ interface ApiOperation {
     generation: number;
     options: RequestInit;
     silent404?: boolean;
+    readBody?: ApiRequestOptions["readBody"];
     lifetime: RequestLifetime;
 }
 
@@ -60,6 +69,11 @@ function sharedGetKey(
     )
         return null;
     return JSON.stringify([endpoint, budget, generation, Boolean(silent404)]);
+}
+
+function isJson(response: Response): boolean {
+    const type = response.headers.get("Content-Type") ?? "";
+    return /^application\/json\b/i.test(type);
 }
 
 function asErrorData(
@@ -88,7 +102,16 @@ export function parseSessionTokens(value: unknown) {
     return { token, refreshToken };
 }
 
-type TokenRefreshResult = "ok" | "rejected" | "unavailable";
+/** "refused" means that something in front of soundspan denied the request. */
+type TokenRefreshResult = "ok" | "rejected" | "refused" | "unavailable";
+
+/** Sent on `window` when the client dropped the tokens of its session. */
+export const SESSION_EXPIRED_EVENT = "auth:session-expired";
+
+/** What ended a session. Only soundspan itself can reject an account. */
+export interface SessionExpiry {
+    isRejected: boolean;
+}
 
 /** Narrow an unknown failure to an API error with the requested HTTP status. */
 export function hasApiErrorStatus(
@@ -101,6 +124,23 @@ export function hasApiErrorStatus(
         typeof error.status === "number" &&
         error.status === status
     );
+}
+
+/**
+ * True when the server rejected the session. A 401 from a proxy, or one whose
+ * token could not be renewed yet, is no rejection.
+ */
+export function isSessionRejection(error: unknown): boolean {
+    if (!hasApiErrorStatus(error, 401)) return false;
+    const { data, isRefreshUnavailable }: ApiError = error;
+    return data?.code === "AUTH_REQUIRED" && !isRefreshUnavailable;
+}
+
+/** Compares the machine-readable code that only soundspan sends. */
+export function hasApiErrorCode(error: unknown, code: string): boolean {
+    if (!(error instanceof Error)) return false;
+    const { data }: ApiError = error;
+    return data?.code === code;
 }
 
 /** Optional status fields returned by service connection tests. */
@@ -156,6 +196,7 @@ export abstract class ApiClientCore {
     protected tokenInitialized: boolean = false;
     private readonly inFlightGetRequests = new Map<string, Promise<unknown>>();
     private refreshPromise: Promise<TokenRefreshResult> | null = null;
+    private sessionExpiry: SessionExpiry | null = null;
     private sessionGeneration = 0;
     private proactiveRefreshTimer: ReturnType<typeof setTimeout> | null = null;
     private proactiveRefreshAtMs: number | null = null;
@@ -264,6 +305,7 @@ export abstract class ApiClientCore {
     // Clear both JWT tokens
     clearToken() {
         this.sessionGeneration += 1;
+        this.sessionExpiry = null;
         this.refreshPromise = null;
         this.inFlightGetRequests.clear();
         this.token = null;
@@ -272,18 +314,34 @@ export abstract class ApiClientCore {
         if (typeof window !== "undefined") {
             localStorage.removeItem(AUTH_TOKEN_KEY);
             localStorage.removeItem(REFRESH_TOKEN_KEY);
+            localStorage.removeItem(DEVICE_ACCOUNT_KEY);
         }
+    }
+
+    /**
+     * How the last session ended, until another one starts. A stored session
+     * can end before the app listens for the event.
+     */
+    getSessionExpiry(): SessionExpiry | null {
+        return this.sessionExpiry;
     }
 
     private expireSession(
         status: number,
         data: Record<string, unknown>,
     ): ApiError {
-        this.clearToken();
-        if (typeof window !== "undefined") {
-            window.dispatchEvent(new Event("auth:session-expired"));
-        }
+        this.endSession(data.code === "AUTH_REQUIRED");
         return this.createAuthError(status, data);
+    }
+
+    private endSession(isRejected: boolean): void {
+        this.clearToken();
+        const detail: SessionExpiry = { isRejected };
+        this.sessionExpiry = detail;
+        if (typeof window === "undefined") return;
+        window.dispatchEvent(
+            new CustomEvent(SESSION_EXPIRED_EVENT, { detail }),
+        );
     }
 
     private createAuthError(
@@ -442,12 +500,13 @@ export abstract class ApiClientCore {
         return `${this.getBaseUrl()}${normalizedPath}`;
     }
 
-    private rejectRefreshForCurrentSession(): TokenRefreshResult {
-        this.clearToken();
-        if (typeof window !== "undefined") {
-            window.dispatchEvent(new Event("auth:session-expired"));
-        }
-        return "rejected";
+    /** Ends the session after a denied refresh. Only soundspan sends the code. */
+    private denyRefresh(
+        data: Record<string, unknown> | null,
+    ): TokenRefreshResult {
+        const isRejected = data?.code === "AUTH_REQUIRED";
+        this.endSession(isRejected);
+        return isRejected ? "rejected" : "refused";
     }
 
     private async applyRefreshResponse(
@@ -456,18 +515,24 @@ export abstract class ApiClientCore {
         isCurrent: () => boolean,
         lifetime: RequestLifetime,
     ): Promise<TokenRefreshResult> {
-        if (!isCurrent() || !response.ok) {
+        const isDenied = response.status === 401 || response.status === 403;
+        // soundspan answers in JSON. The page of a proxy needs no reading.
+        const isReadable = response.ok || (isDenied && isJson(response));
+        if (!isCurrent() || !isReadable) {
             discardResponse(response);
             lifetime.check();
             if (!isCurrent()) return "unavailable";
-            return response.status === 401 || response.status === 403
-                ? this.rejectRefreshForCurrentSession()
+            return isDenied
+                ? this.denyRefresh(null)
                 : this.unavailableRefresh(generation, response);
         }
 
         const data = await readApiJson(response, lifetime);
         lifetime.check();
         if (!isCurrent()) return "unavailable";
+        if (isDenied) {
+            return this.denyRefresh(asErrorData(data, response.statusText));
+        }
         const pair = parseSessionTokens(data);
         if (!pair) return this.unavailableRefresh(generation, response);
         this.storeTokensForCurrentSession(pair.token, pair.refreshToken);
@@ -613,9 +678,23 @@ export abstract class ApiClientCore {
         if (refresh === "rejected") {
             return this.createAuthError(response.status, data);
         }
-        return refresh === "ok" && this.isCurrentSession(generation)
-            ? null
-            : error;
+        const canRenewLater = this.getRefreshToken() !== null;
+        const isStillCurrent = this.isCurrentSession(generation);
+        // Nothing can renew this session, so the answer is final. A call
+        // without a token has no session to end.
+        if (
+            refresh === "unavailable" &&
+            !canRenewLater &&
+            isStillCurrent &&
+            this.token
+        ) {
+            return this.expireSession(response.status, data);
+        }
+        // A proxy that refused the renewal says nothing about the session.
+        error.isRefreshUnavailable =
+            refresh === "refused" ||
+            (refresh === "unavailable" && canRenewLater);
+        return refresh === "ok" && isStillCurrent ? null : error;
     }
 
     private reportFailure(
@@ -635,7 +714,10 @@ export abstract class ApiClientCore {
         const { lifetime, endpoint, generation } = request;
         for (let attempt = 0; attempt <= MAX_AUTH_RETRIES; attempt++) {
             const response = await this.dispatch(request);
-            const data = await readApiJson(response, lifetime);
+            const data =
+                response.ok && request.readBody
+                    ? await request.readBody(response)
+                    : await readApiJson(response, lifetime);
             lifetime.check();
             if (!response.ok) {
                 const failure = await this.resolveHttpFailure(
@@ -667,8 +749,14 @@ export abstract class ApiClientCore {
         const {
             silent404,
             timeoutMs = DEFAULT_API_TIMEOUT_MS,
+            readBody,
+            isReconnect = false,
             ...init
         } = options;
+        // Same error type as a failed fetch, so callers need no new case.
+        if (isOfflineLibrary() && !isReconnect) {
+            throw new TypeError("The server is unreachable");
+        }
         const generation = this.sessionGeneration;
         const key = sharedGetKey(endpoint, generation, options);
         const existing = key && this.inFlightGetRequests.get(key);
@@ -682,6 +770,7 @@ export abstract class ApiClientCore {
                     generation,
                     lifetime,
                     silent404,
+                    readBody,
                     options: init,
                 }),
         );

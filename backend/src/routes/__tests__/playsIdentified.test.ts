@@ -287,8 +287,15 @@ describe("POST /api/plays/:playId/complete", () => {
 
         expect((await complete(playId, "bob")).status).toBe(404);
         const unknown = "7f0c5b84-9c0e-4f39-8a55-0f6f0d7f1c22";
-        expect((await complete(unknown)).status).toBe(404);
-        expect((await complete("not-a-uuid")).status).toBe(400);
+        // The code tells a client that keeps plays not to send this one again.
+        expect(await complete(unknown)).toMatchObject({
+            status: 404,
+            body: { error: "Play not found", code: "PLAY_REFUSED" },
+        });
+        expect(await complete("not-a-uuid")).toMatchObject({
+            status: 400,
+            body: { error: "Invalid playId", code: "PLAY_REFUSED" },
+        });
         expect(plays[0].completedAt).toBeNull();
         expect(forwardedKinds()).toEqual(["now_playing"]);
     });

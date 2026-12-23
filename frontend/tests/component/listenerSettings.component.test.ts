@@ -75,7 +75,11 @@ mock.module("@/lib/audio-context", {
             playbackType: "track",
         }),
         usePlaybackStatus: () => ({
-            streamProfile: { sourceType: "local", mode: "direct" },
+            streamProfile: {
+                trackId: "local",
+                sourceType: "local",
+                mode: "direct",
+            },
         }),
     },
 });

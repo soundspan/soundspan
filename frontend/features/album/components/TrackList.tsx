@@ -16,6 +16,7 @@ import {
 } from "@/components/track";
 import type { TrackRowItem, TrackRowSlots, RowState } from "@/components/track";
 import { TrackOverflowMenu } from "@/components/ui/TrackOverflowMenu";
+import { SaveTrackMenuItem } from "./AlbumSaveToDevice";
 import { TrackPreferenceButtons } from "@/components/player/TrackPreferenceButtons";
 import { buildPreferenceMetadata } from "@/hooks/useTrackPreference";
 
@@ -238,6 +239,14 @@ export const TrackList = memo(function TrackList({
                                             : undefined,
                                 }}
                                 showGoToAlbum={false}
+                                extraItemsAfter={
+                                    isOwned && (
+                                        <SaveTrackMenuItem
+                                            track={track}
+                                            album={album}
+                                        />
+                                    )
+                                }
                             />
                         )}
                     </div>

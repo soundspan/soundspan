@@ -1,4 +1,7 @@
 // soundspan Service Worker
+importScripts("/sw-device-shell.js");
+const { deviceShell } = self;
+
 const CACHE_NAME = "soundspan-v1";
 const IMAGE_CACHE_NAME = "soundspan-images-v3";
 const IMAGE_METADATA_CACHE_NAME = "soundspan-images-metadata-v2";
@@ -36,15 +39,26 @@ function isImageRoute(pathname) {
  * Build a stable cache key for image requests by stripping the rotating
  * auth token query param (it rotates daily and would otherwise invalidate
  * the whole art cache every day). Size/format params stay in the key.
- * The original request (with token) is still used for the network fetch.
+ * The key is a bare URL, because Cache Storage keeps the headers of a key
+ * request, and those can hold credentials.
  */
-function getImageCacheKey(request, url) {
-    if (!url.searchParams.has("token")) {
-        return request;
-    }
+function getImageCacheKey(url) {
     const keyUrl = new URL(url.toString());
     keyUrl.searchParams.delete("token");
-    return new Request(keyUrl.toString(), { headers: request.headers });
+    return keyUrl.toString();
+}
+
+/** Delete images whose stored key still carries a credential. */
+async function deleteCredentialEntries() {
+    for (const name of [IMAGE_CACHE_NAME, IMAGE_METADATA_CACHE_NAME]) {
+        const cache = await caches.open(name);
+        const keys = await cache.keys();
+        await Promise.all(
+            keys
+                .filter((key) => key.headers.has("Authorization"))
+                .map((key) => cache.delete(key, { ignoreVary: true })),
+        );
+    }
 }
 
 /**
@@ -169,10 +183,21 @@ self.addEventListener("message", (event) => {
     if (event.data?.type === "SKIP_WAITING") {
         self.skipWaiting();
     }
+    // The app sends its token with artwork requests only after this answer.
+    if (event.data?.type === "GET_CAPABILITIES") {
+        event.ports?.[0]?.postMessage({ capabilities: ["private-artwork"] });
+    }
+    const shellWork = deviceShell.handleMessage(event.data?.type);
+    if (shellWork) {
+        event.waitUntil(
+            shellWork.then((answer) => event.ports?.[0]?.postMessage(answer)),
+        );
+    }
 });
 
 // Activate event - clean up old caches
 self.addEventListener("activate", (event) => {
+    event.waitUntil(deleteCredentialEntries());
     event.waitUntil(
         caches.keys().then((cacheNames) => {
             return Promise.all(
@@ -181,7 +206,8 @@ self.addEventListener("activate", (event) => {
                         (name) =>
                             name !== CACHE_NAME &&
                             name !== IMAGE_CACHE_NAME &&
-                            name !== IMAGE_METADATA_CACHE_NAME,
+                            name !== IMAGE_METADATA_CACHE_NAME &&
+                            !deviceShell.isCache(name),
                     )
                     .map((name) => caches.delete(name)),
             );
@@ -205,6 +231,14 @@ self.addEventListener("fetch", (event) => {
     // Skip streaming endpoints
     if (url.pathname.includes("/stream")) return;
 
+    // A device with saved music can open its offline page and that page's
+    // files. Every other request keeps the paths below.
+    const shellResponse = deviceShell.respond(request, url);
+    if (shellResponse) {
+        event.respondWith(shellResponse);
+        return;
+    }
+
     // Avoid intercepting Next.js route transitions and navigation documents.
     // Let the browser/Next runtime fetch these directly so route changes are never
     // queued behind image cache activity.
@@ -222,6 +256,9 @@ self.addEventListener("fetch", (event) => {
     // Skip Next.js image optimization endpoint
     if (url.pathname.startsWith("/_next/image")) return;
 
+    // Accounts share the image cache, so an authorized request stays out of it.
+    if (request.headers.has("Authorization")) return;
+
     // Handle image routes with cache-first strategy + request throttling
     if (isImageRoute(url.pathname)) {
         event.respondWith(
@@ -232,7 +269,7 @@ self.addEventListener("fetch", (event) => {
                 );
                 // Key the cache on the token-stripped URL so daily token rotation
                 // doesn't re-download the whole art cache.
-                const cacheKey = getImageCacheKey(request, url);
+                const cacheKey = getImageCacheKey(url);
 
                 // Try cache first (ignoreVary: the same browser always sends the
                 // same Accept header for image requests)

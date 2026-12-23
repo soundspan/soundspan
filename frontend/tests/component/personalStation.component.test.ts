@@ -415,28 +415,34 @@ test("songs that arrive after the last one ended play on", async () => {
     assert.equal(view.read().status.isPlaying, true);
 });
 
-test("a song that ends just as songs arrive plays on", async () => {
-    const release = holdAnswers();
-    await run(({ station }) => void station.start());
-    await release(reply(songs("a", 2)));
-    await settle();
-    await skip(1);
-    let supply: (batch: Reply) => void = () => {};
-    await run(({ station }) => {
-        answer = () => new Promise((resolve) => (supply = resolve));
-        void station.retune("ALL");
+for (const first of ["the songs", "the end"] as const) {
+    test(`playback goes on with ${first} first in one update`, async () => {
+        const release = holdAnswers();
+        await run(({ station }) => void station.start());
+        await release(reply(songs("a", 2)));
+        await settle();
+        await skip(1);
+        let supply: (batch: Reply) => void = () => {};
+        await run(({ station }) => {
+            answer = () => new Promise((resolve) => (supply = resolve));
+            void station.retune("ALL");
+        });
+        await settle();
+        const { controls } = view.read();
+        const land = async () => {
+            supply(reply(songs("b", 10)));
+            for (let turn = 0; turn < 30; turn += 1) await Promise.resolve();
+        };
+        await act(async () => {
+            if (first === "the end") controls.advanceQueue(null);
+            await land();
+            if (first === "the songs") controls.advanceQueue(null);
+        });
+        await settle();
+        assert.equal(view.read().state.currentTrack?.id, "b0");
+        assert.equal(view.read().status.isPlaying, true);
     });
-    await settle();
-    const { controls } = view.read();
-    // One update holds both: the songs land, then the last song ends.
-    await act(async () => {
-        supply(reply(songs("b", 10)));
-        for (let turn = 0; turn < 30; turn += 1) await Promise.resolve();
-        controls.advanceQueue(null);
-    });
-    await settle();
-    assert.equal(view.read().state.currentTrack?.id, "b0");
-});
+}
 
 const decisions: [string, (now: ReturnType<typeof view.read>) => unknown][] = [
     ["a pause", ({ controls }) => controls.pause()],
@@ -761,6 +767,70 @@ test("a failed refill waits for the next song", async () => {
     await skip(1);
     assert.equal(status(), "playing");
     assert.equal(queueIds().length, 21);
+});
+
+test("the station asks nothing of an unreachable server and refills later", async (t) => {
+    const { setOfflineLibrary } =
+        await import("../../lib/deviceLibrary/connection");
+    t.after(() => setOfflineLibrary(false));
+    await startStation();
+    await act(async () => setOfflineLibrary(true));
+    await skip(5);
+    await run(({ station }) => station.start());
+    assert.equal(next.mock.callCount(), 1);
+    assert.equal(status(), "playing");
+    assert.deepEqual(notices, [
+        "Your station needs a connection to the server",
+    ]);
+    answer = async () => reply(songs("b", 10));
+    await act(async () => setOfflineLibrary(false));
+    await settle();
+    assert.equal(next.mock.callCount(), 2);
+    assert.equal(queueIds().length, 20);
+});
+
+test("a refill that a lost connection ended continues after a reconnect", async (t) => {
+    const { setOfflineLibrary } =
+        await import("../../lib/deviceLibrary/connection");
+    t.after(() => setOfflineLibrary(false));
+    await startStation();
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    /** `settle` would wait for a timer that never fires here. */
+    const step = (work: () => void) =>
+        act(async () => {
+            work();
+            await new Promise((resolve) => setImmediate(resolve));
+        });
+    answer = () => Promise.reject(new TypeError("Failed to fetch"));
+    for (let count = 0; count < 4; count += 1) {
+        await step(() => view.read().controls.next());
+    }
+    await step(() => setOfflineLibrary(true));
+    await step(() => t.mock.timers.tick(1_000));
+    await step(() => t.mock.timers.tick(4_000));
+    assert.equal(status(), "failed");
+    assert.equal(next.mock.callCount(), 4);
+
+    answer = async () => reply(songs("b", 10));
+    await step(() => setOfflineLibrary(false));
+    assert.equal(next.mock.callCount(), 5);
+    assert.equal(status(), "playing");
+    assert.equal(queueIds().length, 20);
+});
+
+test("a reconnect does not repeat a request that the server refused", async (t) => {
+    const { setOfflineLibrary } =
+        await import("../../lib/deviceLibrary/connection");
+    t.after(() => setOfflineLibrary(false));
+    await startStation();
+    answer = () =>
+        Promise.reject(Object.assign(new Error("refused"), { status: 400 }));
+    await skip(4);
+    await act(async () => setOfflineLibrary(true));
+    await act(async () => setOfflineLibrary(false));
+    await settle();
+    assert.equal(next.mock.callCount(), 2);
+    assert.equal(status(), "failed");
 });
 
 test("the station refuses to start in a group", async () => {

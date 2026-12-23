@@ -4,6 +4,7 @@ import { useProviderStatus } from "@/hooks/useProviderStatus";
 import { isRemoteProviderConnected } from "@/lib/providerStatus";
 import { getListenTogetherSessionSnapshot } from "@/lib/listen-together-session";
 import { AUTO_MATCH_VIBE_RETRY_COOLDOWN_MS } from "@/lib/audio-engine/audioPlaybackOrchestratorConstants";
+import { isServerUnreachable } from "@/lib/deviceLibrary/connection";
 import { frontendLogger as sharedFrontendLogger } from "@/lib/logger";
 import type { PlaybackOrchestratorRefs } from "./usePlaybackOrchestratorRefs";
 
@@ -42,7 +43,9 @@ export function useAutoMatchVibe({
             seedTrackId: string | null,
             options?: { force?: boolean },
         ): Promise<boolean> => {
-            if (!seedTrackId) return Promise.resolve(false);
+            if (!seedTrackId || isServerUnreachable()) {
+                return Promise.resolve(false);
+            }
             if (getListenTogetherSessionSnapshot()?.groupId) {
                 return Promise.resolve(false);
             }

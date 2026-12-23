@@ -137,11 +137,11 @@ All integration endpoints below require soundspan auth (session or API key where
 
 soundspan is browser-first. Use it from your desktop or mobile browser, or install it through your browser's PWA flow for app-like behavior, background playback, media controls, and faster repeat loads.
 
-Signing out clears local credentials and account queries even when the server is unreachable. It does not revoke a previously issued access token on the server.
+Signing out clears local credentials and account queries even when the server is unreachable. If the device has saved music, sign-out asks whether to remove it or keep it locked. It does not revoke a previously issued access token on the server.
 
 ### On mobile
 
-soundspan's mobile story is deliberate: there is no native app, and none is planned. Install the PWA for the full soundspan experience, and use a Subsonic client when you want native ergonomics — offline caching, Android Auto / CarPlay, and platform audio integration through the OpenSubsonic-compatible `/rest` API. Both are first-class.
+soundspan's mobile story is deliberate: there is no native app, and none is planned. Install the PWA for the full soundspan experience, including [saved music that plays without a connection](docs/USAGE_GUIDE.md#playing-music-without-a-connection). Use a Subsonic client when you want native ergonomics — background and automatic downloads, Android Auto / CarPlay, and platform audio integration through the OpenSubsonic-compatible `/rest` API. Both are first-class.
 
 A per-client compatibility matrix (Symfonium, Tempo, DSub2000, Ultrasonic, play:Sub), connection quickstart, and the extension roadmap live in [`docs/SUBSONIC_CLIENTS.md`](docs/SUBSONIC_CLIENTS.md). The authoritative protocol contract is [`docs/OPENSUBSONIC_COMPATIBILITY.md`](docs/OPENSUBSONIC_COMPATIBILITY.md).
 
@@ -204,7 +204,7 @@ graph TD
 
 ## Roadmap
 
-- Offline playback in the PWA (a backend offline-cache API exists; no app support yet)
+- Automatic and background saving for offline playback in the PWA
 
 ---
 

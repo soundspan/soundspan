@@ -276,6 +276,7 @@ export function WithAuth<TBase extends ApiClientConstructor>(Base: TBase) {
         async logout() {
             const pending = this.request<void>("/auth/logout", {
                 method: "POST",
+                isReconnect: true,
             });
             // Clear the stored JWT token
             this.clearToken();
@@ -291,7 +292,7 @@ export function WithAuth<TBase extends ApiClientConstructor>(Base: TBase) {
                 onboardingComplete?: boolean;
                 enrichmentSettings?: { enabled: boolean; lastRun?: string };
                 createdAt: string;
-            }>("/auth/me", { signal });
+            }>("/auth/me", { signal, isReconnect: true });
         }
 
         async createApiKey(deviceName: string): Promise<{

@@ -45,6 +45,7 @@ export function selectPlaybackLoadSource(
             startTime: trackStart,
             profile: {
                 mode: "direct",
+                trackId: currentTrack.id,
                 sourceType: resolveDirectTrackSourceType(currentTrack),
                 ...(youtube ? { youtube } : {}),
                 codec: (format ? FORMAT_TO_CODEC[format] : null) ?? null,

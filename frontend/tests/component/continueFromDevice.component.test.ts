@@ -269,6 +269,20 @@ for (const [status, message] of [
         assert.equal(page.read().state.currentTrack?.id, "x");
     });
 
+test("the offer is unavailable without a server and returns with it", async (t) => {
+    const { setOfflineLibrary } =
+        await import("../../lib/deviceLibrary/connection");
+    t.after(() => setOfflineLibrary(false));
+    const isDisabled = () => button("Continue from another device")?.disabled;
+    await act(async () => setOfflineLibrary(true));
+    assert.equal(isDisabled(), true);
+    await press("Continue from another device");
+    assert.equal(hasDialog(), false);
+    assert.equal(lookup.mock.callCount(), 0);
+    await act(async () => setOfflineLibrary(false));
+    assert.equal(isDisabled(), false);
+});
+
 test("a failed lookup can be tried again", async () => {
     lookup.mock.mockImplementationOnce(async () => {
         throw new Error("offline");

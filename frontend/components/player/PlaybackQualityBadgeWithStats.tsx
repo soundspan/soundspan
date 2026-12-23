@@ -3,7 +3,6 @@
 import { useId } from "react";
 import { X } from "lucide-react";
 import { useAudioState } from "@/lib/audio-state-context";
-import { usePlaybackStatus } from "@/lib/audio-playback-context";
 import { usePlayerPopover } from "./hooks/usePlayerPopover";
 import {
     useStreamBitrate,
@@ -132,11 +131,12 @@ function FormatRows({
 
 function SourceStats({ badge, reading }: InfoProps) {
     const { currentTrack } = useAudioState();
-    const { streamProfile } = usePlaybackStatus();
     const local = badge.variant === "local";
-    const file = local ? currentTrack?.filePath?.split(/[/\\]/).at(-1) : null;
-    const direct =
-        local && streamProfile?.sourceType === "local" && streamProfile.mode;
+    const isCopy = reading.sourceType === "device";
+    // The name belongs to the file on the server, not to the copy.
+    const file =
+        local && !isCopy ? currentTrack?.filePath?.split(/[/\\]/).at(-1) : null;
+    const direct = local && reading.sourceType === "local";
     return (
         <div className="space-y-1.5 [@media(max-height:360px)]:space-y-px">
             <StatRow
@@ -146,6 +146,7 @@ function SourceStats({ badge, reading }: InfoProps) {
             <StatRow label="File" value={file} />
             <AudioStats badge={badge} reading={reading} />
             {direct && <StatRow label="Delivery" value="Direct" />}
+            {isCopy && <StatRow label="Delivery" value="On this device" />}
         </div>
     );
 }

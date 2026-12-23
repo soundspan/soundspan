@@ -19,6 +19,7 @@ import type { ColorPalette } from "@/hooks/useImageColor";
 import { usePlayButtonFeedback } from "@/hooks/usePlayButtonFeedback";
 import { ReleaseSelectionModal } from "@/components/ui/ReleaseSelectionModal";
 import { ShareLinkModal } from "@/components/ui/ShareLinkModal";
+import { AlbumSaveToDevice } from "./AlbumSaveToDevice";
 import type { Album, AlbumSource } from "../types";
 import type { AlbumRequestState } from "@/lib/musicRequests";
 import {
@@ -319,6 +320,8 @@ function AlbumPreferenceButton(props: {
 }
 
 interface SecondaryControlsProps {
+    album: Album;
+    source: AlbumSource;
     visibility: AlbumActionVisibility;
     onAddAllToQueue?: () => void;
     onAddToPlaylist: () => void;
@@ -361,6 +364,9 @@ function SecondaryControls(props: SecondaryControlsProps) {
                 >
                     <Plus className="w-5 h-5" />
                 </button>
+            )}
+            {props.visibility.isOwned && props.source === "library" && (
+                <AlbumSaveToDevice album={props.album} />
             )}
             {props.visibility.canShowAlbumPreference &&
                 props.onToggleAlbumLike && (
@@ -453,6 +459,8 @@ function ActionControlRow(props: {
                 </>
             )}
             <SecondaryControls
+                album={actions.album}
+                source={actions.source}
                 visibility={visibility}
                 onAddAllToQueue={actions.onAddAllToQueue}
                 onAddToPlaylist={actions.onAddToPlaylist}

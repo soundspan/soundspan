@@ -40,6 +40,7 @@ const prisma = {
 jest.mock("../../utils/db", () => ({
     prisma,
 }));
+jest.mock("../../services/deviceTrackFile", () => ({}));
 
 import router from "../offline";
 import { prisma as prismaClient } from "../../utils/db";

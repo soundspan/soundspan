@@ -10,6 +10,7 @@ import {
     Home,
     Inbox,
     LogOut,
+    MonitorDown,
     Radio,
     RefreshCw,
     Settings,
@@ -25,6 +26,9 @@ import { useToast } from "@/lib/toast-context";
 import { EqBars } from "@/components/ui/EqBars";
 import Image from "next/image";
 import { MOBILE_QUICK_LINKS } from "./socialNavigation";
+import { showSignOutResult } from "@/features/device-library/deviceActions";
+import { useConfirmSignOut } from "@/features/device-library/deviceLibraryContext";
+import { DEVICE_LIBRARY_PATH } from "@/lib/deviceLibrary/accountKey";
 import { NavCountBadge } from "./NavCountBadge";
 import { useRequestsNavEntry } from "@/hooks/useMusicRequests";
 import { BRAND_NAME } from "@/lib/brand";
@@ -46,6 +50,7 @@ export function MobileSidebar({
 }: MobileSidebarProps) {
     const pathname = usePathname();
     const { user, logout } = useAuth();
+    const confirmSignOut = useConfirmSignOut();
     const { toast } = useToast();
     const requestsNav = useRequestsNavEntry();
     const [isSyncing, setIsSyncing] = useState(false);
@@ -76,8 +81,11 @@ export function MobileSidebar({
     // Handle logout
     const handleLogout = async () => {
         try {
-            await logout();
-            toast.success("Logged out successfully");
+            const choice = await confirmSignOut();
+            if (!choice) return;
+            showSignOutResult(
+                await logout({ removeDeviceFiles: choice === "remove" }),
+            );
             onClose();
         } catch (error) {
             sharedFrontendLogger.error("Logout error:", error);
@@ -209,6 +217,26 @@ export function MobileSidebar({
                                 {isSyncing ? "Syncing..." : "Sync Library"}
                             </span>
                         </button>
+
+                        <Link
+                            href={DEVICE_LIBRARY_PATH}
+                            aria-current={
+                                pathname === DEVICE_LIBRARY_PATH
+                                    ? "page"
+                                    : undefined
+                            }
+                            className={cn(
+                                "flex items-center gap-3 px-3 py-3 rounded-lg transition-colors",
+                                pathname === DEVICE_LIBRARY_PATH
+                                    ? "bg-white/10 text-white"
+                                    : "text-gray-400 hover:text-white hover:bg-white/5",
+                            )}
+                        >
+                            <MonitorDown className="w-5 h-5" />
+                            <span className="text-[15px] font-medium">
+                                On this device
+                            </span>
+                        </Link>
 
                         <Link
                             href="/settings"

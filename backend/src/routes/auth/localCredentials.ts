@@ -21,6 +21,11 @@ const loginSchema = z.object({
     token: z.string().min(1).optional(),
 });
 
+/** Clients must tell this rejection from a 401 of a proxy, so it has a code. */
+function rejectRefresh(res: Response, message: string) {
+    return sendRouteError(res, 401, message, { code: "AUTH_REQUIRED" });
+}
+
 /** Register local login, logout, refresh, and current-user routes. */
 export default function registerLocalCredentialRoutes(router: Router): void {
     /**
@@ -151,7 +156,16 @@ export default function registerLocalCredentialRoutes(router: Router): void {
      *       400:
      *         description: Refresh token required
      *       401:
-     *         description: Invalid or expired refresh token
+     *         description: >
+     *           Invalid or expired refresh token. The code tells a client that
+     *           soundspan ended the session, and not a proxy in front of it.
+     *         content:
+     *           application/json:
+     *             schema:
+     *               type: object
+     *               properties:
+     *                 error: { type: string }
+     *                 code: { type: string, enum: [AUTH_REQUIRED] }
      *       429:
      *         description: Too many failed refresh attempts
      *       503:
@@ -169,11 +183,11 @@ export default function registerLocalCredentialRoutes(router: Router): void {
         try {
             decoded = verifyAuthToken(refreshToken);
         } catch {
-            return res.status(401).json({ error: "Invalid refresh token" });
+            return rejectRefresh(res, "Invalid refresh token");
         }
 
         if (decoded.type !== "refresh") {
-            return res.status(401).json({ error: "Invalid refresh token" });
+            return rejectRefresh(res, "Invalid refresh token");
         }
 
         let user;
@@ -198,12 +212,12 @@ export default function registerLocalCredentialRoutes(router: Router): void {
         }
 
         if (!user) {
-            return res.status(401).json({ error: "User not found" });
+            return rejectRefresh(res, "User not found");
         }
 
         // Validate tokenVersion
         if (decoded.tokenVersion !== user.tokenVersion) {
-            return res.status(401).json({ error: "Token invalidated" });
+            return rejectRefresh(res, "Token invalidated");
         }
 
         const newAccessToken = generateToken(user);

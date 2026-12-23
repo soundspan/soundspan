@@ -10,6 +10,7 @@ import { DownloadProvider } from "@/lib/download-context";
 import { ConditionalAudioProvider } from "@/components/providers/ConditionalAudioProvider";
 import { AuthenticatedLayout } from "@/components/layout/AuthenticatedLayout";
 import { QueryProvider } from "@/lib/query-client";
+import { DeviceLibraryProvider } from "@/features/device-library/components/DeviceLibraryProvider";
 import { ServiceWorkerRegistration } from "@/components/ServiceWorkerRegistration";
 import { GlobalErrorBoundary } from "@/components/providers/GlobalErrorBoundary";
 import { Toaster } from "sonner";
@@ -87,13 +88,15 @@ export default async function RootLayout({
                         <FeaturesProvider>
                             <QueryProvider>
                                 <DownloadProvider>
-                                    <ConditionalAudioProvider>
-                                        <ToastProvider>
-                                            <AuthenticatedLayout>
-                                                {children}
-                                            </AuthenticatedLayout>
-                                        </ToastProvider>
-                                    </ConditionalAudioProvider>
+                                    <DeviceLibraryProvider>
+                                        <ConditionalAudioProvider>
+                                            <ToastProvider>
+                                                <AuthenticatedLayout>
+                                                    {children}
+                                                </AuthenticatedLayout>
+                                            </ToastProvider>
+                                        </ConditionalAudioProvider>
+                                    </DeviceLibraryProvider>
                                 </DownloadProvider>
                             </QueryProvider>
                         </FeaturesProvider>

@@ -145,7 +145,7 @@ After the files arrive and the next library scan matches the song to them, only 
 
 Soundspan saves the queue, selected media, playback position, play intent, shuffle and repeat settings for each account. It can also restore the signed-in account’s server state for this device. Volume, mute and player layout apply to the whole browser profile.
 
-A reload keeps shuffle on but does not keep the shuffled order. The queue then plays in list order. Turn shuffle off and on again to create another order.
+A reload keeps shuffle on and keeps the shuffled order. A queue that the server restores from an earlier save plays in list order until you turn shuffle off and on again.
 
 Soundspan leaves browser playback entries without an account untouched. It cannot restore an unsynced queue from those entries. Account separation in the player does not encrypt browser storage. Use separate browser profiles to keep locally saved data private from other people who use the device.
 
@@ -169,6 +169,72 @@ Playback starts at the saved position, with the same order and shuffle setting. 
 - Queues that mix music with podcast episodes are not offered. Audiobooks and podcasts keep [their own progress](#podcast-behavior).
 - Queues from Listen Together and from Subsonic apps are not offered. Leave a Listen Together group before you continue a queue.
 - Soundspan cancels the request when you press Play or Pause, seek, or change the queue before you confirm.
+
+## Playing music without a connection
+
+You can save albums and tracks from your library on your phone, tablet or computer and play them without a connection.
+
+> **Warning:** The browser stores saved music without encryption. A person who can open your browser profile could copy the files. On a shared device, choose `Remove from this device` when you sign out.
+
+You need:
+
+- soundspan over HTTPS. A plain `http://` address does not work, except `localhost`. The page explains it when something is missing.
+- A track that is stored on your server. Songs from TIDAL, YouTube Music and other servers cannot be saved.
+
+### Save music
+
+1. Open an album from your library.
+2. Choose `Save to this device`. For one song, open its menu and choose `Save to this device`.
+3. Keep soundspan open until all tracks are saved.
+4. Open `On this device`. Keep the page open until the message `Getting ready for offline use` disappears. If it says that soundspan cannot open without a connection yet, wait until that message disappears too, or reload the page.
+
+Saving stops when you close soundspan and continues when you open it again. When the device or your budget is full, the parts that arrived stay on the device. Choose `Cancel` to free their space. Phones can also pause it while the screen is off. A track plays from the device only after all of it has arrived and was checked.
+
+### Manage saved music
+
+Open `On this device` from your profile menu. On a phone, open the side menu.
+
+- `Saving` lists unfinished tracks. Each one shows its progress or why it stopped. Choose `Retry` or `Cancel`.
+- `Saved music` lists albums and tracks with their size and quality. Remove a track or a whole album here. This also stops tracks of the album that are still being saved. The music stays in your library.
+- `Budget` limits how much space your saved music uses on this device. It starts at 5 GB. Nothing is deleted when you lower it, but new saves wait until there is room.
+- `Quality of new saves` sets the size of new files. To change a saved album, remove it and save it again.
+- The page also shows free space and whether the browser agreed to keep your music. If it did not agree, it can delete music when the device runs low on space.
+
+A track can show a note:
+
+| Note | What to do |
+| --- | --- |
+| `Missing: the browser deleted this file` | Save the track again. |
+| `The library has a different version` | The saved copy still plays. Save it again to get the other version. |
+| `No longer in the library` | The saved copy still plays. Remove it when you do not need it. |
+
+soundspan prefers the saved copy over streaming, even with a connection.
+
+### Play without a connection
+
+Open soundspan as usual. When it cannot reach the server, it opens `On this device` with your queue, your position and your shuffle order. This can take a few seconds when the server does not answer at all. Other pages need the server.
+
+- Songs that are not on the device are skipped with a message.
+- Match Vibe, artist radio, lyrics, likes, playlists, `Continue from another device` and Listen Together need the server.
+- `My station` stays on, but it adds songs only after you reconnect.
+- Your plays are kept on the device. They reach your history and your scrobbling services once, after you reconnect. Plays older than 30 days are dropped with a message.
+
+Offline access lasts 30 days after your last connection to the server, also in a tab that stays open. After that, connect once to continue.
+
+### Sign out and shared devices
+
+When you sign out, soundspan asks what to do with saved music:
+
+- `Remove from this device` deletes it, together with plays that were not sent yet.
+- `Keep for my next sign-in` locks it. Only your account can open it again.
+
+soundspan also asks when it cannot check what is stored on the device. It asks nothing when the device holds no music of yours. If the browser cannot remove the music, soundspan signs you out and shows a warning. Clear the site data of soundspan in your browser settings in that case.
+
+Another account on the same browser never sees your saved music. If your session expires or your account is removed, your music locks at once. It is deleted when soundspan opens 30 days later without a new sign-in.
+
+### Supported browsers
+
+Saving is tested with Chromium on a desktop computer. Current versions of Chrome, Edge, Firefox and Safari offer the needed features, on phones and as an installed app too, but they are not tested. Private windows often turn the needed storage off. For background downloads, use a [Subsonic client](SUBSONIC_CLIENTS.md).
 
 ## Artist Playback Order
 

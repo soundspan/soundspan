@@ -100,6 +100,7 @@ export const AudioPlaybackOrchestrator = memo(
             advanceQueue: next,
             startVibeMode,
             saveProgress,
+            playQueueIndex,
         } = useAudioControls();
         const currentMediaId =
             currentTrack?.id ||
@@ -180,6 +181,27 @@ export const AudioPlaybackOrchestrator = memo(
             setCurrentTime,
             setIsBuffering,
         });
+        const { startWhenAvailable, recoverFailedSource } = H.useDevicePlayback(
+            {
+                refs: orchestratorRefs,
+                playbackType,
+                currentTrack,
+                currentAudiobook,
+                currentPodcast,
+                queue,
+                currentIndex,
+                isShuffle,
+                shuffleIndices,
+                repeatMode,
+                isPlaying,
+                setCurrentTrack,
+                setCurrentAudiobook,
+                setCurrentPodcast,
+                setIsPlaying,
+                setIsBuffering,
+                playQueueIndex,
+            },
+        );
         H.useYtMusicAuth(ytMusicAuthenticatedRef);
         const requestAutoMatchVibe = H.useAutoMatchVibe({
             refs: orchestratorRefs,
@@ -928,7 +950,8 @@ export const AudioPlaybackOrchestrator = memo(
                 handleTimeUpdate,
                 handleLoad,
                 handleEnd,
-                handleError,
+                handleError: (data) =>
+                    recoverFailedSource(data) || handleError(data),
                 handlePlay,
                 handlePause,
                 cleanup: clearUnexpectedPauseRecoveryCheck,
@@ -1017,7 +1040,7 @@ export const AudioPlaybackOrchestrator = memo(
                 trackStart,
             );
             if (source?.url) {
-                const { url: streamUrl, startTime, format, profile } = source;
+                const { startTime, format, profile } = source;
                 setCurrentTime(Math.max(0, startTime));
                 const wasEnginePlayingBeforeLoad = audioEngine.isPlaying();
                 setDuration(
@@ -1026,7 +1049,6 @@ export const AudioPlaybackOrchestrator = memo(
                         currentPodcast?.duration ||
                         0,
                 );
-                setStreamProfile(profile);
 
                 let capturedLoadPlayIntent: DesiredLoadPlayIntent | null = null;
 
@@ -1096,11 +1118,14 @@ export const AudioPlaybackOrchestrator = memo(
                     // Passing autoplay=true here would cause Howler's onload to
                     // play() from position 0 before handleLoaded can seek,
                     // producing overlapping audio streams.
-                    audioEngine.load(
-                        streamUrl,
+                    const savedProfile = H.loadPlaybackSource(
+                        source,
+                        playbackType === "track"
+                            ? (currentTrack?.id ?? null)
+                            : null,
                         deferAutoplay ? false : shouldAutoPlayOnLoad,
-                        format,
                     );
+                    setStreamProfile(savedProfile ?? profile);
                     applyCurrentOutputState();
 
                     if (playbackType === "podcast" && currentPodcast) {
@@ -1268,7 +1293,7 @@ export const AudioPlaybackOrchestrator = memo(
                     }, AUDIO_LOAD_TIMEOUT_MS);
                 };
 
-                startLoadAttempt();
+                startWhenAvailable(startLoadAttempt, hasAdvancePlayIntent);
             } else {
                 clearLoadAttempt(orchestratorRefs);
                 loadTimeoutRetryCountRef.current = 0;
