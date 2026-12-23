@@ -1,5 +1,9 @@
 import { prisma } from "../../utils/db";
-import { hasPlayedArtists, PLAYED_TRACK_WHERE } from "./playedArtists";
+import {
+    TRACK_BROWSE_WHERE,
+    TRACK_VISIBLE_WHERE,
+} from "../../utils/librarySorting";
+import { hasPlayedArtists } from "./playedArtists";
 import { loadTasteHints } from "./tasteHints";
 import { tasteSeedSlots } from "./tastePolicy";
 
@@ -18,7 +22,10 @@ function rankArtistIds(artistIds: string[]): string[] {
 /** Rank the artists behind the listener's most recent plays. */
 async function loadRecentArtistIds(userId: string): Promise<string[]> {
     const plays = await prisma.play.findMany({
-        where: { userId, track: { is: PLAYED_TRACK_WHERE } },
+        where: {
+            userId,
+            track: { is: { ...TRACK_VISIBLE_WHERE, ...TRACK_BROWSE_WHERE } },
+        },
         orderBy: { playedAt: "desc" },
         take: RECENT_PLAY_COUNT,
         select: {

@@ -42,6 +42,7 @@ Select `Skip` on the card, or `Skip for now` on the page, to hide the card on al
 - The influence of your choices fades as you listen. It ends after 50 different tracks.
 - Tracks you dislike stay out of previews and out of radio that uses your choices.
 - `Preview choices` and `Save` do not change your history, likes or playlists, and they never download music. Tracks that you play from a preview count as normal listening.
+- A saved radio playlist keeps its tracks when you change your choices. It changes only when you select `Regenerate` or `Add more tracks` on it.
 - Only you can see your choices. They are not shared with other users or with other servers.
 - Music that only another server has is marked `Peer`. While that server is offline, its tracks stay out of previews and out of radio that uses your choices.
 - An artist that leaves the library is marked `Not in library`. It stays in your choices until you remove it, and works again if the artist returns.

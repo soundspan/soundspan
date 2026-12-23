@@ -301,11 +301,17 @@ export function WithLibrary<TBase extends ApiClientConstructor>(Base: TBase) {
             );
         }
 
-        async getRadioTracks(type: string, value?: string, limit = 50) {
+        async getRadioTracks(
+            type: string,
+            value?: string,
+            limit = 50,
+            signal?: AbortSignal,
+        ) {
             const params = new URLSearchParams({ type, limit: String(limit) });
             if (value) params.append("value", value);
             const response = await this.request<unknown>(
                 `/library/radio?${params.toString()}`,
+                { signal },
             );
             if (
                 !isApiRecord(response) ||

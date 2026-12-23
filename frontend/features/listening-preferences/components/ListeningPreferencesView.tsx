@@ -12,6 +12,7 @@ import {
     useSettledSearch,
 } from "../hooks/useListeningOptions";
 import {
+    useIsWritingPreferences,
     useListeningPreferences,
     useTasteDraft,
 } from "../hooks/useListeningPreferences";
@@ -23,6 +24,7 @@ import { TastePreview } from "./TastePreview";
 
 interface PickersProps {
     draft: TasteDraft;
+    disabled: boolean;
     onUpdate: (update: (current: TasteDraft) => TasteDraft) => void;
 }
 
@@ -37,7 +39,7 @@ function EmptyLibrary({ onCheck }: { onCheck: () => void }) {
     );
 }
 
-function TastePickers({ draft, onUpdate }: PickersProps) {
+function TastePickers({ draft, disabled, onUpdate }: PickersProps) {
     const [search, setSearch] = useState("");
     const q = useSettledSearch(search);
     const artists = useListeningOptions("artists", q);
@@ -81,6 +83,7 @@ function TastePickers({ draft, onUpdate }: PickersProps) {
                     kind={kind}
                     query={query}
                     draft={draft}
+                    disabled={disabled}
                     onToggle={(target, option) =>
                         onUpdate((current) =>
                             toggleOption(current, target, option),
@@ -100,15 +103,22 @@ function TasteEditor({
     saved: ListeningPreferences;
 }) {
     const { draft, updateDraft } = useTasteDraft(userId, saved);
+    // Save and Reset replace the draft, so an edit made meanwhile would be lost.
+    const isWriting = useIsWritingPreferences(userId);
     return (
         <>
             <TasteChoiceChips
                 draft={draft}
+                disabled={isWriting}
                 onRemove={(kind, key) =>
                     updateDraft((current) => removeChoice(current, kind, key))
                 }
             />
-            <TastePickers draft={draft} onUpdate={updateDraft} />
+            <TastePickers
+                draft={draft}
+                disabled={isWriting}
+                onUpdate={updateDraft}
+            />
             <TastePreview draft={draft} />
             <TasteActions userId={userId} saved={saved} draft={draft} />
         </>

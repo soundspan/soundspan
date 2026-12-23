@@ -72,11 +72,15 @@ function readSavedGenres(client: RadioSelectionClient, userId: string) {
 export async function getListeningPreferences(
     userId: string,
 ): Promise<ListeningPreferences> {
-    const [profile, rows, genres] = await Promise.all([
-        prisma.listenerTasteProfile.findUnique({ where: { userId } }),
-        readSavedArtists(prisma, userId),
-        readSavedGenres(prisma, userId),
-    ]);
+    // One snapshot, so a concurrent save cannot mix old and new choices.
+    const [profile, rows, genres] = await prisma.$transaction(
+        [
+            prisma.listenerTasteProfile.findUnique({ where: { userId } }),
+            readSavedArtists(prisma, userId),
+            readSavedGenres(prisma, userId),
+        ],
+        { isolationLevel: "RepeatableRead" },
+    );
     const playable = await loadArtistsForSavedRows(prisma, rows);
     return {
         status: profile?.status ?? null,

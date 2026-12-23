@@ -23,6 +23,8 @@ interface TasteOptionSectionProps {
     kind: ChoiceKind;
     query: ReturnType<typeof useListeningOptions>;
     draft: TasteDraft;
+    /** True while a write is pending. */
+    disabled: boolean;
     onToggle: (kind: ChoiceKind, option: ListeningOption) => void;
 }
 
@@ -64,7 +66,13 @@ function OptionButton({
     );
 }
 
-function OptionList({ kind, query, draft, onToggle }: TasteOptionSectionProps) {
+function OptionList({
+    kind,
+    query,
+    draft,
+    disabled,
+    onToggle,
+}: TasteOptionSectionProps) {
     const picked = new Set(draft[kind].map((choice) => choice.value));
     const full = !hasRoom(draft, kind);
     if (query.isPending) return <GradientSpinner size="md" />;
@@ -82,7 +90,9 @@ function OptionList({ kind, query, draft, onToggle }: TasteOptionSectionProps) {
                     <OptionButton
                         option={option}
                         picked={picked.has(option.value)}
-                        disabled={full && !picked.has(option.value)}
+                        disabled={
+                            disabled || (full && !picked.has(option.value))
+                        }
                         onToggle={() => onToggle(kind, option)}
                     />
                 </li>

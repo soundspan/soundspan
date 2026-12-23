@@ -404,6 +404,25 @@ function testForYouSeeds() {
         expect(await loadForYouSeedArtistIds("alice")).toEqual(["a"]);
     });
 
+    it("counts played artists whose music is hidden or removed", async () => {
+        for (const id of ["a", "b", "c", "wish"]) await seedArtist({ id });
+        await saveListeningPreferences("alice", {
+            artists: [{ artistId: "wish" }],
+            genres: [],
+        });
+        await prisma.play.createMany({
+            data: ["a-0", "b-0", "c-0"].map((trackId) => ({
+                userId: "alice",
+                trackId,
+            })),
+        });
+        await prisma.track.updateMany({
+            where: { id: { in: ["b-0", "c-0"] } },
+            data: { removedAt: new Date() },
+        });
+        expect(await loadForYouSeedArtistIds("alice")).toEqual(["a"]);
+    });
+
     it("counts provider artists by name across every source", async () => {
         await seedArtist({ id: "air", name: "Air" });
         await seedArtist({ id: "wish" });
@@ -508,6 +527,19 @@ function testInitialSelection() {
         expect(favoriteIds(ids.map((id) => ({ id })))).toEqual([]);
         expect(ids).not.toContain("neutral-0");
         expect(await previewTasteTracks("alice", choices)).toEqual([]);
+    });
+
+    it("samples the one track of an artist that is not disliked", async () => {
+        await seedArtist({ id: "deep", tracks: 120 });
+        await dislike(
+            "alice",
+            Array.from({ length: 119 }, (_, index) => `deep-${index}`),
+        );
+        const preview = await previewTasteTracks("alice", {
+            artists: [{ artistId: "deep" }],
+            genres: [],
+        });
+        expect(preview.map((track) => track.id)).toEqual(["deep-119"]);
     });
 
     it("lets listening history take over", async () => {
