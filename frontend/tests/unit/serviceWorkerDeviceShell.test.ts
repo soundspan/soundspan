@@ -124,16 +124,17 @@ function startWorker(stores = new Map<string, FakeCache>()) {
         return work;
     };
     /** Resolves with the worker's answer. */
-    const send = async (type: string) => {
-        const answers: { ok: boolean }[] = [];
+    const ask = async (type: string) => {
+        const answers: { ok?: boolean; capabilities?: string[] }[] = [];
         const port = {
-            postMessage: (answer: { ok: boolean }) => answers.push(answer),
+            postMessage: (answer: (typeof answers)[0]) => answers.push(answer),
         };
         await Promise.all(
             dispatch("message", { data: { type }, ports: [port] }),
         );
-        return answers[0]?.ok;
+        return answers[0];
     };
+    const send = async (type: string) => (await ask(type))?.ok;
     /** Undefined means that the browser handles the request itself. */
     const request = async (
         path: string,
@@ -153,6 +154,7 @@ function startWorker(stores = new Map<string, FakeCache>()) {
     return {
         stores,
         server,
+        ask,
         send,
         request,
         activate: () => Promise.all(dispatch("activate", {})),
@@ -267,6 +269,12 @@ test("removing the last file removes the page", async () => {
     await worker.send("DROP_DEVICE_SHELL");
     assert.deepEqual(worker.shells(), []);
     assert.equal(await worker.request(PAGE, "navigate"), undefined);
+});
+
+test("the worker says that it keeps artwork requests private", async () => {
+    const answer = await startWorker().ask("GET_CAPABILITIES");
+    // The worker's objects come from another realm.
+    assert.equal(answer?.capabilities?.join(), "private-artwork");
 });
 
 test("artwork requests never leave a credential in the shared cache", async () => {

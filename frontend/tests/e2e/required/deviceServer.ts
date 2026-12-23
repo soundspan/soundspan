@@ -41,6 +41,12 @@ export const albumTracks = ["Opening", "Middle", "Closing"].map(
     }),
 );
 
+/** One transparent pixel. */
+const cover = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+    "base64",
+);
+
 interface PlayReport {
     playId: string;
     trackId: string;
@@ -162,7 +168,12 @@ export class DeviceServer {
         }
         if (path === "/onboarding/status")
             return { json: { hasAccount: true } };
-        if (path.includes("/cover-art")) return { status: 404 };
+        if (path.includes("/cover-art")) {
+            // Only a request for this device carries the bearer token.
+            return user
+                ? { bytes: cover, headers: { "Content-Type": "image/png" } }
+                : { status: 404 };
+        }
         if (!user) return { status: 401, json: { code: "AUTH_REQUIRED" } };
         if (path === "/auth/me") return { json: profile(user) };
         if (path.endsWith("/stream")) {

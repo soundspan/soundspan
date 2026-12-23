@@ -67,6 +67,8 @@ export interface DeviceTransfer extends DeviceFileKey {
 /** Preferences and access facts of one account on this device. */
 export interface DeviceProfile {
     scope: string;
+    /** Changes when the account's data was deleted and created again. */
+    profileId: string;
     user: {
         id: string;
         username: string;

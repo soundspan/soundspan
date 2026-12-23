@@ -4,10 +4,10 @@ import { playbackStateMachine } from "@/lib/audio";
 import { audioEngine } from "@/lib/audio-engine/audioPlaybackOrchestratorRuntime";
 import type { AudioEngineErrorPayload } from "@/lib/audio-engine/types";
 import type { ResolveQueueAdvanceInput } from "@/lib/audio/queue-advance-policy";
-import type { Podcast, Track } from "@/lib/audio-state-context";
+import type { Audiobook, Podcast, Track } from "@/lib/audio-state-context";
 import { isServerUnreachable } from "@/lib/deviceLibrary/connection";
 import { findNextAvailableIndex } from "@/lib/deviceLibrary/offlineQueue";
-import { deviceFileUrls } from "@/lib/deviceLibrary/runtime";
+import { deviceFileUrls, waitForFirstIndex } from "@/lib/deviceLibrary/runtime";
 import { isEpisodeQueueItem, type QueueItem } from "@/lib/queue-item";
 import type { PlaybackOrchestratorRefs } from "./usePlaybackOrchestratorRefs";
 
@@ -22,12 +22,31 @@ interface UseDevicePlaybackOptions extends Omit<
     queue: readonly QueueItem[];
     playbackType: "track" | "audiobook" | "podcast" | null;
     currentTrack: Track | null;
+    currentAudiobook: Audiobook | null;
     currentPodcast: Podcast | null;
     isPlaying: boolean;
     setCurrentTrack: (track: Track | null) => void;
+    setCurrentAudiobook: (audiobook: Audiobook | null) => void;
+    setCurrentPodcast: (podcast: Podcast | null) => void;
     setIsPlaying: (isPlaying: boolean) => void;
     setIsBuffering: (isBuffering: boolean) => void;
     playQueueIndex: (index: number) => void;
+}
+
+/** Names the selection. A track and a book can have the same id. */
+function selectionKey({
+    playbackType,
+    currentTrack,
+    currentAudiobook,
+    currentPodcast,
+}: UseDevicePlaybackOptions): string | null {
+    if (!playbackType) return null;
+    const media = {
+        track: currentTrack,
+        audiobook: currentAudiobook,
+        podcast: currentPodcast,
+    }[playbackType];
+    return media ? `${playbackType}:${media.id}` : null;
 }
 
 function hasSavedCopy(trackId: string): boolean {
@@ -69,8 +88,10 @@ function skipUnavailable(
     options: UseDevicePlaybackOptions,
     wantsPlayback: boolean,
 ): void {
-    const { currentTrack, currentPodcast, playQueueIndex } = options;
-    const title = currentTrack?.title ?? currentPodcast?.title;
+    const { currentTrack, currentAudiobook, currentPodcast, playQueueIndex } =
+        options;
+    const title =
+        currentTrack?.title ?? currentPodcast?.title ?? currentAudiobook?.title;
     const name = title ? `"${title}"` : "This title";
     const nextIndex = wantsPlayback ? findNextSaved(options) : null;
     if (nextIndex === null) {
@@ -86,16 +107,25 @@ function skipUnavailable(
 
 /** Starts the current selection again as a new load. */
 function reloadSelection(
-    { refs, currentTrack, setCurrentTrack }: UseDevicePlaybackOptions,
+    options: UseDevicePlaybackOptions,
     wantsPlayback: boolean,
 ): void {
-    if (!currentTrack) return;
+    const { refs, playbackType } = options;
+    const { currentTrack, currentAudiobook, currentPodcast } = options;
+    if (selectionKey(options) === null) return;
     refs.isLoadingRef.current = false;
     refs.lastTrackIdRef.current = null;
     // Resume at the saved position instead of the beginning.
     refs.hasSeenTrackLoadRef.current = false;
     if (wantsPlayback) refs.advancePlayIntentAtMsRef.current = Date.now();
-    setCurrentTrack({ ...currentTrack });
+    // A copy is a new selection for the load effect.
+    if (playbackType === "track" && currentTrack) {
+        options.setCurrentTrack({ ...currentTrack });
+    } else if (playbackType === "audiobook" && currentAudiobook) {
+        options.setCurrentAudiobook({ ...currentAudiobook });
+    } else if (playbackType === "podcast" && currentPodcast) {
+        options.setCurrentPodcast({ ...currentPodcast });
+    }
 }
 
 /**
@@ -104,7 +134,7 @@ function reloadSelection(
  */
 export function useDevicePlayback(options: UseDevicePlaybackOptions) {
     const latest = useRef(options);
-    const waitingTrackIdRef = useRef<string | null>(null);
+    const waitingRef = useRef<string | null>(null);
     const { refs, isPlaying } = options;
     useLayoutEffect(() => {
         latest.current = options;
@@ -117,27 +147,34 @@ export function useDevicePlayback(options: UseDevicePlaybackOptions) {
             const trackId =
                 playbackType === "track" ? (currentTrack?.id ?? null) : null;
             const loadId = refs.loadIdRef.current;
-            waitingTrackIdRef.current = null;
+            waitingRef.current = null;
             deviceFileUrls.hold("current", trackId);
             const startFromServer = () => {
                 if (!isServerUnreachable()) return start();
-                waitingTrackIdRef.current = trackId;
+                waitingRef.current = selectionKey(latest.current);
                 skipUnavailable(
                     latest.current,
                     hasPlayIntent || refs.lastPlayingStateRef.current,
                 );
             };
-            const lookup = trackId ? deviceFileUrls.lookup(trackId) : null;
-            if (lookup?.status === "ready") return start();
-            if (!trackId || lookup?.status !== "pending") {
-                return startFromServer();
-            }
-            void prepareWithDeadline(trackId).then(() => {
-                if (refs.loadIdRef.current !== loadId) return;
-                const isReady =
-                    deviceFileUrls.lookup(trackId).status === "ready";
-                if (isReady) start();
-                else startFromServer();
+            if (!trackId) return startFromServer();
+            const isStale = () => refs.loadIdRef.current !== loadId;
+            const startFromBestSource = () => {
+                const { status } = deviceFileUrls.lookup(trackId);
+                if (status === "ready") return start();
+                if (status === "none") return startFromServer();
+                void prepareWithDeadline(trackId).then(() => {
+                    if (isStale()) return;
+                    const isReady =
+                        deviceFileUrls.lookup(trackId).status === "ready";
+                    if (isReady) start();
+                    else startFromServer();
+                });
+            };
+            const opening = waitForFirstIndex();
+            if (!opening) return startFromBestSource();
+            void opening.then(() => {
+                if (!isStale()) startFromBestSource();
             });
         },
         [refs],
@@ -171,10 +208,9 @@ export function useDevicePlayback(options: UseDevicePlaybackOptions) {
 
     // Play on a waiting selection checks again whether it has a source.
     useEffect(() => {
-        const { currentTrack } = latest.current;
         const isWaiting =
-            waitingTrackIdRef.current !== null &&
-            waitingTrackIdRef.current === currentTrack?.id;
+            waitingRef.current !== null &&
+            waitingRef.current === selectionKey(latest.current);
         if (isPlaying && isWaiting) reloadSelection(latest.current, true);
     }, [isPlaying]);
 

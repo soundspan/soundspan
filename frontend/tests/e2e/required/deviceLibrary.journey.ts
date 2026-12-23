@@ -78,12 +78,32 @@ async function saveAlbum(page: Page): Promise<void> {
 
 /** The worker stores the page in the background after the first save. */
 async function offlinePageIsStored(page: Page): Promise<void> {
-    await expect
-        .poll(() =>
-            page.evaluate(() => caches.has("soundspan-device-shell-index")),
-        )
-        .toBe(true);
+    await expect.poll(() => hasOfflinePage(page)).toBe(true);
 }
+
+const hasOfflinePage = (page: Page) =>
+    page.evaluate(() => caches.has("soundspan-device-shell-index"));
+
+/** Covers arrive after the music, once the worker said that it is safe. */
+const countStoredCovers = (page: Page) =>
+    page.evaluate(
+        () =>
+            new Promise<number>((resolve, reject) => {
+                const opening = indexedDB.open("soundspan-device-library");
+                opening.onerror = () => reject(opening.error);
+                opening.onsuccess = () => {
+                    const count = opening.result
+                        .transaction("artwork")
+                        .objectStore("artwork")
+                        .count();
+                    count.onerror = () => reject(count.error);
+                    count.onsuccess = () => {
+                        opening.result.close();
+                        resolve(count.result);
+                    };
+                };
+            }),
+    );
 
 /** Opens the app in a fresh page of the same browser profile. */
 async function relaunch(context: BrowserContext, page: Page): Promise<Page> {
@@ -138,12 +158,14 @@ test("a saved album plays, seeks and advances after a cold start without a serve
     await signIn(page, server);
     await saveAlbum(page);
     expect(server.parts).toHaveLength(albumTracks.length * partsPerTrack);
+    await expect.poll(() => countStoredCovers(page)).toBe(1);
     await server.stop();
     const offline = await relaunch(context, page);
     await expect(offline).toHaveURL(new RegExp(`${DEVICE_PAGE}$`));
     await expect(offline.getByRole("status")).toContainText(
         "server cannot be reached",
     );
+    await expect(saved(offline).locator('img[src^="blob:"]')).toHaveCount(1);
     await playTrack(offline, opening.title).click();
     await playsFromDevice(offline);
     await offline.getByRole("slider", { name: "Seek" }).press("PageUp");
@@ -238,6 +260,8 @@ test("sign-out keeps saved music locked or removes it", async ({
     await page.getByRole("button", { name: "Log out" }).click();
     await page.getByRole("button", { name: "Remove from this device" }).click();
     await expect(page).toHaveURL(/\/login/);
+    // No account has saved music, so the offline page goes too.
+    await expect.poll(() => hasOfflinePage(page)).toBe(false);
     await signIn(page, server);
     await page.goto(DEVICE_PAGE);
     await expect(page.getByText("No music on this device")).toBeVisible();

@@ -223,6 +223,13 @@ function fileMethods(run: Run) {
                     isMissing: file.isMissing || counts[at] !== file.partCount,
                 }));
             }),
+        hasAnyFile: () =>
+            run(["files"], "readonly", async (transaction) => {
+                const count = await result(
+                    transaction.objectStore("files").count(),
+                );
+                return count > 0;
+            }),
         updateFile: (file: SavedFile) =>
             run(["files"], "readwrite", async (transaction) => {
                 const store = transaction.objectStore("files");
@@ -369,9 +376,14 @@ function playMethods(run: Run) {
                 );
                 return plays.sort((a, b) => a.playedAt - b.playedAt);
             }),
-        putPlay: (play: QueuedPlay) =>
-            run(["plays"], "readwrite", async (transaction) => {
+        putPlay: (play: QueuedPlay, profileId: string) =>
+            run(["profiles", "plays"], "readwrite", async (transaction) => {
+                const profile: DeviceProfile | undefined = await result(
+                    transaction.objectStore("profiles").get(play.scope),
+                );
+                if (profile?.profileId !== profileId) return false;
                 transaction.objectStore("plays").put(play);
+                return true;
             }),
         completePlay: (scope: string, playId: string) =>
             run(["plays"], "readwrite", async (transaction) => {

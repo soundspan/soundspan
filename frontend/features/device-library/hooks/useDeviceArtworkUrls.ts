@@ -10,6 +10,7 @@ const NO_ARTWORK: ReadonlyMap<string, string> = new Map();
 export function useDeviceArtworkUrls(
     scope: string | null,
     fileCount: number,
+    artworkVersion: number,
 ): ReadonlyMap<string, string> {
     const [urls, setUrls] = useState(NO_ARTWORK);
 
@@ -33,8 +34,8 @@ export function useDeviceArtworkUrls(
             setUrls(NO_ARTWORK);
             created.forEach((url) => URL.revokeObjectURL(url));
         };
-        // A new file can bring new artwork.
-    }, [scope, fileCount]);
+        // Covers arrive after their files. Another tab reports only the files.
+    }, [scope, fileCount, artworkVersion]);
 
     return urls;
 }

@@ -11,10 +11,16 @@ const MAX_QUEUED_PLAYS = 5_000;
 const FIRST_RETRY_MS = 5_000;
 const MAX_RETRY_MS = 5 * 60 * 1000;
 
+/** The stored account that a play belongs to. */
+export interface PlayOwner {
+    scope: string;
+    profileId: string;
+}
+
 interface OutboxDependencies {
     storage: DeviceStorage;
-    /** Scope of the open account, or null when nothing is stored. */
-    getScope(): string | null;
+    /** The open account, or null when nothing is stored. */
+    getOwner(): PlayOwner | null;
     isServerUnreachable(): boolean;
     /** Sends one play. The play id makes a repeat harmless. */
     deliver(play: QueuedPlay): Promise<unknown>;
@@ -65,31 +71,42 @@ export class PlayOutbox {
     constructor(private readonly deps: OutboxDependencies) {}
 
     /** Account that owns a play heard right now. Null keeps no plays. */
-    getOwner(): string | null {
-        return this.deps.getScope();
+    getOwner(): PlayOwner | null {
+        return this.deps.getOwner();
     }
 
-    /** Keeps a play for its account, also when that account just locked. */
+    private getScope(): string | null {
+        return this.getOwner()?.scope ?? null;
+    }
+
+    /**
+     * Keeps a play for its account, also when that account just locked. A
+     * listener who deleted the account's music deleted this play too.
+     */
     async add(
-        scope: string,
+        { scope, profileId }: PlayOwner,
         play: HeardPlay,
         completed: boolean,
     ): Promise<void> {
         const { storage } = this.deps;
-        await storage.putPlay({
-            scope,
-            playId: play.playId,
-            playedAt: play.startedAt.getTime(),
-            completed,
-            track: play.track,
-        });
+        const isKept = await storage.putPlay(
+            {
+                scope,
+                playId: play.playId,
+                playedAt: play.startedAt.getTime(),
+                completed,
+                track: play.track,
+            },
+            profileId,
+        );
+        if (!isKept) return;
         await this.enforceLimit(scope);
         this.scheduleRetry();
     }
 
     /** Marks a waiting play as finished. False when it was delivered. */
     async complete(playId: string): Promise<boolean> {
-        const scope = this.deps.getScope();
+        const scope = this.getScope();
         return scope ? this.deps.storage.completePlay(scope, playId) : false;
     }
 
@@ -110,7 +127,7 @@ export class PlayOutbox {
     }
 
     private async deliverAll(): Promise<void> {
-        const scope = this.deps.getScope();
+        const scope = this.getScope();
         if (!scope || this.deps.isServerUnreachable()) return;
         try {
             await this.deps.withLock(scope, () => this.deliverScope(scope));
@@ -128,7 +145,7 @@ export class PlayOutbox {
         let dropped = expired.length;
         for (const play of fresh) {
             // The account can change while a play is on its way.
-            if (this.deps.getScope() !== scope) break;
+            if (this.getScope() !== scope) break;
             const outcome = await this.deliverPlay(play);
             if (outcome === "drop") dropped += 1;
             if (outcome === "stop") break;

@@ -24,7 +24,7 @@ export function findUnsupportedReason(
 /** Reads the capabilities of the running browser. */
 export function readBrowserCapabilities(): BrowserCapabilities {
     return {
-        isSecureContext: window.isSecureContext === true,
+        isSecureContext: globalThis.isSecureContext === true,
         hasIndexedDb: typeof indexedDB !== "undefined",
         hasServiceWorker: "serviceWorker" in navigator,
         hasDigest: typeof crypto?.subtle?.digest === "function",

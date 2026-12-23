@@ -23,7 +23,6 @@ async function setUp(overrides: Partial<DeviceLibraryDependencies> = {}) {
     const storage = new MemoryDeviceStorage();
     await storage.writeProfile(makeProfile());
     const prepared: string[] = [];
-    const contents: boolean[] = [];
     let time = 0;
     const dependencies: DeviceLibraryDependencies = {
         storage,
@@ -33,8 +32,9 @@ async function setUp(overrides: Partial<DeviceLibraryDependencies> = {}) {
                 return makeDescription({ trackId, byteLength: 4 });
             },
             fetchPart: async () => ({ bytes, sha256: "ok" }),
-            fetchArtwork: async () => new Blob(["cover"]),
         },
+        fetchArtwork: async () => new Blob(["cover"]),
+        canFetchArtwork: async () => true,
         digest: async () => "ok",
         createId: () => `id-${++time}`,
         now: () => ++time,
@@ -46,14 +46,13 @@ async function setUp(overrides: Partial<DeviceLibraryDependencies> = {}) {
         requestPersistence: async () => true,
         reconcile: async (files) => files.map(() => "ok"),
         announceChange: () => {},
-        onContentChange: (hasFiles) => contents.push(hasFiles),
         onArtworkFailure: () => {},
         onFailure: () => {},
         ...overrides,
     };
     const library = new DeviceLibrary(dependencies);
     await library.open(SCOPE);
-    return { library, storage, prepared, contents, dependencies };
+    return { library, storage, prepared, dependencies };
 }
 
 /** Waits until no transfer runs or waits in this tab. */
@@ -72,15 +71,113 @@ const ids = (rows: readonly { trackId: string }[]) =>
     rows.map((row) => row.trackId);
 
 test("an album is saved one track at a time and only once", async () => {
-    const { library, prepared, contents } = await setUp();
+    const { library, prepared } = await setUp();
     const album = [makeTrack("one"), makeTrack("two")];
     const outcome = await library.save(album);
     assert.deepEqual(outcome, { status: "queued", count: 2 });
     await settled(library);
     assert.deepEqual(ids(library.getState().files), ["one", "two"]);
     assert.deepEqual(prepared, ["one", "two"]);
-    assert.equal(contents.at(-1), true);
     assert.deepEqual(await library.save(album), { status: "nothingToSave" });
+});
+
+/** Lets background work that no transfer waits for finish. */
+const nextTurn = () => new Promise((resolve) => setImmediate(resolve));
+
+test("music is saved without its cover until the worker is safe", async () => {
+    let isSafe = false;
+    const answer = Promise.withResolvers<void>();
+    const fetched: string[] = [];
+    const { library, storage } = await setUp({
+        canFetchArtwork: async () => {
+            await answer.promise;
+            return isSafe;
+        },
+        fetchArtwork: async (coverId) => {
+            fetched.push(coverId);
+            return new Blob(["cover"]);
+        },
+    });
+    await library.save([makeTrack("one"), makeTrack("two")]);
+    // The worker has not answered yet, and both tracks are complete.
+    await settled(library);
+    assert.deepEqual(ids(library.getState().files), ["one", "two"]);
+    answer.resolve();
+    await nextTurn();
+    assert.deepEqual(fetched, []);
+
+    isSafe = true;
+    library.fillArtwork();
+    await nextTurn();
+    assert.deepEqual(fetched, ["cover"]);
+    assert.equal(await storage.hasArtwork(SCOPE, "cover"), true);
+    assert.equal(library.getState().artworkVersion, 1);
+    library.fillArtwork();
+    await nextTurn();
+    assert.deepEqual(fetched, ["cover"]);
+});
+
+test("a cover that arrives after the account closed is not stored", async () => {
+    const cover = Promise.withResolvers<Blob>();
+    const failures: string[] = [];
+    const { library, storage } = await setUp({
+        fetchArtwork: () => cover.promise,
+        onArtworkFailure: () => failures.push("failure"),
+    });
+    storage.seed({ files: [makeFile()] });
+    await library.refresh();
+    library.fillArtwork();
+    await nextTurn();
+    library.close();
+    await storage.deleteScope(SCOPE);
+    cover.resolve(new Blob(["cover"]));
+    await nextTurn();
+    assert.equal(storage.artwork.size, 0);
+    assert.deepEqual(failures, []);
+});
+
+test("replacing a file does not count it twice against the budget", async () => {
+    // One minute at 320 kbit/s is estimated at 2,400,000 bytes.
+    const track = makeTrack("one", { duration: 60 });
+    const old = makeFile({
+        track,
+        byteLength: 2_400_000,
+        libraryStatus: "changed",
+    });
+    const { library, storage, dependencies } = await setUp({
+        readSpace: async () => null,
+    });
+    dependencies.api.prepare = async () => makeDescription({ byteLength: 4 });
+    storage.seed({ files: [old] });
+    await library.updateSettings({ budgetBytes: 2_400_000 });
+    await library.refresh();
+    // Another quality is another file, and both would stay.
+    const other = await library.save([track], { quality: "medium" });
+    assert.equal(other.status, "overBudget");
+    assert.equal((await library.save([track])).status, "queued");
+    await settled(library);
+    assert.equal(library.getState().files[0].byteLength, 4);
+});
+
+test("the exact size of a replacement is compared without the old file", async () => {
+    const { library, storage, dependencies } = await setUp();
+    dependencies.api.prepare = async () => makeDescription({ byteLength: 4 });
+    storage.seed({
+        files: [
+            makeFile({ byteLength: 4, isMissing: true }),
+            makeFile({ trackId: "kept", byteLength: 4 }),
+        ],
+        transfers: [makeTransfer({ failure: "budget" })],
+    });
+    await library.updateSettings({ budgetBytes: 7 });
+    await library.refresh();
+    await library.retry();
+    await settled(library);
+    assert.equal(library.getState().transfers[0].failure, "budget");
+    await library.updateSettings({ budgetBytes: 8 });
+    await library.retry();
+    await settled(library);
+    assert.deepEqual(library.getState().transfers, []);
 });
 
 test("a save whose estimate exceeds the budget is blocked", async () => {

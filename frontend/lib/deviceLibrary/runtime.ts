@@ -2,11 +2,13 @@ import { api } from "@/lib/api";
 import { frontendLogger } from "@/lib/logger";
 import { DeviceAccess, type AccountMarker } from "./access";
 import { DEVICE_ACCOUNT_KEY } from "./accountKey";
-import { syncAppShell } from "./appShell";
+import { AppShellSync, requestShell } from "./appShell";
 import { isServerUnreachable } from "./connection";
 import { DeviceFileUrls } from "./fileUrls";
+import { FirstIndex } from "./firstIndex";
 import { createIndexedDbStorage } from "./indexedDbStorage";
 import { DeviceLibrary, type DeviceLibraryDependencies } from "./library";
+import { observeFileChanges } from "./observedStorage";
 import { PlayOutbox } from "./playOutbox";
 import {
     findUnsupportedReason,
@@ -14,6 +16,7 @@ import {
     type UnsupportedReason,
 } from "./support";
 import { whileNoUpdate } from "./updateLock";
+import { keepsArtworkPrivate } from "./workerRequest";
 
 /**
  * Composition of the device library for the browser. Modules with decisions
@@ -25,16 +28,46 @@ const CHANNEL_NAME = "soundspan-device-library";
 /** Artwork requests have this size on the device page and in the player. */
 const ARTWORK_SIZE_PX = 640;
 
-const storage = createIndexedDbStorage();
+const database = createIndexedDbStorage();
+const storage = observeFileChanges(database, () => void appShell?.refresh());
+
+type ChannelMessage = "changed" | "shell";
 
 function createChannel(): BroadcastChannel | null {
     if (typeof BroadcastChannel === "undefined") return null;
     const channel = new BroadcastChannel(CHANNEL_NAME);
-    channel.onmessage = () => void deviceLibrary.refresh().catch(() => {});
+    channel.onmessage = ({ data }: MessageEvent<ChannelMessage>) => {
+        if (data === "shell") void appShell?.followOtherTab();
+        else void deviceLibrary.refresh().catch(() => {});
+    };
     return channel;
 }
 
 let channel: BroadcastChannel | null = null;
+
+function createAppShell(): AppShellSync | null {
+    if (typeof navigator === "undefined" || !navigator.serviceWorker) {
+        return null;
+    }
+    const shell = new AppShellSync({
+        hasFiles: () => database.hasAnyFile(),
+        request: requestShell,
+        schedule: (work, delayMs) => {
+            const timer = setTimeout(work, delayMs);
+            return () => clearTimeout(timer);
+        },
+        announce: () => channel?.postMessage("shell"),
+        onFailure: () => log.warn("The offline page could not be checked"),
+    });
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+        shell.resync();
+        // The previous worker may have been unsafe for artwork.
+        deviceLibrary.fillArtwork();
+    });
+    return shell;
+}
+
+const appShell = createAppShell();
 
 async function digest(bytes: ArrayBuffer): Promise<string> {
     const hash = await crypto.subtle.digest("SHA-256", bytes);
@@ -83,12 +116,13 @@ const libraryDependencies: DeviceLibraryDependencies = {
             api.prepareDeviceFile(trackId, quality, signal),
         fetchPart: (file, index, signal) =>
             api.getDeviceFilePart(file, index, signal),
-        fetchArtwork: (coverId, signal) =>
-            api.getDeviceArtwork(
-                api.getCoverArtUrl(coverId, ARTWORK_SIZE_PX, false),
-                signal,
-            ),
     },
+    fetchArtwork: (coverId, signal) =>
+        api.getDeviceArtwork(
+            api.getCoverArtUrl(coverId, ARTWORK_SIZE_PX, false),
+            signal,
+        ),
+    canFetchArtwork: keepsArtworkPrivate,
     digest,
     createId: () => crypto.randomUUID(),
     now: () => Date.now(),
@@ -113,7 +147,6 @@ const libraryDependencies: DeviceLibraryDependencies = {
             })),
         ),
     announceChange: () => channel?.postMessage("changed"),
-    onContentChange: syncAppShell,
     onArtworkFailure: () => log.warn("Artwork could not be saved"),
     onFailure: (operation, reason) =>
         log.warn("Device library operation failed", { operation, reason }),
@@ -133,8 +166,19 @@ export async function sweepDeviceStorage(): Promise<void> {
     await storage.sweep(Date.now());
 }
 
+const firstIndex = new FirstIndex(
+    deviceLibrary,
+    () => getUnsupportedReason() === null,
+);
+
+/** Waits a moment for the first list of saved files. Null when it is known. */
+export function waitForFirstIndex(): Promise<void> | null {
+    return firstIndex.wait();
+}
+
 /** Locks the saved music of this tab. It deletes nothing. */
 export function closeDeviceLibrary(): void {
+    firstIndex.reset();
     deviceFileUrls.close();
     deviceLibrary.close();
 }
@@ -165,6 +209,7 @@ export const deviceAccess = new DeviceAccess({
     storage,
     marker: accountMarker,
     now: () => Date.now(),
+    createId: () => crypto.randomUUID(),
     hasSession: () => Boolean(api.getToken?.()),
     readServer: () => api.getServerIdentity(),
 });
@@ -184,9 +229,11 @@ export function onDroppedPlays(listener: (count: number) => void): () => void {
 /** Plays that wait for the server. */
 export const playOutbox = new PlayOutbox({
     storage,
-    getScope: () => {
-        const { phase, scope } = deviceLibrary.getState();
-        return phase === "ready" ? scope : null;
+    getOwner: () => {
+        const { phase, scope, profileId } = deviceLibrary.getState();
+        return phase === "ready" && scope && profileId
+            ? { scope, profileId }
+            : null;
     },
     isServerUnreachable,
     deliver: ({ playId, playedAt, completed, track }) =>

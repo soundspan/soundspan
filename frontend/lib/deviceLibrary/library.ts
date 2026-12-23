@@ -1,4 +1,5 @@
 import type { Track } from "@/lib/audio-state-context";
+import { ArtworkFiller, type ArtworkDependencies } from "./artworkFiller";
 import {
     estimateBytes,
     estimatePendingBytes,
@@ -6,6 +7,7 @@ import {
     stopsQueue,
     sumBytes,
     toFailureReason,
+    withoutReplaced,
 } from "./transferPolicy";
 import { transferTrack, type TransferDependencies } from "./transferRunner";
 import {
@@ -37,6 +39,8 @@ export interface ActiveTransfer {
 export interface DeviceLibraryState {
     phase: "closed" | "opening" | "ready" | "failed";
     scope: string | null;
+    /** Names the stored account. Null until its profile was read. */
+    profileId: string | null;
     files: readonly SavedFile[];
     transfers: readonly DeviceTransfer[];
     active: ActiveTransfer | null;
@@ -44,6 +48,8 @@ export interface DeviceLibraryState {
     /** Null until the browser answered. */
     isPersistent: boolean | null;
     space: { usageBytes: number; quotaBytes: number } | null;
+    /** Grows when covers were saved. */
+    artworkVersion: number;
 }
 
 export interface SaveOptions {
@@ -62,10 +68,11 @@ export type SaveOutcome =
 
 type TransferWork = Pick<
     TransferDependencies,
-    "api" | "digest" | "createId" | "now" | "wait" | "onArtworkFailure"
+    "api" | "digest" | "createId" | "now" | "wait"
 >;
 
-export interface DeviceLibraryDependencies extends TransferWork {
+export interface DeviceLibraryDependencies
+    extends TransferWork, ArtworkDependencies {
     storage: DeviceStorage;
     isServerUnreachable(): boolean;
     /** Runs work while no other tab of the scope transfers. */
@@ -80,20 +87,20 @@ export interface DeviceLibraryDependencies extends TransferWork {
     reconcile(files: readonly SavedFile[]): Promise<LibraryStatus[]>;
     /** Tells other tabs that stored records changed. */
     announceChange(): void;
-    /** Called after each change with whether any file is saved. */
-    onContentChange(hasFiles: boolean): void;
     onFailure(operation: string, reason: string): void;
 }
 
 const CLOSED: DeviceLibraryState = {
     phase: "closed",
     scope: null,
+    profileId: null,
     files: [],
     transfers: [],
     active: null,
     settings: null,
     isPersistent: null,
     space: null,
+    artworkVersion: 0,
 };
 
 /** Text form of a key, for lists and comparisons. */
@@ -114,7 +121,11 @@ export class DeviceLibrary {
     /** Failures that a full device could not store. */
     private readonly unsavedFailures = new Map<string, TransferFailureReason>();
 
-    constructor(private readonly deps: DeviceLibraryDependencies) {}
+    private readonly artwork: ArtworkFiller;
+
+    constructor(private readonly deps: DeviceLibraryDependencies) {
+        this.artwork = new ArtworkFiller(deps);
+    }
 
     getState = (): DeviceLibraryState => this.state;
 
@@ -178,6 +189,7 @@ export class DeviceLibrary {
         if (session.signal.aborted) return;
         if (!profile) throw new Error("Device profile is missing");
         this.publish({
+            profileId: profile.profileId,
             settings: {
                 budgetBytes: profile.budgetBytes,
                 quality: profile.quality,
@@ -189,7 +201,6 @@ export class DeviceLibrary {
             space,
             isPersistent: persistent,
         });
-        this.deps.onContentChange(files.length > 0);
     }
 
     private withFailure(transfer: DeviceTransfer): DeviceTransfer {
@@ -208,6 +219,7 @@ export class DeviceLibrary {
         options: SaveOptions = {},
     ): Promise<SaveOutcome> {
         const { scope, files, transfers, settings } = this.state;
+        const { session } = this;
         const quality = options.quality ?? settings?.quality;
         if (!scope || !settings || !quality) return { status: "closed" };
         const selected = selectTracksToSave(tracks, files, transfers);
@@ -216,10 +228,14 @@ export class DeviceLibrary {
             (sum, track) => sum + estimateBytes(track, quality),
             0,
         );
+        const kept = withoutReplaced(files, [
+            ...transfers,
+            ...selected.map(({ id }) => ({ scope, trackId: id, quality })),
+        ]);
         const availableBytes = Math.max(
             0,
             settings.budgetBytes -
-                sumBytes(files) -
+                sumBytes(kept) -
                 estimatePendingBytes(transfers),
         );
         if (neededBytes > availableBytes) {
@@ -230,6 +246,8 @@ export class DeviceLibrary {
                 isPersistent: await this.deps.requestPersistence(),
             });
         }
+        // The question above can outlast the account.
+        if (this.session !== session) return { status: "closed" };
         const addedAt = this.deps.now();
         await this.deps.storage.addTransfers(
             selected.map((track, at) => ({
@@ -284,9 +302,20 @@ export class DeviceLibrary {
 
     /** Continues after a lost connection. Other failures need a decision. */
     async resume(): Promise<void> {
+        this.fillArtwork();
         await this.retry(
             this.state.transfers.filter(({ failure }) => failure === "network"),
         );
+    }
+
+    /** Fetches missing covers in the background. Music never waits for it. */
+    fillArtwork(): void {
+        const { scope, files } = this.state;
+        const signal = this.session?.signal;
+        if (!scope || !signal || this.deps.isServerUnreachable()) return;
+        const onSaved = () =>
+            this.publish({ artworkVersion: this.state.artworkVersion + 1 });
+        void this.artwork.fill({ scope, files, signal, onSaved });
     }
 
     async remove(keys: readonly DeviceFileKey[]): Promise<void> {
@@ -298,9 +327,10 @@ export class DeviceLibrary {
         change: Partial<Pick<DeviceProfile, "budgetBytes" | "quality">>,
     ): Promise<void> {
         const { scope } = this.state;
+        const { session } = this;
         if (!scope) return;
         const profile = await this.deps.storage.readProfile(scope);
-        if (!profile) return;
+        if (!profile || this.session !== session) return;
         const { budgetBytes, quality } = { ...profile, ...change };
         await this.deps.storage.writeProfile({
             ...profile,
@@ -391,7 +421,9 @@ export class DeviceLibrary {
             transfer = this.nextTransfer()
         ) {
             await this.runTransfer(transfer, signal);
-            if (!signal.aborted) await this.changed();
+            if (signal.aborted) return;
+            await this.changed();
+            this.fillArtwork();
         }
     }
 
@@ -405,7 +437,7 @@ export class DeviceLibrary {
         try {
             await transferTrack(
                 transfer,
-                this.transferDependencies(key),
+                this.transferDependencies(transfer),
                 controller.signal,
             );
         } catch (error) {
@@ -419,7 +451,10 @@ export class DeviceLibrary {
         }
     }
 
-    private transferDependencies(key: string): TransferDependencies {
+    private transferDependencies(
+        transfer: DeviceTransfer,
+    ): TransferDependencies {
+        const key = toKeyText(transfer);
         return {
             ...this.deps,
             onProgress: (receivedBytes, totalBytes) =>
@@ -427,7 +462,9 @@ export class DeviceLibrary {
             readLimits: async () => {
                 const space = await this.deps.readSpace();
                 return {
-                    usedBytes: sumBytes(this.state.files),
+                    usedBytes: sumBytes(
+                        withoutReplaced(this.state.files, [transfer]),
+                    ),
                     budgetBytes: this.state.settings?.budgetBytes ?? 0,
                     freeBytes: space
                         ? space.quotaBytes - space.usageBytes

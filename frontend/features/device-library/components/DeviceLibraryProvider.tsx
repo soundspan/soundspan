@@ -144,8 +144,8 @@ function useSignOutChoice() {
 /** Runs the device library for the whole app and shares its artwork. */
 export function DeviceLibraryProvider({ children }: { children: ReactNode }) {
     const { isOfflineLibrary } = useAuth();
-    const { scope, files } = useDeviceLibrary();
-    const artwork = useDeviceArtworkUrls(scope, files.length);
+    const { scope, files, artworkVersion } = useDeviceLibrary();
+    const artwork = useDeviceArtworkUrls(scope, files.length, artworkVersion);
     const { question, confirmSignOut, choose } = useSignOutChoice();
     useConfirmedAccount();
     useDroppedPlayNotice();

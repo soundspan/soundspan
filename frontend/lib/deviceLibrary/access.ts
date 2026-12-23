@@ -35,6 +35,7 @@ interface AccessDependencies {
     storage: DeviceStorage;
     marker: AccountMarker;
     now(): number;
+    createId(): string;
     /** True while the browser holds a session that the server may confirm. */
     hasSession(): boolean;
     /** The server that this page talks to. */
@@ -45,9 +46,11 @@ function createProfile(
     scope: string,
     { id, username, displayName, role }: DeviceUser,
     checkedAt: number,
+    profileId: string,
 ): DeviceProfile {
     return {
         scope,
+        profileId,
         user: { id, username, displayName, role },
         checkedAt,
         rejectedAt: null,
@@ -108,11 +111,15 @@ export class DeviceAccess {
     /** Records that the server just confirmed this account. */
     async confirm(scope: DeviceScope, user: DeviceUser): Promise<string> {
         const key = toScopeKey(scope);
-        const { storage, marker, now } = this.deps;
+        const { storage, marker, now, createId } = this.deps;
         this.replace(key);
+        const { generation } = this;
         marker.write(key);
         const known = await storage.readProfile(key);
-        const profile = createProfile(key, user, now());
+        // A sign-out in between may have deleted this account.
+        if (generation !== this.generation) return key;
+        const profileId = known?.profileId ?? createId();
+        const profile = createProfile(key, user, now(), profileId);
         try {
             await storage.writeProfile({
                 ...profile,

@@ -6,10 +6,15 @@ import {
     PlayOutbox,
 } from "../../lib/deviceLibrary/playOutbox";
 import type { QueuedPlay } from "../../lib/deviceLibrary/types";
-import { MemoryDeviceStorage, SCOPE } from "../fixtures/deviceLibrary";
+import {
+    makeProfile,
+    MemoryDeviceStorage,
+    SCOPE,
+} from "../fixtures/deviceLibrary";
 
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = 100 * DAY;
+const OWNER = { scope: SCOPE, profileId: "profile" };
 const httpError = (status: number) =>
     Object.assign(new Error(`HTTP ${status}`), { status });
 const rejection = () =>
@@ -22,6 +27,7 @@ const heard = (playId: string, ageMs = 0): HeardPlay => ({
 
 function setUp() {
     const storage = new MemoryDeviceStorage();
+    storage.profiles.set(SCOPE, makeProfile());
     const server = new Map<string, boolean>();
     const log: string[] = [];
     const context = {
@@ -40,7 +46,8 @@ function setUp() {
     };
     const outbox = new PlayOutbox({
         storage,
-        getScope: () => context.scope,
+        getOwner: () =>
+            context.scope ? { ...OWNER, scope: context.scope } : null,
         isServerUnreachable: () => context.isOffline,
         deliver: (play) => context.deliver(play),
         withLock: (_scope, work) => work(),
@@ -55,8 +62,8 @@ function setUp() {
 test("offline plays are sent once, in order, even when delivery repeats", async () => {
     const context = setUp();
     const { outbox, server, log, storage } = context;
-    await outbox.add(SCOPE, heard("second", 1_000), false);
-    await outbox.add(SCOPE, heard("first", 2_000), true);
+    await outbox.add(OWNER, heard("second", 1_000), false);
+    await outbox.add(OWNER, heard("first", 2_000), true);
     assert.equal(await outbox.complete("second"), true);
     await outbox.flush();
     assert.deepEqual(log, []);
@@ -72,8 +79,8 @@ test("offline plays are sent once, in order, even when delivery repeats", async 
 test("a response that got lost does not lose or double a play", async () => {
     const context = setUp();
     const { outbox, server, storage, deliver } = context;
-    await outbox.add(SCOPE, heard("one"), false);
-    await outbox.add(SCOPE, heard("two"), false);
+    await outbox.add(OWNER, heard("one"), false);
+    await outbox.add(OWNER, heard("two"), false);
     context.isOffline = false;
     context.deliver = async (play) => {
         await deliver(play);
@@ -91,7 +98,7 @@ test("a response that got lost does not lose or double a play", async () => {
 test("a play that finishes during its delivery is sent again as finished", async () => {
     const context = setUp();
     const { outbox, server, deliver } = context;
-    await outbox.add(SCOPE, heard("one"), false);
+    await outbox.add(OWNER, heard("one"), false);
     context.isOffline = false;
     context.deliver = async (play) => {
         context.deliver = deliver;
@@ -108,9 +115,9 @@ test("a play that finishes during its delivery is sent again as finished", async
 test("old and refused plays are dropped with a notice", async () => {
     const context = setUp();
     const { outbox, deliver, storage, server } = context;
-    await outbox.add(SCOPE, heard("old", 31 * DAY), true);
-    await outbox.add(SCOPE, heard("refused", 2), true);
-    await outbox.add(SCOPE, heard("fine", 1), true);
+    await outbox.add(OWNER, heard("old", 31 * DAY), true);
+    await outbox.add(OWNER, heard("refused", 2), true);
+    await outbox.add(OWNER, heard("fine", 1), true);
     context.isOffline = false;
     context.deliver = async (play) => {
         if (play.playId === "refused") throw httpError(404);
@@ -124,7 +131,7 @@ test("old and refused plays are dropped with a notice", async () => {
 
 test("a rejected session keeps the plays for the next sign-in", async () => {
     const context = setUp();
-    await context.outbox.add(SCOPE, heard("one"), true);
+    await context.outbox.add(OWNER, heard("one"), true);
     context.isOffline = false;
     context.deliver = async () => {
         throw rejection();
@@ -205,6 +212,27 @@ test("a play that meets a rejection waits for its own account", async () => {
     context.scope = SCOPE;
     await context.outbox.flush();
     assert.equal(context.server.get("one"), true);
+});
+
+test("a late play cannot return after its account was deleted", async () => {
+    const context = setUp();
+    context.isOffline = false;
+    const { storage, outbox } = context;
+    const { transport, failWith } = setUpTransport(context);
+    failWith(new TypeError("Failed to fetch"));
+    const beforeSignIn = transport.recordCompleted(heard("one"));
+    await storage.deleteScope(SCOPE);
+    await beforeSignIn;
+    assert.equal(storage.plays.size, 0);
+
+    // A new sign-in creates the same scope again, but not the same account data.
+    const afterSignIn = transport.recordCompleted(heard("two"));
+    storage.profiles.set(SCOPE, makeProfile({ profileId: "next" }));
+    await afterSignIn;
+    assert.equal(storage.plays.size, 0);
+    assert.equal(context.scheduled.length, 0);
+    await outbox.flush();
+    assert.equal(context.server.size, 0);
 });
 
 test("without a device library failures stay with the recorder", async () => {

@@ -3,6 +3,7 @@ import { isRemoteTrack } from "@/lib/trackRef";
 import { DeviceStorageFullError } from "./storage";
 import type {
     DeviceFileDescription,
+    DeviceFileKey,
     DeviceQuality,
     DeviceTransfer,
     SavedFile,
@@ -50,6 +51,24 @@ export function estimateBytes(track: Track, quality: DeviceQuality): number {
 /** Adds up the space that saved files use. */
 export function sumBytes(files: readonly { byteLength: number }[]): number {
     return files.reduce((sum, file) => sum + file.byteLength, 0);
+}
+
+/**
+ * Files that stay after these saves. A save replaces only the file with the
+ * same track and quality, so the budget must not count both.
+ */
+export function withoutReplaced(
+    files: readonly SavedFile[],
+    saves: readonly DeviceFileKey[],
+): SavedFile[] {
+    const isReplaced = (file: SavedFile) =>
+        saves.some(
+            ({ scope, trackId, quality }) =>
+                file.scope === scope &&
+                file.trackId === trackId &&
+                file.quality === quality,
+        );
+    return files.filter((file) => !isReplaced(file));
 }
 
 function statusOf(error: unknown): number | null {

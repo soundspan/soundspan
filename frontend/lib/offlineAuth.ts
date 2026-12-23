@@ -61,12 +61,29 @@ export async function lockRejectedAccount(): Promise<void> {
     }
 }
 
-/** Ends access to saved music. It deletes nothing unless told to. */
-export async function endDeviceSession(removeFiles: boolean): Promise<void> {
+/** A blocked storage never answers, and the listener must learn about it. */
+const REMOVAL_TIMEOUT_MS = 15_000;
+
+/**
+ * Ends access to saved music. It deletes nothing unless told to. False when
+ * music that should be gone can still be on this device.
+ */
+export async function endDeviceSession(removeFiles: boolean): Promise<boolean> {
     closeDeviceLibrary();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<never>((_, reject) => {
+        timer = setTimeout(
+            () => reject(new Error("Storage does not answer")),
+            REMOVAL_TIMEOUT_MS,
+        );
+    });
     try {
-        await deviceAccess.signOut(removeFiles);
+        await Promise.race([deviceAccess.signOut(removeFiles), deadline]);
+        return true;
     } catch {
         log.error("Saved music could not be removed at sign-out");
+        return !removeFiles;
+    } finally {
+        clearTimeout(timer);
     }
 }

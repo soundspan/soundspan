@@ -26,6 +26,7 @@ import { useToast } from "@/lib/toast-context";
 import { EqBars } from "@/components/ui/EqBars";
 import Image from "next/image";
 import { MOBILE_QUICK_LINKS } from "./socialNavigation";
+import { showSignOutResult } from "@/features/device-library/deviceActions";
 import { useConfirmSignOut } from "@/features/device-library/deviceLibraryContext";
 import { DEVICE_LIBRARY_PATH } from "@/lib/deviceLibrary/accountKey";
 import { NavCountBadge } from "./NavCountBadge";
@@ -82,8 +83,9 @@ export function MobileSidebar({
         try {
             const choice = await confirmSignOut();
             if (!choice) return;
-            await logout({ removeDeviceFiles: choice === "remove" });
-            toast.success("Logged out successfully");
+            showSignOutResult(
+                await logout({ removeDeviceFiles: choice === "remove" }),
+            );
             onClose();
         } catch (error) {
             sharedFrontendLogger.error("Logout error:", error);

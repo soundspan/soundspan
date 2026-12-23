@@ -46,7 +46,6 @@ function setUp(overrides: Partial<TransferDependencies["api"]> = {}) {
                 const bytes = audio.slice(start, start + PART_SIZE).buffer;
                 return { bytes, sha256: await digest(bytes) };
             },
-            fetchArtwork: async () => new Blob(["cover"]),
             ...overrides,
         },
         digest,
@@ -55,7 +54,6 @@ function setUp(overrides: Partial<TransferDependencies["api"]> = {}) {
         wait: async (delayMs) => void waits.push(delayMs),
         readLimits: async () => limits,
         onProgress: () => {},
-        onArtworkFailure: () => {},
     };
     const controller = new AbortController();
     const run = () => transferTrack(transfer, dependencies, controller.signal);
@@ -74,7 +72,6 @@ test("a verified transfer becomes one playable file", async () => {
     const blob = await storage.readFile(file);
     assert.deepEqual(new Uint8Array(await blob!.arrayBuffer()), audio);
     assert.equal(storage.transfers.size, 0);
-    assert.equal(await storage.hasArtwork(SCOPE, "cover"), true);
 });
 
 test("a stopped transfer continues with the missing parts only", async () => {
@@ -175,16 +172,6 @@ test("a long encode is awaited through repeated proxy timeouts", async () => {
     });
     await context.run();
     assert.equal(calls, 6);
-});
-
-test("missing artwork does not fail the music", async () => {
-    const context = setUp({
-        fetchArtwork: async () => {
-            throw httpError(404);
-        },
-    });
-    await context.run();
-    assert.equal((await saved(context.storage)).length, 1);
 });
 
 test("failures map to reasons that a listener can act on", () => {

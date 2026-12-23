@@ -51,8 +51,11 @@ interface AuthContextType {
         password: string,
         token?: string,
     ) => Promise<void>;
-    /** Signs out. Saved music stays locked unless the listener removes it. */
-    logout: (options?: { removeDeviceFiles?: boolean }) => Promise<void>;
+    /**
+     * Signs out. Saved music stays locked unless the listener removes it. The
+     * sign-out always completes. False when that removal failed.
+     */
+    logout: (options?: { removeDeviceFiles?: boolean }) => Promise<boolean>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -93,6 +96,7 @@ type Connection = "online" | "offline" | "locked";
 /** A server that hangs must not keep saved music locked for long. */
 const OFFLINE_UNLOCK_DELAY_MS = 5_000;
 const RECONNECT_INTERVAL_MS = 30_000;
+/** Browsers fire a longer timer at once. */
 const MAX_TIMER_MS = 2_147_483_647;
 
 /**
@@ -100,20 +104,28 @@ const MAX_TIMER_MS = 2_147_483_647;
  * offline access ends.
  */
 function useOfflineSession(
-    remainingMs: number | null,
+    expiresAt: number | null,
     onReconnect: () => void,
     onExpired: () => void,
 ) {
     useEffect(() => {
-        if (remainingMs === null) return;
+        if (expiresAt === null) return;
         const onVisible = () => {
-            if (!document.hidden) onReconnect();
+            // Timers can stand still while the device sleeps.
+            if (Date.now() >= expiresAt) onExpired();
+            else if (!document.hidden) onReconnect();
         };
         const interval = setInterval(onVisible, RECONNECT_INTERVAL_MS);
-        const expiry = setTimeout(
-            onExpired,
-            Math.min(remainingMs, MAX_TIMER_MS),
-        );
+        let expiry: ReturnType<typeof setTimeout>;
+        const waitForExpiry = () => {
+            const remainingMs = expiresAt - Date.now();
+            if (remainingMs <= 0) return onExpired();
+            expiry = setTimeout(
+                waitForExpiry,
+                Math.min(remainingMs, MAX_TIMER_MS),
+            );
+        };
+        waitForExpiry();
         window.addEventListener("online", onReconnect);
         document.addEventListener("visibilitychange", onVisible);
         return () => {
@@ -122,7 +134,7 @@ function useOfflineSession(
             window.removeEventListener("online", onReconnect);
             document.removeEventListener("visibilitychange", onVisible);
         };
-    }, [remainingMs, onReconnect, onExpired]);
+    }, [expiresAt, onReconnect, onExpired]);
 }
 
 /**
@@ -131,7 +143,7 @@ function useOfflineSession(
 export function AuthProvider({ children }: { children: ReactNode }) {
     const [isAuthenticated, setIsAuthenticated] = useState(false);
     const [connection, setConnection] = useState<Connection>("online");
-    const [offlineMs, setOfflineMs] = useState<number | null>(null);
+    const [offlineUntil, setOfflineUntil] = useState<number | null>(null);
     const [user, setUser] = useState<User | null>(null);
     const [isLoading, setIsLoading] = useState(true);
     const router = useRouter();
@@ -149,7 +161,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (signal.aborted || !account?.isCurrent()) return false;
         setOfflineLibrary(true);
         setUser(account.user);
-        setOfflineMs(account.remainingMs);
+        setOfflineUntil(Date.now() + account.remainingMs);
         setConnection("offline");
         setIsLoading(false);
         return true;
@@ -157,7 +169,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const leaveOffline = useCallback((next: Connection) => {
         setOfflineLibrary(false);
-        setOfflineMs(null);
+        setOfflineUntil(null);
         setConnection(next);
     }, []);
 
@@ -297,7 +309,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setConnection("locked");
     }, [clearLocalUser]);
 
-    useOfflineSession(offlineMs, reconnect, expireOffline);
+    useOfflineSession(offlineUntil, reconnect, expireOffline);
 
     const logout = useCallback(
         async ({ removeDeviceFiles = false } = {}) => {
@@ -307,7 +319,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             finishStartup();
             clearLocalUser();
             router.push("/login");
-            await deviceSession;
+            const isMusicSettled = await deviceSession;
             try {
                 await pending;
             } catch {
@@ -317,6 +329,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                         "Local sign-out completed without server acknowledgement",
                     );
             }
+            return isMusicSettled;
         },
         [router, clearLocalUser, finishStartup],
     );

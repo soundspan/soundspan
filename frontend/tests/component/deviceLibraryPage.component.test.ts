@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import { after, afterEach, beforeEach, mock, test } from "node:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import React, { act } from "react";
@@ -27,8 +28,9 @@ const library = new DeviceLibrary({
             throw new Error("No transfer runs in this suite");
         },
         fetchPart: async () => ({ bytes: new ArrayBuffer(0), sha256: null }),
-        fetchArtwork: async () => new Blob(),
     },
+    fetchArtwork: async () => new Blob(),
+    canFetchArtwork: async () => true,
     digest: async () => "",
     createId: () => "id",
     now: () => 1,
@@ -40,7 +42,6 @@ const library = new DeviceLibrary({
     requestPersistence: async () => false,
     reconcile: async (files) => files.map(() => "ok"),
     announceChange: () => {},
-    onContentChange: () => {},
     onArtworkFailure: () => {},
     onFailure: () => {},
 });
@@ -229,4 +230,25 @@ test("sign-out asks about saved music and accepts every answer", async () => {
         "Keep for my next sign-in",
         "Keep for my next sign-in",
     ]);
+});
+
+test("a failed removal names what the listener can do", async (t) => {
+    // The components load the CommonJS build, which module mocks miss.
+    const { toast } = createRequire(import.meta.url)(
+        "sonner",
+    ) as typeof import("sonner");
+    const { showSignOutResult } =
+        await import("../../features/device-library/deviceActions");
+    const success = t.mock.method(toast, "success", () => 1);
+    const warning = t.mock.method(toast, "warning", () => 1);
+    showSignOutResult(false);
+    assert.equal(success.mock.callCount(), 0);
+    const [, options] = warning.mock.calls[0].arguments as unknown as [
+        string,
+        { description: string },
+    ];
+    assert.match(options.description, /Clear the site data/);
+    showSignOutResult(true);
+    assert.equal(success.mock.callCount(), 1);
+    assert.equal(warning.mock.callCount(), 1);
 });

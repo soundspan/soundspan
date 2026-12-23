@@ -31,6 +31,7 @@ let pathname = "/library";
 let now = 100 * DAY;
 let openLibrary: () => Promise<void> = async () => {};
 let storage = new MemoryDeviceStorage();
+let removal: () => Promise<void> = async () => {};
 const marker = {
     read: () => localStorage.getItem("soundspan_device_account"),
     write: (scope: string) =>
@@ -61,7 +62,10 @@ mock.module("@/lib/deviceLibrary/runtime", {
             unlock: (open: (scope: string) => Promise<void>) =>
                 access.unlock(open),
             reject: () => access.reject(),
-            signOut: async (remove: boolean) => events.push(`remove ${remove}`),
+            signOut: async (remove: boolean) => {
+                events.push(`remove ${remove}`);
+                await removal();
+            },
         },
     },
 });
@@ -78,6 +82,7 @@ beforeEach(async () => {
     pathname = "/library";
     now = 100 * DAY;
     openLibrary = async () => {};
+    removal = async () => {};
     storage = new MemoryDeviceStorage().seed({
         files: [makeFile({ scope: SCOPE })],
     });
@@ -92,6 +97,7 @@ beforeEach(async () => {
         storage,
         marker,
         now: () => now,
+        createId: () => "profile",
         hasSession: () => Boolean(api.getToken()),
         readServer: () => api.getServerIdentity(),
     });
@@ -263,8 +269,8 @@ test("a rejection on reconnect locks saved music", async () => {
 });
 
 test("offline access ends while the app stays open", async (t) => {
-    t.mock.timers.enable({ apis: ["setTimeout"] });
     now += 30 * DAY - 60_000;
+    t.mock.timers.enable({ apis: ["setTimeout", "Date"], now });
     check = async () => {
         throw offline();
     };
@@ -273,6 +279,51 @@ test("offline access ends while the app stays open", async (t) => {
     await act(async () => t.mock.timers.tick(60_000));
     assert.deepEqual(mode(), { ...LOCKED_OUT, isOfflineLocked: true });
     assert.equal(events.at(-1), "close");
+});
+
+test("offline access lasts longer than the longest browser timer", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout", "Date"], now });
+    check = async () => {
+        throw offline();
+    };
+    await launch();
+    // Advance in steps, because one tick runs only the timers that exist.
+    const passDays = async (days: number) => {
+        for (let day = 0; day < days; day += 1) {
+            await act(async () => t.mock.timers.tick(DAY));
+        }
+    };
+    await passDays(29);
+    assert.deepEqual(mode(), OFFLINE);
+    await passDays(1);
+    assert.deepEqual(mode(), { ...LOCKED_OUT, isOfflineLocked: true });
+});
+
+test("a failed removal still signs out and is reported", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    check = async () => alice;
+    mock.method(api, "logout", async () => undefined);
+    const blocked = new Promise<void>(() => {});
+    const refused = () => Promise.reject(new Error("Storage failed"));
+    for (const [fail, removeDeviceFiles, isSettled] of [
+        [refused, true, false],
+        [refused, false, true],
+        [() => blocked, true, false],
+    ] as const) {
+        removal = fail;
+        await launch();
+        let result: boolean | undefined;
+        await act(async () => {
+            void auth
+                .logout({ removeDeviceFiles })
+                .then((settled) => (result = settled));
+        });
+        assert.deepEqual(mode(), LOCKED_OUT);
+        await act(async () => t.mock.timers.tick(15_000));
+        assert.equal(result, isSettled);
+        await act(async () => root.unmount());
+    }
+    await launch();
 });
 
 test("sign-out applies the choice about saved music", async () => {

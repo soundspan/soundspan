@@ -34,6 +34,8 @@ export interface DeviceStorage {
     writeProfile(profile: DeviceProfile): Promise<void>;
 
     listFiles(scope: string): Promise<SavedFile[]>;
+    /** True when any account on this device has a saved file. */
+    hasAnyFile(): Promise<boolean>;
     updateFile(file: SavedFile): Promise<void>;
     deleteFiles(keys: readonly DeviceFileKey[]): Promise<void>;
     /** Joins the parts of a file. Null when the browser lost one of them. */
@@ -70,7 +72,12 @@ export interface DeviceStorage {
     listArtwork(scope: string): Promise<Map<string, Blob>>;
 
     listPlays(scope: string): Promise<QueuedPlay[]>;
-    putPlay(play: QueuedPlay): Promise<void>;
+    /**
+     * Keeps a play while the profile that owned it still exists. The check and
+     * the write share one transaction, so a late play cannot bring back data
+     * of a deleted account. False when it was not kept.
+     */
+    putPlay(play: QueuedPlay, profileId: string): Promise<boolean>;
     /** Marks a waiting play as finished. False when it does not wait. */
     completePlay(scope: string, playId: string): Promise<boolean>;
     /** Deletes a delivered play. False when it changed since it was read. */

@@ -1,3 +1,5 @@
+import { askWorker } from "./workerRequest";
+
 /**
  * Keeps the service worker's offline page in step with saved music. The
  * worker owns the cached files. A request counts only after the worker
@@ -7,102 +9,100 @@
 const RETRY_DELAYS_MS = [5_000, 30_000, 2 * 60_000, 10 * 60_000];
 
 interface AppShellDependencies {
+    /** Whether any account on this device has saved music. */
+    hasFiles(): Promise<boolean>;
     /** Asks the active worker. False when it failed or did not answer. */
     request(shouldKeep: boolean): Promise<boolean>;
     schedule(work: () => void, delayMs: number): () => void;
+    /** Tells other tabs that this tab gave the worker another request. */
+    announce(): void;
+    onFailure(): void;
 }
 
-/** Repeats the current request until the worker confirms it. */
+/**
+ * Owns the state that the worker should have. Storage decides it, so the music
+ * of a locked account counts too. Every change sends a request, also a change
+ * back: the opposite request can still be running, and the worker completes
+ * requests in order.
+ */
 export class AppShellSync {
     private wanted: boolean | null = null;
-    private confirmed: boolean | null = null;
+    /** Grows with every request, so that an earlier answer or retry ends. */
+    private generation = 0;
+    private reads = 0;
     private failures = 0;
-    /** An answer to an earlier request must not confirm the current one. */
-    private attempt = 0;
     private cancelRetry: (() => void) | null = null;
 
     constructor(private readonly deps: AppShellDependencies) {}
 
-    /** Says whether this device has saved music. */
-    set(hasFiles: boolean): void {
-        if (this.wanted === hasFiles) return;
-        this.wanted = hasFiles;
-        this.restart();
+    /** Reads the storage again. Call it after every change of saved music. */
+    async refresh(): Promise<void> {
+        if (await this.update()) this.deps.announce();
+    }
+
+    /** Another tab gave the worker a request, so the last one is unknown. */
+    async followOtherTab(): Promise<void> {
+        this.wanted = null;
+        await this.update();
     }
 
     /** Asks again, because another worker took over. */
     resync(): void {
-        this.confirmed = null;
+        if (this.wanted !== null) this.restart();
+    }
+
+    private async update(): Promise<boolean> {
+        this.reads += 1;
+        const read = this.reads;
+        let hasFiles: boolean;
+        try {
+            hasFiles = await this.deps.hasFiles();
+        } catch {
+            // An unreadable storage is no reason to drop the page.
+            this.deps.onFailure();
+            return false;
+        }
+        if (read !== this.reads || hasFiles === this.wanted) return false;
+        this.wanted = hasFiles;
         this.restart();
+        return true;
     }
 
     private restart(): void {
+        this.generation += 1;
         this.failures = 0;
-        void this.send();
+        void this.send(this.generation);
     }
 
-    private async send(): Promise<void> {
-        const { wanted } = this;
+    private async send(generation: number): Promise<void> {
         this.cancelRetry?.();
         this.cancelRetry = null;
-        if (wanted === null || wanted === this.confirmed) return;
-        this.attempt += 1;
-        const { attempt } = this;
-        const isDone = await this.deps.request(wanted).catch(() => false);
-        if (attempt !== this.attempt) return;
-        if (isDone) {
-            this.confirmed = wanted;
-            return;
-        }
+        if (this.wanted === null) return;
+        const isDone = await this.deps.request(this.wanted).catch(() => false);
+        if (isDone || generation !== this.generation) return;
         // The last delay repeats for as long as the app stays open.
         const last = RETRY_DELAYS_MS.length - 1;
         const delayMs = RETRY_DELAYS_MS[Math.min(this.failures, last)];
         this.failures += 1;
-        this.cancelRetry = this.deps.schedule(() => void this.send(), delayMs);
+        this.cancelRetry = this.deps.schedule(
+            () => void this.send(generation),
+            delayMs,
+        );
     }
 }
 
 /** A first build stores a few megabytes, also over a slow connection. */
 const ANSWER_TIMEOUT_MS = 3 * 60_000;
 
-async function requestShell(shouldKeep: boolean): Promise<boolean> {
+/** Sends one keep or drop request to the active worker. */
+export async function requestShell(shouldKeep: boolean): Promise<boolean> {
     const { active } = await navigator.serviceWorker.ready;
     if (!active) return false;
-    const { port1, port2 } = new MessageChannel();
-    return new Promise((resolve) => {
-        const finish = (isDone: boolean) => {
-            clearTimeout(timer);
-            port1.close();
-            resolve(isDone);
-        };
-        const timer = setTimeout(() => finish(false), ANSWER_TIMEOUT_MS);
-        port1.onmessage = ({ data }) => finish(data?.ok === true);
-        active.postMessage(
-            { type: shouldKeep ? "KEEP_DEVICE_SHELL" : "DROP_DEVICE_SHELL" },
-            [port2],
-        );
-    });
-}
-
-let shell: AppShellSync | null = null;
-
-/** Keeps or drops the offline page. Repeats of the same answer do nothing. */
-export function syncAppShell(hasFiles: boolean): void {
-    if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) {
-        return;
-    }
-    if (!shell) {
-        const created = new AppShellSync({
-            request: requestShell,
-            schedule: (work, delayMs) => {
-                const timer = setTimeout(work, delayMs);
-                return () => clearTimeout(timer);
-            },
-        });
-        shell = created;
-        navigator.serviceWorker.addEventListener("controllerchange", () =>
-            created.resync(),
-        );
-    }
-    shell.set(hasFiles);
+    const type = shouldKeep ? "KEEP_DEVICE_SHELL" : "DROP_DEVICE_SHELL";
+    const answer = await askWorker<{ ok?: boolean }>(
+        active,
+        type,
+        ANSWER_TIMEOUT_MS,
+    );
+    return answer?.ok === true;
 }

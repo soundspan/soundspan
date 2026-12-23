@@ -183,6 +183,10 @@ self.addEventListener("message", (event) => {
     if (event.data?.type === "SKIP_WAITING") {
         self.skipWaiting();
     }
+    // The app sends its token with artwork requests only after this answer.
+    if (event.data?.type === "GET_CAPABILITIES") {
+        event.ports?.[0]?.postMessage({ capabilities: ["private-artwork"] });
+    }
     const shellWork = deviceShell.handleMessage(event.data?.type);
     if (shellWork) {
         event.waitUntil(

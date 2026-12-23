@@ -35,7 +35,6 @@ export interface DeviceTransferApi {
         index: number,
         signal: AbortSignal,
     ): Promise<DevicePart>;
-    fetchArtwork(coverId: string, signal: AbortSignal): Promise<Blob>;
 }
 
 export interface TransferDependencies {
@@ -53,7 +52,6 @@ export interface TransferDependencies {
         freeBytes: number | null;
     }>;
     onProgress(receivedBytes: number, totalBytes: number): void;
-    onArtworkFailure(): void;
 }
 
 const RETRY_DELAYS_MS = [1_000, 4_000, 15_000];
@@ -176,24 +174,6 @@ async function receiveParts(
     }
 }
 
-/** Artwork is optional, so its failure never fails the music. */
-async function saveArtwork(
-    { scope, track }: DeviceTransfer,
-    { api, storage, onArtworkFailure }: TransferDependencies,
-    signal: AbortSignal,
-): Promise<void> {
-    const coverId = track.album.coverArt;
-    if (!coverId) return;
-    try {
-        if (await storage.hasArtwork(scope, coverId)) return;
-        const image = await api.fetchArtwork(coverId, signal);
-        await storage.putArtwork(scope, coverId, image);
-    } catch {
-        signal.throwIfAborted();
-        onArtworkFailure();
-    }
-}
-
 function toSavedFile(
     { scope, trackId, fileId, track, albumOrder }: DeviceTransfer,
     {
@@ -238,7 +218,6 @@ async function transferVersion(
     );
     assertFits(file, sumParts(file, missing), await readLimits());
     await receiveParts(transfer, file, missing, dependencies, signal);
-    await saveArtwork(transfer, dependencies, signal);
     signal.throwIfAborted();
     const outcome = await storage.commitFile(
         toSavedFile(transfer, file, now()),

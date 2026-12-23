@@ -27,6 +27,7 @@ function setUp() {
         hasToken: true,
         apiBase: "",
     };
+    let created = 0;
     const access = new DeviceAccess({
         storage,
         marker: {
@@ -35,6 +36,7 @@ function setUp() {
             clear: () => (session.marker = null),
         },
         now: () => session.now,
+        createId: () => `profile-${(created += 1)}`,
         hasSession: () => session.hasToken,
         readServer: () => ({
             origin: "https://music.test",
@@ -177,6 +179,28 @@ test("a rejection after the tokens are gone still marks the account", async () =
     session.hasToken = false;
     await access.reject();
     assert.equal(storage.profiles.get(scope)?.rejectedAt, session.now);
+});
+
+test("account data keeps its identity until it is deleted", async () => {
+    const { access, storage } = setUp();
+    const scope = await access.confirm(scopeOf("alice"), alice);
+    const first = storage.profiles.get(scope)?.profileId;
+    await access.confirm(scopeOf("alice"), alice);
+    assert.equal(storage.profiles.get(scope)?.profileId, first);
+    await access.signOut(true);
+    await access.confirm(scopeOf("alice"), alice);
+    assert.notEqual(storage.profiles.get(scope)?.profileId, first);
+});
+
+test("a confirmation that is still running cannot restore a deleted account", async () => {
+    const { access, storage } = setUp();
+    const read = Promise.withResolvers<null>();
+    storage.readProfile = () => read.promise;
+    const confirmed = access.confirm(scopeOf("alice"), alice);
+    await access.signOut(true);
+    read.resolve(null);
+    await confirmed;
+    assert.equal(storage.profiles.size, 0);
 });
 
 test("contents count as empty only after a successful read", async (t) => {

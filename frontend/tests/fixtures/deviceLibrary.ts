@@ -87,6 +87,7 @@ export function makeProfile(
 ): DeviceProfile {
     return {
         scope: SCOPE,
+        profileId: "profile",
         user: { id: "a", username: "a", role: "user" },
         checkedAt: 0,
         rejectedAt: null,
@@ -136,6 +137,7 @@ export class MemoryDeviceStorage implements DeviceStorage {
     };
 
     listFiles = async (scope: string) => this.scoped(this.files, scope);
+    hasAnyFile = async () => this.files.size > 0;
     updateFile = async (file: SavedFile) => {
         this.files.set(keyOf(file), file);
     };
@@ -200,8 +202,11 @@ export class MemoryDeviceStorage implements DeviceStorage {
 
     listPlays = async (scope: string) =>
         this.scoped(this.plays, scope).sort((a, b) => a.playedAt - b.playedAt);
-    putPlay = async (play: QueuedPlay) => {
+    putPlay = async (play: QueuedPlay, profileId: string) => {
+        const profile = this.profiles.get(play.scope);
+        if (profile?.profileId !== profileId) return false;
         this.plays.set(play.playId, play);
+        return true;
     };
     completePlay = async (scope: string, playId: string) => {
         const play = this.plays.get(playId);
