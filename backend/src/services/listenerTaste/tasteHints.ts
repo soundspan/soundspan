@@ -195,28 +195,32 @@ async function* readGenreLanes(
 ): AsyncGenerator<TasteCandidate[]> {
     const eligible = Prisma.sql`${trackPlayableNowSql(config.features.federation)}
         AND ${notDislikedSql(userId)}`;
-    const loadLane = async (ids: string[]) => [
-        ...(await loadAllowedCandidates(client, userId, ids)).values(),
-    ];
     // Many tagged tracks by one artist fill only that artist's share.
-    const fillsSelection = async (ids: string[]) =>
+    const fillsSelection = (lane: TasteCandidate[]) =>
         composeTasteSelection({
-            lanes: [await loadLane(ids)],
+            lanes: [lane],
             filler: [],
             limit,
             hintShare: 1,
             artistShareCeiling: config.generationDiversity.shareCeiling,
         }).length >= limit;
     for (const genre of sampleUniform(choices.genres, MAX_PREFERRED_GENRES)) {
-        yield loadLane(
-            await selectGenreIds(
-                client,
-                genre,
-                limit,
-                eligible,
-                fillsSelection,
-            ),
+        const lane: TasteCandidate[] = [];
+        const checked = new Set<string>();
+        const addToLane = async (ids: string[]) => {
+            const fresh = ids.filter((id) => !checked.has(id));
+            for (const id of fresh) checked.add(id);
+            const allowed = await loadAllowedCandidates(client, userId, fresh);
+            lane.push(...allowed.values());
+        };
+        const isEnough = async (tagged: string[]) => {
+            await addToLane(tagged);
+            return fillsSelection(lane);
+        };
+        await addToLane(
+            await selectGenreIds(client, genre, limit, eligible, isEnough),
         );
+        yield lane;
     }
 }
 

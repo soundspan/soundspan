@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import { after, beforeEach, mock, test, type TestContext } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+    onlineManager,
+    QueryClient,
+    QueryClientProvider,
+} from "@tanstack/react-query";
 import React from "react";
 import { queryKeys } from "../../lib/queryKeys";
 
@@ -516,6 +520,30 @@ test("a successful reset clears an earlier save error", async (t) => {
     await settle();
     assert.ok(!shows("Your choices are still here"));
     assert.ok(findButton("Save"));
+});
+
+test("a reset confirmed offline fails and is never sent on reconnect", async (t) => {
+    t.after(() => onlineManager.setOnline(true));
+    server.accounts.alice = savedFrom({ artists: [], genres: ["dub"] });
+    await mount(t, "page");
+    await press("Portishead");
+    let attempts = 0;
+    server.reset = async () => {
+        attempts += 1;
+        if (!onlineManager.isOnline()) throw new Error("offline");
+    };
+    onlineManager.setOnline(false);
+    await press("Reset");
+    const confirm = buttons().filter((node) => nameOf(node) === "Reset");
+    await React.act(async () => confirm.at(-1)?.click());
+    await settle();
+    assert.equal(attempts, 1);
+    await React.act(async () => onlineManager.setOnline(true));
+    await settle();
+    assert.equal(attempts, 1);
+    assert.equal(server.accounts.alice.status, "COMPLETED");
+    assert.ok(findButton("Remove Portishead"));
+    assert.equal(findButton("Save")?.disabled, false);
 });
 
 test("picks cannot change while a reset is pending", async (t) => {

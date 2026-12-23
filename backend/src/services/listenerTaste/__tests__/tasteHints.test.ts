@@ -98,6 +98,23 @@ describe("genre reads", () => {
         const ids = await select({ artistIds: [], genres: ["dub"] });
         expect(ids).toHaveLength(5);
         expect(ids).toEqual(expect.arrayContaining(byArtistGenre));
+        // The second read asks only for the ids that the first one lacked.
+        const read = trackFindMany.mock.calls.map(
+            ([query]) => query.where.id.in,
+        );
+        expect(read).toEqual([crowd, byArtistGenre]);
+    });
+
+    it("reads the tracks of a sufficient genre once", async () => {
+        const tagged = ["t-1", "t-2", "t-3", "t-4", "t-5"];
+        selectGenreIds.mockImplementation(
+            async (_client, _genre, _limit, _eligible, isEnough) => {
+                expect(await isEnough(tagged)).toBe(true);
+                return tagged;
+            },
+        );
+        await select({ artistIds: [], genres: ["dub"] });
+        expect(trackFindMany).toHaveBeenCalledTimes(1);
     });
 
     it("counts a track shared by several genres once", async () => {
