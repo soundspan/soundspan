@@ -60,6 +60,7 @@ mock.module("@/lib/deviceLibrary/runtime", {
         openDeviceLibrary: async () => {},
         deviceAccess: {},
         playOutbox: {},
+        sweepDeviceStorage: async () => {},
     },
 });
 mock.module("@/lib/auth-context", { namedExports: { useAuth: () => auth } });

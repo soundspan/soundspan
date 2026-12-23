@@ -123,6 +123,11 @@ export async function openDeviceLibrary(scope: string): Promise<void> {
     await deviceLibrary.open(scope);
 }
 
+/** Deletes abandoned accounts. It also runs while nobody is signed in. */
+export async function sweepDeviceStorage(): Promise<void> {
+    await storage.sweep(Date.now());
+}
+
 /** Locks the saved music of this tab. It deletes nothing. */
 export function closeDeviceLibrary(): void {
     deviceFileUrls.close();

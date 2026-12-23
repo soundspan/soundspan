@@ -1,3 +1,4 @@
+import { api, hasApiErrorStatus } from "@/lib/api";
 import type { OfflineAccount } from "@/lib/deviceLibrary/access";
 import {
     closeDeviceLibrary,
@@ -22,9 +23,20 @@ const log = frontendLogger.child("OfflineAuth");
  */
 export function isServerFailure(error: unknown): boolean {
     if (!(error instanceof Error)) return true;
+    if (hasApiErrorStatus(error, 401)) return !isSessionRejected(error);
     if (!("status" in error)) return error.message !== "Session changed";
     const { status } = error;
     return typeof status === "number" && (status === 408 || status >= 500);
+}
+
+/**
+ * True when the server rejected the stored session. The API client removes
+ * the tokens then. A 401 with a usable refresh token only means that the
+ * token could not be renewed yet, or that a proxy asked for its own sign-in.
+ */
+export function isSessionRejected(error: unknown): boolean {
+    const canRenew = Boolean(api.getToken() && api.getRefreshToken());
+    return hasApiErrorStatus(error, 401) && !canRenew;
 }
 
 /** Opens saved music for the stored session when offline access allows it. */

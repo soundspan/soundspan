@@ -9,6 +9,7 @@ import { deviceLibrary } from "@/lib/deviceLibrary/runtime";
 import { sumBytes } from "@/lib/deviceLibrary/transferPolicy";
 import type { DeviceQuality } from "@/lib/deviceLibrary/types";
 import { BUDGET_OPTIONS, QUALITY_LABELS } from "../deviceLibraryModel";
+import { runDeviceAction } from "../deviceActions";
 
 function StorageMeter({ used, budget }: { used: number; budget: number }) {
     const percent = Math.min(100, Math.round((used / budget) * 100));
@@ -77,9 +78,11 @@ export function DeviceSettingsPanel({ state }: { state: DeviceLibraryState }) {
                         className="min-h-10"
                         value={settings.budgetBytes}
                         onChange={(event) =>
-                            void deviceLibrary.updateSettings({
-                                budgetBytes: Number(event.target.value),
-                            })
+                            runDeviceAction(
+                                deviceLibrary.updateSettings({
+                                    budgetBytes: Number(event.target.value),
+                                }),
+                            )
                         }
                     >
                         {budgets.map((bytes) => (
@@ -96,9 +99,12 @@ export function DeviceSettingsPanel({ state }: { state: DeviceLibraryState }) {
                         className="min-h-10"
                         value={settings.quality}
                         onChange={(event) =>
-                            void deviceLibrary.updateSettings({
-                                quality: event.target.value as DeviceQuality,
-                            })
+                            runDeviceAction(
+                                deviceLibrary.updateSettings({
+                                    quality: event.target
+                                        .value as DeviceQuality,
+                                }),
+                            )
                         }
                     >
                         {Object.entries(QUALITY_LABELS).map(

@@ -147,6 +147,11 @@ export class DeviceLibrary {
         }
     }
 
+    /** Shows that this browser refused the storage for the account. */
+    markFailed(): void {
+        if (this.state.phase !== "ready") this.publish({ phase: "failed" });
+    }
+
     /** Stops all work and forgets the account. It deletes nothing. */
     close(): void {
         this.session?.abort();

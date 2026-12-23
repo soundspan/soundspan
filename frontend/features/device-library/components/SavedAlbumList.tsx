@@ -17,6 +17,7 @@ import {
     QUALITY_LABELS,
     type SavedAlbum,
 } from "../deviceLibraryModel";
+import { runDeviceAction } from "../deviceActions";
 import { useDeviceArtwork } from "../deviceLibraryContext";
 import { useSaveToDevice } from "../hooks/useSaveToDevice";
 
@@ -99,7 +100,7 @@ function SavedTrackRow({
                 variant="icon"
                 className={ACTION_CLASS}
                 aria-label={`Remove ${title} from this device`}
-                onClick={() => void deviceLibrary.remove([file])}
+                onClick={() => runDeviceAction(deviceLibrary.remove([file]))}
             >
                 <Trash2 className="h-4 w-4" />
             </Button>
@@ -188,7 +189,9 @@ function SavedAlbumCard({
             <ConfirmDialog
                 isOpen={isConfirming}
                 onClose={() => setIsConfirming(false)}
-                onConfirm={() => void deviceLibrary.remove(album.files)}
+                onConfirm={() =>
+                    runDeviceAction(deviceLibrary.remove(album.files))
+                }
                 title="Remove from this device?"
                 message={`This removes ${album.title} from this device. It stays in your library.`}
                 confirmText="Remove"

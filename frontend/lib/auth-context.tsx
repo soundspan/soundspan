@@ -11,11 +11,12 @@ import {
     useCallback,
 } from "react";
 import { useRouter, usePathname } from "next/navigation";
-import { api, hasApiErrorStatus } from "./api";
+import { api } from "./api";
 import {
     closeDeviceLibrary,
     endDeviceSession,
     isServerFailure,
+    isSessionRejected,
     lockRejectedAccount,
     unlockOfflineAccount,
 } from "./offlineAuth";
@@ -184,7 +185,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                   OFFLINE_UNLOCK_DELAY_MS,
               );
         const signOutAfter = async (error: unknown) => {
-            if (hasApiErrorStatus(error, 401)) void lockRejectedAccount();
+            if (isSessionRejected(error)) void lockRejectedAccount();
             leaveOffline("online");
             setIsAuthenticated(false);
             setUser(null);
@@ -284,7 +285,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             void getQueryClient().invalidateQueries();
         } catch (error) {
             // Only a rejection locks. Any other failure is checked again.
-            if (!hasApiErrorStatus(error, 401) || !isOfflineLibrary()) return;
+            if (!isSessionRejected(error) || !isOfflineLibrary()) return;
             await lockRejectedAccount();
             clearLocalUser();
             router.push("/login");

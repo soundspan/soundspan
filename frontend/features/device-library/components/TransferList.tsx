@@ -11,6 +11,7 @@ import {
 import { deviceLibrary } from "@/lib/deviceLibrary/runtime";
 import type { DeviceTransfer } from "@/lib/deviceLibrary/types";
 import { FAILURE_MESSAGES } from "../deviceLibraryModel";
+import { runDeviceAction } from "../deviceActions";
 
 const ACTION_CLASS = "h-10 w-10 rounded-full";
 
@@ -49,7 +50,9 @@ function TransferRow({
                     variant="icon"
                     className={ACTION_CLASS}
                     aria-label={`Retry ${title}`}
-                    onClick={() => void deviceLibrary.retry([transfer])}
+                    onClick={() =>
+                        runDeviceAction(deviceLibrary.retry([transfer]))
+                    }
                 >
                     <RotateCw className="h-4 w-4" />
                 </Button>
@@ -58,7 +61,9 @@ function TransferRow({
                 variant="icon"
                 className={ACTION_CLASS}
                 aria-label={`Cancel ${title}`}
-                onClick={() => void deviceLibrary.cancel([transfer])}
+                onClick={() =>
+                    runDeviceAction(deviceLibrary.cancel([transfer]))
+                }
             >
                 <X className="h-4 w-4" />
             </Button>
@@ -82,7 +87,9 @@ export function TransferList({ state }: { state: DeviceLibraryState }) {
                         {hasFailures && (
                             <Button
                                 className="min-h-10"
-                                onClick={() => void deviceLibrary.retry()}
+                                onClick={() =>
+                                    runDeviceAction(deviceLibrary.retry())
+                                }
                             >
                                 Retry all
                             </Button>
@@ -90,7 +97,9 @@ export function TransferList({ state }: { state: DeviceLibraryState }) {
                         <Button
                             variant="ghost"
                             className="min-h-10"
-                            onClick={() => void deviceLibrary.cancel(transfers)}
+                            onClick={() =>
+                                runDeviceAction(deviceLibrary.cancel(transfers))
+                            }
                         >
                             Cancel all
                         </Button>

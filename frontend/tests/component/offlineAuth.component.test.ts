@@ -12,6 +12,11 @@ const DAY = 24 * 60 * 60 * 1000;
 const alice = { id: "alice", username: "alice", role: "user" };
 const httpError = (status: number) =>
     Object.assign(new Error(`HTTP ${status}`), { status });
+/** The API client removes the tokens when the server rejects them. */
+const rejectSession = () => {
+    api.clearToken();
+    return httpError(401);
+};
 const offline = () => new TypeError("Failed to fetch");
 
 let pathname = "/library";
@@ -97,6 +102,7 @@ const ONLINE = { ...LOCKED_OUT, isAuthenticated: true, user: "alice" };
 for (const [name, error] of [
     ["an unreachable server", offline()],
     ["a gateway error", httpError(502)],
+    ["a token that cannot be renewed yet", httpError(401)],
 ] as const) {
     test(`${name} opens saved music and nothing else`, async () => {
         check = async () => {
@@ -116,7 +122,7 @@ for (const [name, error] of [
 
 test("a rejected session locks saved music even when it exists", async () => {
     check = async () => {
-        throw httpError(401);
+        throw rejectSession();
     };
     mock.method(api, "request", async () => ({ hasAccount: true }));
     await launch();
@@ -177,7 +183,7 @@ test("a rejection on reconnect locks saved music", async () => {
     };
     await launch();
     check = async () => {
-        throw httpError(401);
+        throw rejectSession();
     };
     await act(async () => window.dispatchEvent(new Event("online")));
     assert.deepEqual(mode(), LOCKED_OUT);

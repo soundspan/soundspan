@@ -20,6 +20,7 @@ import {
     onDroppedPlays,
     openDeviceLibrary,
     playOutbox,
+    sweepDeviceStorage,
 } from "@/lib/deviceLibrary/runtime";
 import { frontendLogger } from "@/lib/logger";
 import { useDeviceArtworkUrls } from "../hooks/useDeviceArtworkUrls";
@@ -71,10 +72,15 @@ function useConfirmedAccount(): void {
             await openDeviceLibrary(scope);
             if (isActive) await catchUp();
         };
-        const report = () => log.warn("Saved music could not be opened");
-        void run().catch(report);
+        void run().catch(() => {
+            log.warn("Saved music could not be opened");
+            if (isActive) deviceLibrary.markFailed();
+        });
 
-        const onOnline = () => void catchUp().catch(report);
+        const onOnline = () =>
+            void catchUp().catch(() =>
+                log.warn("Saved music could not catch up with the server"),
+            );
         // A tab that stays open for weeks must not run out of offline access.
         const renew = setInterval(() => {
             void api
@@ -103,6 +109,16 @@ function useDroppedPlayNotice(): void {
             }),
         [],
     );
+}
+
+/** Runs once per launch, also on the sign-in page. */
+function useAbandonedMusicCleanup(): void {
+    useEffect(() => {
+        if (getUnsupportedReason()) return;
+        void sweepDeviceStorage().catch(() =>
+            log.warn("Abandoned music could not be checked"),
+        );
+    }, []);
 }
 
 function useSignOutChoice(hasFiles: boolean) {
@@ -134,6 +150,7 @@ export function DeviceLibraryProvider({ children }: { children: ReactNode }) {
     );
     useConfirmedAccount();
     useDroppedPlayNotice();
+    useAbandonedMusicCleanup();
 
     // The player reads covers from here only while the server is unreachable.
     useEffect(() => {
