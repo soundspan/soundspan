@@ -71,6 +71,11 @@ function sharedGetKey(
     return JSON.stringify([endpoint, budget, generation, Boolean(silent404)]);
 }
 
+function isJson(response: Response): boolean {
+    const type = response.headers.get("Content-Type") ?? "";
+    return /^application\/json\b/i.test(type);
+}
+
 function asErrorData(
     value: unknown,
     statusText: string,
@@ -97,7 +102,16 @@ export function parseSessionTokens(value: unknown) {
     return { token, refreshToken };
 }
 
-type TokenRefreshResult = "ok" | "rejected" | "unavailable";
+/** "refused" means that something in front of soundspan denied the request. */
+type TokenRefreshResult = "ok" | "rejected" | "refused" | "unavailable";
+
+/** Sent on `window` when the client dropped the tokens of its session. */
+export const SESSION_EXPIRED_EVENT = "auth:session-expired";
+
+/** What ended a session. Only soundspan itself can reject an account. */
+export interface SessionExpiry {
+    isRejected: boolean;
+}
 
 /** Narrow an unknown failure to an API error with the requested HTTP status. */
 export function hasApiErrorStatus(
@@ -299,11 +313,25 @@ export abstract class ApiClientCore {
         status: number,
         data: Record<string, unknown>,
     ): ApiError {
-        this.clearToken();
-        if (typeof window !== "undefined") {
-            window.dispatchEvent(new Event("auth:session-expired"));
-        }
+        this.endSession(data.code === "AUTH_REQUIRED");
         return this.createAuthError(status, data);
+    }
+
+    private endSession(isRejected: boolean): void {
+        this.clearToken();
+        if (typeof window === "undefined") return;
+        const detail: SessionExpiry = { isRejected };
+        window.dispatchEvent(
+            new CustomEvent(SESSION_EXPIRED_EVENT, { detail }),
+        );
+    }
+
+    /**
+     * Ends the session after `error` when soundspan rejected it. A session
+     * without a refresh token has no refresh that could report the rejection.
+     */
+    endRejectedSession(error: unknown): void {
+        if (this.token && isSessionRejection(error)) this.endSession(true);
     }
 
     private createAuthError(
@@ -462,12 +490,13 @@ export abstract class ApiClientCore {
         return `${this.getBaseUrl()}${normalizedPath}`;
     }
 
-    private rejectRefreshForCurrentSession(): TokenRefreshResult {
-        this.clearToken();
-        if (typeof window !== "undefined") {
-            window.dispatchEvent(new Event("auth:session-expired"));
-        }
-        return "rejected";
+    /** Ends the session after a denied refresh. Only soundspan sends the code. */
+    private denyRefresh(
+        data: Record<string, unknown> | null,
+    ): TokenRefreshResult {
+        const isRejected = data?.code === "AUTH_REQUIRED";
+        this.endSession(isRejected);
+        return isRejected ? "rejected" : "refused";
     }
 
     private async applyRefreshResponse(
@@ -476,18 +505,24 @@ export abstract class ApiClientCore {
         isCurrent: () => boolean,
         lifetime: RequestLifetime,
     ): Promise<TokenRefreshResult> {
-        if (!isCurrent() || !response.ok) {
+        const isDenied = response.status === 401 || response.status === 403;
+        // soundspan answers in JSON. The page of a proxy needs no reading.
+        const isReadable = response.ok || (isDenied && isJson(response));
+        if (!isCurrent() || !isReadable) {
             discardResponse(response);
             lifetime.check();
             if (!isCurrent()) return "unavailable";
-            return response.status === 401 || response.status === 403
-                ? this.rejectRefreshForCurrentSession()
+            return isDenied
+                ? this.denyRefresh(null)
                 : this.unavailableRefresh(generation, response);
         }
 
         const data = await readApiJson(response, lifetime);
         lifetime.check();
         if (!isCurrent()) return "unavailable";
+        if (isDenied) {
+            return this.denyRefresh(asErrorData(data, response.statusText));
+        }
         const pair = parseSessionTokens(data);
         if (!pair) return this.unavailableRefresh(generation, response);
         this.storeTokensForCurrentSession(pair.token, pair.refreshToken);
@@ -633,9 +668,11 @@ export abstract class ApiClientCore {
         if (refresh === "rejected") {
             return this.createAuthError(response.status, data);
         }
-        // Without a refresh token nothing can renew the session.
+        // Without a refresh token nothing can renew the session. A proxy that
+        // refused the renewal says nothing about the session.
         error.isRefreshUnavailable =
-            refresh === "unavailable" && this.getRefreshToken() !== null;
+            refresh === "refused" ||
+            (refresh === "unavailable" && this.getRefreshToken() !== null);
         return refresh === "ok" && this.isCurrentSession(generation)
             ? null
             : error;

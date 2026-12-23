@@ -169,7 +169,10 @@ test("an outage of the refresh is reported apart from a rejection", async (testC
     let refreshStatus = 503;
     mockFetch(testContext, (url) =>
         url.endsWith("/api/auth/refresh")
-            ? Response.json({}, { status: refreshStatus })
+            ? Response.json(
+                  refreshStatus === 401 ? { code: "AUTH_REQUIRED" } : {},
+                  { status: refreshStatus },
+              )
             : Response.json({ code: "AUTH_REQUIRED" }, { status: 401 }),
     );
     const readFailure = () =>
@@ -187,4 +190,76 @@ test("an outage of the refresh is reported apart from a rejection", async (testC
     assert.equal(isSessionRejection(await readFailure()), true);
     client.setToken("access-only");
     assert.equal(isSessionRejection(await readFailure()), true);
+});
+
+/** Records whether each ended session was a rejection by soundspan. */
+function trackRejections(testContext: TestContext): boolean[] {
+    const rejections: boolean[] = [];
+    const listener = (event: Event) =>
+        rejections.push((event as CustomEvent).detail.isRejected);
+    window.addEventListener("auth:session-expired", listener);
+    testContext.after(() =>
+        window.removeEventListener("auth:session-expired", listener),
+    );
+    return rejections;
+}
+
+for (const [name, answer, isRejected] of [
+    [
+        "soundspan",
+        () =>
+            Response.json(
+                { error: "Token invalidated", code: "AUTH_REQUIRED" },
+                { status: 401 },
+            ),
+        true,
+    ],
+    [
+        "a gateway with a page",
+        () => new Response("<html>Sign in</html>", { status: 401 }),
+        false,
+    ],
+    [
+        "a gateway with foreign JSON",
+        () => Response.json({ message: "denied" }, { status: 403 }),
+        false,
+    ],
+] as const) {
+    test(`a refresh denied by ${name} is a rejection: ${isRejected}`, async (testContext) => {
+        const { isSessionRejection } = await import("../../lib/api/core");
+        const rejections = trackRejections(testContext);
+        const client = new TestApiClient("http://soundspan.test");
+        client.setToken("access-old", "refresh-old");
+        mockFetch(testContext, (url) =>
+            url.endsWith("/api/auth/refresh")
+                ? answer()
+                : Response.json({ code: "AUTH_REQUIRED" }, { status: 401 }),
+        );
+        const error = await client.get("/auth/me").then(
+            () => null,
+            (reason: unknown) => reason,
+        );
+        assert.deepEqual(rejections, [isRejected]);
+        assert.equal(isSessionRejection(error), isRejected);
+        assert.equal(client.getToken(), null);
+    });
+}
+
+test("a rejection without a refresh token can end the session", async (testContext) => {
+    const rejections = trackRejections(testContext);
+    const client = new TestApiClient("http://soundspan.test");
+    client.setToken("access-only");
+    mockFetch(testContext, () =>
+        Response.json({ code: "AUTH_REQUIRED" }, { status: 401 }),
+    );
+    const error = await client.get("/auth/me").then(
+        () => null,
+        (reason: unknown) => reason,
+    );
+    client.endRejectedSession(new TypeError("Failed to fetch"));
+    assert.deepEqual(rejections, []);
+    client.endRejectedSession(error);
+    client.endRejectedSession(error);
+    assert.deepEqual(rejections, [true]);
+    assert.equal(client.getToken(), null);
 });

@@ -66,7 +66,10 @@ mock.module("@/lib/deviceLibrary/runtime", {
         readDeviceArtwork: async () => new Map(),
         onDroppedPlays: () => () => {},
         openDeviceLibrary: async () => {},
-        deviceAccess: { readContents: async () => contents },
+        deviceAccess: {
+            readContents: async () => contents,
+            confirm: async () => SCOPE,
+        },
         playOutbox: {},
         sweepDeviceStorage: async () => {},
     },
@@ -258,18 +261,53 @@ test("a failed removal names what the listener can do", async (t) => {
     assert.equal(warning.mock.callCount(), 1);
 });
 
-for (const [state, isShown] of [
-    [null, false],
-    [true, false],
-    [false, true],
+for (const [state, message] of [
+    [null, /Getting ready for offline use/],
+    [false, /cannot open without a connection/],
+    [true, null],
 ] as const) {
-    test(`offline opening ${state} shows a notice: ${isShown}`, async (t) => {
+    test(`saved music explains offline readiness ${state}`, async (t) => {
         t.after(() => (readiness = null));
         readiness = state;
         await renderPage();
-        assert.equal(/cannot open without a connection/.test(text()), isShown);
+        const anyMessage = /Getting ready|cannot open without/;
+        // Nothing needs to be ready while nothing is saved.
+        assert.doesNotMatch(text(), anyMessage);
+        storage.seed({ files: [makeFile()] });
+        await act(() => library.refresh());
+        if (message) assert.match(text(), message);
+        else assert.doesNotMatch(text(), anyMessage);
     });
 }
+
+test("a rejected renewal reaches the shared locking path", async (t) => {
+    const { api } = await import("../../lib/api");
+    const { DeviceLibraryProvider } =
+        await import("../../features/device-library/components/DeviceLibraryProvider");
+    t.after(() => Object.assign(auth, { isAuthenticated: false, user: null }));
+    Object.assign(auth, { isAuthenticated: true, user: { id: "a" } });
+    // Onboarding issues an access token without a refresh token.
+    api.setToken("access-only");
+    const answers = [
+        new TypeError("Failed to fetch"),
+        Object.assign(new Error("Not authenticated"), {
+            status: 401,
+            data: { code: "AUTH_REQUIRED" },
+        }),
+    ];
+    t.mock.method(api, "getCurrentUser", async () => {
+        throw answers.shift();
+    });
+    const expired = mock.fn();
+    window.addEventListener("auth:session-expired", expired);
+    t.after(() => window.removeEventListener("auth:session-expired", expired));
+    await render(React.createElement(DeviceLibraryProvider, null));
+    await act(async () => window.dispatchEvent(new Event("online")));
+    assert.equal(expired.mock.callCount(), 0);
+    await act(async () => window.dispatchEvent(new Event("online")));
+    assert.equal(expired.mock.callCount(), 1);
+    assert.equal(api.getToken(), null);
+});
 
 test("removing an album also stops its other tracks", async () => {
     const other = makeTrack("elsewhere", {

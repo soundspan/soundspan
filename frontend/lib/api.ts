@@ -47,7 +47,12 @@ import type { LoudnessTrackMeasurements } from "./audio-engine/loudnessGainPolic
 import type { ResolvedMediaSource } from "@soundspan/media-metadata-contract";
 
 export { vibeErrorMessage } from "./api/vibe";
-export { hasApiErrorStatus, isSessionRejection } from "./api/core";
+export {
+    hasApiErrorStatus,
+    isSessionRejection,
+    SESSION_EXPIRED_EVENT,
+    type SessionExpiry,
+} from "./api/core";
 
 // Mood Mix Types (Legacy - for old presets endpoint)
 export interface MoodPreset {

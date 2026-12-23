@@ -238,6 +238,30 @@ test("a rejection during a slow unlock keeps the music locked", async (t) => {
     assert.equal(push.mock.calls.at(-1)?.arguments[0], "/login");
 });
 
+for (const isRejected of [true, false]) {
+    test(`an expired session starts the deletion time only when rejected: ${isRejected}`, async () => {
+        check = async () => alice;
+        await launch();
+        await act(async () => {
+            await access.confirm(
+                { ...api.getServerIdentity(), userId: "alice" },
+                alice,
+            );
+        });
+        await act(async () =>
+            window.dispatchEvent(
+                new CustomEvent("auth:session-expired", {
+                    detail: { isRejected },
+                }),
+            ),
+        );
+        assert.deepEqual(mode(), LOCKED_OUT);
+        assert.equal(events.includes("close"), true);
+        const { rejectedAt } = storage.profiles.get(SCOPE)!;
+        assert.equal(rejectedAt, isRejected ? now : null);
+    });
+}
+
 test("reconnecting restores the session of the same account", async () => {
     check = async () => {
         throw offline();

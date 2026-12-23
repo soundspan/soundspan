@@ -12,7 +12,12 @@ import {
     useCallback,
 } from "react";
 import { useRouter, usePathname } from "next/navigation";
-import { api, isSessionRejection } from "./api";
+import {
+    api,
+    isSessionRejection,
+    SESSION_EXPIRED_EVENT,
+    type SessionExpiry,
+} from "./api";
 import {
     acceptServerSession,
     deviceDeadline,
@@ -351,8 +356,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     );
 
     useEffect(() => {
-        const handleSessionExpired = () => {
-            void lockRejectedAccount();
+        const handleSessionExpired = (event: Event) => {
+            const { isRejected } = (event as CustomEvent<SessionExpiry>).detail;
+            // A proxy that ended the session locks the music. Only soundspan
+            // can start the time after which it is deleted.
+            void (isRejected ? lockRejectedAccount() : endDeviceSession(false));
             clearLocalUser();
             if (!isPublicPath(window.location.pathname)) {
                 router.push("/login");
@@ -377,11 +385,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             clearLocalUser();
             window.location.reload();
         };
-        window.addEventListener("auth:session-expired", handleSessionExpired);
+        window.addEventListener(SESSION_EXPIRED_EVENT, handleSessionExpired);
         window.addEventListener("storage", handleStorage);
         return () => {
             window.removeEventListener(
-                "auth:session-expired",
+                SESSION_EXPIRED_EVENT,
                 handleSessionExpired,
             );
             window.removeEventListener("storage", handleStorage);

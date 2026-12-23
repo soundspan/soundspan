@@ -664,7 +664,10 @@ describe("auth routes runtime", () => {
         const invalidatedRes = createRes();
         await refresh(invalidatedReq, invalidatedRes);
         expect(invalidatedRes.statusCode).toBe(401);
-        expect(invalidatedRes.body).toEqual({ error: "Token invalidated" });
+        expect(invalidatedRes.body).toEqual({
+            error: "Token invalidated",
+            code: "AUTH_REQUIRED",
+        });
 
         prisma.user.findUnique.mockResolvedValueOnce({
             id: "u1",
@@ -1867,7 +1870,10 @@ describe("auth routes runtime", () => {
         const res = createRes();
         await refresh(req, res);
         expect(res.statusCode).toBe(401);
-        expect(res.body).toEqual({ error: "Invalid refresh token" });
+        expect(res.body).toEqual({
+            error: "Invalid refresh token",
+            code: "AUTH_REQUIRED",
+        });
     });
 
     it("covers create-user default role branch", async () => {

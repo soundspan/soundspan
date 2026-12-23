@@ -40,7 +40,19 @@ function OfflineOpeningNotice() {
     );
     // Without a server nothing can be prepared, and this page did open.
     const isUnreachable = useServerUnreachable();
-    if (isReady !== false || isUnreachable) return null;
+    if (isReady || isUnreachable) return null;
+    if (isReady === null) {
+        return (
+            <p
+                role="status"
+                className="mb-6 flex items-center gap-3 rounded-lg border border-white/10 bg-white/5 p-3 text-sm text-gray-300"
+            >
+                <GradientSpinner size="sm" />
+                Getting ready for offline use. Keep this page open until this
+                message disappears.
+            </p>
+        );
+    }
     return (
         <p
             role="status"
@@ -74,7 +86,7 @@ function DeviceLibraryContent({ canReachServer }: { canReachServer: boolean }) {
     }
     return (
         <>
-            <OfflineOpeningNotice />
+            {albums.length > 0 && <OfflineOpeningNotice />}
             <TransferList state={state} />
             {albums.length > 0 ? (
                 <SavedAlbumList
