@@ -73,21 +73,24 @@ function useConfirmedAccount(): void {
             if (isActive) deviceLibrary.markFailed();
         });
 
-        const onOnline = () =>
+        // A tab that stays open for weeks must not run out of offline access.
+        // Only an answer of the server renews it.
+        const renew = async () => {
+            const fresh = await api.getCurrentUser();
+            if (isActive && isCurrent()) await confirmAccount(fresh);
+        };
+        const tryRenew = () => void renew().catch(() => undefined);
+        const onOnline = () => {
+            tryRenew();
             void catchUp().catch(() =>
                 log.warn("Saved music could not catch up with the server"),
             );
-        // A tab that stays open for weeks must not run out of offline access.
-        const renew = setInterval(() => {
-            void api
-                .getCurrentUser()
-                .then((fresh) => (isActive ? confirmAccount(fresh) : null))
-                .catch(() => undefined);
-        }, 12 * HOUR_MS);
+        };
+        const renewal = setInterval(tryRenew, 12 * HOUR_MS);
         window.addEventListener("online", onOnline);
         return () => {
             isActive = false;
-            clearInterval(renew);
+            clearInterval(renewal);
             window.removeEventListener("online", onOnline);
         };
     }, [isAuthenticated, userId]);

@@ -29,6 +29,8 @@ const offline = () => new TypeError("Failed to fetch");
 
 let pathname = "/library";
 let now = 100 * DAY;
+/** Follows mocked timers in the tests that use them. */
+let readClock = () => now;
 let openLibrary: () => Promise<void> = async () => {};
 let storage = new MemoryDeviceStorage();
 let removal: () => Promise<void> = async () => {};
@@ -59,6 +61,10 @@ mock.module("@/lib/deviceLibrary/runtime", {
         deviceLibrary: { getState: () => ({ scope: null }) },
         deviceAccess: {
             accept: () => access.accept(),
+            subscribe: (listener: () => void) => access.subscribe(listener),
+            getCheckedAt: () => access.getCheckedAt(),
+            remainingMs: () => access.remainingMs(),
+            expire: () => access.expire(),
             unlock: (open: (scope: string) => Promise<void>) =>
                 access.unlock(open),
             reject: () => access.reject(),
@@ -81,6 +87,7 @@ beforeEach(async () => {
     ({ api } = await import("../../lib/api"));
     pathname = "/library";
     now = 100 * DAY;
+    readClock = () => now;
     openLibrary = async () => {};
     removal = async () => {};
     storage = new MemoryDeviceStorage().seed({
@@ -96,7 +103,7 @@ beforeEach(async () => {
     access = new DeviceAccess({
         storage,
         marker,
-        now: () => now,
+        now: () => readClock(),
         createId: () => "profile",
         hasSession: () => Boolean(api.getToken()),
         readServer: () => api.getServerIdentity(),
@@ -271,6 +278,7 @@ test("a rejection on reconnect locks saved music", async () => {
 test("offline access ends while the app stays open", async (t) => {
     now += 30 * DAY - 60_000;
     t.mock.timers.enable({ apis: ["setTimeout", "Date"], now });
+    readClock = Date.now;
     check = async () => {
         throw offline();
     };
@@ -283,6 +291,7 @@ test("offline access ends while the app stays open", async (t) => {
 
 test("offline access lasts longer than the longest browser timer", async (t) => {
     t.mock.timers.enable({ apis: ["setTimeout", "Date"], now });
+    readClock = Date.now;
     check = async () => {
         throw offline();
     };
@@ -297,6 +306,37 @@ test("offline access lasts longer than the longest browser timer", async (t) => 
     assert.deepEqual(mode(), OFFLINE);
     await passDays(1);
     assert.deepEqual(mode(), { ...LOCKED_OUT, isOfflineLocked: true });
+});
+
+test("a tab that signed in online locks when the server stays away", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout", "Date"], now });
+    readClock = Date.now;
+    check = async () => alice;
+    await launch();
+    // The page confirms the account right after the sign-in.
+    const confirm = () =>
+        access.confirm({ ...api.getServerIdentity(), userId: "alice" }, alice);
+    await act(async () => void (await confirm()));
+    const passDays = async (days: number) => {
+        for (let day = 0; day < days; day += 1) {
+            await act(async () => t.mock.timers.tick(DAY));
+        }
+    };
+    await passDays(20);
+    await act(async () => void (await confirm()));
+    check = async () => {
+        throw offline();
+    };
+    await passDays(29);
+    assert.deepEqual(mode(), ONLINE);
+    await passDays(1);
+    assert.deepEqual(mode(), { ...LOCKED_OUT, isOfflineLocked: true });
+    assert.equal(events.at(-1), "close");
+
+    // The locked page finds the server again by itself.
+    check = async () => alice;
+    await act(async () => window.dispatchEvent(new Event("online")));
+    assert.deepEqual(mode(), ONLINE);
 });
 
 test("a failed removal still signs out and is reported", async (t) => {

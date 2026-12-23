@@ -16,7 +16,6 @@ export type DeviceUser = DeviceProfile["user"];
 export interface OfflineAccount {
     user: DeviceUser;
     scope: string;
-    remainingMs: number;
     /** False once a rejection, sign-out or other session replaced it. */
     isCurrent(): boolean;
 }
@@ -78,8 +77,39 @@ function timeoutAfter(delayMs: number): Promise<DeviceContents> {
 export class DeviceAccess {
     private generation = 0;
     private scope: string | null = null;
+    /** When the server last confirmed the account that is open now. */
+    private checkedAt: number | null = null;
+    private readonly listeners = new Set<() => void>();
 
     constructor(private readonly deps: AccessDependencies) {}
+
+    subscribe = (listener: () => void): (() => void) => {
+        this.listeners.add(listener);
+        return () => this.listeners.delete(listener);
+    };
+
+    /** Null while no saved music is open. Only a confirmation renews it. */
+    getCheckedAt = (): number | null => this.checkedAt;
+
+    /**
+     * Milliseconds until the open account must lock, with or without a server.
+     * Null while nothing is open.
+     */
+    remainingMs(): number | null {
+        const { checkedAt } = this;
+        return checkedAt === null
+            ? null
+            : remainingOfflineAccess(
+                  { checkedAt, rejectedAt: null },
+                  this.deps.now(),
+              );
+    }
+
+    private setCheckedAt(checkedAt: number | null): void {
+        if (this.checkedAt === checkedAt) return;
+        this.checkedAt = checkedAt;
+        this.listeners.forEach((listener) => listener());
+    }
 
     /**
      * Holds the account of the stored session. Call it when the app starts,
@@ -98,9 +128,18 @@ export class DeviceAccess {
         return isUsable ? scope : null;
     }
 
-    private replace(scope: string | null): void {
+    private replace(
+        scope: string | null,
+        checkedAt: number | null = null,
+    ): void {
         this.generation += 1;
         this.scope = scope;
+        this.setCheckedAt(checkedAt);
+    }
+
+    /** The deadline passed. A later rejection still knows the account. */
+    expire(): void {
+        this.replace(this.scope);
     }
 
     /** The server answered. A pending unlock is no longer needed. */
@@ -112,14 +151,15 @@ export class DeviceAccess {
     async confirm(scope: DeviceScope, user: DeviceUser): Promise<string> {
         const key = toScopeKey(scope);
         const { storage, marker, now, createId } = this.deps;
-        this.replace(key);
+        const checkedAt = now();
+        this.replace(key, checkedAt);
         const { generation } = this;
         marker.write(key);
         const known = await storage.readProfile(key);
         // A sign-out in between may have deleted this account.
         if (generation !== this.generation) return key;
         const profileId = known?.profileId ?? createId();
-        const profile = createProfile(key, user, now(), profileId);
+        const profile = createProfile(key, user, checkedAt, profileId);
         try {
             await storage.writeProfile({
                 ...profile,
@@ -147,16 +187,15 @@ export class DeviceAccess {
             this.generation === generation && this.readStoredScope() === scope;
         const { storage, now } = this.deps;
         const profile = await storage.readProfile(scope);
-        const remainingMs = profile
-            ? remainingOfflineAccess(profile, now())
-            : 0;
-        if (!profile || remainingMs === 0) return null;
+        if (!profile || remainingOfflineAccess(profile, now()) === 0) {
+            return null;
+        }
         const files = await storage.listFiles(scope);
         if (files.length === 0 || !isCurrent()) return null;
         await open(scope);
-        return isCurrent()
-            ? { user: profile.user, scope, remainingMs, isCurrent }
-            : null;
+        if (!isCurrent()) return null;
+        this.setCheckedAt(profile.checkedAt);
+        return { user: profile.user, scope, isCurrent };
     }
 
     /** Locks the account after the server rejected its session. */

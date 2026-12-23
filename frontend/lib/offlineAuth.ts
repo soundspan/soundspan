@@ -15,8 +15,6 @@ import { frontendLogger } from "@/lib/logger";
  * normal sign-in or sign-out.
  */
 
-export { closeDeviceLibrary };
-
 const log = frontendLogger.child("OfflineAuth");
 
 /**
@@ -49,6 +47,20 @@ export function acceptServerSession(userId: string): void {
     if (scope && !isScopeOf(scope, { ...api.getServerIdentity(), userId })) {
         closeDeviceLibrary();
     }
+}
+
+/** The one deadline of the open saved music, for a hook and its timers. */
+export const deviceDeadline = {
+    subscribe: (listener: () => void) => deviceAccess.subscribe(listener),
+    /** Changes when a confirmation renews the deadline. */
+    getCheckedAt: () => deviceAccess.getCheckedAt(),
+    remainingMs: () => deviceAccess.remainingMs(),
+};
+
+/** Locks saved music whose last confirmation is too old. */
+export function expireDeviceAccess(): void {
+    closeDeviceLibrary();
+    deviceAccess.expire();
 }
 
 /** Locks saved music after the server rejected the session. */

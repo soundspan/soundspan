@@ -65,7 +65,7 @@ test("a confirmed account with saved music may play offline for 30 days", async 
     session.now += 30 * DAY - 1;
     const account = await unlock();
     assert.equal(account?.user.id, "alice");
-    assert.equal(account?.remainingMs, 1);
+    assert.equal(access.remainingMs(), 1);
     session.now += 1;
     assert.equal(await unlock(), null);
     await access.confirm(scopeOf("alice"), alice);
@@ -201,6 +201,27 @@ test("a confirmation that is still running cannot restore a deleted account", as
     read.resolve(null);
     await confirmed;
     assert.equal(storage.profiles.size, 0);
+});
+
+test("only a confirmation renews the deadline of the open account", async () => {
+    const { access, session, saveMusic, unlock } = setUp();
+    let changes = 0;
+    access.subscribe(() => (changes += 1));
+    assert.equal(access.remainingMs(), null);
+    saveMusic(await access.confirm(scopeOf("alice"), alice));
+    assert.equal(changes, 1);
+    session.now += 29 * DAY;
+    assert.equal(access.remainingMs(), DAY);
+    await access.confirm(scopeOf("alice"), alice);
+    assert.equal(access.remainingMs(), 30 * DAY);
+    // Opening it again without a server keeps the time of the last check.
+    session.now += 10 * DAY;
+    await unlock();
+    assert.equal(access.remainingMs(), 20 * DAY);
+    session.now -= 11 * DAY;
+    assert.equal(access.remainingMs(), 0);
+    access.expire();
+    assert.equal(access.remainingMs(), null);
 });
 
 test("contents count as empty only after a successful read", async (t) => {
