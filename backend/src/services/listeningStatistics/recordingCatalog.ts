@@ -2,15 +2,25 @@ import type { Prisma } from "@prisma/client";
 import { chunkArray } from "../../utils/async";
 import { TRACK_VISIBLE_WHERE } from "../../utils/librarySorting";
 import type { PlaybackAvailability } from "../playbackBlock";
-import { parsePlayTrackKey, playTrackKey } from "../playTrackKey";
-import type { GoneTrackTally, PlayTallies } from "./playTallies";
-import type { RecordingCopy } from "./recordingCopy";
 import {
-    LIBRARY_COPY_SELECT,
-    toGoneCopy,
-    toLibraryCopy,
-    toProviderCopy,
-} from "./recordingCopyMapping";
+    collectWantedTracks,
+    libraryTrackIds,
+    linkedTrackIds,
+    MAPPING_SELECT,
+    mappedProviderRowIds,
+    missingTrackIds,
+    recordingIdentities,
+    toGoneCopies,
+    toMappedKeys,
+    toTidalCopies,
+    toYoutubeCopies,
+    type MappingRow,
+    type ProviderCopy,
+    type WantedTracks,
+} from "./catalogLinks";
+import type { PlayTallies } from "./playTallies";
+import type { RecordingCopy } from "./recordingCopy";
+import { LIBRARY_COPY_SELECT, toLibraryCopy } from "./recordingCopyMapping";
 
 const ID_BATCH_SIZE = 5_000;
 /** Mappings below this confidence can link a different version of a song. */
@@ -29,8 +39,7 @@ interface CopyStore {
 
 /**
  * Every copy that a listener played, the library and provider copies that can
- * replace one, and what links copies together. A deleted track carries the
- * latest metadata its plays recorded, whatever the period, so corrections win.
+ * replace one, and what links copies together.
  */
 export interface RecordingCatalog {
     copies: Map<string, RecordingCopy>;
@@ -39,51 +48,6 @@ export interface RecordingCatalog {
     /** Track keys by provider row id. */
     tidalKeys: Map<string, string>;
     youtubeKeys: Map<string, string>;
-}
-
-interface WantedTracks {
-    trackIds: Set<string>;
-    tidalRowIds: Set<string>;
-    youtubeRowIds: Set<string>;
-    tidalTrackIds: Set<number>;
-    youtubeVideoIds: Set<string>;
-}
-
-function isPresent<T>(value: T | null): value is T {
-    return value !== null;
-}
-
-/** Collects row ids, plus the provider ids that deleted rows were known by. */
-function collectWantedTracks({ stored, gone }: PlayTallies): WantedTracks {
-    const recorded = gone
-        .map(({ trackKey }) => (trackKey ? parsePlayTrackKey(trackKey) : null))
-        .filter(isPresent);
-    return {
-        trackIds: new Set([
-            ...stored.map(({ trackId }) => trackId).filter(isPresent),
-            ...recorded.flatMap((track) =>
-                track.source === "local" ? [track.trackId] : [],
-            ),
-        ]),
-        tidalRowIds: new Set(
-            stored.map(({ trackTidalId }) => trackTidalId).filter(isPresent),
-        ),
-        youtubeRowIds: new Set(
-            stored
-                .map(({ trackYtMusicId }) => trackYtMusicId)
-                .filter(isPresent),
-        ),
-        tidalTrackIds: new Set(
-            recorded.flatMap((track) =>
-                track.source === "tidal" ? [track.tidalTrackId] : [],
-            ),
-        ),
-        youtubeVideoIds: new Set(
-            recorded.flatMap((track) =>
-                track.source === "youtube" ? [track.youtubeVideoId] : [],
-            ),
-        ),
-    };
 }
 
 async function loadInBatches<Id, Row>(
@@ -114,99 +78,69 @@ async function addLibraryCopies(
     }
 }
 
+function addProviderCopies(
+    copies: Map<string, RecordingCopy>,
+    added: readonly ProviderCopy[],
+): Map<string, string> {
+    for (const { copy } of added) copies.set(copy.key, copy);
+    return new Map(added.map(({ rowId, copy }) => [rowId, copy.key]));
+}
+
 async function addTidalCopies(
     client: CatalogClient,
     { copies, availability }: CopyStore,
-    {
-        tidalRowIds,
-        tidalTrackIds,
-    }: Pick<WantedTracks, "tidalRowIds" | "tidalTrackIds">,
+    rowIds: ReadonlySet<string>,
+    tidalTrackIds: WantedTracks["tidalTrackIds"] = new Set(),
 ): Promise<Map<string, string>> {
-    const select = {
-        id: true,
-        tidalId: true,
-        title: true,
-        artist: true,
-        album: true,
-    } as const;
+    const load = (where: Prisma.TrackTidalWhereInput) =>
+        client.trackTidal.findMany({
+            where,
+            select: {
+                id: true,
+                tidalId: true,
+                title: true,
+                artist: true,
+                album: true,
+            },
+        });
     const rows = [
-        ...(await loadInBatches(tidalRowIds, (batch) =>
-            client.trackTidal.findMany({
-                where: { id: { in: batch } },
-                select,
-            }),
+        ...(await loadInBatches(rowIds, (batch) =>
+            load({ id: { in: batch } }),
         )),
         ...(await loadInBatches(tidalTrackIds, (batch) =>
-            client.trackTidal.findMany({
-                where: { tidalId: { in: batch } },
-                select,
-            }),
+            load({ tidalId: { in: batch } }),
         )),
     ];
-    const keys = new Map<string, string>();
-    for (const row of rows) {
-        const key = playTrackKey({
-            source: "tidal",
-            tidalTrackId: row.tidalId,
-        });
-        keys.set(row.id, key);
-        copies.set(key, toProviderCopy(key, "tidal", row, availability));
-    }
-    return keys;
+    return addProviderCopies(copies, toTidalCopies(rows, availability));
 }
 
 async function addYoutubeCopies(
     client: CatalogClient,
     { copies, availability }: CopyStore,
-    {
-        youtubeRowIds,
-        youtubeVideoIds,
-    }: Pick<WantedTracks, "youtubeRowIds" | "youtubeVideoIds">,
+    rowIds: ReadonlySet<string>,
+    videoIds: WantedTracks["youtubeVideoIds"] = new Set(),
 ): Promise<Map<string, string>> {
-    const select = {
-        id: true,
-        videoId: true,
-        title: true,
-        artist: true,
-        album: true,
-    } as const;
+    const load = (where: Prisma.TrackYtMusicWhereInput) =>
+        client.trackYtMusic.findMany({
+            where,
+            select: {
+                id: true,
+                videoId: true,
+                title: true,
+                artist: true,
+                album: true,
+            },
+        });
     const rows = [
-        ...(await loadInBatches(youtubeRowIds, (batch) =>
-            client.trackYtMusic.findMany({
-                where: { id: { in: batch } },
-                select,
-            }),
+        ...(await loadInBatches(rowIds, (batch) =>
+            load({ id: { in: batch } }),
         )),
-        ...(await loadInBatches(youtubeVideoIds, (batch) =>
-            client.trackYtMusic.findMany({
-                where: { videoId: { in: batch } },
-                select,
-            }),
+        ...(await loadInBatches(videoIds, (batch) =>
+            load({ videoId: { in: batch } }),
         )),
     ];
-    const keys = new Map<string, string>();
-    for (const row of rows) {
-        const key = playTrackKey({
-            source: "youtube",
-            youtubeVideoId: row.videoId,
-        });
-        keys.set(row.id, key);
-        copies.set(key, toProviderCopy(key, "youtube", row, availability));
-    }
-    return keys;
+    return addProviderCopies(copies, toYoutubeCopies(rows, availability));
 }
-
-const MAPPING_SELECT = {
-    trackId: true,
-    trackTidalId: true,
-    trackYtMusicId: true,
-    trackTidal: { select: { tidalId: true } },
-    trackYtMusic: { select: { videoId: true } },
-} satisfies Prisma.TrackMappingSelect;
-
-type MappingRow = Prisma.TrackMappingGetPayload<{
-    select: typeof MAPPING_SELECT;
-}>;
 
 async function loadMappings(
     client: CatalogClient,
@@ -236,73 +170,6 @@ async function loadMappings(
     ];
 }
 
-function toMappedKeys(row: MappingRow): string[] {
-    const { trackId, trackTidal, trackYtMusic } = row;
-    const keys: string[] = [];
-    if (trackId) keys.push(playTrackKey({ source: "local", trackId }));
-    if (trackTidal) {
-        const { tidalId: tidalTrackId } = trackTidal;
-        keys.push(playTrackKey({ source: "tidal", tidalTrackId }));
-    }
-    if (trackYtMusic) {
-        const { videoId: youtubeVideoId } = trackYtMusic;
-        keys.push(playTrackKey({ source: "youtube", youtubeVideoId }));
-    }
-    return keys;
-}
-
-function unloadedIds(
-    rowIds: ReadonlyArray<string | null>,
-    loaded: ReadonlyMap<string, string>,
-): Set<string> {
-    return new Set(rowIds.filter(isPresent).filter((id) => !loaded.has(id)));
-}
-
-/**
- * Adds the provider rows that trusted mappings link to a played copy. The
- * listener may never have played them, but can when the service is connected.
- */
-async function addMappedProviderCopies(
-    client: CatalogClient,
-    store: CopyStore,
-    mappings: readonly MappingRow[],
-    loaded: Pick<RecordingCatalog, "tidalKeys" | "youtubeKeys">,
-): Promise<void> {
-    const { providers } = store.availability;
-    if (providers.tidal) {
-        const rowIds = mappings.map((row) => row.trackTidalId);
-        await addTidalCopies(client, store, {
-            tidalRowIds: unloadedIds(rowIds, loaded.tidalKeys),
-            tidalTrackIds: new Set(),
-        });
-    }
-    if (providers.youtube) {
-        const rowIds = mappings.map((row) => row.trackYtMusicId);
-        await addYoutubeCopies(client, store, {
-            youtubeRowIds: unloadedIds(rowIds, loaded.youtubeKeys),
-            youtubeVideoIds: new Set(),
-        });
-    }
-}
-
-/** Library tracks that a played copy links to but the listener never played. */
-function linkedTrackIds(
-    copies: ReadonlyMap<string, RecordingCopy>,
-    mappings: readonly MappingRow[],
-): Set<string> {
-    const linked = new Set<string>();
-    for (const { trackId } of mappings) if (trackId) linked.add(trackId);
-    for (const { dedupOfKey } of copies.values()) {
-        const track = dedupOfKey && parsePlayTrackKey(dedupOfKey);
-        if (track && track.source === "local") linked.add(track.trackId);
-    }
-    for (const trackId of linked) {
-        const key = playTrackKey({ source: "local", trackId });
-        if (copies.has(key)) linked.delete(trackId);
-    }
-    return linked;
-}
-
 /** Loads the visible tracks among those that match one batched condition. */
 async function addVisibleCopies<Id>(
     client: CatalogClient,
@@ -316,62 +183,31 @@ async function addVisibleCopies<Id>(
             select: { id: true },
         }),
     );
-    const missing = rows
-        .map(({ id }) => id)
-        .filter(
-            (trackId) =>
-                !store.copies.has(playTrackKey({ source: "local", trackId })),
-        );
-    await addLibraryCopies(client, store, new Set(missing));
+    const found = rows.map(({ id }) => id);
+    await addLibraryCopies(client, store, missingTrackIds(store.copies, found));
 }
 
 /**
  * Adds visible library copies that share a MusicBrainz recording id or an
  * audio hash with a copy already loaded, and peer copies that federation
- * linked to one. They let a replaced edition play, and
- * join copies that only an unplayed one connects.
+ * linked to one. They let a replaced edition play, and join copies that only
+ * an unplayed one connects.
  */
 async function addLibraryAlternatives(
     client: CatalogClient,
     store: CopyStore,
 ): Promise<void> {
-    const loaded = [...store.copies.values()];
-    const mbids = new Set(
-        loaded.map((copy) => copy.recordingMbid).filter(isPresent),
-    );
-    const hashes = new Set(
-        loaded.map((copy) => copy.audioHash).filter(isPresent),
-    );
+    const { mbids, hashes } = recordingIdentities(store.copies);
     await addVisibleCopies(client, store, mbids, (batch) => ({
         recordingMbid: { in: batch },
     }));
     await addVisibleCopies(client, store, hashes, (batch) => ({
         audioHash: { in: batch },
     }));
-    const trackIds = new Set(
-        [...store.copies.keys()].flatMap((key) => {
-            const track = parsePlayTrackKey(key);
-            return track?.source === "local" ? [track.trackId] : [];
-        }),
-    );
+    const trackIds = libraryTrackIds(store.copies);
     await addVisibleCopies(client, store, trackIds, (batch) => ({
         dedupOfTrackId: { in: batch },
     }));
-}
-
-function addGoneCopies(
-    copies: Map<string, RecordingCopy>,
-    gone: readonly GoneTrackTally[],
-): void {
-    const latest = new Map<string, GoneTrackTally>();
-    for (const tally of gone) {
-        if (!tally.trackKey || copies.has(tally.trackKey)) continue;
-        const known = latest.get(tally.trackKey);
-        if (!known || tally.lastPlayedAt > known.lastPlayedAt) {
-            latest.set(tally.trackKey, tally);
-        }
-    }
-    for (const [key, tally] of latest) copies.set(key, toGoneCopy(key, tally));
 }
 
 /** Loads the copies behind a listener's whole history, in batches of ids. */
@@ -384,21 +220,37 @@ export async function loadRecordingCatalog(
     const copies = new Map<string, RecordingCopy>();
     const store = { copies, availability };
     await addLibraryCopies(client, store, wanted.trackIds);
-    const tidalKeys = await addTidalCopies(client, store, wanted);
-    const youtubeKeys = await addYoutubeCopies(client, store, wanted);
+    const tidalKeys = await addTidalCopies(
+        client,
+        store,
+        wanted.tidalRowIds,
+        wanted.tidalTrackIds,
+    );
+    const youtubeKeys = await addYoutubeCopies(
+        client,
+        store,
+        wanted.youtubeRowIds,
+        wanted.youtubeVideoIds,
+    );
     const mappings = await loadMappings(
         client,
         wanted.trackIds,
         tidalKeys.keys(),
         youtubeKeys.keys(),
     );
-    await addMappedProviderCopies(client, store, mappings, {
-        tidalKeys,
-        youtubeKeys,
-    });
+    // The listener may never have played these, but can play them now.
+    const mapped = mappedProviderRowIds(
+        mappings,
+        { tidalKeys, youtubeKeys },
+        availability,
+    );
+    await addTidalCopies(client, store, mapped.tidalRowIds);
+    await addYoutubeCopies(client, store, mapped.youtubeRowIds);
     await addLibraryCopies(client, store, linkedTrackIds(copies, mappings));
     await addLibraryAlternatives(client, store);
-    addGoneCopies(copies, tallies.gone);
+    for (const copy of toGoneCopies(copies, tallies.gone)) {
+        copies.set(copy.key, copy);
+    }
     return {
         copies,
         mappedKeys: mappings.map(toMappedKeys),

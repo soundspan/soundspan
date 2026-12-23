@@ -1189,6 +1189,11 @@
                     "statisticsPeriod.test.ts",
                     "listeningTrend.test.ts",
                     "recordingRanking.test.ts",
+                    "catalogLinks.test.ts",
+                    "copyPlays.test.ts",
+                    "playableTracks.test.ts",
+                    "recordingCopyMapping.test.ts",
+                    "statisticsResponse.test.ts",
                     "listeningInsights.test.ts",
                     "listeningStatisticsPostgres.integration.test.ts",
                     "listeningStatistics.scale.integration.test.ts"
