@@ -394,7 +394,13 @@ describe("subsonic branch coverage focused handlers", () => {
     });
 
     it("uses current time when scrobble timestamp is invalid", async () => {
-        mockTrackFindMany.mockResolvedValue([{ id: "track-1" }]);
+        mockTrackFindMany.mockResolvedValue([
+            {
+                id: "track-1",
+                title: "Song",
+                album: { title: "Album", artist: { name: "Artist" } },
+            },
+        ]);
 
         await handleScrobble(
             buildReq({

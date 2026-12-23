@@ -5,6 +5,7 @@ export { useStartupStability } from "./useStartupStability";
 export { useForegroundRecovery } from "./useForegroundRecovery";
 export { preloadAtTrackEnd, useNextTrackPreload } from "./useNextTrackPreload";
 export { useAutoMatchVibe, useYtMusicAuth } from "./usePlaybackAccounts";
+export { reportTrackEnd } from "./usePlayRecording";
 export { usePlaybackControlSync } from "./usePlaybackControlSync";
 export { usePlaybackMetadataSync } from "./usePlaybackMetadataSync";
 export { usePlaybackOrchestratorRefs } from "./usePlaybackOrchestratorRefs";

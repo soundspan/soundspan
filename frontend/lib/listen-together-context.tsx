@@ -50,11 +50,13 @@ import {
     type PlayAtEvent,
 } from "@/lib/listen-together-socket";
 import {
+    applySnapshotQueue,
     canIssueListenTogetherHostPlaybackCommand,
     computeCompensatedTargetMs,
     isStaleGroupEvent,
     resolveFollowerSeekTarget,
     resolveReconnectSeekTarget,
+    selectGroupEntry,
 } from "@/lib/listenTogetherPlaybackSync";
 import {
     enqueueLatestListenTogetherHostTrackOperation,
@@ -595,8 +597,7 @@ export function ListenTogetherProvider({ children }: { children: ReactNode }) {
 
             // Set queue + track
             state.setPlaybackType("track");
-            state.setQueue(mappedQueue);
-            state.setCurrentIndex(safeIndex);
+            applySnapshotQueue(state, mappedQueue, safeIndex);
             state.setCurrentTrack(targetTrack);
             state.setCurrentAudiobook(null);
             state.setCurrentPodcast(null);
@@ -703,11 +704,9 @@ export function ListenTogetherProvider({ children }: { children: ReactNode }) {
                     if (playbackEngine.isPlaying()) {
                         ctrl.pause({ suppressListenTogetherBroadcast: true });
                     }
-                    state.setCurrentIndex(safeIdx);
                     state.setCurrentTrack(effectiveTrack);
-                } else if (safeIdx !== state.currentIndex) {
-                    state.setCurrentIndex(safeIdx);
                 }
+                selectGroupEntry(state, safeIdx);
             }
 
             if (!isCurrentClientHost) {
@@ -1395,7 +1394,7 @@ export function ListenTogetherProvider({ children }: { children: ReactNode }) {
                 suppressListenTogetherBroadcast: true,
             });
             state.setPlaybackType("track");
-            state.setCurrentIndex(safeIndex);
+            selectGroupEntry(state, safeIndex);
             state.setCurrentTrack(targetTrack);
             state.setCurrentAudiobook(null);
             state.setCurrentPodcast(null);

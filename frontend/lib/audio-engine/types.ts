@@ -59,6 +59,8 @@ export interface AudioEngineEventPayloadMap {
     stop: void;
     end: void;
     seek: AudioEngineSeekPayload;
+    /** Fires before the engine leaves a position: load, reload, stop or seek. */
+    positionleave: AudioEngineSeekPayload;
     timeupdate: AudioEngineTimeUpdatePayload;
     volume: AudioEngineVolumePayload;
     buffering: AudioEngineBufferingPayload;

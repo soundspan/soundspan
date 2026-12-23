@@ -1,5 +1,8 @@
+import type { JobOptions } from "bull";
 import { prisma } from "../utils/db";
+import { redisFailureReason } from "../utils/ioredisErrors";
 import { logger } from "../utils/logger";
+import { prismaErrorSummary } from "../utils/prismaErrors";
 import type {
     ScrobbleKind,
     ScrobbleJobData,
@@ -9,12 +12,19 @@ import { SCROBBLE_SERVICES } from "./scrobbleTypes";
 
 const log = logger.child("ScrobbleForwarder");
 
+/** Fixed database or Redis category. Raw errors can carry track metadata. */
+function failureCategory(error: unknown) {
+    return prismaErrorSummary(error) ?? { reason: redisFailureReason(error) };
+}
+
 export interface ScrobbleForwardingEvent {
     userId: string;
     mediaType: "music" | "audiobook" | "podcast";
     kind: ScrobbleKind;
     listenedAt: Date;
     track: ScrobbleTrack;
+    /** Recorded play's row id. The queue then accepts each kind only once. */
+    playId?: string;
 }
 
 export type MusicTrackReference =
@@ -79,6 +89,19 @@ async function resolveTrack(
         : null;
 }
 
+function jobOptions(
+    { service, kind }: ScrobbleJobData,
+    { playId }: ScrobbleForwardingEvent,
+): JobOptions {
+    return {
+        // Bull ignores an add whose job id it still holds, so a repeated
+        // enqueue of the same play cannot submit it twice.
+        ...(playId ? { jobId: `${service}-${kind}-${playId}` } : {}),
+        // A retried now-playing update could replace the one of a newer song.
+        ...(kind === "now_playing" ? { attempts: 1 } : {}),
+    };
+}
+
 /** Fans a music event out to each enabled, connected provider queue lane. */
 export async function forwardScrobble(
     event: ScrobbleForwardingEvent,
@@ -103,25 +126,27 @@ export async function forwardScrobble(
             userId: event.userId,
             kind: event.kind,
             listenedAtSeconds,
+            ...(event.kind === "now_playing"
+                ? { startedAtMs: event.listenedAt.getTime() }
+                : {}),
             track: event.track,
         };
-        return scrobbleQueue.add("submit", data);
+        return scrobbleQueue.add("submit", data, jobOptions(data, event));
     });
     const results = await Promise.allSettled(jobs);
-    if (results.some((result) => result.status === "rejected")) {
-        log.warn("One or more scrobble jobs could not be queued", {
-            userId: event.userId,
-        });
+    const rejected = results.find((result) => result.status === "rejected");
+    if (rejected) {
+        log.warn(
+            "One or more scrobble jobs could not be queued",
+            failureCategory(rejected.reason),
+        );
     }
 }
 
 /** Runs forwarding without allowing queue or lookup failures into play requests. */
 export function forwardScrobbleIsolated(event: ScrobbleForwardingEvent): void {
     void forwardScrobble(event).catch((error: unknown) => {
-        log.warn("Scrobble forwarding enqueue failed", {
-            userId: event.userId,
-            error,
-        });
+        log.warn("Scrobble forwarding enqueue failed", failureCategory(error));
     });
 }
 
@@ -136,9 +161,9 @@ export function forwardTrackReferenceIsolated(
             return forwardScrobble({ ...event, track });
         })
         .catch((error: unknown) => {
-            log.warn("Scrobble track resolution or enqueue failed", {
-                userId: event.userId,
-                error,
-            });
+            log.warn(
+                "Scrobble track resolution or enqueue failed",
+                failureCategory(error),
+            );
         });
 }

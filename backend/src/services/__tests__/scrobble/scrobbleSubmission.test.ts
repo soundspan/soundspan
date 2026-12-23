@@ -1,12 +1,22 @@
 const post = jest.fn();
 const findUnique = jest.fn();
+const plays: Array<{ userId: string; playedAt: Date }> = [];
+const findFirst = jest.fn(
+    async ({ where: { userId, playedAt } }) =>
+        plays.find(
+            (play) =>
+                play.userId === userId &&
+                play.playedAt > playedAt.gt &&
+                play.playedAt <= playedAt.lte,
+        ) ?? null,
+);
 
 jest.mock("axios", () => ({
     __esModule: true,
     default: { post, isAxiosError: jest.fn(() => false) },
 }));
 jest.mock("../../../utils/db", () => ({
-    prisma: { scrobbleConnection: { findUnique } },
+    prisma: { scrobbleConnection: { findUnique }, play: { findFirst } },
 }));
 jest.mock("../../../utils/encryption", () => ({
     decrypt: jest.fn(() => "stored-credential"),
@@ -35,6 +45,7 @@ const baseJob: Omit<ScrobbleJobData, "service" | "kind"> = {
 describe("submitScrobbleJob", () => {
     beforeEach(() => {
         jest.clearAllMocks();
+        plays.length = 0;
         findUnique.mockResolvedValue({
             enabled: true,
             encryptedCredential: "encrypted-credential",
@@ -105,6 +116,41 @@ describe("submitScrobbleJob", () => {
             expect(form.get("api_sig")).toMatch(/^[a-f0-9]{32}$/);
             expect(form.has("timestamp")).toBe(hasTimestamp);
             expect(options).toEqual({ timeout: 8_000 });
+        },
+    );
+
+    describe.each(["lastfm", "listenbrainz"] as const)(
+        "%s order",
+        (service) => {
+            const startedAtMs = 1_700_000_000_250;
+            const announce = (kind: ScrobbleJobData["kind"] = "now_playing") =>
+                submitScrobbleJob({ ...baseJob, service, kind, startedAtMs });
+            const addPlay = (userId: string, atMs: number) =>
+                plays.push({ userId, playedAt: new Date(atMs) });
+
+            it("skips a now-playing update once a later song started", async () => {
+                addPlay("user-1", startedAtMs);
+                addPlay("user-1", startedAtMs + 1);
+
+                await expect(announce()).resolves.toBe("superseded");
+                expect(post).not.toHaveBeenCalled();
+            });
+
+            it("sends it when only its own, others' or future plays exist", async () => {
+                addPlay("user-1", startedAtMs);
+                addPlay("user-2", startedAtMs + 1);
+                addPlay("user-1", Date.now() + 3_600_000);
+
+                await expect(announce()).resolves.toBe("submitted");
+                expect(post).toHaveBeenCalledTimes(1);
+            });
+
+            it("always sends a scrobble", async () => {
+                addPlay("user-1", startedAtMs + 1);
+
+                await expect(announce("scrobble")).resolves.toBe("submitted");
+                expect(findFirst).not.toHaveBeenCalled();
+            });
         },
     );
 });

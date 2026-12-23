@@ -34,6 +34,7 @@ const AUDIO_ENGINE_EVENTS: AudioEngineEventType[] = [
     "stop",
     "end",
     "seek",
+    "positionleave",
     "timeupdate",
     "volume",
     "buffering",

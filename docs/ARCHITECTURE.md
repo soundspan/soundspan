@@ -97,6 +97,8 @@ Only a 401 carrying the authentication middleware's `AUTH_REQUIRED` marker permi
 Browser → GET /api/library/tracks/:id/stream → backend reads file from /music → audio stream response
 ```
 
+The web player logs plays itself. It adds `recordPlay=client` to the stream URL, so preloads, seeks and reconnects are not counted. When audio is heard it calls `POST /api/plays` with a generated `playId`, and it calls `POST /api/plays/:playId/complete` when the listen qualifies as finished. `frontend/lib/audio/playSession.ts` holds the policy. `backend/src/services/playRecorder.ts` owns every write to `Play`. For stream requests without that parameter, the backend logs a play itself. `HEAD` requests never log one.
+
 Local files are served directly from the mounted `/music` volume. Transcoded variants are cached in `backend_cache` volume. The `/api/streaming` router carries authenticated playback client metrics; it does not serve audio.
 
 The local cache key combines the track, quality, path, source byte size and filesystem modification time at nanosecond precision in a versioned SHA-256 digest. `TranscodedFile.sourceModified` records the same time at database precision. `cacheSize` counts encoded bytes only. A legacy local row without the digest is a miss. Identical path, size and timestamp cannot distinguish two recordings. The scanner also invalidates known replacements.
