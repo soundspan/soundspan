@@ -2,6 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { isLibrarySurfaceAlbumLocation } from "../../utils/librarySorting";
 import {
     isPeerTrackPlayable,
+    providerBlock,
     type PlaybackAvailability,
 } from "../playbackBlock";
 import { playTrackKey } from "../playTrackKey";
@@ -111,7 +112,7 @@ export function toProviderCopy(
     key: string,
     source: "tidal" | "youtube",
     row: ProviderRow,
-    { providers }: PlaybackAvailability,
+    availability: PlaybackAvailability,
 ): RecordingCopy {
     return {
         ...NO_IDENTITY,
@@ -121,7 +122,7 @@ export function toProviderCopy(
         title: row.title,
         artist: { id: null, name: row.artist },
         album: { id: null, title: row.album, coverArt: null },
-        unplayableReason: providers[source] ? null : "provider_disconnected",
+        unplayableReason: providerBlock(source, availability),
     };
 }
 

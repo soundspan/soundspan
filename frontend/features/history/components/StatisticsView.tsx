@@ -13,6 +13,7 @@ import { useListeningStatistics } from "../hooks/usePlayHistory";
 import { PERIOD_OPTIONS, shareLabel } from "../statisticsViewModel";
 import {
     LoadError,
+    RefreshError,
     StatisticsSkeleton,
     statisticsErrorMessage,
 } from "./HistoryStates";
@@ -102,6 +103,13 @@ export function StatisticsView({ onPlay }: StatisticsViewProps) {
                 onChange={setPeriod}
                 className="[&>button]:min-h-10"
             />
+            {data && (
+                <RefreshError
+                    error={error}
+                    isRetrying={isFetching}
+                    onRetry={() => void refetch()}
+                />
+            )}
             {data ? (
                 <StatisticsBody statistics={data} onPlay={onPlay} />
             ) : error ? (

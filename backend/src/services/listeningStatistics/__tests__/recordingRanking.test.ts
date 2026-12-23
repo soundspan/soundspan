@@ -134,6 +134,18 @@ describe("rankRecordings", () => {
         expect(summary(ranked)).toEqual([["peer", "local", 3]]);
     });
 
+    it("lets a provider copy from earlier history stand in, without its plays", () => {
+        const ranked = rank(
+            [
+                copy("removed", { unplayableReason: "track_removed" }),
+                copy("tidal", { source: "tidal", library: null }),
+            ],
+            [played("removed", 2)],
+            [["removed", "tidal"]],
+        );
+        expect(summary(ranked)).toEqual([["removed", "tidal", 2]]);
+    });
+
     it("ignores copies without plays in the period", () => {
         const ranked = rank([copy("old"), copy("new")], [played("new", 1)]);
         expect(ranked.map(({ key }) => key)).toEqual(["new"]);
@@ -154,8 +166,7 @@ describe("rankArtists and rankAlbums", () => {
 
     it("adds up sources under one name and keeps the library link", () => {
         const plays = [played("local", 1, 9), played("tidal", 2, 3)];
-        const recordings = rank([local, tidal], plays);
-        expect(rankArtists(recordings)).toEqual([
+        expect(rankArtists(byKey(local, tidal), plays)).toEqual([
             {
                 key: "bjork",
                 name: "Bjork",
@@ -174,7 +185,7 @@ describe("rankArtists and rankAlbums", () => {
         ]);
     });
 
-    it("counts a recording for each album it was played from", () => {
+    it("counts a recording for each album and artist it was played from", () => {
         const original = copy("original", {
             recordingMbid: "same",
             artist: { id: "q", name: "Queen" },
@@ -196,6 +207,14 @@ describe("rankArtists and rankAlbums", () => {
             ["Hits", 5],
             ["Jazz", 2],
         ]);
+        expect(
+            rankArtists(byKey(original, compilation), plays).map(
+                ({ name, plays: count }) => [name, count],
+            ),
+        ).toEqual([
+            ["Various Artists", 5],
+            ["Queen", 2],
+        ]);
     });
 
     it("keeps same-titled albums of different artists apart", () => {
@@ -211,9 +230,8 @@ describe("rankArtists and rankAlbums", () => {
     it("leaves out recordings without a known artist or album", () => {
         const gone = copy("gone", { artist: null, album: null, title: null });
         const plays = [played("gone", 4)];
-        const recordings = rank([gone], plays);
-        expect(recordings).toHaveLength(1);
-        expect(rankArtists(recordings)).toEqual([]);
+        expect(rank([gone], plays)).toHaveLength(1);
+        expect(rankArtists(byKey(gone), plays)).toEqual([]);
         expect(rankAlbums(byKey(gone), plays)).toEqual([]);
     });
 });

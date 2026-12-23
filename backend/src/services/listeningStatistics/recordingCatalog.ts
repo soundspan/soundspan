@@ -260,35 +260,19 @@ function linkedTrackIds(
     return linked;
 }
 
-/**
- * Adds visible library copies that share a MusicBrainz recording id or an
- * audio hash with a copy already loaded. They let a replaced edition play, and
- * join copies that only an unplayed one connects.
- */
-async function addLibraryAlternatives(
+/** Loads the visible tracks among those that match one batched condition. */
+async function addVisibleCopies<Id>(
     client: CatalogClient,
     store: CopyStore,
+    ids: ReadonlySet<Id>,
+    matching: (batch: Id[]) => Prisma.TrackWhereInput,
 ): Promise<void> {
-    const loaded = [...store.copies.values()];
-    const find = (identity: Prisma.TrackWhereInput) =>
+    const rows = await loadInBatches(ids, (batch) =>
         client.track.findMany({
-            where: { ...TRACK_VISIBLE_WHERE, ...identity },
+            where: { ...TRACK_VISIBLE_WHERE, ...matching(batch) },
             select: { id: true },
-        });
-    const mbids = new Set(
-        loaded.map((copy) => copy.recordingMbid).filter(isPresent),
+        }),
     );
-    const hashes = new Set(
-        loaded.map((copy) => copy.audioHash).filter(isPresent),
-    );
-    const rows = [
-        ...(await loadInBatches(mbids, (batch) =>
-            find({ recordingMbid: { in: batch } }),
-        )),
-        ...(await loadInBatches(hashes, (batch) =>
-            find({ audioHash: { in: batch } }),
-        )),
-    ];
     const missing = rows
         .map(({ id }) => id)
         .filter(
@@ -296,6 +280,40 @@ async function addLibraryAlternatives(
                 !store.copies.has(playTrackKey({ source: "local", trackId })),
         );
     await addLibraryCopies(client, store, new Set(missing));
+}
+
+/**
+ * Adds visible library copies that share a MusicBrainz recording id or an
+ * audio hash with a copy already loaded, and peer copies that federation
+ * linked to one. They let a replaced edition play, and
+ * join copies that only an unplayed one connects.
+ */
+async function addLibraryAlternatives(
+    client: CatalogClient,
+    store: CopyStore,
+): Promise<void> {
+    const loaded = [...store.copies.values()];
+    const mbids = new Set(
+        loaded.map((copy) => copy.recordingMbid).filter(isPresent),
+    );
+    const hashes = new Set(
+        loaded.map((copy) => copy.audioHash).filter(isPresent),
+    );
+    await addVisibleCopies(client, store, mbids, (batch) => ({
+        recordingMbid: { in: batch },
+    }));
+    await addVisibleCopies(client, store, hashes, (batch) => ({
+        audioHash: { in: batch },
+    }));
+    const trackIds = new Set(
+        [...store.copies.keys()].flatMap((key) => {
+            const track = parsePlayTrackKey(key);
+            return track?.source === "local" ? [track.trackId] : [];
+        }),
+    );
+    await addVisibleCopies(client, store, trackIds, (batch) => ({
+        dedupOfTrackId: { in: batch },
+    }));
 }
 
 function addGoneCopies(

@@ -145,7 +145,7 @@ Scrobbling never delays or blocks playback — if a service is down, finished sc
 
 ### Recent
 
-`Recent` lists your latest plays, up to 200. Click a song to play it and the songs after it (in a Listen Together session, only that song is shared), or open its menu to add it to the queue or a playlist. A song that was removed from the library stays in the list with a `REMOVED` label and cannot be played. A song from a connected server that is offline has an `OFFLINE` label and cannot be played until the server returns. A song whose entry was deleted entirely is not listed here, but its plays still count in `Statistics`.
+`Recent` lists your latest plays, up to 200. Click a song to play it and the songs after it (in a Listen Together session, only that song is shared), or open its menu to add it to the queue or a playlist. A song that was removed from the library stays in the list with a `REMOVED` label and cannot be played. A song from a connected server that is offline has an `OFFLINE` label and cannot be played until the server returns. A song from a streaming service that is not connected has a `NOT CONNECTED` label. A song whose entry was deleted entirely is not listed here, but its plays still count in `Statistics`.
 
 ### Statistics
 
@@ -156,7 +156,7 @@ What the numbers mean:
 - **Plays.** The page counts plays. It does not report minutes, because soundspan does not store how long you listened. A song you skipped after a few seconds counts as one play.
 - **Days.** Days, months and years start at midnight in your browser's time zone. `30 days` means today and the 29 days before it.
 - **Recordings.** Copies of the same recording count as one, for example a song from your library and the same song from a connected server or TIDAL. Soundspan combines copies only when it has verified the match. Live versions and remixes stay separate.
-- **Top lists.** The item with more plays comes first. If two items have the same number, the one you played last comes first. Artists with the same name count as one artist. Albums with the same artist and title count as one album. Each play counts for the album you played the song from, so a song on an original album and on a compilation can add to both.
+- **Top lists.** The item with more plays comes first. If two items have the same number, the one you played last comes first. Artists with the same name count as one artist. Albums with the same artist and title count as one album. Each play counts for the album and artist of the copy you played, so a song on an original album and on a compilation can add to both.
 - **Discoveries.** Recordings that you played for the first time in the period. Soundspan looks at the history you still have. If you clear older history, a song you already knew can appear as a discovery.
 - **Library explored.** The share of all recordings in the library that you have ever played. It always uses your whole history. Playing the TIDAL or YouTube Music version of a song does not count here.
 - **Unknown.** Plays of library songs that were deleted. Soundspan cannot tell whether they came from your library or a connected server. They keep the title saved with the play, and cannot be played.
@@ -172,7 +172,7 @@ Select a year to see a summary, your top lists and your discoveries for that cal
 1. Open `Settings -> History & Personalization`.
 2. Select a range under `Clear track play history`.
 3. Tick the confirmation box.
-4. Select `Clear History`.
+4. Select `Clear History`. If you are offline, the clear fails and is not sent later.
 
 ## Requesting Music
 

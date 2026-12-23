@@ -52,6 +52,10 @@ export function useClearPlayHistory() {
     const queryClient = useQueryClient();
     return useMutation({
         scope: { id: "play-history" },
+        // A paused clear would run on reconnect and delete plays made after the
+        // listener confirmed it. Offline, it must fail at once instead.
+        networkMode: "always",
+        retry: false,
         mutationFn: (range: "7d" | "30d" | "365d" | "all") =>
             api.clearPlayHistory(range),
         onSettled: async () => {

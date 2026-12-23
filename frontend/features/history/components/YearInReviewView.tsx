@@ -14,6 +14,7 @@ import { playableTracks } from "../playedTracks";
 import { countLabel, peakDatum, trendData } from "../statisticsViewModel";
 import {
     LoadError,
+    RefreshError,
     StatisticsSkeleton,
     statisticsErrorMessage,
 } from "./HistoryStates";
@@ -154,6 +155,13 @@ export function YearInReviewView(props: YearInReviewViewProps) {
                     </option>
                 ))}
             </ControlSelect>
+            {data && (
+                <RefreshError
+                    error={error}
+                    isRetrying={isFetching}
+                    onRetry={() => void refetch()}
+                />
+            )}
             {data ? (
                 <Recap
                     year={year}

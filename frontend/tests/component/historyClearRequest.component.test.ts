@@ -4,6 +4,7 @@ import React from "react";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import {
     environmentManager,
+    onlineManager,
     QueryClient,
     QueryClientProvider,
 } from "@tanstack/react-query";
@@ -89,6 +90,58 @@ test("a clear during a slow read never brings deleted plays back", async () => {
     assert.equal(server.reads.length, 4);
     assert.deepEqual(shown.recent, []);
     assert.deepEqual(shown.statistics, { totals: { plays: 0 } });
+    await React.act(async () => root.unmount());
+    client.clear();
+});
+
+test("a clear fails offline and is never sent on reconnect", async () => {
+    const { useClearPlayHistory } =
+        await import("../../features/history/hooks/usePlayHistory");
+    const { createRoot } = await import("react-dom/client");
+    let attempts = 0;
+    globalThis.fetch = (async () => {
+        attempts += 1;
+        if (!onlineManager.isOnline()) throw new TypeError("offline");
+        return Response.json({ deletedCount: 1 });
+    }) as typeof fetch;
+    let clear: () => Promise<unknown> = async () => undefined;
+    function Probe() {
+        const { mutateAsync } = useClearPlayHistory();
+        clear = () => mutateAsync("all");
+        return null;
+    }
+    const client = new QueryClient({
+        defaultOptions: { mutations: { retry: 3, retryDelay: 1 } },
+    });
+    const root = createRoot(document.createElement("div"));
+    onlineManager.setOnline(false);
+    await React.act(async () =>
+        root.render(
+            React.createElement(
+                QueryClientProvider,
+                { client },
+                React.createElement(Probe),
+            ),
+        ),
+    );
+    let outcome = "pending";
+    await React.act(async () => {
+        void clear().then(
+            () => (outcome = "cleared"),
+            () => (outcome = "failed"),
+        );
+    });
+    await flush();
+    assert.equal(outcome, "failed");
+    const attemptsOffline = attempts;
+
+    await React.act(async () => {
+        onlineManager.setOnline(true);
+        await client.resumePausedMutations();
+    });
+    await flush();
+    assert.equal(attempts, attemptsOffline);
+    assert.equal(outcome, "failed");
     await React.act(async () => root.unmount());
     client.clear();
 });

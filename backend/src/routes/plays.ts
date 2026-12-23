@@ -16,7 +16,11 @@ import {
     toHistoryLibraryTrack,
     toHistoryTrackShape,
 } from "../services/playHistoryTrack";
-import { loadPlayablePeerIds } from "../services/playbackAvailability";
+import { loadPlaybackAvailability } from "../services/playbackAvailability";
+import {
+    providerBlock,
+    type PlaybackAvailability,
+} from "../services/playbackBlock";
 import {
     normalizeTidalTrack,
     normalizeYtMusicTrack,
@@ -45,6 +49,12 @@ import { isPlayOfTrack, resolvePlayTarget } from "./playTarget";
 const router = Router();
 
 router.use(requireAuth);
+
+/** Spares the availability reads when every listed play is local. */
+const LOCAL_ONLY_AVAILABILITY: PlaybackAvailability = {
+    providers: { tidal: false, youtube: false },
+    playablePeerIds: new Set(),
+};
 
 const playHistoryRangeSchema = z.enum(["7d", "30d", "365d", "all"]);
 type PlayHistoryRange = z.infer<typeof playHistoryRangeSchema>;
@@ -550,8 +560,8 @@ router.post("/:playId/complete", async (req, res) => {
  *         description: >-
  *           List of recent plays with track details. A peer's track carries peer
  *           with its current availability. A track that cannot be played carries
- *           playback with isPlayable false and the reason track_removed or
- *           peer_offline.
+ *           playback with isPlayable false and the reason track_removed,
+ *           peer_offline or provider_disconnected.
  *       401:
  *         description: Not authenticated
  */
@@ -572,10 +582,13 @@ router.get("/", async (req, res) => {
             },
         });
 
-        const hasPeerPlays = plays.some(({ track }) => track?.peerId);
-        const playablePeerIds = hasPeerPlays
-            ? await loadPlayablePeerIds()
-            : new Set<string>();
+        const hasRemotePlays = plays.some(
+            ({ track, trackTidal, trackYtMusic }) =>
+                track?.peerId || trackTidal || trackYtMusic,
+        );
+        const availability = hasRemotePlays
+            ? await loadPlaybackAvailability(userId)
+            : LOCAL_ONLY_AVAILABILITY;
 
         res.json(
             plays
@@ -587,7 +600,7 @@ router.get("/", async (req, res) => {
                             source: play.source,
                             track: toHistoryLibraryTrack(
                                 play.track,
-                                playablePeerIds,
+                                availability.playablePeerIds,
                             ),
                         };
                     }
@@ -597,7 +610,10 @@ router.get("/", async (req, res) => {
                             id: play.id,
                             playedAt: play.playedAt,
                             source: play.source,
-                            track: toHistoryTrackShape(normalized),
+                            track: toHistoryTrackShape(
+                                normalized,
+                                providerBlock("tidal", availability),
+                            ),
                         };
                     }
                     if (play.trackYtMusic) {
@@ -608,7 +624,10 @@ router.get("/", async (req, res) => {
                             id: play.id,
                             playedAt: play.playedAt,
                             source: play.source,
-                            track: toHistoryTrackShape(normalized),
+                            track: toHistoryTrackShape(
+                                normalized,
+                                providerBlock("youtube", availability),
+                            ),
                         };
                     }
                     return null;

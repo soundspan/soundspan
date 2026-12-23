@@ -62,6 +62,10 @@ function compareCandidates(left: Candidate, right: Candidate): number {
     );
 }
 
+/**
+ * Lists the copies that can represent each group. A copy without plays in the
+ * period may: it comes from the library or from the listener's own history.
+ */
 function collectCandidates(
     copies: ReadonlyMap<string, RecordingCopy>,
     playsByKey: ReadonlyMap<string, CopyPlays>,
@@ -70,8 +74,6 @@ function collectCandidates(
     const groups = new Map<string, Candidate[]>();
     for (const copy of copies.values()) {
         const played = playsByKey.get(copy.key);
-        // Only the library may offer a copy that the listener never played.
-        if (!played && !copy.library) continue;
         const candidate = {
             copy,
             plays: played?.plays ?? 0,
@@ -141,32 +143,48 @@ function rankTotals<T extends Ranked>(
     return [...totals.values()].sort(compareRanked);
 }
 
-function toRankedArtist({
-    copy,
-    plays,
-    lastPlayedAt,
-}: RankedRecording): RankedArtist | null {
+/** Describes each played copy, most played first, so its names win a merge. */
+function describeCopies<T>(
+    copies: ReadonlyMap<string, RecordingCopy>,
+    periodPlays: readonly CopyPlays[],
+    describe: (copy: RecordingCopy, plays: CopyPlays) => T | null,
+): Array<T | null> {
+    return [...periodPlays].sort(compareRanked).map((plays) => {
+        const copy = copies.get(plays.key);
+        return copy ? describe(copy, plays) : null;
+    });
+}
+
+function toRankedArtist(
+    copy: RecordingCopy,
+    { plays, lastPlayedAt }: CopyPlays,
+): RankedArtist | null {
     if (!copy.artist?.name) return null;
     const { id: artistId, name } = copy.artist;
     const key = normalizeArtistName(name);
     return { key, name, artistId, plays, lastPlayedAt };
 }
 
-/** Ranks artists by name, so copies from different sources count together. */
+/**
+ * Ranks artists by name, so copies from different sources count together.
+ * Every play counts for the artist of the copy that was played.
+ */
 export function rankArtists(
-    recordings: readonly RankedRecording[],
+    copies: ReadonlyMap<string, RecordingCopy>,
+    periodPlays: readonly CopyPlays[],
 ): RankedArtist[] {
-    return rankTotals(recordings.map(toRankedArtist), (kept, added) => ({
+    const items = describeCopies(copies, periodPlays, toRankedArtist);
+    return rankTotals(items, (kept, added) => ({
         ...kept,
         artistId: kept.artistId ?? added.artistId,
     }));
 }
 
 function toRankedAlbum(
-    copy: RecordingCopy | undefined,
+    copy: RecordingCopy,
     { plays, lastPlayedAt }: CopyPlays,
 ): RankedAlbum | null {
-    if (!copy?.album?.title || !copy.artist?.name) return null;
+    if (!copy.album?.title || !copy.artist?.name) return null;
     const { id: albumId, title, coverArt } = copy.album;
     const artistName = copy.artist.name;
     const key = JSON.stringify([
@@ -186,9 +204,7 @@ export function rankAlbums(
     copies: ReadonlyMap<string, RecordingCopy>,
     periodPlays: readonly CopyPlays[],
 ): RankedAlbum[] {
-    const items = [...periodPlays]
-        .sort(compareRanked)
-        .map((plays) => toRankedAlbum(copies.get(plays.key), plays));
+    const items = describeCopies(copies, periodPlays, toRankedAlbum);
     return rankTotals(items, (kept, added) => ({
         ...kept,
         albumId: kept.albumId ?? added.albumId,

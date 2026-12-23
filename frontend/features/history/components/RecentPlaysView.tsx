@@ -32,7 +32,7 @@ import {
     toAudioTrack,
 } from "../playedTracks";
 import { countLabel } from "../statisticsViewModel";
-import { LoadError } from "./HistoryStates";
+import { LoadError, RefreshError } from "./HistoryStates";
 
 function coverArtUrl(track: PlayedTrack): string | null {
     const coverArt = track.album?.coverArt;
@@ -72,16 +72,22 @@ function RemoteBadge({ track }: { track: PlayedTrack }) {
     );
 }
 
+const BLOCK_LABELS: Readonly<Record<string, string>> = {
+    track_removed: "REMOVED",
+    peer_offline: "OFFLINE",
+    provider_disconnected: "NOT CONNECTED",
+};
+
+function blockLabel(reason: string | undefined): string {
+    return BLOCK_LABELS[reason ?? ""] ?? "UNAVAILABLE";
+}
+
 function rowSlots(entry: PlayHistoryEntry): TrackRowSlots {
     return {
         leadingColumn: null,
         titleBadges: isPlayableEntry(entry) ? undefined : (
             <UnplayableBadge
-                label={
-                    entry.track.playback?.reason === "peer_offline"
-                        ? "OFFLINE"
-                        : "REMOVED"
-                }
+                label={blockLabel(entry.track.playback?.reason)}
                 title={entry.track.playback?.message}
                 variant="muted"
             />
@@ -108,22 +114,13 @@ interface RecentPlaysViewProps {
     onPlayTracks: (tracks: Track[], startIndex: number) => void;
 }
 
-/** The latest plays, newest first. */
-export function RecentPlaysView({ onPlayTracks }: RecentPlaysViewProps) {
+interface RecentPlaysProps extends RecentPlaysViewProps {
+    data: PlayHistoryEntry[];
+}
+
+function RecentPlays({ data, onPlayTracks }: RecentPlaysProps) {
     const router = useRouter();
-    const { data, error, isFetching, refetch } = useRecentPlays();
     const { isGroupListening, isGroupListeningNow } = useGroupListening();
-    if (!data) {
-        return error ? (
-            <LoadError
-                message="Failed to load your listening history"
-                isRetrying={isFetching}
-                onRetry={() => void refetch()}
-            />
-        ) : (
-            <TrackListSkeleton />
-        );
-    }
     if (data.length === 0) {
         return (
             <EmptyState
@@ -168,5 +165,31 @@ export function RecentPlaysView({ onPlayTracks }: RecentPlaysViewProps) {
                 />
             </Card>
         </section>
+    );
+}
+
+/** The latest plays, newest first. */
+export function RecentPlaysView({ onPlayTracks }: RecentPlaysViewProps) {
+    const { data, error, isFetching, refetch } = useRecentPlays();
+    const onRetry = () => void refetch();
+    if (data) {
+        return (
+            <div className="space-y-6">
+                <RefreshError
+                    error={error}
+                    isRetrying={isFetching}
+                    onRetry={onRetry}
+                />
+                <RecentPlays data={data} onPlayTracks={onPlayTracks} />
+            </div>
+        );
+    }
+    if (!error) return <TrackListSkeleton />;
+    return (
+        <LoadError
+            message="Failed to load your listening history"
+            isRetrying={isFetching}
+            onRetry={onRetry}
+        />
     );
 }

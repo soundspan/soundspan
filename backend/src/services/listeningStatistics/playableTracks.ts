@@ -4,7 +4,7 @@ import {
     toHistoryLibraryTrack,
     toHistoryTrackShape,
 } from "../playHistoryTrack";
-import type { PlaybackAvailability } from "../playbackBlock";
+import { providerBlock, type PlaybackAvailability } from "../playbackBlock";
 import { parsePlayTrackKey, playTrackKey } from "../playTrackKey";
 import {
     normalizeTidalTrack,
@@ -22,7 +22,7 @@ export type StatisticsTrack = ReturnType<typeof toHistoryTrackShape>;
 /** Loads the tracks behind a few track keys. Deleted tracks are left out. */
 export async function loadTracksByKey(
     client: TrackClient,
-    { playablePeerIds }: Pick<PlaybackAvailability, "playablePeerIds">,
+    availability: PlaybackAvailability,
     keys: readonly string[],
 ): Promise<Map<string, StatisticsTrack>> {
     const wanted = keys.map(parsePlayTrackKey);
@@ -57,15 +57,21 @@ export async function loadTracksByKey(
     return new Map<string, StatisticsTrack>([
         ...local.map((row): [string, StatisticsTrack] => [
             playTrackKey({ source: "local", trackId: row.id }),
-            toHistoryLibraryTrack(row, playablePeerIds),
+            toHistoryLibraryTrack(row, availability.playablePeerIds),
         ]),
         ...tidal.map((row): [string, StatisticsTrack] => [
             playTrackKey({ source: "tidal", tidalTrackId: row.tidalId }),
-            toHistoryTrackShape(normalizeTidalTrack(row)),
+            toHistoryTrackShape(
+                normalizeTidalTrack(row),
+                providerBlock("tidal", availability),
+            ),
         ]),
         ...youtube.map((row): [string, StatisticsTrack] => [
             playTrackKey({ source: "youtube", youtubeVideoId: row.videoId }),
-            toHistoryTrackShape(normalizeYtMusicTrack(row)),
+            toHistoryTrackShape(
+                normalizeYtMusicTrack(row),
+                providerBlock("youtube", availability),
+            ),
         ]),
     ]);
 }

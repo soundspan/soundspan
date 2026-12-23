@@ -64,9 +64,10 @@ jest.mock("../../services/scrobbleForwarder", () => ({
     forwardScrobbleIsolated: mockForwardScrobbleIsolated,
 }));
 
-const mockLoadPlayablePeerIds = jest.fn();
+const mockLoadPlaybackAvailability = jest.fn();
 jest.mock("../../services/playbackAvailability", () => ({
-    loadPlayablePeerIds: () => mockLoadPlayablePeerIds(),
+    loadPlaybackAvailability: (userId: string) =>
+        mockLoadPlaybackAvailability(userId),
 }));
 
 import { prisma as prismaClient } from "../../utils/db";
@@ -101,7 +102,10 @@ describe("plays routes integration", () => {
         mockPlayFindMany.mockResolvedValue([]);
         mockPlayCount.mockResolvedValue(0);
         mockPlayDeleteMany.mockResolvedValue({ count: 0 });
-        mockLoadPlayablePeerIds.mockResolvedValue(new Set(["peer-1"]));
+        mockLoadPlaybackAvailability.mockResolvedValue({
+            providers: { tidal: true, youtube: true },
+            playablePeerIds: new Set(["peer-1"]),
+        });
     });
 
     it("requires auth for all mounted plays routes", async () => {
@@ -184,7 +188,7 @@ describe("plays routes integration", () => {
         expect(mockPlayCreate).not.toHaveBeenCalled();
     });
 
-    it("GET /api/plays marks tracks of a peer that cannot stream now", async () => {
+    it("GET /api/plays marks tracks this listener cannot stream now", async () => {
         const album = { id: "a", title: "A", artist: { id: "b", name: "B" } };
         const track = {
             id: "peer-track",
@@ -201,11 +205,17 @@ describe("plays routes integration", () => {
             album,
         };
         const play = { playedAt: new Date(0), source: "LIBRARY" };
+        const provider = { title: "S", artist: "B", album: "A", duration: 1 };
         mockPlayFindMany.mockResolvedValueOnce([
             { ...play, id: "p1", track },
             { ...play, id: "p2", track: { ...track, removedAt: new Date(0) } },
+            { ...play, id: "p3", trackTidal: { ...provider, tidalId: 1 } },
+            { ...play, id: "p4", trackYtMusic: { ...provider, videoId: "v" } },
         ]);
-        mockLoadPlayablePeerIds.mockResolvedValueOnce(new Set());
+        mockLoadPlaybackAvailability.mockResolvedValueOnce({
+            providers: { tidal: false, youtube: true },
+            playablePeerIds: new Set(),
+        });
 
         const res = await request(app)
             .get("/api/plays")
@@ -216,6 +226,12 @@ describe("plays routes integration", () => {
             playback: { isPlayable: false, reason: "peer_offline" },
         });
         expect(res.body[1].track.playback.reason).toBe("track_removed");
+        expect(res.body[2].track.playback).toMatchObject({
+            isPlayable: false,
+            reason: "provider_disconnected",
+        });
+        expect(res.body[3].track.playback).toBeUndefined();
+        expect(mockLoadPlaybackAvailability).toHaveBeenCalledWith("user-1");
     });
 
     it("GET /api/plays returns recent plays for the authenticated user", async () => {

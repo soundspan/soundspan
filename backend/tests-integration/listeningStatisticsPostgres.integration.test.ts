@@ -483,6 +483,53 @@ describeWithPostgres("listening statistics PostgreSQL behavior", () => {
         expect(result.coverage).toEqual({ played: 0, total: 2 });
     });
 
+    it("plays a peer copy that is linked to a removed library track", async () => {
+        const removedAt = new Date(0);
+        await seedTracks({ id: "original", removedAt });
+        await seedTracks(
+            peerTrack("on", "peer-on", { dedupOfTrackId: "original" }),
+            peerTrack("off", "peer-off", { dedupOfTrackId: "original" }),
+        );
+        await playLibrary("alice", "original", "2026-06-01T10:00:00Z");
+
+        const [recording] = (await statistics()).top.recordings;
+
+        expect(recording).toMatchObject({
+            id: "library:original",
+            plays: 1,
+            source: "peer",
+            playback: { isPlayable: true },
+            track: { id: "on" },
+        });
+    });
+
+    it("uses a provider copy played before the period to play a recording", async () => {
+        await seedTracks({ id: "removed", removedAt: new Date(0) });
+        await seedTidal("row", 42);
+        await prisma.trackMapping.create({
+            data: {
+                trackId: "removed",
+                trackTidalId: "row",
+                confidence: 1,
+                source: "isrc",
+            },
+        });
+        await playTidal("alice", "row", 42, "2025-06-01T10:00:00Z");
+        await playLibrary("alice", "removed", "2026-06-01T10:00:00Z");
+
+        const result = await statistics({ period: "year", year: 2026 });
+
+        expect(result.totals.plays).toBe(1);
+        expect(result.top.recordings).toEqual([
+            expect.objectContaining({
+                plays: 1,
+                source: "tidal",
+                track: expect.objectContaining({ id: "tidal:42" }),
+            }),
+        ]);
+        expect(result.discoveries.count).toBe(0);
+    });
+
     it("counts albums by the copy that was played", async () => {
         await prisma.album.create({
             data: {

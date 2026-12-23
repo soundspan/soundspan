@@ -27,3 +27,11 @@ export function isPeerTrackPlayable(
 ): boolean {
     return peerId !== null && remoteId !== null && playablePeerIds.has(peerId);
 }
+
+/** Tells whether a listener lacks the service that a provider track needs. */
+export function providerBlock(
+    provider: keyof ConnectedRemoteProviders,
+    { providers }: Pick<PlaybackAvailability, "providers">,
+): PlaybackBlock | null {
+    return providers[provider] ? null : "provider_disconnected";
+}

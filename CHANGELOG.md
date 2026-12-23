@@ -21,7 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- My History no longer presents the size of its list as your total play count. Tracks removed from the library and tracks of an offline peer stay in the list, marked and without playback.
+- Clearing play history while offline fails at once. It is never sent after a reconnect, so later plays are safe.
+- My History no longer presents the size of its list as your total play count. Tracks removed from the library and tracks of an offline peer or a disconnected streaming service stay in the list, marked and without playback.
 - Play history counts a song once, when it is heard. Preloaded songs, reconnects and seeks add no plays. Repeating a song adds one play per repetition.
 - The stored play history keeps each song's title, artist and album after the track is deleted, a peer is removed or an unused streaming track is cleaned up.
 - `HEAD` requests to the stream endpoint record no play.

@@ -93,6 +93,7 @@ import {
  *               items: { $ref: '#/components/schemas/StatisticsRecording' }
  *             artists:
  *               type: array
+ *               description: Counts each play for the artist of the copy that was played
  *               items:
  *                 type: object
  *                 properties:

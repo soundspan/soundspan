@@ -46,6 +46,20 @@ export function LoadError({ message, isRetrying, onRetry }: LoadErrorProps) {
     );
 }
 
+/** Failed refresh of data that stays on the page. Renders nothing otherwise. */
+export function RefreshError(
+    props: Omit<LoadErrorProps, "message"> & { error: unknown },
+) {
+    if (!props.error) return null;
+    return (
+        <LoadError
+            message="Could not refresh. This page may be out of date."
+            isRetrying={props.isRetrying}
+            onRetry={props.onRetry}
+        />
+    );
+}
+
 /** Explains a failed statistics read. A server before an update answers 404. */
 export function statisticsErrorMessage(error: unknown): string {
     const status = (error as { status?: unknown } | null)?.status;

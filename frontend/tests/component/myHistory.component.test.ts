@@ -521,6 +521,36 @@ test("a failed read offers a retry", async () => {
     await settle(() => page.text().includes("Top recordings"));
 });
 
+for (const [view, address, content] of [
+    ["Recent", "", "Title kept"],
+    ["Statistics", "view=statistics", "Top recordings"],
+    ["the year in review", "view=year&year=2025", "Your 2025"],
+] as const) {
+    test(`a failed refresh keeps ${view} and offers a retry`, async () => {
+        state.recent = async () => [play("p1", "kept")];
+        const page = await mountPage(address);
+        await settle(() => page.text().includes(content));
+        const { recent, statistics: loadStatistics } = state;
+        const fail = async () => {
+            throw Object.assign(new Error("boom"), { status: 500 });
+        };
+        state.recent = fail;
+        state.statistics = fail;
+        await React.act(async () => {
+            focusManager.setFocused(false);
+            focusManager.setFocused(true);
+        });
+        focusManager.setFocused(undefined);
+        await settle(() => page.text().includes("Could not refresh"));
+        assert.ok(page.text().includes(content));
+
+        Object.assign(state, { recent, statistics: loadStatistics });
+        await page.click("Retry");
+        await settle(() => !page.text().includes("Could not refresh"));
+        assert.ok(page.text().includes(content));
+    });
+}
+
 test("a server without statistics is named as the cause", async () => {
     state.statistics = async () => {
         throw Object.assign(new Error("Not found"), { status: 404 });

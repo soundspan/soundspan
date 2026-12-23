@@ -146,7 +146,7 @@ export function toListeningStatistics(facts: {
     const listed = selectListed(listening);
     const toRecording = (recording: RankedRecording) =>
         toStatisticsRecording(recording, tracks);
-    const artists = rankArtists(recordings);
+    const artists = rankArtists(copies, plays);
     const albums = rankAlbums(copies, plays);
     return {
         period: {
