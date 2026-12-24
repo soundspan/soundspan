@@ -62,6 +62,7 @@ jest.mock("../../utils/logger", () => ({
 }));
 
 import { tidalService } from "../tidal";
+import { OutdatedSidecarError } from "../download/outdatedSidecar";
 import { TidalTrackRefusedError } from "../download/tidalTrackTransfer";
 
 describe("tidalService", () => {
@@ -710,6 +711,117 @@ describe("tidalService", () => {
         });
     });
 
+    describe("saveSong", () => {
+        const options = { requireLossless: false };
+        beforeEach(() => {
+            jest.spyOn(tidalService as any, "getCredentials").mockResolvedValue(
+                baseCreds,
+            );
+        });
+
+        it.each([
+            [null, "LOSSLESS"],
+            // The reported quality is the stream's, not the kept file's.
+            ["same_track", null],
+            ["other_file", null],
+        ])("saves a song and reports %s", async (existing_file, quality) => {
+            mockClient.post.mockResolvedValueOnce({
+                data: {
+                    relative_path: "Artist/Track.flac",
+                    quality: "LOSSLESS",
+                    existing_file,
+                },
+            });
+
+            await expect(
+                tidalService.saveSong(27, { requireLossless: true }),
+            ).resolves.toEqual({
+                relativePath: "Artist/Track.flac",
+                existingFile: existing_file,
+                quality,
+            });
+            expect(mockClient.post).toHaveBeenCalledWith(
+                "/download/song",
+                {
+                    track_id: 27,
+                    quality: "LOSSLESS",
+                    output_template: "{album.artist}/{item.title}",
+                    require_lossless: true,
+                },
+                expect.any(Object),
+            );
+        });
+
+        it.each([
+            { relative_path: "a.flac", quality: "LOSSLESS" },
+            { relative_path: "a.flac", existing_file: "replaced" },
+            { relative_path: "", existing_file: null },
+        ])("rejects a reply that does not say what it did %#", async (data) => {
+            mockClient.post.mockResolvedValueOnce({ data });
+            await expect(tidalService.saveSong(28, options)).rejects.toThrow(
+                "Invalid TIDAL track download",
+            );
+        });
+
+        it.each(["lossless_unavailable", "no_safe_publish"])(
+            "reports the final refusal %s as its own error",
+            async (code) => {
+                mockClient.post.mockRejectedValueOnce({
+                    response: { status: 409, data: { detail: { code } } },
+                });
+                const refused = tidalService.saveSong(29, options);
+                await expect(refused).rejects.toBeInstanceOf(
+                    TidalTrackRefusedError,
+                );
+                await expect(refused).rejects.toMatchObject({ reason: code });
+            },
+        );
+
+        it("stops at an outdated sidecar instead of using another endpoint", async () => {
+            mockClient.post.mockRejectedValueOnce({
+                response: { status: 404, data: { detail: "Not Found" } },
+            });
+            await expect(
+                tidalService.saveSong(30, options),
+            ).rejects.toBeInstanceOf(OutdatedSidecarError);
+            expect(mockClient.post).toHaveBeenCalledTimes(1);
+        });
+
+        it.each([
+            { response: { status: 409, data: { error: "busy" } } },
+            { response: { status: 500 } },
+        ])("passes a temporary failure through %#", async (error) => {
+            mockClient.post.mockRejectedValueOnce(error);
+            await expect(tidalService.saveSong(31, options)).rejects.toBe(
+                error,
+            );
+        });
+
+        it("refreshes a rejected token once", async () => {
+            jest.spyOn(tidalService as any, "getCredentials")
+                .mockResolvedValueOnce(baseCreds)
+                .mockResolvedValueOnce(baseCreds)
+                .mockResolvedValueOnce({
+                    ...baseCreds,
+                    accessToken: "new-access-token",
+                });
+            mockClient.post
+                .mockRejectedValueOnce({ response: { status: 401 } })
+                .mockResolvedValueOnce(refreshReply)
+                .mockResolvedValueOnce({
+                    data: { relative_path: "a.flac", existing_file: null },
+                });
+            await expect(
+                tidalService.saveSong(32, options),
+            ).resolves.toMatchObject({ relativePath: "a.flac" });
+            expect(mockClient.post.mock.calls.map(([path]) => path)).toEqual([
+                "/download/song",
+                "/auth/refresh",
+                "/download/song",
+            ]);
+        });
+    });
+
     describe("downloadTrack", () => {
         it("downloads a track with header credentials, quality, and output template", async () => {
             jest.spyOn(tidalService as any, "getCredentials").mockResolvedValue(
@@ -752,88 +864,20 @@ describe("tidalService", () => {
             );
         });
 
-        it.each(["same_track", "other_file"])(
-            "asks the sidecar to keep files and reports %s",
-            async (existing_file) => {
+        it.each([{}, { relative_path: "", quality: "LOSSLESS" }])(
+            "rejects an unusable track reply %#",
+            async (data) => {
                 jest.spyOn(
                     tidalService as any,
                     "getCredentials",
                 ).mockResolvedValue(baseCreds);
-                mockClient.post.mockResolvedValueOnce({
-                    data: {
-                        relative_path: "Artist/Track.flac",
-                        quality: "LOSSLESS",
-                        existing_file,
-                    },
-                });
+                mockClient.post.mockResolvedValueOnce({ data });
 
-                await expect(
-                    tidalService.downloadTrack(27, {
-                        keepExistingFiles: true,
-                        requireLossless: true,
-                    }),
-                ).resolves.toEqual({
-                    relativePath: "Artist/Track.flac",
-                    existingFile: existing_file,
-                    // The reported quality is the stream's, not the file's.
-                    quality: null,
-                });
-                expect(mockClient.post).toHaveBeenCalledWith(
-                    "/download/track",
-                    expect.objectContaining({
-                        track_id: 27,
-                        keep_existing_files: true,
-                        require_lossless: true,
-                    }),
-                    expect.any(Object),
+                await expect(tidalService.downloadTrack(28)).rejects.toThrow(
+                    "Invalid TIDAL track download",
                 );
             },
         );
-
-        it.each([
-            {},
-            { relative_path: "", quality: "LOSSLESS" },
-            { relative_path: "a.flac", existing_file: "replaced" },
-        ])("rejects an unusable track reply %#", async (data) => {
-            jest.spyOn(tidalService as any, "getCredentials").mockResolvedValue(
-                baseCreds,
-            );
-            mockClient.post.mockResolvedValueOnce({ data });
-
-            await expect(tidalService.downloadTrack(28)).rejects.toThrow(
-                "Invalid TIDAL track download",
-            );
-        });
-
-        it.each(["lossless_unavailable", "no_safe_publish"])(
-            "reports the final refusal %s as its own error",
-            async (code) => {
-                jest.spyOn(
-                    tidalService as any,
-                    "getCredentials",
-                ).mockResolvedValue(baseCreds);
-                mockClient.post.mockRejectedValueOnce({
-                    response: { status: 409, data: { detail: { code } } },
-                });
-
-                const refused = tidalService.downloadTrack(29);
-                await expect(refused).rejects.toBeInstanceOf(
-                    TidalTrackRefusedError,
-                );
-                await expect(refused).rejects.toMatchObject({ reason: code });
-            },
-        );
-
-        it("passes an unknown conflict through unchanged", async () => {
-            jest.spyOn(tidalService as any, "getCredentials").mockResolvedValue(
-                baseCreds,
-            );
-            const conflict = {
-                response: { status: 409, data: { error: "busy" } },
-            };
-            mockClient.post.mockRejectedValueOnce(conflict);
-            await expect(tidalService.downloadTrack(29)).rejects.toBe(conflict);
-        });
 
         it("rethrows the original downloadTrack 401 when refresh fails", async () => {
             jest.spyOn(tidalService as any, "getCredentials").mockResolvedValue(

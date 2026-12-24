@@ -1,6 +1,7 @@
 import type { MusicRequest } from "@prisma/client";
 import { recordMusicRequestAction } from "../../metrics";
 import type { RequestFailureCause } from "../../services/notificationService";
+import { isPlayRequest } from "../../services/musicRequestSongs";
 import { prisma } from "../../utils/db";
 import { logger } from "../../utils/logger";
 import {
@@ -18,7 +19,13 @@ export const MAX_REQUEST_FULFILLMENT_PAGES = 5;
 
 type RequestCandidate = Pick<
     MusicRequest,
-    "id" | "userId" | "rgMbid" | "artistName" | "albumTitle" | "downloadJobId"
+    | "id"
+    | "userId"
+    | "origin"
+    | "rgMbid"
+    | "artistName"
+    | "albumTitle"
+    | "downloadJobId"
 >;
 
 interface TerminalCandidate {
@@ -67,6 +74,7 @@ async function loadRequestPage(cursor?: string): Promise<RequestCandidate[]> {
         select: {
             id: true,
             userId: true,
+            origin: true,
             rgMbid: true,
             artistName: true,
             albumTitle: true,
@@ -157,6 +165,8 @@ async function transitionCandidate(
         downloadJobId: candidate.request.downloadJobId,
         nextStatus,
     });
+    // Songs saved from plays never notify anybody.
+    if (isPlayRequest(candidate.request)) return nextStatus;
     await notifyRequestTransition(candidate.request, nextStatus, {
         albumId,
         cause: candidate.cause,

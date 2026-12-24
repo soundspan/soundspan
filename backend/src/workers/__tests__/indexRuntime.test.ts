@@ -148,6 +148,10 @@ function mockDownloadProcessors() {
         processSongDownload: jest.fn(async () => undefined),
         finalizeSongDownloadFailure: jest.fn(async () => undefined),
     }));
+    jest.doMock("../processors/songSaveProcessor", () => ({
+        processSongSave: jest.fn(async () => undefined),
+        settleSongSaveFailure: jest.fn(async () => undefined),
+    }));
     jest.doMock("../../services/songDownload/songDownloadQueueService", () => ({
         recoverSongDownloads,
     }));

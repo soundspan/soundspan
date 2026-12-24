@@ -1,9 +1,10 @@
 const mockDownloadTrack = jest.fn();
+const mockSaveSong = jest.fn();
 const mockStart = jest.fn();
 const mockStatus = jest.fn();
 const mockWatch = jest.fn();
 jest.mock("../../tidal", () => ({
-    tidalService: { downloadTrack: mockDownloadTrack },
+    tidalService: { downloadTrack: mockDownloadTrack, saveSong: mockSaveSong },
 }));
 jest.mock("../../youtubeDownload", () => ({
     youtubeDownloadService: {
@@ -13,11 +14,13 @@ jest.mock("../../youtubeDownload", () => ({
     watchYouTubeDownloadJobUntilTerminal: mockWatch,
 }));
 
+import { OutdatedSidecarError } from "../../download/outdatedSidecar";
 import { TidalTrackRefusedError } from "../../download/tidalTrackTransfer";
 import { downloadSong } from "../songProviderDownload";
 
 const tidal = { provider: "tidal", trackId: 42 } as const;
 const youtube = { provider: "youtube", videoId: "dQw4w9WgXcQ" } as const;
+const options = { automatic: true };
 const file = {
     relativePath: "Artist/Album/01. Song.flac",
     existingFile: null,
@@ -37,11 +40,48 @@ function endTransfer(outcome: string, status: Record<string, unknown>) {
 beforeEach(() => jest.resetAllMocks());
 
 describe("downloadSong", () => {
-    it("passes the file rules to TIDAL and returns its file", async () => {
+    it.each([
+        [{ automatic: true }, false],
+        [{ automatic: true, requireLossless: true }, true],
+        [{ automatic: false, requireLossless: true }, true],
+    ])(
+        "saves %j through the endpoint that keeps existing files",
+        async (options, requireLossless) => {
+            mockSaveSong.mockResolvedValueOnce(file);
+            await expect(downloadSong(tidal, options)).resolves.toEqual(file);
+            expect(mockSaveSong).toHaveBeenCalledWith(42, { requireLossless });
+            expect(mockDownloadTrack).not.toHaveBeenCalled();
+        },
+    );
+
+    it("refreshes files only for a download that an admin started", async () => {
         mockDownloadTrack.mockResolvedValueOnce(file);
-        const options = { keepExistingFiles: true };
-        await expect(downloadSong(tidal, options)).resolves.toEqual(file);
-        expect(mockDownloadTrack).toHaveBeenCalledWith(42, options);
+        await expect(
+            downloadSong(tidal, { automatic: false }),
+        ).resolves.toEqual(file);
+        expect(mockDownloadTrack).toHaveBeenCalledWith(42);
+        expect(mockSaveSong).not.toHaveBeenCalled();
+    });
+
+    it("never falls back to the refreshing endpoint", async () => {
+        mockSaveSong.mockRejectedValueOnce(new OutdatedSidecarError("TIDAL"));
+        await expect(
+            downloadSong(tidal, { automatic: true }),
+        ).rejects.toMatchObject({
+            failure: "The TIDAL sidecar needs an update",
+            retryable: false,
+        });
+        expect(mockDownloadTrack).not.toHaveBeenCalled();
+    });
+
+    it("does not retry an outdated YouTube Music sidecar", async () => {
+        mockStart.mockRejectedValueOnce(
+            new OutdatedSidecarError("YouTube Music"),
+        );
+        await expect(downloadSong(youtube, options)).rejects.toMatchObject({
+            failure: "The YouTube Music sidecar needs an update",
+            retryable: false,
+        });
     });
 
     it.each([
@@ -53,8 +93,8 @@ describe("downloadSong", () => {
     ])(
         "classifies the TIDAL failure %j",
         async (error, retryable, diagnostic) => {
-            mockDownloadTrack.mockRejectedValueOnce(error);
-            await expect(downloadSong(tidal, {})).rejects.toMatchObject({
+            mockSaveSong.mockRejectedValueOnce(error);
+            await expect(downloadSong(tidal, options)).rejects.toMatchObject({
                 failure: "TIDAL download failed",
                 retryable,
                 diagnostic,
@@ -68,10 +108,10 @@ describe("downloadSong", () => {
     ] as const)(
         "does not retry the TIDAL refusal %s",
         async (code, failure) => {
-            mockDownloadTrack.mockRejectedValueOnce(
+            mockSaveSong.mockRejectedValueOnce(
                 new TidalTrackRefusedError(code),
             );
-            await expect(downloadSong(tidal, {})).rejects.toMatchObject({
+            await expect(downloadSong(tidal, options)).rejects.toMatchObject({
                 failure,
                 retryable: false,
             });
@@ -83,7 +123,7 @@ describe("downloadSong", () => {
             relativePath: "Artist/Album/01. Song.mp3",
             existingFile: "same_track",
         });
-        await expect(downloadSong(youtube, {})).resolves.toEqual({
+        await expect(downloadSong(youtube, options)).resolves.toEqual({
             relativePath: "Artist/Album/01. Song.mp3",
             existingFile: "same_track",
             quality: null,
@@ -101,7 +141,7 @@ describe("downloadSong", () => {
         ["no_safe_publish", "The music folder cannot add files safely"],
     ])("does not retry the YouTube refusal %s", async (refusal, failure) => {
         endTransfer("failed", { refusal });
-        await expect(downloadSong(youtube, {})).rejects.toMatchObject({
+        await expect(downloadSong(youtube, options)).rejects.toMatchObject({
             failure,
             retryable: false,
         });
@@ -111,7 +151,7 @@ describe("downloadSong", () => {
         "retries a transfer that ended as %s",
         async (outcome) => {
             endTransfer(outcome, { refusal: null });
-            await expect(downloadSong(youtube, {})).rejects.toMatchObject({
+            await expect(downloadSong(youtube, options)).rejects.toMatchObject({
                 message: "YouTube Music download failed",
                 retryable: true,
                 diagnostic: { code: `transfer_${outcome}` },
@@ -124,7 +164,7 @@ describe("downloadSong", () => {
         [503, true],
     ])("classifies a start refused with HTTP %i", async (status, retryable) => {
         mockStart.mockRejectedValueOnce({ response: { status } });
-        await expect(downloadSong(youtube, {})).rejects.toMatchObject({
+        await expect(downloadSong(youtube, options)).rejects.toMatchObject({
             failure: "YouTube Music download failed",
             retryable,
         });

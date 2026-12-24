@@ -10,6 +10,7 @@ jest.mock("../../config", () => ({
 jest.mock("../../utils/systemSettings", () => ({
     getSystemSettings: jest.fn(),
 }));
+import { OutdatedSidecarError } from "../download/outdatedSidecar";
 import {
     watchYouTubeDownloadJobUntilTerminal,
     youtubeDownloadService as provider,
@@ -64,7 +65,9 @@ describe("YouTube song lookup", () => {
     });
 
     it("tells a video that is not a song apart from an outage", async () => {
-        mockGet.mockRejectedValueOnce({ response: { status: 404 } });
+        mockGet.mockRejectedValueOnce({
+            response: { status: 404, data: { error: "not_a_catalog_song" } },
+        });
         await expect(provider.getSong(videoId)).resolves.toBeNull();
 
         const outage = { response: { status: 502 } };
@@ -81,6 +84,26 @@ describe("YouTube song lookup", () => {
             );
         },
     );
+});
+
+describe("an outdated YouTube Music sidecar", () => {
+    const missingRoute = {
+        response: { status: 404, data: { detail: "Not Found" } },
+    };
+
+    it("is never mistaken for a video that is not a song", async () => {
+        mockGet.mockRejectedValueOnce(missingRoute);
+        await expect(provider.getSong(videoId)).rejects.toBeInstanceOf(
+            OutdatedSidecarError,
+        );
+    });
+
+    it("cannot start a song download", async () => {
+        mockPost.mockRejectedValueOnce(missingRoute);
+        await expect(
+            provider.startSongDownload(videoId),
+        ).rejects.toBeInstanceOf(OutdatedSidecarError);
+    });
 });
 
 describe("YouTube song transfers", () => {
@@ -116,7 +139,7 @@ describe("YouTube song transfers", () => {
                 data: { ...snapshot, existing_file },
             });
             await expect(
-                provider.getSongDownloadJobStatus(jobId),
+                provider.getSongDownloadJobStatus(jobId, videoId),
             ).resolves.toMatchObject({
                 jobId,
                 videoId,
@@ -150,7 +173,7 @@ describe("YouTube song transfers", () => {
                 },
             });
             await expect(
-                provider.getSongDownloadJobStatus(jobId),
+                provider.getSongDownloadJobStatus(jobId, videoId),
             ).resolves.toMatchObject({
                 status: state,
                 refusal,
@@ -161,6 +184,7 @@ describe("YouTube song transfers", () => {
 
     it.each([
         { job_id: "another" },
+        { video_id: "otherVideo1" },
         { relative_path: null },
         { existing_file: "replaced" },
         { progress_pct: 101 },
@@ -170,7 +194,7 @@ describe("YouTube song transfers", () => {
         await expect(
             watchYouTubeDownloadJobUntilTerminal(
                 jobId,
-                (id) => provider.getSongDownloadJobStatus(id),
+                (id) => provider.getSongDownloadJobStatus(id, videoId),
                 { intervalMs: 5, timeoutMs: 30, sleep },
             ),
         ).resolves.toBe("failed");

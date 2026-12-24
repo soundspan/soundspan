@@ -22,10 +22,9 @@ import {
 } from "./tidalDeviceAuth";
 import { tidalAuthResponses } from "./tidalAuthResponses";
 import {
+    readSavedSong,
     readTrackDownload,
-    readTrackRefusal,
-    type TidalTrackDownloadOptions,
-    TidalTrackRefusedError,
+    savedSongError,
 } from "./download/tidalTrackTransfer";
 import type { SongFile } from "./songDownload/songFile";
 import { pickBestAlbumMatch } from "./albumMatchPolicy";
@@ -523,44 +522,62 @@ class TidalService {
     }
 
     /**
-     * Download a single track directly to /music,
-     * using the user's configured file template.
-     * Throws TidalTrackRefusedError when a retry cannot succeed.
+     * Download a single track directly to /music, using the user's configured
+     * file template. This refreshes an existing file, so only a download that
+     * an admin started may use it.
      */
-    async downloadTrack(
+    async downloadTrack(trackId: number): Promise<SongFile> {
+        return this.requestWithSingleRefresh(async (creds) => {
+            const res = await this.postTrackDownload(
+                "/download/track",
+                trackId,
+                creds,
+            );
+            return readTrackDownload(res.data);
+        });
+    }
+
+    /**
+     * Save a song to /music without ever modifying, replacing or deleting a
+     * file that is already there. Throws TidalTrackRefusedError when a retry
+     * cannot succeed and OutdatedSidecarError when the sidecar cannot keep this
+     * promise.
+     */
+    async saveSong(
         trackId: number,
-        options: TidalTrackDownloadOptions = {},
+        { requireLossless }: { requireLossless: boolean },
     ): Promise<SongFile> {
         try {
-            return await this.requestWithSingleRefresh((creds) =>
-                this.downloadTrackOnce(trackId, creds, options),
-            );
+            return await this.requestWithSingleRefresh(async (creds) => {
+                const res = await this.postTrackDownload(
+                    "/download/song",
+                    trackId,
+                    creds,
+                    { require_lossless: requireLossless },
+                );
+                return readSavedSong(res.data);
+            });
         } catch (error) {
-            const refusal = readTrackRefusal(error);
-            if (refusal) throw new TidalTrackRefusedError(refusal);
-            throw error;
+            throw savedSongError(error);
         }
     }
 
-    private async downloadTrackOnce(
+    private postTrackDownload(
+        path: "/download/track" | "/download/song",
         trackId: number,
         creds: TidalCredentials,
-        options: TidalTrackDownloadOptions,
-    ): Promise<SongFile> {
-        const res = await this.client.post<unknown>(
-            "/download/track",
+        options: { require_lossless?: boolean } = {},
+    ) {
+        return this.client.post<unknown>(
+            path,
             {
                 track_id: trackId,
                 quality: creds.quality,
                 output_template: creds.fileTemplate,
-                ...(options.keepExistingFiles
-                    ? { keep_existing_files: true }
-                    : {}),
-                ...(options.requireLossless ? { require_lossless: true } : {}),
+                ...options,
             },
             { headers: this.buildCredentialHeaders(creds) },
         );
-        return readTrackDownload(res.data);
     }
 
     /**

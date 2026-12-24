@@ -49,14 +49,26 @@ function bullJob(data: unknown = { jobId: "song-1" }) {
     };
 }
 
+/** The stored row. The mocked client reads and updates it like PostgreSQL. */
+let stored: Record<string, unknown> | null = row;
+
 function writes() {
     return mockUpdateMany.mock.calls.map(([{ data }]) => data);
 }
 
 beforeEach(() => {
     jest.resetAllMocks();
-    mockFindUnique.mockResolvedValue(row);
-    mockUpdateMany.mockResolvedValue({ count: 1 });
+    stored = row;
+    const isActive = () =>
+        stored?.status === "pending" || stored?.status === "processing";
+    mockFindUnique.mockImplementation(async () =>
+        isActive() ? { ...stored } : null,
+    );
+    mockUpdateMany.mockImplementation(async ({ data }) => {
+        if (!isActive()) return { count: 0 };
+        stored = { ...stored, ...data };
+        return { count: 1 };
+    });
     mockDownloadSong.mockResolvedValue(file);
     mockRequestScan.mockResolvedValue(undefined);
 });
@@ -67,7 +79,7 @@ describe("processSongDownload", () => {
 
         expect(mockDownloadSong).toHaveBeenCalledWith(
             { provider: "tidal", trackId: 42 },
-            { keepExistingFiles: true },
+            { automatic: true },
         );
         const [started, processing, recorded, completed] = writes();
         expect(started).toEqual({ startedAt: expect.any(Date) });
@@ -93,15 +105,15 @@ describe("processSongDownload", () => {
         [true, true],
         [undefined, true],
     ])(
-        "with automatic %p asks to keep existing files: %p",
-        async (automatic, keepExistingFiles) => {
-            mockFindUnique.mockResolvedValueOnce({
+        "treats a job marked automatic %p as automatic: %p",
+        async (automatic, expected) => {
+            stored = {
                 ...row,
                 metadata: { ...metadata, automatic },
-            });
+            };
             await processSongDownload(bullJob());
             expect(mockDownloadSong).toHaveBeenCalledWith(expect.anything(), {
-                keepExistingFiles,
+                automatic: expected,
             });
         },
     );
@@ -113,7 +125,7 @@ describe("processSongDownload", () => {
             { ...row, metadata: { currentSource: "tidal" } },
         ],
     ])("skips a row that is %s", async (_case, found) => {
-        mockFindUnique.mockResolvedValueOnce(found);
+        stored = found;
         await processSongDownload(bullJob());
         expect(mockUpdateMany).not.toHaveBeenCalled();
         expect(mockDownloadSong).not.toHaveBeenCalled();
@@ -126,11 +138,11 @@ describe("processSongDownload", () => {
     });
 
     it("resumes after a recorded download without fetching the song again", async () => {
-        mockFindUnique.mockResolvedValueOnce({
+        stored = {
             ...row,
             status: "processing",
             metadata: { ...metadata, ...file },
-        });
+        };
         await processSongDownload(bullJob());
         expect(mockDownloadSong).not.toHaveBeenCalled();
         expect(mockRequestScan).toHaveBeenCalledTimes(1);
@@ -138,10 +150,10 @@ describe("processSongDownload", () => {
     });
 
     it("indexes a finished file even if its row ended meanwhile", async () => {
-        mockUpdateMany
-            .mockResolvedValueOnce({ count: 1 })
-            .mockResolvedValueOnce({ count: 1 })
-            .mockResolvedValue({ count: 0 });
+        mockDownloadSong.mockImplementationOnce(async () => {
+            stored = { ...stored, status: "failed" };
+            return file;
+        });
         await processSongDownload(bullJob());
         expect(mockRequestScan).toHaveBeenCalledTimes(1);
     });
@@ -170,7 +182,7 @@ describe("processSongDownload", () => {
     );
 
     it("does not contact a provider for an unreadable target", async () => {
-        mockFindUnique.mockResolvedValueOnce({ ...row, targetMbid: "tidal:x" });
+        stored = { ...row, targetMbid: "tidal:x" };
         const job = bullJob();
         await expect(processSongDownload(job)).rejects.toMatchObject({
             failure: "Song target is not valid",
@@ -224,7 +236,7 @@ describe("finalizeSongDownloadFailure", () => {
     });
 
     it("leaves a finished row alone", async () => {
-        mockFindUnique.mockResolvedValueOnce(null);
+        stored = null;
         await finalizeSongDownloadFailure(bullJob(), new Error("late"));
         expect(mockUpdateMany).not.toHaveBeenCalled();
     });

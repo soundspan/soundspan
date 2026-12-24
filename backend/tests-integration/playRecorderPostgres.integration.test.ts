@@ -21,6 +21,11 @@ jest.mock("../src/services/scrobbleForwarder", () => ({
     forwardScrobbleIsolated: (event: unknown) => mockForward(event),
 }));
 
+const mockSave = jest.fn();
+jest.mock("../src/services/songSave/songSaveTrigger", () => ({
+    saveFinishedPlayIsolated: (play: unknown) => mockSave(play),
+}));
+
 const url = process.env.INTEGRATION_DATABASE_URL;
 const databaseName = process.env.VIBE_INTEGRATION_DATABASE;
 const describeWithPostgres = url && databaseName ? describe : describe.skip;
@@ -199,6 +204,10 @@ describeWithPostgres("play recorder PostgreSQL behavior", () => {
                 playId: play.id,
             }),
         );
+        expect(mockSave).toHaveBeenCalledTimes(1);
+        expect(mockSave).toHaveBeenCalledWith(
+            expect.objectContaining({ id: play.id }),
+        );
         const stored = await prisma.play.findUniqueOrThrow({
             where: { id: play.id },
         });
@@ -224,6 +233,8 @@ describeWithPostgres("play recorder PostgreSQL behavior", () => {
         await recordPlay({ userId: "bob", target: youtube, playedAt });
         await recordStreamPlay("bob", "track-1");
         await recordSubsonicPlays("bob", [{ trackId: "track-1", playedAt }]);
+        // Plays without a client id are never offered for saving.
+        expect(mockSave).not.toHaveBeenCalled();
 
         await deleteTracks();
         await completePlay("alice", playId);

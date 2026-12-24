@@ -23,6 +23,8 @@ import {
 } from "./download/youtubeAlbumTransfer";
 import {
     InvalidYoutubeSong,
+    isNotACatalogSong,
+    outdatedSongSidecar,
     readSong,
     readSongReceipt,
     readSongSnapshot,
@@ -441,7 +443,8 @@ class YouTubeDownloadService {
      * Look up a video as a song on a public YouTube Music album. Returns null
      * when it is not one, and throws when YouTube Music cannot answer. The
      * sidecar also answers 502 for an id that does not exist, so callers must
-     * bound their retries.
+     * bound their retries. Throws OutdatedSidecarError when the sidecar does not
+     * know songs yet.
      */
     async getSong(videoId: string): Promise<YtSong | null> {
         try {
@@ -451,31 +454,35 @@ class YouTubeDownloadService {
             );
             return readSong(response.data, videoId);
         } catch (error) {
-            if (asPlainObject(asPlainObject(error).response).status === 404)
-                return null;
-            throw error;
+            if (isNotACatalogSong(error)) return null;
+            throw outdatedSongSidecar(error) ?? error;
         }
     }
 
     /** Start a library download of one YouTube Music song. */
     async startSongDownload(videoId: string): Promise<YtDownloadJobStart> {
-        const response = await this.client.post<unknown>(
-            "/yt/download/song",
-            { video_id: videoId },
-            metadataRequest,
-        );
-        return readSongReceipt(response.data);
+        try {
+            const response = await this.client.post<unknown>(
+                "/yt/download/song",
+                { video_id: videoId },
+                metadataRequest,
+            );
+            return readSongReceipt(response.data);
+        } catch (error) {
+            throw outdatedSongSidecar(error) ?? error;
+        }
     }
 
     /** Fetch the status of a transfer started by startSongDownload(). */
     async getSongDownloadJobStatus(
         jobId: string,
+        videoId: string,
     ): Promise<YtSongDownloadJobStatus> {
         const response = await this.client.get<unknown>(
             `/yt/download/song/${encodeURIComponent(jobId)}`,
             metadataRequest,
         );
-        return readSongSnapshot(response.data, jobId);
+        return readSongSnapshot(response.data, jobId, videoId);
     }
 
     /**

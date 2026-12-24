@@ -47,6 +47,7 @@ describe("queueAdminTidalSong", () => {
                 type: "track",
                 targetMbid: "tidal:42",
                 status: "pending",
+                cleared: false,
                 metadata: {
                     queuedVia: "song-download-queue",
                     currentSource: "tidal",
@@ -120,6 +121,22 @@ describe("retrySongDownload", () => {
             },
             data: { cleared: true },
         });
+    });
+
+    it("keeps the upgrade that the failed job was meant to do", async () => {
+        const upgrade = {
+            replacesTrackId: "track-1",
+            replacesPath: "Artist/Album/01. Song.mp3",
+        };
+        await retrySongDownload(
+            {
+                ...failed,
+                targetMbid: "tidal:42",
+                metadata: { ...(failed.metadata as object), ...upgrade },
+            } as DownloadJob,
+            "admin-1",
+        );
+        expect(mockCreateJob.mock.calls[0][0].metadata).toMatchObject(upgrade);
     });
 
     it("joins the active job of the same song", async () => {

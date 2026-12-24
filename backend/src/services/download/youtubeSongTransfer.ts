@@ -1,6 +1,8 @@
 /** Validate single-song replies from the YouTube Music download sidecar. */
 import { z } from "zod";
+import { asPlainObject } from "../../utils/plainObject";
 import { existingFileSchema, type SongFile } from "../songDownload/songFile";
+import { OutdatedSidecarError } from "./outdatedSidecar";
 import type {
     YtDownloadJobStart,
     YtDownloadStatusSnapshot,
@@ -81,6 +83,22 @@ export interface YtSongDownloadJobStatus extends YtDownloadStatusSnapshot {
     createdAt: number | null;
 }
 
+/** The sidecar names this reason when it knows songs and this is not one. */
+export function isNotACatalogSong(error: unknown): boolean {
+    const { status, data } = asPlainObject(asPlainObject(error).response);
+    return status === 404 && asPlainObject(data).error === "not_a_catalog_song";
+}
+
+/** Any other 404 on a song route comes from a sidecar without that route. */
+export function outdatedSongSidecar(
+    error: unknown,
+): OutdatedSidecarError | null {
+    const { status } = asPlainObject(asPlainObject(error).response);
+    return status === 404 && !isNotACatalogSong(error)
+        ? new OutdatedSidecarError("YouTube Music")
+        : null;
+}
+
 /** Parse the catalog entry of the requested song. */
 export function readSong(data: unknown, videoId: string): YtSong {
     const parsed = songSchema.safeParse(data);
@@ -108,15 +126,17 @@ export function readSongReceipt(data: unknown): YtDownloadJobStart {
     return { jobId: parsed.data.job_id, status: parsed.data.status };
 }
 
-/** Parse the status of the requested transfer. A finished song has a path. */
+/** Parse the status of the requested song. A finished song has a path. */
 export function readSongSnapshot(
     data: unknown,
     jobId: string,
+    videoId: string,
 ): YtSongDownloadJobStatus {
     const parsed = snapshotSchema.safeParse(data);
     if (
         !parsed.success ||
         parsed.data.job_id !== jobId ||
+        parsed.data.video_id !== videoId ||
         (parsed.data.status === "completed" &&
             parsed.data.relative_path === null)
     )
@@ -126,7 +146,7 @@ export function readSongSnapshot(
     const refusal = refusalSchema.safeParse(reason);
     return {
         jobId,
-        videoId: snapshot.video_id,
+        videoId,
         status: snapshot.status,
         progressPct: snapshot.progress_pct,
         relativePath: snapshot.relative_path,

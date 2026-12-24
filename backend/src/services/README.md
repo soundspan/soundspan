@@ -123,6 +123,10 @@ WARNING: Station pools are private to one listener. Do not store them in `librar
 | `backend/src/services/download/youtubeSongTransfer.ts` | YouTube Music song lookup, receipt and status validation |
 | `backend/src/services/download/tidalTrackTransfer.ts` | TIDAL track download options, reply validation and final refusals |
 | `backend/src/services/songDownload/` | Durable single-song downloads: target keys, jobs, queue admission and recovery, provider downloads, completion, admin start and retry |
+| `backend/src/services/songSave/` | Save finished provider plays: isolated trigger, pure policy, library matching, decision and request storage |
+| `backend/src/services/songUpgrade/` | Replace a YouTube copy with a lossless TIDAL file: eligibility, file identity, track re-point and the hidden folder for replaced files |
+| `backend/src/services/musicRequestSongs.ts` | Song requests from plays: listener privacy and approval with a song job |
+| `backend/src/services/libraryFile.ts` | Resolve paths to regular library files with the scanner's link and hidden-folder rules |
 | `backend/src/services/libraryFileScan.ts` | Queue a scan of only the files that soundspan just wrote |
 | `backend/src/services/download/youtubeStop.ts` | Conditional album stop reservations, shared transfer checks and provider responses |
 | `backend/src/services/download/youtubeStopPolicy.ts` | Eligibility and retry decisions for running YouTube Music library albums |

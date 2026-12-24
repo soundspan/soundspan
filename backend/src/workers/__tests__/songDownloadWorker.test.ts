@@ -15,6 +15,12 @@ jest.mock("../processors/songDownloadProcessor", () => ({
 jest.mock("../../services/songDownload/songDownloadQueueService", () => ({
     recoverSongDownloads: jest.fn(),
 }));
+const mockSave = jest.fn();
+const mockSettleSave = jest.fn();
+jest.mock("../processors/songSaveProcessor", () => ({
+    processSongSave: mockSave,
+    settleSongSaveFailure: mockSettleSave,
+}));
 jest.mock("../../metrics", () => ({
     recordSongDownloadOutcome: mockRecordOutcome,
 }));
@@ -49,6 +55,21 @@ describe("song download worker", () => {
         expect(mockProcess).toHaveBeenCalledWith(job);
         expect(mockRecordOutcome).toHaveBeenCalledWith("completed");
         expect(record).toHaveBeenCalledWith("song-download", "completed", job);
+    });
+
+    it("runs a save decision on the same queue without counting a download", async () => {
+        const job = bullJob("song-save", "failed");
+        await handle(job);
+        mockQueue.emit("completed", job, undefined);
+        mockQueue.emit("stalled", job);
+        const error = new Error("lookup failed");
+        mockQueue.emit("failed", job, error);
+        await settle();
+        expect(mockSave).toHaveBeenCalledWith(job);
+        expect(mockSettleSave).toHaveBeenCalledWith(job, error, true);
+        expect(mockProcess).not.toHaveBeenCalled();
+        expect(mockFinalize).not.toHaveBeenCalled();
+        expect(mockRecordOutcome).not.toHaveBeenCalled();
     });
 
     it("fails a job name that this version does not know", async () => {

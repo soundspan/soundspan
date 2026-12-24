@@ -65,6 +65,10 @@ jest.mock("../../services/albumDownloadQueueService", () => ({
     enqueueAlbumDownloadInBackground: (...args: unknown[]) =>
         mockEnqueueAlbumDownloadInBackground(...args),
 }));
+const mockEnqueueSong = jest.fn();
+jest.mock("../../services/songDownload/songDownloadQueueService", () => ({
+    enqueueSongDownloadInBackground: (jobId: string) => mockEnqueueSong(jobId),
+}));
 jest.mock("../../utils/logger", () => ({
     logger: {
         child: () => ({
@@ -233,6 +237,7 @@ describe("requests route runtime", () => {
             status: undefined,
             limit: 50,
             offset: 0,
+            origin: "user",
         });
     });
 
@@ -434,6 +439,49 @@ describe("requests route runtime", () => {
         });
     });
 
+    it.each(["approve", "deny"])(
+        "hides the listener when an admin reviews a play request (%s)",
+        async (action) => {
+            const request = {
+                id: "request-1",
+                userId: "listener",
+                origin: "play",
+                type: "track",
+            };
+            const result = { kind: "updated", request, dispatch: null };
+            const review =
+                action === "approve" ? mockApproveRequest : mockDenyRequest;
+            review.mockResolvedValueOnce(result);
+            const res = createRes();
+            await finalHandler(`/:id/${action}`, "post")(
+                {
+                    user: { id: "admin-1" },
+                    params: { id: "request-1" },
+                    body: {},
+                },
+                res,
+                jest.fn(),
+            );
+            expect(res.body).toEqual({ ...request, userId: null });
+        },
+    );
+
+    it("dispatches an approved song on the song queue", async () => {
+        mockApproveRequest.mockResolvedValueOnce({
+            kind: "updated",
+            request: { id: "request-1", origin: "play", type: "track" },
+            duplicate: false,
+            dispatch: { type: "track", jobId: "song-job" },
+        });
+        await finalHandler("/:id/approve", "post")(
+            { user: { id: "admin-1" }, params: { id: "request-1" } },
+            createRes(),
+            jest.fn(),
+        );
+        expect(mockEnqueueSong).toHaveBeenCalledWith("song-job");
+        expect(mockEnqueueAlbumDownloadInBackground).not.toHaveBeenCalled();
+    });
+
     it("does not dispatch a duplicate approval job", async () => {
         const res = createRes();
         await finalHandler("/:id/approve", "post")(
@@ -557,6 +605,7 @@ describe("requests route runtime", () => {
             status: "failed",
             limit: 25,
             offset: 5,
+            origin: "user",
         });
         expect(res.body).toEqual(page);
     });

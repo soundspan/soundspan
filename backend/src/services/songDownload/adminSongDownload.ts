@@ -5,13 +5,8 @@ import { retryableJob } from "../download/retryJob";
 import { createSongDownloadJob } from "./songDownloadJobs";
 import { enqueueSongDownloadInBackground } from "./songDownloadQueueService";
 import { parseSongKey } from "./songKey";
-
-/** Drop the placeholder that remote track rows hold before a metadata refresh. */
-function knownName(value: unknown): string | undefined {
-    if (typeof value !== "string") return undefined;
-    const name = value.trim();
-    return name && name.toLowerCase() !== "unknown" ? name : undefined;
-}
+import { knownName } from "./songNames";
+import { readUpgradeTarget } from "./songUpgradeTarget";
 
 /** Queue one TIDAL song that an admin chose. It may refresh an existing file. */
 export async function queueAdminTidalSong(
@@ -53,6 +48,7 @@ export async function retrySongDownload(
         artistName: knownName(metadata.artistName),
         albumTitle: knownName(metadata.albumTitle),
         automatic: metadata.automatic !== false,
+        upgrade: readUpgradeTarget(metadata) ?? undefined,
     });
     if (!duplicate) enqueueSongDownloadInBackground(job.id);
     // Dismiss the old row last, so a rejected retry never hides it.

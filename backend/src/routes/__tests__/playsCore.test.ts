@@ -21,6 +21,9 @@ const prisma = {
     },
 };
 
+jest.mock("../../services/songSave/songSaveTrigger", () => ({
+    saveFinishedPlayIsolated: jest.fn(),
+}));
 jest.mock("../../middleware/auth", () => ({
     requireAuth: (req: Request, res: Response, next: NextFunction) => {
         if (req.header(AUTH_HEADER) !== AUTH_VALUE) {

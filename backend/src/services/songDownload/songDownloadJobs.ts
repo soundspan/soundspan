@@ -6,6 +6,7 @@ import {
 } from "../download/activeDownloadJob";
 import { SONG_DOWNLOAD_QUEUE_OWNER } from "./songDownloadOwnership";
 import { type SongTarget, songKey } from "./songKey";
+import type { SongUpgradeTarget } from "./songUpgradeTarget";
 
 /** Input for one song download job. */
 export interface CreateSongDownloadJobParams {
@@ -16,6 +17,10 @@ export interface CreateSongDownloadJobParams {
     albumTitle?: string;
     /** An automatic download never changes a file that is already there. */
     automatic: boolean;
+    /** Keep the job out of its owner's Activity list. It runs all the same. */
+    hidden?: boolean;
+    /** The YouTube copy that a lossless TIDAL download may replace. */
+    upgrade?: SongUpgradeTarget;
 }
 
 function songSubject(params: CreateSongDownloadJobParams): string {
@@ -36,6 +41,7 @@ function songJobData(
         type: "track",
         targetMbid: songKey(params.target),
         status: "pending",
+        cleared: params.hidden === true,
         metadata: {
             queuedVia: SONG_DOWNLOAD_QUEUE_OWNER,
             // Naming the provider up front keeps the stale-job sweeper, Lidarr
@@ -47,6 +53,7 @@ function songJobData(
             artistName: params.artistName,
             albumTitle: params.albumTitle,
             automatic: params.automatic,
+            ...params.upgrade,
             statusText: "Queued",
         },
     };

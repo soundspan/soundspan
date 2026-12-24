@@ -377,6 +377,23 @@ describe("request fulfillment processor", () => {
         );
     });
 
+    it.each(["completed", "failed"] as const)(
+        "settles a song saved from a play in silence when it is %s",
+        async (status) => {
+            prisma.musicRequest.findMany.mockResolvedValueOnce([
+                { ...requestWithJob(status), origin: "play" },
+            ]);
+            await expect(processRequestFulfillmentBatch()).resolves.toEqual({
+                selected: 1,
+                fulfilled: status === "completed" ? 1 : 0,
+                failed: status === "failed" ? 1 : 0,
+            });
+            expect(mockNotifyRequestFulfilled).not.toHaveBeenCalled();
+            expect(mockNotifyRequestFailed).not.toHaveBeenCalled();
+            expect(mockNotifyAdminRequestFailed).not.toHaveBeenCalled();
+        },
+    );
+
     it("does not notify twice when another tick already claimed the transition", async () => {
         prisma.musicRequest.findMany.mockResolvedValueOnce([
             requestWithJob("completed"),
@@ -580,6 +597,7 @@ describe("request fulfillment processor", () => {
             select: {
                 id: true,
                 userId: true,
+                origin: true,
                 rgMbid: true,
                 artistName: true,
                 albumTitle: true,

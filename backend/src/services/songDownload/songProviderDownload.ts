@@ -1,7 +1,5 @@
-import {
-    type TidalTrackDownloadOptions,
-    TidalTrackRefusedError,
-} from "../download/tidalTrackTransfer";
+import { OutdatedSidecarError } from "../download/outdatedSidecar";
+import { TidalTrackRefusedError } from "../download/tidalTrackTransfer";
 import type { YtSongDownloadJobStatus } from "../download/youtubeSongTransfer";
 import { tidalService } from "../tidal";
 import {
@@ -28,14 +26,32 @@ const REFUSAL_FAILURES = {
     no_safe_publish: "The music folder cannot add files safely",
 } as const satisfies Record<string, SongDownloadFailure>;
 
-/** File rules for one song download. YouTube downloads always keep files. */
-export type SongDownloadOptions = TidalTrackDownloadOptions;
+const OUTDATED_FAILURES = {
+    TIDAL: "The TIDAL sidecar needs an update",
+    "YouTube Music": "The YouTube Music sidecar needs an update",
+} as const satisfies Record<
+    OutdatedSidecarError["service"],
+    SongDownloadFailure
+>;
+
+/** Rules for one song download. */
+export interface SongDownloadOptions {
+    /**
+     * An automatic download never changes an existing file. Only a TIDAL
+     * download that an admin started may refresh one.
+     */
+    automatic: boolean;
+    /** Refuse a TIDAL stream below lossless quality. */
+    requireLossless?: boolean;
+}
 
 function requestFailure(
     failure: SongDownloadFailure,
     error: unknown,
     rejectedStatuses: readonly number[],
 ): SongDownloadError {
+    if (error instanceof OutdatedSidecarError)
+        return new SongDownloadError(OUTDATED_FAILURES[error.service], false);
     const diagnostic = providerDiagnostic(error);
     const rejected =
         diagnostic.httpStatus !== undefined &&
@@ -45,10 +61,12 @@ function requestFailure(
 
 async function downloadTidalSong(
     trackId: number,
-    options: SongDownloadOptions,
+    { automatic, requireLossless = false }: SongDownloadOptions,
 ): Promise<SongFile> {
     try {
-        return await tidalService.downloadTrack(trackId, options);
+        return await (automatic || requireLossless
+            ? tidalService.saveSong(trackId, { requireLossless })
+            : tidalService.downloadTrack(trackId));
     } catch (error) {
         if (error instanceof TidalTrackRefusedError)
             throw new SongDownloadError(REFUSAL_FAILURES[error.reason], false);
@@ -78,7 +96,10 @@ async function downloadYoutubeSong(videoId: string): Promise<SongFile> {
     const outcome = await watchYouTubeDownloadJobUntilTerminal(
         transferId,
         async (id) =>
-            (last = await youtubeDownloadService.getSongDownloadJobStatus(id)),
+            (last = await youtubeDownloadService.getSongDownloadJobStatus(
+                id,
+                videoId,
+            )),
         { timeoutMs: YOUTUBE_SONG_TIMEOUT_MS },
     );
     if (outcome === "completed" && last?.relativePath)

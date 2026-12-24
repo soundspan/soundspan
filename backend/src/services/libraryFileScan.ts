@@ -1,5 +1,6 @@
 /** Queue scans that index known files without walking the whole library. */
 import { z } from "zod";
+import { asPlainObject } from "../utils/plainObject";
 
 /** Most files that one scan job may name. */
 export const MAX_SCAN_PATHS = 100;
@@ -12,6 +13,14 @@ const scanPathsSchema = z
 /** Validate the file list of a scan job. An empty list is an error. */
 export function parseScanPaths(paths: unknown): string[] {
     return [...new Set(scanPathsSchema.parse(paths))];
+}
+
+/**
+ * Whether a scan job covers only named files. Such a job never stands in for a
+ * requested full scan, which waits behind it on the same queue.
+ */
+export function isKnownFilesScan(job: { data?: unknown }): boolean {
+    return asPlainObject(job.data).paths !== undefined;
 }
 
 /**

@@ -1002,6 +1002,17 @@ describe("subsonic Tier B handlers", () => {
         );
     });
 
+    it("queues a full scan behind a scan of named files", async () => {
+        const fileScan = { data: { paths: ["a.flac"] }, progress: () => 0 };
+        mockScanGetActive.mockResolvedValue([fileScan]);
+        mockScanGetWaiting.mockResolvedValue([fileScan]);
+        mockScanGetDelayed.mockResolvedValue([fileScan]);
+
+        await handleStartScan(buildReq({}), buildRes());
+
+        expect(mockScanAdd).toHaveBeenCalledTimes(1);
+    });
+
     it("does not enqueue a scan while one is active", async () => {
         mockScanGetActive.mockResolvedValue([{ progress: () => 42 }]);
         await handleStartScan(buildReq({}), buildRes());

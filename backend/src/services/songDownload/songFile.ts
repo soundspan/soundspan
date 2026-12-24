@@ -12,6 +12,7 @@ export const existingFileSchema = z
     .nullish()
     .transform((value) => value ?? null);
 
+/** Metadata keys of a downloaded file on its job row. */
 const songFileSchema = z.object({
     relativePath: z.string().min(1),
     existingFile: existingFileSchema,

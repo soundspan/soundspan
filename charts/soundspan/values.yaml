@@ -781,6 +781,9 @@ config:
   # -- Rolling 24-hour music-request cap per user; the application default is 10.
   #    When unset, the application default applies and any global.env/envFrom value passes through untouched.
   requestsPerUserPerDay: null
+  # -- Rolling 24-hour cap per user on songs saved from finished plays; the application default is 100.
+  #    When unset, the application default applies and any global.env/envFrom value passes through untouched.
+  requestsFromPlaysPerUserPerDay: null
   # -- Federation tombstone retention in days. Minimum 3 preserves the stale
   #    cursor safety margin before a consumer must perform a full resync.
   federationTombstoneRetentionDays: 90

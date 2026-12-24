@@ -246,6 +246,44 @@ describe("library scan and organize runtime coverage", () => {
         );
     });
 
+    describe("while a scan of named files is pending", () => {
+        const fileScan = { id: "file-scan", data: { paths: ["a.flac"] } };
+        const user = { user: { id: "user-1" } } as any;
+        beforeEach(() => mockScanQueueGetJobs.mockResolvedValue([fileScan]));
+
+        it("queues a requested full scan behind it without moving files", async () => {
+            const res = createRes();
+            await scanHandler(user, res);
+
+            expect(res.body).toMatchObject({ message: "Library scan started" });
+            expect(mockScanQueueAdd).toHaveBeenCalledTimes(1);
+            expect(mockOrganizeSingles).not.toHaveBeenCalled();
+        });
+
+        it("still refuses to organize files", async () => {
+            const res = createRes();
+            await organizeHandler(user, res);
+
+            expect(res.body).toMatchObject({ status: "processing" });
+            expect(mockOrganizeSingles).not.toHaveBeenCalled();
+        });
+
+        it("still reports a full scan that is pending behind it", async () => {
+            mockScanQueueGetJobs.mockResolvedValue([
+                fileScan,
+                { id: "full-scan", data: { userId: "user-2" } },
+            ]);
+            const res = createRes();
+            await scanHandler(user, res);
+
+            expect(res.body).toMatchObject({
+                status: "processing",
+                jobId: "full-scan",
+            });
+            expect(mockScanQueueAdd).not.toHaveBeenCalled();
+        });
+    });
+
     it("coalesces concurrent scan requests before organization starts twice", async () => {
         let finishOrganization: (() => void) | undefined;
         let markOrganizationStarted: (() => void) | undefined;

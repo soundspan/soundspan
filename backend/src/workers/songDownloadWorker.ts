@@ -4,11 +4,16 @@ import { recordSongDownloadOutcome } from "../metrics";
 import { SongDownloadError } from "../services/songDownload/songDownloadError";
 import { SONG_DOWNLOAD_JOB_NAME } from "../services/songDownload/songDownloadOwnership";
 import { recoverSongDownloads } from "../services/songDownload/songDownloadQueueService";
+import { SONG_SAVE_JOB_NAME } from "../services/songSave/songSaveJob";
 import { logger } from "../utils/logger";
 import {
     finalizeSongDownloadFailure,
     processSongDownload,
 } from "./processors/songDownloadProcessor";
+import {
+    processSongSave,
+    settleSongSaveFailure,
+} from "./processors/songSaveProcessor";
 import {
     type QueueProcessorEventHandlers,
     registerQueueProcessorEvents,
@@ -49,6 +54,11 @@ async function settleSongDownloadFailure(
 // Bull adds up the concurrency of every named processor, so the queue has one
 // wildcard processor and dispatches by job name here.
 const SONG_QUEUE_JOB_KINDS: Readonly<Record<string, SongQueueJobKind>> = {
+    [SONG_SAVE_JOB_NAME]: {
+        process: processSongSave,
+        completed: () => undefined,
+        failed: settleSongSaveFailure,
+    },
     [SONG_DOWNLOAD_JOB_NAME]: {
         process: processSongDownload,
         completed: () => recordSongDownloadOutcome("completed"),
@@ -100,8 +110,9 @@ export function startSongDownloadWorker(
         completed: (job) => SONG_QUEUE_JOB_KINDS[job.name]?.completed(),
         failed: handleFailedAttempt,
     });
-    songDownloadQueue.on("stalled", () => {
-        recordSongDownloadOutcome("retried");
+    songDownloadQueue.on("stalled", (job) => {
+        if (job.name === SONG_DOWNLOAD_JOB_NAME)
+            recordSongDownloadOutcome("retried");
     });
 }
 

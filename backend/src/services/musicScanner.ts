@@ -38,6 +38,7 @@ import {
 } from "./musicScannerIdentity";
 import { bumpSearchCacheVersion } from "./searchCacheVersion";
 import { deduplicateScannerAlbums } from "./scannerAlbumDedup";
+import { isInHiddenFolder, lookUpLibraryFile } from "./libraryFile";
 import { parseScanPaths } from "./libraryFileScan";
 
 const scanLogger = logger.child("MusicScannerService");
@@ -310,7 +311,11 @@ function resolveKnownFiles(
     const files = parseScanPaths(relativePaths).map((relativePath) => {
         const file = safeResolvePath(musicPath, relativePath);
         const extension = path.extname(relativePath).toLowerCase();
-        if (!file || !AUDIO_EXTENSIONS.has(extension))
+        if (
+            !file ||
+            !AUDIO_EXTENSIONS.has(extension) ||
+            isInHiddenFolder(path.relative(musicPath, file))
+        )
             throw new RangeError(
                 "Scan path is not an audio file in the library",
             );
@@ -860,7 +865,7 @@ export class MusicScannerService {
             new Map(existingTracks.map((track) => [track.filePath, track])),
             false,
         );
-        await this.scanFiles(batch, files);
+        await this.scanFiles(batch, await this.keepRegularFiles(batch, files));
         await this.reconcileNewPaths(batch, [...batch.newTrackPaths]);
         await this.finishScan(false);
         batch.result.duration = Date.now() - startTime;
@@ -870,6 +875,27 @@ export class MusicScannerService {
             updated: batch.result.tracksUpdated,
         });
         return batch.result;
+    }
+
+    /** Drop links and other entries that a full scan would not index. */
+    private async keepRegularFiles(
+        batch: ScanBatch,
+        files: readonly string[],
+    ): Promise<string[]> {
+        const regular: string[] = [];
+        for (const file of files) {
+            const { kind } = await lookUpLibraryFile(batch.musicPath, file);
+            if (kind === "file") regular.push(file);
+            else
+                recordFileError(
+                    batch,
+                    file,
+                    kind === "missing"
+                        ? "File is missing"
+                        : "Not a regular library file",
+                );
+        }
+        return regular;
     }
 
     private dedupIdentity(track: {

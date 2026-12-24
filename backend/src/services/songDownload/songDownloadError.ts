@@ -8,6 +8,8 @@ export type SongDownloadFailure =
     | "Song is not available in lossless quality"
     | "Video is not a song on YouTube Music"
     | "The music folder cannot add files safely"
+    | "The TIDAL sidecar needs an update"
+    | "The YouTube Music sidecar needs an update"
     | "Song target is not valid"
     | "Downloaded file is outside the music library";
 

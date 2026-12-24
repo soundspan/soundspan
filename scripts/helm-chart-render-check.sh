@@ -275,6 +275,7 @@ assert_service_selectors_isolated "default AIO" "$tmp_aio"
 assert_deployment_env_absent "$RELEASE_NAME" "CLAP_REDIS_SOCKET_TIMEOUT" "$tmp_aio"
 assert_deployment_env_absent "$RELEASE_NAME" "REQUESTS_DENIED_COOLDOWN_DAYS" "$tmp_aio"
 assert_deployment_env_absent "$RELEASE_NAME" "REQUESTS_PER_USER_PER_DAY" "$tmp_aio"
+assert_deployment_env_absent "$RELEASE_NAME" "REQUESTS_FROM_PLAYS_PER_USER_PER_DAY" "$tmp_aio"
 if line_match '^kind: ServiceMonitor$' "$tmp_aio"; then
   echo "[ERROR] ServiceMonitor must be disabled by default" >&2
   exit 1
@@ -330,6 +331,39 @@ helm template "$RELEASE_NAME" "$CHART_PATH" \
   >"$tmp_requests_daily_cap"
 assert_deployment_env_value "${RELEASE_NAME}-backend" "REQUESTS_PER_USER_PER_DAY" "40" "$tmp_requests_daily_cap"
 assert_deployment_env_value "${RELEASE_NAME}-backend-worker" "REQUESTS_PER_USER_PER_DAY" "50" "$tmp_requests_daily_cap"
+
+echo "[CHECK] render per-user cap on songs saved from plays config and env overrides"
+helm template "$RELEASE_NAME" "$CHART_PATH" \
+  --set deploymentMode=individual \
+  --set backendWorker.enabled=true \
+  >"$tmp_requests_daily_cap"
+assert_deployment_env_absent "${RELEASE_NAME}-backend" "REQUESTS_FROM_PLAYS_PER_USER_PER_DAY" "$tmp_requests_daily_cap"
+assert_deployment_env_absent "${RELEASE_NAME}-backend-worker" "REQUESTS_FROM_PLAYS_PER_USER_PER_DAY" "$tmp_requests_daily_cap"
+helm template "$RELEASE_NAME" "$CHART_PATH" \
+  --set config.requestsFromPlaysPerUserPerDay=25 \
+  >"$tmp_requests_daily_cap"
+assert_deployment_env_value "$RELEASE_NAME" "REQUESTS_FROM_PLAYS_PER_USER_PER_DAY" "25" "$tmp_requests_daily_cap"
+helm template "$RELEASE_NAME" "$CHART_PATH" \
+  --set deploymentMode=individual \
+  --set backendWorker.enabled=true \
+  --set config.requestsFromPlaysPerUserPerDay=25 \
+  >"$tmp_requests_daily_cap"
+assert_deployment_env_value "${RELEASE_NAME}-backend" "REQUESTS_FROM_PLAYS_PER_USER_PER_DAY" "25" "$tmp_requests_daily_cap"
+assert_deployment_env_value "${RELEASE_NAME}-backend-worker" "REQUESTS_FROM_PLAYS_PER_USER_PER_DAY" "25" "$tmp_requests_daily_cap"
+helm template "$RELEASE_NAME" "$CHART_PATH" \
+  --set config.requestsFromPlaysPerUserPerDay=25 \
+  --set-string aio.env.REQUESTS_FROM_PLAYS_PER_USER_PER_DAY=40 \
+  >"$tmp_requests_daily_cap"
+assert_deployment_env_value "$RELEASE_NAME" "REQUESTS_FROM_PLAYS_PER_USER_PER_DAY" "40" "$tmp_requests_daily_cap"
+helm template "$RELEASE_NAME" "$CHART_PATH" \
+  --set deploymentMode=individual \
+  --set backendWorker.enabled=true \
+  --set config.requestsFromPlaysPerUserPerDay=25 \
+  --set-string backend.env.REQUESTS_FROM_PLAYS_PER_USER_PER_DAY=40 \
+  --set-string backendWorker.env.REQUESTS_FROM_PLAYS_PER_USER_PER_DAY=50 \
+  >"$tmp_requests_daily_cap"
+assert_deployment_env_value "${RELEASE_NAME}-backend" "REQUESTS_FROM_PLAYS_PER_USER_PER_DAY" "40" "$tmp_requests_daily_cap"
+assert_deployment_env_value "${RELEASE_NAME}-backend-worker" "REQUESTS_FROM_PLAYS_PER_USER_PER_DAY" "50" "$tmp_requests_daily_cap"
 
 echo "[CHECK] render AIO metrics ServiceMonitor with bearer credentials"
 helm template "$RELEASE_NAME" "$CHART_PATH" \

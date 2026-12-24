@@ -1,6 +1,7 @@
-/** Validate single-track replies from the TIDAL download sidecar. */
+/** Validate track and song replies from the TIDAL download sidecar. */
 import { z } from "zod";
-import { existingFileSchema, type SongFile } from "../songDownload/songFile";
+import type { SongFile } from "../songDownload/songFile";
+import { OutdatedSidecarError } from "./outdatedSidecar";
 import { hasTidalStatus } from "../tidalDeviceAuth";
 
 const trackDownloadSchema = z.object({
@@ -9,7 +10,10 @@ const trackDownloadSchema = z.object({
         .string()
         .nullish()
         .transform((value) => value ?? null),
-    existing_file: existingFileSchema,
+});
+// A song reply must say whether it kept a file, so the key is required here.
+const savedSongSchema = trackDownloadSchema.extend({
+    existing_file: z.enum(["same_track", "other_file"]).nullable(),
 });
 const refusalSchema = z.object({
     detail: z.object({
@@ -19,14 +23,6 @@ const refusalSchema = z.object({
 
 /** Reasons for a refusal that a repeated request cannot change. */
 export type TidalTrackRefusal = z.infer<typeof refusalSchema>["detail"]["code"];
-
-/** Rules for one track download. The default refreshes an existing file. */
-export interface TidalTrackDownloadOptions {
-    /** Never modify, replace or delete a file that is already there. */
-    keepExistingFiles?: boolean;
-    /** Refuse a stream below lossless quality before writing anything. */
-    requireLossless?: boolean;
-}
 
 /**
  * The sidecar refused a track for good: `lossless_unavailable` when a required
@@ -44,17 +40,31 @@ export class TidalTrackRefusedError extends Error {
 export class InvalidTidalTrackDownload extends Error {}
 
 /** Read a final refusal from a failed request. Null for any other failure. */
-export function readTrackRefusal(error: unknown): TidalTrackRefusal | null {
+function readTrackRefusal(error: unknown): TidalTrackRefusal | null {
     if (!hasTidalStatus(error, 409)) return null;
     const parsed = refusalSchema.safeParse(error.response.data);
     return parsed.success ? parsed.data.detail.code : null;
 }
 
-/** Parse the library file that holds the downloaded track. */
+function invalidReply(): InvalidTidalTrackDownload {
+    return new InvalidTidalTrackDownload("Invalid TIDAL track download");
+}
+
+/** Parse the reply of an admin's track download, which always writes a file. */
 export function readTrackDownload(data: unknown): SongFile {
     const parsed = trackDownloadSchema.safeParse(data);
-    if (!parsed.success)
-        throw new InvalidTidalTrackDownload("Invalid TIDAL track download");
+    if (!parsed.success) throw invalidReply();
+    return {
+        relativePath: parsed.data.relative_path,
+        existingFile: null,
+        quality: parsed.data.quality,
+    };
+}
+
+/** Parse the library file that holds a saved song. */
+export function readSavedSong(data: unknown): SongFile {
+    const parsed = savedSongSchema.safeParse(data);
+    if (!parsed.success) throw invalidReply();
     const { relative_path, existing_file, quality } = parsed.data;
     return {
         relativePath: relative_path,
@@ -63,4 +73,14 @@ export function readTrackDownload(data: unknown): SongFile {
         // file that it kept.
         quality: existing_file ? null : quality,
     };
+}
+
+/** Turn a song request's final answers into typed errors. */
+export function savedSongError(error: unknown): unknown {
+    const refusal = readTrackRefusal(error);
+    if (refusal) return new TidalTrackRefusedError(refusal);
+    // Without this route the sidecar cannot promise to keep existing files.
+    return hasTidalStatus(error, 404)
+        ? new OutdatedSidecarError("TIDAL")
+        : error;
 }

@@ -31,6 +31,8 @@ import {
     waitForCondition,
     makeDirent,
     mockDeduplicateScannerAlbums,
+    mockLstat,
+    mockRealpath,
 } from "./musicScannerService.helpers";
 
 describe("MusicScannerService.scanLibrary", () => {
@@ -2401,18 +2403,45 @@ describe("MusicScannerService.scanKnownFiles", () => {
     });
 
     it("reports a file that disappeared without failing the scan", async () => {
-        mockStat.mockRejectedValue(new Error("ENOENT"));
+        mockLstat.mockRejectedValue(
+            Object.assign(new Error(), { code: "ENOENT" }),
+        );
 
         await expect(
             new MusicScannerService().scanKnownFiles("/music", [relativePath]),
         ).resolves.toMatchObject({
             tracksAdded: 0,
-            errors: [{ file: `/music/${relativePath}`, error: "ENOENT" }],
+            errors: [
+                { file: `/music/${relativePath}`, error: "File is missing" },
+            ],
+        });
+    });
+
+    it("skips a linked file and still scans the others", async () => {
+        const linked = "Artist/Linked.flac";
+        mockRealpath.mockImplementation(async (file: string) =>
+            file.endsWith(linked) ? "/elsewhere/Linked.flac" : file,
+        );
+
+        const result = await new MusicScannerService().scanKnownFiles(
+            "/music",
+            [linked, relativePath],
+        );
+
+        expect(result).toMatchObject({
+            tracksAdded: 1,
+            errors: [
+                {
+                    file: `/music/${linked}`,
+                    error: "Not a regular library file",
+                },
+            ],
         });
     });
 
     it.each([
         ["an empty list", []],
+        ["a hidden folder", [".soundspan-replaced/Artist/Song.mp3"]],
         [
             "more than 100 files",
             Array.from({ length: 101 }, (_, i) => `${i}.flac`),

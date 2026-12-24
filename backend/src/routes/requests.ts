@@ -22,6 +22,11 @@ import {
     MAX_BULK_APPROVALS,
 } from "../services/musicRequestBulkActions";
 import { enqueueAlbumDownloadInBackground } from "../services/albumDownloadQueueService";
+import {
+    MUSIC_REQUEST_ORIGINS,
+    withoutListener,
+} from "../services/musicRequestSongs";
+import { enqueueSongDownloadInBackground } from "../services/songDownload/songDownloadQueueService";
 import { logger } from "../utils/logger";
 import {
     sendInternalRouteError,
@@ -49,6 +54,7 @@ const listQuerySchema = z.strictObject({
     status: z.enum(MUSIC_REQUEST_STATUSES).optional(),
     limit: z.coerce.number().int().min(1).max(100).default(50),
     offset: z.coerce.number().int().min(0).max(10000).default(0),
+    origin: z.enum(MUSIC_REQUEST_ORIGINS).default("user"),
 });
 const denyBodySchema = z.strictObject({
     reason: z.string().trim().max(500).optional(),
@@ -177,6 +183,10 @@ async function handleCounts(_req: Request, res: Response) {
 }
 
 function dispatchApprovedDownload(dispatch: DownloadDispatch): void {
+    if (dispatch.type === "track") {
+        enqueueSongDownloadInBackground(dispatch.jobId);
+        return;
+    }
     enqueueAlbumDownloadInBackground({
         jobId: dispatch.jobId,
         type: dispatch.type,
@@ -241,7 +251,7 @@ async function handleApprove(req: Request, res: Response) {
             return sendReviewConflict(res, result.reason, "approved");
         }
         if (result.dispatch) dispatchApprovedDownload(result.dispatch);
-        return res.json(result.request);
+        return res.json(withoutListener(result.request));
     } catch (error) {
         log.error("Approve music request failed", { error });
         return sendInternalRouteError(res, "Failed to approve music request");
@@ -266,7 +276,7 @@ async function handleDeny(req: Request, res: Response) {
         if (result.kind === "conflict") {
             return sendReviewConflict(res, result.reason, "denied");
         }
-        return res.json(result.request);
+        return res.json(withoutListener(result.request));
     } catch (error) {
         log.error("Deny music request failed", { error });
         return sendInternalRouteError(res, "Failed to deny music request");
@@ -342,6 +352,7 @@ router.post("/", asyncHandler(handleCreate));
  *       - { in: query, name: status, schema: { type: string, enum: [pending, approved, denied, fulfilled, failed, cancelled] } }
  *       - { in: query, name: limit, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
  *       - { in: query, name: offset, schema: { type: integer, minimum: 0, maximum: 10000, default: 0 } }
+ *       - { in: query, name: origin, description: Requests that people made or songs saved from finished plays, schema: { type: string, enum: [user, play], default: user } }
  *     responses:
  *       200:
  *         description: Paged request history with total, offset, limit, local links, and downloadStatus
@@ -359,6 +370,9 @@ router.post("/", asyncHandler(handleCreate));
  *                       albumId: { type: string, nullable: true }
  *                       artistId: { type: string, nullable: true }
  *                       downloadStatus: { type: string, nullable: true }
+ *                       type: { type: string, enum: [album, track] }
+ *                       origin: { type: string, enum: [user, play] }
+ *                       trackTitle: { type: string, nullable: true }
  *                 total: { type: integer }
  *                 offset: { type: integer }
  *                 limit: { type: integer }
@@ -403,6 +417,7 @@ router.delete("/:id", asyncHandler(handleCancel));
  *           enum: [pending, approved, denied, fulfilled, failed, cancelled]
  *       - { in: query, name: limit, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
  *       - { in: query, name: offset, schema: { type: integer, minimum: 0, maximum: 10000, default: 0 } }
+ *       - { in: query, name: origin, description: Requests that people made or songs saved from finished plays, schema: { type: string, enum: [user, play], default: user } }
  *     responses:
  *       200:
  *         description: Paged request list with total, offset, limit, local links, and downloadStatus
@@ -420,8 +435,14 @@ router.delete("/:id", asyncHandler(handleCancel));
  *                       albumId: { type: string, nullable: true }
  *                       artistId: { type: string, nullable: true }
  *                       downloadStatus: { type: string, nullable: true }
+ *                       type: { type: string, enum: [album, track] }
+ *                       origin: { type: string, enum: [user, play] }
+ *                       trackTitle: { type: string, nullable: true }
+ *                       userId: { type: string, nullable: true, description: Null for play requests }
  *                       user:
  *                         type: object
+ *                         nullable: true
+ *                         description: Null for play requests, because listening is private
  *                         properties:
  *                           id: { type: string }
  *                           username: { type: string }
@@ -554,7 +575,7 @@ router.post(
  *         required: true
  *         schema: { type: string }
  *     responses:
- *       200: { description: Approved request }
+ *       200: { description: "Approved request. A song request gets a new song download, and its userId is null" }
  *       401: { description: Not authenticated }
  *       403: { description: Admin access required }
  *       404: { description: Request not found }
@@ -584,7 +605,7 @@ router.post("/:id/approve", requireAdmin, asyncHandler(handleApprove));
  *             properties:
  *               reason: { type: string, maxLength: 500 }
  *     responses:
- *       200: { description: Denied request }
+ *       200: { description: "Denied request. userId is null for a play request" }
  *       400: { description: Invalid denial body }
  *       401: { description: Not authenticated }
  *       403: { description: Admin access required }

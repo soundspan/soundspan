@@ -84,6 +84,10 @@ jest.mock("../../services/remoteTrackMetadataResolver", () => ({
         metadata: unknown;
     }) => metadata,
 }));
+const saveFinishedPlayIsolated = jest.fn();
+jest.mock("../../services/songSave/songSaveTrigger", () => ({
+    saveFinishedPlayIsolated,
+}));
 jest.mock("../../services/scrobbleForwarder", () => ({
     forwardScrobbleIsolated,
     forwardTrackReferenceIsolated,

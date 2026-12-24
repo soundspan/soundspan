@@ -1,9 +1,9 @@
 /** @type {import('jest').Config} */
 module.exports = {
     preset: "ts-jest",
-    // The otplib v13 dependency tree (@scure/base v2, @noble/hashes v2, nested under @otplib plugins) is ESM-only.
+    // The otplib v13 dependency tree (@scure/base v2, @noble/hashes v2, nested under @otplib plugins) and music-metadata with its parsers are ESM-only.
     transformIgnorePatterns: [
-        "/node_modules/(?!(@scure/|@noble/|@otplib/|otplib/|p-limit/|p-queue/|p-timeout/|eventemitter3/|yocto-queue/))",
+        "/node_modules/(?!(@scure/|@noble/|@otplib/|otplib/|p-limit/|p-queue/|p-timeout/|eventemitter3/|yocto-queue/|music-metadata/|media-typer/|strtok3/|token-types/|win-guid/|@borewit/|obug/))",
     ],
     transform: {
         "^.+\\.ts$": ["ts-jest", { transpilation: true, diagnostics: false }],
