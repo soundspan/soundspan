@@ -30,13 +30,23 @@ export function ownStreamingMatch(
     return null;
 }
 
-/** Describe a song for text matching. Null when it needs none or has no artist. */
+const SERVICE_OF = { tidal: "tidal", youtube: "ytmusic" } as const;
+
+/**
+ * Describe a song for text matching. It asks only the services that come before
+ * the one that the search found it on. Null when there are none, or when the
+ * song has no artist.
+ */
 export function toMatchTarget(
     track: DiscoverResult,
     key: string,
+    order: readonly StreamingService[],
 ): SearchMatchTarget | null {
-    if (!track.artist || track.tidalTrackId || track.youtubeVideoId)
-        return null;
+    const own = ownStreamingMatch(track, order);
+    const services = own
+        ? order.slice(0, order.indexOf(SERVICE_OF[own.source]))
+        : order;
+    if (!track.artist || services.length === 0) return null;
     return {
         key,
         artist: track.artist,
@@ -44,6 +54,7 @@ export function toMatchTarget(
         album: track.album ?? undefined,
         duration: track.durationSec ?? undefined,
         isrc: track.isrc ?? undefined,
+        services,
     };
 }
 

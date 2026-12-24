@@ -429,6 +429,38 @@ test("another listener on this device gets matches of their own", async () => {
     second.unmount();
 });
 
+test("the preferred service is asked for a song that only the other one listed", async () => {
+    state.tidalMatches = [{ id: 31, title: "", artist: "", duration: 9 }];
+    const { DiscoverTracksList } =
+        await import("../../features/search/components/DiscoverTracksList");
+    const { container, unmount } = await render(
+        React.createElement(DiscoverTracksList, {
+            tracks: [
+                {
+                    type: "track" as const,
+                    name: "Preferred Song",
+                    artist: "Artist",
+                    youtubeVideoId: "v31",
+                },
+                {
+                    type: "track" as const,
+                    name: "Settled Song",
+                    artist: "Artist",
+                    tidalTrackId: 32,
+                },
+            ],
+        }),
+    );
+
+    assert.deepEqual(state.matchRequests, ["tidal"]);
+    await React.act(async () => {
+        (container.querySelector('[role="button"]') as HTMLElement).click();
+    });
+    const played = state.played[0].tracks[0] as Record<string, unknown>;
+    assert.equal(played.tidalTrackId, 31);
+    unmount();
+});
+
 test("a failed status check does not mark a song as unplayable", async () => {
     const { DiscoverTracksList } =
         await import("../../features/search/components/DiscoverTracksList");

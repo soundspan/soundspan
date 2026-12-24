@@ -1056,6 +1056,8 @@ class LastFmService {
 
     /** Store a correction for 30 days. A cache outage must not hold up a search. */
     private rememberCorrection(cacheKey: string, result: object | null): void {
+        // The client queues commands without a limit while it reconnects.
+        if (redisClient.isReady === false) return;
         redisClient
             .setEx(cacheKey, 2592000, JSON.stringify(result))
             .catch((err) => logger.warn("Redis set error:", err));
@@ -1071,10 +1073,13 @@ class LastFmService {
 
         // Check cache first (30-day TTL)
         try {
-            const cached = await withinBudget(
-                () => redisClient.get(cacheKey),
-                Date.now() + CORRECTION_CACHE_READ_MS,
-            );
+            const cached =
+                redisClient.isReady === false
+                    ? null
+                    : await withinBudget(
+                          () => redisClient.get(cacheKey),
+                          Date.now() + CORRECTION_CACHE_READ_MS,
+                      );
             if (cached) {
                 return cached === "null" ? null : JSON.parse(cached);
             }

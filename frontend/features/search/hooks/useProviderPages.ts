@@ -1,6 +1,6 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import type { CatalogPage } from "@/lib/api/catalogSearch";
-import { CATALOG_STALE_MS, stampArrival } from "./useCatalogArrivals";
+import { catalogFreshness, stampArrival } from "./useCatalogArrivals";
 
 /**
  * Load one catalog page by page. The default single retry stays on. It joins
@@ -20,7 +20,7 @@ export function useProviderPages<Row>(
         getNextPageParam: (last, _pages, page) =>
             last.hasMore ? page + 1 : undefined,
         enabled,
-        staleTime: CATALOG_STALE_MS,
+        staleTime: ({ state }) => catalogFreshness(state.data?.pages[0]),
         refetchOnReconnect: false,
     });
 }

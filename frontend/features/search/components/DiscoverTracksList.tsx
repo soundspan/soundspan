@@ -57,22 +57,24 @@ function useVisibleRange() {
     return { range, onRangeChange: setScrolledTo };
 }
 
-/** Resolve the streaming copy of a row, by its own ids or by text matching. */
+/** Resolve the streaming copy of a row. A match comes from a preferred service. */
 function useRowMatches(tracks: DiscoverResult[], range: ListRange | null) {
     const { streamingServiceOrder } = useFeatures();
     const targets = useMemo(() => {
         const first = range?.startIndex ?? 0;
         const last = range?.endIndex ?? tracks.length - 1;
         return tracks.slice(first, last + 1).flatMap((track, offset) => {
-            const target = toMatchTarget(track, rowKey(track, first + offset));
+            const target = toMatchTarget(
+                track,
+                rowKey(track, first + offset),
+                streamingServiceOrder,
+            );
             return target ? [target] : [];
         });
-    }, [tracks, range]);
+    }, [tracks, range, streamingServiceOrder]);
     const { matches } = useSearchTrackMatches(targets);
     return (track: DiscoverResult, key: string) =>
-        ownStreamingMatch(track, streamingServiceOrder) ??
-        matches.get(key) ??
-        null;
+        matches.get(key) ?? ownStreamingMatch(track, streamingServiceOrder);
 }
 
 /**

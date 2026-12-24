@@ -2392,4 +2392,21 @@ describe("lastFmService", () => {
         });
         jest.useRealTimers();
     });
+
+    it("does not queue cache commands while Redis reconnects", async () => {
+        const client = redisClient as unknown as { isReady?: boolean };
+        client.isReady = false;
+        mockHttpGet.mockResolvedValueOnce({
+            data: {
+                corrections: { correction: { artist: { name: "Björk" } } },
+            },
+        });
+
+        await expect(
+            lastFmService.lookUpArtistCorrection("bjork"),
+        ).resolves.toMatchObject({ canonicalName: "Björk" });
+        expect(mockRedisGet).not.toHaveBeenCalled();
+        expect(mockRedisSetEx).not.toHaveBeenCalled();
+        delete client.isReady;
+    });
 });

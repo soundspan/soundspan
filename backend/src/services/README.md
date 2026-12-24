@@ -78,7 +78,7 @@ WARNING: Station pools are private to one listener. Do not store them in `librar
 | `backend/src/services/coverArt.ts` | Core |
 | `backend/src/services/coverArtExtractor.ts` | Core |
 | `backend/src/services/coverArtResize.ts` | Core |
-| `backend/src/services/catalogSearch/` | External song and artist search: one adapter per catalog, listener access, time limits, page cache, and the filter for artists already in the library |
+| `backend/src/services/catalogSearch/` | External song, artist and album search: one adapter per catalog, listener access, time limits, page cache, and the filter for artists already in the library |
 | `backend/src/services/curatedVibeMixDefinitions.ts` | Data-driven curated vibe mix catalog |
 | `backend/src/services/dataCache.ts` | Core |
 | `backend/src/services/deezer.ts` | Core |
@@ -139,6 +139,7 @@ WARNING: Station pools are private to one listener. Do not store them in `librar
 | `backend/src/services/enrichmentFailureService.ts` | Core |
 | `backend/src/services/enrichmentSnapshot.ts` | Enrichment state validation, worker progress and control decisions |
 | `backend/src/services/enrichmentState.ts` | Enrichment progress, control messages and Redis connection lifecycle |
+| `backend/src/services/externalAlbumMatch.ts` | Certain MusicBrainz match for an album from another catalog, and whether the library has it |
 | `backend/src/services/fanart.ts` | Core |
 | `backend/src/services/featureDetection.ts` | Core |
 | `backend/src/services/fileValidator.ts` | Core |
