@@ -158,6 +158,8 @@ describe("matchExternalAlbum", () => {
     it.each([
         ["single", "Album"],
         ["album", "Single"],
+        ["single", "EP"],
+        ["ep", "Single"],
     ] as const)("never takes a %s for an %s", async (kind, type) => {
         mockSearchReleaseGroups.mockResolvedValue([
             group("Creep", "Radiohead", RG, type),

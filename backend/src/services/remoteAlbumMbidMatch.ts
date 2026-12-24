@@ -152,14 +152,16 @@ export function pickRemoteAlbumMbidMatch(
     return null;
 }
 
-// Catalogs disagree about EPs, but an album is never the single of its name.
+// Catalogs disagree on what is an EP and what is an album. A single is neither,
+// and a listener who picks one must not get the other.
 function isKindConflict(
     wanted: SupportedPrimaryType | null,
     found: SupportedPrimaryType | null,
 ): boolean {
     return (
-        (wanted === "Single" && found === "Album") ||
-        (wanted === "Album" && found === "Single")
+        wanted !== null &&
+        found !== null &&
+        (wanted === "Single") !== (found === "Single")
     );
 }
 
