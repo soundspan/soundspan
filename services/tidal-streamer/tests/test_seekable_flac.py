@@ -469,3 +469,22 @@ async def test_disconnect_before_the_body_closes_the_upstream(cdn: _Cdn) -> None
     with pytest.raises(ClientDisconnect):
         await response(scope, receive, disconnected)
     assert upstream.is_closed
+
+
+@pytest.mark.anyio
+async def test_large_segments_are_not_downloaded_before_playback(
+    client: AsyncClient, cdn: _Cdn
+) -> None:
+    payloads = [_payload(index * FRAMES_PER_SEGMENT, size=200_000) for index in range(4)]
+    cdn.files.update({f"{CDN}/{i}": _segment(p) for i, p in enumerate(payloads, 1)})
+
+    response = await _get(client, "bytes=0-9")
+
+    assert response.content[:4] == b"fLaC"
+    assert sorted(cdn.requests) == [(f"{CDN}/{index}", "bytes=0-16383") for index in range(5)]
+    cdn.requests.clear()
+
+    size = int(response.headers["content-range"].rpartition("/")[2])
+    await _get(client, f"bytes={size - 100}-")
+    end = len(cdn.files[f"{CDN}/4"])
+    assert cdn.requests == [(f"{CDN}/4", f"bytes={end - 100}-{end - 1}")]
