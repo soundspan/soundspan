@@ -212,11 +212,13 @@ export class ProgressWriter {
         const cooldown = entry.notBefore - this.effects.now();
         if (cooldown > (entry.state === "failed" ? 0 : MAX_DELAY_MS))
             return Promise.resolve(false);
-        // A restarted book can be reset again before any new position is saved.
-        // Only concurrent resets share a DELETE and its player cleanup.
-        const freshReset = entry.state === "saved" && save.intent === "reset";
+        // A book can be restarted, or an item replayed elsewhere, before any new
+        // position is saved here. Only concurrent repeats share a request.
+        const freshChoice =
+            entry.state === "saved" &&
+            (save.intent === "reset" || save.intent === "complete");
         if (
-            !freshReset &&
+            !freshChoice &&
             entry.state !== "failed" &&
             samePosition(entry.latest, save)
         )

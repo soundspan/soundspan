@@ -160,6 +160,17 @@ test("a seek to the stale position reopens a finished episode", async (t) => {
     assert.deepEqual(writes, [[600, false]]);
 });
 
+test("only concurrent manual completions share a request", async (t) => {
+    const { writer, writes } = setup(t);
+    const complete = save(1800, { isFinished: true, intent: "complete" });
+    const both = [writer.submit(complete), writer.submit(complete)];
+    assert.deepEqual(await Promise.all(both), [true, true]);
+    assert.equal(writes.length, 1);
+    // The episode may have been replayed on another device since then.
+    assert.equal(await writer.submit(complete), true);
+    assert.equal(writes.length, 2);
+});
+
 test("an invalid remote state is refused", (t) => {
     const { writer } = setup(t);
     assert.equal(writer.adoptRemote(save(Number.NaN), 600), false);
