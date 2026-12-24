@@ -75,18 +75,19 @@ describe("matchExternalAlbum", () => {
         ).resolves.toMatchObject({ rgMbid: RG });
     });
 
-    it("finds a remastered live album under its live title only", async () => {
-        const find = () =>
-            matchExternalAlbum({
-                title: "Record (Live, 2011 Remaster)",
-                artist: "Radiohead",
-            });
+    it.each([
+        ["Record (Live, 2011 Remaster)", "Record (Live)"],
+        ["Record (Live / 2011 Remaster)", "Record (Live)"],
+        ["Record (Live – 2011 Remaster)", "Record (Live)"],
+        ["Record - Live, 2011 Remaster", "Record - Live"],
+    ])("finds %s under its live title only", async (title, liveTitle) => {
+        const find = () => matchExternalAlbum({ title, artist: "Radiohead" });
         mockSearchReleaseGroups.mockResolvedValue([
             group("Record", "Radiohead"),
         ]);
         await expect(find()).resolves.toBeNull();
         expect(mockSearchReleaseGroups).toHaveBeenLastCalledWith(
-            "Record (Live)",
+            liveTitle,
             "Radiohead",
             expect.anything(),
             { strict: true },

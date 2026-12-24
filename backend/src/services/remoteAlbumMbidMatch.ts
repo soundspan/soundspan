@@ -50,25 +50,29 @@ function isEditionGroup(value: string): boolean {
     );
 }
 
-/** Drop the editions of a mixed label: "Live, 2011 Remaster" is "Live". */
+// A label in brackets or after a dash.
+const LABEL = /[([][^()[\]]*[)\]]| - [^()[\]]*/g;
+
+/** Drop the editions of a mixed label: "(Live, 2011 Remaster)" is "(Live)". */
 function keepVersions(label: string): string {
-    const parts = label.split(/[,;]/);
+    const isDash = label.startsWith(" - ");
+    const parts = (isDash ? label.slice(3) : label.slice(1, -1)).split(
+        /[,;]| [-/] /,
+    );
     const kept = parts.filter((part) => !isEditionGroup(part));
-    return kept.length === 0 ? label : kept.join(",");
+    if (kept.length === 0 || kept.length === parts.length) return label;
+    return isDash ? ` - ${kept.join(", ")}` : `(${kept.join(", ")})`;
 }
 
 /**
- * Write labels as `stripNarrowEdition` reads them: long dashes as hyphens, and
- * spaces for the signs in "Deluxe Edition, 2011 Remaster". Comparing titles
- * ignores these signs anyway.
+ * Write labels as `stripNarrowEdition` reads them: long dashes as hyphens, no
+ * editions next to a version, and spaces for the signs between two editions.
+ * Comparing titles ignores these signs anyway.
  */
 export function withPlainLabels(title: string): string {
     return title
         .replace(/\s[–—]\s/g, " - ")
-        .replace(/\([^()]*\)|\[[^[\]]*\]/g, (label) => {
-            const inner = keepVersions(label.slice(1, -1));
-            return `${label[0]}${inner}${label.at(-1)}`;
-        })
+        .replace(LABEL, keepVersions)
         .replace(/[,;/]/g, " ");
 }
 

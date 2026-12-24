@@ -13,11 +13,18 @@ function isEditionLabel(label: string): boolean {
     );
 }
 
+// A label in brackets or after a dash.
+const LABEL = /[([][^()[\]]*[)\]]| - [^()[\]]*/g;
+
 /** Drop the editions of a mixed label: "(Live, 2011 Remaster)" is "(Live)". */
 function keepVersions(label: string): string {
-    const inner = label.slice(1, -1);
-    const kept = inner.split(/[,;]/).filter((part) => !isEditionLabel(part));
-    return kept.length === 0 ? label : `(${kept.join(",")})`;
+    const isDash = label.startsWith(" - ");
+    const parts = (isDash ? label.slice(3) : label.slice(1, -1)).split(
+        /[,;]| [-/] /,
+    );
+    const kept = parts.filter((part) => !isEditionLabel(part));
+    if (kept.length === 0 || kept.length === parts.length) return label;
+    return isDash ? ` - ${kept.join(", ")}` : `(${kept.join(", ")})`;
 }
 
 /** Split a title into its name and the last label in brackets or after a dash. */
@@ -55,6 +62,6 @@ function albumKey(album: { title: string; artist: string }): string {
         if (!parts || !isEditionLabel(parts[1])) break;
         name = parts[0].trim();
     }
-    const plain = name.replace(/\([^()]*\)|\[[^[\]]*\]/g, keepVersions);
+    const plain = name.replace(LABEL, keepVersions);
     return `${foldText(album.artist)}:${foldText(plain)}`;
 }
