@@ -29,6 +29,7 @@ import {
 } from "./offlineAuth";
 import { setOfflineLibrary } from "./deviceLibrary/connection";
 import { DEVICE_LIBRARY_PATH } from "./deviceLibrary/accountKey";
+import { searchMatchStore } from "./searchMatchStore";
 import { getQueryClient } from "@/lib/query-client";
 import { frontendLogger as sharedFrontendLogger } from "@/lib/logger";
 
@@ -78,6 +79,7 @@ function acceptRedirectToken() {
     const token = new URLSearchParams(window.location.search).get("token");
     if (!token) return;
     getQueryClient().clear();
+    searchMatchStore.clear();
     api.setToken(token);
     window.history.replaceState({}, "", window.location.pathname);
 }
@@ -281,6 +283,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
                 finishStartup();
                 getQueryClient().clear();
+                searchMatchStore.clear();
                 acceptUser(userData);
 
                 // Redirect based on onboarding status
@@ -302,6 +305,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setIsAuthenticated(false);
         setUser(null);
         getQueryClient().clear();
+        searchMatchStore.clear();
     }, [setConnection]);
 
     const reconnect = useCallback(async () => {

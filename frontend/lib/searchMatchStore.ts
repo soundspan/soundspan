@@ -71,6 +71,11 @@ export const searchMatchStore = {
             return true;
         };
     },
+    /** Watch for an account change. The result reports false after one. */
+    watch(): () => boolean {
+        const started = generation;
+        return () => started === generation;
+    },
     /** Read or refresh whether a service can play. A failed check is not kept. */
     async isAvailable(
         key: string,
@@ -85,7 +90,7 @@ export const searchMatchStore = {
             availability.set(key, { value, checkedAt: Date.now() });
         return value;
     },
-    /** Start over, because a listener changed a provider account. */
+    /** Start over, because the listener or a provider account changed. */
     clear(): void {
         generation += 1;
         matches.clear();

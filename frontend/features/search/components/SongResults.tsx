@@ -1,6 +1,6 @@
 import type { useRemoteTrackAcquisition } from "@/features/library/hooks/useRemoteTrackAcquisition";
 import type { selectSearchSongGroups } from "../searchSongGroups";
-import { type CatalogPages, hasCatalogActivity } from "../hooks/catalogPages";
+import type { CatalogPages } from "../hooks/catalogPages";
 import { CatalogSongs } from "./CatalogSongs";
 import { LibraryTracksList } from "./LibraryTracksList";
 import { SongsSubheading } from "./SongsSubheading";

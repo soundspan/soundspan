@@ -221,8 +221,13 @@ async function loadInBatches(
     open: [string, SearchMatchTarget][],
     userId: string,
 ): Promise<void> {
+    const isCurrent = searchMatchStore.watch();
     const release = searchMatchStore.claim(open.map(([key]) => key));
-    for (let start = 0; start < open.length; start += MAX_BATCH) {
+    for (
+        let start = 0;
+        start < open.length && isCurrent();
+        start += MAX_BATCH
+    ) {
         const batch = open.slice(start, start + MAX_BATCH);
         await loadMatches(new Map(batch), batch[0][1].services, userId);
     }
