@@ -24,8 +24,15 @@ function versionWords(text: string): string[] {
     return (text.match(VERSION_WORDS) ?? []).map((word) => word.toLowerCase());
 }
 
+/** Drop guest credits, except one that also names a version. */
+function withoutGuests(title: string): string {
+    return title.replace(GUEST_CREDIT, (credit) =>
+        versionWords(credit).length > 0 ? credit : "",
+    );
+}
+
 function titleKey(title: string): string {
-    const plain = stripNarrowEdition(title.replace(GUEST_CREDIT, ""));
+    const plain = stripNarrowEdition(withoutGuests(title));
     // Titles such as "÷" have no letters, so compare them as written.
     return normalizeForExactKey(plain) || title.trim();
 }
@@ -33,14 +40,15 @@ function titleKey(title: string): string {
 /** Split a title into the song name and the labels that name a version. */
 function splitVersion(title: string): { name: string; label: string } {
     const labels: string[] = [];
-    const name = title
-        .replace(GUEST_CREDIT, "")
-        .replace(LABEL, (part, bracketed?: string, dashed?: string) => {
+    const name = withoutGuests(title).replace(
+        LABEL,
+        (part, bracketed?: string, dashed?: string) => {
             const label = bracketed ?? dashed ?? "";
             if (versionWords(label).length === 0) return part;
             labels.push(label);
             return "";
-        });
+        },
+    );
     return { name, label: labels.join(" ") };
 }
 
@@ -49,15 +57,20 @@ export function songNameOf(title: string): string {
     return splitVersion(title).name.trim() || title;
 }
 
-/** Single words. A date such as 1995-02-18 gives its year, month and day. */
+const FULL_DATE = /\b(\d{4})[-./](\d{2})[-./](\d{2})\b/g;
+
+/** Single words. A full date stays one word. */
 function detailWords(text: string): string[] {
-    const spaced = text.replace(/[^\p{L}\p{N}\p{M}'’]+/gu, " ");
+    const dated = text.replace(FULL_DATE, "$1$2$3");
+    const spaced = dated.replace(/[^\p{L}\p{N}\p{M}'’]+/gu, " ");
     return normalizeForFuzzyMatch(spaced).split(" ").filter(Boolean);
 }
 
 /** Report whether a comment confirms every detail of a live label. */
 function confirmsLiveLabel(label: string, comment: string): boolean {
-    const confirmed = new Set(detailWords(comment));
+    // A label can name the whole date or only its year.
+    const years = comment.replace(FULL_DATE, "$1");
+    const confirmed = new Set([...detailWords(comment), ...detailWords(years)]);
     const details = detailWords(label);
     return (
         details.includes("live") &&

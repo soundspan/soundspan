@@ -18,6 +18,11 @@ describe("isWantedRecording", () => {
         ],
         ["Hurt (Live Acoustic)", recording("Hurt", "live acoustic, 1995")],
         ["Hurt (Live 1995)", recording("Hurt", "live, 1995-02-18: Omaha, NE")],
+        [
+            "Hurt (Live 1995-02-18)",
+            recording("Hurt", "live, 1995-02-18: Omaha, NE"),
+        ],
+        ["Hurt (feat. Guest - Live)", recording("Hurt (feat. Guest - Live)")],
         ["Live and Let Die", recording("Live and Let Die")],
         ["Hurt (Quiet Remix)", recording("Hurt (Quiet remix)")],
         ["÷", recording("÷")],
@@ -36,6 +41,9 @@ describe("isWantedRecording", () => {
         ["Hurt (Live Acoustic)", recording("Hurt", "live, 1995")],
         ["Hurt (Live 1995)", recording("Hurt", "live, 1996-02-18: Omaha, NE")],
         ["Live and Let Die", recording("Live and Let Die", "live, 1995")],
+        ["Hurt (Live 1995-02-03)", recording("Hurt", "live, 1995-03-02")],
+        ["Hurt (Live 1995-02-02)", recording("Hurt", "live, 1995-02-04")],
+        ["Hurt (feat. Guest - Live)", recording("Hurt")],
         ["Song (Part 1)", recording("Song (Part 2)")],
         ["÷", recording("×")],
     ])("rejects another recording for %s", (wanted, found) => {
