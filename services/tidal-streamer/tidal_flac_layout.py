@@ -14,6 +14,7 @@ _STREAMINFO_LENGTH = 34
 _STREAMINFO_BLOCK = 0
 _SEEKTABLE_BLOCK = 3
 _LAST_BLOCK_FLAG = 0x80
+_MAX_BLOCK_SIZE = 0xFFFF
 _TOTAL_SAMPLES_MASK = (1 << 36) - 1
 _BYTE_RANGE = re.compile(r"bytes=([0-9]{0,18})-([0-9]{0,18})", re.IGNORECASE)
 
@@ -138,7 +139,10 @@ def _read_block_size(code: int, extra: bytes) -> int:
     size = {6: 1, 7: 2}.get(code, 0)
     if not size or len(extra) < size:
         raise UnsupportedLayoutError("FLAC frame has an unknown block size")
-    return int.from_bytes(extra[:size], "big") + 1
+    samples = int.from_bytes(extra[:size], "big") + 1
+    if samples > _MAX_BLOCK_SIZE:
+        raise UnsupportedLayoutError("FLAC frame has a forbidden block size")
+    return samples
 
 
 def _read_frame_start(frame: bytes, stream_block_size: int) -> tuple[int, int]:
@@ -180,18 +184,17 @@ def build_flac_layout(
     total_samples = info.total_samples or units * info.sample_rate // max(timescale, 1)
     payloads: list[FilePart] = []
     points = bytearray()
-    position = 0
-    previous_sample = -1
+    position = next_sample = 0
     for segment in segments:
         start = _locate_payload(segment)
         sample, samples = _read_frame_start(segment.head[start:], info.block_size)
-        if sample <= previous_sample or (not payloads and sample != 0):
+        if sample < next_sample or (not payloads and sample != 0):
             raise UnsupportedLayoutError("FLAC frame numbers are not continuous")
         points += struct.pack(">QQH", sample, position, samples)
         payloads.append(FilePart(segment.url, start, segment.size))
         position += segment.size - start
-        previous_sample = sample
-    if not payloads or not previous_sample < total_samples <= _TOTAL_SAMPLES_MASK:
+        last_sample, next_sample = sample, sample + samples
+    if not payloads or not last_sample < total_samples <= _TOTAL_SAMPLES_MASK:
         raise UnsupportedLayoutError("track length is unknown")
     return FlacLayout(_build_header(info, total_samples, bytes(points)), tuple(payloads))
 

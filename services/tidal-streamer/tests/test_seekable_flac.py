@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
-import asyncio
 import re
 import struct
 from collections.abc import Callable
+from io import BytesIO
 from typing import Any
 
 import httpx
 import pytest
 from httpx import AsyncClient
+from mutagen.flac import FLAC
 from starlette.requests import ClientDisconnect
 
 RATE = 96000
@@ -75,6 +76,17 @@ def test_layout_header_describes_the_track_and_every_segment() -> None:
     assert layout.size == len(header) + sum(map(len, PAYLOADS))
 
 
+def test_layout_header_is_readable_by_a_flac_parser() -> None:
+    layout = _layout(_init(), [_segment(p) for p in PAYLOADS], DURATION)
+    parsed = FLAC(BytesIO(layout.header + b"".join(PAYLOADS)))
+    assert parsed.info.sample_rate == RATE
+    assert parsed.info.bits_per_sample == 24
+    assert parsed.info.length == SEGMENT_SAMPLES * 4 / RATE
+    assert [point.first_sample for point in parsed.seektable.seekpoints] == [
+        index * SEGMENT_SAMPLES for index in range(4)
+    ]
+
+
 def test_layout_prefers_the_encoder_sample_count() -> None:
     total = SEGMENT_SAMPLES * 4 - 100
     layout = _layout(_init(total), [_segment(p) for p in PAYLOADS], DURATION)
@@ -134,6 +146,18 @@ def test_layout_accepts_boxes_before_the_audio() -> None:
             _init(), [_segment(b"\xff\xf8\xcb\x1c\xc4\x00")], DURATION, id="bad-frame-number"
         ),
         pytest.param(_init(), [_segment(PAYLOADS[0])], (0, RATE), id="unknown-length"),
+        pytest.param(
+            _init(),
+            [_segment(b"\xff\xf8\x7b\x1c\x00\xff\xff")],
+            DURATION,
+            id="forbidden-block-size",
+        ),
+        pytest.param(
+            _init(),
+            [_segment(b"\xff\xf9\xcb\x1c\x00"), _segment(b"\xff\xf9\xcb\x1c\x01")],
+            DURATION,
+            id="overlapping-frames",
+        ),
     ],
 )
 def test_layout_rejects_unexpected_segments(
@@ -415,21 +439,21 @@ async def test_fallback_after_a_refresh_uses_the_new_urls(
 
 
 @pytest.mark.anyio
-async def test_rejection_wins_over_another_failure() -> None:
+async def test_rejection_wins_over_an_earlier_failure(
+    cdn: _Cdn, monkeypatch: pytest.MonkeyPatch
+) -> None:
     import tidal_seekable
 
-    both_started = asyncio.Event()
+    order: list[str] = []
 
-    async def handle(request: httpx.Request) -> httpx.Response:
-        if str(request.url).endswith("/0"):
-            await both_started.wait()
-            return httpx.Response(503)
-        both_started.set()
-        return httpx.Response(403)
+    async def fail(_client: Any, _slots: Any, url: str) -> Any:
+        order.append(url)
+        raise httpx.HTTPError("503") if url == "first" else tidal_seekable.SegmentRejectedError
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as cdn_client:
-        with pytest.raises(tidal_seekable.SegmentRejectedError):
-            await tidal_seekable._fetch_heads(cdn_client, [f"{CDN}/0", f"{CDN}/1"])
+    monkeypatch.setattr(tidal_seekable, "_fetch_head", fail)
+    with pytest.raises(tidal_seekable.SegmentRejectedError):
+        await tidal_seekable._fetch_heads(cdn.client(), ["first", "second"])
+    assert order == ["first", "second"]
 
 
 @pytest.mark.anyio
