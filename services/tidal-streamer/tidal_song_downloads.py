@@ -14,7 +14,6 @@ from tidal_downloads import (
     TrackDownloadAPIProtocol,
     _build_download_result,
     _embed_download_metadata,
-    _fetch_download_cover,
     _find_segment_template,
     _parse_dash_mpd,
     _prepend_dash_init_segment,
@@ -22,7 +21,8 @@ from tidal_downloads import (
     _require_regular_converted_path,
     log,
 )
-from tidal_segments import write_audio_segments
+from tidal_segments import fetch_cover, write_audio_segments
+from tiddl.core.metadata import Cover
 from tiddl.core.utils import parse_track_stream
 from tiddl.core.utils.format import format_template
 
@@ -143,6 +143,18 @@ def _track_duration(track: Any) -> int | None:
     return duration if isinstance(duration, int) and duration > 0 else None
 
 
+def _fetch_artwork(album: Any, track_id: int) -> bytes | None:
+    """Return the album cover, or None when the song must be tagged without it."""
+    if not album.cover:
+        return None
+    try:
+        return fetch_cover(Cover(album.cover).url)
+    except Exception as error:
+        name, message, _ = exception_diagnostics(error)
+        log.warning("Saving track_id=%s without cover art: %s: %s", track_id, name, message)
+        return None
+
+
 def _publish_new_song(
     stream: Any,
     target: LibraryTarget[int],
@@ -166,8 +178,7 @@ def _publish_new_song(
         require_complete_audio(staged, _track_duration(track))
         if require_lossless:
             _require_native_flac(staged)
-        _cover_fetched, cover_data = _fetch_download_cover(album, track_id)
-        _embed_download_metadata(staged, track, album, track_id, cover_data)
+        _embed_download_metadata(staged, track, album, track_id, _fetch_artwork(album, track_id))
         # A file without its identity would look like a stranger's file from then on.
         if _read_embedded_tidal_id(staged) != track_id:
             raise ValueError("Track identity metadata could not be embedded")

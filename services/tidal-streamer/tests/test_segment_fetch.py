@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import io
 import threading
 import time
@@ -25,6 +26,7 @@ class _SegmentServer:
         self.answers: dict[str, list[tuple[int, bytes, int | None]]] = {}
         self.requests: list[str] = []
         self.repeats: dict[str, int] = {}
+        self.compressed: set[str] = set()
         self.closing = threading.Event()
         owner = self
 
@@ -40,6 +42,8 @@ class _SegmentServer:
                 repeats = owner.repeats.get(self.path, 1)
                 length = len(body) * repeats if declared is None else declared
                 self.send_header("Content-Length", str(length))
+                if self.path in owner.compressed:
+                    self.send_header("Content-Encoding", "gzip")
                 self.end_headers()
                 for _ in range(repeats):
                     self.wfile.write(body)
@@ -102,6 +106,50 @@ def test_a_transient_segment_failure_is_retried(
 
     assert _fetch([server.url("/0"), server.url("/1")]) == b"init-media"
     assert server.requests == ["/0", "/1", "/1"]
+
+
+def test_a_compressed_empty_segment_is_retried(server: _SegmentServer) -> None:
+    """The wire length matches, but the segment has no audio."""
+    server.answers = {"/0": [(200, gzip.compress(b""), None), (200, gzip.compress(b"media"), None)]}
+    server.compressed = {"/0"}
+
+    assert _fetch([server.url("/0")]) == b"media"
+    assert server.requests == ["/0", "/0"]
+
+
+def test_a_cover_is_fetched_once(server: _SegmentServer) -> None:
+    from tidal_segments import fetch_cover
+
+    server.answers = {"/cover": [(200, b"\xff\xd8jpeg", None)]}
+
+    assert fetch_cover(server.url("/cover")) == b"\xff\xd8jpeg"
+    assert server.requests == ["/cover"]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        pytest.param((_STALL, b"", None), id="stalled"),
+        pytest.param((404, b"\xff\xd8jpeg", None), id="missing"),
+        pytest.param((200, b"\xff\xd8" + b"x" * 64, None), id="too-large"),
+        pytest.param((200, b"\xff\xd8jpeg", 20), id="incomplete"),
+        pytest.param((200, b"<html>", None), id="not-an-image"),
+    ],
+)
+def test_an_unusable_cover_fails_quickly(
+    server: _SegmentServer, monkeypatch: pytest.MonkeyPatch, answer: tuple[int, bytes, int | None]
+) -> None:
+    import tidal_segments
+
+    monkeypatch.setattr(tidal_segments, "_COVER_DEADLINE_SECONDS", 0.3)
+    monkeypatch.setattr(tidal_segments, "_COVER_MAX_BYTES", 32)
+    server.answers = {"/cover": [answer]}
+    started = time.monotonic()
+
+    with pytest.raises(tidal_segments.CoverDownloadError):
+        tidal_segments.fetch_cover(server.url("/cover"))
+
+    assert time.monotonic() - started < 5
 
 
 def test_an_interrupted_segment_leaves_no_bytes_behind(

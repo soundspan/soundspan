@@ -31,6 +31,7 @@ class _Provider:
     fetches: int = 0
     tagged: list[Path] = field(default_factory=list)
     checked: list[int | None] = field(default_factory=list)
+    covers: list[bytes | None] = field(default_factory=list)
     cover: str | None = None
 
     def get_track(self, track_id: int) -> Any:
@@ -57,8 +58,9 @@ class _Provider:
         assert self.extract is not None
         return self.extract(source)
 
-    def tag(self, *, path: Path, comment: str, **_kwargs: Any) -> None:
+    def tag(self, *, path: Path, comment: str, cover_data: bytes | None, **_kwargs: Any) -> None:
         self.tagged.append(path)
+        self.covers.append(cover_data)
         path.write_bytes(path.read_bytes() + b"|" + comment.encode())
 
     def store(self, name: str, payload: bytes) -> None:
@@ -196,19 +198,28 @@ async def test_song_without_an_identity_tag_is_not_saved(
     assert provider.files() == {}
 
 
-async def test_song_is_tagged_when_its_cover_is_unavailable(
-    client: AsyncClient, provider: _Provider, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("available", [True, False])
+async def test_song_is_tagged_whether_or_not_its_cover_is_available(
+    client: AsyncClient, provider: _Provider, monkeypatch: pytest.MonkeyPatch, available: bool
 ) -> None:
     import app
+    import tidal_segments
 
-    def fail_cover(_cover_id: str) -> Any:
-        raise OSError("cover")
+    def fetch_cover(url: str) -> bytes:
+        assert url == "https://covers/cover-id"
+        if not available:
+            raise tidal_segments.CoverDownloadError("ReadTimeout")
+        return b"jpeg"
 
     provider.cover = "cover-id"
-    monkeypatch.setattr(app, "Cover", fail_cover)
+    monkeypatch.setattr(
+        app, "Cover", lambda uid: types.SimpleNamespace(url=f"https://covers/{uid}")
+    )
+    monkeypatch.setattr(app, "fetch_cover", fetch_cover)
 
     assert (await _save(client)).status_code == 200
     assert provider.files() == {"Track.m4a": b"new|tidal:8"}
+    assert provider.covers == [b"jpeg" if available else None]
 
 
 @pytest.mark.parametrize("quality", ["LOW", "HIGH"])
