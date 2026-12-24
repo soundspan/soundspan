@@ -2041,9 +2041,15 @@ describe("tidal streaming service", () => {
                 found(8, "Club Mix"),
                 found(9, "Radio Mix"),
                 found(10, "Clean"),
+                found(11, "Alternate Take"),
+                found(12, "Demo"),
             ];
             for (const rows of [versions, [...versions].reverse()]) {
                 await expect(match("Heroes", ...rows)).resolves.toBe(7);
+                await expect(
+                    match("Heroes (Alternate Take)", ...rows),
+                ).resolves.toBe(11);
+                await expect(match("Heroes (Demo)", ...rows)).resolves.toBe(12);
                 await expect(match("Heroes (Club Mix)", ...rows)).resolves.toBe(
                     8,
                 );

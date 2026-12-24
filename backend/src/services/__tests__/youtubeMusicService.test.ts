@@ -1022,6 +1022,9 @@ describe("youtubeMusic service", () => {
         ["Song (C Remix)", "c"],
         ["Song", "plain"],
         ["Song (Clean)", "clean"],
+        ["Song (Alternate Take)", "alternate"],
+        ["Song (Take 2)", "take2"],
+        ["Song (Demo)", "demo"],
         ["Song (Club Mix)", "club"],
         ["Song (Radio Mix)", "radio"],
     ])("tells remixes apart for %s", async (title, videoId) => {
@@ -1033,7 +1036,14 @@ describe("youtubeMusic service", () => {
         const radio = { ...song, videoId: "radio", title: "Song (Radio Mix)" };
         const plain = { ...song, videoId: "plain", title: "Song" };
         const clean = { ...song, videoId: "clean", title: "Song (Clean)" };
-        const all = [a, b, c, club, radio, plain, clean];
+        const others = ["Alternate Take", "Take 1", "Take 2", "Demo"].map(
+            (label) => ({
+                ...song,
+                videoId: label.toLowerCase().replace(/ take$| /g, ""),
+                title: `Song (${label})`,
+            }),
+        );
+        const all = [...others, a, b, c, club, radio, plain, clean];
         for (const results of [all, [...all].reverse()]) {
             jest.spyOn(ytMusicService, "searchBatch").mockResolvedValueOnce([
                 { results, total: 2, error: null },
@@ -1065,6 +1075,22 @@ describe("youtubeMusic service", () => {
             }
         },
     );
+
+    it("limits the title before it looks for versions", async () => {
+        const song = { artist: "Artist", duration: 200 };
+        jest.spyOn(ytMusicService, "searchBatch").mockResolvedValueOnce([
+            {
+                results: [{ ...song, videoId: "v", title: "Song" }],
+                total: 1,
+                error: null,
+            },
+        ] as never);
+        const started = Date.now();
+        await ytMusicService.findMatchesForAlbum("u1", [
+            { artist: "Artist", title: "Song" + " - (clean".repeat(80_000) },
+        ]);
+        expect(Date.now() - started).toBeLessThan(1_000);
+    });
 
     it("keeps the version when it looks up one song", async () => {
         const song = { artist: "Artist", duration: 200 };

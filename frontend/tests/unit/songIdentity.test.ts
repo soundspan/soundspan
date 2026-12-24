@@ -25,6 +25,11 @@ const same: [string, SongFacts, SongFacts][] = [
         song("Heroes", "David Bowie"),
     ],
     [
+        "a remaster with an edition",
+        song("Heroes (50th Anniversary Edition, 2017 Re-Mastered)", "A"),
+        song("Heroes [2009 Digital Remaster]", "A"),
+    ],
+    [
         "a bracketed edition",
         song("Hurt (Album Version)", "Nine Inch Nails"),
         song("Hurt [Explicit]", "Nine Inch Nails"),
@@ -99,6 +104,16 @@ const different: [string, SongFacts, SongFacts][] = [
         "a clean deluxe edition",
         song("Hurt (Clean Deluxe Edition)", "A"),
         song("Hurt", "A"),
+    ],
+    [
+        "a numbered take",
+        song("Hurt (Take 2, 2024 Remaster)", "A"),
+        song("Hurt", "A"),
+    ],
+    [
+        "two numbered takes",
+        song("Hurt (Take 2 - Remastered)", "A"),
+        song("Hurt (Take 1 - Remastered)", "A"),
     ],
     [
         "a remastered new recording",
