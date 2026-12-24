@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { prisma } from "../../utils/db";
+import { coalesceInFlightByKey } from "../../utils/singleflight";
 import { readTidalSession, TidalUnavailableError } from "../tidalCredentials";
 import { qualifiedTidalTitle } from "../tidalTitle";
 import { isTidalShared, SHARED_TIDAL_LISTENER } from "../tidalSharing";
@@ -151,23 +152,38 @@ export async function tidalAccountKey(listener: string): Promise<string> {
         .slice(0, 32);
 }
 
+/** The session that searches, and the account behind it. */
+export interface TidalSearcher {
+    listener: string;
+    account: string;
+}
+
+const running = new Map<string, Promise<z.infer<typeof searchReply>>>();
+
+/** Load one reply. Search asks for songs and albums at once, and one has both. */
 async function searchPage(
-    listener: string,
+    { listener, account }: TidalSearcher,
     { query, page }: CatalogPageRequest,
     limit = CATALOG_PAGE_SIZE,
 ) {
     const offset = (page - 1) * limit;
-    return searchReply.parse(
-        await tidalStreamingService.search(listener, query, { limit, offset }),
+    const key = JSON.stringify([account, query, limit, offset]);
+    return coalesceInFlightByKey(running, key, async () =>
+        searchReply.parse(
+            await tidalStreamingService.search(listener, query, {
+                limit,
+                offset,
+            }),
+        ),
     );
 }
 
 /** Load one page of TIDAL albums for a session. */
 export async function loadTidalAlbums(
-    listener: string,
+    searcher: TidalSearcher,
     request: CatalogPageRequest,
 ): Promise<CatalogPage<CatalogAlbum>> {
-    const reply = await searchPage(listener, request);
+    const reply = await searchPage(searcher, request);
     return {
         items: parseRows(reply.albums, albumRow),
         hasMore: hasNextPage(reply.albums.length, request.page),
@@ -176,11 +192,11 @@ export async function loadTidalAlbums(
 
 /** Load one page of TIDAL songs for a session. */
 export async function loadTidalSongs(
-    listener: string,
+    searcher: TidalSearcher,
     request: CatalogPageRequest,
 ): Promise<CatalogPage<CatalogSong>> {
     const { page } = request;
-    const reply = await searchPage(listener, request);
+    const reply = await searchPage(searcher, request);
     return {
         items: parseRows(reply.tracks, songRow),
         hasMore: hasNextPage(reply.tracks.length, page),
@@ -189,10 +205,10 @@ export async function loadTidalSongs(
 
 /** Load the TIDAL artists for a search. */
 export async function loadTidalArtists(
-    listener: string,
+    searcher: TidalSearcher,
     { query, userId }: CatalogPageRequest,
 ): Promise<CatalogPage<CatalogArtist>> {
     const request = { query, userId, page: 1 };
-    const reply = await searchPage(listener, request, ARTIST_LIMIT);
+    const reply = await searchPage(searcher, request, ARTIST_LIMIT);
     return { items: parseRows(reply.artists, artistRow), hasMore: false };
 }

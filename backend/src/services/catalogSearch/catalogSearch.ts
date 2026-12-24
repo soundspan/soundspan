@@ -151,11 +151,12 @@ async function searchDeezer(
 async function searchTidal(
     request: CatalogSearchRequest,
 ): Promise<Page | null> {
-    return withTidalListener(request.userId, async (listener) =>
-        loadCached(cacheKey(request, await tidalAccountKey(listener)), () =>
-            TIDAL_LOADS[request.type](listener, request),
-        ),
-    );
+    return withTidalListener(request.userId, async (listener) => {
+        const account = await tidalAccountKey(listener);
+        return loadCached(cacheKey(request, account), () =>
+            TIDAL_LOADS[request.type]({ listener, account }, request),
+        );
+    });
 }
 
 async function searchYouTube(

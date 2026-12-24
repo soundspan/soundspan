@@ -523,6 +523,24 @@ describe("caching and time limits", () => {
         expect(mockDeezerSearch).toHaveBeenCalledTimes(1);
     });
 
+    it("asks TIDAL once for the songs and the albums of a search", async () => {
+        mockTidalSearch.mockResolvedValue({ ...tidalReply(1), albums: [] });
+
+        const [songs, albums] = await Promise.all([
+            searchCatalog(request("tidal")),
+            searchCatalog(request("tidal", { type: "albums" })),
+        ]);
+        expect(songs?.items).toHaveLength(1);
+        expect(albums?.items).toEqual([]);
+        expect(mockTidalSearch).toHaveBeenCalledTimes(1);
+
+        await Promise.all([
+            searchCatalog(request("tidal", { query: "one" })),
+            searchCatalog(request("tidal", { query: "two", type: "albums" })),
+        ]);
+        expect(mockTidalSearch).toHaveBeenCalledTimes(3);
+    });
+
     it("stops waiting after three seconds and keeps the late answer", async () => {
         jest.useFakeTimers();
         let answer: (rows: unknown[]) => void = () => undefined;
