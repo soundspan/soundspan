@@ -2036,6 +2036,24 @@ describe("tidal streaming service", () => {
             const b = found(6, "B Remix");
             await expect(match("Heroes (B Remix)", a, b)).resolves.toBe(6);
             await expect(match("Heroes (A Remix)", b, a)).resolves.toBe(5);
+            const versions = [
+                found(7, null),
+                found(8, "Club Mix"),
+                found(9, "Radio Mix"),
+                found(10, "Clean"),
+            ];
+            for (const rows of [versions, [...versions].reverse()]) {
+                await expect(match("Heroes", ...rows)).resolves.toBe(7);
+                await expect(match("Heroes (Club Mix)", ...rows)).resolves.toBe(
+                    8,
+                );
+                await expect(
+                    match("Heroes (Radio Mix)", ...rows),
+                ).resolves.toBe(9);
+                await expect(match("Heroes (Clean)", ...rows)).resolves.toBe(
+                    10,
+                );
+            }
 
             const search = jest
                 .spyOn(tidalStreamingService, "search")

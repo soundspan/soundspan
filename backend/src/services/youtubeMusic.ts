@@ -130,6 +130,11 @@ const MAX_MATCH_TRACKS = 50;
 // A label in brackets or after a dash that names another recording of a song.
 const NAMED_VERSION =
     /(?:[([]|\s-\s)[^()[\]]*\b(?:live|remix|mix|edit|acoustic|demo|instrumental|session|unplugged|re-?recorded)\b/i;
+// Version labels that VERSION_MISMATCH_TERMS lacks. A guest can be Clean Bandit.
+const LABELS_ONLY = [
+    /(?:[([]|\s-\s)(?!\s*(?:feat|ft)\b)[^()[\]]*\bmix\b/i,
+    /(?:[([]|\s-\s)(?!\s*(?:feat|ft)\b)[^()[\]]*\bclean\b/i,
+];
 type FoundTrack = {
     videoId: string;
     title: string;
@@ -832,6 +837,11 @@ class YouTubeMusicService {
         );
         for (const term of YouTubeMusicService.VERSION_MISMATCH_TERMS) {
             if (this.hasTerm(expected, term) !== this.hasTerm(found, term)) {
+                penalty += 0.08;
+            }
+        }
+        for (const label of LABELS_ONLY) {
+            if (label.test(expectedTitle) !== label.test(candidateTitle)) {
                 penalty += 0.08;
             }
         }

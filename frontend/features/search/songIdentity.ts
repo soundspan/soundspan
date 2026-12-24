@@ -13,6 +13,8 @@ const EDITION =
 // Words that name a different recording, even next to an edition label.
 const OTHER_VERSION =
     /\b(?:live|remix|mix|edit|acoustic|demo|instrumental|karaoke|session|unplugged)\b/i;
+// A clean label beside a guest, but not a guest such as Clean Bandit.
+const CLEAN_BESIDE_GUEST = /\bclean version\b|[-,]\s*clean$/i;
 const GUEST = /^(?:feat|ft|featuring)\b/i;
 const SAME_LENGTH_SECONDS = 7;
 
@@ -25,7 +27,11 @@ function isEdition(text: string): boolean {
 }
 
 function isGuestCredit(text: string): boolean {
-    return GUEST.test(text.trim()) && !OTHER_VERSION.test(text);
+    return (
+        GUEST.test(text.trim()) &&
+        !OTHER_VERSION.test(text) &&
+        !CLEAN_BESIDE_GUEST.test(text.trim())
+    );
 }
 
 function isLabel(text: string): boolean {
