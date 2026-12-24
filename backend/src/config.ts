@@ -909,7 +909,7 @@ export const config = {
         ),
         dailyCapFromPlays: positiveIntEnvOr(
             process.env.REQUESTS_FROM_PLAYS_PER_USER_PER_DAY,
-            100,
+            500,
         ),
         deniedCooldownDays: boundedNonNegativeIntEnvOr(
             process.env.REQUESTS_DENIED_COOLDOWN_DAYS,

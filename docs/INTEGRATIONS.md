@@ -300,7 +300,7 @@ Turn on **Save songs users play** in the TIDAL card under **Admin** → **Downlo
 - A song is saved when someone finishes it: it is longer than 30 seconds, and they heard half of it or 4 minutes. This is the same rule as for scrobbles, so skipped songs are not saved.
 - Only that song is downloaded, not its album. It uses your download quality and naming template.
 - Each save is a request that is approved automatically. Admins find them under `From plays` on the `Requests` page. The page does not show who played the song.
-- Each user's plays can save up to 100 songs in 24 hours. Change it with `REQUESTS_FROM_PLAYS_PER_USER_PER_DAY`.
+- Each user's plays can save up to 500 songs in 24 hours. Change it with `REQUESTS_FROM_PLAYS_PER_USER_PER_DAY`.
 - Music requests must be on (`FEATURE_REQUESTS`).
 - The TIDAL and YouTube Music sidecars must be as new as the backend. An older TIDAL sidecar refuses to save, and the request fails with `The TIDAL sidecar needs an update`.
 - The music folder must support hard links or no-overwrite renames, as local disks and most network shares do. Otherwise the song is not saved, and the request fails.

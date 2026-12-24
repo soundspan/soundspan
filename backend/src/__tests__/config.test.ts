@@ -184,7 +184,7 @@ describe("config module integrations and audio", () => {
         expect(config.features.requests).toBe(true);
         expect(config.requests).toEqual({
             dailyCapPerUser: 10,
-            dailyCapFromPlays: 100,
+            dailyCapFromPlays: 500,
             deniedCooldownDays: 30,
         });
         expect(config.federation.allowPrivatePeers).toBe(false);
@@ -739,7 +739,7 @@ describe("config module access and server defaults", () => {
         expect(fallback.config.features.requests).toBe(true);
         expect(fallback.config.requests).toEqual({
             dailyCapPerUser: 10,
-            dailyCapFromPlays: 100,
+            dailyCapFromPlays: 500,
             deniedCooldownDays: 30,
         });
     });
