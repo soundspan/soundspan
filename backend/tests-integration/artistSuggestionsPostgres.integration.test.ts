@@ -423,6 +423,8 @@ function testTaste() {
                 data: { albumId: "album-artist" },
             });
             expect(await seedNames()).toEqual([credited]);
+            const { knownKeys } = await loadTasteProfile("alice", NOW);
+            expect(knownKeys.has("somebody")).toBe(true);
         },
     );
 

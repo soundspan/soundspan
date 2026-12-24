@@ -65,18 +65,24 @@ const toSignal = (
     origin?: SeedOrigin,
 ): TasteSignal => ({ name: artist.name, artistId: artist.id, weight, origin });
 
-function toRemoteSignal(
+function toRemoteSignals(
     row: RemoteRow,
     weight: number,
     origin: SeedOrigin,
-): TasteSignal | null {
-    if (!row) return null;
+): TasteSignal[] {
+    if (!row) return [];
+    if (row.artistEntity) return [toSignal(row.artistEntity, weight, origin)];
+    const songArtist = extractPrimaryArtist(row.artist);
     const albumArtist = row.albumEntity?.artist;
     // A compilation names no artist, but the song itself does.
-    const namesArtist = albumArtist && artistKey(albumArtist.name) !== null;
-    const artist = row.artistEntity ?? (namesArtist ? albumArtist : null);
-    if (artist) return toSignal(artist, weight, origin);
-    return { name: extractPrimaryArtist(row.artist), weight, origin };
+    if (!albumArtist || artistKey(albumArtist.name) === null) {
+        return [{ name: songArtist, weight, origin }];
+    }
+    // The album artist steers. The listener knows the song's artist as well.
+    return [
+        toSignal(albumArtist, weight, origin),
+        { name: songArtist, weight: 0 },
+    ];
 }
 
 /** One stored play with whatever still identifies its artist. */
@@ -88,18 +94,15 @@ interface PlayRow {
 }
 
 /** Name the artist of a play, also after its song was removed. */
-function toPlaySignal(play: PlayRow): TasteSignal | null {
+function toPlaySignals(play: PlayRow): TasteSignal[] {
     if (play.track) {
-        return toSignal(play.track.album.artist, PLAY_WEIGHT, "played");
+        return [toSignal(play.track.album.artist, PLAY_WEIGHT, "played")];
     }
     const remote = play.trackTidal ?? play.trackYtMusic;
-    if (remote) return toRemoteSignal(remote, PLAY_WEIGHT, "played");
-    if (!play.recordedArtist) return null;
-    return {
-        name: extractPrimaryArtist(play.recordedArtist),
-        weight: PLAY_WEIGHT,
-        origin: "played",
-    };
+    if (remote) return toRemoteSignals(remote, PLAY_WEIGHT, "played");
+    if (!play.recordedArtist) return [];
+    const name = extractPrimaryArtist(play.recordedArtist);
+    return [{ name, weight: PLAY_WEIGHT, origin: "played" }];
 }
 
 async function loadPlaySignals(
@@ -122,7 +125,7 @@ async function loadPlaySignals(
             trackYtMusic: remoteArtistSelect,
         },
     });
-    return plays.flatMap((play) => toPlaySignal(play) ?? []);
+    return plays.flatMap(toPlaySignals);
 }
 
 async function loadLikeSignals(userId: string): Promise<TasteSignal[]> {
@@ -148,13 +151,12 @@ async function loadLikeSignals(userId: string): Promise<TasteSignal[]> {
         ...library.map(({ track }) =>
             toSignal(track.album.artist, LIKE_WEIGHT, "liked"),
         ),
-        ...remote.flatMap(
-            (like) =>
-                toRemoteSignal(
-                    like.trackTidal ?? like.trackYtMusic,
-                    LIKE_WEIGHT,
-                    "liked",
-                ) ?? [],
+        ...remote.flatMap((like) =>
+            toRemoteSignals(
+                like.trackTidal ?? like.trackYtMusic,
+                LIKE_WEIGHT,
+                "liked",
+            ),
         ),
     ];
 }
