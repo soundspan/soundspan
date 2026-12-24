@@ -55,6 +55,8 @@ const different = [
         "Hurt (Live, feat. B, Leeds, 1993)",
     ],
     ["Hurt (Live feat. B @ Wembley)", "Hurt (Live feat. B @ Leeds)"],
+    ["Hurt (Live, feat. B at Wembley)", "Hurt (Live, feat. B at Leeds)"],
+    ["Hurt (Live, feat. B @ Wembley)", "Hurt (Live, feat. B @ Leeds)"],
     ["Hurt - Live feat. B at Wembley", "Hurt - Live feat. B at Leeds"],
     ["Hurt - Live feat. B, 1992", "Hurt - Live feat. B, 1993"],
     ["Hurt (feat. B, DJ Rework, Extended)", "Hurt (feat. B, DJ Rework, Radio)"],
@@ -140,4 +142,29 @@ test("a long title without an end does not block", () => {
     for (const part of [" - (clean", " feat. ", "((", "a - ", " ", "\t", " -"])
         songTitleKey("Song" + part.repeat(100_000) + "x");
     assert.ok(Date.now() - started < 1_000);
+});
+
+test("concerts with a guest stay apart in every spelling", () => {
+    const labels = [
+        (label) => `Hurt (${label})`,
+        (label) => `Hurt [${label}]`,
+        (label) => `Hurt - ${label}`,
+        (label) => `Hurt – ${label}`,
+    ];
+    const places = [" at ", " @ ", ", ", " in ", " / ", ": ", " - ", " from "];
+    for (const label of labels)
+        for (const guest of ["feat. B", "ft. B & C"])
+            for (const place of places)
+                for (const start of [
+                    `Live ${guest}`,
+                    `Live, ${guest}`,
+                    `Live - ${guest}`,
+                    `Live / ${guest}`,
+                    `${guest}, Live`,
+                ])
+                    assert.notEqual(
+                        songTitleKey(label(`${start}${place}Wembley`)),
+                        songTitleKey(label(`${start}${place}Leeds`)),
+                        label(`${start}${place}Wembley`),
+                    );
 });

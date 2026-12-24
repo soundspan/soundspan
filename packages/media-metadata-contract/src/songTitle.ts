@@ -54,6 +54,11 @@ function withoutNames(guests: string): string {
 // Only names. Any other sign can start a place or a date.
 const PLAIN_NAMES = /^[\p{L}\p{M}'’.&+ -]+$/u;
 
+/** Report whether a guest credit has only names, and no place or date. */
+function isPlainCredit(credit: string): boolean {
+    return PLAIN_NAMES.test(credit) && !/ (?:at|from|in) /i.test(credit);
+}
+
 /**
  * Split a label into its parts. "Remix feat. B" has two, unless more than names
  * follows: "Live feat. B, Wembley, 1992" also names the concert.
@@ -61,20 +66,25 @@ const PLAIN_NAMES = /^[\p{L}\p{M}'’.&+ -]+$/u;
 function splitLabel(label: string): string[] {
     const start = label.search(/ (?:feat|ft|featuring)\b/i);
     const guest = start < 0 ? "" : label.slice(start);
-    if (!PLAIN_NAMES.test(guest) || / (?:at|from|in) /i.test(guest))
-        return label.split(/[,;]/);
+    if (!isPlainCredit(guest)) return label.split(/[,;]/);
     return [...label.slice(0, start).split(/[,;]/), guest];
 }
 
-/** Split a label at commas and drop its guests and editions. */
-function versionParts(label: string): { kept: string[]; dropped: string[] } {
+/**
+ * Split a label at commas and drop its guests and editions. `isAfterVersion`
+ * tells that the text in front of it names a version.
+ */
+function versionParts(
+    label: string,
+    isAfterVersion: boolean,
+): { kept: string[]; dropped: string[] } {
     const kept: string[] = [];
     const dropped: string[] = [];
     let isAfterGuest = false;
     const parts = isEdition(label) ? [label] : splitLabel(label);
     for (const part of parts.map((text) => text.trim())) {
         const isGuest = GUEST.test(part);
-        const hasVersion = kept.length > 0;
+        const hasVersion = isAfterVersion || kept.length > 0;
         isAfterGuest ||= isGuest;
         // A list of guests goes on until a part names a version.
         if (isAfterGuest && OTHER_VERSION.test(withoutNames(part))) {
@@ -97,7 +107,10 @@ function versionParts(label: string): { kept: string[]; dropped: string[] } {
             isAfterGuest = false;
         }
         // "Live, feat. B, Wembley" goes on with the place, not with a guest.
-        if (isGuest && hasVersion) isAfterGuest = false;
+        if (isGuest && hasVersion) {
+            isAfterGuest = false;
+            if (!isPlainCredit(part) && !kept.includes(part)) kept.push(part);
+        }
     }
     return { kept, dropped };
 }
@@ -132,9 +145,13 @@ export function readSongTitle(title: string): SongTitle {
     const versions: string[] = [];
     let isClean = false;
     const readLabel = (label: string): string => {
-        const parts = label.split(DASH).map(versionParts);
-        const kept = parts.flatMap((part) => part.kept);
-        const dropped = parts.flatMap((part) => part.dropped);
+        const kept: string[] = [];
+        const dropped: string[] = [];
+        for (const text of label.split(DASH)) {
+            const part = versionParts(text, kept.length > 0);
+            kept.push(...part.kept);
+            dropped.push(...part.dropped);
+        }
         versions.push(...kept);
         isClean ||= dropped.some((part) => /\bclean\b/i.test(part));
         return ` ${kept.join(" ")} `;
