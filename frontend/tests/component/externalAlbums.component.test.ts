@@ -311,6 +311,10 @@ test("an open song menu does not change when a late catalog answers", async () =
 
     await show({});
     assert.deepEqual(items(), ["Add song to library"]);
+    state.policy = { ...state.policy, downloadsEnabled: false };
+    await show({});
+    assert.deepEqual(items(), ["Add song to library"]);
+    state.policy = { ...state.policy, downloadsEnabled: true };
     await show({ album: "Record" });
     assert.deepEqual(items(), ["Add song to library"]);
     await show({ album: "Record" }, "opened again");
@@ -345,6 +349,15 @@ test("one row starts one download, also when the service changes between clicks"
     state.acquiring = Promise.resolve();
     await React.act(async () => void (await Promise.all(clicks)));
     await close();
+});
+
+test("a title that is too long is not reported as an outage", async () => {
+    state.match = async () => {
+        throw Object.assign(new Error("invalid"), { status: 400 });
+    };
+    const { open, click } = await showAlbum();
+    await click(open);
+    assert.match(state.toasts[0], /too long/);
 });
 
 test("an outage is not reported as a missing album", async () => {

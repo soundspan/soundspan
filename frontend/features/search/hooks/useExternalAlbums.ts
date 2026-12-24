@@ -42,6 +42,8 @@ async function runOnce(
 type FoundAlbum = AlbumMatch & NamedAlbum;
 
 function describeLookupFailure(error: unknown): string {
+    if (hasApiErrorStatus(error, 400))
+        return "The title or the artist is too long to look up.";
     return hasApiErrorStatus(error, 404)
         ? "MusicBrainz has no certain match, so it cannot be requested or downloaded as an album."
         : "MusicBrainz did not answer. Try again in a moment.";

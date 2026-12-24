@@ -16,14 +16,17 @@ interface ExternalSongActionsProps {
 /**
  * Menu items that bring an external song or its album into the library. They
  * mount when the menu opens and keep what they knew then, because a late result
- * would move an item under the pointer.
+ * or right would move an item under the pointer. The server checks the rights.
  */
 export function ExternalSongActions({
     rowKey,
     ...current
 }: ExternalSongActionsProps) {
-    const [{ track, match }] = useState(current);
-    const { policy, kind, addSong, addAlbum } = useExternalAlbums();
+    const { addSong, addAlbum, ...rights } = useExternalAlbums();
+    const [{ track, match, policy, kind }] = useState({
+        ...current,
+        ...rights,
+    });
     const song = songDownload(track, match, policy);
     // Last.fm names no album. A guess could bring in the wrong one.
     const { artist, album } = track;
