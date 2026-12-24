@@ -1,4 +1,5 @@
 import type { StreamingService } from "@/lib/api/settings";
+import { resolvePreferenceTrackId } from "@/lib/trackRef";
 import type { RemoteBadgeSource } from "@/components/ui/RemoteSourceBadges";
 import type { SearchProviderMatch } from "@/lib/searchMatchStore";
 import type { SearchMatchTarget } from "./hooks/useSearchTrackMatches";
@@ -85,20 +86,22 @@ export function toDiscoverPlaybackTrack(
     const { title, artist, album } = match?.copy ?? shown;
     // A copy without a cover shows the one of the row.
     const coverArt = match?.copy?.image ?? track.image;
+    const ids =
+        match?.source === "tidal"
+            ? { tidalTrackId: match.tidalTrackId }
+            : match && {
+                  youtubeVideoId: match.youtubeVideoId,
+                  thumbnailUrl: match.copy?.image ?? undefined,
+              };
     return {
-        id: key,
+        // The player likes and saves a song by the id of its service.
+        id: ids
+            ? resolvePreferenceTrackId({ id: key, title, artist, ...ids })
+            : key,
         title,
         artist: { name: artist },
         album: { title: album ?? "", ...(coverArt && { coverArt }) },
         duration: match?.duration ?? track.durationSec ?? 0,
-        ...(match && {
-            streamSource: match.source,
-            ...(match.source === "tidal"
-                ? { tidalTrackId: match.tidalTrackId }
-                : {
-                      youtubeVideoId: match.youtubeVideoId,
-                      thumbnailUrl: match.copy?.image ?? undefined,
-                  }),
-        }),
+        ...(match && { streamSource: match.source, ...ids }),
     };
 }
