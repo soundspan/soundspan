@@ -1,9 +1,9 @@
 // Labels that providers add to the same recording. Every word must be one of
 // these. Any other word can name a different recording, such as "take 2".
 const EDITION_WORD =
-    /^(?:re|master(?:ed)?|remaster(?:ed)?|deluxe|expanded|anniversary|explicit|clean|album|digital(?:ly)?|in|edition|version|\d{4}|\d+(?:st|nd|rd|th))$/;
+    /^(?:re|master(?:ed)?|remaster(?:ed)?|deluxe|expanded|special|limited|bonus|track|anniversary|explicit|clean|album|digital(?:ly)?|in|edition|version|\d{4}|\d+(?:st|nd|rd|th))$/;
 const EDITION_NAME =
-    /master|deluxe|explicit|clean|album version|(?:anniversary|expanded) (?:edition|version)/;
+    /master|deluxe|explicit|clean|album version|(?:anniversary|expanded) (?:edition|version)|(?:special|limited) edition|\d(?:st|nd|rd|th) anniversary|bonus track/;
 // Words that name a different recording, even next to the name of a guest.
 const OTHER_VERSION =
     /\b(?:live|remix|mix|edit|acoustic|demo|instrumental|karaoke|session|unplugged|re-?record(?:ed|ing)|alternat(?:e|ive)|take \d+|outtake|rehearsal|nightcore|dub|vocal|a ?cappella|bootleg|sped[ -]up|slowed|(?:radio|extended|single) version)\b/i;
