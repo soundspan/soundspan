@@ -96,7 +96,6 @@ jest.mock("../../utils/db", () => ({
 import { inspect } from "node:util";
 import express from "express";
 import request from "supertest";
-import { requireAuth } from "../../middleware/auth";
 import {
     applyTidalSharingSettings,
     restartSharedTidalSession,
@@ -125,7 +124,11 @@ const secrets = new RegExp(
 const app = express();
 app.use(express.json());
 app.use("/tidal", router);
-app.get("/browse/home", requireAuth, tidalBrowse("home"));
+app.use((req, _res, next) => {
+    req.user = { id: String(req.headers["x-listener"]) } as Request["user"];
+    next();
+});
+app.get("/browse/home", tidalBrowse("home"));
 
 /** A sidecar that serves only restored sessions and never returns credentials unasked. */
 const sessions = new Map<string, { account: string; token: string }>();

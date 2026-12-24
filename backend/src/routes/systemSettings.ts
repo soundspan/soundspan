@@ -159,137 +159,67 @@ type SystemSettingsSecret =
     (typeof ENCRYPTED_SETTINGS_COLUMNS.systemSettings)[number];
 type EffectiveSecret = (field: SystemSettingsSecret) => string | null;
 
-// Match current webhook names and URL aliases.
-function isSoundspanWebhook(n: any): boolean {
-    if (n.implementation !== "Webhook") {
-        return false;
+// Encrypt sensitive fields. Secret semantics: non-empty string → encrypt and
+// store; empty string → no change (the settings form round-trips every field,
+// so "" must never overwrite a stored secret); null → explicit clear. Driven by
+// the canonical encrypted-columns list so new secrets can't miss the guard.
+function encryptSecrets(data: SystemSettingsUpdate) {
+    const encryptedData: any = { ...data };
+
+    for (const field of ENCRYPTED_SETTINGS_COLUMNS.systemSettings) {
+        const value = (data as Record<string, unknown>)[field];
+        if (value === undefined) continue;
+        if (value === null) {
+            encryptedData[field] = null;
+        } else if (value === "") {
+            delete encryptedData[field];
+        } else {
+            encryptedData[field] = encrypt(value as string);
+        }
     }
-
-    const nameMatch = WEBHOOK_NAME_ALIASES.some(
-        (candidate) =>
-            typeof n.name === "string" &&
-            n.name.toLowerCase() === candidate.toLowerCase(),
-    );
-
-    const urlValue = n.fields?.find((f: any) => f.name === "url")?.value;
-    const urlMatch =
-        typeof urlValue === "string" &&
-        (urlValue.includes("webhooks/lidarr") ||
-            WEBHOOK_URL_ALIASES.some((alias) => urlValue.includes(alias)));
-
-    return nameMatch || urlMatch;
+    return encryptedData;
 }
 
-/** Create or update the Lidarr webhook. A failure never fails the settings save. */
-async function configureLidarrWebhook(
-    lidarrUrl: string,
-    apiKey: string,
-): Promise<void> {
+// Re-read the Last.fm API key from settings (runs on every save — the service
+// reloads its key unconditionally, cheap no-op if same).
+async function refreshLastFmKey() {
     try {
-        logger.debug("[LIDARR] Auto-configuring webhook...");
+        const { lastFmService } = await import("../services/lastfm");
+        await lastFmService.refreshApiKey();
+    } catch (err) {
+        logger.warn("Failed to refresh Last.fm API key:", err);
+    }
+}
 
-        const axios = (await import("axios")).default;
-
-        // In Docker, services communicate via service/network names.
-        const callbackHost = config.soundspanCallbackUrl;
-        const webhookUrl = `${callbackHost}/api/webhooks/lidarr`;
-
-        logger.debug(`   Webhook URL: ${webhookUrl}`);
-
-        // Check if webhook already exists by compatible name or URL patterns.
-        const notificationsResponse = await axios.get(
-            `${lidarrUrl}/api/v1/notification`,
-            {
-                headers: { "X-Api-Key": apiKey },
-                timeout: 10000,
-            },
+// Clear all audiobook-related data. A failure doesn't fail the settings save.
+async function clearAudiobookProgress() {
+    logger.debug(
+        "[CLEANUP] Audiobookshelf disabled - clearing all audiobook data from database",
+    );
+    try {
+        const deletedProgress = await prisma.audiobookProgress.deleteMany({});
+        logger.debug(
+            `   Deleted ${deletedProgress.count} audiobook progress entries`,
         );
+    } catch (clearError) {
+        logger.error("Failed to clear audiobook data:", clearError);
+    }
+}
 
-        const existingWebhook =
-            notificationsResponse.data.find(isSoundspanWebhook);
-
-        if (existingWebhook) {
-            const currentUrl = existingWebhook.fields?.find(
-                (f: any) => f.name === "url",
-            )?.value;
-            logger.debug(
-                `   Found existing webhook: "${existingWebhook.name}" with URL: ${currentUrl}`,
-            );
-            if (currentUrl !== webhookUrl) {
-                logger.debug(`   URL needs updating from: ${currentUrl}`);
-                logger.debug(`   URL will be updated to: ${webhookUrl}`);
-            }
-        }
-
-        const webhookConfig = {
-            onGrab: true,
-            onReleaseImport: true,
-            onAlbumDownload: true,
-            onDownloadFailure: true,
-            onImportFailure: true,
-            onAlbumDelete: true,
-            onRename: true,
-            onHealthIssue: false,
-            onApplicationUpdate: false,
-            supportsOnGrab: true,
-            supportsOnReleaseImport: true,
-            supportsOnAlbumDownload: true,
-            supportsOnDownloadFailure: true,
-            supportsOnImportFailure: true,
-            supportsOnAlbumDelete: true,
-            supportsOnRename: true,
-            supportsOnHealthIssue: true,
-            supportsOnApplicationUpdate: true,
-            includeHealthWarnings: false,
-            name: BRAND_NAME,
-            implementation: "Webhook",
-            implementationName: "Webhook",
-            configContract: "WebhookSettings",
-            infoLink: "https://wiki.servarr.com/lidarr/supported#webhook",
-            tags: [],
-            fields: [
-                { name: "url", value: webhookUrl },
-                { name: "method", value: 1 }, // 1 = POST
-                { name: "username", value: "" },
-                { name: "password", value: "" },
-            ],
-        };
-
-        if (existingWebhook) {
-            // Update existing webhook
-            await axios.put(
-                `${lidarrUrl}/api/v1/notification/${existingWebhook.id}?forceSave=true`,
-                { ...existingWebhook, ...webhookConfig },
-                {
-                    headers: { "X-Api-Key": apiKey },
-                    timeout: 10000,
-                },
-            );
-            logger.debug("   Webhook updated");
+// Write to .env file for Docker containers. A failure doesn't fail the save.
+async function syncEnvironmentFile(
+    data: SystemSettingsUpdate,
+    effectiveSecret: EffectiveSecret,
+) {
+    try {
+        await writeEnvFile(buildEnvironmentUpdate(data, effectiveSecret));
+        logger.debug(".env file synchronized with database settings");
+    } catch (envError) {
+        if (envError instanceof EnvFileSyncSkippedError) {
+            logger.debug(`.env sync skipped: ${envError.message}`);
         } else {
-            // Create new webhook (use forceSave to skip test)
-            await axios.post(
-                `${lidarrUrl}/api/v1/notification?forceSave=true`,
-                webhookConfig,
-                {
-                    headers: { "X-Api-Key": apiKey },
-                    timeout: 10000,
-                },
-            );
-            logger.debug("   Webhook created");
+            logger.error("Failed to write .env file:", envError);
         }
-
-        logger.debug("Lidarr webhook configured automatically\n");
-    } catch (webhookError: any) {
-        logger.error("Failed to auto-configure webhook:", webhookError.message);
-        if (webhookError.response?.data) {
-            logger.error(
-                "   Lidarr error details:",
-                JSON.stringify(webhookError.response.data, null, 2),
-            );
-        }
-        logger.debug(" User can configure webhook manually in Lidarr UI\n");
-        // Don't fail the request if webhook config fails
     }
 }
 
@@ -474,24 +404,7 @@ router.post("/", async (req, res) => {
             data.transcodeCacheMaxGb,
         );
 
-        // Encrypt sensitive fields. Secret semantics: non-empty string →
-        // encrypt and store; empty string → no change (the settings form
-        // round-trips every field, so "" must never overwrite a stored
-        // secret); null → explicit clear. Driven by the canonical
-        // encrypted-columns list so new secrets can't miss the guard.
-        const encryptedData: any = { ...data };
-
-        for (const field of ENCRYPTED_SETTINGS_COLUMNS.systemSettings) {
-            const value = (data as Record<string, unknown>)[field];
-            if (value === undefined) continue;
-            if (value === null) {
-                encryptedData[field] = null;
-            } else if (value === "") {
-                delete encryptedData[field];
-            } else {
-                encryptedData[field] = encrypt(value as string);
-            }
-        }
+        const encryptedData = encryptSecrets(data);
 
         const savedSharing = await readTidalSharingSettings(data);
         if (lacksSharedTidalAccount(data, savedSharing))
@@ -533,51 +446,160 @@ router.post("/", async (req, res) => {
             );
         };
 
-        // Re-read the Last.fm API key from settings (runs on every save —
-        // the service reloads its key unconditionally, cheap no-op if same)
-        try {
-            const { lastFmService } = await import("../services/lastfm");
-            await lastFmService.refreshApiKey();
-        } catch (err) {
-            logger.warn("Failed to refresh Last.fm API key:", err);
-        }
-
+        await refreshLastFmKey();
         await disconnectChangedSoulseek(data);
 
-        // If Audiobookshelf was disabled, clear all audiobook-related data
-        if (data.audiobookshelfEnabled === false) {
-            logger.debug(
-                "[CLEANUP] Audiobookshelf disabled - clearing all audiobook data from database",
-            );
-            try {
-                const deletedProgress =
-                    await prisma.audiobookProgress.deleteMany({});
-                logger.debug(
-                    `   Deleted ${deletedProgress.count} audiobook progress entries`,
-                );
-            } catch (clearError) {
-                logger.error("Failed to clear audiobook data:", clearError);
-                // Don't fail the request
-            }
-        }
+        if (data.audiobookshelfEnabled === false)
+            await clearAudiobookProgress();
 
-        // Write to .env file for Docker containers
-        try {
-            await writeEnvFile(buildEnvironmentUpdate(data, effectiveSecret));
-            logger.debug(".env file synchronized with database settings");
-        } catch (envError) {
-            if (envError instanceof EnvFileSyncSkippedError) {
-                logger.debug(`.env sync skipped: ${envError.message}`);
-            } else {
-                logger.error("Failed to write .env file:", envError);
-            }
-            // Don't fail the request if .env write fails
-        }
+        await syncEnvironmentFile(data, effectiveSecret);
 
         // Auto-configure Lidarr webhook if Lidarr is enabled
         const effectiveLidarrApiKey = effectiveSecret("lidarrApiKey");
         if (data.lidarrEnabled && data.lidarrUrl && effectiveLidarrApiKey) {
-            await configureLidarrWebhook(data.lidarrUrl, effectiveLidarrApiKey);
+            try {
+                logger.debug("[LIDARR] Auto-configuring webhook...");
+
+                const axios = (await import("axios")).default;
+                const lidarrUrl = data.lidarrUrl;
+                const apiKey = effectiveLidarrApiKey;
+
+                // In Docker, services communicate via service/network names.
+                const callbackHost = config.soundspanCallbackUrl;
+                const webhookUrl = `${callbackHost}/api/webhooks/lidarr`;
+
+                logger.debug(`   Webhook URL: ${webhookUrl}`);
+
+                // Check if webhook already exists by compatible name or URL patterns.
+                const notificationsResponse = await axios.get(
+                    `${lidarrUrl}/api/v1/notification`,
+                    {
+                        headers: { "X-Api-Key": apiKey },
+                        timeout: 10000,
+                    },
+                );
+
+                // Match current webhook names and URL aliases.
+                const existingWebhook = notificationsResponse.data.find(
+                    (n: any) => {
+                        if (n.implementation !== "Webhook") {
+                            return false;
+                        }
+
+                        const nameMatch = WEBHOOK_NAME_ALIASES.some(
+                            (candidate) =>
+                                typeof n.name === "string" &&
+                                n.name.toLowerCase() ===
+                                    candidate.toLowerCase(),
+                        );
+
+                        const urlValue = n.fields?.find(
+                            (f: any) => f.name === "url",
+                        )?.value;
+                        const urlMatch =
+                            typeof urlValue === "string" &&
+                            (urlValue.includes("webhooks/lidarr") ||
+                                WEBHOOK_URL_ALIASES.some((alias) =>
+                                    urlValue.includes(alias),
+                                ));
+
+                        return nameMatch || urlMatch;
+                    },
+                );
+
+                if (existingWebhook) {
+                    const currentUrl = existingWebhook.fields?.find(
+                        (f: any) => f.name === "url",
+                    )?.value;
+                    logger.debug(
+                        `   Found existing webhook: "${existingWebhook.name}" with URL: ${currentUrl}`,
+                    );
+                    if (currentUrl !== webhookUrl) {
+                        logger.debug(
+                            `   URL needs updating from: ${currentUrl}`,
+                        );
+                        logger.debug(
+                            `   URL will be updated to: ${webhookUrl}`,
+                        );
+                    }
+                }
+
+                const webhookConfig = {
+                    onGrab: true,
+                    onReleaseImport: true,
+                    onAlbumDownload: true,
+                    onDownloadFailure: true,
+                    onImportFailure: true,
+                    onAlbumDelete: true,
+                    onRename: true,
+                    onHealthIssue: false,
+                    onApplicationUpdate: false,
+                    supportsOnGrab: true,
+                    supportsOnReleaseImport: true,
+                    supportsOnAlbumDownload: true,
+                    supportsOnDownloadFailure: true,
+                    supportsOnImportFailure: true,
+                    supportsOnAlbumDelete: true,
+                    supportsOnRename: true,
+                    supportsOnHealthIssue: true,
+                    supportsOnApplicationUpdate: true,
+                    includeHealthWarnings: false,
+                    name: BRAND_NAME,
+                    implementation: "Webhook",
+                    implementationName: "Webhook",
+                    configContract: "WebhookSettings",
+                    infoLink:
+                        "https://wiki.servarr.com/lidarr/supported#webhook",
+                    tags: [],
+                    fields: [
+                        { name: "url", value: webhookUrl },
+                        { name: "method", value: 1 }, // 1 = POST
+                        { name: "username", value: "" },
+                        { name: "password", value: "" },
+                    ],
+                };
+
+                if (existingWebhook) {
+                    // Update existing webhook
+                    await axios.put(
+                        `${lidarrUrl}/api/v1/notification/${existingWebhook.id}?forceSave=true`,
+                        { ...existingWebhook, ...webhookConfig },
+                        {
+                            headers: { "X-Api-Key": apiKey },
+                            timeout: 10000,
+                        },
+                    );
+                    logger.debug("   Webhook updated");
+                } else {
+                    // Create new webhook (use forceSave to skip test)
+                    await axios.post(
+                        `${lidarrUrl}/api/v1/notification?forceSave=true`,
+                        webhookConfig,
+                        {
+                            headers: { "X-Api-Key": apiKey },
+                            timeout: 10000,
+                        },
+                    );
+                    logger.debug("   Webhook created");
+                }
+
+                logger.debug("Lidarr webhook configured automatically\n");
+            } catch (webhookError: any) {
+                logger.error(
+                    "Failed to auto-configure webhook:",
+                    webhookError.message,
+                );
+                if (webhookError.response?.data) {
+                    logger.error(
+                        "   Lidarr error details:",
+                        JSON.stringify(webhookError.response.data, null, 2),
+                    );
+                }
+                logger.debug(
+                    " User can configure webhook manually in Lidarr UI\n",
+                );
+                // Don't fail the request if webhook config fails
+            }
         }
 
         res.json({
