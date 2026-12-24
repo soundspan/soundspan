@@ -49,6 +49,7 @@ import { closeStream } from "../services/remoteProviders/response";
 import { bindStreamAbort } from "../utils/streamAbort";
 import { logger } from "../utils/logger";
 import { trackMappingService } from "../services/trackMappingService";
+import { qualifiedTidalTitle } from "../services/tidalTitle";
 
 const router = Router();
 const authLog = logger.child("TidalStreaming");
@@ -487,7 +488,7 @@ async function saveMatches(
             if (!match) continue;
             await trackMappingService.upsertTrackTidal({
                 tidalId: match.id,
-                title: match.title,
+                title: qualifiedTidalTitle(match.title, match.version),
                 artist: match.artist,
                 album: tracks[i].albumTitle || "",
                 duration: match.duration,

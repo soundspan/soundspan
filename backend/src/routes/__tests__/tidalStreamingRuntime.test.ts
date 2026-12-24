@@ -1251,6 +1251,31 @@ describe("tidal streaming route runtime", () => {
         expect(batchRes.body).toEqual({ matches: [{ id: 1 }, { id: 2 }] });
     });
 
+    it("saves a matched version under its full title", async () => {
+        const { trackMappingService } =
+            await import("../../services/trackMappingService");
+        const save = jest
+            .spyOn(trackMappingService, "upsertTrackTidal")
+            .mockResolvedValue({} as never);
+        const live = { id: 9, title: "Heroes", artist: "A", duration: 1 };
+        tidalStreamingService.findMatchesForAlbum.mockResolvedValueOnce([
+            { ...live, version: "Live" },
+        ]);
+
+        await matchBatchHandler(
+            {
+                user: { id: "u1" },
+                body: { tracks: [{ artist: "A", title: "Heroes (Live)" }] },
+            } as any,
+            createRes(),
+        );
+
+        expect(save).toHaveBeenCalledWith(
+            expect.objectContaining({ tidalId: 9, title: "Heroes (Live)" }),
+        );
+        save.mockRestore();
+    });
+
     it("requires a valid identifier and a linked listener for stream info", async () => {
         const invalidInfoReq = {
             user: { id: "u1" },

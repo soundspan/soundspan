@@ -379,6 +379,12 @@ describe("YouTube Music", () => {
         expect(page?.items).toHaveLength(18);
         expect(page?.items[0]).toMatchObject({ youtubeVideoId: "video-21" });
         expect(page?.hasMore).toBe(true);
+
+        mockYouTubeSearch.mockResolvedValueOnce({ results: [song(1)] });
+        const short = await searchCatalog(
+            request("youtube", { query: "rare" }),
+        );
+        expect(short?.hasMore).toBe(false);
     });
 });
 

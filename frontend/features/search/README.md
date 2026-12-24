@@ -28,6 +28,7 @@ Start-here guide for `frontend/features/search`.
 | `components/SimilarArtistsGrid.tsx` | components |
 | `components/SongResults.tsx` | components |
 | `components/SongsSubheading.tsx` | components |
+| `components/SoulseekResults.tsx` | components |
 | `components/SoulseekSongsList.tsx` | components |
 | `components/StreamingLikesList.tsx` | components |
 | `components/TopResult.tsx` | components |

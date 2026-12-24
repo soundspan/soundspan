@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Search shows Soulseek files in their own section below the songs. They took the place of library songs on the `All` tab.
 - `Add song to library` for TIDAL songs uses a durable queue. Waiting songs survive a restart, there is no limit of 25 waiting songs, and only the new file is scanned.
 - The individual images set `HOME=/tmp`, name their user as the number `1000` instead of `node` or a service name, and give group 0 write access to their cache, log and data directories. The split Compose containers join group 0, except YouTube Music. Nothing changes for installs that use the default IDs.
 - The audio analyzer and All-in-One images include the license notice of the Essentia MusiCNN models in `/app/licenses/essentia-models`. The models are unchanged and allow non-commercial use only.

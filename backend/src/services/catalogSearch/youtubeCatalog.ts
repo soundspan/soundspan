@@ -44,5 +44,8 @@ export async function loadYouTubeSongs({
             listeners: null,
             youtubeVideoId: song.providerTrackId,
         }));
-    return { items, hasMore: rows.length > 0 && page < YOUTUBE_MAX_PAGE };
+    return {
+        items,
+        hasMore: rows.length === YOUTUBE_PAGE_SIZE && page < YOUTUBE_MAX_PAGE,
+    };
 }
