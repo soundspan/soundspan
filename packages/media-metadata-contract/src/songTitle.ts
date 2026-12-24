@@ -7,6 +7,8 @@ const EDITION_NAME =
 // Words that name a different recording, even next to the name of a guest.
 const OTHER_VERSION =
     /\b(?:live|remix|mix|edit|acoustic|demo|instrumental|karaoke|session|unplugged|re-?record(?:ed|ing)|alternat(?:e|ive)|take \d+|outtake|rehearsal|nightcore|dub|vocal|a ?cappella|bootleg|sped[ -]up|slowed|(?:radio|extended|single) version)\b/i;
+// A part of a guest list with such an ending is no name.
+const VERSION_ENDING = /\b(?:version|rework|re-?fix|flip|vip|cut|take)\s*$/i;
 const GUEST = /^(?:feat|ft|featuring)\b/i;
 const PLAIN_GUEST =
     /(\S)\s+((?:(?:feat|ft)\b\.?|featuring\b)[^()[\]]*?)(?=\s+[-–—]\s|\s*[([]|$)/i;
@@ -53,7 +55,7 @@ function versionParts(label: string): { kept: string[]; dropped: string[] } {
         else if (isEdition(part)) dropped.push(part);
         // "feat. B Clean Version" has no mark between the guest and the label.
         else if (isAfterGuest && /\bclean version\b/i.test(part)) dropped.push(part);
-        else if (!isAfterGuest) kept.push(part);
+        else if (!isAfterGuest || VERSION_ENDING.test(part)) kept.push(part);
     }
     return { kept, dropped };
 }

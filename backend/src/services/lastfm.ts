@@ -1100,8 +1100,9 @@ class LastFmService {
             });
 
             // Last.fm can report a failure in a normal reply. Error 6 means that
-            // it does not know the artist.
-            if (data.error && data.error !== 6)
+            // it does not know the artist. Other replies name the corrections,
+            // also when there are none.
+            if (data?.error !== 6 && data?.corrections === undefined)
                 throw new Error("Last.fm rejected the spelling lookup");
             const correction = data.corrections?.correction?.artist;
 

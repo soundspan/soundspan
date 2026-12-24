@@ -145,6 +145,19 @@ test("a catalog without results does not start the ranking window", () => {
     assert.deepEqual(names(rows), ["Wanted", "Other"]);
 });
 
+test("a later page does not split first pages that arrive together", () => {
+    const rows = mergeCatalogSongs(
+        [
+            arrival("tidal", [song("tidal", "Other")], 500),
+            arrival("deezer", [song("deezer", "Page Two")], 550, 2),
+            arrival("lastfm", [song("lastfm", "Wanted")], 600),
+        ],
+        "Wanted",
+    );
+
+    assert.deepEqual(names(rows), ["Wanted", "Other", "Page Two"]);
+});
+
 test("a second page that arrives at once still goes below the first", () => {
     const rows = mergeCatalogSongs(
         [

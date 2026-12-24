@@ -2373,10 +2373,12 @@ describe("lastFmService", () => {
         ).resolves.toEqual({ rows: [], received: 0 });
     });
 
-    it("does not remember a failed spelling lookup as an unknown artist", async () => {
-        mockHttpGet.mockResolvedValue({
-            data: { error: 29, message: "Rate limit exceeded" },
-        });
+    it.each([
+        ["an error", { error: 29, message: "Rate limit exceeded" }],
+        ["an empty reply", {}],
+        ["an error page", "<html></html>"],
+    ])("does not remember %s as an unknown artist", async (_name, data) => {
+        mockHttpGet.mockResolvedValue({ data });
 
         await expect(
             lastFmService.lookUpArtistCorrection("bjork"),
