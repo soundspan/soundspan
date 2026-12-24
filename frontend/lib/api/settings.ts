@@ -27,6 +27,9 @@ export interface VibeSystemStatus {
 }
 
 /** Feature flags and typed vibe status returned by the backend. */
+/** A streaming service that can play songs outside the library. */
+export type StreamingService = "tidal" | "ytmusic";
+
 export interface SystemFeatures {
     musicCNN: boolean;
     vibeEmbeddings: boolean;
@@ -37,6 +40,8 @@ export interface SystemFeatures {
     vibe: VibeSystemStatus;
     /** Loudness normalization reference in LUFS (LOUDNESS_TARGET_LUFS). */
     loudnessTargetLufs?: number;
+    /** Streaming services in the configured playback order. */
+    streamingServiceOrder?: StreamingService[];
 }
 
 /** Add settings-domain operations to an API client base class. */

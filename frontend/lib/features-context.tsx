@@ -14,7 +14,7 @@ import { api } from "./api";
 import { useServerUnreachable } from "../hooks/useServerUnreachable";
 import { useVisibilityGatedInterval } from "../hooks/useVisibilityGatedInterval";
 import { frontendLogger as sharedFrontendLogger } from "./logger";
-import type { VibeSystemStatus } from "./api/settings";
+import type { StreamingService, VibeSystemStatus } from "./api/settings";
 
 interface FeaturesState {
     musicCNN: boolean;
@@ -26,6 +26,8 @@ interface FeaturesState {
     vibe: VibeSystemStatus;
     /** Server-configured loudness normalization reference (LUFS). */
     loudnessTargetLufs: number;
+    /** Streaming services in the order an admin set for playback. */
+    streamingServiceOrder: readonly StreamingService[];
     showVersion: boolean;
     loading: boolean;
 }
@@ -51,6 +53,7 @@ const defaultState: FeaturesState = {
         migration: null,
     },
     loudnessTargetLufs: -18,
+    streamingServiceOrder: ["tidal", "ytmusic"],
     showVersion: false,
     loading: true,
 };
@@ -83,6 +86,9 @@ export function FeaturesProvider({ children }: { children: ReactNode }) {
                     typeof features.loudnessTargetLufs === "number"
                         ? features.loudnessTargetLufs
                         : -18,
+                streamingServiceOrder:
+                    features.streamingServiceOrder ??
+                    defaultState.streamingServiceOrder,
                 showVersion: uiSettings.showVersion,
                 loading: false,
             });
@@ -99,6 +105,8 @@ export function FeaturesProvider({ children }: { children: ReactNode }) {
                           federation: false,
                           vibe: defaultState.vibe,
                           loudnessTargetLufs: -18,
+                          streamingServiceOrder:
+                              defaultState.streamingServiceOrder,
                           showVersion: false,
                           loading: false,
                       }

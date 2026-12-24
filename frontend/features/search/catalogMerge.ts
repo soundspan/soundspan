@@ -1,0 +1,174 @@
+import type {
+    CatalogArtist,
+    CatalogProvider,
+    CatalogSong,
+} from "@/lib/api/catalogSearch";
+import { toSongFacts } from "./songDedup";
+import { foldText, SongIndex } from "./songIdentity";
+import type { DiscoverResult } from "./types";
+
+/** One catalog page and the time it reached the browser. */
+export interface CatalogArrival<Row> {
+    provider: CatalogProvider;
+    receivedAt: number;
+    items: Row[];
+}
+
+/** Pages that arrive this close together are ranked as one group. */
+export const ARRIVAL_WINDOW_MS = 300;
+// Reciprocal rank fusion. The constant keeps one provider's first place from
+// outweighing a song that several providers found.
+const RANK_OFFSET = 60;
+const PROVIDER_ORDER: readonly CatalogProvider[] = [
+    "deezer",
+    "tidal",
+    "youtube",
+    "lastfm",
+];
+
+interface ArrivalGroup<Row> {
+    startedAt: number;
+    arrivals: CatalogArrival<Row>[];
+}
+
+/** Split arrivals into groups. A later page never joins an earlier group. */
+export function groupArrivals<Row>(
+    arrivals: readonly CatalogArrival<Row>[],
+): ArrivalGroup<Row>[] {
+    const ordered = [...arrivals].sort((a, b) => a.receivedAt - b.receivedAt);
+    const groups: ArrivalGroup<Row>[] = [];
+    for (const arrival of ordered) {
+        const { receivedAt } = arrival;
+        const current = groups.at(-1);
+        if (current && receivedAt - current.startedAt <= ARRIVAL_WINDOW_MS)
+            current.arrivals.push(arrival);
+        else groups.push({ startedAt: receivedAt, arrivals: [arrival] });
+    }
+    for (const group of groups)
+        group.arrivals.sort(
+            (a, b) =>
+                PROVIDER_ORDER.indexOf(a.provider) -
+                PROVIDER_ORDER.indexOf(b.provider),
+        );
+    return groups;
+}
+
+interface MergeRules<Row> {
+    toResult(row: Row): DiscoverResult;
+    isExact(result: DiscoverResult): boolean;
+    createIndex(): {
+        find(result: DiscoverResult): DiscoverResult | undefined;
+        add(result: DiscoverResult): void;
+    };
+}
+
+/** Fill the facts that a row still lacks. Facts that it has never change. */
+function enrich(target: DiscoverResult, extra: DiscoverResult): void {
+    target.mbid ||= extra.mbid;
+    target.image ||= extra.image;
+    target.album ||= extra.album;
+    target.isrc ||= extra.isrc;
+    target.durationSec ||= extra.durationSec;
+    target.listeners ||= extra.listeners;
+    target.tidalTrackId ||= extra.tidalTrackId;
+    target.youtubeVideoId ||= extra.youtubeVideoId;
+}
+
+/**
+ * Merge catalog pages into one list. Within a group, exact matches come first
+ * and then rows that ranked high or that several providers found. A later group
+ * only adds facts to shown rows and appends rows below them.
+ */
+function mergeArrivals<Row>(
+    arrivals: readonly CatalogArrival<Row>[],
+    rules: MergeRules<Row>,
+): DiscoverResult[] {
+    const index = rules.createIndex();
+    const merged: DiscoverResult[] = [];
+    for (const group of groupArrivals(arrivals)) {
+        const scores = new Map<DiscoverResult, number>();
+        for (const { items } of group.arrivals) {
+            const listed = new Set<DiscoverResult>();
+            items.forEach((item, rank) => {
+                const found = rules.toResult(item);
+                const known = index.find(found);
+                if (known) enrich(known, found);
+                else index.add(found);
+                const row = known ?? found;
+                // A provider can list one song twice. A shown row keeps its place.
+                if (listed.has(row) || (known && !scores.has(known))) return;
+                listed.add(row);
+                const score = scores.get(row) ?? 0;
+                scores.set(row, score + 1 / (RANK_OFFSET + rank));
+            });
+        }
+        merged.push(...rankGroup(scores, rules));
+    }
+    return merged;
+}
+
+function rankGroup<Row>(
+    scores: Map<DiscoverResult, number>,
+    { isExact }: MergeRules<Row>,
+): DiscoverResult[] {
+    return [...scores]
+        .map(([row, score]) => ({ row, score, exact: isExact(row) ? 1 : 0 }))
+        .sort((a, b) => b.exact - a.exact || b.score - a.score)
+        .map(({ row }) => row);
+}
+
+function createSongIndex() {
+    const songs = new SongIndex(toSongFacts);
+    return {
+        find: (result: DiscoverResult) => songs.find(toSongFacts(result)),
+        add: (result: DiscoverResult) => songs.add(result),
+    };
+}
+
+/** Merge song pages from every catalog for one search. */
+export function mergeCatalogSongs(
+    arrivals: readonly CatalogArrival<CatalogSong>[],
+    query: string,
+): DiscoverResult[] {
+    const wanted = foldText(query);
+    return mergeArrivals(arrivals, {
+        toResult: ({ provider: _provider, title, ...song }) => ({
+            type: "track",
+            ...song,
+            name: title,
+            image: song.image ?? undefined,
+            mbid: song.mbid ?? undefined,
+            listeners: song.listeners ?? undefined,
+        }),
+        isExact: ({ name, artist = "" }) =>
+            [name, artist, artist + name, name + artist].some(
+                (text) => foldText(text) === wanted,
+            ),
+        createIndex: createSongIndex,
+    });
+}
+
+/** Merge artist results from every catalog for one search. */
+export function mergeCatalogArtists(
+    arrivals: readonly CatalogArrival<CatalogArtist>[],
+    query: string,
+): DiscoverResult[] {
+    const wanted = foldText(query);
+    return mergeArrivals(arrivals, {
+        toResult: ({ provider: _provider, ...artist }) => ({
+            type: "music",
+            ...artist,
+            image: artist.image ?? undefined,
+            mbid: artist.mbid ?? undefined,
+            listeners: artist.listeners ?? undefined,
+        }),
+        isExact: ({ name }) => foldText(name) === wanted,
+        createIndex: () => {
+            const byName = new Map<string, DiscoverResult>();
+            return {
+                find: ({ name }) => byName.get(foldText(name)),
+                add: (result) => void byName.set(foldText(result.name), result),
+            };
+        },
+    });
+}

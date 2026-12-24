@@ -1,33 +1,37 @@
 "use client";
 
-import { useCallback, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import Image from "next/image";
-import { Music, Play } from "lucide-react";
-import { DiscoverResult } from "../types";
-import { api } from "@/lib/api";
+import { Virtuoso, type ListRange } from "react-virtuoso";
 import { useAudioControls } from "@/lib/audio-controls-context";
+import { useFeatures } from "@/lib/features-context";
+import { isAndroidTV } from "@/lib/tv-utils";
 import { getArtistRouteParam } from "@/utils/artistRoute";
-import { TidalBadge } from "@/components/ui/TidalBadge";
-import { YouTubeBadge } from "@/components/ui/YouTubeBadge";
-import { TrackOverflowMenu } from "@/components/ui/TrackOverflowMenu";
 import {
-    useSearchTrackMatches,
-    type SearchMatchTarget,
+    ownStreamingMatch,
+    toDiscoverPlaybackTrack,
+    toMatchTarget,
+} from "../discoverTrackPlayback";
+import {
     type SearchProviderMatch,
+    useSearchTrackMatches,
 } from "../hooks/useSearchTrackMatches";
+import type { DiscoverResult } from "../types";
+import { DiscoverTrackRow } from "./DiscoverTrackRow";
+
+const FIRST_ROWS = 20;
+const ROW_HEIGHT = 64;
+// Match songs once scrolling pauses, not for every row that passes by.
+const SCROLL_PAUSE_MS = 150;
 
 interface DiscoverTracksListProps {
     tracks: DiscoverResult[];
     limit?: number | null;
+    /** Mount only the rows near the screen. For lists that grow on scroll. */
+    windowed?: boolean;
 }
 
-const getProxiedImageUrl = (imageUrl: string | undefined): string | null => {
-    if (!imageUrl) return null;
-    return api.getCoverArtUrl(imageUrl, 100);
-};
-
-const getTrackArtistHref = (track: DiscoverResult): string | null => {
+function getTrackArtistHref(track: DiscoverResult): string | null {
     if (!track.artist) return null;
     const routeParam =
         getArtistRouteParam(
@@ -35,164 +39,127 @@ const getTrackArtistHref = (track: DiscoverResult): string | null => {
             { preferLibraryId: false },
         ) || encodeURIComponent(track.artist);
     return `/artist/${routeParam}`;
-};
+}
 
 function rowKey(track: DiscoverResult, index: number): string {
     return `discover-track-${track.id || track.name}-${index}`;
 }
 
-function toPlaybackTrack(
-    track: DiscoverResult,
-    key: string,
-    match: SearchProviderMatch,
-) {
-    return {
-        id: key,
-        title: track.name,
-        artist: { name: track.artist ?? "" },
-        album: { title: track.album ?? "" },
-        duration: match.duration ?? 0,
-        streamSource: match.source,
-        ...(match.source === "tidal"
-            ? { tidalTrackId: match.tidalTrackId }
-            : { youtubeVideoId: match.youtubeVideoId }),
-    };
+/** Follow the rows on screen after each pause in scrolling. */
+function useVisibleRange() {
+    const [scrolledTo, setScrolledTo] = useState<ListRange>({
+        startIndex: 0,
+        endIndex: FIRST_ROWS - 1,
+    });
+    const [range, setRange] = useState(scrolledTo);
+    useEffect(() => {
+        const timer = setTimeout(() => setRange(scrolledTo), SCROLL_PAUSE_MS);
+        return () => clearTimeout(timer);
+    }, [scrolledTo]);
+    return { range, onRangeChange: setScrolledTo };
+}
+
+/** Resolve the streaming copy of a row, by its own ids or by text matching. */
+function useRowMatches(tracks: DiscoverResult[], range: ListRange | null) {
+    const { streamingServiceOrder } = useFeatures();
+    const targets = useMemo(() => {
+        const first = range?.startIndex ?? 0;
+        const last = range?.endIndex ?? tracks.length - 1;
+        return tracks.slice(first, last + 1).flatMap((track, offset) => {
+            const target = toMatchTarget(track, rowKey(track, first + offset));
+            return target ? [target] : [];
+        });
+    }, [tracks, range]);
+    const { matches } = useSearchTrackMatches(targets);
+    return (track: DiscoverResult, key: string) =>
+        ownStreamingMatch(track, streamingServiceOrder) ??
+        matches.get(key) ??
+        null;
 }
 
 /**
- * Renders external (Last.fm) track search results. Rows matched against an
- * enabled streaming provider play in place; unmatched rows link to the
- * artist page as before.
+ * Renders songs from outside the library. Songs that a streaming service has
+ * play in place. Other rows open the artist page.
  */
 export function DiscoverTracksList({
     tracks,
     limit = 10,
+    windowed = false,
 }: DiscoverTracksListProps) {
     const router = useRouter();
     const { playTracks } = useAudioControls();
+    // D-pad navigation walks the mounted rows, so a TV mounts all of them.
+    const [isWindowed] = useState(() => windowed && !isAndroidTV());
+    const [scrollParent, setScrollParent] = useState<HTMLElement | null>(null);
+    const findScrollParent = useCallback((node: HTMLDivElement | null) => {
+        setScrollParent(
+            node?.closest<HTMLElement>("[data-app-scroll-container]") ?? null,
+        );
+    }, []);
+    const { range, onRangeChange } = useVisibleRange();
 
     const visibleTracks = useMemo(
         () => (limit === null ? tracks : tracks.slice(0, limit)),
         [tracks, limit],
     );
+    const matchOf = useRowMatches(visibleTracks, isWindowed ? range : null);
 
-    const matchTargets = useMemo(
-        (): SearchMatchTarget[] =>
-            visibleTracks
-                .filter((track) => track.artist)
-                .map((track, index) => ({
-                    key: rowKey(track, index),
-                    artist: track.artist!,
-                    title: track.name,
-                    album: track.album ?? undefined,
-                })),
-        [visibleTracks],
-    );
-    const { matches } = useSearchTrackMatches(matchTargets);
-
-    const handleRowClick = useCallback(
-        (track: DiscoverResult, key: string) => {
-            const match = matches.get(key);
+    const handleActivate = useCallback(
+        (
+            track: DiscoverResult,
+            key: string,
+            match: SearchProviderMatch | null,
+        ) => {
             if (match) {
-                playTracks([toPlaybackTrack(track, key, match)], 0);
+                playTracks([toDiscoverPlaybackTrack(track, key, match)], 0);
                 return;
             }
             const artistHref = getTrackArtistHref(track);
             if (artistHref) router.push(artistHref);
         },
-        [matches, playTracks, router],
+        [playTracks, router],
     );
 
-    if (tracks.length === 0) {
-        return null;
+    if (tracks.length === 0) return null;
+
+    const renderRow = (index: number) => {
+        const track = visibleTracks[index];
+        const key = rowKey(track, index);
+        return (
+            <DiscoverTrackRow
+                key={key}
+                track={track}
+                rowKey={key}
+                index={index}
+                match={matchOf(track, key)}
+                onActivate={handleActivate}
+            />
+        );
+    };
+
+    if (isWindowed) {
+        return (
+            <div ref={findScrollParent}>
+                <Virtuoso
+                    totalCount={visibleTracks.length}
+                    initialItemCount={Math.min(
+                        visibleTracks.length,
+                        FIRST_ROWS,
+                    )}
+                    defaultItemHeight={ROW_HEIGHT}
+                    itemContent={renderRow}
+                    rangeChanged={onRangeChange}
+                    {...(scrollParent
+                        ? { customScrollParent: scrollParent }
+                        : { useWindowScroll: true })}
+                />
+            </div>
+        );
     }
 
     return (
         <div className="space-y-1" data-tv-section="search-discover-tracks">
-            {visibleTracks.map((track, index) => {
-                const imageUrl = getProxiedImageUrl(track.image);
-                const key = rowKey(track, index);
-                const match = matches.get(key);
-                const isPlayable = Boolean(match);
-
-                return (
-                    <div
-                        key={key}
-                        role="button"
-                        tabIndex={0}
-                        data-tv-card
-                        data-tv-card-index={index}
-                        onClick={() => handleRowClick(track, key)}
-                        onKeyDown={(e) => {
-                            if (e.key === "Enter" || e.key === " ") {
-                                e.preventDefault();
-                                handleRowClick(track, key);
-                            }
-                        }}
-                        className="group flex items-center gap-4 p-3 rounded-lg hover:bg-white/5 transition-colors cursor-pointer"
-                        aria-label={
-                            isPlayable
-                                ? `Play ${track.name} by ${track.artist ?? ""}`
-                                : `Go to ${track.artist ?? "artist"}`
-                        }
-                    >
-                        <div className="relative w-10 h-10 rounded bg-surface-elevated flex items-center justify-center overflow-hidden shrink-0">
-                            {imageUrl ? (
-                                <Image
-                                    src={imageUrl}
-                                    alt={track.name}
-                                    fill
-                                    sizes="40px"
-                                    className="object-cover"
-                                    unoptimized
-                                />
-                            ) : (
-                                <Music className="w-5 h-5 text-gray-400" />
-                            )}
-                            {isPlayable && (
-                                <div className="absolute inset-0 hidden group-hover:flex items-center justify-center bg-black/50">
-                                    <Play className="w-4 h-4 text-white" />
-                                </div>
-                            )}
-                        </div>
-                        <div className="flex-1 min-w-0">
-                            <p className="text-sm font-medium text-white truncate flex items-center gap-1.5">
-                                <span className="truncate">{track.name}</span>
-                                {match?.source === "tidal" && <TidalBadge />}
-                                {match?.source === "youtube" && (
-                                    <YouTubeBadge />
-                                )}
-                            </p>
-                            <p className="text-xs text-gray-400 truncate">
-                                {track.artist}
-                                {track.album ? ` — ${track.album}` : ""}
-                            </p>
-                        </div>
-                        <div
-                            className="flex items-center"
-                            role="presentation"
-                            onClick={(e) => e.stopPropagation()}
-                            onKeyDown={(e) => e.stopPropagation()}
-                        >
-                            <TrackOverflowMenu
-                                track={{
-                                    id: key,
-                                    title: track.name,
-                                    artist: { name: track.artist ?? "" },
-                                    album: { title: track.album ?? "" },
-                                    duration: match?.duration ?? 0,
-                                    streamSource: match?.source,
-                                }}
-                                showPlayNext={isPlayable}
-                                showAddToQueue={isPlayable}
-                                showAddToPlaylist={isPlayable}
-                                showMatchVibe={false}
-                                showVibeMap={false}
-                            />
-                        </div>
-                    </div>
-                );
-            })}
+            {visibleTracks.map((_, index) => renderRow(index))}
         </div>
     );
 }

@@ -7,7 +7,7 @@ Start-here guide for `frontend/features/search`.
 1. Route entrypoints: `frontend/app/playlists/page.tsx`, `frontend/app/search/page.tsx`
 2. Primary tests and route entrypoints for this domain are listed below.
 3. Targeted verification commands:
-- `npm --prefix backend test -- --runInBand src/routes/__tests__/searchRuntime.test.ts src/routes/__tests__/browseRuntime.test.ts`
+- `npm --prefix backend test -- --runInBand src/routes/__tests__/searchRuntime.test.ts src/routes/__tests__/searchCatalog.test.ts src/routes/__tests__/browseRuntime.test.ts`
 - `npm --prefix backend test -- --runInBand src/services/__tests__/searchService.test.ts`
 
 ## Directory Contents
@@ -15,7 +15,9 @@ Start-here guide for `frontend/features/search`.
 | Path | Kind |
 | --- | --- |
 | `components/AliasResolutionBanner.tsx` | components |
+| `components/CatalogSongs.tsx` | components |
 | `components/DiscoverPodcastsGrid.tsx` | components |
+| `components/DiscoverTrackRow.tsx` | components |
 | `components/DiscoverTracksList.tsx` | components |
 | `components/EmptyState.tsx` | components |
 | `components/LibraryAlbumsGrid.tsx` | components |
@@ -24,6 +26,7 @@ Start-here guide for `frontend/features/search`.
 | `components/LibraryTracksList.tsx` | components |
 | `components/SearchFilters.tsx` | components |
 | `components/SimilarArtistsGrid.tsx` | components |
+| `components/SongResults.tsx` | components |
 | `components/SongsSubheading.tsx` | components |
 | `components/SoulseekSongsList.tsx` | components |
 | `components/StreamingLikesList.tsx` | components |
@@ -31,15 +34,22 @@ Start-here guide for `frontend/features/search`.
 | `components/TVSearchInput.tsx` | components |
 | `components/YouTubePlaylistPreviewCard.tsx` | components |
 | `components/YouTubePreviewCard.tsx` | components |
+| `hooks/useCatalogArrivals.ts` | hooks |
+| `hooks/useCatalogArtists.ts` | hooks |
+| `hooks/useCatalogSongs.ts` | hooks |
+| `hooks/useLoadMoreOnScroll.ts` | hooks |
 | `hooks/useSearchData.ts` | hooks |
 | `hooks/useSearchTrackMatches.ts` | hooks |
 | `hooks/useSoulseekSearch.ts` | hooks |
 | `hooks/useYouTubePlaylist.ts` | hooks |
 | `hooks/useYouTubeUrl.ts` | hooks |
+| `catalogMerge.ts` | root |
+| `discoverTrackPlayback.ts` | root |
 | `discoverySelection.ts` | root |
 | `searchAlbumGroups.ts` | root |
 | `searchSongGroups.ts` | root |
 | `songDedup.ts` | root |
+| `songIdentity.ts` | root |
 | `types.ts` | root |
 
 ## Update Rule

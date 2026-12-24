@@ -16,6 +16,9 @@ const state = {
     played: [] as Array<{ tracks: unknown[]; index: number }>,
     routed: [] as string[],
     tidalAvailable: true,
+    youtubeAvailable: false,
+    serviceOrder: ["tidal", "ytmusic"],
+    matchRequests: [] as string[],
     tidalMatches: [] as Array<{
         id: number;
         title: string;
@@ -77,14 +80,26 @@ mock.module("@/lib/api", {
                 credentialsConfigured: state.tidalAvailable,
             }),
             getYtMusicStatus: async () => ({
-                enabled: false,
-                available: false,
+                enabled: state.youtubeAvailable,
+                available: state.youtubeAvailable,
                 authenticated: false,
                 credentialsConfigured: false,
             }),
-            matchTidalBatch: async () => ({ matches: state.tidalMatches }),
-            matchYtMusicBatch: async () => ({ matches: [] }),
+            matchTidalBatch: async () => {
+                state.matchRequests.push("tidal");
+                return { matches: state.tidalMatches };
+            },
+            matchYtMusicBatch: async () => {
+                state.matchRequests.push("ytmusic");
+                return { matches: [{ videoId: "v9", title: "", duration: 9 }] };
+            },
         },
+    },
+});
+
+mock.module("@/lib/features-context", {
+    namedExports: {
+        useFeatures: () => ({ streamingServiceOrder: state.serviceOrder }),
     },
 });
 
@@ -173,6 +188,8 @@ beforeEach(() => {
     state.routed.length = 0;
     state.tidalAvailable = true;
     state.tidalMatches = [];
+    state.serviceOrder = ["tidal", "ytmusic"];
+    state.matchRequests.length = 0;
 });
 
 async function render(element: React.ReactElement): Promise<{
@@ -267,6 +284,61 @@ test("unmatched discover rows navigate to the artist page", async () => {
     assert.equal(state.played.length, 0);
     assert.equal(state.routed.length, 1);
     assert.match(state.routed[0], /^\/artist\//);
+    unmount();
+});
+
+test("a song that the search found on both services follows the playback order", async () => {
+    state.serviceOrder = ["ytmusic", "tidal"];
+    const { DiscoverTracksList } =
+        await import("../../features/search/components/DiscoverTracksList");
+    const { container, unmount } = await render(
+        React.createElement(DiscoverTracksList, {
+            tracks: [
+                {
+                    type: "track" as const,
+                    name: "Found Song",
+                    artist: "Artist",
+                    durationSec: 200,
+                    tidalTrackId: 5,
+                    youtubeVideoId: "v5",
+                },
+            ],
+        }),
+    );
+
+    await React.act(async () => {
+        (container.querySelector('[role="button"]') as HTMLElement).click();
+    });
+    const played = state.played[0].tracks[0] as Record<string, unknown>;
+    assert.equal(played.streamSource, "youtube");
+    assert.equal(played.youtubeVideoId, "v5");
+    assert.equal(played.tidalTrackId, undefined);
+    assert.equal(played.duration, 200);
+    assert.deepEqual(state.matchRequests, []);
+    unmount();
+});
+
+test("songs without an id are matched in the playback order", async (t) => {
+    // Earlier tests left a recent "YouTube Music is off" answer in the cache.
+    t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 120_000 });
+    state.serviceOrder = ["ytmusic", "tidal"];
+    state.youtubeAvailable = true;
+    const { DiscoverTracksList } =
+        await import("../../features/search/components/DiscoverTracksList");
+    const { container, unmount } = await render(
+        React.createElement(DiscoverTracksList, {
+            tracks: [
+                {
+                    type: "track" as const,
+                    name: "Ordered Song",
+                    artist: "Artist",
+                },
+            ],
+        }),
+    );
+
+    assert.deepEqual(state.matchRequests, ["ytmusic"]);
+    assert.ok(container.querySelector('[aria-label^="Play Ordered Song"]'));
     unmount();
 });
 

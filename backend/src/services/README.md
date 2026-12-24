@@ -78,6 +78,7 @@ WARNING: Station pools are private to one listener. Do not store them in `librar
 | `backend/src/services/coverArt.ts` | Core |
 | `backend/src/services/coverArtExtractor.ts` | Core |
 | `backend/src/services/coverArtResize.ts` | Core |
+| `backend/src/services/catalogSearch/` | External song and artist search: one adapter per catalog, listener access, time limits, page cache, and the filter for artists already in the library |
 | `backend/src/services/curatedVibeMixDefinitions.ts` | Data-driven curated vibe mix catalog |
 | `backend/src/services/dataCache.ts` | Core |
 | `backend/src/services/deezer.ts` | Core |

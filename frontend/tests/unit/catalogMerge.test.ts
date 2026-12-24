@@ -1,0 +1,183 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+    ARRIVAL_WINDOW_MS,
+    mergeCatalogArtists,
+    mergeCatalogSongs,
+} from "../../features/search/catalogMerge";
+import type {
+    CatalogArtist,
+    CatalogProvider,
+    CatalogSong,
+} from "../../lib/api/catalogSearch";
+
+function song(
+    provider: CatalogProvider,
+    title: string,
+    changes: Partial<CatalogSong> = {},
+): CatalogSong {
+    return {
+        provider,
+        id: `${provider}:${title}`,
+        title,
+        artist: "Artist",
+        album: null,
+        durationSec: null,
+        image: null,
+        isrc: null,
+        mbid: null,
+        listeners: null,
+        ...changes,
+    };
+}
+
+function arrival<Row>(provider: CatalogProvider, items: Row[], at = 0) {
+    return { provider, receivedAt: at, items };
+}
+
+const names = (rows: { name: string }[]) => rows.map((row) => row.name);
+
+test("joins one song from several catalogs into one playable row", () => {
+    const rows = mergeCatalogSongs(
+        [
+            arrival("lastfm", [song("lastfm", "Hit", { mbid: "m1" })]),
+            arrival("deezer", [
+                song("deezer", "Hit", { image: "cover", durationSec: 200 }),
+            ]),
+            arrival("tidal", [
+                song("tidal", "Hit", { tidalTrackId: 7, durationSec: 201 }),
+            ]),
+            arrival("youtube", [
+                song("youtube", "Hit", { youtubeVideoId: "v1" }),
+            ]),
+        ],
+        "query",
+    );
+
+    assert.equal(rows.length, 1);
+    const { image, mbid, tidalTrackId, youtubeVideoId, durationSec } = rows[0];
+    assert.deepEqual(
+        { image, mbid, tidalTrackId, youtubeVideoId, durationSec },
+        {
+            image: "cover",
+            mbid: "m1",
+            tidalTrackId: 7,
+            youtubeVideoId: "v1",
+            durationSec: 200,
+        },
+    );
+});
+
+test("puts exact matches first, then songs that several catalogs found", () => {
+    const rows = mergeCatalogSongs(
+        [
+            arrival("deezer", [
+                song("deezer", "Only Deezer"),
+                song("deezer", "Shared"),
+                song("deezer", "Wanted"),
+            ]),
+            arrival("tidal", [
+                song("tidal", "Only Tidal"),
+                song("tidal", "Shared"),
+            ]),
+        ],
+        "wanted",
+    );
+
+    assert.deepEqual(names(rows), [
+        "Wanted",
+        "Shared",
+        "Only Deezer",
+        "Only Tidal",
+    ]);
+});
+
+test("a later page adds facts and new rows without moving shown rows", () => {
+    const first = [
+        arrival("deezer", [song("deezer", "One"), song("deezer", "Two")]),
+    ];
+    const later = arrival(
+        "tidal",
+        [
+            song("tidal", "Wanted"),
+            song("tidal", "Two", { tidalTrackId: 2 }),
+            song("tidal", "Three"),
+        ],
+        ARRIVAL_WINDOW_MS + 1,
+    );
+
+    const before = mergeCatalogSongs(first, "wanted");
+    const after = mergeCatalogSongs([later, ...first], "wanted");
+
+    assert.deepEqual(names(before), ["One", "Two"]);
+    assert.deepEqual(names(after), ["One", "Two", "Wanted", "Three"]);
+    assert.equal(after[1].tidalTrackId, 2);
+});
+
+test("a row that gained a length does not absorb a longer cut", () => {
+    const rows = mergeCatalogSongs(
+        [
+            arrival("lastfm", [song("lastfm", "Hit")]),
+            arrival(
+                "deezer",
+                [
+                    song("deezer", "Hit", { durationSec: 200 }),
+                    song("deezer", "Hit", { durationSec: 300 }),
+                ],
+                ARRIVAL_WINDOW_MS + 1,
+            ),
+        ],
+        "query",
+    );
+
+    assert.deepEqual(
+        rows.map((row) => row.durationSec),
+        [200, 300],
+    );
+});
+
+test("a catalog that repeats a song does not push it up", () => {
+    const rows = mergeCatalogSongs(
+        [
+            arrival("deezer", [
+                song("deezer", "Top"),
+                song("deezer", "Repeated"),
+                song("deezer", "Repeated"),
+            ]),
+        ],
+        "query",
+    );
+
+    assert.deepEqual(names(rows), ["Top", "Repeated"]);
+});
+
+test("joins artists by name and keeps the best facts", () => {
+    const artist = (
+        provider: CatalogProvider,
+        name: string,
+        changes: Partial<CatalogArtist> = {},
+    ): CatalogArtist => ({
+        provider,
+        id: `${provider}:${name}`,
+        name,
+        image: null,
+        mbid: null,
+        listeners: null,
+        ...changes,
+    });
+    const rows = mergeCatalogArtists(
+        [
+            arrival("lastfm", [
+                artist("lastfm", "Bjork Tribute"),
+                artist("lastfm", "Björk", { mbid: "m1", listeners: 9 }),
+            ]),
+            arrival("deezer", [artist("deezer", "Bjork", { image: "face" })]),
+        ],
+        "bjork",
+    );
+
+    assert.deepEqual(names(rows), ["Bjork", "Bjork Tribute"]);
+    assert.equal(rows[0].mbid, "m1");
+    assert.equal(rows[0].image, "face");
+    assert.equal(rows[0].listeners, 9);
+});

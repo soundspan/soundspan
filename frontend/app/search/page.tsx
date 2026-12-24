@@ -18,11 +18,8 @@ import { LibraryAlbumsGrid } from "@/features/search/components/LibraryAlbumsGri
 import { LibraryPodcastsGrid } from "@/features/search/components/LibraryPodcastsGrid";
 import { DiscoverPodcastsGrid } from "@/features/search/components/DiscoverPodcastsGrid";
 import { LibraryAudiobooksGrid } from "@/features/search/components/LibraryAudiobooksGrid";
-import { LibraryTracksList } from "@/features/search/components/LibraryTracksList";
 import { SimilarArtistsGrid } from "@/features/search/components/SimilarArtistsGrid";
-import { DiscoverTracksList } from "@/features/search/components/DiscoverTracksList";
-import { StreamingLikesList } from "@/features/search/components/StreamingLikesList";
-import { SongsSubheading } from "@/features/search/components/SongsSubheading";
+import { SongResults } from "@/features/search/components/SongResults";
 import { selectSearchSongGroups } from "@/features/search/searchSongGroups";
 import { selectSearchAlbumGroups } from "@/features/search/searchAlbumGroups";
 import { useRemoteTrackAcquisition } from "@/features/library/hooks/useRemoteTrackAcquisition";
@@ -37,6 +34,9 @@ import { useAuth } from "@/lib/auth-context";
 import type { FilterTab } from "@/features/search/types";
 import { useFeatures } from "@/lib/features-context";
 
+// One full row on the widest grid.
+const ARTIST_PREVIEW = 10;
+
 type SearchSectionView = "tracks" | "albums" | "artists" | null;
 
 /**
@@ -50,8 +50,7 @@ export default function SearchPage() {
     const { user } = useAuth();
     const { federation } = useFeatures();
     const canDownloadYouTube = user?.role === "admin";
-    const { policy: acquisitionPolicy, acquire: acquireRemoteTrack } =
-        useRemoteTrackAcquisition();
+    const acquisition = useRemoteTrackAcquisition();
     const [filterTab, setFilterTab] = useState<FilterTab>("all");
     const [query, setQuery] = useState(() => searchParams.get("q") ?? "");
     const isPodcastTab = filterTab === "podcasts";
@@ -78,6 +77,7 @@ export default function SearchPage() {
     const {
         libraryResults,
         discoverResults,
+        catalogPages,
         similarArtists,
         aliasInfo,
         isLibrarySearching,
@@ -88,7 +88,6 @@ export default function SearchPage() {
         libraryType: librarySearchType,
         discoverType: discoverSearchType,
         libraryLimit: isTracksView || isAlbumsView ? 100 : 20,
-        discoverLimit: 20,
         similarArtistsLimit: isArtistsView ? 50 : 6,
         source: filterTab === "peers" ? "peers" : "all",
     });
@@ -171,14 +170,15 @@ export default function SearchPage() {
     );
     // Songs: library songs, then liked streaming songs in their own group,
     // then external matches minus anything already shown.
+    const songGroups = selectSearchSongGroups({
+        filterTab,
+        showLibrary,
+        showDiscover,
+        libraryResults,
+        discoverTracks,
+    });
     const { libraryTracks, streamingTracks, unownedDiscoverTracks } =
-        selectSearchSongGroups({
-            filterTab,
-            showLibrary,
-            showDiscover,
-            libraryResults,
-            discoverTracks,
-        });
+        songGroups;
     // Albums: library albums, then the viewer's streaming-only albums in
     // their own group.
     const { libraryAlbums, streamingAlbums } = selectSearchAlbumGroups({
@@ -419,31 +419,14 @@ export default function SearchPage() {
                                 </div>
                             ) : (
                                 <>
-                                    {showLibrary &&
-                                        libraryTracks.length > 0 && (
-                                            <LibraryTracksList
-                                                tracks={libraryTracks}
-                                                limit={isTracksView ? null : 10}
-                                            />
-                                        )}
-                                    <StreamingLikesList
-                                        tracks={streamingTracks}
-                                        acquisitionPolicy={acquisitionPolicy}
-                                        onAcquire={acquireRemoteTrack}
+                                    <SongResults
+                                        groups={songGroups}
+                                        catalogPages={catalogPages}
+                                        acquisition={acquisition}
+                                        showLibrary={showLibrary}
+                                        showAll={isTracksView}
+                                        showAllHref={sectionViewLinks.tracks}
                                     />
-                                    {unownedDiscoverTracks.length > 0 && (
-                                        <>
-                                            {streamingTracks.length > 0 && (
-                                                <SongsSubheading>
-                                                    More songs
-                                                </SongsSubheading>
-                                            )}
-                                            <DiscoverTracksList
-                                                tracks={unownedDiscoverTracks}
-                                                limit={5}
-                                            />
-                                        </>
-                                    )}
                                 </>
                             )}
                         </div>
@@ -540,31 +523,14 @@ export default function SearchPage() {
                                             </Link>
                                         }
                                     />
-                                    {showLibrary &&
-                                        libraryTracks.length > 0 && (
-                                            <LibraryTracksList
-                                                tracks={libraryTracks}
-                                                limit={isTracksView ? null : 10}
-                                            />
-                                        )}
-                                    <StreamingLikesList
-                                        tracks={streamingTracks}
-                                        acquisitionPolicy={acquisitionPolicy}
-                                        onAcquire={acquireRemoteTrack}
+                                    <SongResults
+                                        groups={songGroups}
+                                        catalogPages={catalogPages}
+                                        acquisition={acquisition}
+                                        showLibrary={showLibrary}
+                                        showAll={isTracksView}
+                                        showAllHref={sectionViewLinks.tracks}
                                     />
-                                    {unownedDiscoverTracks.length > 0 && (
-                                        <>
-                                            {streamingTracks.length > 0 && (
-                                                <SongsSubheading>
-                                                    More songs
-                                                </SongsSubheading>
-                                            )}
-                                            <DiscoverTracksList
-                                                tracks={unownedDiscoverTracks}
-                                                limit={isTracksView ? null : 5}
-                                            />
-                                        </>
-                                    )}
                                 </section>
                             )}
                     </>
@@ -660,8 +626,16 @@ export default function SearchPage() {
                     (sectionView === null || isArtistsView) &&
                     secondaryDiscoverArtists.length > 0 && (
                         <SimilarArtistsGrid
-                            similarArtists={secondaryDiscoverArtists}
+                            similarArtists={
+                                isArtistsView
+                                    ? secondaryDiscoverArtists
+                                    : secondaryDiscoverArtists.slice(
+                                          0,
+                                          ARTIST_PREVIEW,
+                                      )
+                            }
                             title="Artists"
+                            titleHref={sectionViewLinks.artists}
                         />
                     )}
 

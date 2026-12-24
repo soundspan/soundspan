@@ -116,6 +116,12 @@ export interface DiscoverResult {
     genres?: string[];
     trackCount?: number;
     listeners?: number;
+    durationSec?: number | null;
+    isrc?: string | null;
+    /** Set when TIDAL has this song. It then plays without matching. */
+    tidalTrackId?: number;
+    /** Set when YouTube Music has this song. It then plays without matching. */
+    youtubeVideoId?: string;
 }
 
 export interface AliasInfo {
