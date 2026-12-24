@@ -24,6 +24,7 @@ const state = {
     youtubeAnswer: Promise.resolve() as Promise<void>,
     serviceOrder: ["tidal", "ytmusic"],
     matchRequests: [] as string[],
+    statusRequests: [] as string[],
     userId: "listener",
     playedNext: [] as unknown[],
     tidalMatches: [] as Array<{
@@ -87,6 +88,7 @@ mock.module("@/lib/api", {
             getCoverArtUrl: (url: string) => url,
             addTrackToPlaylist: async () => undefined,
             getTidalStreamingStatus: async () => {
+                state.statusRequests.push("tidal");
                 if (state.tidalStatusFails) throw new Error("status failed");
                 return {
                     enabled: state.tidalAvailable,
@@ -95,12 +97,15 @@ mock.module("@/lib/api", {
                     credentialsConfigured: state.tidalAvailable,
                 };
             },
-            getYtMusicStatus: async () => ({
-                enabled: state.youtubeAvailable,
-                available: state.youtubeAvailable,
-                authenticated: false,
-                credentialsConfigured: false,
-            }),
+            getYtMusicStatus: async () => {
+                state.statusRequests.push("ytmusic");
+                return {
+                    enabled: state.youtubeAvailable,
+                    available: state.youtubeAvailable,
+                    authenticated: false,
+                    credentialsConfigured: false,
+                };
+            },
             matchTidalBatch: async () => {
                 state.matchRequests.push("tidal");
                 await state.tidalAnswer;
@@ -233,6 +238,7 @@ beforeEach(() => {
     state.tidalMatches = [];
     state.serviceOrder = ["tidal", "ytmusic"];
     state.matchRequests.length = 0;
+    state.statusRequests.length = 0;
     state.userId = "listener";
     state.youtubeAvailable = false;
     state.tidalAnswer = Promise.resolve();
@@ -482,6 +488,7 @@ test("no service is asked for a song of a listener who signed out", async (t) =>
         await new Promise<void>((resolve) => setTimeout(resolve, 0));
     });
     assert.deepEqual(state.matchRequests, ["tidal"]);
+    assert.deepEqual(state.statusRequests, ["tidal"]);
 });
 
 test("lookups in line stop when the list goes away", async () => {
