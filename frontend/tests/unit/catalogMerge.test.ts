@@ -369,6 +369,30 @@ test("joins editions of an album and keeps live albums apart", () => {
     );
 });
 
+test("keeps albums apart that only share their title", () => {
+    const car = { year: 1977, trackCount: 9 };
+    const titles = (changes: Partial<CatalogAlbum>, title = "Artist") =>
+        mergeCatalogAlbums(
+            [
+                arrival("tidal", [
+                    album("tidal", "Artist", car),
+                    album("tidal", title, { id: "tidal:2", ...changes }),
+                ]),
+                arrival("deezer", [album("deezer", "Artist")]),
+            ],
+            "query",
+        ).length;
+
+    assert.equal(titles({ year: 1978, trackCount: 11 }), 2);
+    // A reissue, a bonus track and a named edition stay one album.
+    assert.equal(titles({ year: 2010, trackCount: 9 }), 1);
+    assert.equal(titles({ year: 1977, trackCount: 12 }), 1);
+    assert.equal(
+        titles({ year: 2010, trackCount: 20 }, "Artist (Deluxe Edition)"),
+        1,
+    );
+});
+
 test("keeps remastered concerts of different years apart", () => {
     const rows = mergeCatalogAlbums(
         [
