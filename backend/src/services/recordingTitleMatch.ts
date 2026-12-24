@@ -18,9 +18,14 @@ const USUAL_WORD =
 // Words of a label that a comment can leave out.
 const FILLER = /^(?:at|from|in|on|the)$/;
 
-/** The song name without labels. It finds every version of the song. */
-export function songNameOf(title: string): string {
-    return readSongTitle(title).name || title;
+/**
+ * The names to search a song by: without any label, and with the brackets that
+ * can be a part of the name, as in "You (Drive Me) Crazy".
+ */
+export function searchNamesOf(title: string): string[] {
+    const { name, text } = readSongTitle(title);
+    const names = [name, text.split(/\s+/).join(" ")].filter(Boolean);
+    return names.length > 0 ? [...new Set(names)] : [title];
 }
 
 /** Single words. A full date stays one word. */
@@ -58,10 +63,12 @@ function hasSamePhrases(comment: string, labels: string[]): boolean {
                     labels.includes(word) || isCounter(words[at + 1]),
             ),
         )
-        .every(
-            (words) =>
-                words.length === 0 || known.includes(` ${words.join(" ")} `),
-        );
+        .every((words) => {
+            if (words.length === 0) return true;
+            // "version: 2" does not tell what the number counts.
+            if (words.length === 1 && isCounter(words[0])) return false;
+            return known.includes(` ${words.join(" ")} `);
+        });
 }
 
 /** Report whether a comment adds nothing that the wanted labels do not say. */

@@ -206,10 +206,11 @@ describe("musicBrainzService", () => {
 
         for (const [title, phrases] of [
             ["Hurt", '"Hurt"'],
-            ["Hurt - Live", '"Hurt" OR "Hurt \\- Live"'],
+            ["Hurt - 2011 Remaster", '"Hurt"'],
+            ["Hurt - Live", '"Hurt" OR "Hurt Live"'],
             [
-                "You (Drive Me) Crazy",
-                '"You Crazy" OR "You \\(Drive Me\\) Crazy"',
+                "You (Drive Me) Crazy - 2011 Remaster",
+                '"You Crazy" OR "You Drive Me Crazy"',
             ],
         ]) {
             await expect(

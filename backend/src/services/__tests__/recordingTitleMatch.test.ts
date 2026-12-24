@@ -1,4 +1,4 @@
-import { isWantedRecording, songNameOf } from "../recordingTitleMatch";
+import { isWantedRecording, searchNamesOf } from "../recordingTitleMatch";
 
 const recording = (title: string, disambiguation = "") => ({
     title,
@@ -45,6 +45,7 @@ describe("isWantedRecording", () => {
         ["Hurt (Part 1, Take 2)", recording("Hurt", "part 1, take 2")],
         ["Hurt (Part 2)", recording("Hurt (Part 2)", "part 2, 2011 remaster")],
         ["You (Drive Me) Crazy", recording("You (Drive Me) Crazy")],
+        ['Hurt (12" Mix)', recording("Hurt", '12" mix')],
         [
             "Hurt (Part 1, Take 2)",
             recording("Hurt (Part 1, Take 2)", "stereo, take 2"),
@@ -151,6 +152,8 @@ describe("isWantedRecording", () => {
         ],
         ["Hurt (Part 1, Take 2)", recording("Hurt (Part 1, Take 2)", "part 2")],
         ["Hurt (Part 2)", recording("Hurt (Part 2)", "version 2")],
+        ["Hurt (Part 2)", recording("Hurt (Part 2)", "version: 2")],
+        ["Hurt (Part 2)", recording("Hurt (Part 2)", "version (2)")],
         ["Hurt (Mix A)", recording("Hurt (Mix A)", "version A")],
         [
             "Hurt (Version 1, Take 2)",
@@ -163,13 +166,18 @@ describe("isWantedRecording", () => {
     });
 });
 
-describe("songNameOf", () => {
+describe("searchNamesOf", () => {
     it.each([
-        ["Hurt - Live at Omaha", "Hurt"],
-        ["Hurt (Live)", "Hurt"],
-        ["Live and Let Die", "Live and Let Die"],
-        ["(Live)", "(Live)"],
-    ])("drops the version label of %s", (title, name) => {
-        expect(songNameOf(title)).toBe(name);
+        ["Hurt - Live at Omaha", ["Hurt", "Hurt Live at Omaha"]],
+        ["Hurt (feat. Guest) [2011 Remaster]", ["Hurt"]],
+        ["Live and Let Die", ["Live and Let Die"]],
+        [
+            "You (Drive Me) Crazy - 2011 Remaster",
+            ["You Crazy", "You Drive Me Crazy"],
+        ],
+        ["(Live)", ["Live"]],
+        ["(2011 Remaster)", ["(2011 Remaster)"]],
+    ])("names %s", (title, names) => {
+        expect(searchNamesOf(title)).toEqual(names);
     });
 });

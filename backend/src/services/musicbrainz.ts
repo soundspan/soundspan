@@ -9,7 +9,7 @@ import {
 import { BRAND_USER_AGENT } from "../config/brand";
 import { isValidMbid } from "../utils/musicIds";
 import { asPlainObject, isPlainObject } from "../utils/plainObject";
-import { songNameOf } from "./recordingTitleMatch";
+import { searchNamesOf } from "./recordingTitleMatch";
 
 export { isValidMbid } from "../utils/musicIds";
 
@@ -357,9 +357,8 @@ class MusicBrainzService {
         rgMbid: string,
         title: string,
     ): Promise<unknown[]> {
-        // Brackets can hold a version, or a part of the name: You (Drive Me) Crazy.
-        const names = [this.normalizeForSearch(songNameOf(title)), title];
-        const phrases = [...new Set(names.filter(Boolean))]
+        const phrases = searchNamesOf(title)
+            .map((name) => this.normalizeForSearch(name) || name)
             .map((name) => `"${this.escapeLucene(name)}"`)
             .join(" OR ");
         // A bonus video does not bring the song.
