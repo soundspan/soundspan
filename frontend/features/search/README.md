@@ -33,6 +33,7 @@ Start-here guide for `frontend/features/search`.
 | `components/SoulseekSongsList.tsx` | components |
 | `components/StreamingLikesList.tsx` | components |
 | `components/TopResult.tsx` | components |
+| `components/TopResultAndSongs.tsx` | components |
 | `components/TVSearchInput.tsx` | components |
 | `components/YouTubePlaylistPreviewCard.tsx` | components |
 | `components/YouTubePreviewCard.tsx` | components |
