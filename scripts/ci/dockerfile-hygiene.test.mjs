@@ -543,6 +543,36 @@ test("3. frontend runtime uses the base node image UID 1000 user", () => {
     );
 });
 
+test("3a. images let group 0 write their runtime paths", () => {
+    const backendPaths = ["/app/cache", "/app/logs"];
+    for (const [relativePath, stageName, paths] of [
+        ["backend/Dockerfile", "worker-runtime", backendPaths],
+        ["backend/Dockerfile", "api-runtime", backendPaths],
+        ["frontend/Dockerfile", null, ["/app/.next/cache"]],
+        ["services/tidal-streamer/Dockerfile", null, ["/data", "/tmp/tidal"]],
+        ["services/ytmusic-streamer/Dockerfile", null, ["/data"]],
+    ]) {
+        const stages = readRepoFile(relativePath).split(/(?=^FROM )/gim);
+        const runtime = stageName
+            ? stages.find((stage) => stage.includes(`AS ${stageName}\n`))
+            : stages.at(-1);
+        assert.ok(runtime, `${relativePath}: ${stageName} stage must exist`);
+
+        for (const command of ["chgrp -R 0", "chmod -R g=u"]) {
+            const line = runtime
+                .split("\n")
+                .find((candidate) => candidate.includes(command));
+            const targets = line?.split(/\s+/) ?? [];
+            for (const writablePath of paths) {
+                assert.ok(
+                    targets.includes(writablePath),
+                    `${relativePath}: '${command}' must cover ${writablePath}, or a UID other than 1000 cannot write it`,
+                );
+            }
+        }
+    }
+});
+
 test("4. ytmusic-streamer has no world-writable token directory", () => {
     const relativePath = "services/ytmusic-streamer/Dockerfile";
     const dockerfile = readRepoFile(relativePath);
@@ -744,6 +774,42 @@ test("8d. compose forwards per-process pool overrides to the backend", () => {
 
 test("8e. compose forwards per-process pool overrides to the dedicated worker", () => {
     assertPoolSettings("docker-compose.yml", "backend-worker");
+});
+
+test("8f. split-stack compose runs app services as the configured UID and GID", () => {
+    const defaults = composeConfig("test-password", ["*"], {
+        SOUNDSPAN_UID: "",
+        SOUNDSPAN_GID: "",
+    });
+    const custom = composeConfig("test-password", ["*"], {
+        SOUNDSPAN_UID: "1500",
+        SOUNDSPAN_GID: "1600",
+    });
+
+    for (const [result, uid, gid] of [
+        [defaults, "1000", "1000"],
+        [custom, "1500", "1600"],
+    ]) {
+        assert.equal(result.status, 0, result.stderr);
+        const services = JSON.parse(result.stdout).services;
+        for (const serviceName of [
+            "backend",
+            "backend-worker",
+            "frontend",
+            "tidal-streamer",
+            "audio-analyzer",
+            "vibe-provider-dclap",
+        ]) {
+            assert.equal(services[serviceName].user, `${uid}:${gid}`);
+            // Group 0 owns the writable paths baked into the images.
+            assert.deepEqual(services[serviceName].group_add, ["0"]);
+        }
+        // This image starts as root to repair /data, then drops privileges.
+        const ytmusic = services["ytmusic-streamer"];
+        assert.equal(ytmusic.user, undefined);
+        assert.equal(ytmusic.environment.SOUNDSPAN_UID, uid);
+        assert.equal(ytmusic.environment.SOUNDSPAN_GID, gid);
+    }
 });
 
 test("9. compose files never interpolate PostgreSQL components into DATABASE_URL", () => {

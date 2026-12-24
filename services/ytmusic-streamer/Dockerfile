@@ -68,8 +68,8 @@ ENV PYTHONDONTWRITEBYTECODE=1
 ENV HOME=/tmp
 ENV XDG_CACHE_HOME=/tmp/.cache
 
-# The entrypoint repairs legacy /data ownership, then drops to ytmusic via
-# setpriv. Kubernetes deployments still enforce runAsNonRoot/runAsUser 1000
+# The entrypoint repairs legacy /data ownership, then drops to
+# SOUNDSPAN_UID:SOUNDSPAN_GID (default 1000:1000, the ytmusic user) via setpriv. Kubernetes deployments still enforce runAsNonRoot/runAsUser 1000
 # through the chart securityContext; there the chown branch is skipped and
 # fsGroup handles volume permissions.
 

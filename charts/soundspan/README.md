@@ -625,6 +625,8 @@ Scheduling precedence:
 
 `global.imagePullSecrets`, `global.serviceAccount`, `global.podSecurityContext`, and
 `global.securityContext` are each single global sources used by all chart-managed pods.
+For a custom UID and GID or for OpenShift, see
+[Security Context](../../docs/KUBERNETES.md#security-context).
 
 Note: Root-level `serviceAccount`, `podSecurityContext`, `securityContext`,
 `nodeSelector`, `tolerations`, `affinity`, and `imagePullSecrets` are ignored
