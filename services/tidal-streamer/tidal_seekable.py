@@ -123,27 +123,33 @@ async def _find_layout(
 ) -> FlacLayout | None:
     """Return the layout kept with the stream URLs, or None when seeking is impossible.
 
-    An unsupported layout is remembered. A network failure is not, so the next
-    request tries again.
+    The first outcome stays in use as long as the URLs are cached, also after a
+    network failure. A player that received the joined MP4 must not get FLAC bytes
+    for a later range, because the two files have different offsets.
     """
-    if _LAYOUT_KEY in info:
-        known: FlacLayout | None = info[_LAYOUT_KEY]
-        return known
+    if _LAYOUT_KEY not in info:
+        layout = await _try_layout(client, info, track_id)
+        # A request that ran at the same time may have stored its outcome first.
+        info.setdefault(_LAYOUT_KEY, layout)
+    stored: FlacLayout | None = info[_LAYOUT_KEY]
+    return stored
+
+
+async def _try_layout(
+    client: httpx.AsyncClient, info: JsonObject, track_id: int
+) -> FlacLayout | None:
+    """Build the layout, or log why the song plays without seeking."""
     try:
-        info[_LAYOUT_KEY] = layout = await _load_layout(client, info)
-        return layout
+        return await _load_layout(client, info)
     except UnsupportedLayoutError as error:
         log.warning("TIDAL track %s cannot be made seekable: %s", track_id, error)
-        # A request that ran at the same time may have stored a layout.
-        info.setdefault(_LAYOUT_KEY, None)
     except (httpx.HTTPError, TimeoutError) as error:
         log.warning(
             "Could not read TIDAL segment sizes for track %s: %s: %s",
             track_id,
             *exception_diagnostics(error)[:2],
         )
-    stored: FlacLayout | None = info.get(_LAYOUT_KEY)
-    return stored
+    return None
 
 
 async def _stream_parts(

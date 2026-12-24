@@ -338,17 +338,28 @@ async def test_cdn_without_ranges_falls_back(client: AsyncClient, cdn: _Cdn) -> 
 
 
 @pytest.mark.anyio
-async def test_failed_size_lookup_falls_back_and_is_tried_again(
-    client: AsyncClient, cdn: _Cdn
+async def test_format_stays_the_same_after_a_failed_size_lookup(
+    client: AsyncClient, cdn: _Cdn, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    import app as app_module
+
     def fail_ranges(request: httpx.Request) -> httpx.Response | None:
         return httpx.Response(503) if "range" in request.headers else None
 
     cdn.intercept = fail_ranges
-    assert (await _get(client)).headers["content-type"] == "audio/mp4"
+    assert (await _get(client, "bytes=0-")).headers["content-type"] == "audio/mp4"
 
     cdn.intercept = lambda _request: None
-    assert (await _get(client)).headers["content-type"] == "audio/flac"
+    later = await _get(client, "bytes=600-")
+    assert later.status_code == 200
+    assert later.headers["content-type"] == "audio/mp4"
+    assert later.content == b"".join(cdn.files.values())
+
+    async def resolve_again(*_args: Any, **_kwargs: Any) -> Any:
+        return _info()
+
+    monkeypatch.setattr(app_module, "_run_user_api_call", resolve_again)
+    assert (await _get(client, "bytes=0-")).headers["content-type"] == "audio/flac"
 
 
 @pytest.mark.anyio
@@ -459,22 +470,25 @@ async def test_rejection_wins_over_an_earlier_failure(
 
 
 @pytest.mark.anyio
-async def test_unsupported_result_keeps_a_layout_from_another_request(
-    cdn: _Cdn, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("first_is_seekable", [True, False])
+async def test_concurrent_requests_use_the_first_outcome(
+    cdn: _Cdn, monkeypatch: pytest.MonkeyPatch, first_is_seekable: bool
 ) -> None:
     import tidal_seekable
     from tidal_flac_layout import UnsupportedLayoutError
 
     info = _info()
-    stored = object()
+    first = object() if first_is_seekable else None
 
-    async def lose_the_race(*_args: Any) -> Any:
-        info["flac_layout"] = stored
-        raise UnsupportedLayoutError("ranges ignored")
+    async def finish_second(*_args: Any) -> Any:
+        info["flac_layout"] = first
+        if first_is_seekable:
+            raise UnsupportedLayoutError("ranges ignored")
+        return object()
 
-    monkeypatch.setattr(tidal_seekable, "_load_layout", lose_the_race)
-    assert await tidal_seekable._find_layout(cdn.client(), info, 42) is stored
-    assert info["flac_layout"] is stored
+    monkeypatch.setattr(tidal_seekable, "_load_layout", finish_second)
+    assert await tidal_seekable._find_layout(cdn.client(), info, 42) is first
+    assert info["flac_layout"] is first
 
 
 class _TrackedStream(httpx.AsyncByteStream):
