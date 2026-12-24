@@ -3,8 +3,14 @@ import { type ApiClientConstructor } from "./core";
 /** A music request row as returned by /api/requests endpoints. */
 export interface MusicRequest {
     id: string;
-    userId: string;
+    /** Null on songs saved from plays, which do not name the listener. */
+    userId: string | null;
+    /** "album", or "track" for one song. */
     type: string;
+    /** "user" for a submitted request, "play" for a song saved from a play. */
+    origin?: string;
+    /** Song title when the request is for one song. */
+    trackTitle?: string | null;
     artistName: string;
     albumTitle: string;
     artistMbid: string | null;
@@ -22,10 +28,11 @@ export interface MusicRequest {
     artistId?: string | null;
     createdAt: string;
     updatedAt: string;
+    /** Requester, for admins. Songs saved from plays have none. */
     user?: {
         id: string;
         username: string;
-    };
+    } | null;
 }
 
 /** Input for submitting a new album request. */
@@ -47,6 +54,8 @@ const BULK_REQUEST_TIMEOUT_MS = 85_000;
 /** Filters and paging for the request list endpoints. */
 export interface MusicRequestListParams {
     status?: string;
+    /** Songs saved from plays are listed only when this asks for them. */
+    origin?: "user" | "play";
     limit?: number;
     offset?: number;
 }
@@ -96,6 +105,7 @@ export function buildRequestListQuery(
 ): string {
     const query = new URLSearchParams();
     if (params.status) query.set("status", params.status);
+    if (params.origin) query.set("origin", params.origin);
     if (params.limit !== undefined) query.set("limit", String(params.limit));
     if (params.offset !== undefined) query.set("offset", String(params.offset));
     const encoded = query.toString();

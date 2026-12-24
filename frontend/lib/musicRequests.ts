@@ -9,11 +9,12 @@
 export type MusicRequestStatus =
     "pending" | "approved" | "denied" | "fulfilled" | "failed" | "cancelled";
 
-export type MusicRequestFilter = "all" | MusicRequestStatus;
+/** A status, everything, or the songs saved from plays. */
+export type MusicRequestFilter = "all" | MusicRequestStatus | "plays";
 
 /** The row shape the requests surfaces need; API payloads satisfy it. */
 export interface MusicRequestRowInput {
-    userId: string;
+    userId: string | null;
     status: string;
 }
 
@@ -68,7 +69,18 @@ export const REQUEST_FILTER_OPTIONS: ReadonlyArray<{
     { value: "denied", label: "Declined" },
     { value: "fulfilled", label: "Fulfilled" },
     { value: "failed", label: "Failed" },
+    { value: "plays", label: "From plays" },
 ];
+
+/** List parameters for a filter: a status, nothing, or the play origin. */
+export function requestFilterParams(filter: string): {
+    status?: string;
+    origin?: "play";
+} {
+    if (filter === "all") return {};
+    if (filter === "plays") return { origin: "play" };
+    return { status: filter };
+}
 
 /** Only the requester may cancel, and only while the request is pending. */
 export function canCancelRequest(

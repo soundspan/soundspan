@@ -10,10 +10,12 @@ import {
 import {
     activeCooldownEnd,
     failedRequestHint,
+    isSavedPlay,
     requestActionLabel,
     requestAlbumHref,
     requestArtistHref,
     requestRowStatusLabel,
+    requestTitle,
 } from "../requestViewModel";
 import {
     RequestRowActions,
@@ -32,7 +34,10 @@ interface RequestRowProps extends RequestRowHandlers {
 
 function requestMetaLine(request: MusicRequest, isAdmin: boolean): string {
     const parts: string[] = [];
-    if (isAdmin && request.user) {
+    if (request.trackTitle) parts.push(request.albumTitle);
+    if (isSavedPlay(request)) {
+        parts.push("Saved from a play");
+    } else if (isAdmin && request.user) {
         parts.push(`Requested by ${request.user.username}`);
     }
     parts.push(formatRequestDate(request.createdAt));
@@ -65,7 +70,10 @@ function RequestDetail(props: {
     if (cooldownEnd) {
         return (
             <p className="text-xs text-gray-500">
-                Can be requested again after {formatRequestDate(cooldownEnd)}
+                {isSavedPlay(request)
+                    ? "Plays can save it again after"
+                    : "Can be requested again after"}{" "}
+                {formatRequestDate(cooldownEnd)}
             </p>
         );
     }
@@ -94,7 +102,7 @@ export function RequestRow(props: RequestRowProps) {
                         href={requestAlbumHref(request)}
                         className="hover:underline"
                     >
-                        {request.albumTitle}
+                        {requestTitle(request)}
                     </Link>
                 </p>
                 <p className="truncate text-xs text-gray-400">

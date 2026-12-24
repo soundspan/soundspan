@@ -68,6 +68,30 @@ test("the decline dialog names the album and takes an optional reason", async ()
     assert.match(html, />Decline</);
 });
 
+test("declining a song saved from a play names the song and notifies nobody", async () => {
+    const { DeclineRequestDialog } =
+        await import("../../features/requests/components/DeclineRequestDialog");
+
+    const html = renderToStaticMarkup(
+        React.createElement(DeclineRequestDialog, {
+            request: {
+                ...request,
+                userId: null,
+                type: "track",
+                origin: "play",
+                trackTitle: "Music Is Math",
+            },
+            deniedCooldownDays: 30,
+            onClose: () => undefined,
+            onConfirm: () => undefined,
+        }),
+    );
+
+    assert.match(html, /Boards of Canada — Music Is Math/);
+    assert.match(html, /Plays do not save this song again for 30 days\./);
+    assert.doesNotMatch(html, /requester is notified/);
+});
+
 test("the decline dialog renders nothing without a request", async () => {
     const { DeclineRequestDialog } =
         await import("../../features/requests/components/DeclineRequestDialog");

@@ -31,6 +31,8 @@ const defaultSystemSettings: SystemSettings = {
     tidalFileTemplate:
         "{album.artist}/{album.title}/{item.number:02d}. {item.title}",
     tidalStreamingUseInstanceAccount: false,
+    saveTidalPlays: false,
+    upgradeYoutubeSongs: true,
     musicPath: "/music",
     downloadPath: "/downloads",
     transcodeCacheMaxGb: 10,
@@ -49,6 +51,7 @@ const defaultSystemSettings: SystemSettings = {
     ytMusicEnabled: false,
     ytMusicClientId: "",
     ytMusicClientSecret: "",
+    saveYoutubePlays: false,
     // UI
     showVersion: false,
 };

@@ -37,16 +37,20 @@ interface RequestsViewProps {
     viewerId: string | undefined;
 }
 
-function EmptyState(props: { isAdmin: boolean; filtered: boolean }) {
+function emptyMessage(isAdmin: boolean, filter: MusicRequestFilter): string {
+    if (filter === "plays") return "No songs have been saved from plays.";
+    if (filter !== "all") return "No requests match this filter.";
+    return isAdmin
+        ? "No requests yet. When users request albums, they show up here for review."
+        : "You haven't requested anything yet. Find an album that isn't in the library and hit Request.";
+}
+
+function EmptyState(props: { isAdmin: boolean; filter: MusicRequestFilter }) {
     return (
         <div className="flex flex-col items-center gap-3 rounded-xl border border-white/10 bg-white/[0.03] px-6 py-12 text-center">
             <Inbox className="h-8 w-8 text-white/30" />
             <p className="text-sm text-gray-400">
-                {props.filtered
-                    ? "No requests match this filter."
-                    : props.isAdmin
-                      ? "No requests yet. When users request albums, they show up here for review."
-                      : "You haven't requested anything yet. Find an album that isn't in the library and hit Request."}
+                {emptyMessage(props.isAdmin, props.filter)}
             </p>
             {!props.isAdmin && (
                 <Link
@@ -242,12 +246,7 @@ function RequestsBody(props: {
         );
     }
     if (rows.length === 0) {
-        return (
-            <EmptyState
-                isAdmin={props.isAdmin}
-                filtered={list.filter !== "all"}
-            />
-        );
+        return <EmptyState isAdmin={props.isAdmin} filter={list.filter} />;
     }
     return <RequestList {...props} rows={rows} />;
 }

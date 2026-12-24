@@ -1,7 +1,8 @@
 # requests
 
 The `/requests` page for music requests. Admins see every request and review
-it; other users see their own requests. Data comes from `/api/requests` via
+it; other users see their own requests. The `From plays` filter lists songs
+saved because someone played them; those rows never name the listener. Data comes from `/api/requests` via
 `frontend/lib/api/requests.ts`. Shared request hooks live in
 `frontend/hooks/useMusicRequests.ts`, and helpers shared with the album,
 artist, and release surfaces live in `frontend/lib/musicRequests.ts`.

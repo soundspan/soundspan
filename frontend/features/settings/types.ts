@@ -59,6 +59,10 @@ export interface SystemSettings {
     tidalFileTemplate: string;
     /** Every user searches, browses and streams TIDAL through the admin account. */
     tidalStreamingUseInstanceAccount: boolean;
+    /** Save each TIDAL song that a user finishes to the library. */
+    saveTidalPlays: boolean;
+    /** Let a lossless TIDAL copy replace a song downloaded from YouTube. */
+    upgradeYoutubeSongs: boolean;
     // Storage
     musicPath: string;
     downloadPath: string;
@@ -81,6 +85,8 @@ export interface SystemSettings {
     ytMusicEnabled: boolean;
     ytMusicClientId: string;
     ytMusicClientSecret: string;
+    /** Save each YouTube Music song that a user finishes to the library. */
+    saveYoutubePlays: boolean;
     // UI
     showVersion: boolean;
 }

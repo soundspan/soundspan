@@ -3,7 +3,12 @@
 import { useState } from "react";
 import { Modal } from "@/components/ui/Modal";
 import type { MusicRequest } from "@/lib/api/requests";
-import { declineCooldownNotice } from "../requestViewModel";
+import {
+    declineCooldownNotice,
+    declineSavedPlayNotice,
+    isSavedPlay,
+    requestTitle,
+} from "../requestViewModel";
 import { DeclineReasonField } from "./DeclineReasonField";
 
 interface DeclineRequestDialogProps {
@@ -21,6 +26,10 @@ interface DeclineRequestDialogProps {
 export function DeclineRequestDialog(props: DeclineRequestDialogProps) {
     const [reason, setReason] = useState("");
     const { request } = props;
+    const notice =
+        request && isSavedPlay(request)
+            ? declineSavedPlayNotice(props.deniedCooldownDays)
+            : declineCooldownNotice(props.deniedCooldownDays);
     const confirm = () => {
         if (!request) return;
         props.onConfirm(request, reason.trim());
@@ -54,9 +63,10 @@ export function DeclineRequestDialog(props: DeclineRequestDialogProps) {
                 <p>
                     Decline{" "}
                     <span className="font-medium text-white">
-                        {request?.artistName} — {request?.albumTitle}
+                        {request?.artistName} —{" "}
+                        {request ? requestTitle(request) : ""}
                     </span>
-                    ? {declineCooldownNotice(props.deniedCooldownDays)}
+                    ? {notice}
                 </p>
                 <DeclineReasonField value={reason} onChange={setReason} />
             </div>

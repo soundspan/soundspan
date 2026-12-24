@@ -223,9 +223,7 @@ test("the page query maps scope to its endpoint and all to no status filter", as
         }),
     );
     await settle(() => state.calls.all.length > 0);
-    assert.deepEqual(state.calls.all, [
-        { status: undefined, limit: 25, offset: 25 },
-    ]);
+    assert.deepEqual(state.calls.all, [{ limit: 25, offset: 25 }]);
     await admin.unmount();
 
     const mine = await mountHook(() =>
