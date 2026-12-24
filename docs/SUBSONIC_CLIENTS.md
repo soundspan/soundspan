@@ -91,10 +91,10 @@ These notes come from the source code of Tempus 4.35.0, DSub2000 5.8.2 and Ultra
 | Client | Saves your position | Resume an episode you started elsewhere | Marks an episode finished |
 | --- | --- | --- | --- |
 | [Tempus](https://github.com/eddyizm/tempus) | Every 15 seconds and on pause | Open it from **Continue listening** on Home | When it plays to the end |
-| DSub2000 | On pause and stop | Open it from the show or from **Bookmarks** | When you pass 84% or the last 10 minutes, if the client knows a saved position |
+| DSub2000 | On pause and stop | Open it from the show or from **Bookmarks** | When you stop or skip after 84% of the episode or 10 minutes before its end, whichever is later. The client must know a saved position at least 10 seconds earlier |
 | Ultrasonic | Every 30 seconds and on pause, with **Save Bookmark on Pause** on | Open it from **Bookmarks** | At the end, with **Save Bookmark on Pause** and **Scrobble my plays** on |
 
-WARNING: Tempus and Ultrasonic start an episode at the beginning when you open it from the show. soundspan keeps your saved position for the first two minutes. After that, the new position replaces it.
+WARNING: Tempus and Ultrasonic start an episode at the beginning when you open it from the show. If your saved position is later than two minutes, soundspan keeps it for the first two minutes of playback. After that, the new position replaces it.
 
 - In Ultrasonic, keep **Clear Bookmark** off. With that setting, a skip also deletes your position.
 - DSub2000 sends nothing for an episode that you play from start to end without a pause. The web player then shows it as not played.
