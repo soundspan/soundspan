@@ -98,6 +98,8 @@ export function useProviderStatus(
         available,
         // Keep the mode during a recheck so the settings card does not flash.
         sharedAccount: !!userId && result.data?.sharedAccount === true,
+        // False until the first answer, including a failed one.
+        hasStatus: !!userId && result.data !== undefined,
         isStatusResolved: !isLoading && (!userId || !checking),
         checkedAt: result.dataUpdatedAt,
     };

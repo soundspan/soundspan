@@ -47,6 +47,11 @@ jest.mock("../tidalStreaming", () => ({
     tidalStreamingService: { getTrack: mockTidalGetTrack },
 }));
 
+const mockOpenListener = jest.fn();
+jest.mock("../tidalCredentials", () => ({
+    openTidalListener: (userId: string) => mockOpenListener(userId),
+}));
+
 const mockYtGetSong = jest.fn();
 jest.mock("../youtubeMusic", () => ({
     ytMusicService: { getSong: mockYtGetSong },
@@ -57,6 +62,7 @@ describe("remoteTrackMetadataResolver", () => {
         jest.clearAllMocks();
         mockTidalGetTrack.mockReset();
         mockYtGetSong.mockReset();
+        mockOpenListener.mockReset().mockImplementation(async (id) => id);
     });
 
     describe("hasPlaceholderRemoteTrackMetadata", () => {

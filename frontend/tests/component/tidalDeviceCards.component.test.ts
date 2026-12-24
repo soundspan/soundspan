@@ -21,11 +21,13 @@ const device = {
 const calls: number[] = [];
 let session = 0;
 let sharedAccount = false;
+let hasStatus = true;
 let reply: unknown;
 let poll: () => Promise<unknown>;
 beforeEach(() => {
     calls.length = 0;
     sharedAccount = false;
+    hasStatus = true;
     reply = device;
     poll = async () => ({ status: "pending", slowDown: true });
 });
@@ -57,6 +59,7 @@ mock.module("@/hooks/useTidalStatus", {
             isStatusResolved: true,
             available: false,
             sharedAccount,
+            hasStatus,
         }),
         useRefreshTidalStatus: () => () => {},
     },
@@ -158,6 +161,29 @@ test("the listener card is hidden while an admin shares the account", async (t) 
     sharedAccount = true;
     const hidden = await render(t, await card("listener", () => {}));
     assert.equal(hidden.textContent, "");
+});
+
+test("the listener card waits for the first status and then stays through a recheck", async (t) => {
+    const { createRoot } = await import("react-dom/client");
+    const node = document.createElement("div");
+    const root = createRoot(node);
+    t.after(async () => {
+        await React.act(async () => root.unmount());
+    });
+    const show = async () => {
+        const element = await card("listener", () => {});
+        await React.act(async () => root.render(element));
+        return node.textContent !== "";
+    };
+    hasStatus = false;
+    assert.equal(await show(), false);
+    hasStatus = true;
+    assert.equal(await show(), true);
+    hasStatus = false;
+    assert.equal(await show(), true);
+    hasStatus = true;
+    sharedAccount = true;
+    assert.equal(await show(), false);
 });
 
 async function sharingToggle(

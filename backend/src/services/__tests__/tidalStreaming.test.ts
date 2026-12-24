@@ -498,6 +498,7 @@ describe("tidal streaming service", () => {
             });
             expect(mockAxiosCreate).toHaveBeenCalledWith(
                 expect.objectContaining({
+                    maxRedirects: 0,
                     baseURL: "http://sidecar.test:9000",
                     timeout: 30000,
                     headers: { "Content-Type": "application/json" },

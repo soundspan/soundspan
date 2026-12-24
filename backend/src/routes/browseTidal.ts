@@ -1,6 +1,7 @@
 import type { Request, RequestHandler, Response } from "express";
 import type { z } from "zod";
 import { asyncHandler } from "../middleware/asyncHandler";
+import { openTidalListener } from "../services/tidalCredentials";
 import { hasTidalStatus } from "../services/tidalDeviceAuth";
 import { tidalStreamingService as tidal } from "../services/tidalStreaming";
 import {
@@ -174,6 +175,8 @@ export function tidalBrowse(kind: Kind): RequestHandler {
                     403,
                     "TIDAL integration is not enabled or not available",
                 );
+            if (!(await openTidalListener(userId)))
+                throw new TidalBrowseSessionError(403);
             const context = await tidal
                 .getBrowseContext(userId)
                 .catch((error: unknown) => {

@@ -51,6 +51,10 @@ jest.mock("../../services/youtubeMusic", () => ({
 }));
 
 const mockGetSystemSettings = jest.fn();
+jest.mock("../../services/tidalCredentials", () => ({
+    openTidalListener: async (userId: string) => userId,
+}));
+
 jest.mock("../../utils/systemSettings", () => ({
     getSystemSettings: (...args: unknown[]) => mockGetSystemSettings(...args),
 }));

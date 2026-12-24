@@ -87,6 +87,29 @@ describe("remote provider adapter table", () => {
         },
     );
 
+    it.each([
+        ["shared-tidal-account", "original", "LOSSLESS"],
+        ["shared-tidal-account", "medium", "HIGH"],
+        ["user-1", "original", "original"],
+    ])(
+        "streams a mapped song for %s at %s as %s",
+        async (listener, quality, tier) => {
+            mockTidalStream.mockResolvedValueOnce(null);
+            await remoteProviderAdapters.tidal.streamTrack({
+                userId: listener,
+                tidalTrackId: 42,
+                quality,
+            });
+            expect(mockTidalStream).toHaveBeenCalledWith(
+                listener,
+                42,
+                tier,
+                undefined,
+                undefined,
+            );
+        },
+    );
+
     it("routes Tidal operations to Tidal services", async () => {
         const adapter = remoteProviderAdapters.tidal;
         mockTidalStream.mockResolvedValueOnce(null);

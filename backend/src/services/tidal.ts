@@ -376,18 +376,13 @@ class TidalService {
 
     /**
      * Save a token that the sidecar renewed for the shared session. A download
-     * can renew the same sign-in first. The session is still valid in that case.
+     * or a new sign-in can save first. Their token stays in that case.
      */
     async saveSharedRefresh(
         creds: TidalCredentials,
         token: RefreshedToken,
-    ): Promise<boolean> {
-        if (await this.commitRefresh(creds, token)) return true;
-        const latest = await this.getCredentials();
-        return (
-            latest?.userId === creds.userId &&
-            latest.source.tidalRefreshToken === creds.source.tidalRefreshToken
-        );
+    ): Promise<void> {
+        await this.commitRefresh(creds, token);
     }
 
     // ── Auth flow ──────────────────────────────────────────────────

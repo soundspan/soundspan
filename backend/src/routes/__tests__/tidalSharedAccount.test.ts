@@ -7,10 +7,11 @@ let mockEnvelopes = 0;
 interface MockRow {
     [column: string]: unknown;
 }
-const mockRows: { system: MockRow; users: Map<string, MockRow> } = {
-    system: {},
-    users: new Map(),
-};
+const mockRows: {
+    system: MockRow;
+    users: Map<string, MockRow>;
+    unavailable: boolean;
+} = { system: {}, users: new Map(), unavailable: false };
 
 jest.mock("axios", () => ({ create: () => mockSidecar }));
 jest.mock("../../config", () => ({
@@ -63,7 +64,10 @@ jest.mock("../../utils/systemSettings", () => ({
 jest.mock("../../utils/db", () => ({
     prisma: {
         systemSettings: {
-            findUnique: async () => ({ ...mockRows.system }),
+            findUnique: async () => {
+                if (mockRows.unavailable) throw new Error("database offline");
+                return { ...mockRows.system };
+            },
             updateMany: async (query: { where: MockRow; data: MockRow }) => {
                 const { id: _id, ...expected } = query.where;
                 const current = Object.entries(expected).every(
@@ -97,6 +101,8 @@ import {
     applyTidalSharingSettings,
     restartSharedTidalSession,
 } from "../../services/tidalSharingSettings";
+import { resolveRemoteTrackMetadataForRequest } from "../../services/remoteTrackMetadataResolver";
+import { clearTidalSharingCache } from "../../services/tidalSharing";
 import { tidalStreamingService } from "../../services/tidalStreaming";
 import { encrypt } from "../../utils/encryption";
 import { _resetTidalBrowseCache, tidalBrowse } from "../browseTidal";
@@ -179,6 +185,8 @@ async function sidecarGet(url: string, options?: { params?: URLSearchParams }) {
             },
         };
     const { account } = requireSession(listener);
+    if (url.startsWith("/user/track/"))
+        return { data: { title: "Real title" } };
     if (url.startsWith("/user/browse/home"))
         return {
             data: { shelves: [] },
@@ -255,6 +263,7 @@ describe("shared TIDAL account", () => {
         mockSidecar.get.mockReset().mockImplementation(sidecarGet);
         mockSidecar.post.mockReset().mockImplementation(sidecarPost);
         refreshedToken = null;
+        mockRows.unavailable = false;
         mockRows.system = {
             tidalEnabled: true,
             tidalStreamingUseInstanceAccount: false,
@@ -389,13 +398,42 @@ describe("shared TIDAL account", () => {
         expect((await as("guest").info()).body.quality).toBe(tier);
     });
 
+    it("opens the shared session for a first browse or metadata request", async () => {
+        expect((await as("guest").browse()).statusCode).toBe(200);
+        await restartSharedTidalSession();
+        const metadata = await resolveRemoteTrackMetadataForRequest({
+            provider: "tidal",
+            tidalId: 5,
+            userId: "guest",
+            metadata: {},
+        });
+        expect(metadata.title).toBe("Real title");
+    });
+
+    it.each([true, false])(
+        "rejects requests while the sharing mode cannot be read (%s)",
+        async (shared) => {
+            linkPersonalAccount("linked");
+            await setSharing(shared);
+            await as("linked").search();
+            const searches = () =>
+                mockSidecar.post.mock.calls.filter(([url]) =>
+                    url.startsWith("/user/search"),
+                ).length;
+            const before = searches();
+            clearTidalSharingCache();
+            mockRows.unavailable = true;
+            expect((await as("linked").search()).statusCode).toBe(500);
+            expect((await as("linked").status()).statusCode).toBe(500);
+            expect(searches()).toBe(before);
+        },
+    );
+
     it("binds shared browse results to the current admin sign-in", async () => {
-        await as("guest").status();
         const before = await tidalStreamingService.getBrowseContext("guest");
         expect((await as("guest").browse()).statusCode).toBe(200);
         signInAdmin({ account: "second-account" });
         await restartSharedTidalSession();
-        await as("guest").status();
         const after = await tidalStreamingService.getBrowseContext("guest");
         expect(after?.listener).toBe(SHARED);
         expect(after?.scope).not.toBe(before?.scope);
@@ -457,6 +495,33 @@ describe("shared TIDAL account", () => {
         expect(mockRows.system.tidalAccessToken).toContain(
             Buffer.from("renewed-access").toString("base64"),
         );
+    });
+
+    it.each([null, "renewed-access"])(
+        "removes a session that another server replaced during its restore (%s)",
+        async (renewed) => {
+            refreshedToken = renewed;
+            mockSidecar.post.mockImplementationOnce(async (url, body) => {
+                // Another API process saves a new sign-in and clears the session.
+                signInAdmin({ account: "second-account" });
+                sessions.delete(SHARED);
+                return sidecarPost(url, body);
+            });
+            expect((await as("guest").status()).body.authenticated).toBe(false);
+            expect(sessions.has(SHARED)).toBe(false);
+            refreshedToken = null;
+            expect((await as("guest").search()).statusCode).toBe(200);
+            expect(sessions.get(SHARED)?.account).toBe("second-account");
+        },
+    );
+
+    it("does not keep a session that opens after sharing ends elsewhere", async () => {
+        mockSidecar.post.mockImplementationOnce(async (url, body) => {
+            mockRows.system.tidalStreamingUseInstanceAccount = false;
+            return sidecarPost(url, body);
+        });
+        expect((await as("guest").status()).body.authenticated).toBe(false);
+        expect(sessions.has(SHARED)).toBe(false);
     });
 
     it.each([

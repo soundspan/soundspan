@@ -32,7 +32,6 @@ export function sharesTidalAccount(
     );
 }
 
-let lastConfirmed = false;
 const loadSharing = cachedSingleflight(async () => {
     const settings = await prisma.systemSettings.findUnique({
         where: { id: "default" },
@@ -41,14 +40,17 @@ const loadSharing = cachedSingleflight(async () => {
     return sharesTidalAccount(settings);
 }, SHARING_CACHE_TTL_MS);
 
-/** Read the sharing mode. A failed lookup keeps the last confirmed mode. */
+/**
+ * Read the sharing mode. A failed lookup throws, because a guess could put the
+ * request on the wrong account.
+ */
 export async function isTidalShared(): Promise<boolean> {
     try {
-        lastConfirmed = await loadSharing();
+        return await loadSharing();
     } catch {
         log.warn("Could not read the TIDAL sharing mode");
+        throw new Error("TIDAL sharing mode is unavailable");
     }
-    return lastConfirmed;
 }
 
 /** Read the sharing mode again on the next request. */

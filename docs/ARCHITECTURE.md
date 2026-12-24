@@ -281,7 +281,9 @@ read. Sign-in requests for a personal account answer 409.
 The backend decrypts the admin tokens only to send them to the sidecar, with
 `tidalUserId` as `expected_user_id`. The status route reports `sharedAccount`
 and availability flags without the account. A renewed access token is saved
-only while the sign-in it came from is current. Browse results are cached once
+only while the sign-in it came from is current. After a restore the backend
+compares the saved sign-in with the one it sent and clears the session if
+another process changed it. A failed lookup of the mode rejects the request. Browse results are cached once
 for all listeners under a revision of the admin sign-in. Each read checks the
 mode and the sign-in in one database snapshot.
 

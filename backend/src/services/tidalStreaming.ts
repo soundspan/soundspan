@@ -342,6 +342,8 @@ class TidalStreamingService {
 
         this.client = axios.create({
             baseURL: this.sidecarUrl,
+            // Requests carry credentials. Never forward them to another host.
+            maxRedirects: 0,
             timeout: SIDECAR_TIMEOUT_MS,
             headers: {
                 "Content-Type": "application/json",
@@ -966,14 +968,12 @@ class TidalStreamingService {
 
     /** Read the TIDAL tier. The shared account follows the listener's Playback quality. */
     async getUserPreferredQuality(userId: string): Promise<string> {
-        const shared = await isTidalShared();
-        if (TidalStreamingService.QUALITY_CACHE_TTL_MS > 0) {
+        try {
+            const shared = await isTidalShared();
             const cached = this.qualityCache.get(userId);
             if (cached?.shared === shared && cached.expiresAt > Date.now()) {
                 return cached.quality;
             }
-        }
-        try {
             const quality = await this.loadPreferredQuality(userId, shared);
             if (TidalStreamingService.QUALITY_CACHE_TTL_MS > 0) {
                 this.qualityCache.set(userId, {

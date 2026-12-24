@@ -10,6 +10,7 @@ after(() => GlobalRegistrator.unregister());
 
 const user = { id: "admin", role: "admin" };
 const refresh = mock.fn();
+let saveCache: () => Promise<unknown> = async () => ({});
 const saved = {
     tidalEnabled: true,
     tidalStreamingUseInstanceAccount: false,
@@ -30,7 +31,7 @@ mock.module("@/lib/api", {
             getSystemSettings: async () => saved,
             getSettings: async () => ({ maxCacheSizeMb: 1 }),
             updateSystemSettings: async () => ({}),
-            updateSettings: async () => ({}),
+            updateSettings: () => saveCache(),
         },
     },
 });
@@ -62,4 +63,18 @@ test("saving the sharing mode refreshes this browser's TIDAL status", async (t) 
     assert.equal(refresh.mock.callCount(), 0);
     await save({ tidalStreamingUseInstanceAccount: true });
     assert.equal(refresh.mock.callCount(), 1);
+    saveCache = async () => {
+        throw new Error("offline");
+    };
+    await React.act(async () => {
+        assert.ok(form?.systemSettings);
+        await assert.rejects(
+            form.saveSystemSettings({
+                ...form.systemSettings,
+                tidalStreamingUseInstanceAccount: false,
+            }),
+        );
+    });
+    // The server already changed the mode, although the cache size failed.
+    assert.equal(refresh.mock.callCount(), 2);
 });

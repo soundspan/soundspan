@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import {
     DeviceAuthLinkPanel,
     SettingsRow,
@@ -24,7 +25,12 @@ interface TidalStreamingCardProps {
  */
 export function TidalStreamingCard(props: TidalStreamingCardProps) {
     const connection = useTidalStatus();
-    if (connection.sharedAccount) return null;
+    const { sharedAccount, hasStatus } = connection;
+    // Wait for the first status. Then keep the card, because a sign-in clears
+    // the status and must not discard its own result.
+    const [revealed, setRevealed] = useState(false);
+    if (!revealed && hasStatus && !sharedAccount) setRevealed(true);
+    if (!revealed || sharedAccount) return null;
     return (
         <ListenerCard
             key={connection.userId}

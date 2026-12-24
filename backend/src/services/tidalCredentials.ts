@@ -75,6 +75,13 @@ export async function openSharedTidalSession(): Promise<string | null> {
         : null;
 }
 
+/** Return the session key for this listener. Open the shared session first while it is in use. */
+export async function openTidalListener(
+    userId: string,
+): Promise<string | null> {
+    return (await isTidalShared()) ? openSharedTidalSession() : userId;
+}
+
 /**
  * Apply a changed sharing mode or admin sign-in. Pending shared reads stop and
  * the next request opens a session with the saved account.

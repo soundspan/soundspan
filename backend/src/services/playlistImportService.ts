@@ -21,7 +21,6 @@ import { readYtLibrary } from "./youtubeMusicCredentials";
 import { spotifyService } from "./spotify";
 import { deezerService } from "./deezer";
 import { ytMusicService } from "./youtubeMusic";
-import { openSharedTidalSession } from "./tidalCredentials";
 import { isTidalShared } from "./tidalSharing";
 import { tidalStreamingService } from "./tidalStreaming";
 import { trackMappingService } from "./trackMappingService";
@@ -258,12 +257,14 @@ class PlaylistImportService {
     }
 
     /**
-     * Fetch track metadata from the source URL.
+     * Fetch track metadata from the source URL. Pass the TIDAL session of the
+     * import so that retrieval and matching use the same account.
      */
     async fetchSourceTracks(
         source: SourceType,
         sourceId: string,
         userId?: string,
+        tidalListener?: string | null,
     ): Promise<{ name: string; tracks: ImportTrackMeta[] }> {
         if (source === "spotify") {
             const playlist = await spotifyService.getPlaylist(sourceId);
@@ -305,7 +306,10 @@ class PlaylistImportService {
         }
 
         if (source === "tidal") {
-            const listener = userId ? await this.connectTidal(userId) : null;
+            const listener =
+                tidalListener === undefined && userId
+                    ? await this.connectTidal(userId)
+                    : (tidalListener ?? null);
             return remoteProviderAdapters.tidal.fetchPlaylist({
                 sourceId,
                 userId: listener ?? userId,
@@ -420,18 +424,17 @@ class PlaylistImportService {
         const parsed = this.parseSourceUrl(sourceUrl);
         if (!parsed) throw new Error("Unsupported playlist URL");
 
+        const tidalListener = await this.connectTidal(userId);
         const { name, tracks } = await this.fetchSourceTracks(
             parsed.source,
             parsed.id,
             userId,
+            tidalListener,
         );
 
         validateTrackBatch(tracks, MATCH_BATCH_CONCURRENCY);
         // Fetch local library for matching
         const localCandidates = await this.getLocalLibraryCandidates();
-
-        // Check Tidal auth
-        const tidalListener = await this.connectTidal(userId);
 
         const resolved = await this.resolveTracks(
             tracks,
@@ -914,7 +917,11 @@ class PlaylistImportService {
     /** Open the session that serves this listener. Return its key, or null without TIDAL. */
     private async connectTidal(userId: string): Promise<string | null> {
         try {
-            if (await isTidalShared()) return await openSharedTidalSession();
+            if (await isTidalShared()) {
+                const { openSharedTidalSession } =
+                    await import("./tidalCredentials");
+                return await openSharedTidalSession();
+            }
             const settings = await prisma.userSettings.findUnique({
                 where: { userId },
                 select: { tidalOAuthJson: true },

@@ -2,6 +2,7 @@ process.env.SETTINGS_ENCRYPTION_KEY =
     process.env.SETTINGS_ENCRYPTION_KEY || "12345678901234567890123456789012";
 
 const mockPrisma = {
+    systemSettings: { findUnique: jest.fn() },
     $transaction: jest.fn(),
     track: {
         findMany: jest.fn(),
@@ -314,10 +315,9 @@ describe("PlaylistImportService", () => {
     });
 
     describe("shared TIDAL account", () => {
-        const systemSettings = { findUnique: jest.fn() };
+        const { systemSettings } = mockPrisma;
 
         beforeEach(() => {
-            Object.assign(mockPrisma, { systemSettings });
             systemSettings.findUnique.mockResolvedValue({
                 tidalEnabled: true,
                 tidalStreamingUseInstanceAccount: true,
@@ -352,6 +352,31 @@ describe("PlaylistImportService", () => {
             expect(
                 mockTidalStreamingService.restoreOAuth,
             ).not.toHaveBeenCalled();
+        });
+
+        it("keeps one account when sharing changes during an import", async () => {
+            mockOpenSharedSession.mockResolvedValue("shared-tidal-account");
+            mockSpotifyService.parseUrl.mockReturnValue(null);
+            mockTidalStreamingService.getBrowsePlaylist.mockImplementationOnce(
+                async () => {
+                    systemSettings.findUnique.mockResolvedValue(null);
+                    clearTidalSharingCache();
+                    return {
+                        title: "Mine",
+                        tracks: [{ title: "Song", artist: "Artist" }],
+                    };
+                },
+            );
+            mockTidalStreamingService.findMatchesForAlbum.mockResolvedValueOnce(
+                [null],
+            );
+            await playlistImportService.previewImport(
+                "guest",
+                "https://tidal.com/playlist/0a1b",
+            );
+            expect(
+                mockTidalStreamingService.findMatchesForAlbum,
+            ).toHaveBeenCalledWith("shared-tidal-account", expect.any(Array));
         });
 
         it("reads the public playlist when the shared session is down", async () => {

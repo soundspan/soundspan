@@ -193,6 +193,12 @@ export function useSystemSettings() {
 
             // Save system settings
             await api.updateSystemSettings(settingsToSave);
+            // The next request can fail. This change is already in effect.
+            const tidalChanged = tidalAccessChanged(
+                originalSettings,
+                settingsToSave,
+            );
+            if (tidalChanged) refreshTidalStatus();
 
             // Also save user cache setting
             await api.updateSettings({
@@ -227,10 +233,7 @@ export function useSystemSettings() {
             ) {
                 changed.push("Audiobookshelf");
             }
-            if (tidalAccessChanged(originalSettings, settingsToSave)) {
-                changed.push("TIDAL");
-                refreshTidalStatus();
-            }
+            if (tidalChanged) changed.push("TIDAL");
 
             setChangedServices(changed);
             setOriginalSettings(settingsToSave);

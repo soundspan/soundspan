@@ -34,6 +34,7 @@ jest.mock("../../services/tidalStreaming", () => ({
 }));
 
 const prisma = {
+    systemSettings: { findUnique: async () => null },
     userSettings: {
         findUnique: jest.fn(),
         upsert: jest.fn(),

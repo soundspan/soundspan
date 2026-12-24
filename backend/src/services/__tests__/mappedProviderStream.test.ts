@@ -15,6 +15,7 @@ const mockDrop = jest.fn();
 
 jest.mock("../../utils/db", () => ({
     prisma: {
+        systemSettings: { findUnique: async () => null },
         userSettings: {
             findUnique: mockListener,
             update: mockDrop,
