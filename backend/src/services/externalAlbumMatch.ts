@@ -4,7 +4,7 @@ import {
     pickCertainAlbumMatch,
     type RemoteAlbumMbidCandidate,
     stripNarrowEdition,
-    withPlainDashes,
+    withPlainLabels,
 } from "./remoteAlbumMbidMatch";
 import {
     isCreditedTo,
@@ -39,7 +39,9 @@ async function findReleaseGroup({
     kind,
 }: ExternalAlbumQuery): Promise<string | null> {
     // MusicBrainz files editions under one release group with the plain title.
-    const titles = new Set([title, stripNarrowEdition(withPlainDashes(title))]);
+    const plain = withPlainLabels(title.trim());
+    const short = stripNarrowEdition(plain);
+    const titles = short === plain ? [title] : [title, short];
     const candidates: RemoteAlbumMbidCandidate[] = [];
     for (const wanted of titles) {
         candidates.push(

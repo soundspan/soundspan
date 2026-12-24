@@ -45,9 +45,10 @@ function hasInOrder(text: string[], wanted: string[]): boolean {
     return next === wanted.length;
 }
 
-/** Report a number or a letter that counts versions, such as "2" in "Take 2". */
-const isCounter = (word = ""): boolean =>
-    /^(?:\d+|[a-z])$/.test(word) && !isDate(word);
+const COUNTER =
+    /^(?:\d+(?:st|nd|rd|th)?|[a-z]|[ivx]+|one|two|three|four|five|six|seven|eight|nine|ten|first|second|third)$/;
+/** Report a word that counts versions, such as "2" in "Take 2" or "II". */
+const isCounter = (word = ""): boolean => COUNTER.test(word) && !isDate(word);
 
 /** Report whether every phrase of a comment stands in the labels as a whole. */
 function hasSamePhrases(comment: string, labels: string[]): boolean {

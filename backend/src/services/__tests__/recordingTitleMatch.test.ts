@@ -44,6 +44,7 @@ describe("isWantedRecording", () => {
         ["Hurt (Demo)", recording("Hurt", "demo")],
         ["Hurt (Part 1, Take 2)", recording("Hurt", "part 1, take 2")],
         ["Hurt (Part 2)", recording("Hurt (Part 2)", "part 2, 2011 remaster")],
+        ["Hurt (Part II)", recording("Hurt", "part II")],
         ["You (Drive Me) Crazy", recording("You (Drive Me) Crazy")],
         ['Hurt (12" Mix)', recording("Hurt", '12" mix')],
         [
@@ -154,6 +155,9 @@ describe("isWantedRecording", () => {
         ["Hurt (Part 2)", recording("Hurt (Part 2)", "version 2")],
         ["Hurt (Part 2)", recording("Hurt (Part 2)", "version: 2")],
         ["Hurt (Part 2)", recording("Hurt (Part 2)", "version (2)")],
+        ["Hurt (Part II)", recording("Hurt (Part II)", "version II")],
+        ["Hurt (Part Two)", recording("Hurt (Part Two)", "version: two")],
+        ["Hurt (2nd Mix)", recording("Hurt (2nd Mix)", "2nd version")],
         ["Hurt (Mix A)", recording("Hurt (Mix A)", "version A")],
         [
             "Hurt (Version 1, Take 2)",

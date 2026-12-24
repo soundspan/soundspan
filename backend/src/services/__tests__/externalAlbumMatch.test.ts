@@ -43,23 +43,23 @@ describe("matchExternalAlbum", () => {
         ).resolves.toEqual({ rgMbid: RG, inLibrary: true });
     });
 
-    it.each(["In Rainbows (Deluxe Edition)", "In Rainbows – Deluxe Edition"])(
-        "finds %s under its plain title",
-        async (title) => {
-            mockSearchReleaseGroups.mockImplementation(async (asked: string) =>
-                asked === "In Rainbows"
-                    ? [group("In Rainbows", "Radiohead")]
-                    : [],
-            );
+    it.each([
+        "In Rainbows (Deluxe Edition)",
+        "In Rainbows – Deluxe Edition",
+        "In Rainbows (Deluxe Edition, 2011 Remaster)",
+        "In Rainbows - Remastered / Expanded",
+    ])("finds %s under its plain title", async (title) => {
+        mockSearchReleaseGroups.mockImplementation(async (asked: string) =>
+            asked === "In Rainbows" ? [group("In Rainbows", "Radiohead")] : [],
+        );
 
-            await expect(
-                matchExternalAlbum({
-                    title,
-                    artist: "Radiohead",
-                }),
-            ).resolves.toEqual({ rgMbid: RG, inLibrary: false });
-        },
-    );
+        await expect(
+            matchExternalAlbum({
+                title,
+                artist: "Radiohead",
+            }),
+        ).resolves.toEqual({ rgMbid: RG, inLibrary: false });
+    });
 
     it("accepts a group that only the plain title finds with a good score", async () => {
         const found = group("In Rainbows", "Radiohead");
@@ -73,6 +73,18 @@ describe("matchExternalAlbum", () => {
                 artist: "Radiohead",
             }),
         ).resolves.toMatchObject({ rgMbid: RG });
+    });
+
+    it("asks once for a title without an edition", async () => {
+        mockSearchReleaseGroups.mockResolvedValue([]);
+
+        await expect(
+            matchExternalAlbum({
+                title: "Hello, Goodbye (Live, 2011 Remaster)",
+                artist: "Radiohead",
+            }),
+        ).resolves.toBeNull();
+        expect(mockSearchReleaseGroups).toHaveBeenCalledTimes(1);
     });
 
     it("keeps concerts of different dates apart", async () => {

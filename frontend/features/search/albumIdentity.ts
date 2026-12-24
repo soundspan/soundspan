@@ -5,7 +5,8 @@ const EDITION_WORD =
 const MAX_LABELS = 3;
 
 function isEditionLabel(label: string): boolean {
-    const words = label.trim().split(/\s+/);
+    // "Deluxe Edition, 2011 Remaster" names two editions.
+    const words = label.split(/[\s,;/]+/).filter(Boolean);
     return (
         words.every((word) => EDITION_WORD.test(word)) &&
         words.some((word) => !/^\d/.test(word))

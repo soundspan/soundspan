@@ -345,6 +345,8 @@ test("joins editions of an album and keeps live albums apart", () => {
                 album("tidal", "Record", { year: 1997 }),
                 album("tidal", "Record - 25th Anniversary Edition"),
                 album("tidal", "Record – Deluxe Edition"),
+                album("tidal", "Record (Deluxe Edition, 2011 Remaster)"),
+                album("tidal", "Record (Live, 2011 Remaster)"),
             ]),
         ],
         "query",
@@ -355,6 +357,7 @@ test("joins editions of an album and keeps live albums apart", () => {
         [
             ["Record", "cover", 1997],
             ["Record (Live)", null, null],
+            ["Record (Live, 2011 Remaster)", null, null],
         ],
     );
 });
