@@ -43,6 +43,8 @@ describe("isWantedRecording", () => {
         ["Hurt (Live 2/18/1995)", recording("Hurt", "live, 02/18/1995")],
         ["Hurt (Demo)", recording("Hurt", "demo")],
         ["Hurt (Part 1, Take 2)", recording("Hurt", "part 1, take 2")],
+        ["Hurt (Part 2)", recording("Hurt (Part 2)", "part 2, 2011 remaster")],
+        ["You (Drive Me) Crazy", recording("You (Drive Me) Crazy")],
         [
             "Hurt (Part 1, Take 2)",
             recording("Hurt (Part 1, Take 2)", "stereo, take 2"),
@@ -148,6 +150,8 @@ describe("isWantedRecording", () => {
             recording("Hurt (Part 1, Take 2)", "part 2, take 1"),
         ],
         ["Hurt (Part 1, Take 2)", recording("Hurt (Part 1, Take 2)", "part 2")],
+        ["Hurt (Part 2)", recording("Hurt (Part 2)", "version 2")],
+        ["Hurt (Mix A)", recording("Hurt (Mix A)", "version A")],
         [
             "Hurt (Version 1, Take 2)",
             recording("Hurt (Version 1, Take 2)", "stereo, version 2"),

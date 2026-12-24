@@ -204,13 +204,20 @@ describe("musicBrainzService", () => {
         const recordings = [{ title: "Hurt Me" }, { title: "Hurt" }];
         mockHttpGet.mockResolvedValue({ data: { recordings } });
 
-        for (const title of ["Hurt (2011 Remaster)", "Hurt - Live at Omaha"]) {
+        for (const [title, phrases] of [
+            ["Hurt", '"Hurt"'],
+            ["Hurt - Live", '"Hurt" OR "Hurt \\- Live"'],
+            [
+                "You (Drive Me) Crazy",
+                '"You Crazy" OR "You \\(Drive Me\\) Crazy"',
+            ],
+        ]) {
             await expect(
                 musicBrainzService.searchRecordingsInGroup("rg-1", title),
             ).resolves.toEqual(recordings);
             expect(mockHttpGet).toHaveBeenLastCalledWith("/recording", {
                 params: {
-                    query: 'recording:"Hurt" AND rgid:rg-1 AND video:false',
+                    query: `recording:(${phrases}) AND rgid:rg-1 AND video:false`,
                     limit: 25,
                     fmt: "json",
                 },

@@ -40,15 +40,22 @@ function hasInOrder(text: string[], wanted: string[]): boolean {
     return next === wanted.length;
 }
 
+/** Report a number or a letter that counts versions, such as "2" in "Take 2". */
+const isCounter = (word = ""): boolean =>
+    /^(?:\d+|[a-z])$/.test(word) && !isDate(word);
+
 /** Report whether every phrase of a comment stands in the labels as a whole. */
 function hasSamePhrases(comment: string, labels: string[]): boolean {
-    const isLabel = (word: string) => labels.includes(word);
-    const known = ` ${labels.filter((word) => !FILLER.test(word)).join(" ")} `;
+    const keep = (words: string[]) =>
+        words.filter((word) => !FILLER.test(word));
+    const known = ` ${keep(labels).join(" ")} `;
     return withFixedDates(comment)
         .split(/[,;:()[\]/|•]+/)
         .map((phrase) =>
-            wordsOf(phrase).filter(
-                (word) => isLabel(word) && !FILLER.test(word),
+            // A usual word matters only when it names what a number counts.
+            keep(wordsOf(phrase)).filter(
+                (word, at, words) =>
+                    labels.includes(word) || isCounter(words[at + 1]),
             ),
         )
         .every(

@@ -357,13 +357,15 @@ class MusicBrainzService {
         rgMbid: string,
         title: string,
     ): Promise<unknown[]> {
-        const phrase = this.escapeLucene(
-            this.normalizeForSearch(songNameOf(title)) || title,
-        );
+        // Brackets can hold a version, or a part of the name: You (Drive Me) Crazy.
+        const names = [this.normalizeForSearch(songNameOf(title)), title];
+        const phrases = [...new Set(names.filter(Boolean))]
+            .map((name) => `"${this.escapeLucene(name)}"`)
+            .join(" OR ");
         // A bonus video does not bring the song.
-        const query = `recording:"${phrase}" AND rgid:${rgMbid} AND video:false`;
+        const query = `recording:(${phrases}) AND rgid:${rgMbid} AND video:false`;
         return this.cachedArrayRequest<unknown>(
-            `mb:search:audio-in-group:${rgMbid}:${phrase}`,
+            `mb:search:audio-in-group:${rgMbid}:${phrases}`,
             async () => {
                 const response = await this.client.get("/recording", {
                     params: { query, limit: 25, fmt: "json" },
