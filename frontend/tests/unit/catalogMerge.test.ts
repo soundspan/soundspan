@@ -123,6 +123,27 @@ test("a later page adds facts and new rows without moving shown rows", () => {
     assert.equal(after[1].tidalTrackId, 2);
 });
 
+test("a catalog without results does not start the ranking window", () => {
+    const rows = mergeCatalogSongs(
+        [
+            arrival("tidal", []),
+            arrival(
+                "deezer",
+                [song("deezer", "Other")],
+                ARRIVAL_WINDOW_MS - 50,
+            ),
+            arrival(
+                "youtube",
+                [song("youtube", "Wanted")],
+                ARRIVAL_WINDOW_MS + 80,
+            ),
+        ],
+        "Wanted",
+    );
+
+    assert.deepEqual(names(rows), ["Wanted", "Other"]);
+});
+
 test("a second page that arrives at once still goes below the first", () => {
     const rows = mergeCatalogSongs(
         [

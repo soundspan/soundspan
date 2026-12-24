@@ -18,6 +18,7 @@ const state = {
     tidalAvailable: true,
     tidalStatusFails: false,
     youtubeAvailable: false,
+    tidalAnswer: Promise.resolve() as Promise<void>,
     serviceOrder: ["tidal", "ytmusic"],
     matchRequests: [] as string[],
     userId: "listener",
@@ -98,6 +99,7 @@ mock.module("@/lib/api", {
             }),
             matchTidalBatch: async () => {
                 state.matchRequests.push("tidal");
+                await state.tidalAnswer;
                 return { matches: state.tidalMatches };
             },
             matchYtMusicBatch: async (
@@ -227,6 +229,7 @@ beforeEach(() => {
     state.matchRequests.length = 0;
     state.userId = "listener";
     state.youtubeAvailable = false;
+    state.tidalAnswer = Promise.resolve();
 });
 
 async function render(element: React.ReactElement): Promise<{
@@ -439,6 +442,37 @@ test("another listener on this device gets matches of their own", async () => {
         false,
     );
     second.unmount();
+});
+
+test("no service is asked for a song of a listener who signed out", async (t) => {
+    // Earlier tests left a recent "YouTube Music is off" answer in the cache.
+    t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 240_000 });
+    let answer = () => {};
+    state.tidalAnswer = new Promise((resolve) => (answer = resolve));
+    state.youtubeAvailable = true;
+    const { DiscoverTracksList } =
+        await import("../../features/search/components/DiscoverTracksList");
+    const { searchMatchStore } = await import("../../lib/searchMatchStore");
+    const { unmount } = await render(
+        React.createElement(DiscoverTracksList, {
+            tracks: [
+                {
+                    type: "track" as const,
+                    name: "Signed Out Song",
+                    artist: "Artist",
+                },
+            ],
+        }),
+    );
+    assert.deepEqual(state.matchRequests, ["tidal"]);
+    unmount();
+
+    await React.act(async () => {
+        searchMatchStore.clear();
+        answer();
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    });
+    assert.deepEqual(state.matchRequests, ["tidal"]);
 });
 
 test("the preferred service is asked for a song that only the other one listed", async () => {
