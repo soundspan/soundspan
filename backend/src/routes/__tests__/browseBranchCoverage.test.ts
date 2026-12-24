@@ -148,6 +148,7 @@ describe("browse branch coverage", () => {
         tidalStreamingService.isEnabled.mockResolvedValue(true);
         tidalStreamingService.isAvailable.mockResolvedValue(true);
         tidalStreamingService.getBrowseContext.mockResolvedValue({
+            listener: "user-1",
             quality: "HIGH",
             scope: "fixture",
         });

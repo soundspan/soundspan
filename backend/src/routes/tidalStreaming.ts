@@ -62,6 +62,8 @@ function checkAccess(res: Response, signal?: AbortSignal, setup = false) {
         if (closed()) return false;
         if (access === "disabled")
             sendRouteError(res, 404, "TIDAL streaming is not enabled");
+        if (access === "shared")
+            sendRouteError(res, 409, "TIDAL uses the server's shared account");
         if (access === "unavailable") unavailable(res);
         return access === "ready";
     };
@@ -134,6 +136,9 @@ function isTidalCredential(value: string) {
  *                   type: boolean
  *                 credentialsConfigured:
  *                   type: boolean
+ *                 sharedAccount:
+ *                   type: boolean
+ *                   description: True while every user streams through the admin TIDAL account
  *       401:
  *         description: Not authenticated
  */
@@ -187,6 +192,8 @@ router.get(
  *         description: Not authenticated
  *       404:
  *         description: TIDAL streaming is not enabled
+ *       409:
+ *         description: Personal sign-in is off while an admin shares the TIDAL account
  *       503:
  *         description: TIDAL service is not available
  */
@@ -246,6 +253,8 @@ router.post(
  *         description: Not authenticated
  *       404:
  *         description: TIDAL streaming is not enabled
+ *       409:
+ *         description: Personal sign-in is off while an admin shares the TIDAL account
  *       503:
  *         description: TIDAL service is not available
  */
@@ -317,6 +326,8 @@ router.post(
  *         description: Not authenticated
  *       404:
  *         description: TIDAL streaming is not enabled
+ *       409:
+ *         description: Personal sign-in is off while an admin shares the TIDAL account
  *       503:
  *         description: TIDAL service is not available
  */
@@ -439,9 +450,9 @@ router.post(
             const result = await readTidalSession(
                 userId,
                 checkAccess(res),
-                async () => ({
+                async (_current, _retired, listener) => ({
                     data: await tidalStreamingService.search(
-                        userId,
+                        listener,
                         parsed.data.query,
                     ),
                 }),
@@ -545,9 +556,9 @@ router.post(
             const result = await readTidalSession(
                 userId,
                 checkAccess(res),
-                async () => ({
+                async (_current, _retired, listener) => ({
                     match: await tidalStreamingService.findMatchForTrack(
-                        userId,
+                        listener,
                         artist,
                         title,
                         albumTitle,
@@ -632,9 +643,9 @@ router.post(
             const matches = await readTidalSession(
                 userId,
                 checkAccess(res),
-                () =>
+                (_current, _retired, listener) =>
                     tidalStreamingService.findMatchesForAlbum(
-                        userId,
+                        listener,
                         tracks,
                         checkTidalTransport,
                     ),
@@ -687,13 +698,17 @@ function readTrackRequest(
 
 function requestStream<T>(
     track: NonNullable<ReturnType<typeof readTrackRequest>>,
-    load: (quality: string, retired: AbortSignal) => Promise<T>,
+    load: (
+        listener: string,
+        quality: string,
+        retired: AbortSignal,
+    ) => Promise<T>,
     discard?: (value: T) => void,
 ) {
     return readTidalSession(
         track.userId,
         track.ready,
-        async (current, retired) => {
+        async (current, retired, listener) => {
             if (track.signal?.aborted) return null;
             const quality =
                 track.quality ||
@@ -701,7 +716,7 @@ function requestStream<T>(
                     track.userId,
                 ));
             if (!current() || track.signal?.aborted) return null;
-            return load(quality, retired);
+            return load(listener, quality, retired);
         },
         discard,
     );
@@ -793,13 +808,15 @@ router.get(
         try {
             const track = readTrackRequest(req, res, signal);
             if (!track) return;
-            const info = await requestStream(track, (quality, retired) =>
-                tidalStreamingService.getStreamInfo(
-                    track.userId,
-                    track.trackId,
-                    quality,
-                    AbortSignal.any([signal, retired]),
-                ),
+            const info = await requestStream(
+                track,
+                (listener, quality, retired) =>
+                    tidalStreamingService.getStreamInfo(
+                        listener,
+                        track.trackId,
+                        quality,
+                        AbortSignal.any([signal, retired]),
+                    ),
             );
             if (signal.aborted || res.destroyed || res.writableEnded) return;
             if (!info) return disconnected(res);
@@ -870,9 +887,9 @@ router.get(
             if (!track) return;
             const stream = await requestStream(
                 track,
-                (quality) =>
+                (listener, quality) =>
                     tidalStreamingService.getStreamProxy(
-                        track.userId,
+                        listener,
                         track.trackId,
                         quality,
                         req.headers.range,

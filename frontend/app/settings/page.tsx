@@ -17,6 +17,7 @@ import { AccountSection } from "@/features/settings/components/sections/AccountS
 import { SignInSecuritySection } from "@/features/settings/components/sections/SignInSecuritySection";
 import { SocialSection } from "@/features/settings/components/sections/SocialSection";
 import { PlaybackSection } from "@/features/settings/components/sections/PlaybackSection";
+import { useTidalStatus } from "@/hooks/useTidalStatus";
 import { IntegrationsSection } from "@/features/settings/components/sections/IntegrationsSection";
 
 // Define sidebar items
@@ -121,6 +122,7 @@ function PreferenceSections({
     updateSettings: updateUserSettings,
     loadSettings,
 }: Pick<Editor, "updateSettings" | "settings"> & Pick<Source, "loadSettings">) {
+    const { sharedAccount } = useTidalStatus();
     return (
         <>
             {/* Account (includes Subsonic app password) */}
@@ -154,9 +156,10 @@ function PreferenceSections({
                 onLoudnessModeChange={(mode) =>
                     updateUserSettings({ loudnessMode: mode })
                 }
+                tidalShared={sharedAccount}
             />
 
-            {/* Integrations (YouTube Music + TIDAL — visible to all users) */}
+            {/* Integrations (YouTube Music, and TIDAL unless an admin shares it) */}
             <IntegrationsSection
                 settings={userSettings}
                 onUpdate={updateUserSettings}

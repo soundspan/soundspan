@@ -5,6 +5,7 @@ import { api } from "@/lib/api";
 import { createFrontendLogger } from "@/lib/logger";
 import { emitUserSettingsUpdated } from "@/lib/userSettingsEvents";
 import { explorePreferences } from "@/lib/explorePreferences";
+import type { RemoteProviderStatus } from "@/lib/providerStatus";
 import { queryKeys } from "@/lib/queryKeys";
 import type { UserSettings } from "../types";
 import { shouldRetryFailedSettingsLoad } from "./settingsHydration";
@@ -162,8 +163,16 @@ function refreshQuality(
         void client.resetQueries({
             queryKey: queryKeys.playbackQuality(after.userId, source),
         });
-    if (before.playbackQuality !== after.playbackQuality) refresh("playback");
-    if (before.tidalStreamingQuality !== after.tidalStreamingQuality)
+    const playbackChanged = before.playbackQuality !== after.playbackQuality;
+    if (playbackChanged) refresh("playback");
+    // Playback quality selects the TIDAL tier while an admin shares the account.
+    const shared = client.getQueryData<RemoteProviderStatus | null>(
+        queryKeys.tidalStreamingStatus(after.userId),
+    )?.sharedAccount;
+    if (
+        before.tidalStreamingQuality !== after.tidalStreamingQuality ||
+        (playbackChanged && shared)
+    )
         refresh("tidal");
     if (before.ytMusicQuality !== after.ytMusicQuality) refresh("youtube");
 }

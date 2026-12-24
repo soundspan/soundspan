@@ -57,6 +57,8 @@ export interface SystemSettings {
     tidalCountryCode: string;
     tidalQuality: "LOW" | "HIGH" | "LOSSLESS" | "HI_RES_LOSSLESS";
     tidalFileTemplate: string;
+    /** Every user searches, browses and streams TIDAL through the admin account. */
+    tidalStreamingUseInstanceAccount: boolean;
     // Storage
     musicPath: string;
     downloadPath: string;

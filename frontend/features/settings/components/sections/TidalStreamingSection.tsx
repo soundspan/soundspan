@@ -18,9 +18,13 @@ interface TidalStreamingCardProps {
     onUpdate: (updates: Partial<UserSettings>) => void;
 }
 
-/** Keep the pending device flow and confirmation specific to the active listener. */
+/**
+ * Keep the pending device flow and confirmation specific to the active listener.
+ * Render nothing while an admin shares the TIDAL account.
+ */
 export function TidalStreamingCard(props: TidalStreamingCardProps) {
     const connection = useTidalStatus();
+    if (connection.sharedAccount) return null;
     return (
         <ListenerCard
             key={connection.userId}

@@ -4,6 +4,8 @@
  * Communicates with the tidal-streamer Python sidecar for per-user
  * streaming. Each soundspan user connects their own TIDAL account via
  * device-code OAuth. Credentials are stored encrypted in UserSettings.
+ * While an admin shares the download account, every request uses the
+ * SHARED_TIDAL_LISTENER session instead.
  *
  * This is the streaming counterpart of tidal.ts (which handles admin
  * download operations). Mirrors the youtubeMusic.ts service pattern.
@@ -38,6 +40,13 @@ import {
     tidalAuthResponses,
     tidalStoredCredentials,
 } from "./tidalAuthResponses";
+import {
+    isTidalShared,
+    SHARED_TIDAL_LISTENER,
+    sharedTidalQuality,
+    sharesTidalAccount,
+    tidalSharingSelect,
+} from "./tidalSharing";
 
 const authLog = logger.child("TidalStreaming");
 
@@ -55,6 +64,15 @@ function readStoredCredential(observed: string) {
     return tidalStoredCredentials.parse(
         JSON.parse(decrypt(observed)) as unknown,
     );
+}
+
+interface RestoreRequest {
+    access_token: string;
+    refresh_token: string;
+    user_id: string;
+    country_code: string;
+    expected_user_id?: string;
+    legacy_revision?: string;
 }
 
 // Imports use the listener directly. Cached routes also require the exact
@@ -355,6 +373,11 @@ class TidalStreamingService {
         return this.loadEnabled();
     }
 
+    /** Read the administrator switch again on the next request. */
+    clearAccessCache(): void {
+        this.loadEnabled.clear();
+    }
+
     // ── Per-user auth ──────────────────────────────────────────────
 
     /**
@@ -388,6 +411,11 @@ class TidalStreamingService {
     ): Promise<boolean> {
         const { tidal_user_id: account } = readStoredCredential(observed);
         if (!account) return false;
+        return this.servesAccount(userId, String(account));
+    }
+
+    /** Report whether the sidecar session for this listener holds this TIDAL account. */
+    async servesAccount(userId: string, account: string): Promise<boolean> {
         const { data } = await this.client.get<unknown>(
             `/user/auth/status?user_id=${encodeURIComponent(userId)}`,
             { timeout: 5000 },
@@ -407,22 +435,17 @@ class TidalStreamingService {
     async restoreOAuth(userId: string, observed: string): Promise<boolean> {
         try {
             const creds = readStoredCredential(observed);
-            const res = await this.client.post<unknown>(
-                `/user/auth/restore?user_id=${encodeURIComponent(userId)}`,
-                {
-                    access_token: creds.access_token,
-                    refresh_token: creds.refresh_token,
-                    user_id: creds.tidal_user_id || creds.user_id || "",
-                    ...(await restoreBinding(
-                        userId,
-                        observed,
-                        creds.tidal_user_id,
-                    )),
-                    country_code: creds.country_code || "US",
-                },
-            );
-
-            const reply = tidalAuthResponses.restore.parse(res.data);
+            const reply = await this.postRestore(userId, {
+                access_token: creds.access_token,
+                refresh_token: creds.refresh_token,
+                user_id: creds.tidal_user_id || creds.user_id || "",
+                ...(await restoreBinding(
+                    userId,
+                    observed,
+                    creds.tidal_user_id,
+                )),
+                country_code: creds.country_code || "US",
+            });
             if (creds.tidal_user_id && reply.user_id !== creds.tidal_user_id) {
                 authLog.warn(
                     "TIDAL credential restore returned a different account",
@@ -439,6 +462,25 @@ class TidalStreamingService {
         } catch {
             authLog.error("TIDAL credential restore failed");
             return false;
+        }
+    }
+
+    private async postRestore(userId: string, credentials: RestoreRequest) {
+        const res = await this.client.post<unknown>(
+            `/user/auth/restore?user_id=${encodeURIComponent(userId)}`,
+            credentials,
+        );
+        return tidalAuthResponses.restore.parse(res.data);
+    }
+
+    /** Open a session for the shared account. Return null when TIDAL or the sidecar rejects it. */
+    async restoreSession(userId: string, credentials: RestoreRequest) {
+        try {
+            return await this.postRestore(userId, credentials);
+        } catch {
+            // The request holds credentials. Discard the error with its details.
+            authLog.error("Shared TIDAL session restore failed");
+            return null;
         }
     }
 
@@ -917,27 +959,26 @@ class TidalStreamingService {
 
     private qualityCache = new Map<
         string,
-        { quality: string; expiresAt: number }
+        { quality: string; shared: boolean; expiresAt: number }
     >();
     private static readonly QUALITY_CACHE_TTL_MS =
         config.nodeEnv === "test" ? 0 : 60_000;
 
+    /** Read the TIDAL tier. The shared account follows the listener's Playback quality. */
     async getUserPreferredQuality(userId: string): Promise<string> {
+        const shared = await isTidalShared();
         if (TidalStreamingService.QUALITY_CACHE_TTL_MS > 0) {
             const cached = this.qualityCache.get(userId);
-            if (cached && cached.expiresAt > Date.now()) {
+            if (cached?.shared === shared && cached.expiresAt > Date.now()) {
                 return cached.quality;
             }
         }
         try {
-            const userSettings = await prisma.userSettings.findUnique({
-                where: { userId },
-                select: { tidalStreamingQuality: true },
-            });
-            const quality = userSettings?.tidalStreamingQuality || "HIGH";
+            const quality = await this.loadPreferredQuality(userId, shared);
             if (TidalStreamingService.QUALITY_CACHE_TTL_MS > 0) {
                 this.qualityCache.set(userId, {
                     quality,
+                    shared,
                     expiresAt:
                         Date.now() + TidalStreamingService.QUALITY_CACHE_TTL_MS,
                 });
@@ -946,6 +987,21 @@ class TidalStreamingService {
         } catch {
             return "HIGH";
         }
+    }
+
+    private async loadPreferredQuality(userId: string, shared: boolean) {
+        if (shared) {
+            const settings = await prisma.userSettings.findUnique({
+                where: { userId },
+                select: { playbackQuality: true },
+            });
+            return sharedTidalQuality(settings?.playbackQuality);
+        }
+        const settings = await prisma.userSettings.findUnique({
+            where: { userId },
+            select: { tidalStreamingQuality: true },
+        });
+        return settings?.tidalStreamingQuality || "HIGH";
     }
 
     /**
@@ -957,8 +1013,14 @@ class TidalStreamingService {
 
     // ── Browse (proxy to sidecar tidalapi endpoints) ─────────────
 
+    private browseState(userId: string) {
+        return userId === SHARED_TIDAL_LISTENER
+            ? this.sharedBrowseState()
+            : this.personalBrowseState(userId);
+    }
+
     /** Read the credential and its matching quality in one snapshot, including on hits. */
-    private async browseState(userId: string) {
+    private async personalBrowseState(userId: string) {
         try {
             const settings = await prisma.userSettings.findUnique({
                 where: { userId },
@@ -991,10 +1053,52 @@ class TidalStreamingService {
         }
     }
 
+    /** Read the mode and the admin connection in one snapshot, including on hits. */
+    private async sharedBrowseState() {
+        const settings = await prisma.systemSettings.findUnique({
+            where: { id: "default" },
+            select: {
+                ...tidalSharingSelect,
+                tidalUserId: true,
+                tidalRefreshToken: true,
+            },
+        });
+        const { tidalUserId: account, tidalRefreshToken } = settings ?? {};
+        if (!sharesTidalAccount(settings) || !account || !tidalRefreshToken)
+            return null;
+        // Only an admin sign-in replaces this envelope. Token renewals keep it.
+        const scope = encryptedGrantRevision(
+            "tidal",
+            SHARED_TIDAL_LISTENER,
+            tidalRefreshToken,
+        );
+        if (!scope) return null;
+        return {
+            scope,
+            binding: browseBinding(SHARED_TIDAL_LISTENER, account, scope),
+        };
+    }
+
+    private async sharedBrowseContext(userId: string) {
+        const state = await this.sharedBrowseState();
+        if (!state) return null;
+        return {
+            listener: SHARED_TIDAL_LISTENER,
+            scope: state.scope,
+            quality: await this.getUserPreferredQuality(userId),
+        };
+    }
+
     /** Identify the listener's cache partition without retaining the stored credential. */
     async getBrowseContext(userId: string) {
-        const state = await this.browseState(userId);
-        return state ? { scope: state.scope, quality: state.quality } : null;
+        if (await isTidalShared()) return this.sharedBrowseContext(userId);
+        const state = await this.personalBrowseState(userId);
+        if (!state) return null;
+        return {
+            listener: userId,
+            scope: state.scope,
+            quality: state.quality,
+        };
     }
 
     private async verifyBrowseReply(

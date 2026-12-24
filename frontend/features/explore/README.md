@@ -33,7 +33,7 @@ Start-here guide for `frontend/features/explore`.
 | `components/YtMusicMixesSection.tsx` | components |
 | `genreClassification.ts` | root |
 | `hooks/useExploreData.ts` | hooks |
-| `hooks/useTidalExploreEnabled.ts` | Requires the listener's TIDAL connection and Explore preference. [Personal browse queries](../../hooks/usePersonalBrowse.ts) isolate TIDAL pages and YouTube Music mixes by listener. A confirmed connection reuses its pages. Relinking in Settings, or a connection check that finds the link gone, discards them. They cancel abandoned reads and hide results during connection checks or after a failed refresh. |
+| `hooks/useTidalExploreEnabled.ts` | Requires the listener's TIDAL connection and Explore preference. A shared account ignores the preference. [Personal browse queries](../../hooks/usePersonalBrowse.ts) isolate TIDAL pages and YouTube Music mixes by listener. A confirmed connection reuses its pages. Relinking in Settings, or a connection check that finds the link gone, discards them. They cancel abandoned reads and hide results during connection checks or after a failed refresh. |
 | `hooks/useUserSettingsExplorePrefs.ts` | Cache only the two [Explore preferences](../../lib/explorePreferences.ts) for the active listener. Keep providers hidden until preferences load. A confirmed save cancels older reads and updates both flags. |
 
 ## Update Rule

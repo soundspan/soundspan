@@ -20,10 +20,12 @@ const device = {
 
 const calls: number[] = [];
 let session = 0;
+let sharedAccount = false;
 let reply: unknown;
 let poll: () => Promise<unknown>;
 beforeEach(() => {
     calls.length = 0;
+    sharedAccount = false;
     reply = device;
     poll = async () => ({ status: "pending", slowDown: true });
 });
@@ -54,6 +56,7 @@ mock.module("@/hooks/useTidalStatus", {
             userId: "user",
             isStatusResolved: true,
             available: false,
+            sharedAccount,
         }),
         useRefreshTidalStatus: () => () => {},
     },
@@ -137,6 +140,79 @@ async function mount(
         React.act(async () => root.render(await card(flow, update, false)));
     return { node, updates, advance, open, disable };
 }
+
+async function render(t: TestContext, element: React.ReactElement) {
+    const { createRoot } = await import("react-dom/client");
+    const node = document.createElement("div");
+    const root = createRoot(node);
+    t.after(async () => {
+        await React.act(async () => root.unmount());
+    });
+    await React.act(async () => root.render(element));
+    return node;
+}
+
+test("the listener card is hidden while an admin shares the account", async (t) => {
+    const visible = await render(t, await card("listener", () => {}));
+    assert.match(visible.textContent ?? "", /TIDAL/);
+    sharedAccount = true;
+    const hidden = await render(t, await card("listener", () => {}));
+    assert.equal(hidden.textContent, "");
+});
+
+async function sharingToggle(
+    t: TestContext,
+    settings: Partial<SystemSettings>,
+) {
+    const { TidalCard } =
+        await import("../../features/settings/components/sections/TidalSection");
+    const updates: Partial<SystemSettings>[] = [];
+    const node = await render(
+        t,
+        React.createElement(TidalCard, {
+            settings: { tidalEnabled: true, ...settings } as SystemSettings,
+            onTest: async () => ({ success: true }),
+            isTesting: false,
+            onUpdate: (fields) => updates.push(fields),
+        }),
+    );
+    const input = node.querySelector<HTMLInputElement>(
+        "#tidal-share-streaming",
+    );
+    assert.ok(input);
+    return { node, input, updates };
+}
+
+test("an admin shares a connected account after reading what it affects", async (t) => {
+    const { node, input, updates } = await sharingToggle(t, {
+        tidalConnected: true,
+    });
+    assert.equal(input.checked, false);
+    assert.equal(input.disabled, false);
+    const help = node.querySelector<HTMLButtonElement>(
+        'button[aria-label="More info"]',
+    );
+    assert.ok(help);
+    await React.act(async () => help.click());
+    assert.match(node.textContent ?? "", /mixes and recommendations/);
+    assert.match(node.textContent ?? "", /history/);
+    await React.act(async () => input.click());
+    assert.deepEqual(updates, [{ tidalStreamingUseInstanceAccount: true }]);
+});
+
+test("sharing needs a connected account but can always be turned off", async (t) => {
+    const missing = await sharingToggle(t, { tidalConnected: false });
+    assert.equal(missing.input.disabled, true);
+    const lost = await sharingToggle(t, {
+        tidalConnected: false,
+        tidalStreamingUseInstanceAccount: true,
+    });
+    assert.equal(lost.input.disabled, false);
+    await React.act(async () => lost.input.click());
+    assert.deepEqual(lost.updates, [
+        { tidalStreamingUseInstanceAccount: false },
+    ]);
+});
 
 for (const flow of ["listener", "admin"] as const) {
     test(

@@ -6,6 +6,7 @@
 
 import { prisma } from "../utils/db";
 import { logger } from "../utils/logger";
+import { isTidalShared } from "./tidalSharing";
 import { tidalStreamingService } from "./tidalStreaming";
 import { ytMusicService } from "./youtubeMusic";
 
@@ -79,6 +80,19 @@ function dedupeUserIds(userIds: Array<string | null | undefined>): string[] {
     );
 }
 
+/** List the sessions that can read TIDAL metadata. The shared account replaces personal links. */
+async function loadTidalListeners(): Promise<string[]> {
+    if (await isTidalShared()) {
+        const { openSharedTidalSession } = await import("./tidalCredentials");
+        return dedupeUserIds([await openSharedTidalSession()]);
+    }
+    const linked = await prisma.userSettings.findMany({
+        where: { tidalOAuthJson: { not: null } },
+        select: { userId: true },
+    });
+    return dedupeUserIds(linked.map((user) => user.userId));
+}
+
 class RemoteTrackMetadataRefreshService {
     /**
      * Find remote provider rows with placeholder metadata and re-fetch from provider APIs.
@@ -119,13 +133,7 @@ class RemoteTrackMetadataRefreshService {
 
         // Refresh Tidal rows
         if (unknownTidal.length > 0) {
-            const tidalUsers = await prisma.userSettings.findMany({
-                where: { tidalOAuthJson: { not: null } },
-                select: { userId: true },
-            });
-            const tidalUserIds = dedupeUserIds(
-                tidalUsers.map((user) => user.userId),
-            );
+            const tidalUserIds = await loadTidalListeners();
             const tidalUserIdSet = new Set(tidalUserIds);
             let preferredTidalUserId: string | null = null;
 

@@ -145,7 +145,11 @@ async function savePreferences(
         const profile = await savedProfile(tx, userId, displayName);
         return { ...confirmed, displayName: profile?.displayName ?? null };
     });
-    if (preferences.tidalStreamingQuality !== undefined)
+    // Playback quality selects the TIDAL tier while an admin shares the account.
+    if (
+        preferences.tidalStreamingQuality !== undefined ||
+        preferences.playbackQuality !== undefined
+    )
         tidalStreamingService.clearUserQualityCache(userId);
     return saved;
 }

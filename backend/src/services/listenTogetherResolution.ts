@@ -10,6 +10,7 @@ import {
     isProviderMappingEligible,
     MIN_PROVIDER_MAPPING_CONFIDENCE,
 } from "./providerMappingEligibility";
+import { sharesTidalAccount, tidalSharingSelect } from "./tidalSharing";
 
 const log = logger.child("ListenTogetherResolution");
 
@@ -126,6 +127,7 @@ export async function getUserProviderProfile(
                 select: {
                     ytMusicEnabled: true,
                     playbackSourceOrder: true,
+                    ...tidalSharingSelect,
                 },
             }),
         ]),
@@ -135,7 +137,9 @@ export async function getUserProviderProfile(
     const profile: UserProviderProfile = {
         userId,
         hasLocal: true,
-        hasTidal: hasToken(settings?.tidalOAuthJson),
+        hasTidal:
+            sharesTidalAccount(systemSettings) ||
+            hasToken(settings?.tidalOAuthJson),
         // YouTube playback/search has a public fallback path and should not require
         // per-user OAuth connectivity to mark tracks playable. Still respect
         // global system-level YouTube enablement.

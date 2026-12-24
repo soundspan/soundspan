@@ -19,6 +19,7 @@ export function WithTidal<TBase extends ApiClientConstructor>(Base: TBase) {
             available: boolean;
             authenticated: boolean;
             credentialsConfigured: boolean;
+            sharedAccount: boolean;
         }> {
             return this.request(`/tidal-streaming/status`, { signal });
         }

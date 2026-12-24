@@ -6,6 +6,7 @@ import {
     SettingsInput,
     SettingsSelect,
     SettingsToggle,
+    InfoTooltip,
     IntegrationCard,
 } from "../ui";
 import { SystemSettings } from "../../types";
@@ -194,6 +195,38 @@ function DownloadAccount({ settings, onUpdate }: PreferencesProps) {
                 />
                 <AuthMessage {...auth} />
             </div>
+        </SettingsRow>
+    );
+}
+
+const sharingHelp =
+    "Everyone searches, browses and streams TIDAL as this account. All users see its mixes and recommendations, and what they play may change its TIDAL history and recommendations. Many streams at once may fail or put the account at risk. You are responsible for following TIDAL's terms.";
+
+function ShareAccount({
+    settings,
+    onUpdate,
+    isAuthenticated,
+}: PreferencesProps & { isAuthenticated: boolean }) {
+    const shared = settings.tidalStreamingUseInstanceAccount === true;
+    return (
+        <SettingsRow
+            label="Share TIDAL streaming with all users"
+            labelExtra={<InfoTooltip text={sharingHelp} />}
+            htmlFor="tidal-share-streaming"
+            description={
+                isAuthenticated || shared
+                    ? "Users stream through this account. Their own TIDAL settings are hidden, and their TIDAL links are paused."
+                    : "Connect the TIDAL account first."
+            }
+        >
+            <SettingsToggle
+                id="tidal-share-streaming"
+                checked={shared}
+                disabled={!isAuthenticated && !shared}
+                onChange={(checked) =>
+                    onUpdate({ tidalStreamingUseInstanceAccount: checked })
+                }
+            />
         </SettingsRow>
     );
 }
@@ -454,6 +487,11 @@ export function TidalCard({
             {settings.tidalEnabled && (
                 <div className="space-y-1">
                     <DownloadAccount settings={settings} onUpdate={onUpdate} />
+                    <ShareAccount
+                        settings={settings}
+                        isAuthenticated={isAuthenticated}
+                        onUpdate={onUpdate}
+                    />
                     <DownloadPreferences
                         settings={settings}
                         onUpdate={onUpdate}

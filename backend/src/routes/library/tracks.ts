@@ -29,6 +29,10 @@ import {
     toLikedResponseTrack,
 } from "../../services/libraryTrackPreferences";
 import {
+    sharesTidalAccount,
+    tidalSharingSelect,
+} from "../../services/tidalSharing";
+import {
     sendInternalRouteError,
     sendRouteError,
 } from "../../utils/routeErrorResponse";
@@ -441,11 +445,13 @@ export async function handleGetLikedTracks(req: Request, res: Response) {
         }),
         prisma.systemSettings.findUnique({
             where: { id: "default" },
-            select: { playbackSourceOrder: true },
+            select: { playbackSourceOrder: true, ...tidalSharingSelect },
         }),
     ]);
 
-    const hasTidal = hasConnectedProviderToken(userSettings?.tidalOAuthJson);
+    const hasTidal =
+        sharesTidalAccount(systemSettings) ||
+        hasConnectedProviderToken(userSettings?.tidalOAuthJson);
     const hasYtMusic = hasConnectedProviderToken(
         userSettings?.ytMusicOAuthJson,
     );

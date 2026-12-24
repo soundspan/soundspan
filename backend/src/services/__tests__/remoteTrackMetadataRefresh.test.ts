@@ -10,6 +10,9 @@ const mockPrisma = {
     userSettings: {
         findMany: jest.fn(),
     },
+    systemSettings: {
+        findUnique: jest.fn(),
+    },
 };
 
 const mockLogger: Record<string, jest.Mock> = {
@@ -34,6 +37,11 @@ jest.mock("../youtubeMusic", () => ({
     ytMusicService: { getSong: mockYtGetSong },
 }));
 
+jest.mock("../tidalCredentials", () => ({
+    openSharedTidalSession: async () => "shared-tidal-account",
+}));
+
+import { clearTidalSharingCache } from "../tidalSharing";
 import { remoteTrackMetadataRefreshService } from "../remoteTrackMetadataRefresh";
 
 describe("RemoteTrackMetadataRefreshService", () => {
@@ -46,6 +54,8 @@ describe("RemoteTrackMetadataRefreshService", () => {
         mockPrisma.trackYtMusic.findMany.mockReset().mockResolvedValue([]);
         mockPrisma.trackYtMusic.update.mockReset();
         mockPrisma.userSettings.findMany.mockReset().mockResolvedValue([]);
+        mockPrisma.systemSettings.findUnique.mockReset();
+        clearTidalSharingCache();
     });
 
     describe("refreshUnknownMetadata", () => {
@@ -83,6 +93,24 @@ describe("RemoteTrackMetadataRefreshService", () => {
                     duration: 240,
                 }),
             });
+        });
+
+        it("reads metadata through the shared account instead of personal links", async () => {
+            mockPrisma.systemSettings.findUnique.mockResolvedValue({
+                tidalEnabled: true,
+                tidalStreamingUseInstanceAccount: true,
+            });
+            mockPrisma.trackTidal.findMany.mockResolvedValueOnce([
+                { id: "tt-1", tidalId: 7, likedBy: [{ userId: "user-1" }] },
+            ]);
+            mockTidalGetTrack.mockResolvedValue({ title: "Real Title" });
+            await expect(
+                remoteTrackMetadataRefreshService.refreshUnknownMetadata(),
+            ).resolves.toEqual({ updated: 1, failed: 0 });
+            expect(mockTidalGetTrack.mock.calls).toEqual([
+                ["shared-tidal-account", 7],
+            ]);
+            expect(mockPrisma.userSettings.findMany).not.toHaveBeenCalled();
         });
 
         it("falls back to a later Tidal-authenticated user when the first user returns no metadata", async () => {

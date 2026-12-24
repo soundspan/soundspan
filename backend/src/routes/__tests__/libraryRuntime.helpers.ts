@@ -520,6 +520,8 @@ const mockPlayFindFirst = prisma.play.findFirst as jest.Mock;
 const mockPlayCreate = prisma.play.create as jest.Mock;
 const mockPlayFindMany = prisma.play.findMany as jest.Mock;
 const mockPlayGroupBy = prisma.play.groupBy as jest.Mock;
+const mockSystemSettingsFindUnique = (prisma as any).systemSettings
+    .findUnique as jest.Mock;
 const mockTrackMappingFindMany = (prisma as any).trackMapping
     .findMany as jest.Mock;
 const mockFederationPeerFindUnique = (prisma as any).federationPeer
@@ -852,6 +854,7 @@ export {
     mockPlayCreate,
     mockPlayFindMany,
     mockPlayGroupBy,
+    mockSystemSettingsFindUnique,
     mockTrackMappingFindMany,
     mockFederationPeerFindUnique,
     mockUserSettingsFindUnique,

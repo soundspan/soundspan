@@ -136,6 +136,11 @@ jest.mock("../../services/tidal", () => ({
     },
 }));
 
+const mockResetSharedSession = jest.fn();
+jest.mock("../../services/tidalCredentials", () => ({
+    resetSharedTidalSession: mockResetSharedSession,
+}));
+
 jest.mock("../../services/notificationService", () => ({
     notificationService: {
         notifySystem: jest.fn(),
@@ -893,6 +898,91 @@ function settingsPersistenceTests() {
         expect(res.statusCode).toBe(200);
         expect(res.body.success).toBe(true);
         expect(res.body.requiresRestart).toBe(true);
+    });
+
+    describe("TIDAL sharing", () => {
+        const share = "tidalStreamingUseInstanceAccount";
+        const save = async (
+            before: Record<string, unknown> | null,
+            body: Record<string, unknown>,
+        ) => {
+            mockSystemSettingsFindUnique.mockResolvedValue(before);
+            mockSystemSettingsUpsert.mockResolvedValue({ ...before, ...body });
+            const res = createRes();
+            await postSettingsHandler(
+                { user: { id: "admin-1" }, body } as any,
+                res,
+            );
+            return res;
+        };
+        const connected = {
+            tidalEnabled: true,
+            tidalCountryCode: "US",
+            tidalAccessToken: "tidal-access",
+            tidalRefreshToken: "tidal-refresh",
+            [share]: false,
+        };
+
+        beforeEach(() => mockResetSharedSession.mockResolvedValue(undefined));
+
+        it.each([null, { ...connected, tidalRefreshToken: null }])(
+            "refuses to share an account that is not connected",
+            async (before) => {
+                const res = await save(before, { [share]: true });
+                expect(res.statusCode).toBe(400);
+                expect(mockSystemSettingsUpsert).not.toHaveBeenCalled();
+            },
+        );
+
+        it("keeps other settings editable when a shared account loses its connection", async () => {
+            const res = await save(
+                { ...connected, [share]: true, tidalAccessToken: null },
+                { [share]: true, showVersion: true },
+            );
+            expect(res.statusCode).toBe(200);
+        });
+
+        it.each([
+            ["sharing starts", false, { [share]: true }],
+            ["sharing ends", true, { [share]: false }],
+            ["TIDAL is disabled", true, { tidalEnabled: false }],
+            ["the country changes", true, { tidalCountryCode: "CA" }],
+        ])("restarts the shared session when %s", async (_case, on, body) => {
+            const res = await save({ ...connected, [share]: on }, body);
+            expect(res.statusCode).toBe(200);
+            expect(mockResetSharedSession).toHaveBeenCalledTimes(1);
+        });
+
+        it.each([
+            ["nothing about sharing changes", true, { [share]: true }],
+            ["an unshared account moves", false, { tidalCountryCode: "CA" }],
+            ["other settings are saved", true, { showVersion: true }],
+        ])("keeps the session when %s", async (_case, on, body) => {
+            await save({ ...connected, [share]: on }, body);
+            expect(mockResetSharedSession).not.toHaveBeenCalled();
+        });
+
+        it("confirms the save when the session cannot restart", async () => {
+            mockResetSharedSession.mockRejectedValue(new Error("offline"));
+            const res = await save(connected, { [share]: true });
+            expect(res.statusCode).toBe(200);
+        });
+
+        it("restarts the session after a new admin sign-in", async () => {
+            mockTidalService.pollDeviceAuth.mockResolvedValueOnce({
+                user_id: "42",
+                country_code: "US",
+                access_token: "fixture",
+                refresh_token: "fixture",
+            } as any);
+            const res = createRes();
+            await getRouteHandler("/tidal-auth/token", "post")(
+                { body: { device_code: "code" } },
+                res,
+            );
+            expect(res.body.success).toBe(true);
+            expect(mockResetSharedSession).toHaveBeenCalledTimes(1);
+        });
     });
 
     it("creates a Lidarr webhook when no existing webhook is found", async () => {

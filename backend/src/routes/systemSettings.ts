@@ -22,6 +22,12 @@ import { config } from "../config";
 import { federationInstanceNameSchema } from "./systemSettingsFederationSchema";
 import { isPlaybackSourceOrder } from "../services/playbackSourcePriority";
 import { invalidateUserProviderProfileCache } from "../services/listenTogetherResolution";
+import {
+    applyTidalSharingSettings,
+    lacksSharedTidalAccount,
+    readTidalSharingSettings,
+    restartSharedTidalSession,
+} from "../services/tidalSharingSettings";
 import { testSoulseekCredentials } from "../services/soulseek/slskSession";
 import { LASTFM_API_URL } from "../services/lastfmApi";
 import {
@@ -138,6 +144,7 @@ const systemSettingsSchema = z.object({
         .enum(["LOW", "HIGH", "LOSSLESS", "HI_RES_LOSSLESS"])
         .optional(),
     tidalFileTemplate: z.string().nullable().optional(),
+    tidalStreamingUseInstanceAccount: z.boolean().optional(),
 
     // YouTube Music streaming
     ytMusicEnabled: z.boolean().optional(),
@@ -151,6 +158,26 @@ type SystemSettingsUpdate = z.infer<typeof systemSettingsSchema>;
 type SystemSettingsSecret =
     (typeof ENCRYPTED_SETTINGS_COLUMNS.systemSettings)[number];
 type EffectiveSecret = (field: SystemSettingsSecret) => string | null;
+
+// Disconnect Soulseek if credentials changed. An empty-string password is a
+// no-change round-trip, so it must not bounce the connection. Null (explicit
+// clear) and non-empty values are real credential changes.
+async function disconnectChangedSoulseek(data: SystemSettingsUpdate) {
+    if (data.soulseekUsername === undefined && !passwordChanged(data)) return;
+    try {
+        const { soulseekService } = await import("../services/soulseek");
+        soulseekService.disconnect();
+        logger.debug(
+            "[SYSTEM SETTINGS] Disconnected Soulseek service due to credential update",
+        );
+    } catch (err) {
+        logger.warn("Failed to disconnect Soulseek service:", err);
+    }
+}
+
+function passwordChanged({ soulseekPassword }: SystemSettingsUpdate) {
+    return soulseekPassword !== undefined && soulseekPassword !== "";
+}
 
 function buildEnvironmentUpdate(
     data: SystemSettingsUpdate,
@@ -332,6 +359,14 @@ router.post("/", async (req, res) => {
             }
         }
 
+        const savedSharing = await readTidalSharingSettings(data);
+        if (lacksSharedTidalAccount(data, savedSharing))
+            return sendRouteError(
+                res,
+                400,
+                "Connect the TIDAL account before you share it",
+            );
+
         const settings = await prisma.systemSettings.upsert({
             where: { id: "default" },
             create: {
@@ -343,6 +378,7 @@ router.post("/", async (req, res) => {
 
         invalidateSystemSettingsCache();
         invalidateUserProviderProfileCache();
+        await applyTidalSharingSettings(savedSharing, settings);
 
         // Effective plaintext secret after the no-change/clear semantics
         // above: a non-empty submitted value wins, an empty string falls
@@ -372,26 +408,7 @@ router.post("/", async (req, res) => {
             logger.warn("Failed to refresh Last.fm API key:", err);
         }
 
-        // Disconnect Soulseek if credentials changed. An empty-string
-        // password is a no-change round-trip (see the secret semantics
-        // above), so it must not bounce the connection; null (explicit
-        // clear) and non-empty values are real credential changes.
-        if (
-            data.soulseekUsername !== undefined ||
-            (data.soulseekPassword !== undefined &&
-                data.soulseekPassword !== "")
-        ) {
-            try {
-                const { soulseekService } =
-                    await import("../services/soulseek");
-                soulseekService.disconnect();
-                logger.debug(
-                    "[SYSTEM SETTINGS] Disconnected Soulseek service due to credential update",
-                );
-            } catch (err) {
-                logger.warn("Failed to disconnect Soulseek service:", err);
-            }
-        }
+        await disconnectChangedSoulseek(data);
 
         // If Audiobookshelf was disabled, clear all audiobook-related data
         if (data.audiobookshelfEnabled === false) {
@@ -1226,6 +1243,7 @@ router.post("/tidal-auth/token", async (req, res) => {
             userId: tokens.user_id,
             countryCode: tokens.country_code,
         });
+        await restartSharedTidalSession();
 
         res.json({
             success: true,

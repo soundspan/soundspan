@@ -34,6 +34,7 @@ function stored(userId: string): Reply {
 let refreshPicture: Props["onReloadSettings"];
 let listener: string | null;
 let session = 0;
+let sharedAccount = false;
 let load: () => Promise<Reply>;
 let write: (changes: Partial<UserSettings>) => Promise<Reply>;
 let quality: (signal: AbortSignal) => Promise<string>;
@@ -42,6 +43,7 @@ const writes: Partial<UserSettings>[] = [];
 const logged: unknown[][] = [];
 beforeEach(() => {
     listener = "first";
+    sharedAccount = false;
     reads.length = 0;
     writes.length = 0;
     logged.length = 0;
@@ -66,6 +68,7 @@ mock.module("@/lib/logger", {
         createFrontendLogger: () => ({
             error: (...args: unknown[]) => logged.push(args),
         }),
+        frontendLogger: { child: () => ({ warn: () => {} }) },
     },
 });
 mock.module("@/lib/audio-context", {
@@ -108,6 +111,12 @@ mock.module("@/lib/api", {
                 reads.push(signal);
                 return load();
             },
+            getTidalStreamingStatus: async () => ({
+                enabled: true,
+                available: true,
+                authenticated: true,
+                sharedAccount,
+            }),
             updateSettings: (edits: Partial<UserSettings>) => {
                 writes.push(edits);
                 return write(edits);
@@ -171,6 +180,11 @@ function stubAccount({ settings, onUpdate }: Props) {
             },
             "Change quality",
         ),
+        React.createElement(
+            "button",
+            { onClick: () => onUpdate({ playbackQuality: "high" }) },
+            "Change playback only",
+        ),
     );
 }
 mock.module("@/features/settings/components/sections/AccountSection", {
@@ -192,7 +206,14 @@ mock.module("@/features/settings/components/sections/SignInSecuritySection", {
     exports: { SignInSecuritySection: () => null },
 });
 mock.module("@/features/settings/components/sections/PlaybackSection", {
-    exports: { PlaybackSection: () => null },
+    exports: {
+        PlaybackSection: ({ tidalShared }: { tidalShared: boolean }) =>
+            React.createElement(
+                "span",
+                null,
+                tidalShared ? "Shared TIDAL" : "Personal TIDAL",
+            ),
+    },
 });
 mock.module("@/features/settings/components/sections/IntegrationsSection", {
     exports: { IntegrationsSection: () => null },
@@ -370,6 +391,25 @@ test("saving quality clears only this listener's affected playback readings", as
     assert.equal(yt(), "previous");
     assert.equal(other(), "previous");
 });
+
+for (const shared of [true, false]) {
+    test(`playback quality refreshes TIDAL readings only on a shared account (${shared})`, async (t) => {
+        sharedAccount = shared;
+        const { client, click, shows } = await mount(t);
+        await until(() => shows(shared ? "Shared TIDAL" : "Personal TIDAL"));
+        await until(
+            () =>
+                !!client.getQueryData(queryKeys.tidalStreamingStatus("first")),
+        );
+        const key = queryKeys.playbackQuality("first", "tidal", {
+            id: "current",
+        });
+        client.setQueryData(key, "previous");
+        await click("Change playback only");
+        await click("Save");
+        assert.equal(client.getQueryData(key), shared ? undefined : "previous");
+    });
+}
 
 test("saved opt-outs supersede older preference reads even when the next settings request fails", async (t) => {
     const { client, click, events } = await mount(t);

@@ -8,6 +8,12 @@ import {
     type CredentialAttempt,
 } from "./listenerCredentials";
 import { hasTidalStatus, tidalPollWait } from "./tidalDeviceAuth";
+import {
+    clearTidalSharingCache,
+    isTidalShared,
+    resolveTidalListener,
+    SHARED_TIDAL_LISTENER,
+} from "./tidalSharing";
 import { tidalStreamingService } from "./tidalStreaming";
 
 const authLog = logger.child("TidalStreaming");
@@ -25,6 +31,9 @@ export async function tidalAccess(closed: () => boolean, setup = false) {
     if (closed()) return "closed";
     if (!enabled) return "disabled";
     if (!setup) return "ready";
+    const shared = await isTidalShared();
+    if (closed()) return "closed";
+    if (shared) return "shared";
     const available = await tidalStreamingService.isAvailable();
     if (closed()) return "closed";
     return available ? "ready" : "unavailable";
@@ -46,12 +55,59 @@ async function restore(userId: string, current: Current) {
     return active || tidalStreamingService.restoreOAuth(userId, stored);
 }
 
-function connected(userId: string) {
-    return credentials.ensure(userId, (current) => restore(userId, current));
+async function restoreShared(current: Current) {
+    const { restoreSharedTidalAccount } = await import("./tidalSharedAccount");
+    return restoreSharedTidalAccount(current);
+}
+
+function connected(listener: string) {
+    return credentials.ensure(listener, (current) =>
+        listener === SHARED_TIDAL_LISTENER
+            ? restoreShared(current)
+            : restore(listener, current),
+    );
+}
+
+/** Open the shared session and return its key, or null when it cannot serve listeners. */
+export async function openSharedTidalSession(): Promise<string | null> {
+    return (await connected(SHARED_TIDAL_LISTENER))
+        ? SHARED_TIDAL_LISTENER
+        : null;
+}
+
+/**
+ * Apply a changed sharing mode or admin sign-in. Pending shared reads stop and
+ * the next request opens a session with the saved account.
+ */
+export async function resetSharedTidalSession(): Promise<void> {
+    clearTidalSharingCache();
+    tidalStreamingService.clearAccessCache();
+    await credentials.clear(SHARED_TIDAL_LISTENER, () =>
+        tidalStreamingService.clearAuth(SHARED_TIDAL_LISTENER),
+    );
+    credentials.invalidate(SHARED_TIDAL_LISTENER);
+}
+
+/** Report availability only. Listeners never learn which account is shared. */
+async function sharedStatus() {
+    const [enabled, available] = await Promise.all([
+        tidalStreamingService.isEnabled(),
+        tidalStreamingService.isAvailable(),
+    ]);
+    const authenticated =
+        enabled && available && (await connected(SHARED_TIDAL_LISTENER));
+    return {
+        enabled,
+        available,
+        authenticated,
+        credentialsConfigured: authenticated,
+        sharedAccount: true,
+    };
 }
 
 /** Return only status flags and ignore a retired connection, even on a delayed first lookup. */
 export async function getTidalListenerStatus(userId: string) {
+    if (await isTidalShared()) return sharedStatus();
     const availability = Promise.all([
         tidalStreamingService.isEnabled(),
         tidalStreamingService.isAvailable(),
@@ -73,6 +129,7 @@ export async function getTidalListenerStatus(userId: string) {
         available,
         authenticated: active?.authenticated ?? false,
         credentialsConfigured: active !== null,
+        sharedAccount: false,
     };
 }
 
@@ -99,23 +156,33 @@ export async function tidalTransportUnavailable(error: unknown) {
     return !(await tidalStreamingService.isAvailable());
 }
 
-/** Limit a private read to one session. Signal retirement and discard late replies. */
-export function readTidalSession<T>(
+/**
+ * Limit a private read to one session. Signal retirement and discard late
+ * replies. The load must use the listener it receives, which is the shared
+ * session while an admin shares the download account.
+ */
+export async function readTidalSession<T>(
     userId: string,
     ready: CheckAccess,
-    load: (current: Current, retired: AbortSignal) => Promise<T | null>,
+    load: (
+        current: Current,
+        retired: AbortSignal,
+        listener: string,
+    ) => Promise<T | null>,
     discard?: (value: T) => void,
 ) {
+    const listener = await resolveTidalListener(userId);
     return credentials.read(
-        userId,
+        listener,
         async (current, retired) => {
             if (!(await ready()) || !current()) return null;
-            if (!(await connected(userId)) || !current()) return null;
+            if (!(await connected(listener)) || !current()) return null;
             try {
-                return await load(current, retired);
+                return await load(current, retired, listener);
             } catch (error) {
                 if (!current()) return null;
-                if (hasTidalStatus(error, 401)) credentials.invalidate(userId);
+                if (hasTidalStatus(error, 401))
+                    credentials.invalidate(listener);
                 throw error;
             }
         },

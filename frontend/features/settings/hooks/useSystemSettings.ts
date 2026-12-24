@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { api } from "@/lib/api";
+import { useRefreshTidalStatus } from "@/hooks/useTidalStatus";
 import { useAuth } from "@/lib/auth-context";
 import { createFrontendLogger } from "@/lib/logger";
 import { SystemSettings } from "../types";
@@ -29,6 +30,7 @@ const defaultSystemSettings: SystemSettings = {
     tidalQuality: "HIGH",
     tidalFileTemplate:
         "{album.artist}/{album.title}/{item.number:02d}. {item.title}",
+    tidalStreamingUseInstanceAccount: false,
     musicPath: "/music",
     downloadPath: "/downloads",
     transcodeCacheMaxGb: 10,
@@ -51,11 +53,20 @@ const defaultSystemSettings: SystemSettings = {
     showVersion: false,
 };
 
+function tidalAccessChanged(before: SystemSettings, after: SystemSettings) {
+    return (
+        before.tidalEnabled !== after.tidalEnabled ||
+        before.tidalStreamingUseInstanceAccount !==
+            after.tidalStreamingUseInstanceAccount
+    );
+}
+
 /**
  * Executes useSystemSettings.
  */
 export function useSystemSettings() {
     const { isAuthenticated, user } = useAuth();
+    const refreshTidalStatus = useRefreshTidalStatus();
     // Initialize as null — settings are only valid once loaded from the DB.
     // This prevents stale frontend defaults from being saved over real values
     // if the API call fails.
@@ -216,8 +227,9 @@ export function useSystemSettings() {
             ) {
                 changed.push("Audiobookshelf");
             }
-            if (originalSettings.tidalEnabled !== settingsToSave.tidalEnabled) {
+            if (tidalAccessChanged(originalSettings, settingsToSave)) {
                 changed.push("TIDAL");
+                refreshTidalStatus();
             }
 
             setChangedServices(changed);

@@ -17,7 +17,7 @@ soundspan is built for people who want streaming convenience without giving up o
 ## Highlights
 
 - Local FLAC, MP3, AAC/M4A, OGG/Opus, WAV, WMA, APE, and WavPack library with automatic MusicBrainz/Last.fm enrichment
-- YouTube Music and TIDAL gap-fill streaming with per-user OAuth and quality controls
+- YouTube Music and TIDAL gap-fill streaming with per-user OAuth and quality controls, or one [shared TIDAL account](docs/INTEGRATIONS.md#share-one-tidal-account)
 - DCLAP ONNX-powered vibe matching and mood mixer presets
 - Podcast search/subscribe via RSS with resume, played-state tracking, and mobile skip controls
 - [Audiobookshelf integration](docs/INTEGRATIONS.md#audiobookshelf) with indexed library search, playback and progress sync

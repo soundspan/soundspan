@@ -1,9 +1,13 @@
 jest.mock("../../tidalCredentials", () => ({
     readTidalSession: (
-        _userId: string,
+        userId: string,
         _ready: unknown,
-        load: () => Promise<unknown>,
-    ) => load(),
+        load: (
+            current: () => boolean,
+            retired: AbortSignal,
+            listener: string,
+        ) => Promise<unknown>,
+    ) => load(() => true, new AbortController().signal, userId),
 }));
 jest.mock("../../youtubeMusicCredentials", () => ({
     readYtPlayback: (

@@ -22,6 +22,7 @@ import {
 } from "../utils/trackMatching";
 import { yieldToEventLoop } from "../utils/async";
 import { trackMappingService } from "./trackMappingService";
+import { isTidalShared } from "./tidalSharing";
 import { tidalStreamingService } from "./tidalStreaming";
 
 const log = logger.child("TrackReconciliation");
@@ -243,6 +244,12 @@ class TrackReconciliationService {
             },
         });
         return "linked";
+    }
+
+    private async openTidalSession(): Promise<string | null> {
+        if (!(await isTidalShared())) return this.getRestoredTidalUserId();
+        const { openSharedTidalSession } = await import("./tidalCredentials");
+        return openSharedTidalSession();
     }
 
     private async getRestoredTidalUserId(): Promise<string | null> {
@@ -524,7 +531,7 @@ class TrackReconciliationService {
             return { processed: 0, upgraded: 0, skipped: 0 };
         }
 
-        const tidalUserId = await this.getRestoredTidalUserId();
+        const tidalUserId = await this.openTidalSession();
         if (!tidalUserId) {
             log.debug(
                 `[YT->TIDAL] No restorable TIDAL user available, skipping ${ytOnlyMappings.length} mappings`,

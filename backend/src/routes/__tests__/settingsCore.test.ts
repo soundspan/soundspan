@@ -502,11 +502,14 @@ describe("settings routes integration", () => {
         expect(prisma.$transaction).toHaveBeenCalledTimes(1);
     });
 
-    it("clears the TIDAL quality cache when tidalStreamingQuality is updated", async () => {
+    it.each([
+        { tidalStreamingQuality: "HI_RES_LOSSLESS" },
+        { playbackQuality: "low" },
+    ])("clears the TIDAL quality cache when %p is saved", async (update) => {
         const res = await request(app)
             .post("/api/settings")
             .set(AUTH_HEADER, AUTH_VALUE)
-            .send({ tidalStreamingQuality: "HI_RES_LOSSLESS" });
+            .send(update);
 
         expect(res.status).toBe(200);
         expect(mockClearUserQualityCache).toHaveBeenCalledWith("user-1");

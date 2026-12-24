@@ -259,13 +259,36 @@ the provider responds. During that time, a duplicate exchange for the same
 listener and refresh token returns 503. A timeout returns 504. Neither a
 late result nor a failed refresh can overwrite a replacement sign-in.
 
-TIDAL has **two separate auth identities**: the per-user OAuth above (streaming only) and a single admin-owned download connection whose encrypted tokens live in `SystemSettings.tidalAccessToken`/`tidalRefreshToken`. Album and single-song downloads always use the admin connection (`backend/src/services/tidal.ts`), never per-user credentials. The admin connection is established exclusively through the `/api/system-settings/tidal-auth` device-code endpoints; the general settings API neither returns the token material (`GET` reports a `tidalConnected` boolean instead) nor accepts it on save, so a settings round-trip cannot overwrite the stored tokens.
+TIDAL has **two separate auth identities**: the per-user OAuth above (streaming only) and a single admin-owned connection for downloads and [shared streaming](#shared-tidal-streaming), whose encrypted tokens live in `SystemSettings.tidalAccessToken`/`tidalRefreshToken`. Album and single-song downloads always use the admin connection (`backend/src/services/tidal.ts`), never per-user credentials. The admin connection is established exclusively through the `/api/system-settings/tidal-auth` device-code endpoints; the general settings API neither returns the token material (`GET` reports a `tidalConnected` boolean instead) nor accepts it on save, so a settings round-trip cannot overwrite the stored tokens.
 
 The TIDAL sidecar keeps `app.py` as a compatibility entrypoint and composition
 shim. Focused auth, browse, download, lifecycle, search, serialization, and
 stream modules own route behavior; `tidal_runtime.py` owns FastAPI composition,
 logging, paths, and client construction. Sidecar imports of shared helpers use
 the repository-qualified `services.common` prefix.
+
+#### Shared TIDAL streaming
+
+`SystemSettings.tidalStreamingUseInstanceAccount` puts every listener on the
+admin connection while `tidalEnabled` is on. The
+[sharing module](../backend/src/services/tidalSharing.ts) resolves the session
+for each request once: the reserved key `shared-tidal-account` or the listener
+ID. Search, matching, streams, browse, playlist imports, metadata refresh and
+track reconciliation use that key for the sidecar session and for the ordering
+of credential changes. Personal credentials stay in `UserSettings` and are not
+read. Sign-in requests for a personal account answer 409.
+
+The backend decrypts the admin tokens only to send them to the sidecar, with
+`tidalUserId` as `expected_user_id`. The status route reports `sharedAccount`
+and availability flags without the account. A renewed access token is saved
+only while the sign-in it came from is current. Browse results are cached once
+for all listeners under a revision of the admin sign-in. Each read checks the
+mode and the sign-in in one database snapshot.
+
+A change of the setting, the country or the admin sign-in retires pending
+shared reads and clears the sidecar session. Other API processes cache the
+mode for 30 seconds and the session status for up to 60 seconds. The admin API
+rejects sharing without a connected account.
 
 ### TIDAL Single-Song Download
 
@@ -327,7 +350,7 @@ Download endpoints (start/status/list/cancel) are admin-gated server-side (`requ
 When a track needs playback, resolution follows this priority chain:
 
 ```
-LOCAL Track.filePath → TIDAL (if user connected) → YouTube Music → Unplayable
+LOCAL Track.filePath → TIDAL (if user connected or account shared) → YouTube Music → Unplayable
 FEDERATED Track → owning peer stream proxy → local twin → mapped providers → Unplayable
 ```
 
@@ -340,7 +363,7 @@ Web and Subsonic playback try at most one local twin and one mapping per
 provider before reporting the peer offline. Provider attempts follow the
 configured playback source order. Each attempt checks the administrator
 setting before selecting a listener. TIDAL requires an available sidecar and
-a connected account. YouTube Music can use its public client without a link.
+a connected personal or shared account. YouTube Music can use its public client without a link.
 For original quality the YouTube Music sidecar uses its default quality.
 Disconnecting or replacing an account retires pending streams in that API
 process. A client disconnect cancels the pending audio request. Playback

@@ -110,11 +110,11 @@ async function openTidalStream(input: RemoteProviderStreamInput) {
     return readTidalSession(
         input.userId,
         async () => !closed() && (await tidalAccess(closed)) === "ready",
-        async () =>
+        async (_current, _retired, listener) =>
             closed()
                 ? null
                 : tidalStreamingService.getStreamProxy(
-                      input.userId,
+                      listener,
                       id,
                       input.quality,
                       input.range,

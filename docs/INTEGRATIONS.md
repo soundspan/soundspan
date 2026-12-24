@@ -204,7 +204,7 @@ Cancellation during resolution stops playlist creation. If creation has started,
 
 ## TIDAL Streaming
 
-Stream unowned tracks via per-user TIDAL OAuth.
+Stream unowned tracks via per-user TIDAL OAuth, or through one account that an admin [shares with all users](#share-one-tidal-account).
 
 > Disclaimer: Requires TIDAL subscription and uses `tiddl` library.
 
@@ -220,7 +220,7 @@ Stream unowned tracks via per-user TIDAL OAuth.
 3. Complete the provider authorization flow
 4. Choose quality and save
 
-Streaming auth is separate from admin download auth.
+Streaming auth is separate from admin download auth, unless an admin shares the download account.
 
 Songs you like from TIDAL appear in your Library with a TIDAL badge while you are signed in. See [Your Library](USAGE_GUIDE.md#your-library).
 
@@ -232,6 +232,35 @@ Songs you like from TIDAL appear in your Library with a TIDAL badge while you ar
 | High         | AAC 320 kbps           |
 | Lossless     | FLAC 16-bit / 44.1 kHz |
 | Max / Hi-Res | FLAC 24-bit / 192 kHz  |
+
+### Share one TIDAL account
+
+> **Warning:** Sharing an account may be against TIDAL's terms. Many streams at once may fail or put the account at risk. You are responsible for how your server uses it. soundspan does not limit the number of streams.
+
+An admin can let every user search, browse and stream TIDAL through the [download account](#tidal-downloads). Sharing is off by default.
+
+1. Connect the TIDAL account under **Admin** → **Download Services**.
+2. Turn on **Share TIDAL streaming with all users** in the same card.
+3. Save.
+
+While sharing is on:
+
+- Everyone sees the mixes and recommendations of the shared account. What users play may change its TIDAL history and recommendations. Play history in soundspan stays separate for each user.
+- The TIDAL card is hidden in user settings, and users cannot link their own account. soundspan keeps existing links but does not use them.
+- TIDAL always shows on the Explore page.
+- Playlist imports and background matching use the shared account.
+- The **Streaming quality** setting under **Settings** → **Playback** selects the TIDAL quality:
+
+| Streaming quality   | TIDAL quality |
+| ------------------- | ------------- |
+| Original (Lossless) | Lossless      |
+| High (320 kbps)     | High          |
+| Medium (192 kbps)   | High          |
+| Low (128 kbps)      | Low           |
+
+Users see only that TIDAL is available. soundspan never sends them the account name, ID or tokens.
+
+Turn the setting off to return to personal accounts. The server that saves the change applies it at once. Other backend instances follow within about a minute. A song that is already playing can finish. If an admin signs in to TIDAL again, sharing continues with the new account.
 
 ## TIDAL Downloads
 
@@ -247,7 +276,7 @@ Use TIDAL as a download source for tracks/albums.
 4. Choose download quality and naming template
 5. Save
 
-The download account is separate from personal streaming accounts. Use the direct sidecar URL. The backend rejects redirects and accepts device links on TIDAL domains over HTTPS. A session check, catalog search or download can retry once when the sidecar returns HTTP 401 and the same account gets a refreshed token. HTTP 400 does not trigger a retry. A pending refresh cannot replace a newer sign-in or undo a country change.
+The download account is separate from personal streaming accounts. An admin can [share it for streaming](#share-one-tidal-account). Use the direct sidecar URL. The backend rejects redirects and accepts device links on TIDAL domains over HTTPS. A session check, catalog search or download can retry once when the sidecar returns HTTP 401 and the same account gets a refreshed token. HTTP 400 does not trigger a retry. A pending refresh cannot replace a newer sign-in or undo a country change.
 
 ### Single songs
 

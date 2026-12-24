@@ -79,6 +79,10 @@ jest.mock("../youtubeMusic", () => ({ ytMusicService: mockYtMusicService }));
 jest.mock("../tidalStreaming", () => ({
     tidalStreamingService: mockTidalStreamingService,
 }));
+const mockOpenSharedSession = jest.fn();
+jest.mock("../tidalCredentials", () => ({
+    openSharedTidalSession: mockOpenSharedSession,
+}));
 jest.mock("../trackMappingService", () => ({
     trackMappingService: mockTrackMappingService,
 }));
@@ -88,6 +92,7 @@ jest.mock("../../utils/systemSettings", () => ({
 
 import * as matching from "../../utils/trackMatching";
 import { playlistImportService } from "../playlistImportService";
+import { clearTidalSharingCache } from "../tidalSharing";
 import { clearYtUserOAuth } from "../youtubeMusicCredentials";
 
 describe("PlaylistImportService", () => {
@@ -305,6 +310,61 @@ describe("PlaylistImportService", () => {
 
             expect(result).toBeNull();
             expect(mockSpotifyService.parseUrl).not.toHaveBeenCalled();
+        });
+    });
+
+    describe("shared TIDAL account", () => {
+        const systemSettings = { findUnique: jest.fn() };
+
+        beforeEach(() => {
+            Object.assign(mockPrisma, { systemSettings });
+            systemSettings.findUnique.mockResolvedValue({
+                tidalEnabled: true,
+                tidalStreamingUseInstanceAccount: true,
+            });
+            clearTidalSharingCache();
+        });
+
+        afterEach(() => {
+            systemSettings.findUnique.mockResolvedValue(null);
+            clearTidalSharingCache();
+        });
+
+        it("imports a TIDAL playlist for a listener without a link", async () => {
+            mockOpenSharedSession.mockResolvedValue("shared-tidal-account");
+            mockTidalStreamingService.getBrowsePlaylist.mockResolvedValueOnce({
+                title: "Mine",
+                tracks: [],
+            });
+            const { name } = await playlistImportService.fetchSourceTracks(
+                "tidal",
+                "list",
+                "guest",
+            );
+            expect(name).toBe("Mine");
+            expect(
+                mockTidalStreamingService.getBrowsePlaylist,
+            ).toHaveBeenCalledWith(
+                "shared-tidal-account",
+                "list",
+                expect.any(String),
+            );
+            expect(
+                mockTidalStreamingService.restoreOAuth,
+            ).not.toHaveBeenCalled();
+        });
+
+        it("reads the public playlist when the shared session is down", async () => {
+            mockOpenSharedSession.mockResolvedValue(null);
+            mockTidalStreamingService.getPublicBrowsePlaylist.mockResolvedValueOnce(
+                { title: "Public", tracks: [] },
+            );
+            const { name } = await playlistImportService.fetchSourceTracks(
+                "tidal",
+                "list",
+                "guest",
+            );
+            expect(name).toBe("Public");
         });
     });
 

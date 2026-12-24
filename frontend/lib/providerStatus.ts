@@ -24,6 +24,8 @@ export interface RemoteProviderStatus {
     authenticated: boolean;
     credentialsConfigured?: boolean;
     oauthConfigured?: boolean;
+    /** True while every listener streams through the admin TIDAL account. */
+    sharedAccount?: boolean;
 }
 
 /** TIDAL requires a personal sign-in. YouTube Music also supports public matching. */

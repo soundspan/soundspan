@@ -39,6 +39,8 @@ async function readStatus(
                 available: status.available,
                 authenticated: status.authenticated,
                 credentialsConfigured: status.credentialsConfigured === true,
+                sharedAccount:
+                    "sharedAccount" in status && status.sharedAccount === true,
                 oauthConfigured:
                     "oauthConfigured" in status
                         ? status.oauthConfigured === true
@@ -94,6 +96,8 @@ export function useProviderStatus(
         userId,
         status,
         available,
+        // Keep the mode during a recheck so the settings card does not flash.
+        sharedAccount: !!userId && result.data?.sharedAccount === true,
         isStatusResolved: !isLoading && (!userId || !checking),
         checkedAt: result.dataUpdatedAt,
     };

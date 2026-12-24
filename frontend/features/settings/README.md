@@ -46,9 +46,9 @@ Start-here guide for `frontend/features/settings`.
 | `components/sections/SignInSecuritySection.tsx` | components |
 | `components/sections/SoulseekSection.tsx` | components |
 | `components/sections/StoragePathsSection.tsx` | components |
-| `components/sections/TidalSection.tsx` | Admin download connection, audio quality and file naming preferences |
+| `components/sections/TidalSection.tsx` | Admin download connection, sharing with all users, audio quality and file naming preferences |
 | `components/sections/tidalQuality.ts` | Audio quality choices for both TIDAL accounts |
-| `components/sections/TidalStreamingSection.tsx` | Listener-specific device linking. Successful provider changes retire cached TIDAL matches and Explore data in this browser and refresh active status reads. |
+| `components/sections/TidalStreamingSection.tsx` | Listener-specific device linking. Hidden while an admin shares the TIDAL account. Successful provider changes retire cached TIDAL matches and Explore data in this browser and refresh active status reads. |
 | `components/sections/UserManagementSection.tsx` | components |
 | `components/sections/usePurgeProgress.ts` | components |
 | `components/sections/YouTubeMusicSection.tsx` | System OAuth settings and optional listener sign-in. Public playback stays available without a personal connection. |
