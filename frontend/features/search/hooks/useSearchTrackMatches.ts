@@ -131,23 +131,28 @@ interface Resolution {
     isComplete: boolean;
 }
 
-/** Ask each available service in order for the songs that still lack a match. */
+/**
+ * Ask each available service in order for the songs that still lack a match.
+ * After an account change the next request would carry another listener's
+ * session, so none may start.
+ */
 async function resolveTargets(
     targets: SearchMatchTarget[],
     services: readonly StreamingService[],
     userId: string,
 ): Promise<Resolution> {
+    const isCurrent = searchMatchStore.watch();
     const resolved: Resolution["resolved"] = new Map();
     let isComplete = true;
     for (const service of services) {
         const open = targets.filter((target) => !resolved.has(target));
-        if (open.length === 0) break;
+        if (open.length === 0 || !isCurrent()) break;
         try {
             const canPlay = await searchMatchStore.isAvailable(
                 `${userId}:${service}`,
                 () => checkAvailable(service),
             );
-            if (!canPlay) continue;
+            if (!canPlay || !isCurrent()) continue;
             const found =
                 service === "tidal"
                     ? await matchViaTidal(open)
