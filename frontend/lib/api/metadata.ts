@@ -35,6 +35,7 @@ export function WithMetadata<TBase extends ApiClientConstructor>(Base: TBase) {
             artist: string;
             title: string;
             kind?: string;
+            track?: string;
         }): Promise<AlbumMatch> {
             const query = toSearchParams(album);
             return this.request(`/metadata/album-match?${query.toString()}`);

@@ -112,7 +112,8 @@ async function showAlbum() {
             // Let the lookup and its message finish.
             await new Promise((resolve) => setTimeout(resolve, 5));
         });
-    return { container, open, add, click };
+    const leave = () => React.act(async () => root.unmount());
+    return { container, open, add, click, leave };
 }
 
 test("nothing is looked up before a click, and a click opens the album page", async () => {
@@ -170,6 +171,19 @@ test("an album without a certain match, or one that is owned, is never requested
     await click(add);
     assert.match(state.toasts[1], /already in the library/);
     assert.deepEqual(state.acquired, []);
+});
+
+test("only the last selected album opens, and none after leaving", async () => {
+    const answers: ((id: string) => void)[] = [];
+    state.match = () =>
+        new Promise((resolve) => {
+            answers.push((rgMbid) => resolve({ rgMbid, inLibrary: false }));
+        });
+    const first = await showAlbum();
+    await first.click(first.open);
+    await first.leave();
+    await React.act(async () => answers[0]("rg-left"));
+    assert.deepEqual(state.routed, []);
 });
 
 test("a double click asks and requests once", async () => {

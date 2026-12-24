@@ -348,6 +348,29 @@ class MusicBrainzService {
         );
     }
 
+    /**
+     * Report whether a release group has a recording of this title. Request
+     * failures propagate.
+     */
+    async releaseGroupHasRecording(
+        rgMbid: string,
+        title: string,
+    ): Promise<boolean> {
+        const phrase = this.escapeLucene(this.normalizeForSearch(title));
+        const query = `recording:"${phrase}" AND rgid:${rgMbid}`;
+        const recordings = await this.cachedArrayRequest<unknown>(
+            `mb:search:recording-in-group:${rgMbid}:${phrase}`,
+            async () => {
+                const response = await this.client.get("/recording", {
+                    params: { query, limit: 1, fmt: "json" },
+                });
+                return response.data.recordings || [];
+            },
+            { strict: true },
+        );
+        return recordings.length > 0;
+    }
+
     async getArtist(mbid: string, includes: string[] = ["url-rels", "tags"]) {
         const artistMbid = encodeMbidPathSegment(mbid, "artist");
         const cacheKey = `mb:artist:${artistMbid}:${includes.join(",")}`;

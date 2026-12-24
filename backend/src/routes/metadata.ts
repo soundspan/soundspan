@@ -24,6 +24,7 @@ const albumMatchQuerySchema = z.strictObject({
     artist: boundedQueryString,
     title: boundedQueryString,
     kind: z.enum(["album", "ep", "single"]).optional(),
+    track: boundedQueryString.optional(),
 });
 
 router.use(requireAuth);
@@ -41,6 +42,7 @@ router.use(requireAuth);
  *     parameters:
  *       - { in: query, name: artist, required: true, schema: { type: string, minLength: 1, maxLength: 256 } }
  *       - { in: query, name: title, required: true, schema: { type: string, minLength: 1, maxLength: 256 } }
+ *       - { in: query, name: track, schema: { type: string, minLength: 1, maxLength: 256 }, description: A song that the album must have }
  *       - { in: query, name: kind, schema: { type: string, enum: [album, ep, single] }, description: Tells an album from a single with the same title }
  *     responses:
  *       200:

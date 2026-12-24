@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { useRemoteTrackAcquisition } from "@/features/library/hooks/useRemoteTrackAcquisition";
@@ -13,6 +13,8 @@ interface NamedAlbum {
     title: string;
     artist: string;
     kind?: string | null;
+    /** The selected song, when the album comes from one. */
+    track?: string;
 }
 
 const KNOWN_KINDS = new Set(["album", "ep", "single"]);
@@ -64,7 +66,7 @@ async function matchAlbum(album: NamedAlbum): Promise<FoundAlbum> {
     return {
         artist,
         title,
-        ...(await api.matchAlbum({ artist, title, kind })),
+        ...(await api.matchAlbum({ artist, title, kind, track: album.track })),
     };
 }
 
@@ -77,10 +79,21 @@ export function useExternalAlbums() {
     const { policy, acquire } = useRemoteTrackAcquisition();
     const kind = albumAcquisitionKind(policy);
 
+    // A lookup takes seconds. Only the last selected album may still open, and
+    // none after the listener has left the page.
+    const selection = useRef(0);
+    useEffect(
+        () => () => {
+            selection.current += 1;
+        },
+        [],
+    );
     const openAlbum = useCallback(
         async (album: NamedAlbum) => {
+            const selected = ++selection.current;
             const found = await findAlbum(album.title, () => matchAlbum(album));
-            if (found) router.push(`/album/${found.rgMbid}`);
+            if (found && selected === selection.current)
+                router.push(`/album/${found.rgMbid}`);
         },
         [router],
     );

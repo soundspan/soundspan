@@ -1,11 +1,12 @@
-import { prisma } from "../utils/db";
 import { withinBudget } from "../utils/withTimeout";
+import { musicBrainzService } from "./musicbrainz";
 import {
     pickCertainAlbumMatch,
     type RemoteAlbumMbidCandidate,
     stripNarrowEdition,
 } from "./remoteAlbumMbidMatch";
 import { searchReleaseGroupCandidates } from "./remoteAlbumMbidResolution";
+import { findLibraryHeldReleaseGroups } from "./remoteLibrary/matchedLibraryAlbums";
 
 // MusicBrainz allows one request per second, so a lookup can wait in line.
 const MATCH_BUDGET_MS = 15_000;
@@ -22,6 +23,8 @@ export interface ExternalAlbumQuery {
     artist: string;
     /** Release kind, when the catalog tells it. */
     kind?: "album" | "ep" | "single";
+    /** A song on the album. Its artist need not be the album artist. */
+    track?: string;
 }
 
 async function findReleaseGroup({
@@ -47,6 +50,23 @@ async function findReleaseGroup({
 }
 
 /**
+ * Catalogs name the artist of a song, not of its album. A compilation can share
+ * its title with an album of that artist, so the album must have the song.
+ */
+async function findConfirmedGroup(
+    album: ExternalAlbumQuery,
+): Promise<string | null> {
+    const rgMbid = await findReleaseGroup(album);
+    if (!rgMbid || !album.track) return rgMbid;
+    return (await musicBrainzService.releaseGroupHasRecording(
+        rgMbid,
+        album.track,
+    ))
+        ? rgMbid
+        : null;
+}
+
+/**
  * Match an album by artist and title. Null when MusicBrainz has no certain
  * match, because a download or request of the wrong album cannot be taken back
  * by the listener. Request failures and a missed deadline propagate.
@@ -55,13 +75,10 @@ export async function matchExternalAlbum(
     album: ExternalAlbumQuery,
 ): Promise<ExternalAlbumMatch | null> {
     const rgMbid = await withinBudget(
-        () => findReleaseGroup(album),
+        () => findConfirmedGroup(album),
         Date.now() + MATCH_BUDGET_MS,
     );
     if (!rgMbid) return null;
-    const owned = await prisma.album.findFirst({
-        where: { rgMbid, location: "LIBRARY" },
-        select: { id: true },
-    });
-    return { rgMbid, inLibrary: owned !== null };
+    const held = await findLibraryHeldReleaseGroups([rgMbid]);
+    return { rgMbid, inLibrary: held.has(rgMbid) };
 }

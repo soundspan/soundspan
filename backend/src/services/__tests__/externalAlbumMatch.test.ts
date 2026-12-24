@@ -1,11 +1,16 @@
 const mockSearchReleaseGroups = jest.fn();
-const mockFindAlbum = jest.fn();
+const mockHasRecording = jest.fn();
+const mockHeldGroups = jest.fn();
 
 jest.mock("../musicbrainz", () => ({
-    musicBrainzService: { searchReleaseGroups: mockSearchReleaseGroups },
+    musicBrainzService: {
+        searchReleaseGroups: mockSearchReleaseGroups,
+        releaseGroupHasRecording: mockHasRecording,
+    },
 }));
-jest.mock("../../utils/db", () => ({
-    prisma: { album: { findFirst: mockFindAlbum } },
+jest.mock("../../utils/db", () => ({ prisma: {} }));
+jest.mock("../remoteLibrary/matchedLibraryAlbums", () => ({
+    findLibraryHeldReleaseGroups: mockHeldGroups,
 }));
 
 import { matchExternalAlbum } from "../externalAlbumMatch";
@@ -25,13 +30,13 @@ function group(title: string, artist: string, id = RG, type = "Album") {
 
 beforeEach(() => {
     jest.clearAllMocks();
-    mockFindAlbum.mockResolvedValue(null);
+    mockHeldGroups.mockResolvedValue(new Set());
 });
 
 describe("matchExternalAlbum", () => {
     it("matches by artist and title and reports an owned album", async () => {
         mockSearchReleaseGroups.mockResolvedValue([group("Debut", "Björk")]);
-        mockFindAlbum.mockResolvedValueOnce({ id: "album-1" });
+        mockHeldGroups.mockResolvedValueOnce(new Set([RG]));
 
         await expect(
             matchExternalAlbum({ title: "Debut", artist: "Bjork" }),
@@ -74,7 +79,7 @@ describe("matchExternalAlbum", () => {
         await expect(
             matchExternalAlbum({ title: "Debut", artist: "Björk" }),
         ).resolves.toBeNull();
-        expect(mockFindAlbum).not.toHaveBeenCalled();
+        expect(mockHeldGroups).not.toHaveBeenCalled();
     });
 
     it("tells an album from a single with the same title by its kind", async () => {
@@ -165,6 +170,25 @@ describe("matchExternalAlbum", () => {
         await expect(
             matchExternalAlbum({ title: "Umbrella", artist: "Rihanna" }),
         ).resolves.toMatchObject({ rgMbid: RG });
+    });
+
+    it("needs the selected song on the album", async () => {
+        const song = {
+            title: "Greatest Hits",
+            artist: "Queen",
+            track: "Song of a compilation",
+        };
+        mockSearchReleaseGroups.mockResolvedValue([
+            group("Greatest Hits", "Queen"),
+        ]);
+
+        mockHasRecording.mockResolvedValueOnce(false);
+        await expect(matchExternalAlbum(song)).resolves.toBeNull();
+        mockHasRecording.mockResolvedValueOnce(true);
+        await expect(matchExternalAlbum(song)).resolves.toMatchObject({
+            rgMbid: RG,
+        });
+        expect(mockHasRecording).toHaveBeenCalledWith(RG, song.track);
     });
 
     it("passes a MusicBrainz failure on", async () => {
