@@ -369,6 +369,20 @@ test("joins editions of an album and keeps live albums apart", () => {
     );
 });
 
+test("keeps remastered concerts of different years apart", () => {
+    const rows = mergeCatalogAlbums(
+        [
+            arrival("deezer", [
+                album("deezer", "Live at Wembley - 1986 - 2011 Remaster"),
+                album("deezer", "Live at Wembley - 1992 - 2011 Remaster"),
+            ]),
+            arrival("tidal", [album("tidal", "Live at Wembley - 1986")]),
+        ],
+        "query",
+    );
+    assert.equal(rows.length, 2);
+});
+
 test("keeps a single apart from the album of the same name", () => {
     const rows = mergeCatalogAlbums(
         [

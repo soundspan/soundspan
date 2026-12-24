@@ -103,6 +103,24 @@ describe("matchExternalAlbum", () => {
         await expect(find()).resolves.toMatchObject({ rgMbid: RG });
     });
 
+    it("never takes a remastered concert for one of another year", async () => {
+        const find = () =>
+            matchExternalAlbum({
+                title: "Live at Wembley - 1986 - 2011 Remaster",
+                artist: "Queen",
+            });
+        mockSearchReleaseGroups.mockResolvedValue([
+            group("Live at Wembley", "Queen"),
+            group("Live at Wembley - 1992", "Queen", OTHER_RG),
+        ]);
+        await expect(find()).resolves.toBeNull();
+
+        mockSearchReleaseGroups.mockResolvedValue([
+            group("Live at Wembley (1986)", "Queen"),
+        ]);
+        await expect(find()).resolves.toMatchObject({ rgMbid: RG });
+    });
+
     it("asks once for a title without an edition", async () => {
         mockSearchReleaseGroups.mockResolvedValue([]);
 

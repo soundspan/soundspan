@@ -15,11 +15,13 @@ function isEdition(text: string): boolean {
     );
 }
 
-/** Drop the editions of a label: "Live, 2011 Remaster" is "Live". */
+/**
+ * Drop the editions of a label: "Live, 2011 Remaster" is "Live". A year on its
+ * own stays, because it can be the year of a concert.
+ */
 function versionsOf(label: string): string {
     const pieces = label.split(SEPARATOR);
     const parts = pieces.filter((_, at) => at % 2 === 0);
-    if (isEdition(parts.join(" "))) return "";
     let kept = "";
     parts.forEach((part, at) => {
         if (isEdition(part)) return;
