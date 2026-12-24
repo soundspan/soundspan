@@ -129,7 +129,7 @@ export interface YtMusicMixPreview {
 const MAX_MATCH_TRACKS = 50;
 // A label in brackets or after a dash that names another recording of a song.
 const NAMED_VERSION =
-    /(?:[([]|\s-\s)[^()[\]]*\b(?:live|acoustic|instrumental|remix|edit|re-?recorded)\b/i;
+    /(?:[([]|\s-\s)[^()[\]]*\b(?:live|remix|mix|edit|acoustic|demo|instrumental|session|unplugged|re-?recorded)\b/i;
 type FoundTrack = {
     videoId: string;
     title: string;

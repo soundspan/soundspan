@@ -6,9 +6,10 @@ export interface SongFacts {
     isrc?: string | null;
 }
 
-// Labels that providers add to the same recording.
+// Labels that providers add to the same recording. "Clean" is none of them: a
+// listener who picks a clean version must not get the explicit song.
 const EDITION =
-    /\b(?:re-?master(?:ed)?|deluxe|(?:anniversary|expanded) (?:edition|version)|album version)\b|^(?:explicit|clean)(?: version)?$/i;
+    /\b(?:re-?master(?:ed)?|deluxe|(?:anniversary|expanded) (?:edition|version)|album version)\b|^explicit(?: version)?$/i;
 // Words that name a different recording, even next to an edition label.
 const OTHER_VERSION =
     /\b(?:live|remix|mix|edit|acoustic|demo|instrumental|karaoke|session|unplugged)\b/i;
