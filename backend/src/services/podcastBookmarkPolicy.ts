@@ -51,13 +51,12 @@ export function isReachable(
 /** Position from which an episode counts as finished. Null when the duration is unknown. */
 export function finishLine(duration: number): number | null {
     if (!(duration > 0)) return null;
-    return (
-        duration -
-        Math.min(
-            FINISH_MAX_REMAINING_SECONDS,
-            duration * FINISH_REMAINING_FRACTION,
-        )
+    const remaining = Math.min(
+        FINISH_MAX_REMAINING_SECONDS,
+        duration * FINISH_REMAINING_FRACTION,
     );
+    // Clients send whole milliseconds. A rounding error must not move the line past one.
+    return Math.round((duration - remaining) * 1000) / 1000;
 }
 
 function knownDuration({ stored, feedDuration }: EpisodeProgressState): number {
