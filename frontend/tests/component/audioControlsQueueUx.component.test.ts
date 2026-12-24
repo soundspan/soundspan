@@ -297,6 +297,7 @@ test("removeFromQueue of the playing last episode persists its progress and star
     const playback = createPlaybackStub({ currentTime: 500, duration: 3600 });
 
     const controls = await renderControls({ state, playback });
+    controls.episodeSaves.notePlayed(outgoing.id);
     controls.removeFromQueue(1);
     state.commit();
 
@@ -343,6 +344,7 @@ test("removeFromQueue of the playing last item resumes the new current episode f
     const playback = createPlaybackStub({ currentTime: 500, duration: 3600 });
 
     const controls = await renderControls({ state, playback });
+    controls.episodeSaves.notePlayed(outgoing.id);
     controls.removeFromQueue(1);
     state.commit();
     await flushAsync();

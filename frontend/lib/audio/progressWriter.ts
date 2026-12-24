@@ -163,6 +163,12 @@ export class ProgressWriter {
         return first.result.promise;
     }
 
+    /** Last acknowledged save: undefined before any, null while a newer one is unsaved. */
+    acknowledged({ kind, id }: Pick<ProgressSave, "kind" | "id">) {
+        const entry = this.entries.get(kind + ":" + id);
+        return entry && (entry.state === "saved" ? entry.latest : null);
+    }
+
     private update(entry: Entry, save: ProgressSave) {
         if (entry.state === "failed" && entry.notBefore > this.effects.now())
             return Promise.resolve(false);

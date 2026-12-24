@@ -100,6 +100,8 @@ export const AudioPlaybackOrchestrator = memo(
             advanceQueue: next,
             startVibeMode,
             saveProgress,
+            episodeSaves,
+            seek,
             playQueueIndex,
         } = useAudioControls();
         const currentMediaId =
@@ -974,9 +976,9 @@ export const AudioPlaybackOrchestrator = memo(
             advancePlayIntentAtMsRef,
             trackEndWatchdogRef,
         });
-        // A load can finish after the listener selects another occurrence.
+        // A load can finish after the listener selects another occurrence or seeks.
         const liveOccurrenceRef = useLatestRef({
-            trackId: playbackType === "track" ? currentTrack?.id : null,
+            trackId: playbackType === "audiobook" ? null : currentMediaId,
             playOccurrence,
         });
         const moveLoadedTrack = H.useRepeatedSelection(
@@ -1359,6 +1361,10 @@ export const AudioPlaybackOrchestrator = memo(
             saveAudiobookProgress,
             savePodcastProgress,
             progressSaveIntervalRef,
+            episode: playbackType === "podcast" ? currentPodcast : null,
+            isLoadingRef,
+            episodeSaves,
+            seek,
         });
         H.usePlaybackUnmountCleanup({
             refs: orchestratorRefs,

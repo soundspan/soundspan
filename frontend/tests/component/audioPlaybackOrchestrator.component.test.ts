@@ -815,18 +815,23 @@ mock.module("@/lib/audio-playback-context", {
     },
 });
 
+function useWriterControls() {
+    const [saveProgress, episodeSaves] = useProgressWriter(
+        {
+            currentAudiobook: null,
+            playbackType: null,
+            setCurrentAudiobook: () => undefined,
+            setPlaybackType: () => undefined,
+        },
+        { setCurrentTime: () => undefined },
+    );
+    return { saveProgress, episodeSaves };
+}
+
 mock.module("@/lib/audio-controls-context", {
     exports: {
         useAudioControls: () => ({
-            saveProgress: useProgressWriter(
-                {
-                    currentAudiobook: null,
-                    playbackType: null,
-                    setCurrentAudiobook: () => undefined,
-                    setPlaybackType: () => undefined,
-                },
-                { setCurrentTime: () => undefined },
-            ),
+            ...useWriterControls(),
             pause: () => {
                 controlCalls.pause += 1;
             },
@@ -2919,6 +2924,8 @@ test("podcast cached seek falls back to reload when direct seek misses target", 
 
     renderOrchestrator();
     await flushAsync(10);
+    engine.emit("load", { durationSec: 1800 });
+    await flushAsync(10);
 
     emitSeek(120);
     await flushAsync(10);
@@ -2974,13 +2981,19 @@ test("podcast progress save falls back to podcast duration when engine duration 
         progress: { currentTime: 15 },
     };
     audioState.queue = [];
-    playbackState.isPlaying = false;
+    playbackState.isPlaying = true;
     playbackState.isBuffering = false;
-    engine.currentTime = 42;
-    engine.actualCurrentTime = 42;
     engine.duration = 0;
 
     renderOrchestrator();
+    await flushAsync(12);
+    engine.emit("load", { durationSec: 0 });
+    engine.currentTime = 42;
+    engine.actualCurrentTime = 42;
+    engine.playing = true;
+    engine.emit("timeupdate", { timeSec: 42 });
+    playbackState.isPlaying = false;
+    rerenderOrchestrator();
     await flushAsync(12);
 
     assert.ok(apiCalls.updatePodcastProgress.length >= 1);
@@ -2992,7 +3005,7 @@ test("podcast progress save falls back to podcast duration when engine duration 
     assert.equal(saveCall.isFinished, false);
 });
 
-test("preempting an in-flight load clears seek-reload load listener", async () => {
+test("replacing an episode during a seek reload clears the reload listener", async () => {
     mock.timers.enable();
 
     audioState.playbackType = "podcast";
@@ -3017,6 +3030,8 @@ test("preempting an in-flight load clears seek-reload load listener", async () =
 
     renderOrchestrator();
     await flushAsync(10);
+    engine.emit("load", { durationSec: 1500 });
+    await flushAsync(10);
     emitSeek(120);
     await flushAsync(10);
     mock.timers.tick(150);
@@ -3037,7 +3052,8 @@ test("preempting an in-flight load clears seek-reload load listener", async () =
     const loadOffAfter = engine.offCalls.filter(
         (call) => call.event === "load",
     ).length;
-    assert.ok(loadOffAfter - loadOffBefore >= 2);
+    // A seek reload starts only after the first load has removed its own listener.
+    assert.ok(loadOffAfter - loadOffBefore >= 1);
 });
 
 test("startup watchdog reloads when the engine plays without any progress", async (t) => {

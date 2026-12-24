@@ -2,6 +2,10 @@ import { useCallback, useEffect, type MutableRefObject } from "react";
 import type { Audiobook, Podcast } from "@/lib/audio-state-context";
 import type { ProgressSave } from "@/lib/audio/progressWriter";
 import { audioSeekEmitter } from "@/lib/audio-seek-emitter";
+import {
+    useEpisodeContinuation,
+    type UseEpisodeContinuationOptions,
+} from "./useEpisodeContinuation";
 import { audioEngine } from "@/lib/audio-engine/audioPlaybackOrchestratorRuntime";
 
 interface UseProgressSaveCallbacksOptions {
@@ -71,9 +75,8 @@ export function useProgressSaveCallbacks({
     };
 }
 
-interface UseProgressPersistenceOptions {
+interface UseProgressPersistenceOptions extends UseEpisodeContinuationOptions {
     playbackType: "track" | "audiobook" | "podcast" | null;
-    isPlaying: boolean;
     saveAudiobookProgress: (isFinished?: boolean) => void;
     savePodcastProgress: (isFinished?: boolean) => void;
     progressSaveIntervalRef: MutableRefObject<NodeJS.Timeout | null>;
@@ -86,7 +89,9 @@ export function useProgressPersistence({
     saveAudiobookProgress,
     savePodcastProgress,
     progressSaveIntervalRef,
+    ...continuation
 }: UseProgressPersistenceOptions): void {
+    useEpisodeContinuation({ isPlaying, ...continuation });
     // Periodic progress saving for audiobooks and podcasts
     useEffect(() => {
         if (playbackType !== "audiobook" && playbackType !== "podcast") {

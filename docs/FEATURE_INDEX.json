@@ -790,6 +790,8 @@
                     "subsonicPodcastPostgres.integration.test.ts"
                 ],
                 "frontend_component": [
+                    "episodePositionHowlerEngine.component.test.ts",
+                    "episodePositionNativeEngine.component.test.ts",
                     "usePodcastQuery.component.test.ts"
                 ]
             }

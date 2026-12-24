@@ -1,7 +1,8 @@
-import { useCallback, useLayoutEffect, useRef } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef } from "react";
 import { useLatestRef } from "./useLatestRef";
 import { api } from "@/lib/api";
 import type { Audiobook } from "@/lib/audio-state-context";
+import { isIdleEpisodeSave } from "@/lib/audio/episode-resume";
 import { ProgressWriter, type ProgressSave } from "@/lib/audio/progressWriter";
 import { frontendLogger } from "@/lib/logger";
 import { dispatchQueryEvent } from "@/lib/query-events";
@@ -86,6 +87,14 @@ function createWriter(saved: (save: ProgressSave) => void) {
     });
 }
 
+/** Facts about episode saves that the player reports and asks for. */
+export interface EpisodeSaves {
+    /** Report that the engine really played this episode. */
+    notePlayed: (id: string) => void;
+    /** Last save the server accepted, or null while a newer one is unsaved. */
+    acknowledged: (id: string) => ProgressSave | null | undefined;
+}
+
 /** Share one writer across the account's controls, seeks and engine events. */
 export function useProgressWriter(state: BookState, clock: PlaybackClock) {
     const latest = useLatestRef({ state, clock });
@@ -106,12 +115,29 @@ export function useProgressWriter(state: BookState, clock: PlaybackClock) {
             writer.current = null;
         };
     }, [saved]);
-    return useCallback(
+    const playedEpisode = useRef<string | null>(null);
+    const episodes: EpisodeSaves = useMemo(
+        () => ({
+            notePlayed: (id) => {
+                playedEpisode.current = id;
+            },
+            acknowledged: (id) =>
+                writer.current?.acknowledged({ kind: "podcast", id }),
+        }),
+        [],
+    );
+    const submit = useCallback(
         (save: ProgressSave) => {
-            if (disposed.current) return Promise.resolve(false);
+            if (
+                disposed.current ||
+                isIdleEpisodeSave(save, playedEpisode.current)
+            )
+                return Promise.resolve(false);
+            if (save.id === playedEpisode.current) playedEpisode.current = null;
             writer.current ??= createWriter(saved);
             return writer.current.submit(save);
         },
         [saved],
     );
+    return [submit, episodes] as const;
 }

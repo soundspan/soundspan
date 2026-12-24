@@ -8,8 +8,9 @@ import { act, createElement } from "react";
 const NodeEvent = globalThis.Event;
 
 /** A media element whose network and clock are driven by the test. */
-class ControlledMedia extends EventTarget {
+export class ControlledMedia extends EventTarget {
     static readonly all: ControlledMedia[] = [];
+    static readonly NodeEvent = NodeEvent;
     readyState = 4;
     duration = Number.NaN;
     currentTime = 0;
@@ -52,15 +53,15 @@ class ControlledMedia extends EventTarget {
         this.dispatchEvent(new NodeEvent("playing"));
     }
     /** Deliver the readiness events that each engine waits for. */
-    finishLoading() {
-        this.duration = 200;
+    finishLoading(duration = 200) {
+        this.duration = duration;
         for (const name of ["loadedmetadata", "canplay", "canplaythrough"])
             this.dispatchEvent(new NodeEvent(name));
     }
 }
 
 const streamUrl = (id: string) => `https://stream.example/${id}.mp3`;
-const answers: Record<string, unknown> = {
+export const answers: Record<string, unknown> = {
     captureSession: () => () => true,
     getStreamUrl: streamUrl,
 };
@@ -69,7 +70,7 @@ const api = new Proxy(answers, {
     get: (target, name: string) => target[name] ?? (async () => null),
 });
 
-function installBrowser(engine: "native" | "howler") {
+export function installBrowser(engine: "native" | "howler") {
     GlobalRegistrator.register({ url: "http://localhost/" });
     const createDomElement = document.createElement.bind(document);
     Object.assign(document, {
@@ -121,7 +122,7 @@ async function loadPlayerModules() {
     return { ...state, ...playback, ...controls, ...orchestrator, ...runtime };
 }
 
-async function mountPlayer() {
+export async function mountPlayer() {
     const { createRoot } = await import("react-dom/client");
     const modules = await loadPlayerModules();
     const controls: { current?: ReturnType<typeof modules.useAudioControls> } =
@@ -163,17 +164,17 @@ async function mountPlayer() {
     };
 }
 
-type Player = Awaited<ReturnType<typeof mountPlayer>>;
+export type Player = Awaited<ReturnType<typeof mountPlayer>>;
 type Controls = ReturnType<Player["controls"]>;
 type Step = (controls: Controls) => void;
 
 /** Let engine callbacks, promises and React effects finish. */
-const settle = () =>
+export const settle = () =>
     act(async () => {
         await new Promise((resolve) => setTimeout(resolve, 25));
     });
 
-async function run(player: Player, step: Step) {
+export async function run(player: Player, step: Step) {
     await act(async () => step(player.controls()));
     await settle();
 }
