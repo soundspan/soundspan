@@ -6,10 +6,13 @@ const EDITION_NAME =
     /master|deluxe|explicit|clean|album version|(?:anniversary|expanded) (?:edition|version)|(?:special|limited) edition|\d(?:st|nd|rd|th) anniversary|bonus track/;
 // Words that name a different recording, even next to the name of a guest.
 const OTHER_VERSION =
-    /\b(?:live|remix(?:ed)?|rmx|reworked|mix|edit|acoustic|demo|instrumental|karaoke|session|unplugged|re-?record(?:ed|ing)|alternat(?:e|ive)|take \d+|outtake|rehearsal|nightcore|dub|vocal|a ?cappella|bootleg|sped[ -]up|slowed|(?:radio|extended|single) version)\b/i;
+    /\b(?:live|remix(?:ed)?|rmx|reworked|mix|edit|acoustic|demo|instrumental|karaoke|session|unplugged|re-?record(?:ed|ing)|alternat(?:e|ive)|take \d+|outtake|rehearsal|nightcore|dub|vocal|a ?cap+ella|bootleg|sped[ -]up|slowed|(?:radio|extended|single) version)\b/i;
 // A part of a guest list that says this is no name: "DJ A Rework", "Flip by B".
 const VERSION_NOTE =
     /\b(?:version|rework|re-?fix|flip|vip|cut|take)$|\S by \S/i;
+// Such a word names a version only when it is the whole part.
+const LONE_VERSION =
+    /^(?:stripped|extended|radio|club|piano|orchestral|unmixed|reprise|mono|stereo|cover|lo-?fi|8-?bit|bass boosted)$/i;
 const GUEST = /^(?:feat|ft|featuring)\b/i;
 const PLAIN_GUEST = /\S (?:feat|ft|featuring)\b/i;
 // Titles have single spaces when these patterns run, so none can run long.
@@ -80,7 +83,11 @@ function versionParts(label: string): { kept: string[]; dropped: string[] } {
             /\bclean(?: version\b|$)/i.test(withoutNames(part))
         )
             dropped.push(part);
-        else if (!isAfterGuest || VERSION_NOTE.test(part)) {
+        else if (
+            !isAfterGuest ||
+            VERSION_NOTE.test(part) ||
+            LONE_VERSION.test(part)
+        ) {
             kept.push(part);
             isAfterGuest = false;
         }
