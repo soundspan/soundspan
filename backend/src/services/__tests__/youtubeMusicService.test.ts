@@ -1012,4 +1012,41 @@ describe("youtubeMusic service", () => {
 
         expect(match?.videoId).toBe(videoId);
     });
+
+    it.each([
+        ["Song (A Remix)", "a"],
+        ["Song (B Remix)", "b"],
+    ])("tells remixes apart for %s", async (title, videoId) => {
+        const song = { artist: "Artist", duration: 200 };
+        const a = { ...song, videoId: "a", title: "Song (A Remix)" };
+        const b = { ...song, videoId: "b", title: "Song (B Remix)" };
+        for (const results of [
+            [a, b],
+            [b, a],
+        ]) {
+            jest.spyOn(ytMusicService, "searchBatch").mockResolvedValueOnce([
+                { results, total: 2, error: null },
+            ] as never);
+            const [match] = await ytMusicService.findMatchesForAlbum("u1", [
+                { artist: "Artist", title },
+            ]);
+            expect(match?.videoId).toBe(videoId);
+        }
+    });
+
+    it("keeps the version when it looks up one song", async () => {
+        const song = { artist: "Artist", duration: 200 };
+        const search = jest.spyOn(ytMusicService, "search").mockResolvedValue({
+            results: [
+                { ...song, videoId: "studio", title: "Song" },
+                { ...song, videoId: "live", title: "Song (Live)" },
+            ],
+            total: 2,
+        } as never);
+
+        await expect(
+            ytMusicService.findMatchForTrack("u1", "Artist", "Song [Live]"),
+        ).resolves.toMatchObject({ videoId: "live" });
+        search.mockRestore();
+    });
 });

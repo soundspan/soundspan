@@ -831,6 +831,14 @@ class YouTubeMusicService {
                 penalty += 0.08;
             }
         }
+        // Two remixes share every version word, so compare their names too.
+        if (
+            YouTubeMusicService.VERSION_MISMATCH_TERMS.some((term) =>
+                this.hasTerm(expected, term),
+            )
+        ) {
+            penalty += 0.08 * (1 - this.textSimilarity(expected, found));
+        }
 
         return Math.min(0.45, penalty);
     }
@@ -1019,12 +1027,9 @@ class YouTubeMusicService {
         track: YtMusicMatchInput,
         group?: AbortController,
     ): Promise<TrackMatch> {
-        const source = {
-            ...track,
-            artist: this.sanitizeQuery(track.artist),
-            title: this.sanitizeQuery(track.title),
-        };
-        const short = source.artist + " " + source.title;
+        // The search text has no version, but the choice between results needs it.
+        const source = { ...track, artist: this.sanitizeQuery(track.artist) };
+        const short = source.artist + " " + this.sanitizeQuery(track.title);
         let allServerErrors = true;
         for (const tier of ["songs", "unfiltered", "album"] as const) {
             if (group?.signal.aborted) return null;

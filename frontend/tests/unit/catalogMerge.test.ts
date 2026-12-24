@@ -5,6 +5,10 @@ import {
     mergeCatalogArtists,
     mergeCatalogSongs,
 } from "../../features/search/catalogMerge";
+import {
+    ownStreamingMatch,
+    toDiscoverPlaybackTrack,
+} from "../../features/search/discoverTrackPlayback";
 import { dedupeDiscoverTracks } from "../../features/search/songDedup";
 import type {
     CatalogArtist,
@@ -292,4 +296,36 @@ test("joins artists by name and keeps the best facts", () => {
     assert.equal(rows[0].mbid, "m1");
     assert.equal(rows[0].image, "face");
     assert.equal(rows[0].listeners, 9);
+});
+
+test("a joined row plays and saves a copy under the facts of its service", () => {
+    const [row] = mergeCatalogSongs(
+        [
+            arrival("deezer", [
+                song("deezer", "Hit (Remastered)", {
+                    album: "Best Of",
+                    durationSec: 200,
+                }),
+            ]),
+            arrival("tidal", [
+                song("tidal", "Hit", {
+                    album: "Debut",
+                    durationSec: 203,
+                    tidalTrackId: 7,
+                }),
+            ]),
+        ],
+        "query",
+    );
+    assert.equal(row.name, "Hit (Remastered)");
+
+    const own = ownStreamingMatch(row, ["tidal", "ytmusic"]);
+    const played = toDiscoverPlaybackTrack(row, "key", own);
+    assert.equal(played.title, "Hit");
+    assert.equal(played.album.title, "Debut");
+    assert.equal(played.duration, 203);
+
+    const other = { source: "youtube" as const, youtubeVideoId: "v1" };
+    const matched = toDiscoverPlaybackTrack(row, "key", other);
+    assert.equal(matched.title, "Hit (Remastered)");
 });
