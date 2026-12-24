@@ -43,9 +43,10 @@ export function isReachable(
     to: number,
     elapsedSeconds: number,
 ): boolean {
-    return (
-        elapsedSeconds >= 0 && to - from <= elapsedSeconds * MAX_PLAYBACK_SPEED
-    );
+    // Whole milliseconds keep a rounding error from missing an exact boundary.
+    const distance = Math.round((to - from) * 1000);
+    const elapsed = Math.round(elapsedSeconds * 1000);
+    return elapsed >= 0 && distance <= elapsed * MAX_PLAYBACK_SPEED;
 }
 
 /** Position from which an episode counts as finished. Null when the duration is unknown. */
