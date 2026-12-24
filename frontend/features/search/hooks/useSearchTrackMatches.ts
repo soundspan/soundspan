@@ -7,7 +7,7 @@ import {
     type SearchProviderMatch,
     searchMatchStore,
 } from "@/lib/searchMatchStore";
-import { isSameSong, isSameVersion, sharesArtist } from "../songIdentity";
+import { isSameSong } from "../songIdentity";
 
 /** One external search row to match against the streaming providers. */
 export interface SearchMatchTarget {
@@ -21,8 +21,6 @@ export interface SearchMatchTarget {
     isrc?: string;
     /** Services to ask, in order. The first one with the song wins. */
     services: readonly StreamingService[];
-    /** True when the song already plays from another service. */
-    isPlayable: boolean;
 }
 
 type Matches = Map<string, SearchProviderMatch>;
@@ -63,23 +61,23 @@ function cacheKey(target: SearchMatchTarget, userId: string): string {
 type MatchList = (SearchProviderMatch | null)[];
 
 /**
- * Check what a service found. The server matches loosely, so refuse another
- * version or another artist. A song that already plays needs the same recording.
+ * Check what a service found. The server matches loosely, so accept only the
+ * same recording: another version or artist must never play in its place.
  */
 function isRightSong(
     target: SearchMatchTarget,
     found: { title: string; artist?: string; duration?: number },
 ): boolean {
-    if (!isSameVersion(target.title, found.title)) return false;
-    if (!found.artist) return !target.isPlayable;
-    if (!target.isPlayable) return sharesArtist(target.artist, found.artist);
-    return isSameSong(
-        { ...target, durationSec: target.duration, isrc: undefined },
-        {
-            title: found.title,
-            artist: found.artist,
-            durationSec: found.duration,
-        },
+    return (
+        found.artist !== undefined &&
+        isSameSong(
+            { ...target, durationSec: target.duration, isrc: undefined },
+            {
+                title: found.title,
+                artist: found.artist,
+                durationSec: found.duration,
+            },
+        )
     );
 }
 
