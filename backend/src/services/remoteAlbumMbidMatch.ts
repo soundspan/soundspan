@@ -50,13 +50,26 @@ function isEditionGroup(value: string): boolean {
     );
 }
 
+/** Drop the editions of a mixed label: "Live, 2011 Remaster" is "Live". */
+function keepVersions(label: string): string {
+    const parts = label.split(/[,;]/);
+    const kept = parts.filter((part) => !isEditionGroup(part));
+    return kept.length === 0 ? label : kept.join(",");
+}
+
 /**
  * Write labels as `stripNarrowEdition` reads them: long dashes as hyphens, and
  * spaces for the signs in "Deluxe Edition, 2011 Remaster". Comparing titles
  * ignores these signs anyway.
  */
 export function withPlainLabels(title: string): string {
-    return title.replace(/\s[–—]\s/g, " - ").replace(/[,;/]/g, " ");
+    return title
+        .replace(/\s[–—]\s/g, " - ")
+        .replace(/\([^()]*\)|\[[^[\]]*\]/g, (label) => {
+            const inner = keepVersions(label.slice(1, -1));
+            return `${label[0]}${inner}${label.at(-1)}`;
+        })
+        .replace(/[,;/]/g, " ");
 }
 
 /** Drop trailing edition labels such as "(Deluxe Edition)" from an album title. */

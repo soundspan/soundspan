@@ -75,12 +75,36 @@ describe("matchExternalAlbum", () => {
         ).resolves.toMatchObject({ rgMbid: RG });
     });
 
+    it("finds a remastered live album under its live title only", async () => {
+        const find = () =>
+            matchExternalAlbum({
+                title: "Record (Live, 2011 Remaster)",
+                artist: "Radiohead",
+            });
+        mockSearchReleaseGroups.mockResolvedValue([
+            group("Record", "Radiohead"),
+        ]);
+        await expect(find()).resolves.toBeNull();
+        expect(mockSearchReleaseGroups).toHaveBeenLastCalledWith(
+            "Record (Live)",
+            "Radiohead",
+            expect.anything(),
+            { strict: true },
+        );
+
+        mockSearchReleaseGroups.mockResolvedValue([
+            group("Record", "Radiohead", OTHER_RG),
+            group("Record (Live)", "Radiohead"),
+        ]);
+        await expect(find()).resolves.toMatchObject({ rgMbid: RG });
+    });
+
     it("asks once for a title without an edition", async () => {
         mockSearchReleaseGroups.mockResolvedValue([]);
 
         await expect(
             matchExternalAlbum({
-                title: "Hello, Goodbye (Live, 2011 Remaster)",
+                title: "Hello, Goodbye (Live, 1967)",
                 artist: "Radiohead",
             }),
         ).resolves.toBeNull();
