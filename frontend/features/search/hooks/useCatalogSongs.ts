@@ -57,12 +57,9 @@ export function useCatalogSongs(query: string, enabled: boolean): CatalogSongs {
     const arrivals = useMemo(
         () =>
             enabled
-                ? [
-                      deezer.data,
-                      tidal.data,
-                      youtube.data,
-                      lastfm.data,
-                  ].flatMap((data) => data?.pages ?? [])
+                ? [deezer.data, tidal.data, youtube.data, lastfm.data].flatMap(
+                      (data) => data?.pages ?? [],
+                  )
                 : [],
         [enabled, deezer.data, tidal.data, youtube.data, lastfm.data],
     );

@@ -94,9 +94,7 @@ function publish() {
 /** Matches keep the position of their target. */
 type MatchList = (SearchProviderMatch | null)[];
 
-async function matchViaTidal(
-    targets: SearchMatchTarget[],
-): Promise<MatchList> {
+async function matchViaTidal(targets: SearchMatchTarget[]): Promise<MatchList> {
     const { matches } = await api.matchTidalBatch(
         targets.map(({ artist, title, duration, isrc }) => ({
             artist,

@@ -79,9 +79,7 @@ const pause = (ms: number) =>
         () => new Promise<void>((resolve) => setTimeout(() => resolve(), ms)),
     );
 
-async function search(
-    onRender?: (result: CatalogSongs) => void,
-): Promise<() => CatalogSongs> {
+async function search(): Promise<() => CatalogSongs> {
     const { createRoot } = await import("react-dom/client");
     const { useCatalogSongs } =
         await import("../../features/search/hooks/useCatalogSongs");
@@ -90,7 +88,6 @@ async function search(
         const result = useCatalogSongs("query", true);
         React.useEffect(() => {
             latest = result;
-            onRender?.(result);
         });
         return null;
     }
@@ -152,18 +149,24 @@ test("loads the next page only from catalogs that have one", async () => {
 });
 
 test("loading more never hides the songs on screen", async () => {
+    let answerPage: (page: Reply) => void = () => undefined;
     answers.deezer = async (page) =>
-        reply("deezer", [`Deezer ${page}`], page < 2);
-    const counts: number[] = [];
-    const read = await search((result) => counts.push(result.songs.length));
+        page === 1
+            ? reply("deezer", ["First"], true)
+            : new Promise((resolve) => {
+                  answerPage = resolve;
+              });
+    const read = await search();
     await pause(20);
-    counts.length = 0;
 
     await React.act(async () => read().loadMore());
-    await pause(20);
+    await pause(5);
+    assert.equal(read().isLoadingMore, true);
+    assert.deepEqual(names(read()), ["First"]);
 
-    assert.ok(Math.min(...counts) >= 1, "a shown song disappeared");
-    assert.deepEqual(names(read()), ["Deezer 1", "Deezer 2"]);
+    answerPage(reply("deezer", ["Second"]));
+    await pause(20);
+    assert.deepEqual(names(read()), ["First", "Second"]);
 });
 
 test("a failed catalog is named and never hides the others", async () => {

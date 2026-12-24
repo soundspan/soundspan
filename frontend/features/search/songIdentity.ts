@@ -31,7 +31,8 @@ function isLabel(text: string): boolean {
 function withoutGuest(title: string): string {
     const words = title.split(" ");
     const guest = words.findIndex(
-        (word, index) => index > 0 && /^(?:feat|ft)\.?$|^featuring$/i.test(word),
+        (word, index) =>
+            index > 0 && /^(?:feat|ft)\.?$|^featuring$/i.test(word),
     );
     if (guest < 0) return title;
     const credit = words.slice(guest).join(" ");

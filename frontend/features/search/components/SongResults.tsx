@@ -10,7 +10,9 @@ import { StreamingLikesList } from "./StreamingLikesList";
 export function hasCatalogActivity(
     pages: Omit<CatalogSongPages, "songs">,
 ): boolean {
-    return pages.hasMore || pages.isSearching || pages.failedProviders.length > 0;
+    return (
+        pages.hasMore || pages.isSearching || pages.failedProviders.length > 0
+    );
 }
 
 interface SongResultsProps {
