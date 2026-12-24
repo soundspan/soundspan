@@ -7,8 +7,9 @@ const EDITION_NAME =
 // Words that name a different recording, even next to the name of a guest.
 const OTHER_VERSION =
     /\b(?:live|remix(?:ed)?|rmx|reworked|mix|edit|acoustic|demo|instrumental|karaoke|session|unplugged|re-?record(?:ed|ing)|alternat(?:e|ive)|take \d+|outtake|rehearsal|nightcore|dub|vocal|a ?cappella|bootleg|sped[ -]up|slowed|(?:radio|extended|single) version)\b/i;
-// A part of a guest list with such an ending is no name.
-const VERSION_ENDING = /\b(?:version|rework|re-?fix|flip|vip|cut|take)$/i;
+// A part of a guest list that says this is no name: "DJ A Rework", "Flip by B".
+const VERSION_NOTE =
+    /\b(?:version|rework|re-?fix|flip|vip|cut|take)$|\S by \S/i;
 const GUEST = /^(?:feat|ft|featuring)\b/i;
 const PLAIN_GUEST = /\S (?:feat|ft|featuring)\b/i;
 // Titles have single spaces when these patterns run, so none can run long.
@@ -16,7 +17,7 @@ const DASH = / [-–—] /;
 const LABEL_START = / [-–—] |[([]/;
 const LABELS = /([([][^()[\]]*[)\]]| [-–—] [^()[\]]*)/;
 const FULL_DATE =
-    /\b(?:(\d{4})[-./](\d{1,2})[-./](\d{1,2})|(\d{1,2})[-./](\d{1,2})[-./](\d{4}))\b/g;
+    /\b(?:(\d{4})[-./](\d{1,2})[-./](\d{1,2})|(\d{1,2})[-./](\d{1,2})[-./](\d{4}|\d{2}))\b/g;
 
 /** What a song title says apart from guests and editions. */
 export interface SongTitle {
@@ -79,7 +80,7 @@ function versionParts(label: string): { kept: string[]; dropped: string[] } {
             /\bclean(?: version\b|$)/i.test(withoutNames(part))
         )
             dropped.push(part);
-        else if (!isAfterGuest || VERSION_ENDING.test(part)) {
+        else if (!isAfterGuest || VERSION_NOTE.test(part)) {
             kept.push(part);
             isAfterGuest = false;
         }
