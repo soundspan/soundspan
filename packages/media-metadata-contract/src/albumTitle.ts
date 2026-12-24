@@ -9,10 +9,11 @@ const SEPARATOR = /([,;]|(?<!\d)\/|\/(?!\d)| [-&+] )/;
 
 function isEdition(text: string): boolean {
     const words = text.trim().split(/\s+/);
-    // "1986 2011 Remaster" starts with the year of a concert.
-    const years = words.filter((word) => /^\d{4}$/.test(word));
+    // A remaster has a year. Any other year can be the year of a concert.
+    const years = words.filter((word) => /^\d{4}$/.test(word)).length;
+    const maxYears = /re-?master/i.test(text) ? 1 : 0;
     return (
-        years.length < 2 &&
+        years <= maxYears &&
         words.every((word) => EDITION_WORD.test(word)) &&
         words.some((word) => !/^\d/.test(word))
     );

@@ -75,8 +75,9 @@ test("concerts stay apart next to an edition in every spelling", () => {
                     keyOf(spell(second, edition)),
                     spell(first, edition),
                 );
-    assert.notEqual(
-        keyOf("Live - 1986 2011 Remaster"),
-        keyOf("Live - 1992 2011 Remaster"),
-    );
+    for (const edition of ["2011 Remaster", "Deluxe Edition"])
+        assert.notEqual(
+            keyOf(`Live - 1986 ${edition}`),
+            keyOf(`Live - 1992 ${edition}`),
+        );
 });
