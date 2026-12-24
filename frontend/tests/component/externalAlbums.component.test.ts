@@ -373,9 +373,16 @@ test("an open song menu downloads what the row knows at the click", async () => 
 
     await show("second");
     await click();
-    assert.deepEqual(state.acquired, [
-        { kind: "download-youtube", videoId: "second", title: "Song" },
-    ]);
+    const second = {
+        kind: "download-youtube",
+        videoId: "second",
+        title: "Song",
+    };
+    assert.deepEqual(state.acquired, [second]);
+    // The download was accepted. Another click repeats it and starts no other.
+    await show("third");
+    await click();
+    assert.deepEqual(state.acquired, [second, second]);
     await React.act(async () => root.unmount());
 });
 

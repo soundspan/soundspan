@@ -1,9 +1,9 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Download, Send } from "lucide-react";
 import { toast } from "sonner";
 import { TrackMenuButton } from "@/components/ui/TrackOverflowMenu";
 import type { SearchProviderMatch } from "@/lib/searchMatchStore";
-import { songDownload } from "../externalAcquisition";
+import { type SongDownload, songDownload } from "../externalAcquisition";
 import { useExternalAlbums } from "../hooks/useExternalAlbums";
 import type { DiscoverResult } from "../types";
 
@@ -28,9 +28,11 @@ export function ExternalSongActions({
     const { track, match, policy, kind, addSong, addAlbum } = shown;
     const hasSong = songDownload(track, match, policy) !== null;
     // A late catalog can show that the matched recording is another one.
+    // A second click must not bring the song in from another service.
+    const chosen = useRef<SongDownload | null>(null);
     const addCurrentSong = () => {
-        const song = songDownload(current.track, current.match, policy);
-        if (song) return addSong(song, rowKey);
+        chosen.current ??= songDownload(current.track, current.match, policy);
+        if (chosen.current) return addSong(chosen.current, rowKey);
         toast.info("This song is no longer available from a service");
     };
     // Last.fm names no album. A guess could bring in the wrong one.
