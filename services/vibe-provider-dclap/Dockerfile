@@ -85,7 +85,19 @@ ENV HOME=/tmp \
     XDG_CACHE_HOME=/tmp/.cache \
     NUMBA_CACHE_DIR=/tmp/numba-cache
 
+# Fail the build when a UID other than 1000 in group 0 cannot decode audio,
+# build mel tensors and fill the numba cache. Remove what the step wrote, so
+# that the runtime UID creates and owns its caches.
+USER 1500:0
+RUN python -c "import os, wave; import preprocessing; \
+f = wave.open('/tmp/check.wav', 'wb'); f.setparams((1, 2, 44100, 0, 'NONE', '')); f.writeframes(bytes(88200)); f.close(); \
+mels = list(preprocessing.load_segmented_log_mels('/tmp/check.wav')); \
+assert [mel.shape[:3] for mel in mels] == [(1, 1, 128)], mels; \
+assert os.listdir(os.environ['NUMBA_CACHE_DIR']), 'numba cache is empty'" \
+    && rm -rf /tmp/check.wav /tmp/numba-cache /tmp/.cache
+
 USER 1000
+RUN test "$(id -u)" -eq 1000
 
 EXPOSE 8092
 

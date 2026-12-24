@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 SERVICE_ROOT = Path(__file__).resolve().parents[1]
@@ -35,14 +34,8 @@ def test_tokenizer_is_commit_pinned_and_runtime_offline() -> None:
     assert DOCKERFILE.count("sha256sum -c -") == 9
 
 
-def test_image_runs_nonroot_with_authenticated_healthcheck() -> None:
-    """Retain the non-root runtime and internal-secret probe header."""
-    # The dclap user is UID 1000; the numeric USER lets Kubernetes verify
-    # runAsNonRoot, and an arbitrary OpenShift UID must not need a home.
-    assert "useradd --create-home --uid 1000 dclap" in DOCKERFILE
-    assert re.search(r"^USER 1000$", DOCKERFILE, re.MULTILINE)
-    assert "HOME=/tmp" in DOCKERFILE
-    assert "NUMBA_CACHE_DIR=/tmp/numba-cache" in DOCKERFILE
+def test_image_has_authenticated_healthcheck_and_bounded_threads() -> None:
+    """Retain the internal-secret probe header and the ONNX thread limit."""
     assert "X-Internal-Secret: ${INTERNAL_API_SECRET:-}" in DOCKERFILE
     assert "DCLAP_ONNX_INTRA_OP_THREADS=1" in DOCKERFILE
 
