@@ -47,6 +47,7 @@ import {
 import {
     resolveEpisodeProgressSaveOnSwitch,
     resolveEpisodeStartPosition,
+    withResumableProgress,
 } from "./audio/episode-resume";
 import { loadQueuedEpisode } from "./audio/queuedEpisode";
 import { useProgressWriter } from "@/hooks/useProgressWriter";
@@ -645,8 +646,9 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
 
             const playbackState = getPlaybackView();
             const episodeItem = episodeQueueItemFromPodcast(podcast);
+            const resumable = withResumableProgress(podcast);
             state.setPlaybackType("podcast");
-            state.setCurrentPodcast(podcast);
+            state.setCurrentPodcast(resumable);
             state.setCurrentTrack(null);
             state.setCurrentAudiobook(null);
             state.setRepeatOneCount(0);
@@ -693,11 +695,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
 
             playbackState.setIsPlaying(true);
 
-            if (podcast.progress?.currentTime) {
-                playbackState.setCurrentTime(podcast.progress.currentTime);
-            } else {
-                playbackState.setCurrentTime(0);
-            }
+            playbackState.setCurrentTime(resumable.progress?.currentTime ?? 0);
         },
         [
             selectMedia,

@@ -910,6 +910,10 @@ export function usePodcastQuery(id: string | undefined) {
         },
         enabled: !!id,
         staleTime: 5 * 60 * 1000, // 5 minutes
+        // Another device can move an episode's position at any time. Starting from
+        // cached progress would overwrite the later position.
+        refetchOnMount: "always",
+        refetchOnWindowFocus: "always",
         retry: false, // Don't retry 404 errors
     });
 }

@@ -1,6 +1,5 @@
 import { type Request, type Response } from "express";
 import { prisma } from "../../utils/db";
-import { parseSubsonicId } from "../../utils/subsonicIds";
 import {
     sendSubsonicError,
     sendSubsonicSuccess,
@@ -19,9 +18,13 @@ import {
     parseTrackIdsFromQueryValues,
     SUBSONIC_ALBUM_LOCATION_WHERE,
 } from "./shared";
+import {
+    ensureListenerEpisodesExist,
+    recordEpisodeListens,
+} from "./podcastBookmarks";
 import { setSongUserRating } from "./songEnrichment";
 import {
-    mapSubsonicScrobbleEvents,
+    mapSubsonicScrobbleRequest,
     type SubsonicScrobbleEvent,
 } from "./scrobbleMapping";
 import { recordSubsonicPlays } from "../../services/playRecorder";
@@ -80,24 +83,13 @@ async function resolveStarMutationTrackIds(input: {
     return Array.from(combinedIds);
 }
 
-function mapScrobbleRequest(
-    req: Request,
-    trackIds: string[],
-): SubsonicScrobbleEvent[] {
-    return mapSubsonicScrobbleEvents(
-        trackIds,
+function mapScrobbleRequest(req: Request, rawIds: string[]) {
+    return mapSubsonicScrobbleRequest(
+        rawIds,
         getQueryValues(req.query.submission),
         getQueryValues(req.query.time),
         new Date(),
     );
-}
-
-function parseScrobbleTrackIds(rawIds: string[]): string[] | null {
-    try {
-        return rawIds.map((rawId) => parseSubsonicId(rawId, "track").id);
-    } catch {
-        return null;
-    }
 }
 
 async function recordScrobblePlays(
@@ -148,8 +140,8 @@ export async function handleScrobble(
         return;
     }
 
-    const parsedTrackIds = parseScrobbleTrackIds(rawIds);
-    if (!parsedTrackIds) {
+    const scrobble = mapScrobbleRequest(req, rawIds);
+    if (!scrobble) {
         sendSubsonicError(
             res,
             SubsonicErrorCode.NOT_FOUND,
@@ -161,7 +153,10 @@ export async function handleScrobble(
     }
 
     try {
-        const uniqueTrackIds = Array.from(new Set(parsedTrackIds));
+        const { songs, episodes } = scrobble;
+        const uniqueTrackIds = Array.from(
+            new Set(songs.map(({ trackId }) => trackId)),
+        );
         const tracksExist = await ensureLibraryTracksExist(uniqueTrackIds);
         if (!tracksExist) {
             sendSubsonicError(
@@ -174,9 +169,23 @@ export async function handleScrobble(
             return;
         }
 
-        const events = mapScrobbleRequest(req, parsedTrackIds);
-        await recordScrobblePlays(req.user!.id, events);
-        forwardSubsonicScrobbles(req.user!.id, events);
+        if (!(await ensureListenerEpisodesExist(req.user!.id, episodes))) {
+            sendSubsonicError(
+                res,
+                SubsonicErrorCode.NOT_FOUND,
+                "Episode not found",
+                format,
+                callback,
+            );
+            return;
+        }
+
+        // Repeating episode progress is harmless, so it runs before plays that a retry would duplicate.
+        await recordEpisodeListens(req.user!.id, episodes);
+        if (songs.length > 0) {
+            await recordScrobblePlays(req.user!.id, songs);
+            forwardSubsonicScrobbles(req.user!.id, songs);
+        }
 
         sendSubsonicSuccess(res, {}, format, callback);
     } catch {

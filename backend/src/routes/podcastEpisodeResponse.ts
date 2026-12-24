@@ -2,12 +2,11 @@ import { PodcastMediaError } from "../services/podcastErrors";
 import type { Readable } from "node:stream";
 import type { Response } from "express";
 import { config } from "../config";
-import { classifyPodcastEnclosureMimeType } from "../services/podcastEnclosurePolicy";
+import { episodePlaybackType } from "../services/podcastEnclosurePolicy";
 import type { EpisodeRange } from "../services/podcastMedia";
 import { closeStream } from "../services/remoteProviders/response";
 import { terminateCommittedStream } from "../services/remoteProviders/streamResponse";
 import { logger } from "../utils/logger";
-import { sendInternalRouteError } from "../utils/routeErrorResponse";
 
 const log = logger.child("PodcastPlayback");
 
@@ -17,22 +16,17 @@ interface EpisodeBody {
     mimeType: string | null;
     length?: number | string;
     range?: EpisodeRange & { contentRange?: string };
-}
-
-function playbackType(value: string | null) {
-    const fallback = "audio/mpeg";
-    if (!value || /[\r\n]/.test(value)) return fallback;
-    const media = classifyPodcastEnclosureMimeType(value);
-    if (media.kind === "video") return media.mimeType;
-    if (media.kind === "audio" && /^audio\/[a-z0-9.+_-]+$/.test(media.mimeType))
-        return media.mimeType;
-    return fallback;
+    /** Extra response headers, such as an attachment name. */
+    headers?: Record<string, string>;
+    /** Answer a failure that happens before the response headers are sent. */
+    onFailure: () => void;
 }
 
 function writeMediaHeaders(res: Response, body: EpisodeBody) {
     const { range, length } = body;
     const headers = {
-        "Content-Type": playbackType(body.mimeType),
+        ...body.headers,
+        "Content-Type": episodePlaybackType(body.mimeType),
         "Accept-Ranges": "bytes",
         "Cache-Control": "private, no-store",
         "X-Content-Type-Options": "nosniff",
@@ -70,7 +64,7 @@ function attachMedia(res: Response, body: EpisodeBody) {
         log.warn("Episode delivery failed", { source: body.source });
         if (res.headersSent || body.source === "rss")
             return terminateCommittedStream(res);
-        sendInternalRouteError(res, "Failed to stream episode");
+        body.onFailure();
     };
     res.on("close", stop);
     res.on("finish", stop);

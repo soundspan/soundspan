@@ -32,11 +32,52 @@ const media = z.object({
     mimeType: z.string().nullable(),
 });
 type Episode = z.infer<typeof media>;
-interface Playback {
+
+/** An episode that the listener may play. */
+export interface PlayableEpisode {
     episode: Episode;
+    userId: string;
+    /** Extra response headers, such as an attachment name. */
+    headers?: Record<string, string>;
+}
+
+/** Protocol-specific answers for a delivery that ends before the first byte. */
+export interface EpisodeFailures {
+    missing(): void;
+    blocked(): void;
+    failed(): void;
+}
+
+/** Answer for a range beyond the cached file: its last bytes, or a 416. */
+type CachedOverrun = "tail" | "reject";
+
+/** What to deliver, how to answer failures, and which IDs to log. */
+export interface EpisodeDelivery {
+    cachedOverrun: CachedOverrun;
+    load(): Promise<PlayableEpisode | null>;
+    failures: EpisodeFailures;
+    logContext: Record<string, string>;
+}
+
+interface Playback extends PlayableEpisode {
+    cachedOverrun: CachedOverrun;
     range?: string;
     signal: AbortSignal;
     res: Response;
+    onFailure: () => void;
+}
+
+/** Columns that a delivery needs. */
+export const playableEpisodeSelect = {
+    id: true,
+    audioUrl: true,
+    fileSize: true,
+    mimeType: true,
+} as const;
+
+/** Validate the stored media fields before delivery uses them. */
+export function parsePlayableEpisode(row: unknown): Episode {
+    return media.parse(row);
 }
 
 /** Check local cache status only for an episode in the current listener's subscription. */
@@ -71,45 +112,54 @@ export async function episodeCacheStatus(req: EpisodeRequest, res: Response) {
 function cacheRange(
     header: string | undefined,
     size: number,
+    overrun: CachedOverrun,
 ): EpisodeRange | undefined {
     if (!header) return;
     const parsed = parseRangeHeader(header, size);
-    // Keep the player's tail-window fallback when seeking beyond the cached file.
-    if (!parsed.ok)
+    if (!parsed.ok) {
+        if (overrun === "reject") throw new UnsatisfiedEpisodeRange(size);
+        // Keep the player's tail-window fallback when seeking beyond the cached file.
         return { start: Math.max(0, size - 1024 * 1024), end: size - 1, size };
+    }
     return { start: parsed.start, end: parsed.end, size };
 }
 
 async function readCachedFile(
     path: string,
-    header: string | undefined,
-    signal: AbortSignal,
+    { range: header, signal, cachedOverrun }: Playback,
 ) {
     try {
         const size = episodeLength((await fs.promises.stat(path)).size);
         if (!size || signal.aborted) return;
-        const range = cacheRange(header, size);
+        const range = cacheRange(header, size, cachedOverrun);
         const data = range
             ? fs.createReadStream(path, { start: range.start, end: range.end })
             : fs.createReadStream(path);
         return { data, range, length: size };
-    } catch {
+    } catch (error) {
+        if (error instanceof UnsatisfiedEpisodeRange) throw error;
         log.warn("Episode cache unavailable");
         return;
     }
 }
 
-async function serveCache(play: Playback, userId: string) {
-    const { episode, res, signal, range } = play;
+async function serveCache(play: Playback) {
+    const { episode, userId, res, signal, headers, onFailure } = play;
     const cache = await import("../services/podcastDownload");
     signal.throwIfAborted();
     const path = await cache.getCachedFilePath(episode.id);
     signal.throwIfAborted();
-    const cached = path ? await readCachedFile(path, range, signal) : undefined;
+    const cached = path ? await readCachedFile(path, play) : undefined;
     if (cached) {
         sendEpisode(
             res,
-            { ...cached, mimeType: episode.mimeType, source: "cache" },
+            {
+                ...cached,
+                mimeType: episode.mimeType,
+                source: "cache",
+                headers,
+                onFailure,
+            },
             signal,
         );
         return true;
@@ -151,7 +201,8 @@ function remoteRange(
     throw new UnsatisfiedEpisodeRange(size);
 }
 
-async function serveRemote({ res, episode, signal, range }: Playback) {
+async function serveRemote(play: Playback) {
+    const { res, episode, signal, range, headers, onFailure } = play;
     const { id, audioUrl, mimeType } = episode;
     const size =
         episodeLength(episode.fileSize) ??
@@ -175,43 +226,64 @@ async function serveRemote({ res, episode, signal, range }: Playback) {
             source: "rss",
             range: response.status === 206 ? requested : undefined,
             length: length ? String(length) : undefined,
+            headers,
+            onFailure,
         },
         signal,
     );
 }
 
 async function startPlayback(
-    req: EpisodeRequest,
+    req: Request,
     res: Response,
     signal: AbortSignal,
+    { load, failures, cachedOverrun }: EpisodeDelivery,
 ) {
-    const access = subscribedEpisode(req.user?.id, req.params);
-    if (!access) return sendRouteError(res, 404, "Episode not found");
-    const { where, userId } = access;
-    const row = await prisma.podcastEpisode.findUnique({
-        where,
-        select: { id: true, audioUrl: true, fileSize: true, mimeType: true },
-    });
+    const playable = await load();
     signal.throwIfAborted();
-    if (row?.id !== where.id)
-        return sendRouteError(res, 404, "Episode not found");
+    if (!playable) return failures.missing();
     const play = {
-        episode: media.parse(row),
+        ...playable,
+        cachedOverrun,
         range: req.headers.range,
         signal,
         res,
+        onFailure: failures.failed,
     };
-    if (await serveCache(play, userId)) return;
+    if (await serveCache(play)) return;
     await serveRemote(play);
 }
 
-/** Deliver subscribed media with one cancellation scope for lookup, cache, HEAD and playback. */
-export async function streamEpisode(req: EpisodeRequest, res: Response) {
+function answerFailure(
+    error: unknown,
+    res: Response,
+    { failures, logContext }: EpisodeDelivery,
+) {
+    if (error instanceof UnsatisfiedEpisodeRange) {
+        res.status(416);
+        if (error.size) res.set({ "Content-Range": `bytes */${error.size}` });
+        res.end();
+        return;
+    }
+    if (error instanceof PodcastMediaBlockedError) return failures.blocked();
+    log.error("Episode stream failed", {
+        error: podcastError(error),
+        ...logContext,
+    });
+    failures.failed();
+}
+
+/** Deliver media with one cancellation scope for lookup, cache, HEAD and playback. */
+export async function deliverEpisode(
+    req: Request,
+    res: Response,
+    delivery: EpisodeDelivery,
+) {
     if (req.aborted || res.destroyed || res.writableEnded) return;
     const { signal, dispose } = bindStreamAbort(req, res);
     try {
         res.set({ "Cache-Control": "private, no-store" });
-        await startPlayback(req, res, signal);
+        await startPlayback(req, res, signal, delivery);
     } catch (error) {
         if (
             signal.aborted ||
@@ -221,25 +293,43 @@ export async function streamEpisode(req: EpisodeRequest, res: Response) {
         )
             return;
         if (res.headersSent) return terminateCommittedStream(res);
-        if (error instanceof UnsatisfiedEpisodeRange) {
-            res.status(416);
-            if (error.size)
-                res.set({ "Content-Range": `bytes */${error.size}` });
-            res.end();
-            return;
-        }
-        if (error instanceof PodcastMediaBlockedError) {
-            sendRouteError(res, 502, "Upstream audio source not allowed");
-            return;
-        }
-        const { podcastId, episodeId } = req.params;
-        log.error("Episode stream failed", {
-            error: podcastError(error),
-            podcastId,
-            episodeId,
-        });
-        sendInternalRouteError(res, "Failed to stream episode");
+        answerFailure(error, res, delivery);
     } finally {
         dispose();
     }
+}
+
+async function loadSubscribedEpisode(
+    req: EpisodeRequest,
+): Promise<PlayableEpisode | null> {
+    const access = subscribedEpisode(req.user?.id, req.params);
+    if (!access) return null;
+    const { where, userId } = access;
+    const row = await prisma.podcastEpisode.findUnique({
+        where,
+        select: playableEpisodeSelect,
+    });
+    if (row?.id !== where.id) return null;
+    return { episode: parsePlayableEpisode(row), userId };
+}
+
+/** Stream one episode of a podcast that the listener subscribes to. */
+export async function streamEpisode(req: EpisodeRequest, res: Response) {
+    const { podcastId, episodeId } = req.params;
+    await deliverEpisode(req, res, {
+        load: () => loadSubscribedEpisode(req),
+        cachedOverrun: "tail",
+        logContext: { podcastId, episodeId },
+        failures: {
+            missing: () => void sendRouteError(res, 404, "Episode not found"),
+            blocked: () =>
+                void sendRouteError(
+                    res,
+                    502,
+                    "Upstream audio source not allowed",
+                ),
+            failed: () =>
+                void sendInternalRouteError(res, "Failed to stream episode"),
+        },
+    });
 }

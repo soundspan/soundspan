@@ -4,6 +4,7 @@ export { useApplyCurrentOutputState } from "./useOutputState";
 export { useStartupStability } from "./useStartupStability";
 export { loadPlaybackSource } from "./deviceSource";
 export { useDevicePlayback } from "./useDevicePlayback";
+export { useEpisodeResync } from "./useEpisodeResync";
 export { useForegroundRecovery } from "./useForegroundRecovery";
 export { preloadAtTrackEnd, useNextTrackPreload } from "./useNextTrackPreload";
 export { useAutoMatchVibe, useYtMusicAuth } from "./usePlaybackAccounts";

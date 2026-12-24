@@ -20,11 +20,24 @@ import {
     loadSongEnrichmentByTrackId,
     parseBookmarkPositionOrError,
     parseEntityIdOrNotFound,
-    parseTrackIdsPreserveOrder,
     SONG_LOUDNESS_ALBUM_SELECT,
     SONG_LOUDNESS_TRACK_SELECT,
     SUBSONIC_ALBUM_LOCATION_WHERE,
 } from "./shared";
+import {
+    parseSubmittedQueue,
+    resolveClassicCurrentIndex,
+    resolveQueueCursor,
+    submittedSongIds,
+    type SavedQueueCursor,
+    type SubmittedQueueItem,
+} from "./playQueueSubmission";
+import {
+    createEpisodeBookmark,
+    loadEpisodeBookmarks,
+    newestFirst,
+    removeEpisodeBookmark,
+} from "./podcastBookmarks";
 
 function parseQueuePositionMs(value: unknown): number {
     if (typeof value !== "string") {
@@ -179,14 +192,14 @@ function buildIndexPlayQueueResponse(
     };
 }
 
-function parseSubmittedQueueTrackIds(
+function parseSubmittedQueueOrNotFound(
     req: Request,
     res: Response,
     format: ResponseFormat,
     callback?: string,
-): string[] | null {
+): SubmittedQueueItem[] | null {
     try {
-        return parseTrackIdsPreserveOrder(getQueryValues(req.query.id));
+        return parseSubmittedQueue(getQueryValues(req.query.id));
     } catch {
         sendQueueError(
             res,
@@ -197,25 +210,6 @@ function parseSubmittedQueueTrackIds(
         );
         return null;
     }
-}
-
-function resolveClassicCurrentIndex(
-    value: unknown,
-    trackIds: string[],
-): number {
-    if (typeof value !== "string") return 0;
-    try {
-        const requestedTrackId = parseSubsonicId(value, "track").id;
-        const matchingIndex = trackIds.indexOf(requestedTrackId);
-        if (matchingIndex >= 0) return matchingIndex;
-    } catch {
-        // Fall through to the legacy integer interpretation.
-    }
-    if (!/^\d+$/.test(value)) return 0;
-    const parsed = Number(value);
-    return Number.isSafeInteger(parsed) && parsed < trackIds.length
-        ? parsed
-        : 0;
 }
 
 const playQueueTrackSelect = Prisma.validator<Prisma.TrackSelect>()({
@@ -502,16 +496,43 @@ function parseIndexBasedCurrent(
     return Number.isSafeInteger(parsed) && parsed < trackCount ? parsed : null;
 }
 
+async function loadSavedQueueCursor(
+    userId: string,
+    deviceId: string,
+): Promise<SavedQueueCursor | null> {
+    const state = await prisma.playbackState.findUnique({
+        where: { userId_deviceId: { userId, deviceId } },
+        select: {
+            playbackType: true,
+            queue: true,
+            currentIndex: true,
+            currentTime: true,
+        },
+    });
+    // The position of a podcast or audiobook does not belong to a song.
+    if (state?.playbackType !== "track") return null;
+    const trackId = parseQueueTrackIds(state.queue)[state.currentIndex];
+    return trackId
+        ? { trackId, positionMs: Math.max(0, state.currentTime * 1000) }
+        : null;
+}
+
 async function saveSubmittedPlayQueue(
     req: Request,
     res: Response,
-    trackIds: string[],
+    items: SubmittedQueueItem[],
     currentIndex: number,
 ): Promise<void> {
     const { format, callback } = getRequestContext(req);
     const deviceId = getLegacyPlaybackDeviceId(
         parsePlaybackDeviceIndex(req.query.index),
     );
+    const trackIds = submittedSongIds(items);
+    if (items.length > 0 && trackIds.length === 0) {
+        // Saved queues are music only, so an all-podcast queue must not replace one.
+        sendSubsonicSuccess(res, {}, format, callback);
+        return;
+    }
     try {
         const savedQueue = await buildSavedQueue(trackIds);
         if (!savedQueue.valid) {
@@ -524,12 +545,21 @@ async function saveSubmittedPlayQueue(
             );
             return;
         }
+        const cursor = resolveQueueCursor(
+            items,
+            {
+                currentIndex,
+                positionMs: parseQueuePositionMs(req.query.position),
+            },
+            items[currentIndex]?.type === "podcastEpisode"
+                ? await loadSavedQueueCursor(req.user!.id, deviceId)
+                : null,
+        );
         await persistSavedQueue({
             userId: req.user!.id,
             deviceId,
             queue: savedQueue.queue,
-            currentIndex,
-            positionMs: parseQueuePositionMs(req.query.position),
+            ...cursor,
         });
 
         sendSubsonicSuccess(res, {}, format, callback);
@@ -550,13 +580,10 @@ export async function handleSavePlayQueue(
     res: Response,
 ): Promise<void> {
     const { format, callback } = getRequestContext(req);
-    const trackIds = parseSubmittedQueueTrackIds(req, res, format, callback);
-    if (!trackIds) return;
-    const currentIndex = resolveClassicCurrentIndex(
-        req.query.current,
-        trackIds,
-    );
-    await saveSubmittedPlayQueue(req, res, trackIds, currentIndex);
+    const items = parseSubmittedQueueOrNotFound(req, res, format, callback);
+    if (!items) return;
+    const currentIndex = resolveClassicCurrentIndex(req.query.current, items);
+    await saveSubmittedPlayQueue(req, res, items, currentIndex);
 }
 
 /**
@@ -582,11 +609,11 @@ export async function handleSavePlayQueueByIndex(
     res: Response,
 ): Promise<void> {
     const { format, callback } = getRequestContext(req);
-    const trackIds = parseSubmittedQueueTrackIds(req, res, format, callback);
-    if (!trackIds) return;
+    const items = parseSubmittedQueueOrNotFound(req, res, format, callback);
+    if (!items) return;
     const currentIndex = parseIndexBasedCurrent(
         req.query.currentIndex,
-        trackIds.length,
+        items.length,
     );
     if (currentIndex === null) {
         sendQueueError(
@@ -598,7 +625,7 @@ export async function handleSavePlayQueueByIndex(
         );
         return;
     }
-    await saveSubmittedPlayQueue(req, res, trackIds, currentIndex);
+    await saveSubmittedPlayQueue(req, res, items, currentIndex);
 }
 
 /**
@@ -630,18 +657,27 @@ export async function handleGetBookmarks(
             req.user!.id,
             bookmarks.map((bookmark) => bookmark.track.id),
         );
+        const trackBookmarks = bookmarks.map((bookmark) => ({
+            changedAt: bookmark.updatedAt,
+            bookmark: formatBookmarkForSubsonic(
+                bookmark,
+                req.user!.username,
+                playedAtByTrackId.get(bookmark.track.id),
+            ),
+        }));
+        const episodeBookmarks = await loadEpisodeBookmarks(
+            req.user!.id,
+            req.user!.username,
+        );
 
         sendSubsonicSuccess(
             res,
             {
                 bookmarks: {
-                    bookmark: bookmarks.map((bookmark) =>
-                        formatBookmarkForSubsonic(
-                            bookmark,
-                            req.user!.username,
-                            playedAtByTrackId.get(bookmark.track.id),
-                        ),
-                    ),
+                    bookmark: newestFirst([
+                        ...trackBookmarks,
+                        ...episodeBookmarks,
+                    ]),
                 },
             },
             format,
@@ -665,6 +701,7 @@ export async function handleCreateBookmark(
     req: Request,
     res: Response,
 ): Promise<void> {
+    if (await createEpisodeBookmark(req, res)) return;
     const { format, callback } = getRequestContext(req);
     const rawId = getRequiredQueryString(req, res, "id", format, callback);
     if (!rawId) {
@@ -752,6 +789,7 @@ export async function handleDeleteBookmark(
     req: Request,
     res: Response,
 ): Promise<void> {
+    if (await removeEpisodeBookmark(req, res)) return;
     const { format, callback } = getRequestContext(req);
     const rawId = getRequiredQueryString(req, res, "id", format, callback);
     if (!rawId) {

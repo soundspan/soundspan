@@ -12,14 +12,13 @@ import {
 } from "../../utils/subsonicResponse";
 import {
     handleGetOpenSubsonicExtensions,
-    handleGetPodcasts,
-    handleGetNewestPodcasts,
     handleGetLicense,
     handleGetScanStatus,
     handlePing,
     handleStartScan,
     handleTokenInfo,
 } from "./system";
+import { handleGetNewestPodcasts, handleGetPodcasts } from "./podcasts";
 import {
     handleGetAlbum,
     handleGetAlbumInfo,
@@ -298,6 +297,7 @@ router.all("/{*splat}", (req, res) => {
 });
 
 export * from "./system";
+export * from "./podcasts";
 export * from "./browsing";
 export * from "./discovery";
 export * from "./albumSongLists";

@@ -1,4 +1,7 @@
-import { classifyPodcastEnclosureMimeType } from "../podcastEnclosurePolicy";
+import {
+    classifyPodcastEnclosureMimeType,
+    episodeFileSuffix,
+} from "../podcastEnclosurePolicy";
 
 describe("classifyPodcastEnclosureMimeType", () => {
     it.each([
@@ -53,5 +56,19 @@ describe("classifyPodcastEnclosureMimeType", () => {
         expect(classifyPodcastEnclosureMimeType(type)).toEqual({
             kind: "unsupported",
         });
+    });
+});
+
+describe("episodeFileSuffix", () => {
+    it.each([
+        ["audio/mpeg", "mp3"],
+        ["audio/x-m4a; codecs=mp4a", "m4a"],
+        ["audio/ogg", "ogg"],
+        ["video/mp4", "mp4"],
+        ["text/html", "mp3"],
+        ["audio/x-m4a\r\nX: y", "mp3"],
+        [null, "mp3"],
+    ])("maps %j to %s", (type, suffix) => {
+        expect(episodeFileSuffix(type)).toBe(suffix);
     });
 });

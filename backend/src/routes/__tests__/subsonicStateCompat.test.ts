@@ -29,6 +29,7 @@ jest.mock("../../utils/db", () => ({
             upsert: jest.fn(),
             deleteMany: jest.fn(),
         },
+        podcastProgress: { findMany: jest.fn().mockResolvedValue([]) },
         track: {
             findUnique: jest.fn(),
             findMany: jest.fn(),

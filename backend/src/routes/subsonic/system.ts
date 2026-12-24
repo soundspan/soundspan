@@ -62,24 +62,6 @@ export function handleGetOpenSubsonicExtensions(
 }
 
 /**
- * Returns empty podcast responses until podcast feeds are supported.
- */
-export function handleGetPodcasts(req: Request, res: Response): void {
-    const { format, callback } = getRequestContext(req);
-    sendSubsonicSuccess(res, { podcasts: { channel: [] } }, format, callback);
-}
-
-export function handleGetNewestPodcasts(req: Request, res: Response): void {
-    const { format, callback } = getRequestContext(req);
-    sendSubsonicSuccess(
-        res,
-        { newestPodcasts: { episode: [] } },
-        format,
-        callback,
-    );
-}
-
-/**
  * Executes handleTokenInfo.
  */
 export function handleTokenInfo(req: Request, res: Response): void {
