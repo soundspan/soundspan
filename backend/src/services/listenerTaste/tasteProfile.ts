@@ -33,8 +33,8 @@ const MAX_PLAYS = 500;
 const MAX_LIKES = 300;
 /** Songs sampled to find artists of the picked genres. */
 const GENRE_TRACKS = 20;
-/** Artists used when nothing is known about the listener. */
-const LIBRARY_ARTISTS = 20;
+/** Library artists offered as seeds. Not all of them have stored neighbors. */
+const LIBRARY_ARTISTS = 200;
 
 const artistSelect = {
     select: { id: true, name: true },

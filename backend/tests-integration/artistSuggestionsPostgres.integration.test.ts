@@ -139,6 +139,45 @@ function testShelf() {
         expect(second).toMatchObject({ name: "New", reason: "played" });
     });
 
+    it("leaves out artists of the listener's own liked provider songs", async () => {
+        await seedListener("bob");
+        await seedWithSimilar("air", ["Streamed"]);
+        await playLibrary("alice", "air");
+        await playLibrary("bob", "air");
+        await prisma.artist.create({
+            data: {
+                mbid: "temp-remote-s",
+                name: "Streamed",
+                normalizedName: "streamed",
+                tracksTidal: {
+                    create: {
+                        tidalId: 7,
+                        title: "Song",
+                        artist: "Streamed",
+                        album: "Album",
+                        duration: 180,
+                    },
+                },
+            },
+        });
+        expect(await names()).toEqual(["Streamed"]);
+        const { id } = await prisma.trackTidal.findFirstOrThrow();
+        await prisma.likedRemoteTrack.create({
+            data: { userId: "alice", trackTidalId: id },
+        });
+        expect(await names()).toEqual([]);
+        expect(await names("bob")).toEqual(["Streamed"]);
+    });
+
+    it("never moves the day of the last visit back", async () => {
+        await seedWithSimilar("air", ["New"]);
+        await playLibrary("alice", "air");
+        await names("alice", TOMORROW);
+        await names("alice", NOW);
+        const { shownOn } = await prisma.listenerSuggestion.findFirstOrThrow();
+        expect(shownOn).toEqual(new Date("2026-05-11T00:00:00Z"));
+    });
+
     it("recognizes an owned artist whose name was corrected", async () => {
         await seedWithSimilar("air", ["The Weekend"]);
         await seedArtist({ id: "w", name: "The Weeknd" });

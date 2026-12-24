@@ -117,36 +117,47 @@ export interface ListenerSuggestionsResult {
     changed: number;
 }
 
-/** Prepare suggestions for every active listener within one time budget. */
+/** Prepare one listener after the other until the time is over. */
+async function prepareListeners(
+    run: SuggestionRun,
+    result: ListenerSuggestionsResult,
+): Promise<void> {
+    await pruneArtistSuggestions(run.now);
+    const listeners = await loadActiveListeners(run.now);
+    result.listeners = listeners.length;
+    for (const userId of listeners) {
+        if (isOver(run)) return;
+        try {
+            if (await prepareListener(run, userId)) result.prepared += 1;
+        } catch (error) {
+            log.error("Could not prepare suggestions for a listener", error);
+        }
+    }
+}
+
+/**
+ * Prepare suggestions for every active listener within one time budget. Work
+ * that is still running at the end, a slow query included, is left behind and
+ * starts nothing else.
+ */
 export async function processListenerSuggestions(
     now: Date = new Date(),
 ): Promise<ListenerSuggestionsResult> {
-    if (!config.features.discovery) {
-        return { skipped: true, listeners: 0, prepared: 0, changed: 0 };
-    }
+    const result = { skipped: false, listeners: 0, prepared: 0, changed: 0 };
+    if (!config.features.discovery) return { ...result, skipped: true };
     const run: SuggestionRun = {
         now,
         deadlineMs: Date.now() + RUN_BUDGET_MS,
         refreshed: new Set(),
         changed: 0,
     };
-    await pruneArtistSuggestions(now);
-    const listeners = await loadActiveListeners(now);
-    let prepared = 0;
-    for (const userId of listeners) {
-        if (isOver(run)) break;
-        try {
-            if (await prepareListener(run, userId)) prepared += 1;
-        } catch (error) {
-            log.error("Could not prepare suggestions for a listener", error);
-        }
+    try {
+        await withinBudget(() => prepareListeners(run, result), run.deadlineMs);
+    } catch (error) {
+        if (!(error instanceof BudgetExpiredError)) throw error;
+        log.warn("Listener suggestions stopped at their time limit");
     }
-    const result = {
-        skipped: false,
-        listeners: listeners.length,
-        prepared,
-        changed: run.changed,
-    };
-    log.info("Listener suggestions prepared", result);
-    return result;
+    const outcome = { ...result, changed: run.changed };
+    log.info("Listener suggestions prepared", outcome);
+    return outcome;
 }

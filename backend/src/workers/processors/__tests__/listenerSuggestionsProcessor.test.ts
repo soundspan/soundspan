@@ -86,10 +86,13 @@ describe("processListenerSuggestions", () => {
         expect(mockPrepare).toHaveBeenCalledTimes(1);
     });
 
-    it("leaves a lookup behind that outlasts the time", async () => {
+    it.each([
+        ["lookup", mockRefresh],
+        ["query", mockLoadProfile],
+    ])("leaves a %s behind that outlasts the time", async (_kind, work) => {
         jest.useFakeTimers();
         try {
-            mockRefresh.mockReturnValue(new Promise(() => undefined));
+            work.mockReturnValue(new Promise(() => undefined));
             const run = processListenerSuggestions();
             await jest.advanceTimersByTimeAsync(10 * 60 * 1000);
             expect(await run).toMatchObject({ listeners: 2, prepared: 0 });

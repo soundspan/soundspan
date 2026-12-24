@@ -114,8 +114,22 @@ interface ArtistIdentity {
     mbid: string | null;
 }
 
-/** Keys among `artists` that the library already has. */
+/** Artists of the shared library, or of the listener's liked provider songs. */
+function inLibraryOf(userId: string): Prisma.ArtistWhereInput {
+    const liked = { some: { likedBy: { some: { userId } } } };
+    return {
+        OR: [
+            PLAYABLE_ARTIST_WHERE,
+            { ownedAlbums: { some: {} } },
+            { tracksTidal: liked },
+            { tracksYtMusic: liked },
+        ],
+    };
+}
+
+/** Keys among `artists` that the listener's library already has. */
 async function findOwnedKeys(
+    userId: string,
     artists: readonly ArtistIdentity[],
 ): Promise<Set<string>> {
     if (artists.length === 0) return new Set();
@@ -130,7 +144,7 @@ async function findOwnedKeys(
                         { mbid: { in: artists.flatMap((a) => a.mbid ?? []) } },
                     ],
                 },
-                { OR: [PLAYABLE_ARTIST_WHERE, { ownedAlbums: { some: {} } }] },
+                inLibraryOf(userId),
             ],
         },
         select: { name: true, normalizedName: true, mbid: true },
@@ -154,7 +168,7 @@ async function findCandidates(
 ): Promise<{ candidates: SuggestionCandidate[]; shownOn: Map<string, Date> }> {
     const scored = scoreCandidates(await loadNeighbors(seeds), profile);
     const [owned, history] = await Promise.all([
-        findOwnedKeys(scored),
+        findOwnedKeys(userId, scored),
         prisma.listenerSuggestion.findMany({
             where: { userId, artistKey: { in: scored.map(({ key }) => key) } },
             select: { artistKey: true, shownOn: true, hiddenAt: true },
@@ -256,11 +270,13 @@ async function loadShelf(
 
 /** Rows that can still be shown: not hidden and not in the library since. */
 async function keepShowable(
+    userId: string,
     rows: readonly ListenerSuggestion[],
     limit: number,
 ): Promise<ListenerSuggestion[]> {
     const visible = rows.filter((row) => row.hiddenAt === null);
     const owned = await findOwnedKeys(
+        userId,
         visible.map((row) => ({
             key: row.artistKey,
             name: row.artistName,
@@ -271,16 +287,18 @@ async function keepShowable(
 }
 
 /** Remember what the listener received, so that those artists rest. */
-async function markShown(
-    rows: readonly ListenerSuggestion[],
-    day: Date,
-): Promise<void> {
+async function markShown(rows: readonly ListenerSuggestion[]): Promise<void> {
+    const day = rows[0]?.shelfDay;
     const ids = rows
-        .filter((row) => row.shownOn?.getTime() !== day.getTime())
+        .filter((row) => row.shownOn?.getTime() !== day?.getTime())
         .map((row) => row.id);
     if (ids.length === 0) return;
     await prisma.listenerSuggestion.updateMany({
-        where: { id: { in: ids } },
+        where: {
+            id: { in: ids },
+            // A late request of an earlier day must not move the date back.
+            OR: [{ shownOn: null }, { shownOn: { lt: day } }],
+        },
         data: { shownOn: day },
     });
 }
@@ -291,14 +309,13 @@ export async function listArtistSuggestions(
     limit: number,
     now: Date = new Date(),
 ): Promise<ArtistSuggestion[]> {
-    const day = suggestionDay(now);
-    const shelf = await loadShelf(userId, day, () =>
+    const shelf = await loadShelf(userId, suggestionDay(now), () =>
         loadTasteProfile(userId, now),
     );
-    const rows = await keepShowable(shelf, limit);
+    const rows = await keepShowable(userId, shelf, limit);
     const [images] = await Promise.all([
         peekArtistImages(rows.map((row) => row.artistName)),
-        markShown(rows, day),
+        markShown(rows),
     ]);
     return rows.map((row) => {
         const image = images.get(row.artistName);
@@ -358,7 +375,7 @@ export async function prepareArtistSuggestions(
         suggestionDay(now),
         async () => profile,
     );
-    const rows = await keepShowable(shelf, MAX_SUGGESTIONS);
+    const rows = await keepShowable(userId, shelf, MAX_SUGGESTIONS);
     return rows.map((row) => ({
         artistName: row.artistName,
         mbid: row.artistMbid,

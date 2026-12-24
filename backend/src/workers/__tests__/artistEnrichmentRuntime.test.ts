@@ -857,6 +857,17 @@ describe("artistEnrichment runtime", () => {
             ).not.toHaveBeenCalled();
         });
 
+        it.each([
+            ["temp-remote-air", ""],
+            ["m", "m"],
+        ])("asks Last.fm about id %p with %p", async (mbid, sent) => {
+            const runtime = setupRuntime();
+            await runtime.refreshSimilarArtists({ ...artist, mbid });
+            expect(
+                runtime.lastFmService.getSimilarArtists,
+            ).toHaveBeenCalledWith(sent, "Air");
+        });
+
         it("keeps the stored list when the provider fails", async () => {
             const runtime = setupRuntime();
             runtime.lastFmService.getSimilarArtists.mockRejectedValue(

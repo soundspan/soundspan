@@ -16,7 +16,7 @@ import {
     resolveArtistEnrichmentFields,
     resolveArtistMbid,
 } from "../services/metadata/artistEnrichmentFields";
-import { rgMbidKind } from "../utils/musicIds";
+import { isRealArtistMbid, rgMbidKind } from "../utils/musicIds";
 
 const log = logger.child("ArtistEnrichmentWorker");
 const ALBUM_BATCH_SIZE = 3;
@@ -70,8 +70,9 @@ async function loadSimilarArtists(
     artist: Artist,
 ): Promise<SimilarArtistResult[]> {
     try {
+        // Last.fm knows no synthetic ids. An empty id searches by name.
         const similar = await lastFmService.getSimilarArtists(
-            artist.mbid,
+            isRealArtistMbid(artist.mbid) ? artist.mbid : "",
             artist.name,
         );
         return similar.slice(0, MAX_SIMILAR_ARTISTS);
