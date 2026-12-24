@@ -209,13 +209,15 @@ async function resolveTargets(
     const isSameAccount = searchMatchStore.watch();
     let isComplete = true;
     for (const service of services) {
+        // The status request uses the session too.
+        if (!isSameAccount()) return false;
+        dropUnwanted(open, release);
+        if (open.size === 0) return isComplete;
         try {
-            const canPlay =
-                open.size > 0 &&
-                (await searchMatchStore.isAvailable(
-                    `${userId}:${service}`,
-                    () => checkAvailable(service),
-                ));
+            const canPlay = await searchMatchStore.isAvailable(
+                `${userId}:${service}`,
+                () => checkAvailable(service),
+            );
             if (!isSameAccount()) return false;
             dropUnwanted(open, release);
             if (!canPlay || open.size === 0) continue;
