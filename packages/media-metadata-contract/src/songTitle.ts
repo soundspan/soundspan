@@ -4,9 +4,12 @@ const EDITION_WORD =
     /^(?:re|master(?:ed)?|remaster(?:ed)?|deluxe|expanded|special|limited|bonus|track|anniversary|explicit|clean|album|digital(?:ly)?|in|edition|version|\d{4}|\d+(?:st|nd|rd|th))$/;
 const EDITION_NAME =
     /master|deluxe|explicit|clean|album version|(?:anniversary|expanded) (?:edition|version)|(?:special|limited) edition|\d(?:st|nd|rd|th) anniversary|bonus track/;
-// Words that name a different recording, even next to the name of a guest.
+// Words that name a different recording, even next to the name of a guest. After
+// "feat. A," any other text counts as one more guest, because names and rare
+// notes look alike. Providers give a version its own label, where every word
+// counts.
 const OTHER_VERSION =
-    /\b(?:live|remix(?:ed)?|rmx|reworked|mix|edit|acoustic|demo|instrumental|karaoke|session|unplugged|re-?record(?:ed|ing)|alternat(?:e|ive)|take \d+|outtake|rehearsal|nightcore|dub|vocal|a[ -]?cap+ella|mash[ -]?up|mega-?mix|medley|re-?imagined|chopped|screwed|stripped[ -]down|bootleg|sped[ -]up|slowed|(?:radio|extended|single) version)\b/i;
+    /\b(?:live|remix(?:ed)?|rmx|reworked|mix|edit|acoustic|demo|instrumental|karaoke|session|unplugged|re-?record(?:ed|ing)|alternat(?:e|ive)|take \d+|outtake|rehearsal|nightcore|dub|vocal|a[ -]?cap+ella|mash[ -]?up|mega-?mix|medley|re-?imagined|chopped|screwed|stripped[ -]down|bootleg|spee?d[ -]?up|censored|backing track|slowed|(?:radio|extended|single) version)\b/i;
 // A part of a guest list that says this is no name: "DJ A Rework", "Flip by B".
 const VERSION_NOTE =
     /\b(?:version|rework|re-?fix|flip|vip|cut|take)$|\S by \S/i;
