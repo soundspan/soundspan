@@ -10,6 +10,8 @@ const upgradeTargetSchema = z.object({
     replacesIdentity: z.string().regex(/^ytmusic:[A-Za-z0-9_-]{11}$/),
     /** Recording that both the old and the new file must hold. */
     recordingTitle: z.string().min(1),
+    recordingArtist: z.string().min(1),
+    recordingAlbum: z.string().min(1),
     /** Seconds. */
     recordingDuration: z.number().positive(),
     /** New file, saved before the track points at it. */
@@ -39,8 +41,11 @@ export type FileClaim = z.infer<typeof claimSchema>;
 const heldFilesSchema = z.object({
     /** Every claim that an attempt of this job made, oldest first. */
     claims: z.array(claimSchema).default([]),
-    /** Place of the old file in the hidden folder. */
-    replacedFilePath: z.string().min(1).optional(),
+    /**
+     * Names reserved for the old file in the hidden folder, each saved before a
+     * move. An unused reservation is an empty file or gone.
+     */
+    archivePaths: z.array(z.string().min(1)).default([]),
 });
 
 /** Where attempts of one job have put the old file. */
@@ -49,5 +54,5 @@ export type HeldYoutubeFiles = z.infer<typeof heldFilesSchema>;
 /** Read where the old file can be, for a job that did not finish. */
 export function readHeldFiles(metadata: unknown): HeldYoutubeFiles {
     const parsed = heldFilesSchema.safeParse(asPlainObject(metadata));
-    return parsed.success ? parsed.data : { claims: [] };
+    return parsed.success ? parsed.data : { claims: [], archivePaths: [] };
 }

@@ -43,6 +43,9 @@ export function readSongIdentities(
 /** Facts about one audio file, read from the file and never from the database. */
 export interface SongAudio {
     title: string | null;
+    /** Names from the artist and the album artist tag. */
+    artists: string[];
+    album: string | null;
     /** Seconds. */
     duration: number;
     /** Undefined when the parser cannot tell. */
@@ -61,6 +64,12 @@ export async function readSongAudio(
     });
     return {
         title: common.title ?? null,
+        artists: [
+            common.albumArtist,
+            common.artist,
+            ...(common.artists ?? []),
+        ].filter((name): name is string => Boolean(name)),
+        album: common.album ?? null,
         duration: format.duration ?? 0,
         lossless: format.lossless,
         formatLabel: deriveAudioFormatLabel(format, file.relativePath),
@@ -78,22 +87,29 @@ export function youtubeIdentity(audio: SongAudio): string | null {
         : null;
 }
 
-/** The recording that a file must hold, by the file's own title and length. */
+/** The recording that a file must hold, by the file's own tags and length. */
 export interface ExpectedRecording {
     recordingTitle: string;
+    recordingArtist: string;
+    recordingAlbum: string;
     /** Seconds. */
     recordingDuration: number;
 }
 
-/** Compare the file's own title and length with the expected recording. */
+/** Compare the file's own tags and length with the expected recording. */
 export function holdsRecording(
     audio: SongAudio,
-    { recordingTitle, recordingDuration }: ExpectedRecording,
+    expected: ExpectedRecording,
 ): boolean {
     return (
         audio.title !== null &&
-        isSameName(audio.title, recordingTitle) &&
-        Math.abs(audio.duration - recordingDuration) <=
+        audio.album !== null &&
+        isSameName(audio.title, expected.recordingTitle) &&
+        isSameName(audio.album, expected.recordingAlbum) &&
+        audio.artists.some((artist) =>
+            isSameName(artist, expected.recordingArtist),
+        ) &&
+        Math.abs(audio.duration - expected.recordingDuration) <=
             MAX_DURATION_DIFFERENCE_SECONDS
     );
 }

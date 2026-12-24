@@ -7,7 +7,7 @@ import type {
     FileClaim,
     SongUpgradeTarget,
 } from "../songDownload/songUpgradeTarget";
-import { loadHeldFiles, saveClaim } from "./heldFiles";
+import { loadHeldFiles, saveArchivePath, saveClaim } from "./heldFiles";
 import {
     claimFile,
     fileErrorCode,
@@ -89,6 +89,7 @@ async function settleClaim(old: OldFile, claim: FileClaim): Promise<void> {
         musicPath,
         claim.path,
         target.replacesPath,
+        (archivePath) => saveArchivePath(job, archivePath),
     );
     await saveSongProgress(job, { replacedFilePath });
 }
@@ -144,6 +145,10 @@ export async function restoreYoutubeCopy(old: OldFile): Promise<string | null> {
     for (const candidate of [target.replacesPath, ...released])
         if (await findTargetCopy(musicPath, candidate, target))
             return candidate;
-    const { replacedFilePath } = await loadHeldFiles(job.id);
-    return replacedFilePath ? releaseHeldFile(old, replacedFilePath) : null;
+    const { archivePaths } = await loadHeldFiles(job.id);
+    for (const archivePath of archivePaths)
+        // An unused reservation is empty and holds no recording.
+        if (await findTargetCopy(musicPath, archivePath, target))
+            return releaseHeldFile(old, archivePath);
+    return null;
 }

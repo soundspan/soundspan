@@ -73,17 +73,25 @@ describe("song audio facts", () => {
     });
 
     it.each([
-        ["Song", 200, true],
-        ["SONG", 202, true],
-        ["Song (Live)", 200, false],
-        ["Song", 210, false],
+        [{}, true],
+        [{ recordingTitle: "SONG", recordingDuration: 202 }, true],
+        [{ recordingTitle: "Song (Live)" }, false],
+        [{ recordingArtist: "Somebody" }, false],
+        [{ recordingAlbum: "Other" }, false],
+        [{ recordingDuration: 210 }, false],
     ])(
-        "compares the file with the recording %s of %i seconds: %p",
-        async (recordingTitle, recordingDuration, expected) => {
+        "compares the file with the expected recording %j: %p",
+        async (change, expected) => {
             const audio = await read("song.mp3", mp3File(tags));
-            expect(
-                holdsRecording(audio, { recordingTitle, recordingDuration }),
-            ).toBe(expected);
+            const recording = {
+                recordingTitle: "Song",
+                recordingArtist: "Artist",
+                recordingAlbum: "Album",
+                recordingDuration: 200,
+            };
+            expect(holdsRecording(audio, { ...recording, ...change })).toBe(
+                expected,
+            );
         },
     );
 
@@ -111,6 +119,8 @@ describe("song audio facts", () => {
         expect(
             youtubeIdentity({
                 title: "Song",
+                artists: ["Artist"],
+                album: "Album",
                 duration: 200,
                 lossless: false,
                 formatLabel: "MP3",

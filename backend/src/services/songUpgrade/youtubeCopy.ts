@@ -23,8 +23,9 @@ export async function findYoutubeCopy(
     musicPath: string,
     relativePath: string,
     recording: ExpectedRecording,
+    options: { allowHiddenFolder?: boolean } = {},
 ): Promise<YoutubeCopy | null> {
-    const lookup = await lookUpLibraryFile(musicPath, relativePath);
+    const lookup = await lookUpLibraryFile(musicPath, relativePath, options);
     if (lookup.kind !== "file") return null;
     const audio = await readSongAudio(lookup.file).catch(() => null);
     const identity = audio && youtubeIdentity(audio);
@@ -39,6 +40,9 @@ export async function findTargetCopy(
     relativePath: string,
     target: SongUpgradeTarget,
 ): Promise<YoutubeCopy | null> {
-    const copy = await findYoutubeCopy(musicPath, relativePath, target);
+    // The file can also be in soundspan's own hidden folder.
+    const copy = await findYoutubeCopy(musicPath, relativePath, target, {
+        allowHiddenFolder: true,
+    });
     return copy?.identity === target.replacesIdentity ? copy : null;
 }

@@ -6,6 +6,9 @@ const mockUpdateMany = jest.fn();
 jest.mock("../../../workers/queues", () => ({
     songDownloadQueue: { add: mockAdd, getJob: mockGetJob },
 }));
+jest.mock("../../../config", () => ({
+    config: { music: { musicPath: "/music" } },
+}));
 jest.mock("../../../utils/db", () => ({
     prisma: {
         downloadJob: {
@@ -129,6 +132,10 @@ describe("song download recovery", () => {
     it("fails the row of an exhausted job and drops the Bull record", async () => {
         const job = bullJob("failed");
         mockGetJob.mockResolvedValueOnce(job);
+        mockFindUnique.mockResolvedValue({
+            ...row,
+            metadata: { queuedVia: "song-download-queue" },
+        });
         await expect(recoverSongDownloads()).resolves.toBe(0);
         expect(mockUpdateMany).toHaveBeenCalledWith(
             expect.objectContaining({

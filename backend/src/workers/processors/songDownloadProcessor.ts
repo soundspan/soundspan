@@ -2,16 +2,13 @@ import type { DownloadJob } from "@prisma/client";
 import type { Job } from "bull";
 import { z } from "zod";
 import { config } from "../../config";
-import {
-    ACTIVE_DOWNLOAD_JOB_STATUSES,
-    markDownloadAttemptStarted,
-} from "../../services/downloadJobStatus";
+import { markDownloadAttemptStarted } from "../../services/downloadJobStatus";
 import { completeSongDownload } from "../../services/songDownload/songDownloadCompletion";
+import { SongDownloadError } from "../../services/songDownload/songDownloadError";
 import {
-    providerDiagnostic,
-    SongDownloadError,
-} from "../../services/songDownload/songDownloadError";
-import { isSongDownloadQueueOwned } from "../../services/songDownload/songDownloadOwnership";
+    failSongDownload,
+    loadActiveSongJob,
+} from "../../services/songDownload/songDownloadFailure";
 import {
     libraryRelativePath,
     readRecordedSongFile,
@@ -24,25 +21,12 @@ import {
 } from "../../services/songDownload/songKey";
 import { downloadSong } from "../../services/songDownload/songProviderDownload";
 import { readUpgradeTarget } from "../../services/songDownload/songUpgradeTarget";
-import { releaseClaims } from "../../services/songUpgrade/retireYoutubeCopy";
 import { runSongUpgrade } from "../../services/songUpgrade/songUpgrade";
-import { prisma } from "../../utils/db";
 import { logger } from "../../utils/logger";
 import { asPlainObject } from "../../utils/plainObject";
 
 const log = logger.child("SongDownloadProcessor");
 const payloadSchema = z.object({ jobId: z.string().min(1) });
-
-async function loadActiveSongJob(jobId: string): Promise<DownloadJob | null> {
-    const job = await prisma.downloadJob.findUnique({
-        where: {
-            id: jobId,
-            type: "track",
-            status: { in: ACTIVE_DOWNLOAD_JOB_STATUSES },
-        },
-    });
-    return job && isSongDownloadQueueOwned(job.metadata) ? job : null;
-}
 
 async function startAttempt(job: DownloadJob): Promise<DownloadJob | null> {
     if (!(await markDownloadAttemptStarted(job))) return null;
@@ -111,39 +95,11 @@ export async function processSongDownload(job: Job<unknown>): Promise<void> {
     }
 }
 
-/** A failed job must not leave a library file under a private name. */
-async function showHeldFiles(job: DownloadJob): Promise<void> {
-    const target = readUpgradeTarget(job.metadata);
-    if (!target) return;
-    const { musicPath } = config.music;
-    await releaseClaims({ job, target, musicPath }).catch((error: unknown) => {
-        log.error("A held library file could not get its name back", {
-            jobId: job.id,
-            code: providerDiagnostic(error).code,
-        });
-    });
-}
-
 /** Mark the row failed after Bull gives up on its song download. */
 export async function finalizeSongDownloadFailure(
     job: Job<unknown>,
     error: unknown,
 ): Promise<void> {
     const payload = payloadSchema.safeParse(job.data);
-    if (!payload.success) return;
-    const row = await loadActiveSongJob(payload.data.jobId);
-    if (!row) return;
-    await showHeldFiles(row);
-    await saveSongProgress(
-        row,
-        { statusText: "Failed" },
-        {
-            status: "failed",
-            error:
-                error instanceof SongDownloadError
-                    ? error.failure
-                    : "Download failed",
-            completedAt: new Date(),
-        },
-    );
+    if (payload.success) await failSongDownload(payload.data.jobId, error);
 }

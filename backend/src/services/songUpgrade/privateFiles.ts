@@ -86,31 +86,30 @@ function uniqueVisibleName(relativePath: string): string {
     return path.join(dir, `${name} (soundspan ${suffix})${ext}`);
 }
 
-async function moveToUniqueName(
-    musicPath: string,
-    heldPath: string,
-    wantedPath: string,
-): Promise<string | null> {
-    const visible = uniqueVisibleName(wantedPath);
+/**
+ * Prove that a folder can give a file its name back without replacing another:
+ * it takes hard links, and a second link to a taken name fails.
+ */
+export async function supportsSafeLinks(folder: string): Promise<boolean> {
+    const first = path.join(folder, `.soundspan-${randomUUID()}`);
+    const second = path.join(folder, `.soundspan-${randomUUID()}`);
     try {
-        return (await claimFile(musicPath, heldPath, visible)) ? visible : null;
-    } catch (error) {
-        if (fileErrorCode(error) !== "EXDEV") throw error;
-        // Union mount. The held file stays as a second copy, out of sight.
-        await copyVerified(
-            path.join(musicPath, heldPath),
-            path.join(musicPath, visible),
+        await fs.writeFile(first, "", { flag: "wx" });
+        await fs.link(first, second);
+        return await fs.link(first, second).then(
+            () => false,
+            (error: unknown) => fileErrorCode(error) === "EEXIST",
         );
-        return visible;
+    } catch {
+        return false;
+    } finally {
+        await fs.rm(first, { force: true });
+        await fs.rm(second, { force: true });
     }
 }
 
-/**
- * Give a private file a visible name again without replacing anything: its
- * wanted name when that is free, else a unique one beside it. Returns the
- * visible path, or null when the private file is gone.
- */
-export async function putFileBack(
+/** Give a private file in the same folder its wanted name, or a unique one. */
+async function showPrivateFile(
     musicPath: string,
     privatePath: string,
     wantedPath: string,
@@ -121,9 +120,40 @@ export async function putFileBack(
         await fs.link(held, path.join(musicPath, wantedPath));
     } catch (error) {
         if (fileErrorCode(error) === "ENOENT") return null;
-        return moveToUniqueName(musicPath, privatePath, wantedPath);
+        const visible = uniqueVisibleName(wantedPath);
+        return (await claimFile(musicPath, privatePath, visible))
+            ? visible
+            : null;
     }
     // The file keeps its public name. Only the private one goes away.
     await fs.unlink(held);
     return wantedPath;
+}
+
+/**
+ * Give a held file a visible name again without replacing anything: its wanted
+ * name, or a unique one beside it when somebody took that name. Returns the
+ * visible path, or null when the held file is gone.
+ */
+export async function putFileBack(
+    musicPath: string,
+    heldPath: string,
+    wantedPath: string,
+): Promise<string | null> {
+    if (path.dirname(heldPath) === path.dirname(wantedPath))
+        return showPrivateFile(musicPath, heldPath, wantedPath);
+    // Bring a file from the hidden folder close first. Links and renames can
+    // fail between folders of a union mount.
+    const nearPath = privateNameFor(wantedPath);
+    try {
+        if (!(await claimFile(musicPath, heldPath, nearPath))) return null;
+    } catch (error) {
+        if (fileErrorCode(error) !== "EXDEV") throw error;
+        // The held file stays as a second copy, out of sight.
+        await copyVerified(
+            path.join(musicPath, heldPath),
+            path.join(musicPath, nearPath),
+        );
+    }
+    return showPrivateFile(musicPath, nearPath, wantedPath);
 }

@@ -1,5 +1,6 @@
 /** Store an automatic song request together with its download job. */
 import type { Prisma } from "@prisma/client";
+import { config } from "../../config";
 import { prisma } from "../../utils/db";
 import { createSongDownloadJob } from "../songDownload/songDownloadJobs";
 import { type SongTarget, songKey } from "../songDownload/songKey";
@@ -15,7 +16,42 @@ export interface SongSaveRequest {
     upgrade: SongUpgradeTarget | null;
 }
 
-class AlreadySaving extends Error {}
+/** Reason why the transaction created nothing. */
+export type SaveRefusal = "already_saving" | "declined";
+
+class SaveRefused extends Error {
+    constructor(readonly refusal: SaveRefusal) {
+        super(refusal);
+    }
+}
+
+/**
+ * Look at the song's requests again inside the transaction. Only one active job
+ * per song exists, so no other save can pass this check at the same time.
+ */
+async function refuseSettledSong(
+    transaction: Prisma.TransactionClient,
+    key: string,
+): Promise<void> {
+    const cooldownsEnabled = config.requests.deniedCooldownDays > 0;
+    const settled = await transaction.musicRequest.findFirst({
+        where: {
+            rgMbid: key,
+            origin: "play",
+            OR: [
+                { status: { in: ["pending", "approved", "fulfilled"] } },
+                ...(cooldownsEnabled
+                    ? [{ status: "denied", cooldownUntil: { gt: new Date() } }]
+                    : []),
+            ],
+        },
+        select: { status: true },
+    });
+    if (settled)
+        throw new SaveRefused(
+            settled.status === "denied" ? "declined" : "already_saving",
+        );
+}
 
 function isP2002(error: unknown): boolean {
     return (
@@ -44,18 +80,8 @@ async function createRows(
         },
         transaction,
     );
-    if (duplicate) throw new AlreadySaving();
-    // Only one active job per song exists, so this check now has no rival. It
-    // catches a save that another worker finished after our earlier look.
-    const existing = await transaction.musicRequest.findFirst({
-        where: {
-            rgMbid: key,
-            origin: "play",
-            status: { in: ["pending", "approved", "fulfilled"] },
-        },
-        select: { id: true },
-    });
-    if (existing) throw new AlreadySaving();
+    if (duplicate) throw new SaveRefused("already_saving");
+    await refuseSettledSong(transaction, key);
     await transaction.musicRequest.create({
         data: {
             userId: listenerId,
@@ -74,18 +100,20 @@ async function createRows(
 }
 
 /**
- * Create the request and its download job, or neither. Returns the job id, or
- * null when the song is already being saved or was saved meanwhile.
+ * Create the request and its download job, or neither. Reports why nothing was
+ * created when the song was settled after the earlier checks.
  */
 export async function createSongSave(
     request: SongSaveRequest,
-): Promise<string | null> {
+): Promise<{ jobId: string } | { refusal: SaveRefusal }> {
     try {
-        return await prisma.$transaction((transaction) =>
+        const jobId = await prisma.$transaction((transaction) =>
             createRows(transaction, request),
         );
+        return { jobId };
     } catch (error) {
-        if (error instanceof AlreadySaving || isP2002(error)) return null;
+        if (error instanceof SaveRefused) return { refusal: error.refusal };
+        if (isP2002(error)) return { refusal: "already_saving" };
         throw error;
     }
 }

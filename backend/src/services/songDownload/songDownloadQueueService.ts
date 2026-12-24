@@ -1,11 +1,7 @@
-import type { DownloadJob } from "@prisma/client";
 import { prisma } from "../../utils/db";
 import { logger } from "../../utils/logger";
 import { songDownloadQueue } from "../../workers/queues";
-import {
-    ACTIVE_DOWNLOAD_JOB_STATUSES,
-    updateActiveDownload,
-} from "../downloadJobStatus";
+import { ACTIVE_DOWNLOAD_JOB_STATUSES } from "../downloadJobStatus";
 import {
     persistQueueAdmissionFailure,
     retainedQueueJobHandlesRow,
@@ -52,9 +48,7 @@ export function enqueueSongDownloadInBackground(jobId: string): void {
     });
 }
 
-type SongRow = Pick<DownloadJob, "id" | "type" | "userId" | "targetMbid">;
-
-async function findStaleSongJobs(now: Date): Promise<SongRow[]> {
+async function findStaleSongJobs(now: Date): Promise<Array<{ id: string }>> {
     return prisma.downloadJob.findMany({
         where: {
             type: "track",
@@ -67,16 +61,16 @@ async function findStaleSongJobs(now: Date): Promise<SongRow[]> {
         },
         orderBy: [{ updatedAt: "asc" }, { id: "asc" }],
         take: RECOVERY_LIMIT,
-        select: { id: true, type: true, userId: true, targetMbid: true },
+        select: { id: true },
     });
 }
 
-function persistExhaustedFailure(job: SongRow): Promise<boolean> {
-    return updateActiveDownload(job, {
-        status: "failed",
-        error: "Download failed",
-        completedAt: new Date(),
-    });
+/** Fail a job exactly like the Bull failure listener does. */
+async function finalizeExhaustedJob(jobId: string): Promise<void> {
+    // Only the sweep needs this. Routes that enqueue songs do not load the
+    // file handling behind it.
+    const { failSongDownload } = await import("./songDownloadFailure");
+    await failSongDownload(jobId);
 }
 
 /**
@@ -91,7 +85,7 @@ export async function recoverSongDownloads(now = new Date()): Promise<number> {
                 jobId: job.id,
                 queueJobId: songDownloadQueueJobId(job.id),
                 queue: songDownloadQueue,
-                persistFailure: () => persistExhaustedFailure(job),
+                persistFailure: () => finalizeExhaustedJob(job.id),
             },
             queueContext,
         );

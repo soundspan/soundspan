@@ -47,16 +47,19 @@ async function inspectFile(
 
 /**
  * Look up a path below the music folder with the full scanner's rules: a
- * regular file, no symbolic link in any folder, and no hidden folder.
+ * regular file, no symbolic link in any folder, and no hidden folder unless
+ * the caller asks for one.
  */
 export async function lookUpLibraryFile(
     musicPath: string,
     requestedPath: string,
+    options: { allowHiddenFolder?: boolean } = {},
 ): Promise<LibraryFileLookup> {
     const absolutePath = safeResolvePath(musicPath, requestedPath);
     if (!absolutePath) return { kind: "refused" };
     const relativePath = path.relative(path.resolve(musicPath), absolutePath);
-    if (isInHiddenFolder(relativePath)) return { kind: "refused" };
+    if (!options.allowHiddenFolder && isInHiddenFolder(relativePath))
+        return { kind: "refused" };
     try {
         return await inspectFile(musicPath, absolutePath, relativePath);
     } catch (error) {

@@ -3,10 +3,10 @@
  * soundspan deletes files from it.
  */
 import { randomUUID } from "node:crypto";
-import { constants, promises as fs } from "node:fs";
+import { promises as fs } from "node:fs";
 import path from "node:path";
 import type { LibraryFile } from "../libraryFile";
-import { copyVerified, fileErrorCode } from "./privateFiles";
+import { copyVerified, fileErrorCode, supportsSafeLinks } from "./privateFiles";
 
 /** Folder below the music folder. The scanner skips it because of the dot. */
 export const REPLACED_FILES_FOLDER = ".soundspan-replaced";
@@ -28,21 +28,22 @@ async function ensureRealFolder(
     return folder;
 }
 
-/** Prove that a later move can work: both folders accept changes. */
+async function acceptsNewFiles(folder: string): Promise<void> {
+    const probe = path.join(folder, `.probe-${randomUUID()}`);
+    await fs.writeFile(probe, "", { flag: "wx" });
+    await fs.unlink(probe);
+}
+
+/** Prove that a later move can work, and that it can be undone exactly. */
 export async function canKeepReplacedFile(
     musicPath: string,
     file: LibraryFile,
 ): Promise<boolean> {
     try {
-        await fs.access(
-            path.dirname(file.absolutePath),
-            constants.W_OK | constants.X_OK,
+        await acceptsNewFiles(
+            await ensureRealFolder(musicPath, REPLACED_FILES_FOLDER),
         );
-        const folder = await ensureRealFolder(musicPath, REPLACED_FILES_FOLDER);
-        const probe = path.join(folder, `.probe-${randomUUID()}`);
-        await fs.writeFile(probe, "", { flag: "wx" });
-        await fs.unlink(probe);
-        return true;
+        return await supportsSafeLinks(path.dirname(file.absolutePath));
     } catch {
         return false;
     }
@@ -78,13 +79,14 @@ async function releaseName(reserved: string): Promise<void> {
 
 /**
  * Move a file that is held under a private name into the hidden folder, under
- * its original relative path. Never overwrites. Returns the new path relative
- * to the music folder. Throws ENOENT when another attempt has moved the file.
+ * its original relative path. Never overwrites. Reports the reserved path before
+ * the move and returns it, relative to the music folder. Throws ENOENT when another attempt has moved the file.
  */
 export async function moveToReplacedFiles(
     musicPath: string,
     privatePath: string,
     originalPath: string,
+    saveReservation: (archivePath: string) => Promise<void>,
 ): Promise<string> {
     const held = path.join(musicPath, privatePath);
     const relativePath = path.join(REPLACED_FILES_FOLDER, originalPath);
@@ -95,7 +97,9 @@ export async function moveToReplacedFiles(
     const reserved = await reserveName(
         path.join(folder, path.basename(relativePath)),
     );
+    const archivePath = path.relative(path.resolve(musicPath), reserved);
     try {
+        await saveReservation(archivePath);
         await fs.rename(held, reserved).catch(async (error: unknown) => {
             if (fileErrorCode(error) !== "EXDEV") throw error;
             // Union mounts refuse a rename between branches. The held name is
@@ -107,5 +111,5 @@ export async function moveToReplacedFiles(
         await releaseName(reserved);
         throw error;
     }
-    return path.relative(path.resolve(musicPath), reserved);
+    return archivePath;
 }

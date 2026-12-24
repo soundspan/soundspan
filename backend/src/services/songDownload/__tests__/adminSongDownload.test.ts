@@ -129,6 +129,8 @@ describe("retrySongDownload", () => {
             replacesPath: "Artist/Album/01. Song.mp3",
             replacesIdentity: "ytmusic:dQw4w9WgXcQ",
             recordingTitle: "Song",
+            recordingArtist: "Artist",
+            recordingAlbum: "Album",
             recordingDuration: 200,
         };
         await retrySongDownload(

@@ -17,6 +17,16 @@ export async function loadHeldFiles(jobId: string): Promise<HeldYoutubeFiles> {
     return readHeldFiles(row?.metadata);
 }
 
+/** Save a name in the hidden folder before the file moves there. */
+export async function saveArchivePath(
+    job: DownloadJob,
+    archivePath: string,
+): Promise<void> {
+    await saveSongProgress(job, ({ metadata }) => ({
+        archivePaths: [...readHeldFiles(metadata).archivePaths, archivePath],
+    }));
+}
+
 /**
  * Save a private name before the file gets it, so a crash cannot lose the file.
  * False when the job has ended and nothing may be claimed any more.

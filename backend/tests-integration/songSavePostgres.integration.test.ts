@@ -339,6 +339,32 @@ function youtubeTests() {
         ).resolves.toBe("in_library");
     });
 
+    it.each([
+        [30, "declined", 0],
+        [0, "saved", 1],
+    ])(
+        "with %i cooldown days a denial during the lookup means %s",
+        async (days, outcome, jobs) => {
+            const request = await seedRequest("failed", {
+                rgMbid: "ytmusic:dQw4w9WgXcQ",
+                updatedAt: new Date(Date.now() - 25 * 3_600_000),
+            });
+            mockGetSong.mockImplementationOnce(async () => {
+                await denyRequest(ADMIN_ID, request.id);
+                config.requests.deniedCooldownDays = days;
+                return catalogSong;
+            });
+            try {
+                await expect(
+                    outcomeOf(playYoutubeSong(listener)),
+                ).resolves.toBe(outcome);
+            } finally {
+                config.requests.deniedCooldownDays = 30;
+            }
+            await expect(prisma.downloadJob.count()).resolves.toBe(jobs);
+        },
+    );
+
     it("ignores a pasted video", async () => {
         mockGetSong.mockResolvedValueOnce(null);
         await expect(outcomeOf(playYoutubeSong(listener))).resolves.toBe(
@@ -396,6 +422,8 @@ function libraryTests() {
                 replacesPath: YOUTUBE_PATH,
                 replacesIdentity: YOUTUBE_IDENTITY,
                 recordingTitle: SONG.title,
+                recordingArtist: SONG.artist,
+                recordingAlbum: SONG.album,
                 recordingDuration: SONG.seconds,
             },
         });
@@ -404,6 +432,8 @@ function libraryTests() {
     it.each([
         ["title", { title: "Another Song" }],
         ["length", { seconds: 90 }],
+        ["artist", { artist: "Somebody Else" }],
+        ["album", { album: "Another Album" }],
     ])(
         "does not upgrade when the file itself has another %s",
         async (_field, tags) => {

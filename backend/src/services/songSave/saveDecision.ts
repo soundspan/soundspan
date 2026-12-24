@@ -89,15 +89,15 @@ async function storeSave(
 ): Promise<SongSaveOutcome> {
     const ownerId = await findSaveOwner(settings?.savePlaysAdminId);
     if (!ownerId) return "no_admin";
-    const jobId = await createSongSave({
+    const save = await createSongSave({
         listenerId: userId,
         ownerId,
         target,
         song,
         upgrade,
     });
-    if (!jobId) return "already_saving";
-    enqueueSongDownloadInBackground(jobId);
+    if ("refusal" in save) return save.refusal;
+    enqueueSongDownloadInBackground(save.jobId);
     return upgrade ? "upgrade" : "saved";
 }
 

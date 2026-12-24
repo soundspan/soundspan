@@ -33,10 +33,12 @@ export async function findUpgradeTarget(
 ): Promise<SongUpgradeTarget | null> {
     if (presence.kind !== "one" || !isSameRecording(song, presence.track))
         return null;
-    if (song.duration === null) return null;
+    if (song.duration === null || song.album === null) return null;
     const { id, filePath } = presence.track;
     const recording = {
         recordingTitle: song.title,
+        recordingArtist: song.artist,
+        recordingAlbum: song.album,
         recordingDuration: song.duration,
     };
     // The database can lag behind the disk, so the file speaks for itself.
