@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-const { withoutAlbumEditions } = require("../dist/index.js");
+const { foldText, withoutAlbumEditions } = require("../dist/index.js");
 
 for (const [title, name] of [
     ["Record", "Record"],
@@ -43,4 +43,40 @@ for (const [title, name] of [
 test("a long title without an end does not block", { timeout: 5_000 }, () => {
     for (const part of [" - (deluxe", " - ", "((", " ", "/", " & "])
         withoutAlbumEditions("Record" + part.repeat(100_000) + "x");
+});
+
+test("concerts stay apart next to an edition in every spelling", () => {
+    const concerts = [
+        ["1986", "1992"],
+        ["12/31/1995", "12/31/1996"],
+        ["1995-02-03", "1995-03-02"],
+        ["1/12/95", "11/2/95"],
+        ["Wembley", "Leeds"],
+    ];
+    const spellings = [
+        (concert, edition) => `Live - ${concert} - ${edition}`,
+        (concert, edition) => `Live – ${concert} – ${edition}`,
+        (concert, edition) => `Live (${concert}, ${edition})`,
+        (concert, edition) => `Live (${edition}, ${concert})`,
+        (concert, edition) => `Live (${concert} - ${edition})`,
+        (concert, edition) => `Live (${concert}/${edition})`,
+        (concert, edition) => `Live (${concert} & ${edition})`,
+        (concert, edition) => `Live (${concert}) (${edition})`,
+        (concert, edition) => `Live (${edition}) [${concert}]`,
+        (concert, edition) => `Live (${concert} [${edition}])`,
+        (concert, edition) => `Live ${concert} (${edition})`,
+    ];
+    const keyOf = (title) => foldText(withoutAlbumEditions(title));
+    for (const [first, second] of concerts)
+        for (const edition of ["2011 Remaster", "Deluxe Edition", "Remastered"])
+            for (const spell of spellings)
+                assert.notEqual(
+                    keyOf(spell(first, edition)),
+                    keyOf(spell(second, edition)),
+                    spell(first, edition),
+                );
+    assert.notEqual(
+        keyOf("Live - 1986 2011 Remaster"),
+        keyOf("Live - 1992 2011 Remaster"),
+    );
 });
