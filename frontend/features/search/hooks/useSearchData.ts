@@ -27,6 +27,8 @@ interface UseSearchDataReturn {
     discoverResults: DiscoverResult[];
     /** Loading state of the external songs in `discoverResults`. */
     catalogPages: Omit<CatalogSongs, "songs">;
+    /** Loading state of the external artists in `discoverResults`. */
+    artistPages: Pick<CatalogSongs, "isSearching" | "failedProviders">;
     similarArtists: DiscoverResult[];
     aliasInfo: AliasInfo | null;
     isLibrarySearching: boolean;
@@ -63,18 +65,21 @@ export function useSearchData({
         ...songPages,
         isHolding: songPages.isHolding || isLibrarySearching,
     };
-    const catalogArtists = useCatalogArtists(searchText, searchesMusic);
-    const aliasInfo = catalogArtists.alias;
+    const { artists, ...artistPages } = useCatalogArtists(
+        searchText,
+        searchesMusic,
+    );
+    const aliasInfo = artistPages.alias;
     const { data: podcastData, isFetching: isPodcastFetching } =
         useDiscoverSearchQuery(query, "podcasts", PODCAST_LIMIT);
 
     const discoverResults = useMemo<DiscoverResult[]>(
         () => [
-            ...catalogArtists.artists,
+            ...artists,
             ...(isLibrarySearching ? [] : songs),
             ...(podcastData?.results ?? []),
         ],
-        [catalogArtists.artists, isLibrarySearching, songs, podcastData],
+        [artists, isLibrarySearching, songs, podcastData],
     );
 
     // Derive top artist for the similar artists query, using the same
@@ -108,12 +113,13 @@ export function useSearchData({
         libraryResults: libraryResults || null,
         discoverResults,
         catalogPages,
+        artistPages,
         similarArtists,
         aliasInfo,
         isLibrarySearching: isLibrarySearching || isLibraryFetching,
         isDiscoverSearching:
             catalogPages.isSearching ||
-            catalogArtists.isSearching ||
+            artistPages.isSearching ||
             isPodcastFetching,
         hasSearched,
     };

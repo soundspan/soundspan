@@ -16,6 +16,7 @@ Start-here guide for `frontend/features/search`.
 | --- | --- |
 | `components/AliasResolutionBanner.tsx` | components |
 | `components/CatalogSongs.tsx` | components |
+| `components/CatalogStatus.tsx` | components |
 | `components/DiscoverPodcastsGrid.tsx` | components |
 | `components/DiscoverTrackRow.tsx` | components |
 | `components/DiscoverTracksList.tsx` | components |

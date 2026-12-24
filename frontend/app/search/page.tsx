@@ -13,6 +13,7 @@ import { useYouTubePlaylist } from "@/features/search/hooks/useYouTubePlaylist";
 import { YouTubePlaylistPreviewCard } from "@/features/search/components/YouTubePlaylistPreviewCard";
 import { SearchFilters } from "@/features/search/components/SearchFilters";
 import { TopResult } from "@/features/search/components/TopResult";
+import { CatalogStatus } from "@/features/search/components/CatalogStatus";
 import { TopResultAndSongs } from "@/features/search/components/TopResultAndSongs";
 import { EmptyState } from "@/features/search/components/EmptyState";
 import { LibraryAlbumsGrid } from "@/features/search/components/LibraryAlbumsGrid";
@@ -83,6 +84,7 @@ export default function SearchPage() {
         libraryResults,
         discoverResults,
         catalogPages,
+        artistPages,
         similarArtists,
         aliasInfo,
         isLibrarySearching,
@@ -519,6 +521,12 @@ export default function SearchPage() {
                             title="Artists"
                             titleHref={sectionViewLinks.artists}
                         />
+                    )}
+                {hasSearched &&
+                    showDiscover &&
+                    isArtistsView &&
+                    artistPages.failedProviders.length > 0 && (
+                        <CatalogStatus pages={artistPages} what="artists" />
                     )}
                 {hasSearched &&
                     showDiscover &&
