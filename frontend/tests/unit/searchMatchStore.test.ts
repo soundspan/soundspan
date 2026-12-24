@@ -64,6 +64,22 @@ test("an account change voids lookups and availability that are under way", asyn
     assert.equal(available, true);
 });
 
+test("an overlapping lookup neither frees nor overwrites a song", (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: 1_000 });
+    const first = searchMatchStore.claim(["one"]);
+    const second = searchMatchStore.claim(["other"]);
+    first(["one", "other"]);
+    assert.equal(searchMatchStore.isPending("other"), true);
+    second();
+
+    searchMatchStore.save([["kept", match]], { isFinal: false });
+    searchMatchStore.save([["kept", null]], { isFinal: false });
+    assert.equal(searchMatchStore.read("kept"), match);
+    t.mock.timers.tick(5 * 60 * 1000);
+    searchMatchStore.save([["kept", null]], { isFinal: false });
+    assert.equal(searchMatchStore.read("kept"), null);
+});
+
 test("a song is wanted while any list shows it", () => {
     const leaveFirst = searchMatchStore.want(["a", "b"]);
     const leaveSecond = searchMatchStore.want(["b"]);

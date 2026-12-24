@@ -936,6 +936,11 @@ test("a long library list links to all songs without any catalog song", async ()
                 showAllHref: "/search?view=tracks",
             }),
         );
+        // A remote walks TV sections only.
+        const cards = container.querySelectorAll(
+            '[data-tv-section="search-library-tracks"] [data-tv-card]',
+        );
+        assert.equal(cards.length, 10);
         const link = container.querySelector('a[href="/search?view=tracks"]');
         unmount();
         return link !== null;
