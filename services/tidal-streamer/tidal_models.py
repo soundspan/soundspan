@@ -46,9 +46,15 @@ class DownloadTrackRequest(BaseModel):
     track_id: int
     quality: Literal["LOW", "HIGH", "LOSSLESS", "HI_RES_LOSSLESS"] = "HIGH"
     output_template: str = "{album.artist}/{album.title}/{item.number:02d}. {item.title}"
-    # Never modify, replace or remove a file that is already in the library.
-    keep_existing_files: bool = False
-    # Reject the download when TIDAL offers only a lossy stream.
+
+
+class DownloadSongRequest(BaseModel):
+    """Payload for saving one TIDAL song without touching existing library files."""
+
+    track_id: int
+    quality: Literal["LOW", "HIGH", "LOSSLESS", "HI_RES_LOSSLESS"] = "HIGH"
+    output_template: str = "{album.artist}/{album.title}/{item.number:02d}. {item.title}"
+    # Reject the download when TIDAL does not deliver FLAC.
     require_lossless: bool = False
 
 

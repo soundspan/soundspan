@@ -1,6 +1,7 @@
 """Single YouTube Music song lookup, download jobs and HTTP routes."""
 
 import asyncio
+from collections.abc import Sequence
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import partial
@@ -16,18 +17,26 @@ from ytmusic_album_downloads import (
     MUSIC_PATH,
     YT_ALBUM_DOWNLOAD_JOB_TTL,
     _album_track_install_lock,
+    _cleanup_album_track_temp,
     _extract_album_track,
     _tag_album_track,
     _track_details,
 )
 from ytmusic_client import _get_public_ytmusic
 from ytmusic_download_queue import TERMINAL_DOWNLOAD_STATUSES, DownloadTasks
+from ytmusic_js_fallback import run_with_js_fallback
 from ytmusic_library import get_public_album_metadata
 from ytmusic_models import YtSongDownloadRequest
 from ytmusic_runtime import JsonObject, _sanitized_http_error, app, log
 from ytmusic_search_parser import duration_seconds
-from ytmusic_stream import _browse_public_bounded, _validate_video_id
+from ytmusic_stream import (
+    YTMUSIC_INFO_FALLBACK_PLAYER_CLIENTS,
+    YTMUSIC_INFO_PLAYER_CLIENTS,
+    _browse_public_bounded,
+    _validate_video_id,
+)
 
+from services.common.audio_completeness import require_complete_audio
 from services.common.job_registry import JobRegistry
 from services.common.library_publish import (
     NO_SAFE_PUBLISH,
@@ -62,6 +71,7 @@ class _CatalogSong:
     artists: list[str]
     track_number: int
     duration: int | None
+    audio_duration: int | None
     album_browse_id: str
     album_title: str
     album_artist: str
@@ -135,6 +145,7 @@ def _build_catalog_song(
     listing_id, title, track_number, artists = _track_details(listing, position + 1)
     # The album fallbacks match the album job, so both file a song at one path.
     album_artist = str(album.get("artist") or "Unknown Artist")
+    audio_duration = _known_duration(queued)
     listed_duration = track.get("duration_seconds")
     return _CatalogSong(
         video_id=video_id,
@@ -142,8 +153,9 @@ def _build_catalog_song(
         title=title,
         artists=artists or [album_artist],
         track_number=track_number,
-        duration=_known_duration(queued)
-        or (listed_duration if isinstance(listed_duration, int) else None),
+        duration=audio_duration or (listed_duration if isinstance(listed_duration, int) else None),
+        # The listing can be the music video, whose length says nothing about this audio.
+        audio_duration=audio_duration,
         album_browse_id=str(album["browseId"]),
         album_title=str(album.get("title") or "Unknown Album"),
         album_artist=album_artist,
@@ -255,6 +267,36 @@ def _stop_if_cancelled(job: JsonObject) -> None:
         raise CancelledError
 
 
+def _song_extraction_options(player_clients: Sequence[str]) -> JsonObject:
+    """Build the yt-dlp options that differ from an album track download."""
+    return {
+        "extractor_args": {"youtube": {"player_client": list(player_clients)}},
+        # yt-dlp skips missing stream fragments by default and saves shortened audio.
+        "skip_unavailable_fragments": False,
+        "fragment_retries": 3,
+        "retries": 3,
+    }
+
+
+def _extract_song(
+    job: JsonObject, video_id: str, staged: Path, audio_format: str, quality: str
+) -> None:
+    """Extract one song with the player clients and fallback that playback uses."""
+
+    def attempt(player_clients: Sequence[str]) -> None:
+        options = _song_extraction_options(player_clients)
+        _extract_album_track(job, video_id, staged, audio_format, quality, _song_tasks, options)
+
+    def fallback() -> None:
+        # yt-dlp would resume a partial file of another format under the same name.
+        _cleanup_album_track_temp(staged)
+        attempt(YTMUSIC_INFO_FALLBACK_PLAYER_CLIENTS)
+
+    run_with_js_fallback(
+        lambda: attempt(YTMUSIC_INFO_PLAYER_CLIENTS), fallback, label=f"song download {video_id}"
+    )
+
+
 def _download_song_sync(
     job: JsonObject, song: _CatalogSong, audio_format: str, quality: str, destination_root: Path
 ) -> FiledTrack:
@@ -267,7 +309,8 @@ def _download_song_sync(
     album_directory.mkdir(parents=True, exist_ok=True)
     with staging_directory(album_directory, log) as staging:
         staged = staging / f"audio.{audio_format}"
-        _extract_album_track(job, song.video_id, staged, audio_format, quality, _song_tasks)
+        _extract_song(job, song.video_id, staged, audio_format, quality)
+        require_complete_audio(staged, song.audio_duration)
         _tag_album_track(
             staged,
             song.listing,

@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import os
+import threading
 import time
 import types
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
@@ -228,11 +230,14 @@ def library(
     import app
     import yt_dlp
 
-    state = types.SimpleNamespace(root=tmp_path, fetched=[], staged=[], tags=[], on_fetch=None)
+    state = types.SimpleNamespace(
+        root=tmp_path, fetched=[], staged=[], clients=[], tags=[], checked=[], on_fetch=None
+    )
 
     class Extractor:
         def __init__(self, options: dict[str, Any]) -> None:
             self.output = Path(str(options["outtmpl"]).replace("%(ext)s", "mp3"))
+            state.clients.append(options["extractor_args"]["youtube"]["player_client"])
 
         def __enter__(self) -> Extractor:
             return self
@@ -259,6 +264,9 @@ def library(
     monkeypatch.setattr(app, "_stamp_audio_tags", stamp)
     monkeypatch.setattr(app, "_read_embedded_video_id", _read_identity)
     monkeypatch.setattr(app, "MUSIC_PATH", tmp_path)
+    monkeypatch.setattr(
+        app, "require_complete_audio", lambda _path, seconds: state.checked.append(seconds)
+    )
     return state
 
 
@@ -303,6 +311,7 @@ async def test_song_download_fetches_the_requested_video_and_stores_the_listing_
         "error": None,
     }
     assert library.fetched == [SONG_ID]
+    assert library.checked == [187]
     assert _library_files(library.root) == {
         "Artist/Album/02. weird song.mp3": f"new|ytmusic:{LISTING_ID}".encode()
     }
@@ -324,6 +333,7 @@ async def test_song_download_fetches_the_requested_video_and_stores_the_listing_
 async def test_album_download_recognises_a_song_that_was_saved_alone(
     client: AsyncClient, library: types.SimpleNamespace
 ) -> None:
+    """Both flows share files but not players: songs follow the playback policy."""
     import app
 
     await _finish_download(client)
@@ -335,6 +345,7 @@ async def test_album_download_recognises_a_song_that_was_saved_alone(
 
     assert job["downloaded"] == 2
     assert library.fetched == ["otherVideo1"]
+    assert library.clients == [list(app.YTMUSIC_INFO_PLAYER_CLIENTS), app.YT_PLAYER_CLIENTS]
     files = _library_files(library.root)
     assert files.pop("Artist/Album/01. Opener.mp3")
     assert files == saved
@@ -431,6 +442,93 @@ async def test_song_job_failure_leaves_no_file_and_hides_provider_secrets(
     assert _library_files(library.root) == {}
 
 
+async def test_song_job_fails_when_audio_is_missing(
+    client: AsyncClient, library: types.SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import app
+
+    from services.common.audio_completeness import IncompleteAudioError
+
+    def reject(_path: Path, _seconds: int | None) -> None:
+        raise IncompleteAudioError("short")
+
+    monkeypatch.setattr(app, "require_complete_audio", reject)
+
+    job = await _finish_download(client)
+
+    assert job["status"] == "failed"
+    assert job["error"].startswith("Song download failed: IncompleteAudioError")
+    assert _library_files(library.root) == {}
+
+
+@pytest.mark.parametrize("is_song", [True, False], ids=["song", "album"])
+async def test_only_song_extraction_fails_on_a_missing_stream_fragment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, is_song: bool
+) -> None:
+    """Run the installed yt-dlp against a local HLS stream without its second fragment."""
+    import app
+    import yt_dlp
+
+    def answer(handler: BaseHTTPRequestHandler) -> None:
+        body = {
+            "/a.m3u8": b"#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\n1.aac\n"
+            b"#EXTINF:4,\n2.aac\n#EXTINF:4,\n3.aac\n#EXT-X-ENDLIST\n",
+            "/1.aac": b"one-",
+            "/3.aac": b"three",
+        }.get(handler.path)
+        handler.send_response(404 if body is None else 200)
+        handler.end_headers()
+        handler.wfile.write(body or b"")
+
+    handler_type = type(
+        "Handler",
+        (BaseHTTPRequestHandler,),
+        {"do_GET": answer, "log_message": lambda *_args: None},
+    )
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler_type)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    class LocalYoutubeDL(yt_dlp.YoutubeDL):  # type: ignore[misc,no-any-unimported]
+        """Replace the YouTube lookup and ffmpeg steps, and keep the real downloader."""
+
+        def __init__(self, options: dict[str, Any]) -> None:
+            super().__init__({**options, "postprocessors": [], "writethumbnail": False})
+
+        def extract_info(self, _url: str, *, download: bool) -> Any:
+            stream = {
+                "id": SONG_ID,
+                "title": "Song",
+                "ext": "mp3",
+                "protocol": "m3u8_native",
+                "acodec": "mp3",
+                "vcodec": "none",
+                "url": f"http://127.0.0.1:{server.server_port}/a.m3u8",
+            }
+            return self.process_ie_result(stream, download=download)
+
+    monkeypatch.setattr(yt_dlp, "YoutubeDL", LocalYoutubeDL)
+    monkeypatch.setattr(app, "_extract_pacer", types.SimpleNamespace(wait=lambda: 0.0))
+    staged = tmp_path / "audio.mp3"
+
+    def extract() -> None:
+        if is_song:
+            app._extract_song({}, SONG_ID, staged, "mp3", "HIGH")
+        else:
+            app._extract_album_track({}, SONG_ID, staged, "mp3", "HIGH")
+
+    try:
+        if is_song:
+            with pytest.raises(yt_dlp.utils.DownloadError):
+                await asyncio.to_thread(extract)
+            assert os.listdir(tmp_path).count(staged.name) == 0
+        else:
+            await asyncio.to_thread(extract)
+            assert await asyncio.to_thread(staged.read_bytes) == b"one-three"
+    finally:
+        await asyncio.to_thread(server.shutdown)
+        server.server_close()
+
+
 async def test_song_job_fails_closed_without_safe_publication(
     client: AsyncClient, library: types.SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -448,16 +546,58 @@ async def test_song_job_fails_closed_without_safe_publication(
     assert _library_files(library.root) == {}
 
 
-async def test_shutdown_during_a_song_download_installs_nothing(
-    client: AsyncClient, library: types.SimpleNamespace
+@pytest.mark.parametrize("fallback_enabled", [True, False])
+async def test_song_download_follows_the_javascript_client_fallback_flag(
+    client: AsyncClient,
+    library: types.SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    fallback_enabled: bool,
 ) -> None:
     import app
+    import ytmusic_js_fallback
 
+    leftovers: list[bool] = []
+
+    def fail_first_attempt() -> None:
+        partial = library.staged[-1].with_suffix(".webm.part")
+        leftovers.append(partial.exists())
+        if len(leftovers) == 1:
+            partial.write_bytes(b"another format")
+            raise RuntimeError("primary clients failed")
+
+    monkeypatch.setattr(ytmusic_js_fallback, "JS_CLIENT_FALLBACK_ENABLED", fallback_enabled)
+    library.on_fetch = fail_first_attempt
+
+    job = await _finish_download(client)
+
+    primary = list(app.YTMUSIC_INFO_PLAYER_CLIENTS)
+    if fallback_enabled:
+        assert job["status"] == "completed"
+        assert library.clients == [primary, list(app.YTMUSIC_INFO_FALLBACK_PLAYER_CLIENTS)]
+        # yt-dlp would resume the first attempt's partial file with another format.
+        assert leftovers == [False, False]
+    else:
+        assert job["status"] == "failed"
+        assert library.clients == [primary]
+
+
+@pytest.mark.parametrize("fallback_enabled", [True, False])
+async def test_shutdown_during_a_song_download_installs_nothing(
+    client: AsyncClient,
+    library: types.SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    fallback_enabled: bool,
+) -> None:
+    import app
+    import ytmusic_js_fallback
+
+    monkeypatch.setattr(ytmusic_js_fallback, "JS_CLIENT_FALLBACK_ENABLED", fallback_enabled)
     library.on_fetch = app._song_tasks.close
 
     job = await _finish_download(client)
 
     assert (job["status"], job["error"]) == ("cancelled", None)
+    assert library.fetched == [SONG_ID]
     assert _library_files(library.root) == {}
 
 

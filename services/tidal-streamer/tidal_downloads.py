@@ -28,12 +28,6 @@ from services.common.download_paths import (
 from services.common.download_paths import (
     sanitize_download_relative_path as _sanitize_download_relative_path,
 )
-from services.common.library_publish import (
-    ExistingFile,
-    FiledTrack,
-    LibraryTarget,
-    staging_directory,
-)
 from services.common.logging_utils import exception_diagnostics, redact_diagnostic
 from services.common.sidecar_runtime_utils import env_float
 
@@ -41,7 +35,6 @@ __all__ = (
     "_DASH_MANIFEST_MIME_TYPE",
     "_MAX_MANIFEST_BYTES",
     "AlbumAPIProtocol",
-    "LosslessUnavailableError",
     "TrackDownloadAPIProtocol",
     "_download_album_tracks",
     "_download_track_sync",
@@ -59,13 +52,6 @@ log = logging.getLogger("tidal-streamer")
 
 # Backend queue claims serialize downloads across replicas; this lock closes in-process races.
 _DOWNLOAD_INSTALL_LOCK = threading.Lock()
-
-_LIBRARY_EXTENSIONS = (".flac", ".m4a")
-_LOSSLESS_QUALITIES = frozenset({"LOSSLESS", "HI_RES_LOSSLESS"})
-
-
-class LosslessUnavailableError(Exception):
-    """TIDAL did not offer or deliver FLAC for a download that requires lossless audio."""
 
 
 class TrackDownloadAPIProtocol(Protocol):
@@ -492,9 +478,8 @@ def _build_download_result(
     track_id: int,
     file_path: Path,
     relative_file: Path,
-    existing_file: ExistingFile | None = None,
 ) -> JsonObject:
-    """Describe one installed or kept track for the download API response."""
+    """Describe one installed track for the download API response."""
     return {
         "track_id": track_id,
         "title": track.title,
@@ -504,124 +489,7 @@ def _build_download_result(
         "file_path": str(file_path),
         "relative_path": relative_file.as_posix(),
         "file_size": file_path.stat().st_size,
-        "existing_file": existing_file,
     }
-
-
-def _build_library_target(
-    relative_stem: Path,
-    destination_root: Path,
-    track_id: int,
-) -> LibraryTarget[int]:
-    """Plan one library path for each codec that TIDAL can deliver."""
-    planned_parent = destination_root / relative_stem.parent
-    return LibraryTarget(
-        planned_paths=tuple(
-            planned_parent / f"{relative_stem.name}{extension}" for extension in _LIBRARY_EXTENSIONS
-        ),
-        destination_root=destination_root,
-        identity_token=f"tidal-{track_id}",
-        expected_identity=track_id,
-        read_embedded_id=_read_embedded_tidal_id,
-    )
-
-
-def _extract_staged_codec(tmp_path: Path, file_extension: str, track_id: int) -> Path:
-    """Give staged audio its codec extension, extracting FLAC from its container."""
-    if file_extension == ".flac":
-        from tiddl.core.utils.ffmpeg import FFmpegError, extract_flac
-
-        try:
-            return _require_regular_converted_path(extract_flac(tmp_path), tmp_path.parent)
-        except (FFmpegError, FileNotFoundError, ValueError) as error:
-            log.warning(
-                "FLAC extraction failed for track %s: %s: %s; saving original download",
-                track_id,
-                *exception_diagnostics(error)[:2],
-            )
-    return tmp_path.replace(tmp_path.with_suffix(file_extension))
-
-
-def _require_native_flac(staged: Path) -> None:
-    """Reject AAC, and FLAC still inside MP4, whatever quality TIDAL reported."""
-    with staged.open("rb") as audio:
-        if audio.read(4) != b"fLaC":
-            raise LosslessUnavailableError
-
-
-def _publish_new_track(
-    urls: list[str],
-    file_extension: str,
-    target: LibraryTarget[int],
-    track_id: int,
-    track: Any,
-    album: Any,
-    require_lossless: bool,
-) -> FiledTrack:
-    """Tag a download in staging, then publish it without replacing a library file."""
-    stream_data = _fetch_audio_bytes(urls)
-    _cover_fetched, cover_data = _fetch_download_cover(album, track_id)
-    planned_parent = target.planned_paths[0].parent
-    planned_parent.mkdir(parents=True, exist_ok=True)
-    with staging_directory(planned_parent, log) as staging:
-        tmp_path = staging / "audio.tmp"
-        tmp_path.write_bytes(stream_data)
-        staged = _extract_staged_codec(tmp_path, file_extension, track_id)
-        if require_lossless:
-            _require_native_flac(staged)
-        _embed_download_metadata(staged, track, album, track_id, cover_data)
-        # A file without its identity would look like a stranger's file from then on.
-        if _read_embedded_tidal_id(staged) != track_id:
-            raise ValueError("Track identity metadata could not be embedded")
-        with _DOWNLOAD_INSTALL_LOCK:
-            return target.publish(staged)
-
-
-def _install_or_refresh_track(
-    urls: list[str],
-    file_extension: str,
-    relative_stem: Path,
-    dest_base: Path,
-    track_id: int,
-    track: Any,
-    album: Any,
-    require_lossless: bool,
-) -> Path:
-    """Install a download, refreshing this track's own file or an unidentified one."""
-    _relative_file, planned_file_path, tmp_path = _build_download_file_path(
-        relative_stem,
-        file_extension,
-        dest_base,
-    )
-    stream_data = _fetch_audio_bytes(urls)
-    planned_file_path.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        # The 33-byte ``.<uuid4 hex>`` infix is included in the 255-byte name budget.
-        tmp_path.write_bytes(stream_data)
-        if require_lossless:
-            staged = _extract_staged_codec(tmp_path, file_extension, track_id)
-            _require_native_flac(staged)
-            # The normal install extracts from the temporary name, so give it back.
-            staged.replace(tmp_path)
-        return _install_download_with_metadata(
-            tmp_path,
-            planned_file_path,
-            file_extension,
-            dest_base.resolve(),
-            track_id,
-            track,
-            album,
-        )
-    except Exception:
-        _cleanup_staged_download(tmp_path, track_id)
-        raise
-
-
-def _fetch_audio_bytes(urls: list[str]) -> bytes:
-    """Download and join the audio segments of one stream."""
-    from tiddl.core.utils.download import download as download_bytes
-
-    return cast(bytes, download_bytes(urls))
 
 
 def _download_track_sync(
@@ -630,17 +498,17 @@ def _download_track_sync(
     quality: str,
     output_template: str,
     dest_base: Path,
-    keep_existing_files: bool = False,
-    require_lossless: bool = False,
 ) -> JsonObject:
     """
     Download a single track synchronously.
 
-    With ``keep_existing_files``, no file that is already in the library is modified,
-    replaced or removed. Returns a dict with file info on success.
+    Returns a dict with file info on success.
     """
+    # 1. Fetch track metadata
     track = api.get_track(track_id)
     album = api.get_album(track.album.id)
+
+    # 2. Build output path from template
     relative_path = format_template(
         template=output_template,
         item=track,
@@ -648,48 +516,46 @@ def _download_track_sync(
         with_asterisk_ext=False,
     )
     relative_stem = _sanitize_download_relative_path(relative_path)
-    stream = api.get_track_stream(track_id=track_id, quality=quality)
 
-    destination_root = dest_base.resolve()
-    target = (
-        _build_library_target(relative_stem, destination_root, track_id)
-        if keep_existing_files
-        else None
+    # 3. Get stream data
+    stream = api.get_track_stream(track_id=track_id, quality=quality)
+    urls, file_extension = parse_track_stream(stream)
+    urls = _prepend_dash_init_segment(stream, urls, track_id)
+
+    _relative_file, planned_file_path, tmp_path = _build_download_file_path(
+        relative_stem,
+        file_extension,
+        dest_base,
     )
-    filed = target.find_existing() if target is not None else None
-    if filed is None:
-        if require_lossless and stream.audioQuality not in _LOSSLESS_QUALITIES:
-            raise LosslessUnavailableError
-        urls, file_extension = parse_track_stream(stream)
-        urls = _prepend_dash_init_segment(stream, urls, track_id)
-        if require_lossless:
-            # Hi-Res FLAC arrives inside MP4. Extract it, so the codec can be verified.
-            file_extension = ".flac"
-        if target is not None:
-            filed = _publish_new_track(
-                urls, file_extension, target, track_id, track, album, require_lossless
-            )
-        else:
-            installed_path = _install_or_refresh_track(
-                urls,
-                file_extension,
-                relative_stem,
-                dest_base,
-                track_id,
-                track,
-                album,
-                require_lossless,
-            )
-            filed = FiledTrack(installed_path, None)
-    return _build_download_result(
-        track,
-        album,
-        stream,
-        track_id,
-        filed.path,
-        filed.path.relative_to(destination_root),
-        filed.existing_file,
-    )
+
+    # Download raw bytes
+    from tiddl.core.utils.download import download as download_bytes
+
+    stream_data = download_bytes(urls)
+
+    # 4. Write to disk
+    planned_file_path.parent.mkdir(parents=True, exist_ok=True)
+
+    try:
+        # The 33-byte ``.<uuid4 hex>`` infix is included in the 255-byte name budget.
+        tmp_path.write_bytes(stream_data)
+
+        # 5-6. Install, embed identity, then clean only same-track codec siblings.
+        destination_root = dest_base.resolve()
+        file_path = _install_download_with_metadata(
+            tmp_path,
+            planned_file_path,
+            file_extension,
+            destination_root,
+            track_id,
+            track,
+            album,
+        )
+    except Exception:
+        _cleanup_staged_download(tmp_path, track_id)
+        raise
+    relative_file = file_path.relative_to(destination_root)
+    return _build_download_result(track, album, stream, track_id, file_path, relative_file)
 
 
 # Maximum decoded manifest size we're willing to parse (1 MiB).

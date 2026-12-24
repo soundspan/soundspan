@@ -142,6 +142,15 @@ async def test_download_track_missing_token_rejected(
 
 
 @pytest.mark.anyio
+async def test_download_song_missing_token_rejected(client: AsyncClient, api_recorder: Any) -> None:
+    """Song download rejects requests with no token."""
+    resp = await client.post("/download/song", json={"track_id": 1})
+
+    assert resp.status_code == 401
+    assert resp.json()["error"] == "access_token required"
+
+
+@pytest.mark.anyio
 async def test_download_album_accepts_bearer_header(client: AsyncClient, api_recorder: Any) -> None:
     """Album download accepts a bearer token header."""
     resp = await client.post(
@@ -167,12 +176,15 @@ async def test_download_album_missing_token_rejected(
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("kind", ["track", "album"])
+@pytest.mark.parametrize(
+    ("kind", "id_field"), [("track", "track_id"), ("album", "album_id"), ("song", "track_id")]
+)
 @pytest.mark.parametrize(("provider_status", "expected_status"), [(401, 401), (403, 400)])
 async def test_download_reports_only_an_expired_token_as_401(
     client: AsyncClient,
     monkeypatch: pytest.MonkeyPatch,
     kind: str,
+    id_field: str,
     provider_status: int,
     expected_status: int,
 ) -> None:
@@ -192,7 +204,7 @@ async def test_download_reports_only_an_expired_token_as_401(
 
     response = await client.post(
         f"/download/{kind}",
-        json={f"{kind}_id": 1},
+        json={id_field: 1},
         headers={"Authorization": "Bearer token"},
     )
 

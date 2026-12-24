@@ -283,6 +283,7 @@ def _extract_album_track(
     audio_format: str,
     quality: str,
     tasks: DownloadTasks = _album_tasks,
+    option_overrides: JsonObject | None = None,
 ) -> None:
     """Run one bounded yt-dlp extraction into a unique temporary path."""
     import yt_dlp
@@ -299,6 +300,7 @@ def _extract_album_track(
         YTDLP_SOCKET_TIMEOUT,
         hook,
     )
+    options |= option_overrides or {}
     if tasks.cancelled(job):
         raise yt_dlp.utils.DownloadCancelled("cancelled by user")
     with yt_dlp.YoutubeDL(options) as ydl:
