@@ -118,7 +118,7 @@ describe("getPodcasts", () => {
     it("writes the same elements as escaped XML", async () => {
         const { text } = await request(app).get("/rest/getPodcasts");
         expect(text).toContain('<podcasts><channel id="pc-show"');
-        expect(text).toContain('<episode id="pe-ep" streamId="pe-ep"');
+        expect(text).toMatch(/<episode id="pe-ep"[^>]* streamId="pe-ep"/);
         expect(text).toContain('title="One &quot;two&quot; &lt;three&gt;"');
         expect(text).toContain('status="completed"');
         expect(text).toContain('bookmarkPosition="12500"');

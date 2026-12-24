@@ -7,6 +7,13 @@ import {
     isRetryablePrismaError,
     reconnectForRetry,
 } from "../utils/prismaRetry";
+import {
+    decideBookmarkDelete,
+    decideBookmarkSave,
+    decideSubmittedListen,
+    type EpisodeProgressChange,
+    type EpisodeProgressState,
+} from "./podcastBookmarkPolicy";
 
 type EpisodeIds = { podcastId: string; episodeId: string };
 const MAX_ATTEMPTS = 3;
@@ -160,4 +167,82 @@ export function saveEpisodeProgress(
         });
         return progressResponse(row);
     });
+}
+
+async function readProgressState(
+    tx: Prisma.TransactionClient,
+    { userId, where }: EpisodeAccess,
+): Promise<EpisodeProgressState | null> {
+    const episode = await tx.podcastEpisode.findUnique({
+        where,
+        select: {
+            duration: true,
+            progress: {
+                where: { userId },
+                select: {
+                    currentTime: true,
+                    duration: true,
+                    isFinished: true,
+                    lastPlayedAt: true,
+                },
+            },
+        },
+    });
+    if (!episode) return null;
+    return {
+        stored: episode.progress[0] ?? null,
+        feedDuration: episode.duration,
+        now: new Date(),
+    };
+}
+
+async function applyProgressChange(
+    tx: Prisma.TransactionClient,
+    { userId, where: { id: episodeId } }: EpisodeAccess,
+    change: EpisodeProgressChange,
+    now: Date,
+) {
+    if (change.kind === "none") return;
+    if (change.kind === "clear") {
+        await tx.podcastProgress.deleteMany({ where: { userId, episodeId } });
+        return;
+    }
+    const { currentTime, duration, isFinished } = change;
+    const data = { currentTime, duration, isFinished, lastPlayedAt: now };
+    await tx.podcastProgress.upsert({
+        where: { userId_episodeId: { userId, episodeId } },
+        create: { userId, episodeId, ...data },
+        update: data,
+        select: { id: true },
+    });
+}
+
+/** Read, decide and write in one transaction. A retry repeats all three. False means no access. */
+function changeEpisodeProgress(
+    access: EpisodeAccess,
+    decide: (state: EpisodeProgressState) => EpisodeProgressChange,
+): Promise<boolean> {
+    return commitListenerState(async (tx) => {
+        const state = await readProgressState(tx, access);
+        if (!state) return false;
+        await applyProgressChange(tx, access, decide(state), state.now);
+        return true;
+    });
+}
+
+/** Apply a client bookmark to the listener's episode progress. */
+export function saveEpisodeBookmark(access: EpisodeAccess, position: number) {
+    return changeEpisodeProgress(access, (state) =>
+        decideBookmarkSave(state, position),
+    );
+}
+
+/** Finish the episode or clear its position after a client removes the bookmark. */
+export function deleteEpisodeBookmark(access: EpisodeAccess) {
+    return changeEpisodeProgress(access, decideBookmarkDelete);
+}
+
+/** Finish the episode when a submitted listen confirms a position near its end. */
+export function recordEpisodeListen(access: EpisodeAccess) {
+    return changeEpisodeProgress(access, decideSubmittedListen);
 }

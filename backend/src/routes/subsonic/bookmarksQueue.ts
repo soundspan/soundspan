@@ -25,6 +25,12 @@ import {
     SONG_LOUDNESS_TRACK_SELECT,
     SUBSONIC_ALBUM_LOCATION_WHERE,
 } from "./shared";
+import {
+    createEpisodeBookmark,
+    loadEpisodeBookmarks,
+    newestFirst,
+    removeEpisodeBookmark,
+} from "./podcastBookmarks";
 
 function parseQueuePositionMs(value: unknown): number {
     if (typeof value !== "string") {
@@ -630,18 +636,27 @@ export async function handleGetBookmarks(
             req.user!.id,
             bookmarks.map((bookmark) => bookmark.track.id),
         );
+        const trackBookmarks = bookmarks.map((bookmark) => ({
+            changedAt: bookmark.updatedAt,
+            bookmark: formatBookmarkForSubsonic(
+                bookmark,
+                req.user!.username,
+                playedAtByTrackId.get(bookmark.track.id),
+            ),
+        }));
+        const episodeBookmarks = await loadEpisodeBookmarks(
+            req.user!.id,
+            req.user!.username,
+        );
 
         sendSubsonicSuccess(
             res,
             {
                 bookmarks: {
-                    bookmark: bookmarks.map((bookmark) =>
-                        formatBookmarkForSubsonic(
-                            bookmark,
-                            req.user!.username,
-                            playedAtByTrackId.get(bookmark.track.id),
-                        ),
-                    ),
+                    bookmark: newestFirst([
+                        ...trackBookmarks,
+                        ...episodeBookmarks,
+                    ]),
                 },
             },
             format,
@@ -665,6 +680,7 @@ export async function handleCreateBookmark(
     req: Request,
     res: Response,
 ): Promise<void> {
+    if (await createEpisodeBookmark(req, res)) return;
     const { format, callback } = getRequestContext(req);
     const rawId = getRequiredQueryString(req, res, "id", format, callback);
     if (!rawId) {
@@ -752,6 +768,7 @@ export async function handleDeleteBookmark(
     req: Request,
     res: Response,
 ): Promise<void> {
+    if (await removeEpisodeBookmark(req, res)) return;
     const { format, callback } = getRequestContext(req);
     const rawId = getRequiredQueryString(req, res, "id", format, callback);
     if (!rawId) {

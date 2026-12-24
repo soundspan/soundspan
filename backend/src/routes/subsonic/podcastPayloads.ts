@@ -94,12 +94,16 @@ function plainDescription(value: string | null): string | undefined {
     return htmlToPlainText(value, MAX_DESCRIPTION_LENGTH) || undefined;
 }
 
+/** Convert a stored position to the whole milliseconds that clients read. */
+export function positionMilliseconds(seconds: number): number {
+    return Math.max(0, Math.round(seconds * 1000));
+}
+
 /** A present value is a bookmark to some clients, even 0. Omit it unless a position is saved. */
 function bookmarkPosition(episode: EpisodeRecord): number | undefined {
     const progress = episode.progress[0];
     if (!progress || progress.isFinished) return undefined;
-    const position = Math.round(progress.currentTime * 1000);
-    return position > 0 ? position : undefined;
+    return positionMilliseconds(progress.currentTime) || undefined;
 }
 
 function withoutMissing(
@@ -112,28 +116,21 @@ function withoutMissing(
     );
 }
 
-/** Build an episode element. Clients stream by streamId and bookmark by id, so both match. */
-export function formatPodcastEpisode(
+/** Build the generic song attributes, for lists that mix episodes with songs. */
+export function formatEpisodeChild(
     episode: EpisodeRecord,
     show: EpisodeShow,
 ): Record<string, unknown> {
-    const id = toSubsonicId("podcastEpisode", episode.id);
-    const channelId = toSubsonicId("podcast", show.id);
     return withoutMissing({
-        id,
-        streamId: id,
-        channelId,
-        parent: channelId,
+        id: toSubsonicId("podcastEpisode", episode.id),
+        parent: toSubsonicId("podcast", show.id),
         isDir: false,
         isVideo: false,
         type: "podcast",
-        status: "completed",
         title: episode.title,
         album: show.title,
         artist: show.author || show.title,
         coverArt: episodeCoverId(episode, show),
-        description: plainDescription(episode.description),
-        publishDate: episode.publishedAt.toISOString(),
         created: episode.createdAt.toISOString(),
         year: episode.publishedAt.getUTCFullYear(),
         duration: episode.duration > 0 ? episode.duration : undefined,
@@ -144,6 +141,21 @@ export function formatPodcastEpisode(
         contentType: episodePlaybackType(episode.mimeType),
         suffix: episodeFileSuffix(episode.mimeType),
         bookmarkPosition: bookmarkPosition(episode),
+    });
+}
+
+/** Build an episode element. Clients stream by streamId and bookmark by id, so both match. */
+export function formatPodcastEpisode(
+    episode: EpisodeRecord,
+    show: EpisodeShow,
+): Record<string, unknown> {
+    return withoutMissing({
+        ...formatEpisodeChild(episode, show),
+        streamId: toSubsonicId("podcastEpisode", episode.id),
+        channelId: toSubsonicId("podcast", show.id),
+        status: "completed",
+        description: plainDescription(episode.description),
+        publishDate: episode.publishedAt.toISOString(),
     });
 }
 
