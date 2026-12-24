@@ -330,6 +330,7 @@ export { separateArtists } from "./separateArtists";
 export {
     foldText,
     namesOtherVersion,
+    otherVersionsOf,
     readSongTitle,
     type SongTitle,
     songTitleKey,

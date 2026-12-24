@@ -1,6 +1,7 @@
 import {
     foldText,
     namesOtherVersion,
+    otherVersionsOf,
     readSongTitle,
     withFixedDates,
 } from "@soundspan/media-metadata-contract";
@@ -74,12 +75,31 @@ function confirmsLiveLabel(label: string, fields: readonly string[]): boolean {
 
 /** Report whether a comment field names a version that the song title lacks. */
 function isForeign(field: string, label: string, isLive: boolean): boolean {
+    const labelled = otherVersionsOf(label);
+    const hasOtherVersion = otherVersionsOf(field).some(
+        (version) => !labelled.includes(version),
+    );
+    // A live comment also names places, so only versions are a doubt there.
+    if (hasOtherVersion || isLive) return hasOtherVersion;
     const known = new Set(wordsOf(label));
-    const rest = wordsOf(field).filter((word) => !known.has(word));
-    // A live comment also names places, so only version words are a doubt.
-    return isLive
-        ? namesOtherVersion(rest.join(" "))
-        : rest.some((word) => !USUAL_WORD.test(word));
+    return wordsOf(field).some(
+        (word) => !known.has(word) && !USUAL_WORD.test(word),
+    );
+}
+
+/** Read each field of a comment by itself. A guest never hides the next one. */
+function readComment(comment: string): {
+    fields: string[];
+    isClean: boolean;
+} {
+    const read = comment
+        .replace(/\bcensored\b/gi, "clean")
+        .split(/[,:;()[\]]|\s[-–—]\s/)
+        .map((field) => readSongTitle(`x (${field.trim()})`));
+    return {
+        fields: read.flatMap(({ versions }) => versions),
+        isClean: read.some(({ isClean }) => isClean),
+    };
 }
 
 /**
@@ -93,14 +113,12 @@ export function isWantedRecording(
 ): boolean {
     const want = readSongTitle(wanted);
     const found = readSongTitle(title);
-    const comment = readSongTitle(
-        `x (${disambiguation.replace(/\bcensored\b/gi, "clean").replace(/[()[\]]/g, ", ")})`,
-    );
+    const comment = readComment(disambiguation);
     if (want.isClean !== (found.isClean || comment.isClean)) return false;
 
     const label = want.versions.join(", ");
     const isLive = wordsOf(label).includes("live");
-    const fields = comment.versions.flatMap((field) => field.split(":"));
+    const { fields } = comment;
     if (fields.some((field) => isForeign(field, label, isLive))) return false;
     if (foldText(found.text) === foldText(want.text)) return true;
     return (

@@ -30,6 +30,12 @@ export function namesOtherVersion(text: string): boolean {
     return OTHER_VERSION.test(text);
 }
 
+/** List the versions that a text names, such as "live" and "single version". */
+export function otherVersionsOf(text: string): string[] {
+    const named = text.matchAll(new RegExp(OTHER_VERSION, "gi"));
+    return Array.from(named, ([version]) => foldText(version));
+}
+
 function isEdition(label: string): boolean {
     const words = label.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
     return (
