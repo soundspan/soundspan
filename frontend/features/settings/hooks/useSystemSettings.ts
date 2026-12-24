@@ -220,7 +220,10 @@ export function useSystemSettings() {
             // The next request can fail. This change is already in effect.
             if (
                 sharingEdited ||
-                originalSettings.tidalEnabled !== settingsToSave.tidalEnabled
+                originalSettings.tidalEnabled !== settingsToSave.tidalEnabled ||
+                // Another country has another catalog.
+                originalSettings.tidalCountryCode !==
+                    settingsToSave.tidalCountryCode
             )
                 refreshTidalStatus();
             if (

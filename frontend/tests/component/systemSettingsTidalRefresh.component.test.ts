@@ -111,6 +111,13 @@ test("a save leaves the sharing mode out unless this admin edited it", async (t)
     assert.equal(sharing in sent[2], false);
 });
 
+test("another TIDAL country drops what the browser knows about TIDAL", async (t) => {
+    const { edit, save } = await mount(t);
+    await edit({ tidalCountryCode: "DE" });
+    await save();
+    assert.equal(refresh.mock.callCount(), 1);
+});
+
 test("switching YouTube Music drops what the browser knows about it", async (t) => {
     const { edit, save } = await mount(t);
     await edit({ showVersion: true });
