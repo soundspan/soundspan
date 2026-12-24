@@ -1,10 +1,11 @@
+import { foldText } from "@soundspan/media-metadata-contract";
 import type {
     CatalogArtist,
     CatalogProvider,
     CatalogSong,
 } from "@/lib/api/catalogSearch";
 import { toSongFacts } from "./songDedup";
-import { foldText, SongIndex } from "./songIdentity";
+import { SongIndex } from "./songIdentity";
 import type { DiscoverResult } from "./types";
 
 /** One catalog page and the time it reached the browser. */

@@ -1,0 +1,73 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+
+const { songTitleKey, songVersionKey } = require("../dist/index.js");
+
+const same = [
+    ["T.N.T.", "TNT"],
+    ["Jóga", "Joga"],
+    ["Us & Them", "Us and Them"],
+    ["Heroes - 2017 Remaster", "Heroes"],
+    ["Heroes - 2011 Remaster - Deluxe Edition", "Heroes"],
+    ["Heroes (50th Anniversary Edition, 2017 Re-Mastered)", "Heroes"],
+    ["Hurt (Album Version)", "Hurt [Explicit]"],
+    ["Umbrella (feat. JAY-Z)", "Umbrella ft. Jay-Z"],
+    ["Umbrella (feat. A, B & C)", "Umbrella"],
+    ["Umbrella feat. B - 2024 Remaster", "Umbrella"],
+    ["Song (feat. Clean Bandit)", "Song"],
+    ["Song (feat. B & Clean Bandit)", "Song"],
+    ["Hurt - Clean", "Hurt (feat. B) [Clean Version]"],
+    ["Hurt - X Remix", "Hurt (X Remix)"],
+    ["Don't You (Forget About Me)", "Don't You Forget About Me"],
+    ["(Sittin' On) The Dock", "Sittin' On The Dock"],
+    ["Hurt (Live 1995-1-12)", "Hurt (Live 1995-01-12)"],
+];
+
+const different = [
+    ["Hurt (Live)", "Hurt"],
+    ["Hurt (Live, 2011 Remaster)", "Hurt"],
+    ["Hurt feat. B - Live", "Hurt"],
+    ["Hurt feat. B (Remix)", "Hurt"],
+    ["Hurt (feat. B - Live)", "Hurt"],
+    ["Hurt (feat. B, Radio Version)", "Hurt"],
+    ["Hurt (feat. B - Take 1)", "Hurt (feat. B - Take 2)"],
+    ["Hurt (Take 2, 2024 Remaster)", "Hurt"],
+    ["Hurt (Demo, 2024 Remaster)", "Hurt"],
+    ["Hurt (Re-Recorded Remastered)", "Hurt"],
+    ["Hurt (Clean)", "Hurt [Explicit]"],
+    ["Hurt (feat. B - Clean Version)", "Hurt [Explicit]"],
+    ["Hurt feat. B, Clean Version", "Hurt"],
+    ["Hurt (Clean 2011 Remaster)", "Hurt"],
+    ["Hurt ft. B (2024 Remaster, Clean)", "Hurt"],
+    ["Hurt (Live 1995-1-12)", "Hurt (Live 1995-11-2)"],
+    ["Hurt (Live 1/12/1995)", "Hurt (Live 11/2/1995)"],
+    ["÷", "×"],
+];
+
+for (const [a, b] of same)
+    test(`"${a}" and "${b}" are one song`, () => {
+        assert.equal(songTitleKey(a), songTitleKey(b));
+    });
+
+for (const [a, b] of different)
+    test(`"${a}" and "${b}" are two songs`, () => {
+        assert.notEqual(songTitleKey(a), songTitleKey(b));
+    });
+
+test("names only the version of a title", () => {
+    for (const [title, version] of [
+        ["Song", ""],
+        ["Song (feat. B) [2011 Remaster]", ""],
+        ["Song - Demo", "demo"],
+        ["Song (feat. B - Radio Version)", "radio"],
+        ["Song (Clean Version)", ":clean"],
+    ])
+        assert.equal(songVersionKey(title), version, title);
+});
+
+test("a long title without an end does not block", () => {
+    const started = Date.now();
+    for (const part of [" - (clean", " feat. ", "((", "a - "])
+        songTitleKey("Song" + part.repeat(1_000));
+    assert.ok(Date.now() - started < 1_000);
+});

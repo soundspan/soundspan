@@ -327,3 +327,9 @@ export const toAudioEngineSourceType = (
 };
 
 export { separateArtists } from "./separateArtists";
+export {
+    foldText,
+    songTitleKey,
+    songVersionKey,
+    withoutTitleLabels,
+} from "./songTitle";

@@ -1,3 +1,9 @@
+import {
+    foldText,
+    songTitleKey,
+    withoutTitleLabels,
+} from "@soundspan/media-metadata-contract";
+
 /** The facts that decide whether two search rows are the same song. */
 export interface SongFacts {
     title: string;
@@ -6,88 +12,12 @@ export interface SongFacts {
     isrc?: string | null;
 }
 
-// Labels that providers add to the same recording. Every word must be one of
-// these. Any other word can name a different recording, such as "take 2".
-const EDITION_WORD =
-    /^(?:re|master(?:ed)?|remaster(?:ed)?|deluxe|expanded|anniversary|explicit|clean|album|digital|edition|version|\d{4}|\d+(?:st|nd|rd|th))$/;
-const EDITION_NAME =
-    /master|deluxe|explicit|clean|album version|(?:anniversary|expanded) (?:edition|version)/;
-// Words that name a different recording, even next to an edition label.
-const OTHER_VERSION =
-    /\b(?:live|remix|mix|edit|acoustic|demo|instrumental|karaoke|session|unplugged|re-?record(?:ed|ing)|alternat(?:e|ive)|outtake|rehearsal|nightcore|sped[ -]up|slowed)\b/i;
-// "Clean" in any label of a title, but not as the name of a guest.
-const CLEAN =
-    /(?:[([,]|\s-\s).*?(?<!(?:\bfeat|\bft|\bfeaturing|\bwith|\band|&|\bx)\.?\s+)\bclean\b(?!\s+bandit)/i;
-const GUEST = /^(?:feat|ft|featuring)\b/i;
 const SAME_LENGTH_SECONDS = 7;
 
-function isEdition(text: string): boolean {
-    const words = text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-    return (
-        words.every((word) => EDITION_WORD.test(word)) &&
-        EDITION_NAME.test(words.join(" "))
-    );
-}
-
-function isGuestCredit(text: string): boolean {
-    return GUEST.test(text.trim()) && !OTHER_VERSION.test(text);
-}
-
-function isLabel(text: string): boolean {
-    return isGuestCredit(text) || isEdition(text);
-}
-
-/** Cut a guest credit without brackets, up to the next separate part. */
-function withoutGuest(title: string): string {
-    const words = title.split(" ");
-    const guest = words.findIndex(
-        (word, index) =>
-            index > 0 && /^(?:feat|ft)\.?$|^featuring$/i.test(word),
-    );
-    if (guest < 0) return title;
-    const credit = words.slice(guest).join(" ");
-    const nextPart = credit.search(/ - |[([]/);
-    const names = nextPart < 0 ? credit : credit.slice(0, nextPart);
-    if (OTHER_VERSION.test(names)) return title;
-    const rest = nextPart < 0 ? "" : credit.slice(nextPart);
-    return `${words.slice(0, guest).join(" ")} ${rest}`;
-}
-
-/** Drop guest credits and edition labels. Keep the title when nothing is left. */
-function withoutLabels(title: string): string {
-    const plain = title.replace(/[([]([^()[\]]*)[)\]]/g, (segment, inner) =>
-        isLabel(inner) ? " " : segment,
-    );
-    const own = withoutGuest(plain);
-    const dash = own.lastIndexOf(" - ");
-    const base =
-        dash > 0 && isEdition(own.slice(dash + 3)) ? own.slice(0, dash) : own;
-    return base.trim() || title;
-}
-
-/** Fold case, Latin accents, spacing and punctuation. Letters of all scripts stay. */
-export function foldText(value: string): string {
-    const lower = value.toLowerCase().normalize("NFKD");
-    const folded = lower
-        .replace(/[\u0300-\u036f]/g, "")
-        .normalize("NFC")
-        .replace(/&/g, "and")
-        .replace(/[^\p{L}\p{N}\p{M}]+/gu, "");
-    // Titles such as "÷" have no letters, so compare them as written.
-    return folded || lower.trim();
-}
-
-/**
- * Key that two editions of one title share. A clean version keeps its own: a
- * listener who picks it must not get the explicit song.
- */
-export function songTitleKey(title: string): string {
-    const key = foldText(withoutLabels(title));
-    return CLEAN.test(title) ? `${key}:clean` : key;
-}
-
 function firstArtist(artist: string): string {
-    return foldText(withoutLabels(artist).split(/, | & | and | x /i)[0] ?? "");
+    return foldText(
+        withoutTitleLabels(artist).split(/, | & | and | x /i)[0] ?? "",
+    );
 }
 
 function lengthGap(a: SongFacts, b: SongFacts): number | null {
@@ -98,7 +28,7 @@ function lengthGap(a: SongFacts, b: SongFacts): number | null {
 
 function isSameArtist(a: SongFacts, b: SongFacts): boolean {
     const [first, second] = [a.artist, b.artist].map((artist) =>
-        foldText(withoutLabels(artist)),
+        foldText(withoutTitleLabels(artist)),
     );
     if (first === second) return true;
     // Providers differ in whether they list every artist of a song. Accept the

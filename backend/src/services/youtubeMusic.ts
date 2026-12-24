@@ -9,6 +9,7 @@
  * until the backend saves the grant for that listener.
  */
 
+import { songVersionKey } from "@soundspan/media-metadata-contract";
 import axios, { AxiosInstance } from "axios";
 import http from "node:http";
 import type { Readable } from "node:stream";
@@ -130,12 +131,6 @@ const MAX_MATCH_TRACKS = 50;
 // A label in brackets or after a dash that names another recording of a song.
 const NAMED_VERSION =
     /(?:[([]|\s-\s)[^()[\]]*\b(?:live|remix|mix|edit|acoustic|demo|instrumental|session|unplugged|re-?record(?:ed|ing)|alternat(?:e|ive)|take|outtake|rehearsal)\b/i;
-// "Clean" in any label, but not as the name of a guest such as Clean Bandit.
-const CLEAN_LABEL =
-    /(?:[([,]|\s-\s).*?(?<!(?:\bfeat|\bft|\bfeaturing|\bwith|\band|&|\bx)\.?\s+)\bclean\b(?!\s+bandit)/i;
-const LABEL = /[([]([^()[\]]*)[)\]]|\s-\s(.+)$/g;
-const GUEST_OR_EDITION =
-    /^\s*(?:feat|ft|featuring|with)\b|\b(?:re-?master(?:ed)?|deluxe|explicit|album version|official)\b/i;
 const CLEAN_ENDING = /(?:\s-|,)\s*clean(?: version)?\s*$/i;
 type FoundTrack = {
     videoId: string;
@@ -818,16 +813,6 @@ class YouTubeMusicService {
         return this.normaliseLoose(text).includes(term);
     }
 
-    /** Labels that can name another recording, such as "take 2" or "demo". */
-    private versionLabels(title: string): string {
-        return [...title.matchAll(LABEL)]
-            .map(([, bracketed, dashed]) => bracketed ?? dashed ?? "")
-            .filter((label) => !GUEST_OR_EDITION.test(label))
-            .map((label) => label.replace(/\bversion\b/i, " "))
-            .map((label) => this.normaliseLoose(label))
-            .join(" ");
-    }
-
     private mismatchPenalty(
         expectedTitle: string,
         candidateTitle: string,
@@ -854,15 +839,7 @@ class YouTubeMusicService {
                 penalty += 0.08;
             }
         }
-        if (
-            CLEAN_LABEL.test(expectedTitle) !== CLEAN_LABEL.test(candidateTitle)
-        ) {
-            penalty += 0.08;
-        }
-        if (
-            this.versionLabels(expectedTitle) !==
-            this.versionLabels(candidateTitle)
-        ) {
+        if (songVersionKey(expectedTitle) !== songVersionKey(candidateTitle)) {
             penalty += 0.08;
         }
 
