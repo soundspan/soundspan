@@ -144,6 +144,11 @@ test("a long title without an end does not block", () => {
     assert.ok(Date.now() - started < 1_000);
 });
 
+function assertApart(titleOf) {
+    const title = titleOf("Wembley");
+    assert.notEqual(songTitleKey(title), songTitleKey(titleOf("Leeds")), title);
+}
+
 test("concerts with a guest stay apart in every spelling", () => {
     const labels = [
         (label) => `Hurt (${label})`,
@@ -162,9 +167,11 @@ test("concerts with a guest stay apart in every spelling", () => {
                     `Live / ${guest}`,
                     `${guest}, Live`,
                 ])
-                    assert.notEqual(
-                        songTitleKey(label(`${start}${place}Wembley`)),
-                        songTitleKey(label(`${start}${place}Leeds`)),
-                        label(`${start}${place}Wembley`),
-                    );
+                    assertApart((city) => label(start + place + city));
+    for (const guest of ["feat. B", "ft. B & C"])
+        for (const place of places) {
+            assertApart((city) => `Hurt - Live (${guest}${place}${city})`);
+            assertApart((city) => `Hurt (Live) [${guest}${place}${city}]`);
+            assertApart((city) => `Hurt (${guest}${place}${city}) [Live]`);
+        }
 });
