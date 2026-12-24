@@ -3,6 +3,7 @@ const EDITION_WORD =
     /^(?:deluxe|super|expanded|re-?master(?:ed)?|anniversary|bonus|tracks?|explicit|clean|mono|stereo|edition|version|special|collector(?:['’]?s)?|limited|digital|standard|\d{4}|\d+(?:st|nd|rd|th))$/i;
 // A label in brackets or after a dash.
 const LABEL = /[([][^()[\]]*[)\]]| - [^()[\]]*/g;
+const MAX_DEPTH = 3;
 // A slash between digits belongs to a date.
 const SEPARATOR = /([,;]|(?<!\d)\/|\/(?!\d)| [-&+] )/;
 
@@ -29,13 +30,8 @@ function versionsOf(label: string): string {
     return kept.trim();
 }
 
-/**
- * Drop every edition label of an album title. Labels that name another album,
- * such as "Live", stay. The title stays when nothing else is left.
- */
-export function withoutAlbumEditions(title: string): string {
-    const plain = title.replace(/\s[–—]\s/g, " - ");
-    const name = plain.replace(LABEL, (label) => {
+function dropEditions(title: string): string {
+    return title.replace(LABEL, (label) => {
         const isDash = label.startsWith(" - ");
         const versions = versionsOf(
             isDash ? label.slice(3) : label.slice(1, -1),
@@ -43,5 +39,16 @@ export function withoutAlbumEditions(title: string): string {
         if (!versions) return " ";
         return isDash ? ` - ${versions}` : `(${versions})`;
     });
+}
+
+/**
+ * Drop every edition label of an album title. Labels that name another album,
+ * such as "Live", stay. The title stays when nothing else is left.
+ */
+export function withoutAlbumEditions(title: string): string {
+    let name = title.replace(/\s[–—]\s/g, " - ");
+    // A label can stand inside another one, so work from the inside out.
+    for (let depth = 0; depth < MAX_DEPTH; depth += 1)
+        name = dropEditions(name);
     return name.split(/\s+/).join(" ").trim() || title;
 }
