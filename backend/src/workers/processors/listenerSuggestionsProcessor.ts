@@ -9,11 +9,13 @@ import { config } from "../../config";
 import {
     MAX_SEEDS,
     prepareArtistSuggestions,
+    pruneArtistSuggestions,
 } from "../../services/listenerDiscovery/artistSuggestions";
 import { loadTasteProfile } from "../../services/listenerTaste/tasteProfile";
 import { resolveArtistImage } from "../../services/metadata/artistImageResolver";
 import { prisma } from "../../utils/db";
 import { logger } from "../../utils/logger";
+import { BudgetExpiredError, withinBudget } from "../../utils/withTimeout";
 import { refreshSimilarArtists } from "../artistEnrichment";
 
 const log = logger.child("ListenerSuggestions");
@@ -48,7 +50,10 @@ async function loadActiveListeners(now: Date): Promise<string[]> {
     return rows.map((row) => row.userId);
 }
 
-/** Run bounded lookups until the budget ends. Failures do not stop the rest. */
+/**
+ * Run lookups until the budget ends. A lookup that is still running then is left
+ * behind, so it cannot hold up other jobs. Failures do not stop the rest.
+ */
 async function runLookups<T>(
     run: SuggestionRun,
     items: readonly T[],
@@ -57,10 +62,14 @@ async function runLookups<T>(
     const slots = pLimit(LOOKUP_CONCURRENCY);
     const settled = await Promise.allSettled(
         items.map((item) =>
-            slots(() => (isOver(run) ? undefined : lookup(item))),
+            slots(() => withinBudget(() => lookup(item), run.deadlineMs)),
         ),
     );
-    const failed = settled.filter(({ status }) => status === "rejected");
+    const failed = settled.filter(
+        (outcome) =>
+            outcome.status === "rejected" &&
+            !(outcome.reason instanceof BudgetExpiredError),
+    );
     if (failed.length > 0) {
         log.warn("Some suggestion lookups failed", { failed: failed.length });
     }
@@ -81,20 +90,23 @@ async function refreshSeeds(
     });
 }
 
+/** Returns false when the time ran out before the shelf was drawn. */
 async function prepareListener(
     run: SuggestionRun,
     userId: string,
-): Promise<void> {
+): Promise<boolean> {
     const profile = await loadTasteProfile(userId, run.now);
     const seeds = profile.seeds.slice(0, MAX_SEEDS);
     await refreshSeeds(
         run,
         seeds.flatMap((seed) => seed.artistId ?? []),
     );
+    if (isOver(run)) return false;
     const artists = await prepareArtistSuggestions(userId, profile, run.now);
     await runLookups(run, artists, async (artist) => {
         await resolveArtistImage(artist);
     });
+    return true;
 }
 
 /** Outcome of one run. */
@@ -118,13 +130,13 @@ export async function processListenerSuggestions(
         refreshed: new Set(),
         changed: 0,
     };
+    await pruneArtistSuggestions(now);
     const listeners = await loadActiveListeners(now);
     let prepared = 0;
     for (const userId of listeners) {
         if (isOver(run)) break;
         try {
-            await prepareListener(run, userId);
-            prepared += 1;
+            if (await prepareListener(run, userId)) prepared += 1;
         } catch (error) {
             log.error("Could not prepare suggestions for a listener", error);
         }

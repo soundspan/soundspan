@@ -23,6 +23,7 @@ import {
     PLAY_WEIGHT,
     type SeedOrigin,
     type TasteProfile,
+    type TasteSeed,
     type TasteSignal,
 } from "./tasteProfilePolicy";
 
@@ -196,14 +197,22 @@ async function loadPickSignals(userId: string): Promise<TasteSignal[]> {
     ];
 }
 
-async function loadLibrarySignals(): Promise<TasteSignal[]> {
+/**
+ * The artists with the most songs in the library, without those the listener
+ * already has an opinion about.
+ */
+export async function loadLibrarySeeds(
+    knownKeys: ReadonlySet<string>,
+): Promise<TasteSeed[]> {
     const artists = await prisma.artist.findMany({
         where: PLAYABLE_ARTIST_WHERE,
         orderBy: [{ totalTrackCount: "desc" }, { id: "asc" }],
         take: LIBRARY_ARTISTS,
         ...artistSelect,
     });
-    return artists.map((artist) => toSignal(artist, PLAY_WEIGHT, "library"));
+    return buildTasteProfile(
+        artists.map((artist) => toSignal(artist, PLAY_WEIGHT, "library")),
+    ).seeds.filter(({ key }) => !knownKeys.has(key));
 }
 
 /**
@@ -224,5 +233,5 @@ export async function loadTasteProfile(
     ).flat();
     const profile = buildTasteProfile(signals);
     if (profile.seeds.length > 0) return profile;
-    return buildTasteProfile([...signals, ...(await loadLibrarySignals())]);
+    return { ...profile, seeds: await loadLibrarySeeds(profile.knownKeys) };
 }

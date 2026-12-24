@@ -17,7 +17,11 @@ describe("artistEnrichment runtime", () => {
             similarArtist: {
                 deleteMany: jest.fn().mockResolvedValue({}),
                 upsert: jest.fn().mockResolvedValue({}),
+                createMany: jest.fn().mockResolvedValue({ count: 0 }),
             },
+            $transaction: jest.fn((steps: Promise<unknown>[]) =>
+                Promise.all(steps),
+            ),
         };
 
         const logger = {
@@ -830,9 +834,14 @@ describe("artistEnrichment runtime", () => {
                     ],
                 },
             });
-            expect(runtime.prisma.similarArtist.upsert).toHaveBeenCalledTimes(
-                1,
-            );
+            expect(
+                runtime.prisma.similarArtist.createMany,
+            ).toHaveBeenCalledWith({
+                data: [{ fromArtistId: "a", toArtistId: "local", weight: 0.9 }],
+                skipDuplicates: true,
+            });
+            const [steps] = runtime.prisma.$transaction.mock.calls[0];
+            expect(steps).toHaveLength(3);
         });
 
         it.each([

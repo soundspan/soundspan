@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { memo } from "react";
+import { memo, useCallback, useRef } from "react";
 import { Music, X } from "lucide-react";
 import {
     CarouselItem,
@@ -99,7 +99,7 @@ const SuggestionCard = memo(function SuggestionCard({
                     onClick={() => onHide(artist)}
                     aria-label={`Not interested in ${artist.name}`}
                     title="Not interested"
-                    className="absolute top-2 right-2 w-8 h-8 rounded-full bg-black/70 text-gray-200 hover:text-white hover:bg-black flex items-center justify-center transition-opacity lg:opacity-0 lg:group-hover:opacity-100 focus-visible:opacity-100"
+                    className="absolute top-2 right-2 w-8 h-8 rounded-full bg-black/70 text-gray-200 hover:text-white hover:bg-black flex items-center justify-center transition-opacity [@media(hover:hover)]:opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
                 >
                     <X className="w-4 h-4" />
                 </button>
@@ -114,17 +114,34 @@ export function RecommendedArtistsGrid({
 }: {
     artists: SuggestedArtist[];
 }) {
-    const { mutate: hide } = useHideSuggestion();
+    const { mutate } = useHideSuggestion();
+    const shelf = useRef<HTMLDivElement>(null);
+    // The focused button leaves with its card, so the shelf takes the focus.
+    const hide = useCallback(
+        (artist: SuggestedArtist) =>
+            mutate(artist, {
+                onSuccess: () => shelf.current?.focus({ preventScroll: true }),
+            }),
+        [mutate],
+    );
     return (
-        <HorizontalCarousel>
-            {artists.map((artist, index) => (
-                <SuggestionCard
-                    key={artist.id}
-                    artist={artist}
-                    index={index}
-                    onHide={hide}
-                />
-            ))}
-        </HorizontalCarousel>
+        <div
+            ref={shelf}
+            tabIndex={-1}
+            role="group"
+            aria-label="Recommended artists"
+            className="outline-none"
+        >
+            <HorizontalCarousel>
+                {artists.map((artist, index) => (
+                    <SuggestionCard
+                        key={artist.id}
+                        artist={artist}
+                        index={index}
+                        onHide={hide}
+                    />
+                ))}
+            </HorizontalCarousel>
+        </div>
     );
 }

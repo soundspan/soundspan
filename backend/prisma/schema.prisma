@@ -169,14 +169,17 @@ model ListenerSuggestion {
   /// Artist behind the suggestion
   reasonArtist String
   position     Int
-  /// UTC day of the shelf that showed it last
-  shownOn      DateTime  @db.Date
+  /// UTC day of the last shelf that holds it
+  shelfDay     DateTime  @db.Date
+  /// UTC day on which the listener last received it. Null means never.
+  shownOn      DateTime? @db.Date
   /// Set when the listener is not interested. A hidden artist never returns.
   hiddenAt     DateTime?
   user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([userId, artistKey])
-  @@index([userId, shownOn])
+  @@index([userId, shelfDay])
+  @@index([shelfDay])
 }
 
 model InviteCode {

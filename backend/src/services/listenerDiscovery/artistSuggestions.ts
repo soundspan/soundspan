@@ -3,17 +3,21 @@
  * listener. The first read of a day draws the shelf from stored rows and keeps
  * it, so a page load never contacts a provider.
  */
-import type { ListenerSuggestion, Prisma } from "@prisma/client";
+import { Prisma, type ListenerSuggestion } from "@prisma/client";
 import {
     acquireUserScopedLock,
     USER_LOCK_NAMESPACES,
 } from "../../utils/advisoryLocks";
 import { prisma } from "../../utils/db";
 import { PLAYABLE_ARTIST_WHERE } from "../listenerTaste/playableArtists";
-import { loadTasteProfile } from "../listenerTaste/tasteProfile";
-import type {
-    TasteProfile,
-    TasteSeed,
+import {
+    loadLibrarySeeds,
+    loadTasteProfile,
+} from "../listenerTaste/tasteProfile";
+import {
+    artistKey,
+    type TasteProfile,
+    type TasteSeed,
 } from "../listenerTaste/tasteProfilePolicy";
 import {
     peekArtistImages,
@@ -35,6 +39,8 @@ export const MAX_SUGGESTIONS = 20;
 const SHELF_SIZE = 40;
 /** Strongest artists whose similar artists are read. */
 export const MAX_SEEDS = 40;
+/** Strongest artists checked for stored similar artists. */
+const MAX_CHECKED_SEEDS = 400;
 /** Days after which a row that is not hidden is forgotten. */
 const RETENTION_DAYS = 90;
 
@@ -50,37 +56,67 @@ export interface ArtistSuggestion {
     reasonArtist: string;
 }
 
-const similarSelect = {
-    id: true,
-    normalizedName: true,
-    similarArtistsJson: true,
-} satisfies Prisma.ArtistSelect;
+const isRow = (seeds: readonly TasteSeed[]): Prisma.ArtistWhereInput => ({
+    OR: [
+        { id: { in: seeds.flatMap((seed) => seed.artistId ?? []) } },
+        { normalizedName: { in: seeds.map(({ key }) => key) } },
+    ],
+});
 
-/** Read the stored similar artists of the strongest seeds. */
+/**
+ * Read the stored similar artists of the strongest seeds that have any. Many
+ * seeds can have none, such as artists that were only streamed.
+ */
 async function loadNeighbors(
     seeds: readonly TasteSeed[],
 ): Promise<SeedNeighbors[]> {
-    const strongest = seeds.slice(0, MAX_SEEDS);
+    const checked = seeds.slice(0, MAX_CHECKED_SEEDS);
+    if (checked.length === 0) return [];
     const rows = await prisma.artist.findMany({
         where: {
-            OR: [
-                { id: { in: strongest.flatMap((s) => s.artistId ?? []) } },
-                { normalizedName: { in: strongest.map(({ key }) => key) } },
+            AND: [
+                isRow(checked),
+                { similarArtistsJson: { not: Prisma.DbNull } },
             ],
         },
-        select: similarSelect,
+        select: { id: true, normalizedName: true },
     });
-    const byId = new Map(rows.map((row) => [row.id, row]));
-    const byName = new Map(rows.map((row) => [row.normalizedName, row]));
-    return strongest.map((seed) => {
-        const row = byId.get(seed.artistId ?? "") ?? byName.get(seed.key);
-        return { seed, similar: parseSimilarArtists(row?.similarArtistsJson) };
+    const ids = new Map([
+        ...rows.map((row) => [row.normalizedName, row.id] as const),
+        ...rows.map((row) => [row.id, row.id] as const),
+    ]);
+    const usable = checked
+        .flatMap((seed) => {
+            const id = ids.get(seed.artistId ?? "") ?? ids.get(seed.key);
+            return id ? [{ seed, id }] : [];
+        })
+        .slice(0, MAX_SEEDS);
+    const stored = await prisma.artist.findMany({
+        where: { id: { in: usable.map(({ id }) => id) } },
+        select: { id: true, similarArtistsJson: true },
     });
+    const similar = new Map(
+        stored.map((row) => [
+            row.id,
+            parseSimilarArtists(row.similarArtistsJson),
+        ]),
+    );
+    return usable.map(({ seed, id }) => ({
+        seed,
+        similar: similar.get(id) ?? [],
+    }));
+}
+
+/** Identity of an artist that may lack a library row. */
+interface ArtistIdentity {
+    key: string;
+    name: string;
+    mbid: string | null;
 }
 
 /** Keys among `artists` that the library already has. */
 async function findOwnedKeys(
-    artists: readonly { key: string; mbid: string | null }[],
+    artists: readonly ArtistIdentity[],
 ): Promise<Set<string>> {
     if (artists.length === 0) return new Set();
     const rows = await prisma.artist.findMany({
@@ -89,15 +125,19 @@ async function findOwnedKeys(
                 {
                     OR: [
                         { normalizedName: { in: artists.map((a) => a.key) } },
+                        // A corrected name can differ from its stored key.
+                        { name: { in: artists.map((a) => a.name) } },
                         { mbid: { in: artists.flatMap((a) => a.mbid ?? []) } },
                     ],
                 },
                 { OR: [PLAYABLE_ARTIST_WHERE, { ownedAlbums: { some: {} } }] },
             ],
         },
-        select: { normalizedName: true, mbid: true },
+        select: { name: true, normalizedName: true, mbid: true },
     });
-    const names = new Set(rows.map((row) => row.normalizedName));
+    const names = new Set(
+        rows.flatMap((row) => [row.normalizedName, artistKey(row.name)]),
+    );
     const mbids = new Set(rows.map((row) => row.mbid));
     return new Set(
         artists
@@ -106,35 +146,52 @@ async function findOwnedKeys(
     );
 }
 
-async function drawToday(
+/** Candidates that the library lacks and the listener did not hide. */
+async function findCandidates(
     userId: string,
+    seeds: readonly TasteSeed[],
     profile: TasteProfile,
-    day: Date,
-): Promise<SuggestionCandidate[]> {
-    const [neighbors, history] = await Promise.all([
-        loadNeighbors(profile.seeds),
+): Promise<{ candidates: SuggestionCandidate[]; shownOn: Map<string, Date> }> {
+    const scored = scoreCandidates(await loadNeighbors(seeds), profile);
+    const [owned, history] = await Promise.all([
+        findOwnedKeys(scored),
         prisma.listenerSuggestion.findMany({
-            where: { userId },
+            where: { userId, artistKey: { in: scored.map(({ key }) => key) } },
             select: { artistKey: true, shownOn: true, hiddenAt: true },
         }),
     ]);
     const hidden = new Set(
         history.flatMap((row) => (row.hiddenAt ? [row.artistKey] : [])),
     );
-    const candidates = scoreCandidates(neighbors, profile);
-    const owned = await findOwnedKeys(candidates);
-    return drawShelf({
-        candidates: candidates.filter(
+    return {
+        candidates: scored.filter(
             ({ key }) => !owned.has(key) && !hidden.has(key),
         ),
-        shownOn: new Map(history.map((row) => [row.artistKey, row.shownOn])),
-        userId,
-        day,
-        size: SHELF_SIZE,
-    });
+        shownOn: new Map(
+            history.flatMap((row) =>
+                row.shownOn ? [[row.artistKey, row.shownOn] as const] : [],
+            ),
+        ),
+    };
 }
 
-/** Write the shelf unless another request stored one for the day first. */
+async function drawToday(
+    userId: string,
+    profile: TasteProfile,
+    day: Date,
+): Promise<SuggestionCandidate[]> {
+    let found = await findCandidates(userId, profile.seeds, profile);
+    if (found.candidates.length === 0) {
+        const librarySeeds = await loadLibrarySeeds(profile.knownKeys);
+        found = await findCandidates(userId, librarySeeds, profile);
+    }
+    return drawShelf({ ...found, userId, day, size: SHELF_SIZE });
+}
+
+/**
+ * Write the shelf unless one for this day or a later day exists. A draw that
+ * started before midnight must not take rows from the next shelf.
+ */
 async function storeShelf(
     userId: string,
     shelf: readonly SuggestionCandidate[],
@@ -147,18 +204,9 @@ async function storeShelf(
             userId,
         );
         const stored = await tx.listenerSuggestion.count({
-            where: { userId, shownOn: day },
+            where: { userId, shelfDay: { gte: day } },
         });
         if (stored > 0) return;
-        await tx.listenerSuggestion.deleteMany({
-            where: {
-                userId,
-                hiddenAt: null,
-                shownOn: {
-                    lt: new Date(day.getTime() - RETENTION_DAYS * DAY_MS),
-                },
-            },
-        });
         for (const [position, candidate] of shelf.entries()) {
             const row = {
                 artistName: candidate.name,
@@ -166,7 +214,7 @@ async function storeShelf(
                 reason: candidate.reason,
                 reasonArtist: candidate.reasonArtist,
                 position,
-                shownOn: day,
+                shelfDay: day,
             };
             await tx.listenerSuggestion.upsert({
                 where: {
@@ -179,26 +227,28 @@ async function storeShelf(
     });
 }
 
-const readShelf = (userId: string, day: Date) =>
-    prisma.listenerSuggestion.findMany({
-        where: { userId, shownOn: day },
-        orderBy: { position: "asc" },
+/** Read the newest shelf of the day or later. */
+async function readShelf(
+    userId: string,
+    day: Date,
+): Promise<ListenerSuggestion[]> {
+    const rows = await prisma.listenerSuggestion.findMany({
+        where: { userId, shelfDay: { gte: day } },
+        orderBy: [{ shelfDay: "desc" }, { position: "asc" }],
     });
+    const newest = rows[0]?.shelfDay.getTime();
+    return rows.filter((row) => row.shelfDay.getTime() === newest);
+}
 
 /** Read today's shelf, drawing it first when the day has none. */
 async function loadShelf(
     userId: string,
-    now: Date,
-    profile?: TasteProfile,
+    day: Date,
+    loadProfile: () => Promise<TasteProfile>,
 ): Promise<ListenerSuggestion[]> {
-    const day = suggestionDay(now);
     const stored = await readShelf(userId, day);
     if (stored.length > 0) return stored;
-    const shelf = await drawToday(
-        userId,
-        profile ?? (await loadTasteProfile(userId, now)),
-        day,
-    );
+    const shelf = await drawToday(userId, await loadProfile(), day);
     if (shelf.length === 0) return [];
     await storeShelf(userId, shelf, day);
     return readShelf(userId, day);
@@ -211,19 +261,45 @@ async function keepShowable(
 ): Promise<ListenerSuggestion[]> {
     const visible = rows.filter((row) => row.hiddenAt === null);
     const owned = await findOwnedKeys(
-        visible.map((row) => ({ key: row.artistKey, mbid: row.artistMbid })),
+        visible.map((row) => ({
+            key: row.artistKey,
+            name: row.artistName,
+            mbid: row.artistMbid,
+        })),
     );
     return visible.filter((row) => !owned.has(row.artistKey)).slice(0, limit);
 }
 
-/** Today's suggestions for the listener, best guess of the day first. */
+/** Remember what the listener received, so that those artists rest. */
+async function markShown(
+    rows: readonly ListenerSuggestion[],
+    day: Date,
+): Promise<void> {
+    const ids = rows
+        .filter((row) => row.shownOn?.getTime() !== day.getTime())
+        .map((row) => row.id);
+    if (ids.length === 0) return;
+    await prisma.listenerSuggestion.updateMany({
+        where: { id: { in: ids } },
+        data: { shownOn: day },
+    });
+}
+
+/** Today's suggestions for the listener. */
 export async function listArtistSuggestions(
     userId: string,
     limit: number,
     now: Date = new Date(),
 ): Promise<ArtistSuggestion[]> {
-    const rows = await keepShowable(await loadShelf(userId, now), limit);
-    const images = await peekArtistImages(rows.map((row) => row.artistName));
+    const day = suggestionDay(now);
+    const shelf = await loadShelf(userId, day, () =>
+        loadTasteProfile(userId, now),
+    );
+    const rows = await keepShowable(shelf, limit);
+    const [images] = await Promise.all([
+        peekArtistImages(rows.map((row) => row.artistName)),
+        markShown(rows, day),
+    ]);
     return rows.map((row) => {
         const image = images.get(row.artistName);
         return {
@@ -277,12 +353,25 @@ export async function prepareArtistSuggestions(
     profile: TasteProfile,
     now: Date,
 ): Promise<{ artistName: string; mbid: string | null }[]> {
-    const rows = await keepShowable(
-        await loadShelf(userId, now, profile),
-        MAX_SUGGESTIONS,
+    const shelf = await loadShelf(
+        userId,
+        suggestionDay(now),
+        async () => profile,
     );
+    const rows = await keepShowable(shelf, MAX_SUGGESTIONS);
     return rows.map((row) => ({
         artistName: row.artistName,
         mbid: row.artistMbid,
     }));
+}
+
+/** Forget suggestions that no shelf held lately. Hidden artists stay. */
+export async function pruneArtistSuggestions(now: Date): Promise<number> {
+    const { count } = await prisma.listenerSuggestion.deleteMany({
+        where: {
+            hiddenAt: null,
+            shelfDay: { lt: new Date(now.getTime() - RETENTION_DAYS * DAY_MS) },
+        },
+    });
+    return count;
 }

@@ -27,6 +27,8 @@ import { prisma } from "../src/utils/db";
 import {
     findSuggestionImage,
     listArtistSuggestions,
+    prepareArtistSuggestions,
+    pruneArtistSuggestions,
     setSuggestionHidden,
 } from "../src/services/listenerDiscovery/artistSuggestions";
 import { applyTrackPreferenceSignalToTrackIds } from "../src/services/libraryTrackPreferences";
@@ -122,6 +124,70 @@ function testShelf() {
             },
         ]);
         expect(mockResolve).not.toHaveBeenCalled();
+    });
+
+    it("skips artists without stored neighbors and falls back to the library", async () => {
+        await seedWithSimilar("air", ["New"]);
+        for (let id = 0; id < 45; id += 1) {
+            await playTidal("alice", id, `Streamed ${id}`);
+        }
+        const [first] = await listArtistSuggestions("alice", 20, NOW);
+        expect(first).toMatchObject({ name: "New", reason: "library" });
+        await prisma.listenerSuggestion.deleteMany();
+        await playLibrary("alice", "air");
+        const [second] = await listArtistSuggestions("alice", 20, NOW);
+        expect(second).toMatchObject({ name: "New", reason: "played" });
+    });
+
+    it("recognizes an owned artist whose name was corrected", async () => {
+        await seedWithSimilar("air", ["The Weekend"]);
+        await seedArtist({ id: "w", name: "The Weeknd" });
+        await prisma.artist.update({
+            where: { id: "w" },
+            data: { name: "The Weekend" },
+        });
+        await playLibrary("alice", "air");
+        expect(await names()).toEqual([]);
+    });
+
+    it("rests only the artists that the listener received", async () => {
+        await seedWithSimilar("air", numbered("New", 40));
+        await playLibrary("alice", "air");
+        const today = await names();
+        const tomorrow = await names("alice", TOMORROW);
+        const repeated = tomorrow.filter((name) => today.includes(name));
+        expect(repeated.length).toBeLessThanOrEqual(5);
+    });
+
+    it("lets a late draw of yesterday leave today's shelf alone", async () => {
+        await seedWithSimilar("air", numbered("New", 60));
+        await playLibrary("alice", "air");
+        const profile = await loadTasteProfile("alice", NOW);
+        let today: string[] = [];
+        const original = prisma.$transaction.bind(prisma);
+        const spy = jest.spyOn(prisma, "$transaction");
+        // Tomorrow's visit commits while the older draw waits to write.
+        spy.mockImplementationOnce((async (work: never) => {
+            today = await names("alice", TOMORROW);
+            return original(work);
+        }) as never);
+        await prepareArtistSuggestions("alice", profile, NOW);
+        spy.mockRestore();
+        expect(today).toHaveLength(20);
+        expect(await names("alice", TOMORROW)).toEqual(today);
+    });
+
+    it("forgets old suggestions but keeps hidden ones", async () => {
+        await seedWithSimilar("air", ["One", "Two"]);
+        await playLibrary("alice", "air");
+        const [first] = await listArtistSuggestions("alice", 20, NOW);
+        await setSuggestionHidden("alice", first.id, true);
+        const inDays = (days: number) =>
+            new Date(NOW.getTime() + days * 24 * 60 * 60 * 1000);
+        expect(await pruneArtistSuggestions(inDays(89))).toBe(0);
+        expect(await pruneArtistSuggestions(inDays(92))).toBe(1);
+        const left = await prisma.listenerSuggestion.findMany();
+        expect(left.map(({ id }) => id)).toEqual([first.id]);
     });
 
     it("suggests an artist that has only a catalog row", async () => {
@@ -267,6 +333,14 @@ function testTaste() {
             data: { totalTrackCount: 5 },
         });
         expect(await seedNames()).toEqual(["large", "small"]);
+    });
+
+    it("does not revive an artist whose dislikes cancel the plays", async () => {
+        await seedArtist({ id: "even" });
+        await seedArtist({ id: "other" });
+        await playLibrary("alice", "even", 3);
+        await dislike("alice", ["even-0"]);
+        expect(await seedNames()).toEqual(["other"]);
     });
 
     it("ignores other listeners", async () => {

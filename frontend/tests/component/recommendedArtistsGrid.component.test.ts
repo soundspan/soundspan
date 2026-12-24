@@ -206,6 +206,7 @@ test("hides an artist and undoes it from the toast", async () => {
     await clickHide(host);
     assert.equal(hideSuggestion.mock.calls[0].arguments[0], "s1");
     assert.deepEqual(shelfIds(), ["s2"]);
+    assert.equal(document.activeElement?.getAttribute("role"), "group");
 
     const [message, options] = toastSuccess.mock.calls[0].arguments;
     assert.equal(message, "Zero 7 will not be suggested again");

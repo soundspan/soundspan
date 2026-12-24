@@ -8,14 +8,18 @@ CREATE TABLE "ListenerSuggestion" (
     "reason" TEXT NOT NULL,
     "reasonArtist" TEXT NOT NULL,
     "position" INTEGER NOT NULL,
-    "shownOn" DATE NOT NULL,
+    "shelfDay" DATE NOT NULL,
+    "shownOn" DATE,
     "hiddenAt" TIMESTAMP(3),
 
     CONSTRAINT "ListenerSuggestion_pkey" PRIMARY KEY ("id")
 );
 
 -- CreateIndex
-CREATE INDEX "ListenerSuggestion_userId_shownOn_idx" ON "ListenerSuggestion"("userId", "shownOn");
+CREATE INDEX "ListenerSuggestion_userId_shelfDay_idx" ON "ListenerSuggestion"("userId", "shelfDay");
+
+-- CreateIndex
+CREATE INDEX "ListenerSuggestion_shelfDay_idx" ON "ListenerSuggestion"("shelfDay");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "ListenerSuggestion_userId_artistKey_key" ON "ListenerSuggestion"("userId", "artistKey");

@@ -2,6 +2,7 @@ const mockGroupBy = jest.fn();
 const mockFindArtists = jest.fn();
 const mockLoadProfile = jest.fn();
 const mockPrepare = jest.fn();
+const mockPrune = jest.fn();
 const mockRefresh = jest.fn();
 const mockResolveImage = jest.fn();
 const features = { discovery: true };
@@ -23,6 +24,7 @@ jest.mock("../../../services/listenerTaste/tasteProfile", () => ({
 jest.mock("../../../services/listenerDiscovery/artistSuggestions", () => ({
     MAX_SEEDS: 2,
     prepareArtistSuggestions: mockPrepare,
+    pruneArtistSuggestions: mockPrune,
 }));
 jest.mock("../../artistEnrichment", () => ({
     refreshSimilarArtists: mockRefresh,
@@ -82,6 +84,19 @@ describe("processListenerSuggestions", () => {
         const result = await processListenerSuggestions();
         expect(result).toMatchObject({ listeners: 2, prepared: 1, changed: 0 });
         expect(mockPrepare).toHaveBeenCalledTimes(1);
+    });
+
+    it("leaves a lookup behind that outlasts the time", async () => {
+        jest.useFakeTimers();
+        try {
+            mockRefresh.mockReturnValue(new Promise(() => undefined));
+            const run = processListenerSuggestions();
+            await jest.advanceTimersByTimeAsync(10 * 60 * 1000);
+            expect(await run).toMatchObject({ listeners: 2, prepared: 0 });
+            expect(mockPrepare).not.toHaveBeenCalled();
+        } finally {
+            jest.useRealTimers();
+        }
     });
 
     it("stops when its time is over", async () => {

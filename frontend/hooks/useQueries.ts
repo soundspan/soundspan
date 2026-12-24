@@ -549,6 +549,9 @@ export function useRecommendationsQuery(
         queryKey: queryKeys.recommendations(limit),
         queryFn: ({ signal }) => api.getRecommendationsForYou(limit, signal),
         staleTime: 5 * 60 * 1000, // 5 minutes
+        // An open page moves on to the next day's artists.
+        refetchInterval: 60 * 60 * 1000,
+        refetchOnWindowFocus: true,
         enabled,
     });
 }

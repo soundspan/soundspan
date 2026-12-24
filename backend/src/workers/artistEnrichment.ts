@@ -141,6 +141,24 @@ function similarArtistsJson(
     }));
 }
 
+/** Resolve similar artists to the ones that have a local row. */
+async function findSimilarLinks(
+    fromArtistId: string,
+    similarArtists: SimilarArtistResult[],
+): Promise<Prisma.SimilarArtistCreateManyInput[]> {
+    const links: Prisma.SimilarArtistCreateManyInput[] = [];
+    for (const similar of similarArtists) {
+        const target = await findLocalSimilarArtist(similar);
+        if (!target) continue;
+        links.push({
+            fromArtistId,
+            toArtistId: target.id,
+            weight: similar.match,
+        });
+    }
+    return links;
+}
+
 /**
  * Fetch an artist's similar artists again and store a changed list. A failed
  * or empty lookup keeps the stored list. Returns whether the list changed.
@@ -152,11 +170,16 @@ export async function refreshSimilarArtists(artist: Artist): Promise<boolean> {
     const stored = parseSimilarArtists(artist.similarArtistsJson);
     const fresh = parseSimilarArtists(entries);
     if (isDeepStrictEqual(stored, fresh)) return false;
-    await prisma.artist.update({
-        where: { id: artist.id },
-        data: { similarArtistsJson: entries },
-    });
-    await persistSimilarArtists(artist.id, similarArtists);
+    const links = await findSimilarLinks(artist.id, similarArtists);
+    // The list decides whether a refresh is due, so it commits with its links.
+    await prisma.$transaction([
+        prisma.artist.update({
+            where: { id: artist.id },
+            data: { similarArtistsJson: entries },
+        }),
+        prisma.similarArtist.deleteMany({ where: { fromArtistId: artist.id } }),
+        prisma.similarArtist.createMany({ data: links, skipDuplicates: true }),
+    ]);
     return true;
 }
 
