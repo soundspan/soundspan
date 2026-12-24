@@ -129,9 +129,10 @@ export function WithPodcasts<TBase extends ApiClientConstructor>(Base: TBase) {
             return this.request<PeerPodcastListing[]>("/podcasts/peers");
         }
 
-        async getPodcast(id: string) {
+        async getPodcast(id: string, signal?: AbortSignal) {
             return this.request<ApiData>(`/podcasts/${id}`, {
                 silent404: true,
+                signal,
             });
         }
 

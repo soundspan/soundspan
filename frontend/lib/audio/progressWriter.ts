@@ -163,14 +163,23 @@ export class ProgressWriter {
         return first.result.promise;
     }
 
+    /** Last acknowledged save: undefined before any, null while a newer one is unsaved. */
+    acknowledged({ kind, id }: Pick<ProgressSave, "kind" | "id">) {
+        const entry = this.entries.get(kind + ":" + id);
+        return entry && (entry.state === "saved" ? entry.latest : null);
+    }
+
     private update(entry: Entry, save: ProgressSave) {
         if (entry.state === "failed" && entry.notBefore > this.effects.now())
             return Promise.resolve(false);
-        // A restarted book can be reset again before any new position is saved.
-        // Only concurrent resets share a DELETE and its player cleanup.
-        const freshReset = entry.state === "saved" && save.intent === "reset";
+        // An item can change elsewhere, or a book restart, before any new position
+        // is saved here. Only concurrent repeats of a choice share a request.
+        const freshChoice =
+            entry.state === "saved" &&
+            save.intent !== undefined &&
+            save.intent !== "switch";
         if (
-            !freshReset &&
+            !freshChoice &&
             entry.state !== "failed" &&
             samePosition(entry.latest, save)
         )

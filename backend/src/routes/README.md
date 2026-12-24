@@ -111,7 +111,7 @@ route file is intentionally incremental (per touched file), not a big-bang.
 | `backend/src/routes/playTarget.ts`         | Matches play requests to stored tracks; not a router                                                  |
 | `backend/src/routes/plays.ts`              | `/api/plays`                                                                                          |
 | `backend/src/routes/podcastEpisodeResponse.ts` | Episode playback headers and stream cleanup |
-| `backend/src/routes/podcastEpisodeStream.ts` | Subscriber checks and episode playback handlers |
+| `backend/src/routes/podcastEpisodeStream.ts` | Episode delivery for the native and Subsonic routes, and the native playback handlers |
 | `backend/src/routes/podcasts.ts`           | `/api/podcasts`                                                                                       |
 | `backend/src/routes/recommendations.ts`    | `/api/recommendations`                                                                                |
 | `backend/src/routes/releases.ts`           | `/api/releases`                                                                                       |
@@ -227,6 +227,12 @@ single middleware and endpoint stack composed from these domain modules:
 | `backend/src/routes/subsonic/mediaAnnotation.ts`         | Ratings, scrobbles, stars, and unstars                                |
 | `backend/src/routes/subsonic/scrobbleMapping.ts`         | Maps Subsonic scrobble params onto the scrobble forwarder             |
 | `backend/src/routes/subsonic/bookmarksQueue.ts`          | Bookmarks and play-queue state                                        |
+| `backend/src/routes/subsonic/playQueueSubmission.ts`     | Submitted queue parsing and current-entry mapping without episodes    |
+| `backend/src/routes/subsonic/podcasts.ts`                | Subscribed shows and newest episodes                                  |
+| `backend/src/routes/subsonic/podcastPayloads.ts`         | Podcast query fields and channel, episode, and bookmark entry output  |
+| `backend/src/routes/subsonic/podcastMedia.ts`            | Episode streams and downloads, and podcast cover art                  |
+| `backend/src/routes/subsonic/podcastBookmarks.ts`        | Episode bookmarks and scrobbles on the shared podcast progress        |
+| `backend/src/routes/subsonic/coverArtResponse.ts`        | Shared cover-art resizing and response headers                        |
 | `backend/src/routes/subsonic/usersMisc.ts`               | User profile and now-playing endpoints                                |
 | `backend/src/routes/subsonic/shared.ts`                  | Shared predicates, parsers, ID mapping, and response-formatting input |
 | `backend/src/routes/subsonic/songEnrichment.ts`          | Shared song-enrichment helper                                         |

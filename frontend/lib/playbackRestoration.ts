@@ -7,6 +7,7 @@ import type {
     useAudioState,
 } from "./audio-state-context";
 import { markRemoteTrackChange } from "./audio-engine/playbackAdvanceOrigin";
+import { withResumableProgress } from "./audio/episode-resume";
 import { clampNonNegativePlaybackTime } from "./audio-playback-normalization";
 import { frontendLogger } from "./logger";
 import { saveTrackPosition } from "./persisted-playback-position";
@@ -141,7 +142,10 @@ export async function refreshSpokenProgress({
         if (active() && fresh?.progress)
             player.setCurrentPodcast((prev) =>
                 prev === podcast
-                    ? { ...podcast, progress: fresh.progress }
+                    ? withResumableProgress({
+                          ...podcast,
+                          progress: fresh.progress,
+                      })
                     : prev,
             );
     }
@@ -158,7 +162,9 @@ async function resolveMedia({
     }
     if (type === "podcast") {
         const podcast = await findEpisode(id);
-        return podcast ? { type, podcast } : null;
+        return podcast
+            ? { type, podcast: withResumableProgress(podcast) }
+            : null;
     }
     // Provider IDs cannot be checked against the local library.
     const remote = findRemoteQueueTrackForRestore(id, queue);

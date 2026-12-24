@@ -919,10 +919,6 @@ function parseTrackIdsFromQueryValues(rawIds: string[]): string[] {
     return parsedIds;
 }
 
-function parseTrackIdsPreserveOrder(rawIds: string[]): string[] {
-    return rawIds.map((rawId) => parseSubsonicId(rawId, "track").id);
-}
-
 function parseEntityIdsFromQueryValues(
     rawIds: string[],
     entityType: "album" | "artist",
@@ -1049,7 +1045,6 @@ export {
     parseSyncedLyricsLines,
     parseTimestampParam,
     parseTrackIdsFromQueryValues,
-    parseTrackIdsPreserveOrder,
     parseYearParam,
     PLAYLIST_TRACK_WHERE,
     resolveNativeCoverPath,

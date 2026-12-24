@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+    isIdleEpisodeSave,
+    resolveEpisodeContinuation,
     resolveEpisodeProgressSaveOnSwitch,
     resolveEpisodeStartPosition,
+    withListenedPosition,
 } from "../../lib/audio/episode-resume";
 
 test("starts at the saved progress when the episode is still the active media", () => {
@@ -236,3 +239,68 @@ test("does not save when the composite episode id is malformed", () => {
     });
     assert.equal(result, null);
 });
+
+for (const [name, saved, position, expected] of [
+    ["advanced elsewhere", 900, 600, 900],
+    ["rewound elsewhere", 300, 600, 300],
+    ["restarted elsewhere", 0, 600, 0],
+    ["unchanged", 600, 601, null],
+    ["within the tolerance", 602, 600, null],
+    ["just past the tolerance", 602.1, 600, 602.1],
+    ["explained by what was played meanwhile", 603, 601, null],
+    ["not usable", Number.NaN, 600, null],
+] as const) {
+    test(`decides where to continue an episode that is ${name}`, () => {
+        const progress = { currentTime: saved, isFinished: false };
+        assert.equal(
+            resolveEpisodeContinuation({ progress, startedAt: 600, position }),
+            expected,
+        );
+    });
+}
+
+test("plays on without progress or after a finish elsewhere", () => {
+    const start = { startedAt: 600, position: 600 };
+    for (const progress of [null, { currentTime: 1800, isFinished: true }])
+        assert.equal(resolveEpisodeContinuation({ ...start, progress }), null);
+});
+
+const passive = {
+    kind: "podcast",
+    id: "p:e1",
+    currentTime: 600,
+    duration: 1800,
+    isFinished: false,
+} as const;
+for (const [name, change, played, idle] of [
+    ["a pause without playback", {}, null, true],
+    ["a switch without playback", { intent: "switch" }, null, true],
+    ["a pause after playing another episode", {}, "p:e2", true],
+    ["a pause after playback", {}, "p:e1", false],
+    ["a seek", { intent: "seek" }, null, false],
+    ["a manual completion", { intent: "complete" }, null, false],
+    ["a natural finish", { isFinished: true }, null, false],
+    ["an audiobook", { kind: "audiobook" }, null, false],
+] as const) {
+    test(`${idle ? "drops" : "keeps"} the save of ${name}`, () => {
+        const listened = played && { id: played, position: 600 };
+        assert.equal(
+            isIdleEpisodeSave({ ...passive, ...change }, listened),
+            idle,
+        );
+    });
+}
+
+for (const [name, change, position] of [
+    ["a pause", {}, 900],
+    ["a switch", { intent: "switch" }, 900],
+    ["a seek", { intent: "seek" }, 600],
+    ["a finish", { isFinished: true }, 600],
+    ["another episode", { id: "p:e2" }, 600],
+] as const) {
+    test(`saves ${name} at ${position}`, () => {
+        const listened = { id: "p:e1", position: 900 };
+        const saved = withListenedPosition({ ...passive, ...change }, listened);
+        assert.equal(saved.currentTime, position);
+    });
+}

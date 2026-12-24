@@ -47,6 +47,7 @@ import {
 import {
     resolveEpisodeProgressSaveOnSwitch,
     resolveEpisodeStartPosition,
+    withResumableProgress,
 } from "./audio/episode-resume";
 import { loadQueuedEpisode } from "./audio/queuedEpisode";
 import { useProgressWriter } from "@/hooks/useProgressWriter";
@@ -333,7 +334,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
     // currentTimeRef via the bridge below, so the 2,000-line provider body no
     // longer re-renders 4x/second during playback (GH #785).
     const playbackStatus = usePlaybackStatus();
-    const saveProgress = useProgressWriter(state, playbackStatus);
+    const [saveProgress, episodes] = useProgressWriter(state, playbackStatus);
     const statusRef = useRef(playbackStatus);
     const currentTimeRef = useRef(0);
     // Built lazily in the sync effect below: the react-hooks compiler forbids
@@ -645,8 +646,9 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
 
             const playbackState = getPlaybackView();
             const episodeItem = episodeQueueItemFromPodcast(podcast);
+            const resumable = withResumableProgress(podcast);
             state.setPlaybackType("podcast");
-            state.setCurrentPodcast(podcast);
+            state.setCurrentPodcast(resumable);
             state.setCurrentTrack(null);
             state.setCurrentAudiobook(null);
             state.setRepeatOneCount(0);
@@ -693,11 +695,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
 
             playbackState.setIsPlaying(true);
 
-            if (podcast.progress?.currentTime) {
-                playbackState.setCurrentTime(podcast.progress.currentTime);
-            } else {
-                playbackState.setCurrentTime(0);
-            }
+            playbackState.setCurrentTime(resumable.progress?.currentTime ?? 0);
         },
         [
             selectMedia,
@@ -1898,6 +1896,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
     const value = useMemo(
         () => ({
             saveProgress,
+            episodeSaves: episodes,
             playTrack,
             playTracks,
             playAudiobook,
@@ -1935,6 +1934,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
         }),
         [
             saveProgress,
+            episodes,
             playTrack,
             playTracks,
             playAudiobook,

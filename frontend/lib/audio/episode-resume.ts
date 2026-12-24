@@ -16,6 +16,8 @@
  */
 
 import { clampPlaybackTimeToUpperBound } from "../audio-playback-normalization";
+import type { ListenedPosition } from "./episodeListening";
+import type { ProgressSave } from "./progressWriter";
 
 /** Saved progress shape of a podcast episode used for resume decisions. */
 export interface EpisodeResumeProgress {
@@ -54,6 +56,94 @@ export function resolveEpisodeStartPosition(
         duration || progress.currentTime,
     );
     return { startAt };
+}
+
+/**
+ * Sets the progress that playback starts from. The player loads an episode at
+ * `progress.currentTime`, and a finished one stores its end there.
+ */
+export function withResumableProgress<
+    T extends {
+        id: string;
+        duration: number;
+        progress?: EpisodeResumeProgress | null;
+    },
+>(episode: T): T {
+    const { id, progress, duration } = episode;
+    if (!progress) return episode;
+    const start = resolveEpisodeStartPosition({
+        itemId: id,
+        activeMediaId: id,
+        progress,
+        duration,
+    });
+    return {
+        ...episode,
+        progress: { ...progress, currentTime: start?.startAt ?? 0 },
+    };
+}
+
+/** Pauses, intervals and switches save on their own. The rest is a choice. */
+function isAutomaticSave({ intent, isFinished }: ProgressSave): boolean {
+    return (!intent || intent === "switch") && !isFinished;
+}
+
+/**
+ * Whether an automatic save holds no listening that is still unsaved. It would
+ * add nothing, and could overwrite another device.
+ */
+export function isIdleEpisodeSave(
+    save: ProgressSave,
+    listened: ListenedPosition | null,
+): boolean {
+    return (
+        save.kind === "podcast" &&
+        isAutomaticSave(save) &&
+        save.id !== listened?.id
+    );
+}
+
+/**
+ * Takes the position of an automatic save from the listening it stands for. The
+ * engine can still be on its way to a seek target, and the paused player clock
+ * can fall back to the position where the episode was loaded.
+ */
+export function withListenedPosition(
+    save: ProgressSave,
+    listened: ListenedPosition | null,
+): ProgressSave {
+    return isAutomaticSave(save) && listened?.id === save.id
+        ? { ...save, currentTime: listened.position }
+        : save;
+}
+
+/** Smaller differences are save timing, not listening on another device. */
+const CONTINUE_TOLERANCE_SEC = 2;
+
+/** Input for {@link resolveEpisodeContinuation}. */
+export interface ResolveEpisodeContinuationInput {
+    /** Saved progress, or null when there is none or the lookup failed. */
+    progress: EpisodeResumeProgress | null | undefined;
+    /** Position at which this playback started. */
+    startedAt: number;
+    /** Position when the lookup settles. */
+    position: number;
+}
+
+/**
+ * Decides where a started episode must continue because another device moved on.
+ * Returns `null` to play on: nothing changed, or the episode was finished there.
+ */
+export function resolveEpisodeContinuation(
+    input: ResolveEpisodeContinuationInput,
+): number | null {
+    const { progress, startedAt, position } = input;
+    if (!progress || progress.isFinished) return null;
+    const played = Math.max(0, position - startedAt);
+    const difference = Math.abs(progress.currentTime - startedAt);
+    return difference > CONTINUE_TOLERANCE_SEC + played
+        ? progress.currentTime
+        : null;
 }
 
 /**

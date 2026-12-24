@@ -248,6 +248,8 @@ Podcast episodes and music tracks share one mixed-media play queue: while an epi
 
 Video podcasts work too. When an episode is published only as a video (MP4, M4V, or WebM), soundspan plays its sound like any other episode; the picture is not shown. If an episode comes in both audio and video versions, soundspan uses the audio version. Video files are much larger than audio files, so these episodes take longer to cache and use more disk space.
 
+Subsonic apps such as Tempus, DSub2000 and Ultrasonic can play your subscribed podcasts too. Stop an episode on your phone and continue it in the web player, or the other way round. Subscribe and unsubscribe in soundspan. Each app resumes in its own way: see [Podcasts in Subsonic clients](SUBSONIC_CLIENTS.md#podcasts).
+
 ## Playback Settings
 
 Configure stream/transcode quality and cache behavior in Settings.

@@ -747,9 +747,13 @@
                 "routes": [
                     "podcasts.ts",
                     "podcastEpisodeStream.ts",
-                    "podcastEpisodeResponse.ts"
+                    "podcastEpisodeResponse.ts",
+                    "subsonic/podcastBookmarks.ts",
+                    "subsonic/podcastMedia.ts",
+                    "subsonic/podcasts.ts"
                 ],
                 "services": [
+                    "podcastBookmarkPolicy.ts",
                     "podcastCache.ts",
                     "podcastDownload.ts",
                     "podcastErrors.ts",
@@ -768,7 +772,10 @@
                     "podcastsDiscoveryRuntime.test.ts",
                     "podcastsStreamingRuntime.test.ts",
                     "podcastsDiscoverTopCompat.test.ts",
-                    "podcastsBranchCoverage.test.ts"
+                    "podcastsBranchCoverage.test.ts",
+                    "subsonicPodcasts.test.ts",
+                    "subsonicPodcastMedia.test.ts",
+                    "subsonicPodcastState.test.ts"
                 ],
                 "backend_contract": [
                     "rssParser.test.ts",
@@ -778,7 +785,15 @@
                     "podcastErrors.test.ts",
                     "podcastDownloadPostgres.integration.test.ts",
                     "podcastListenerStatePostgres.integration.test.ts",
-                    "podcastPlaybackPostgres.integration.test.ts"
+                    "podcastPlaybackPostgres.integration.test.ts",
+                    "podcastBookmarkPolicy.test.ts",
+                    "subsonicPodcastPostgres.integration.test.ts"
+                ],
+                "frontend_component": [
+                    "episodePositionHowlerEngine.component.test.ts",
+                    "episodePositionNativeEngine.component.test.ts",
+                    "queuedEpisodeLookup.component.test.ts",
+                    "usePodcastQuery.component.test.ts"
                 ]
             }
         },
@@ -828,10 +843,16 @@
                     "subsonic/albumSongLists.ts",
                     "subsonic/bookmarksQueue.ts",
                     "subsonic/browsing.ts",
+                    "subsonic/coverArtResponse.ts",
                     "subsonic/discovery.ts",
                     "subsonic/mediaAnnotation.ts",
                     "subsonic/mediaRetrieval.ts",
                     "subsonic/playlists.ts",
+                    "subsonic/playQueueSubmission.ts",
+                    "subsonic/podcastBookmarks.ts",
+                    "subsonic/podcastMedia.ts",
+                    "subsonic/podcastPayloads.ts",
+                    "subsonic/podcasts.ts",
                     "subsonic/searching.ts",
                     "subsonic/usersMisc.ts"
                 ],
@@ -853,9 +874,14 @@
                     "subsonicTierB.test.ts",
                     "subsonicBranchCoverage.test.ts",
                     "subsonicCoverArtResizeDedup.test.ts",
-                    "subsonicModuleBoundariesRuntime.test.ts"
+                    "subsonicModuleBoundariesRuntime.test.ts",
+                    "subsonicPodcasts.test.ts",
+                    "subsonicPodcastMedia.test.ts",
+                    "subsonicPodcastState.test.ts"
                 ],
-                "backend_contract": []
+                "backend_contract": [
+                    "subsonicPodcastPostgres.integration.test.ts"
+                ]
             }
         },
         {

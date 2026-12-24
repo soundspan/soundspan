@@ -265,12 +265,13 @@ WARNING: Station pools are private to one listener. Do not store them in `librar
 | `backend/src/services/playbackContinuation.ts` | Read-only lookup of a recent music queue from another device |
 | `backend/src/services/playbackContinuationPolicy.ts` | Pure snapshot eligibility, position and per-entry availability rules |
 | `backend/src/services/playbackTrace.ts` | Playback telemetry |
+| `backend/src/services/podcastBookmarkPolicy.ts` | Decides what a Subsonic bookmark or scrobble means for episode progress |
 | `backend/src/services/podcastCache.ts` | Core |
 | `backend/src/services/podcastDownload.ts` | Bounded episode downloads, file validation and cache cleanup |
 | `backend/src/services/podcastErrors.ts` | Podcast error classes and log-safe failure details |
 | `backend/src/services/podcastFeedFields.ts` | Shared feed and episode field projection |
 | `backend/src/services/podcastFeedRefresh.ts` | Conditional RSS refresh and episode insertion |
-| `backend/src/services/podcastListenerState.ts` | Subscription checks, progress saves and atomic unsubscribe |
+| `backend/src/services/podcastListenerState.ts` | Subscription checks, progress saves, client bookmarks and atomic unsubscribe |
 | `backend/src/services/podcastMedia.ts` | Shared media redirects, complete download validation and playback range fallback |
 | `backend/src/services/podcastSubscription.ts` | Atomic subscription and concurrent feed creation |
 | `backend/src/services/programmaticPlaylistArtistCap.ts` | Core |

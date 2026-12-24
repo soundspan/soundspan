@@ -76,9 +76,10 @@ async function createPlayer() {
             typeof value === "function" ? value(state.currentAudiobook) : value;
     };
     let callbacks: ReturnType<typeof useProgressSaveCallbacks>;
-    let saveProgress: ReturnType<typeof useProgressWriter>;
+    let saveProgress: ReturnType<typeof useProgressWriter>[0];
+    let episodeSaves: ReturnType<typeof useProgressWriter>[1];
     function Probe() {
-        saveProgress = useProgressWriter(
+        [saveProgress, episodeSaves] = useProgressWriter(
             {
                 ...state,
                 setCurrentAudiobook,
@@ -94,9 +95,18 @@ async function createPlayer() {
         });
         return null;
     }
+    /** Automatic episode saves need listening that is not saved yet. */
+    const noteListened = (position = clock.time) => {
+        if (state.currentPodcast)
+            episodeSaves.noteListened({
+                id: state.currentPodcast.id,
+                position,
+            });
+    };
     return {
         Probe,
         state,
+        noteListened,
         submit: (input: Parameters<typeof saveProgress>[0]) =>
             saveProgress(input),
         saveBook: (end = false) =>
@@ -105,6 +115,7 @@ async function createPlayer() {
             }),
         saveEpisode: (end = false) =>
             act(async () => {
+                noteListened();
                 void callbacks.savePodcastProgress(end);
             }),
     };
@@ -343,6 +354,30 @@ test("an ordinary pause after completion cannot clear the finished flag", async 
     assert.deepEqual(h.calls[1], ["audiobooks/one/progress", 4, 100, false]);
 });
 
+test("the pause after an episode ends cannot save the last reported position", async (t) => {
+    const h = await setup(t);
+    h.state.currentAudiobook = null;
+    h.state.currentPodcast = episode("one");
+    h.render();
+    let answer = (_: Response) => {};
+    h.replies.push(() => new Promise((resolve) => (answer = resolve)));
+    // At double speed the last report can be seconds before the end.
+    h.noteListened(97);
+    const end = {
+        kind: "podcast" as const,
+        id: "show:one",
+        currentTime: 100,
+        duration: 100,
+    };
+    const finish = h.submit({ ...end, isFinished: true });
+    const pause = h.submit({ ...end, isFinished: false });
+    answer(response());
+    assert.deepEqual(await Promise.all([finish, pause]), [true, false]);
+    assert.deepEqual(h.calls, [
+        ["podcasts/show/episodes/one/progress", 100, 100, true],
+    ]);
+});
+
 test("a server cooldown longer than the retry budget blocks queued and repeated saves", async (t) => {
     const h = await setup(t);
     const slow = Promise.withResolvers<Response>();
@@ -484,6 +519,7 @@ test("a manual skip ten seconds into a replay saves before the first periodic ti
     h.state.currentAudiobook = null;
     h.render();
     await h.saveEpisode(true);
+    h.noteListened(10);
     const saved = await h.submit({
         kind: "podcast",
         id: "show:one",

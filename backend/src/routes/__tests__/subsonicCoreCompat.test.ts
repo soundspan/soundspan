@@ -42,6 +42,8 @@ jest.mock("../../utils/db", () => ({
         trackRating: {
             findMany: jest.fn(),
         },
+        podcast: { findMany: jest.fn().mockResolvedValue([]) },
+        podcastEpisode: { findMany: jest.fn().mockResolvedValue([]) },
     },
 }));
 
@@ -964,8 +966,8 @@ describe("subsonic core compatibility handlers", () => {
         );
     });
 
-    it("returns an empty podcasts compatibility envelope", () => {
-        handleGetPodcasts(buildReq({}), buildRes());
+    it("returns an empty podcasts compatibility envelope", async () => {
+        await handleGetPodcasts(buildReq({}), buildRes());
 
         expect(mockSendSuccess).toHaveBeenCalledWith(
             expect.anything(),
@@ -975,8 +977,8 @@ describe("subsonic core compatibility handlers", () => {
         );
     });
 
-    it("returns an empty newest podcasts compatibility envelope", () => {
-        handleGetNewestPodcasts(buildReq({}), buildRes());
+    it("returns an empty newest podcasts compatibility envelope", async () => {
+        await handleGetNewestPodcasts(buildReq({}), buildRes());
 
         expect(mockSendSuccess).toHaveBeenCalledWith(
             expect.anything(),

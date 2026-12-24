@@ -1,10 +1,13 @@
-export type SubsonicEntityType = "artist" | "album" | "track" | "playlist";
+export type SubsonicEntityType =
+    "artist" | "album" | "track" | "playlist" | "podcast" | "podcastEpisode";
 
 const ENTITY_PREFIX: Record<SubsonicEntityType, string> = {
     artist: "ar",
     album: "al",
     track: "tr",
     playlist: "pl",
+    podcast: "pc",
+    podcastEpisode: "pe",
 };
 
 const PREFIX_ENTITY = new Map(
@@ -33,7 +36,7 @@ export function toSubsonicId(type: SubsonicEntityType, id: string): string {
 
 /**
  * Backward-compatible policy:
- * - Preferred: prefixed IDs (ar-, al-, tr-, pl-)
+ * - Preferred: prefixed IDs (ar-, al-, tr-, pl-, pc-, pe-)
  * - Accepted: raw internal IDs when an expected type is provided
  */
 export function parseSubsonicId(
@@ -72,4 +75,18 @@ export function parseSubsonicId(
     }
 
     return { type: expectedType, id: trimmed };
+}
+
+/** Only the pe- prefix selects an episode. An unprefixed ID stays a track or album ID. */
+export function isPodcastEpisodeId(rawId: string): boolean {
+    return rawId.trim().startsWith(`${ENTITY_PREFIX.podcastEpisode}-`);
+}
+
+/** Parse an ID where songs and episodes may mix. An unprefixed ID is a song. */
+export function parseSongOrEpisodeId(rawId: string): {
+    type: "track" | "podcastEpisode";
+    id: string;
+} {
+    const type = isPodcastEpisodeId(rawId) ? "podcastEpisode" : "track";
+    return { type, id: parseSubsonicId(rawId, type).id };
 }
