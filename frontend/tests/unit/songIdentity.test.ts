@@ -1,10 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-    isSameSong,
-    namesVersion,
-    type SongFacts,
-} from "../../features/search/songIdentity";
+import { isSameSong, type SongFacts } from "../../features/search/songIdentity";
 
 function song(
     title: string,
@@ -103,10 +99,3 @@ for (const [name, a, b] of different)
         assert.equal(isSameSong(a, b), false);
         assert.equal(isSameSong(b, a), false);
     });
-
-test("a version label counts, a word in the name does not", () => {
-    for (const title of ["Hurt (Live)", "Hurt - Live - 2011 Remaster"])
-        assert.equal(namesVersion(title), true, title);
-    for (const title of ["Live Forever", "Hurt (2011 Remaster)"])
-        assert.equal(namesVersion(title), false, title);
-});

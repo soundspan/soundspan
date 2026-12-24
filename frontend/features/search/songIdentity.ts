@@ -95,12 +95,6 @@ function isSameArtist(a: SongFacts, b: SongFacts): boolean {
     );
 }
 
-/** Report whether a title names a version, such as "(Live)" or "- Remix". */
-export function namesVersion(title: string): boolean {
-    const labels = title.split(/ - |[([]/).slice(1);
-    return labels.some((label) => OTHER_VERSION.test(label));
-}
-
 /** Report whether two rows name one recording. Live versions stay separate. */
 export function isSameSong(a: SongFacts, b: SongFacts): boolean {
     if (a.isrc && a.isrc === b.isrc) return true;

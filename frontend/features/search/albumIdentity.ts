@@ -26,6 +26,15 @@ function splitLabel(title: string): [string, string] | null {
     return dash > 0 ? [title.slice(0, dash), title.slice(dash + 3)] : null;
 }
 
+/** Name one release. A single and an album can share a title. */
+export function releaseKey(release: {
+    title: string;
+    artist: string;
+    kind: string | null;
+}): string {
+    return `${albumKey(release)}:${release.kind === "single" ? "single" : ""}`;
+}
+
 /**
  * Name an album so that its editions and its copies in other catalogs agree.
  * The server ignores the same labels when it matches an album to MusicBrainz.

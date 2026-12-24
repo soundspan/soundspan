@@ -50,7 +50,6 @@ mock.module("@/lib/api", {
                 );
                 return state.match();
             },
-            getTrackAlbum: async () => ({ albumTitle: "Found Record" }),
         },
     },
 });
@@ -182,32 +181,6 @@ test("a double click asks and requests once", async () => {
     });
     assert.equal(state.lookups.length, 1);
     assert.equal(state.acquired.length, 1);
-});
-
-test("the album of a song without one is looked up only for the original", async () => {
-    const { createRoot } = await import("react-dom/client");
-    const { useExternalAlbums } =
-        await import("../../features/search/hooks/useExternalAlbums");
-    let add: ReturnType<typeof useExternalAlbums>["addAlbumOfSong"] | undefined;
-    function Probe() {
-        const { addAlbumOfSong } = useExternalAlbums();
-        React.useEffect(() => {
-            add = addAlbumOfSong;
-        });
-        return null;
-    }
-    const root = createRoot(document.createElement("div"));
-    await React.act(async () => root.render(React.createElement(Probe)));
-    const song = { type: "track" as const, artist: "Artist" };
-
-    await React.act(() => add!({ ...song, name: "Hurt (Live)" }));
-    assert.deepEqual(state.lookups, []);
-    assert.match(state.toasts[0], /no certain match/);
-
-    await React.act(() => add!({ ...song, name: "Hurt" }));
-    assert.deepEqual(state.lookups, ["Artist/Found Record/"]);
-    assert.equal(state.acquired[0].albumTitle, "Found Record");
-    await React.act(async () => root.unmount());
 });
 
 test("an outage is not reported as a missing album", async () => {

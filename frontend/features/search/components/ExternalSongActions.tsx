@@ -15,15 +15,17 @@ export function ExternalSongActions({
     track,
     match,
 }: ExternalSongActionsProps) {
-    const { policy, kind, addSong, addAlbumOfSong } = useExternalAlbums();
+    const { policy, kind, addSong, addAlbum } = useExternalAlbums();
     const song = songDownload(track, match, policy);
+    // Last.fm names no album. A guess could bring in the wrong one.
+    const { artist, album } = track;
     return (
         <>
-            {kind && track.artist && (
+            {kind && artist && album && (
                 <TrackMenuButton
                     onClick={(e) => {
                         e.stopPropagation();
-                        void addAlbumOfSong(track);
+                        void addAlbum({ artist, title: album });
                     }}
                     icon={
                         kind === "request-album" ? (

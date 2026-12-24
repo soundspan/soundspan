@@ -4,7 +4,7 @@ import type {
     CatalogProvider,
     CatalogSong,
 } from "@/lib/api/catalogSearch";
-import { albumKey } from "./albumIdentity";
+import { releaseKey } from "./albumIdentity";
 import { toSongFacts } from "./songDedup";
 import { foldText, SongIndex } from "./songIdentity";
 import type { DiscoverResult } from "./types";
@@ -228,6 +228,6 @@ export function mergeCatalogAlbums(
             album.year ??= extra.year;
             album.trackCount ??= extra.trackCount;
         },
-        createIndex: () => createKeyIndex<ExternalAlbum>(albumKey),
+        createIndex: () => createKeyIndex<ExternalAlbum>(releaseKey),
     });
 }

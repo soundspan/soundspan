@@ -151,6 +151,17 @@ export function pickRemoteAlbumMbidMatch(
     return null;
 }
 
+// Catalogs disagree about EPs, but an album is never the single of its name.
+function isKindConflict(
+    wanted: SupportedPrimaryType | null,
+    found: SupportedPrimaryType,
+): boolean {
+    return (
+        (wanted === "Single" && found === "Album") ||
+        (wanted === "Album" && found === "Single")
+    );
+}
+
 /**
  * Select a release group only when nothing else fits. An album and a single can
  * share a title, so the release kind decides when the caller knows it.
@@ -169,7 +180,12 @@ export function pickCertainAlbumMatch(
     const sameKind = closest.filter(
         ({ primaryType }) => primaryType === wantedType,
     );
-    const fitting = sameKind.length > 0 ? sameKind : closest;
+    const fitting =
+        sameKind.length > 0
+            ? sameKind
+            : closest.filter(
+                  ({ primaryType }) => !isKindConflict(wantedType, primaryType),
+              );
     const groups = new Set(fitting.map(({ rgMbid }) => rgMbid));
     const [only] = groups;
     return groups.size === 1 && only ? only : null;

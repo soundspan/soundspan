@@ -72,6 +72,8 @@ export const CatalogAlbumCard = memo(function CatalogAlbumCard({
                     type="button"
                     disabled={isBusy}
                     onClick={() => void run(addAlbum)}
+                    data-tv-card
+                    data-tv-card-index={index}
                     aria-label={addLabel}
                     title={
                         kind === "request-album" ? "Request" : "Add to library"

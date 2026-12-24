@@ -40,5 +40,7 @@ export function withoutShownAlbums(
             albumKey({ title, artist: artist?.name ?? "" }),
         ),
     );
-    return external.filter((album) => !keys.has(albumKey(album)));
+    return external.filter(
+        (album) => album.kind === "single" || !keys.has(albumKey(album)),
+    );
 }

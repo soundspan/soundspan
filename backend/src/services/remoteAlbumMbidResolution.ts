@@ -212,6 +212,18 @@ function creditArtistNameMatches(
     });
 }
 
+/** Compare the whole credit, because catalogs join artists as "A & B". */
+function fullCreditMatches(
+    credits: readonly MusicBrainzArtistCredit[],
+    artistName: string,
+): boolean {
+    const names = credits.map(({ artist, name }) => artist?.name ?? name ?? "");
+    return (
+        normalizeForExactKey(names.join(" & ")) ===
+        normalizeForExactKey(artistName)
+    );
+}
+
 function numericScore(value: unknown): number | undefined {
     if (value === undefined) return undefined;
     if (typeof value === "number" || typeof value === "string") {
@@ -241,6 +253,7 @@ function mapReleaseGroup(
 export async function searchReleaseGroupCandidates(
     title: string,
     artist: { name: string; mbid: string | null },
+    { acceptFullCredit = false } = {},
 ): Promise<RemoteAlbumMbidCandidate[]> {
     const rawGroups: unknown = await musicBrainzService.searchReleaseGroups(
         title,
@@ -252,7 +265,9 @@ export async function searchReleaseGroupCandidates(
     return groups.map((group) => {
         const artistMatches = artist.mbid
             ? creditArtistIdMatches(group["artist-credit"], artist.mbid)
-            : creditArtistNameMatches(group["artist-credit"], artist.name);
+            : creditArtistNameMatches(group["artist-credit"], artist.name) ||
+              (acceptFullCredit &&
+                  fullCreditMatches(group["artist-credit"], artist.name));
         return mapReleaseGroup(group, artistMatches, true);
     });
 }

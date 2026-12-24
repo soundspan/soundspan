@@ -318,6 +318,29 @@ test("joins editions of an album and keeps live albums apart", () => {
     );
 });
 
+test("keeps a single apart from the album of the same name", () => {
+    const rows = mergeCatalogAlbums(
+        [
+            arrival("deezer", [
+                album("deezer", "Creep", { kind: "single" }),
+                album("deezer", "Creep", { id: "deezer:2", kind: "album" }),
+            ]),
+            arrival("tidal", [album("tidal", "Creep", { kind: "single" })]),
+        ],
+        "query",
+    );
+
+    assert.deepEqual(
+        rows.map(({ kind }) => kind),
+        ["single", "album"],
+    );
+    const owned = [{ id: "1", title: "Creep", artist: { name: "Artist" } }];
+    assert.deepEqual(
+        withoutShownAlbums(rows, owned).map(({ kind }) => kind),
+        ["single"],
+    );
+});
+
 test("leaves out albums that the library already shows", () => {
     const external = mergeCatalogAlbums(
         [

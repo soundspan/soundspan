@@ -8,8 +8,6 @@ import {
     albumAcquisitionKind,
     type SongDownload,
 } from "../externalAcquisition";
-import { namesVersion } from "../songIdentity";
-import type { DiscoverResult } from "../types";
 
 interface NamedAlbum {
     title: string;
@@ -17,12 +15,14 @@ interface NamedAlbum {
     kind?: string | null;
 }
 
-/** The song names a version, and MusicBrainz lookups by song find the original. */
-class UncertainAlbumError extends Error {}
-
 const KNOWN_KINDS = new Set(["album", "ep", "single"]);
 // A lookup takes seconds. A second click must not start a second download.
 const running = new Set<string>();
+
+const songKey = (song: SongDownload): string =>
+    song.kind === "download-tidal"
+        ? `tidal:${song.tidalTrackId}`
+        : `youtube:${song.videoId}`;
 
 async function runOnce(key: string, run: () => Promise<void>): Promise<void> {
     if (running.has(key)) return;
@@ -33,7 +33,7 @@ async function runOnce(key: string, run: () => Promise<void>): Promise<void> {
 type FoundAlbum = AlbumMatch & NamedAlbum;
 
 function describeLookupFailure(error: unknown): string {
-    return error instanceof UncertainAlbumError || hasApiErrorStatus(error, 404)
+    return hasApiErrorStatus(error, 404)
         ? "MusicBrainz has no certain match, so it cannot be requested or downloaded as an album."
         : "MusicBrainz did not answer. Try again in a moment.";
 }
@@ -66,15 +66,6 @@ async function matchAlbum(album: NamedAlbum): Promise<FoundAlbum> {
         title,
         ...(await api.matchAlbum({ artist, title, kind })),
     };
-}
-
-// Last.fm songs name no album, so MusicBrainz has to find the album by song.
-async function matchSongAlbum(track: DiscoverResult): Promise<FoundAlbum> {
-    const artist = track.artist ?? "";
-    if (track.album) return matchAlbum({ artist, title: track.album });
-    if (namesVersion(track.name)) throw new UncertainAlbumError();
-    const { albumTitle } = await api.getTrackAlbum(artist, track.name);
-    return matchAlbum({ artist, title: albumTitle });
 }
 
 /**
@@ -117,26 +108,13 @@ export function useExternalAlbums() {
             ),
         [addFound],
     );
-    const addAlbumOfSong = useCallback(
-        (track: DiscoverResult) =>
-            runOnce(`song:${track.artist}:${track.name}`, async () =>
-                addFound(
-                    await findAlbum(track.album ?? track.name, () =>
-                        matchSongAlbum(track),
-                    ),
-                ),
-            ),
-        [addFound],
-    );
-
     const addSong = useCallback(
-        (song: SongDownload) =>
-            runOnce(`${song.kind}:${song.title}`, () => acquire(song)),
+        (song: SongDownload) => runOnce(songKey(song), () => acquire(song)),
         [acquire],
     );
 
     return useMemo(
-        () => ({ policy, kind, addSong, openAlbum, addAlbum, addAlbumOfSong }),
-        [policy, kind, addSong, openAlbum, addAlbum, addAlbumOfSong],
+        () => ({ policy, kind, addSong, openAlbum, addAlbum }),
+        [policy, kind, addSong, openAlbum, addAlbum],
     );
 }

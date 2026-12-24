@@ -34,10 +34,11 @@ async function findReleaseGroup({
     const candidates: RemoteAlbumMbidCandidate[] = [];
     for (const wanted of titles) {
         candidates.push(
-            ...(await searchReleaseGroupCandidates(wanted, {
-                name: artist,
-                mbid: null,
-            })),
+            ...(await searchReleaseGroupCandidates(
+                wanted,
+                { name: artist, mbid: null },
+                { acceptFullCredit: true },
+            )),
         );
         const match = pickCertainAlbumMatch(title, candidates, kind ?? null);
         if (match) return match;

@@ -107,6 +107,35 @@ describe("matchExternalAlbum", () => {
         ).resolves.toMatchObject({ rgMbid: RG });
     });
 
+    it.each([
+        ["single", "Album"],
+        ["album", "Single"],
+    ] as const)("never takes a %s for an %s", async (kind, type) => {
+        mockSearchReleaseGroups.mockResolvedValue([
+            group("Creep", "Radiohead", RG, type),
+        ]);
+
+        await expect(
+            matchExternalAlbum({ title: "Creep", artist: "Radiohead", kind }),
+        ).resolves.toBeNull();
+    });
+
+    it("matches an album by its complete artist credit", async () => {
+        const joint = group("Watch the Throne", "JAY-Z");
+        joint["artist-credit"].push({
+            name: "Kanye West",
+            artist: { id: "b", name: "Kanye West" },
+        });
+        mockSearchReleaseGroups.mockResolvedValue([joint]);
+
+        await expect(
+            matchExternalAlbum({
+                title: "Watch the Throne",
+                artist: "JAY-Z & Kanye West",
+            }),
+        ).resolves.toMatchObject({ rgMbid: RG });
+    });
+
     it("passes a MusicBrainz failure on", async () => {
         mockSearchReleaseGroups.mockRejectedValue(new Error("down"));
 
