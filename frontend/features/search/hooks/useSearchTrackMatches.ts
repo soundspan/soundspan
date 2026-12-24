@@ -37,6 +37,9 @@ async function checkAvailable(service: StreamingService): Promise<boolean> {
     if (service === "tidal") {
         const status = await api.getTidalStreamingStatus();
         requireReachable(status);
+        const hasAccount = status.credentialsConfigured || status.sharedAccount;
+        if (status.enabled && hasAccount && !status.authenticated)
+            throw new Error("The saved TIDAL account did not open");
         return status.enabled && status.authenticated;
     }
     const status = await api.getYtMusicStatus();
@@ -246,10 +249,7 @@ function requestMatches(
     const groups = new Map<string, Map<string, SearchMatchTarget>>();
     for (const target of targets) {
         const key = cacheKey(target, userId);
-        if (
-            searchMatchStore.read(key) !== undefined ||
-            searchMatchStore.isPending(key)
-        )
+        if (searchMatchStore.isFresh(key) || searchMatchStore.isPending(key))
             continue;
         const services = target.services.join();
         const group = groups.get(services) ?? new Map();
@@ -323,7 +323,7 @@ export function useSearchTrackMatches(targets: SearchMatchTarget[]): {
         matchOf: (target) =>
             // The version stands for the contents of the shared store.
             version > 0
-                ? (searchMatchStore.read(cacheKey(target, userId)) ?? null)
+                ? searchMatchStore.read(cacheKey(target, userId))
                 : null,
     };
 }

@@ -49,12 +49,13 @@ export const searchMatchStore = {
     },
     /** Changes whenever the stored matches change. */
     version: (): number => version,
-    /** Undefined when the song still needs a lookup. */
-    read(key: string): SearchProviderMatch | null | undefined {
+    /** The last known match. It stays playable until a new lookup replaces it. */
+    read: (key: string): SearchProviderMatch | null =>
+        matches.get(key)?.match ?? null,
+    /** False when the song needs a lookup, for the first time or again. */
+    isFresh(key: string): boolean {
         const stored = matches.get(key);
-        return stored && stored.expiresAt > Date.now()
-            ? stored.match
-            : undefined;
+        return stored !== undefined && stored.expiresAt > Date.now();
     },
     /** Keep final matches for the session. Others are asked again later. */
     save(

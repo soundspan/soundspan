@@ -3,6 +3,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useIsTV, DPAD_KEYS } from "@/lib/tv-utils";
 
+const DIRECTION_KEYS: string[] = [
+    DPAD_KEYS.UP,
+    DPAD_KEYS.DOWN,
+    DPAD_KEYS.LEFT,
+    DPAD_KEYS.RIGHT,
+];
+
 interface UseTVNavigationOptions {
     onBack?: () => void;
     onSelect?: (element: HTMLElement) => void;
@@ -289,6 +296,38 @@ export function useTVNavigation(
         ],
     );
 
+    // The page can change and take the focused section with it. Any arrow then
+    // goes to the first card, and Back still leaves the content.
+    const handleKeyOrRecover = useCallback(
+        function handleKeyOrRecover(e: KeyboardEvent) {
+            const sections = getSections();
+            const isLost =
+                enabled &&
+                isTV &&
+                isContentFocused &&
+                sections.length > 0 &&
+                !sections[focusedSectionIndex];
+            if (!isLost) return handleKeyDown(e);
+            if (DIRECTION_KEYS.includes(e.key)) {
+                e.preventDefault();
+                focusFirstCard();
+            } else if (e.key === DPAD_KEYS.BACK) {
+                e.preventDefault();
+                onBackRef.current?.();
+                setIsContentFocused(false);
+            }
+        },
+        [
+            enabled,
+            isTV,
+            isContentFocused,
+            focusedSectionIndex,
+            getSections,
+            focusFirstCard,
+            handleKeyDown,
+        ],
+    );
+
     // Track when content receives focus from outside
     useEffect(() => {
         const container = containerRef.current;
@@ -336,6 +375,6 @@ export function useTVNavigation(
         focusedCardIndex,
         isContentFocused,
         focusFirstCard,
-        handleKeyDown,
+        handleKeyDown: handleKeyOrRecover,
     };
 }
