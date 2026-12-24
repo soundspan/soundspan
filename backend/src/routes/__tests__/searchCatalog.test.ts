@@ -3,6 +3,9 @@ import request from "supertest";
 
 const mockSearchCatalog = jest.fn();
 const mockFindArtists = jest.fn();
+const mockYouTubeLimiter = jest.fn(
+    (_req: Request, _res: Response, next: NextFunction) => next(),
+);
 
 jest.mock("../../services/catalogSearch/catalogSearch", () => ({
     searchCatalog: mockSearchCatalog,
@@ -19,6 +22,7 @@ jest.mock("../../middleware/auth", () => ({
 jest.mock("../../middleware/rateLimiter", () => ({
     catalogSearchLimiter: (_req: Request, _res: Response, next: NextFunction) =>
         next(),
+    ytMusicSearchLimiter: mockYouTubeLimiter,
 }));
 
 import { BudgetExpiredError } from "../../utils/withTimeout";
@@ -33,6 +37,20 @@ beforeEach(() => {
 });
 
 describe("GET /api/search/catalog/:provider", () => {
+    it("counts only YouTube Music searches against its own limit", async () => {
+        mockSearchCatalog.mockResolvedValue({ items: [], hasMore: false });
+        const search = (path: string) =>
+            request(app)
+                .get(`/api/search/catalog/${path}`)
+                .query({ q: "song" });
+
+        await search("deezer");
+        await search("youtube?type=artists");
+        expect(mockYouTubeLimiter).not.toHaveBeenCalled();
+        await search("youtube");
+        expect(mockYouTubeLimiter).toHaveBeenCalledTimes(1);
+    });
+
     it("returns a page of songs for the listener", async () => {
         mockSearchCatalog.mockResolvedValueOnce({
             items: [{ provider: "deezer", id: "deezer:1" }],

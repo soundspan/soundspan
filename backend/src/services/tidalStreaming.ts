@@ -14,6 +14,7 @@
 import axios, { AxiosInstance } from "axios";
 import type { Readable } from "node:stream";
 import { requireTidalTrackId } from "./remoteProviders/streamInput";
+import { compareTitles } from "./matchTitles";
 import { qualifiedTidalTitle } from "./tidalTitle";
 import { readTidalStreamInfo } from "./remoteProviders/tidalStreamInfo";
 import { getHttpErrorStatus, streamError } from "./remoteProviders/response";
@@ -786,10 +787,8 @@ class TidalStreamingService {
     }
 
     private scoreCandidate(track: TidalMatchInput, candidate: any): number {
-        const titleScore = this.textSimilarity(
-            track.title,
-            candidate?.title || "",
-        );
+        const titles = compareTitles(track.title, candidate?.title || "");
+        const titleScore = this.textSimilarity(titles.wanted, titles.found);
         const artistScore = this.textSimilarity(
             track.artist,
             candidate?.artist || "",
@@ -824,6 +823,7 @@ class TidalStreamingService {
                   ) / totalWeight
                 : 0;
         score -= this.mismatchPenalty(track.title, candidate?.title || "");
+        if (titles.isOtherVersion) score -= 0.08;
 
         const expectedIsrc = this.normaliseIsrc(track.isrc);
         const candidateIsrc = this.normaliseIsrc(candidate?.isrc);
