@@ -237,12 +237,11 @@ function mapReleaseGroup(
     };
 }
 
-/** Search MusicBrainz for one unambiguous release group. Request failures propagate. */
-export async function searchMusicBrainzMatch(
+/** Search MusicBrainz for release groups of an album. Request failures propagate. */
+export async function searchReleaseGroupCandidates(
     title: string,
     artist: { name: string; mbid: string | null },
-    allowSingle: boolean,
-): Promise<RemoteAlbumMbidMatch | null> {
+): Promise<RemoteAlbumMbidCandidate[]> {
     const rawGroups: unknown = await musicBrainzService.searchReleaseGroups(
         title,
         artist.name,
@@ -250,12 +249,20 @@ export async function searchMusicBrainzMatch(
         { strict: true },
     );
     const groups = parseSearchReleaseGroups(rawGroups);
-    const candidates = groups.map((group) => {
+    return groups.map((group) => {
         const artistMatches = artist.mbid
             ? creditArtistIdMatches(group["artist-credit"], artist.mbid)
             : creditArtistNameMatches(group["artist-credit"], artist.name);
         return mapReleaseGroup(group, artistMatches, true);
     });
+}
+
+async function searchMusicBrainzMatch(
+    title: string,
+    artist: { name: string; mbid: string | null },
+    allowSingle: boolean,
+): Promise<RemoteAlbumMbidMatch | null> {
+    const candidates = await searchReleaseGroupCandidates(title, artist);
     return pickRemoteAlbumMbidMatch(title, candidates, { allowSingle });
 }
 

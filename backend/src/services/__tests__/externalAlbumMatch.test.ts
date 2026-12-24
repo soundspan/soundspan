@@ -77,6 +77,36 @@ describe("matchExternalAlbum", () => {
         expect(mockFindAlbum).not.toHaveBeenCalled();
     });
 
+    it("tells an album from a single with the same title by its kind", async () => {
+        mockSearchReleaseGroups.mockResolvedValue([
+            group("Creep", "Radiohead", RG, "Album"),
+            group("Creep", "Radiohead", OTHER_RG, "Single"),
+        ]);
+        const creep = { title: "Creep", artist: "Radiohead" };
+
+        await expect(matchExternalAlbum(creep)).resolves.toBeNull();
+        await expect(
+            matchExternalAlbum({ ...creep, kind: "single" }),
+        ).resolves.toMatchObject({ rgMbid: OTHER_RG });
+        await expect(
+            matchExternalAlbum({ ...creep, kind: "album" }),
+        ).resolves.toMatchObject({ rgMbid: RG });
+    });
+
+    it("accepts the only release when catalogs disagree about its kind", async () => {
+        mockSearchReleaseGroups.mockResolvedValue([
+            group("Airbag", "Radiohead", RG, "EP"),
+        ]);
+
+        await expect(
+            matchExternalAlbum({
+                title: "Airbag",
+                artist: "Radiohead",
+                kind: "album",
+            }),
+        ).resolves.toMatchObject({ rgMbid: RG });
+    });
+
     it("passes a MusicBrainz failure on", async () => {
         mockSearchReleaseGroups.mockRejectedValue(new Error("down"));
 

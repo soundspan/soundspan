@@ -30,6 +30,7 @@ import {
 } from "./remoteProviders/youtubeRetry";
 import {
     readYouTubeSearch,
+    UNNAMED_YOUTUBE_ARTISTS,
     readYouTubeBatch,
 } from "./remoteProviders/youtubeSearchResponse";
 import { readYouTubeStreamInfo } from "./remoteProviders/youtubeStreamInfo";
@@ -126,7 +127,14 @@ export interface YtMusicMixPreview {
 
 // The route and the YouTube Music batch endpoint accept at most 50 queries.
 const MAX_MATCH_TRACKS = 50;
-type TrackMatch = { videoId: string; title: string; duration: number } | null;
+type FoundTrack = {
+    videoId: string;
+    title: string;
+    /** Missing when YouTube Music names no artist. */
+    artist?: string;
+    duration: number;
+};
+type TrackMatch = FoundTrack | null;
 
 function canChangeQuery(error: unknown) {
     if (error instanceof YouTubeReadStopped && error.reason === "pause")
@@ -976,13 +984,13 @@ class YouTubeMusicService {
         return best.candidate;
     }
 
-    private toMatchResult(
-        candidate: any,
-        fallbackTitle: string,
-    ): { videoId: string; title: string; duration: number } {
+    private toMatchResult(candidate: any, fallbackTitle: string): FoundTrack {
+        const artist = resolvePrimaryArtist(candidate);
         return {
             videoId: candidate.videoId,
             title: candidate.title || fallbackTitle,
+            // Callers can check the match. The scorer weighs the artist only.
+            ...(UNNAMED_YOUTUBE_ARTISTS.has(artist) ? {} : { artist }),
             duration: parseDuration(candidate),
         };
     }

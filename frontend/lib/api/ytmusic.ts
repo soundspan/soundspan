@@ -119,6 +119,7 @@ export function WithYtMusic<TBase extends ApiClientConstructor>(Base: TBase) {
             matches: Array<{
                 videoId: string;
                 title: string;
+                artist?: string;
                 duration: number;
             } | null>;
         }> {

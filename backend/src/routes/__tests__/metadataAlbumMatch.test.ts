@@ -51,13 +51,14 @@ describe("GET /api/metadata/album-match", () => {
         expect(JSON.stringify(res.body)).not.toContain("secret");
     });
 
-    it.each([{ artist: "Björk" }, { artist: "", title: "Debut" }])(
-        "rejects an incomplete query %p",
-        async (query) => {
-            const res = await read(query as Record<string, string>);
+    it.each([
+        { artist: "Björk" },
+        { artist: "", title: "Debut" },
+        { artist: "Björk", title: "Debut", kind: "tape" },
+    ])("rejects an incomplete query %p", async (query) => {
+        const res = await read(query as Record<string, string>);
 
-            expect(res.status).toBe(400);
-            expect(mockMatch).not.toHaveBeenCalled();
-        },
-    );
+        expect(res.status).toBe(400);
+        expect(mockMatch).not.toHaveBeenCalled();
+    });
 });

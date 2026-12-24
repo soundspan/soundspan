@@ -51,6 +51,7 @@ Start-here guide for `frontend/features/search`.
 | `hooks/useSoulseekSearch.ts` | hooks |
 | `hooks/useYouTubePlaylist.ts` | hooks |
 | `hooks/useYouTubeUrl.ts` | hooks |
+| `albumIdentity.ts` | root |
 | `catalogMerge.ts` | root |
 | `discoverTrackPlayback.ts` | root |
 | `discoverySelection.ts` | root |

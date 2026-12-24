@@ -4,8 +4,9 @@ import type {
     CatalogProvider,
     CatalogSong,
 } from "@/lib/api/catalogSearch";
+import { albumKey } from "./albumIdentity";
 import { toSongFacts } from "./songDedup";
-import { foldText, songTitleKey, SongIndex } from "./songIdentity";
+import { foldText, SongIndex } from "./songIdentity";
 import type { DiscoverResult } from "./types";
 
 /** One catalog page and the time it reached the browser. */
@@ -114,11 +115,12 @@ function mergeArrivals<Row, Result>(
                     index.learn?.(known);
                 } else index.add(found);
                 const row = known ?? found;
-                // A provider can list one song twice. A shown row keeps its place.
-                if (listed.has(row) || (known && !scores.has(known))) return;
-                listed.add(row);
-                // Catalogs label titles differently, so one exact copy is enough.
+                // A shown row keeps its place. A provider can list a song twice.
+                if (known && !scores.has(known)) return;
+                // Copies are labelled differently, so one exact copy is enough.
                 if (rules.isExact(found)) exact.add(row);
+                if (listed.has(row)) return;
+                listed.add(row);
                 const score = scores.get(row) ?? 0;
                 scores.set(row, score + 1 / (RANK_OFFSET + rank));
             });
@@ -207,11 +209,6 @@ export function mergeCatalogArtists(
 
 /** An album from outside the library. */
 export type ExternalAlbum = Omit<CatalogAlbum, "provider">;
-
-/** Name an album so that its editions and its copies in other catalogs agree. */
-export function albumKey(album: { title: string; artist: string }): string {
-    return `${foldText(album.artist)}:${songTitleKey(album.title)}`;
-}
 
 /** Merge album pages from every catalog for one search. */
 export function mergeCatalogAlbums(

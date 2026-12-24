@@ -191,6 +191,25 @@ describe("Last.fm", () => {
         expect(mockLastFm.searchCatalogTracks).not.toHaveBeenCalled();
     });
 
+    it("shows each listener their own spelling of a cached search", async () => {
+        mockLastFm.lookUpArtistCorrection.mockResolvedValue({
+            corrected: true,
+            canonicalName: "Björk",
+        });
+        mockLastFm.searchCatalogTracks.mockResolvedValue({
+            rows: [],
+            received: 0,
+        });
+
+        await searchCatalog(request("lastfm", { query: "bjork" }));
+        const cached = await searchCatalog(
+            request("lastfm", { query: "BJORK" }),
+        );
+
+        expect(mockLastFm.searchCatalogTracks).toHaveBeenCalledTimes(1);
+        expect(cached?.alias?.original).toBe("BJORK");
+    });
+
     it("searches the corrected spelling and reports it", async () => {
         mockLastFm.lookUpArtistCorrection.mockResolvedValue({
             corrected: true,

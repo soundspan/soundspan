@@ -1,6 +1,12 @@
 import { asPlainObject, isPlainObject } from "../../utils/plainObject";
 import { YouTubeReadStopped } from "./youtubeRetry";
 
+/** Texts that the sidecar and the backend use for a missing artist. */
+export const UNNAMED_YOUTUBE_ARTISTS: ReadonlySet<string> = new Set([
+    "Unknown",
+    "Unknown Artist",
+]);
+
 function resultList(value: unknown): unknown[] {
     const { results } = asPlainObject(value);
     if (!Array.isArray(results)) throw new YouTubeReadStopped();

@@ -599,8 +599,18 @@ describe("youtubeMusic service", () => {
         ]);
 
         expect(matches).toEqual([
-            { videoId: "first-match", title: "Track One", duration: 199 },
-            { videoId: "second-match", title: "Track Two", duration: 200 },
+            {
+                videoId: "first-match",
+                title: "Track One",
+                artist: "Artist One",
+                duration: 199,
+            },
+            {
+                videoId: "second-match",
+                title: "Track Two",
+                artist: "Artist Two",
+                duration: 200,
+            },
         ]);
 
         expect(searchBatchSpy).toHaveBeenCalledTimes(2);
@@ -660,7 +670,7 @@ describe("youtubeMusic service", () => {
         ]);
 
         expect(result).toEqual([
-            { videoId: "m1", title: "Song One", duration: 210 },
+            { videoId: "m1", title: "Song One", artist: "A1", duration: 210 },
             null,
         ]);
         expect(
@@ -706,6 +716,7 @@ describe("youtubeMusic service", () => {
         ).resolves.toEqual({
             videoId: "good",
             title: "Song Title",
+            artist: "Exact Artist",
             duration: 201,
         });
         expect(searchSpy).toHaveBeenCalledTimes(1);
@@ -746,6 +757,7 @@ describe("youtubeMusic service", () => {
         ).resolves.toEqual({
             videoId: "third-try",
             title: "Final Song",
+            artist: "Right Artist",
             duration: 225,
         });
         expect(searchSpy).toHaveBeenCalledTimes(3);
@@ -824,6 +836,7 @@ describe("youtubeMusic service", () => {
         ).resolves.toEqual({
             videoId: "dur-num",
             title: "Exact Track",
+            artist: "Exact Artist",
             duration: 212,
         });
     });
@@ -906,7 +919,12 @@ describe("youtubeMusic service", () => {
 
         const result = await ytMusicService.findMatchesForAlbum("u1", tracks);
         expect(result).toEqual([
-            { videoId: "first", title: "Track One", duration: 190 },
+            {
+                videoId: "first",
+                title: "Track One",
+                artist: "Artist One",
+                duration: 190,
+            },
             null,
         ]);
         expect(searchBatchSpy).toHaveBeenCalledTimes(2);

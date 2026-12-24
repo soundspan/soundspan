@@ -5,7 +5,8 @@ import type {
 import type { SearchProviderMatch } from "@/lib/searchMatchStore";
 import type { DiscoverResult } from "./types";
 
-type SongDownload = Extract<
+/** A download of one song from a streaming service. */
+export type SongDownload = Extract<
     RemoteTrackAcquisition,
     { kind: "download-tidal" | "download-youtube" }
 >;
@@ -20,17 +21,19 @@ export function albumAcquisitionKind(
 
 /**
  * Pick the single-song download for a viewer who may start one. TIDAL comes
- * first, because its files can be lossless.
+ * first, because its files can be lossless. A text match counts only when it is
+ * surely the same recording, because a wrong file would stay in the library.
  */
 export function songDownload(
     track: DiscoverResult,
     match: SearchProviderMatch | null,
     policy: RemoteTrackAcquisitionPolicy,
 ): SongDownload | null {
-    const tidalTrackId = track.tidalTrackId ?? match?.tidalTrackId;
+    const sure = match?.isSameRecording ? match : null;
+    const tidalTrackId = track.tidalTrackId ?? sure?.tidalTrackId;
     if (policy.tidalDownloadsEnabled && tidalTrackId)
         return { kind: "download-tidal", tidalTrackId, title: track.name };
-    const videoId = track.youtubeVideoId ?? match?.youtubeVideoId;
+    const videoId = track.youtubeVideoId ?? sure?.youtubeVideoId;
     if (policy.downloadsEnabled && videoId)
         return { kind: "download-youtube", videoId, title: track.name };
     return null;

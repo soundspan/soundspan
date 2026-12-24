@@ -31,8 +31,12 @@ export function WithMetadata<TBase extends ApiClientConstructor>(Base: TBase) {
         }
 
         /** Match an external album. Rejects with 404 when there is no certain match. */
-        async matchAlbum(artist: string, title: string): Promise<AlbumMatch> {
-            const query = toSearchParams({ artist, title });
+        async matchAlbum(album: {
+            artist: string;
+            title: string;
+            kind?: string;
+        }): Promise<AlbumMatch> {
+            const query = toSearchParams(album);
             return this.request(`/metadata/album-match?${query.toString()}`);
         }
 

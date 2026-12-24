@@ -39,7 +39,7 @@ export function CatalogSongs({
     return (
         <>
             <DiscoverTracksList tracks={songs} limit={PREVIEW_ROWS} />
-            {songs.length > PREVIEW_ROWS && (
+            {(songs.length > PREVIEW_ROWS || pages.hasMore) && (
                 <Link
                     href={showAllHref}
                     className="group mt-2 inline-flex items-center gap-1 px-3 text-sm font-semibold text-gray-400 transition-colors hover:text-white"

@@ -1,4 +1,5 @@
-import { albumKey, type ExternalAlbum } from "./catalogMerge";
+import { albumKey } from "./albumIdentity";
+import type { ExternalAlbum } from "./catalogMerge";
 import type { Album, SearchResult } from "./types";
 
 /** Inputs that decide which album groups the search page shows. */

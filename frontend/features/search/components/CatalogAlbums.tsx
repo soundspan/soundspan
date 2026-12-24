@@ -36,7 +36,8 @@ export function CatalogAlbums({
             <SectionHeader
                 title="More albums"
                 showAllHref={
-                    !showAll && albums.length > PREVIEW_ALBUMS
+                    !showAll &&
+                    (albums.length > PREVIEW_ALBUMS || pages.hasMore)
                         ? showAllHref
                         : undefined
                 }

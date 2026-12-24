@@ -531,6 +531,31 @@ test("a known recording gives way only to the same recording", async () => {
     unmount();
 });
 
+test("a song never plays from another artist", async () => {
+    state.userId = "artist-listener";
+    state.tidalMatches = [
+        { id: 61, title: "Hurt", artist: "Johnny Cash", duration: 218 },
+    ];
+    const { DiscoverTracksList } =
+        await import("../../features/search/components/DiscoverTracksList");
+    const { container, unmount } = await render(
+        React.createElement(DiscoverTracksList, {
+            tracks: [
+                {
+                    type: "track" as const,
+                    name: "Hurt",
+                    artist: "Nine Inch Nails",
+                },
+            ],
+        }),
+    );
+    assert.ok(
+        container.querySelector('[aria-label="Go to Nine Inch Nails"]'),
+        "the row must not play",
+    );
+    unmount();
+});
+
 test("a failed status check does not mark a song as unplayable", async () => {
     const { DiscoverTracksList } =
         await import("../../features/search/components/DiscoverTracksList");

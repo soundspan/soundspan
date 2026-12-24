@@ -15,7 +15,7 @@ export function ExternalSongActions({
     track,
     match,
 }: ExternalSongActionsProps) {
-    const { policy, kind, acquire, addAlbumOfSong } = useExternalAlbums();
+    const { policy, kind, addSong, addAlbumOfSong } = useExternalAlbums();
     const song = songDownload(track, match, policy);
     return (
         <>
@@ -43,7 +43,7 @@ export function ExternalSongActions({
                 <TrackMenuButton
                     onClick={(e) => {
                         e.stopPropagation();
-                        void acquire(song);
+                        void addSong(song);
                     }}
                     icon={<Download className="h-4 w-4" />}
                     label="Add song to library"

@@ -1,0 +1,41 @@
+import { foldText } from "./songIdentity";
+
+const EDITION_WORD =
+    /^(?:deluxe|super|expanded|remaster|remastered|anniversary|bonus|tracks?|explicit|clean|mono|stereo|edition|version|special|collector(?:['’]?s)?|limited|digital|standard|\d{4}|\d+(?:st|nd|rd|th))$/i;
+const MAX_LABELS = 3;
+
+function isEditionLabel(label: string): boolean {
+    const words = label.trim().split(/\s+/);
+    return (
+        words.every((word) => EDITION_WORD.test(word)) &&
+        words.some((word) => !/^\d/.test(word))
+    );
+}
+
+/** Split a title into its name and the last label in brackets or after a dash. */
+function splitLabel(title: string): [string, string] | null {
+    const close = title.at(-1);
+    const open = close === ")" ? "(" : close === "]" ? "[" : null;
+    if (open) {
+        const start = title.lastIndexOf(open);
+        return start > 0
+            ? [title.slice(0, start), title.slice(start + 1, -1)]
+            : null;
+    }
+    const dash = title.lastIndexOf(" - ");
+    return dash > 0 ? [title.slice(0, dash), title.slice(dash + 3)] : null;
+}
+
+/**
+ * Name an album so that its editions and its copies in other catalogs agree.
+ * The server ignores the same labels when it matches an album to MusicBrainz.
+ */
+export function albumKey(album: { title: string; artist: string }): string {
+    let name = album.title.trim();
+    for (let count = 0; count < MAX_LABELS; count += 1) {
+        const parts = splitLabel(name);
+        if (!parts || !isEditionLabel(parts[1])) break;
+        name = parts[0].trim();
+    }
+    return `${foldText(album.artist)}:${foldText(name)}`;
+}

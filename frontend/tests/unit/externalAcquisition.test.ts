@@ -36,7 +36,11 @@ test("a single song downloads from TIDAL first, and only for admins", () => {
 });
 
 test("a song that was matched by text can be downloaded too", () => {
-    const match = { source: "youtube" as const, youtubeVideoId: "v9" };
+    const match = {
+        source: "youtube" as const,
+        youtubeVideoId: "v9",
+        isSameRecording: true,
+    };
     const plain = { type: "track" as const, name: "Song" };
     assert.deepEqual(songDownload(plain, match, admin), {
         kind: "download-youtube",
@@ -44,4 +48,10 @@ test("a song that was matched by text can be downloaded too", () => {
         title: "Song",
     });
     assert.equal(songDownload(plain, null, admin), null);
+});
+
+test("a loose match can play but is never downloaded", () => {
+    const match = { source: "tidal" as const, tidalTrackId: 9 };
+    const plain = { type: "track" as const, name: "Song" };
+    assert.equal(songDownload(plain, match, admin), null);
 });

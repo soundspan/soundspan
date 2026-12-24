@@ -89,7 +89,8 @@ export function DiscoverTracksList({
     const router = useRouter();
     const { playTracks } = useAudioControls();
     // D-pad navigation walks the mounted rows, so a TV mounts all of them.
-    const [isWindowed] = useState(() => windowed && !isAndroidTV());
+    const [isTV] = useState(isAndroidTV);
+    const isWindowed = windowed && !isTV;
     const [scrollParent, setScrollParent] = useState<HTMLElement | null>(null);
     const findScrollParent = useCallback((node: HTMLDivElement | null) => {
         setScrollParent(

@@ -150,3 +150,27 @@ export function pickRemoteAlbumMbidMatch(
     }
     return null;
 }
+
+/**
+ * Select a release group only when nothing else fits. An album and a single can
+ * share a title, so the release kind decides when the caller knows it.
+ */
+export function pickCertainAlbumMatch(
+    albumTitle: string,
+    candidates: readonly RemoteAlbumMbidCandidate[],
+    kind: string | null,
+): string | null {
+    const eligible = eligibleTieredCandidates(albumTitle, candidates).flatMap(
+        (candidate) => rankCandidate(candidate, { allowSingle: true }) ?? [],
+    );
+    const exact = eligible.filter(({ tier }) => tier === "exact");
+    const closest = exact.length > 0 ? exact : eligible;
+    const wantedType = kind ? supportedPrimaryType(kind) : null;
+    const sameKind = closest.filter(
+        ({ primaryType }) => primaryType === wantedType,
+    );
+    const fitting = sameKind.length > 0 ? sameKind : closest;
+    const groups = new Set(fitting.map(({ rgMbid }) => rgMbid));
+    const [only] = groups;
+    return groups.size === 1 && only ? only : null;
+}
