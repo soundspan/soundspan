@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import io
 import threading
 import time
+import tracemalloc
 import types
 from base64 import b64encode
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import pytest
 
@@ -21,6 +24,7 @@ class _SegmentServer:
     def __init__(self) -> None:
         self.answers: dict[str, list[tuple[int, bytes, int | None]]] = {}
         self.requests: list[str] = []
+        self.repeats: dict[str, int] = {}
         self.closing = threading.Event()
         owner = self
 
@@ -33,9 +37,12 @@ class _SegmentServer:
                     owner.closing.wait(10)
                     return
                 self.send_response(status)
-                self.send_header("Content-Length", str(len(body) if declared is None else declared))
+                repeats = owner.repeats.get(self.path, 1)
+                length = len(body) * repeats if declared is None else declared
+                self.send_header("Content-Length", str(length))
                 self.end_headers()
-                self.wfile.write(body)
+                for _ in range(repeats):
+                    self.wfile.write(body)
 
             def log_message(self, format: str, *args: object) -> None:
                 return
@@ -54,6 +61,15 @@ class _SegmentServer:
         self._thread.join(timeout=5)
 
 
+def _fetch(urls: list[str]) -> bytes:
+    """Write the segments to a file-like output and return its content."""
+    from tidal_segments import write_audio_segments
+
+    output = io.BytesIO()
+    write_audio_segments(urls, output)
+    return output.getvalue()
+
+
 @pytest.fixture()
 def server(monkeypatch: pytest.MonkeyPatch) -> Iterator[_SegmentServer]:
     import tidal_segments
@@ -65,11 +81,9 @@ def server(monkeypatch: pytest.MonkeyPatch) -> Iterator[_SegmentServer]:
 
 
 def test_segments_are_joined_in_order(server: _SegmentServer) -> None:
-    from tidal_segments import fetch_audio_segments
-
     server.answers = {"/0": [(200, b"init-", None)], "/1": [(200, b"media", None)]}
 
-    assert fetch_audio_segments([server.url("/0"), server.url("/1")]) == b"init-media"
+    assert _fetch([server.url("/0"), server.url("/1")]) == b"init-media"
 
 
 @pytest.mark.parametrize(
@@ -84,12 +98,50 @@ def test_segments_are_joined_in_order(server: _SegmentServer) -> None:
 def test_a_transient_segment_failure_is_retried(
     server: _SegmentServer, transient: tuple[int, bytes, int | None]
 ) -> None:
-    from tidal_segments import fetch_audio_segments
-
     server.answers = {"/0": [(200, b"init-", None)], "/1": [transient, (200, b"media", None)]}
 
-    assert fetch_audio_segments([server.url("/0"), server.url("/1")]) == b"init-media"
+    assert _fetch([server.url("/0"), server.url("/1")]) == b"init-media"
     assert server.requests == ["/0", "/1", "/1"]
+
+
+def test_an_interrupted_segment_leaves_no_bytes_behind(
+    server: _SegmentServer, tmp_path: Path
+) -> None:
+    """The first attempt stores more than the complete segment has."""
+    from tidal_segments import write_audio_segments
+
+    server.answers = {
+        "/0": [(200, b"init-", None)],
+        "/1": [(200, b"interrupted attempt", 100), (200, b"media-", None)],
+        "/2": [(200, b"end", None)],
+    }
+    audio = tmp_path / "audio.tmp"
+
+    with audio.open("wb") as output:
+        write_audio_segments([server.url(f"/{number}") for number in range(3)], output)
+
+    assert audio.read_bytes() == b"init-media-end"
+    assert server.requests == ["/0", "/1", "/1", "/2"]
+
+
+def test_a_large_segment_is_not_held_in_memory(server: _SegmentServer, tmp_path: Path) -> None:
+    from tidal_segments import write_audio_segments
+
+    megabytes = 32
+    server.answers = {"/0": [(200, b"x" * 1024 * 1024, None)]}
+    server.repeats = {"/0": megabytes}
+    audio = tmp_path / "audio.tmp"
+
+    tracemalloc.start()
+    try:
+        with audio.open("wb") as output:
+            write_audio_segments([server.url("/0")], output)
+        _current, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert audio.stat().st_size == megabytes * 1024 * 1024
+    assert peak < 4 * 1024 * 1024
 
 
 @pytest.mark.parametrize(
@@ -105,12 +157,12 @@ def test_a_transient_segment_failure_is_retried(
 def test_a_failed_last_segment_fails_the_download(
     server: _SegmentServer, answer: tuple[int, bytes, int | None], attempts: int
 ) -> None:
-    from tidal_segments import SegmentDownloadError, fetch_audio_segments
+    from tidal_segments import SegmentDownloadError
 
     server.answers = {"/0": [(200, b"init-", None)], "/signed-secret": [answer]}
 
     with pytest.raises(SegmentDownloadError, match="segment 2 of 2") as failure:
-        fetch_audio_segments([server.url("/0"), server.url("/signed-secret")])
+        _fetch([server.url("/0"), server.url("/signed-secret")])
 
     assert server.requests == ["/0", *["/signed-secret"] * attempts]
     assert "signed-secret" not in str(failure.value)
@@ -125,7 +177,7 @@ def test_a_download_stops_at_its_overall_deadline(
     server.answers = {"/0": [(200, b"audio", None)]}
 
     with pytest.raises(tidal_segments.SegmentDownloadError, match="deadline"):
-        tidal_segments.fetch_audio_segments([server.url("/0")])
+        _fetch([server.url("/0")])
 
     assert server.requests == []
 
@@ -143,17 +195,17 @@ def test_attempts_and_backoff_stay_inside_the_deadline(
     started = time.monotonic()
 
     with pytest.raises(tidal_segments.SegmentDownloadError, match="deadline"):
-        tidal_segments.fetch_audio_segments([server.url("/0")])
+        _fetch([server.url("/0")])
 
     assert time.monotonic() - started < 5
     assert server.requests == ["/0"]
 
 
 def test_a_stream_without_segments_is_rejected() -> None:
-    from tidal_segments import SegmentDownloadError, fetch_audio_segments
+    from tidal_segments import SegmentDownloadError
 
     with pytest.raises(SegmentDownloadError):
-        fetch_audio_segments([])
+        _fetch([])
 
 
 @pytest.mark.parametrize(

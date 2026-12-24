@@ -1,6 +1,7 @@
 """Fetch every audio segment of a TIDAL stream completely, or fail the download."""
 
 import time
+from typing import BinaryIO
 
 import httpx
 
@@ -21,39 +22,40 @@ class _TransientSegmentError(SegmentDownloadError):
     """A segment failure that another attempt can fix."""
 
 
-def fetch_audio_segments(urls: list[str]) -> bytes:
-    """Download and join all segments, never returning audio with a missing part."""
+def write_audio_segments(urls: list[str], output: BinaryIO) -> None:
+    """Write all segments to a seekable output, or raise when any part is missing."""
     if not urls:
         raise SegmentDownloadError("The audio stream has no segments")
     deadline = time.monotonic() + _DOWNLOAD_DEADLINE_SECONDS
-    segments: list[bytes] = []
     with httpx.Client(follow_redirects=True, headers={"Accept-Encoding": "identity"}) as client:
         for number, url in enumerate(urls, start=1):
             try:
-                segments.append(_fetch_with_retries(client, url, deadline))
+                _write_with_retries(client, url, output, deadline)
             except SegmentDownloadError as error:
                 # Signed URLs are credentials, so name the segment by its position.
                 raise SegmentDownloadError(
                     f"Audio segment {number} of {len(urls)} failed: {error}"
                 ) from error
-    return b"".join(segments)
 
 
-def _fetch_with_retries(client: httpx.Client, url: str, deadline: float) -> bytes:
-    """Fetch one segment, repeating only failures that can pass."""
+def _write_with_retries(client: httpx.Client, url: str, output: BinaryIO, deadline: float) -> None:
+    """Write one segment, repeating only failures that can pass."""
+    start = output.tell()
     for delay in (*_RETRY_DELAYS, None):
         try:
-            return _fetch_segment(client, url, deadline)
+            _write_segment(client, url, output, deadline)
+            return
         except _TransientSegmentError:
             if delay is None:
                 raise
             time.sleep(min(delay, _time_left(deadline)))
-    raise AssertionError("unreachable: the last attempt returns or raises")
+            # Drop what the failed attempt stored.
+            output.seek(start)
+            output.truncate()
 
 
-def _fetch_segment(client: httpx.Client, url: str, deadline: float) -> bytes:
-    """Fetch one segment once and check its status and length."""
-    body = bytearray()
+def _write_segment(client: httpx.Client, url: str, output: BinaryIO, deadline: float) -> None:
+    """Stream one segment to the output once and check its status and length."""
     left = _time_left(deadline)
     timeout = httpx.Timeout(
         min(_READ_TIMEOUT_SECONDS, left), connect=min(_CONNECT_TIMEOUT_SECONDS, left)
@@ -63,16 +65,15 @@ def _fetch_segment(client: httpx.Client, url: str, deadline: float) -> bytes:
             _require_success(response.status_code)
             for chunk in response.iter_bytes():
                 _time_left(deadline)
-                body += chunk
+                output.write(chunk)
             declared = response.headers.get("Content-Length")
             received = response.num_bytes_downloaded
     except httpx.TransportError as error:
         raise _TransientSegmentError(type(error).__name__) from None
     except (httpx.HTTPError, httpx.InvalidURL) as error:
         raise SegmentDownloadError(type(error).__name__) from None
-    if not body or (declared is not None and declared != str(received)):
+    if not received or (declared is not None and declared != str(received)):
         raise _TransientSegmentError("incomplete body")
-    return bytes(body)
 
 
 def _require_success(status: int) -> None:

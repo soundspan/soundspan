@@ -9,7 +9,7 @@ import types
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 import pytest
 from httpx import AsyncClient, Response
@@ -48,10 +48,10 @@ class _Provider:
     def get_track_stream(self, *, track_id: int, quality: str) -> Any:
         return types.SimpleNamespace(audioQuality=quality, track_id=track_id)
 
-    def fetch(self, _urls: list[str]) -> bytes:
+    def fetch(self, _urls: list[str], output: BinaryIO) -> None:
         self.fetches += 1
         self.on_fetch()
-        return self.audio
+        output.write(self.audio)
 
     def extract_flac(self, source: Path) -> Path:
         assert self.extract is not None
@@ -95,7 +95,7 @@ def provider(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Provider:
     monkeypatch.setattr(app, "_build_api", lambda *_args: fake)
     monkeypatch.setattr(app, "format_template", lambda **_kwargs: f"{ALBUM}/Track")
     monkeypatch.setattr(app, "parse_track_stream", lambda _stream: (["url"], fake.extension))
-    monkeypatch.setattr(app, "fetch_audio_segments", fake.fetch)
+    monkeypatch.setattr(app, "write_audio_segments", fake.fetch)
     monkeypatch.setattr(app, "add_track_metadata", fake.tag)
     monkeypatch.setattr(app, "_read_embedded_tidal_id", _read_tagged_id)
     monkeypatch.setattr(
@@ -324,7 +324,8 @@ async def test_incomplete_audio_is_a_retryable_failure(
 
     from services.common.audio_completeness import IncompleteAudioError
 
-    def fail_segments(_urls: list[str]) -> bytes:
+    def fail_segments(_urls: list[str], output: BinaryIO) -> None:
+        output.write(b"first segment")
         raise tidal_segments.SegmentDownloadError("Audio segment 2 of 2 failed")
 
     def reject_audio(_path: Path, _seconds: int | None) -> None:
@@ -332,7 +333,7 @@ async def test_incomplete_audio_is_a_retryable_failure(
 
     provider.extract = _converted(".m4a")
     if stage == "segments":
-        monkeypatch.setattr(app, "fetch_audio_segments", fail_segments)
+        monkeypatch.setattr(app, "write_audio_segments", fail_segments)
     else:
         monkeypatch.setattr(app, "require_complete_audio", reject_audio)
 
@@ -340,7 +341,7 @@ async def test_incomplete_audio_is_a_retryable_failure(
 
     assert response.status_code == 500
     assert response.json() == {"error": "Download failed"}
-    assert provider.files() == {}
+    assert list(provider.root.iterdir()) == []
 
 
 async def test_song_fails_closed_without_safe_publication(

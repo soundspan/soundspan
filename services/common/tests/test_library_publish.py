@@ -181,6 +181,42 @@ def test_staging_directory_is_private_and_removed_after_failure(tmp_path: Path) 
     assert list(tmp_path.iterdir()) == []
 
 
+def test_failed_staging_removes_only_the_folders_it_created(tmp_path: Path) -> None:
+    artist = tmp_path / "Artist"
+    artist.mkdir()
+
+    with (
+        pytest.raises(RuntimeError, match="failed"),
+        staging_directory(artist / "Album" / "Disc 1", log) as staging,
+    ):
+        assert staging.parent == artist / "Album" / "Disc 1"
+        raise RuntimeError("failed")
+
+    assert list(tmp_path.iterdir()) == [artist]
+    assert list(artist.iterdir()) == []
+
+
+def test_failed_staging_keeps_a_created_folder_that_is_in_use(tmp_path: Path) -> None:
+    curated = tmp_path / "Artist" / "Album" / "curated.mp3"
+
+    with (
+        pytest.raises(RuntimeError, match="failed"),
+        staging_directory(curated.parent, log),
+    ):
+        curated.write_bytes(b"curated")
+        raise RuntimeError("failed")
+
+    assert curated.read_bytes() == b"curated"
+    assert list(curated.parent.iterdir()) == [curated]
+
+
+def test_successful_staging_keeps_the_folders_it_created(tmp_path: Path) -> None:
+    with staging_directory(tmp_path / "Artist" / "Album", log):
+        pass
+
+    assert (tmp_path / "Artist" / "Album").is_dir()
+
+
 def test_staging_cleanup_keeps_a_directory_that_took_its_name(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -219,7 +255,7 @@ def test_staging_refuses_a_directory_that_is_not_its_own(
     mkdir = Path.mkdir
     replaced: list[Path] = []
 
-    def replaced_at_once(path: Path, mode: int = 0o777) -> None:
+    def replaced_at_once(path: Path, mode: int = 0o777, *_args: bool) -> None:
         mkdir(path, mode)
         (path / "curated.mp3").write_bytes(b"curated")
         replaced.append(path)

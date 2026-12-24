@@ -325,9 +325,7 @@ def _download_song_sync(
     existing = target.find_existing()
     if existing is not None:
         return existing
-    album_directory = target.planned_paths[0].parent
-    album_directory.mkdir(parents=True, exist_ok=True)
-    with staging_directory(album_directory, log) as staging:
+    with staging_directory(target.planned_paths[0].parent, log) as staging:
         staged = staging / f"audio.{audio_format}"
         _extract_song(job, song.video_id, staged, audio_format, quality)
         require_complete_audio(staged, *song.expected_audio)

@@ -22,7 +22,7 @@ from tidal_downloads import (
     _require_regular_converted_path,
     log,
 )
-from tidal_segments import fetch_audio_segments
+from tidal_segments import write_audio_segments
 from tiddl.core.utils import parse_track_stream
 from tiddl.core.utils.format import format_template
 
@@ -154,13 +154,10 @@ def _publish_new_song(
     """Fetch, check and tag a song in staging, then publish it as a new library file."""
     urls, file_extension = parse_track_stream(stream)
     urls = _listed_segment_urls(stream, _prepend_dash_init_segment(stream, urls, track_id))
-    stream_data = fetch_audio_segments(urls)
-    _cover_fetched, cover_data = _fetch_download_cover(album, track_id)
-    planned_parent = target.planned_paths[0].parent
-    planned_parent.mkdir(parents=True, exist_ok=True)
-    with staging_directory(planned_parent, log) as staging:
+    with staging_directory(target.planned_paths[0].parent, log) as staging:
         tmp_path = staging / "audio.tmp"
-        tmp_path.write_bytes(stream_data)
+        with tmp_path.open("wb") as output:
+            write_audio_segments(urls, output)
         # Hi-Res FLAC arrives inside MP4. Extract it when the codec must be verified.
         staged = _extract_staged_codec(
             tmp_path, ".flac" if require_lossless else file_extension, track_id
@@ -169,6 +166,7 @@ def _publish_new_song(
         require_complete_audio(staged, _track_duration(track))
         if require_lossless:
             _require_native_flac(staged)
+        _cover_fetched, cover_data = _fetch_download_cover(album, track_id)
         _embed_download_metadata(staged, track, album, track_id, cover_data)
         # A file without its identity would look like a stranger's file from then on.
         if _read_embedded_tidal_id(staged) != track_id:

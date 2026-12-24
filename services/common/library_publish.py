@@ -13,7 +13,7 @@ import logging
 import os
 import stat
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Generic, Literal
@@ -50,7 +50,44 @@ def staging_directory(parent: Path, logger: logging.Logger) -> Iterator[Path]:
     """Yield a private directory on the library filesystem and remove it afterwards.
 
     The library scanner skips dot directories, so it never sees unfinished audio.
+    Missing parent folders are created, and removed again when the download fails.
     """
+    created = _create_missing_directories(parent)
+    try:
+        with _private_directory(parent, logger) as staging:
+            yield staging
+    except BaseException:
+        _remove_empty_directories(created)
+        raise
+
+
+def _create_missing_directories(directory: Path) -> list[Path]:
+    """Create a folder with its parents and return the ones made here, outermost first."""
+    missing = [path for path in (directory, *directory.parents) if not path.exists()]
+    created: list[Path] = []
+    for path in reversed(missing):
+        try:
+            path.mkdir()
+        except FileExistsError:
+            # Another download made it, so it is not ours to remove.
+            continue
+        except OSError:
+            _remove_empty_directories(created)
+            raise
+        created.append(path)
+    return created
+
+
+def _remove_empty_directories(created: list[Path]) -> None:
+    """Remove folders from the innermost outwards, stopping at the first one in use."""
+    with suppress(OSError):
+        for path in reversed(created):
+            path.rmdir()
+
+
+@contextmanager
+def _private_directory(parent: Path, logger: logging.Logger) -> Iterator[Path]:
+    """Yield a new directory that only this process may enter, then clean it up."""
     staging = parent / f".soundspan-{uuid4().hex}"
     staging.mkdir(mode=0o700)
     handle = os.open(staging, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
