@@ -35,6 +35,11 @@ const same: [string, SongFacts, SongFacts][] = [
         song("Umbrella ft. Jay-Z", "Rihanna"),
     ],
     [
+        "clean versions written in two ways",
+        song("Hurt - Clean", "A"),
+        song("Hurt (feat. B) [Clean Version]", "A"),
+    ],
+    [
         "a guest named like a label",
         song("Song (feat. Clean Bandit)", "A"),
         song("Song", "A"),
@@ -65,6 +70,16 @@ const different: [string, SongFacts, SongFacts][] = [
         song("Hurt", "A"),
     ],
     ["a remix", song("Hurt - X Remix", "A"), song("Hurt", "A")],
+    [
+        "a clean version after a plain guest credit",
+        song("Hurt feat. B, Clean Version", "A"),
+        song("Hurt [Explicit]", "A"),
+    ],
+    [
+        "a clean remaster with a guest",
+        song("Hurt ft. B (2024 Remaster, Clean)", "A"),
+        song("Hurt", "A"),
+    ],
     [
         "a clean version with a guest",
         song("Hurt (feat. B - Clean Version)", "A"),

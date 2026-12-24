@@ -6,32 +6,24 @@ export interface SongFacts {
     isrc?: string | null;
 }
 
-// Labels that providers add to the same recording. "Clean" is none of them: a
-// listener who picks a clean version must not get the explicit song.
+// Labels that providers add to the same recording.
 const EDITION =
-    /\b(?:re-?master(?:ed)?|deluxe|(?:anniversary|expanded) (?:edition|version)|album version)\b|^explicit(?: version)?$/i;
+    /\b(?:re-?master(?:ed)?|deluxe|(?:anniversary|expanded) (?:edition|version)|album version)\b|^(?:explicit|clean)(?: version)?$/i;
 // Words that name a different recording, even next to an edition label.
 const OTHER_VERSION =
     /\b(?:live|remix|mix|edit|acoustic|demo|instrumental|karaoke|session|unplugged)\b/i;
-// A clean label beside a guest, but not a guest such as Clean Bandit.
-const CLEAN_BESIDE_GUEST = /\bclean version\b|[-,]\s*clean$/i;
+// A clean label anywhere in a title, but not a guest such as Clean Bandit.
+const CLEAN =
+    /(?:[([,]|\s-)\s*clean(?=\s*(?:$|[)\],-]|version|edit|re-?master))|\bclean(?: version\b|\s*[)\]])/i;
 const GUEST = /^(?:feat|ft|featuring)\b/i;
 const SAME_LENGTH_SECONDS = 7;
 
 function isEdition(text: string): boolean {
-    return (
-        EDITION.test(text.trim()) &&
-        !OTHER_VERSION.test(text) &&
-        !/\bclean\b/i.test(text)
-    );
+    return EDITION.test(text.trim()) && !OTHER_VERSION.test(text);
 }
 
 function isGuestCredit(text: string): boolean {
-    return (
-        GUEST.test(text.trim()) &&
-        !OTHER_VERSION.test(text) &&
-        !CLEAN_BESIDE_GUEST.test(text.trim())
-    );
+    return GUEST.test(text.trim()) && !OTHER_VERSION.test(text);
 }
 
 function isLabel(text: string): boolean {
@@ -78,9 +70,13 @@ export function foldText(value: string): string {
     return folded || lower.trim();
 }
 
-/** Key that two versions of one title share. */
+/**
+ * Key that two editions of one title share. A clean version keeps its own: a
+ * listener who picks it must not get the explicit song.
+ */
 export function songTitleKey(title: string): string {
-    return foldText(withoutLabels(title));
+    const key = foldText(withoutLabels(title));
+    return CLEAN.test(title) ? `${key}:clean` : key;
 }
 
 function firstArtist(artist: string): string {

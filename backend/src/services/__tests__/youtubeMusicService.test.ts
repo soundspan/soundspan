@@ -1045,6 +1045,27 @@ describe("youtubeMusic service", () => {
         }
     });
 
+    it.each(["Song - Clean", "Song (feat. B - Clean Version)"])(
+        "finds a clean version written as %s",
+        async (cleanTitle) => {
+            const song = { artist: "Artist", duration: 200 };
+            const rows = [
+                { ...song, videoId: "plain", title: "Song" },
+                { ...song, videoId: "guest", title: "Song (ft. Clean Bandit)" },
+                { ...song, videoId: "clean", title: cleanTitle },
+            ];
+            for (const results of [rows, [...rows].reverse()]) {
+                jest.spyOn(ytMusicService, "searchBatch").mockResolvedValueOnce(
+                    [{ results, total: 3, error: null }] as never,
+                );
+                const [match] = await ytMusicService.findMatchesForAlbum("u1", [
+                    { artist: "Artist", title: "Song (Clean)" },
+                ]);
+                expect(match?.videoId).toBe("clean");
+            }
+        },
+    );
+
     it("keeps the version when it looks up one song", async () => {
         const song = { artist: "Artist", duration: 200 };
         const search = jest.spyOn(ytMusicService, "search").mockResolvedValue({
