@@ -543,36 +543,6 @@ test("3. frontend runtime uses the base node image UID 1000 user", () => {
     );
 });
 
-test("3a. images let group 0 write their runtime paths", () => {
-    const backendPaths = ["/app/cache", "/app/logs"];
-    for (const [relativePath, stageName, paths] of [
-        ["backend/Dockerfile", "worker-runtime", backendPaths],
-        ["backend/Dockerfile", "api-runtime", backendPaths],
-        ["frontend/Dockerfile", null, ["/app/.next/cache"]],
-        ["services/tidal-streamer/Dockerfile", null, ["/data", "/tmp/tidal"]],
-        ["services/ytmusic-streamer/Dockerfile", null, ["/data"]],
-    ]) {
-        const stages = readRepoFile(relativePath).split(/(?=^FROM )/gim);
-        const runtime = stageName
-            ? stages.find((stage) => stage.includes(`AS ${stageName}\n`))
-            : stages.at(-1);
-        assert.ok(runtime, `${relativePath}: ${stageName} stage must exist`);
-
-        for (const command of ["chgrp -R 0", "chmod -R g=u"]) {
-            const line = runtime
-                .split("\n")
-                .find((candidate) => candidate.includes(command));
-            const targets = line?.split(/\s+/) ?? [];
-            for (const writablePath of paths) {
-                assert.ok(
-                    targets.includes(writablePath),
-                    `${relativePath}: '${command}' must cover ${writablePath}, or a UID other than 1000 cannot write it`,
-                );
-            }
-        }
-    }
-});
-
 test("4. ytmusic-streamer has no world-writable token directory", () => {
     const relativePath = "services/ytmusic-streamer/Dockerfile";
     const dockerfile = readRepoFile(relativePath);

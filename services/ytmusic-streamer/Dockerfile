@@ -68,6 +68,12 @@ ENV PYTHONDONTWRITEBYTECODE=1
 ENV HOME=/tmp
 ENV XDG_CACHE_HOME=/tmp/.cache
 
+# Fail the build when a UID other than 1000 in group 0 cannot write a runtime path.
+USER 1500:0
+RUN test -w /data
+
+USER root
+
 # The entrypoint repairs legacy /data ownership, then drops to
 # SOUNDSPAN_UID:SOUNDSPAN_GID (default 1000:1000, the ytmusic user) via setpriv. Kubernetes deployments still enforce runAsNonRoot/runAsUser 1000
 # through the chart securityContext; there the chown branch is skipped and

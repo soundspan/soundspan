@@ -51,6 +51,10 @@ ENV PYTHONDONTWRITEBYTECODE=1
 ENV HOME=/tmp
 ENV XDG_CACHE_HOME=/tmp/.cache
 
+# Fail the build when a UID other than 1000 in group 0 cannot write a runtime path.
+USER 1500:0
+RUN test -w /data/.tiddl && test -w /tmp/tidal
+
 # Drop to non-root user (compatible with K8s runAsNonRoot / runAsUser: 1000)
 USER 1000
 

@@ -90,6 +90,10 @@ RUN sed -i 's/\r$//' /usr/local/bin/docker-entrypoint.sh && \
 # An arbitrary UID has no passwd entry or home directory.
 ENV HOME=/tmp
 
+# Fail the build when a UID other than 1000 in group 0 cannot write a runtime path.
+USER 1500:0
+RUN test -w /app/.next/cache
+
 USER 1000
 
 EXPOSE 3030

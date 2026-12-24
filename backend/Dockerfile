@@ -86,6 +86,10 @@ RUN mkdir -p /app/cache /app/logs && \
 # An arbitrary UID has no passwd entry or home directory.
 ENV HOME=/tmp
 
+# Fail the build when a UID other than 1000 in group 0 cannot write a runtime path.
+USER 1500:0
+RUN test -w /app/cache && test -w /app/logs
+
 USER 1000
 
 ENTRYPOINT ["/usr/bin/tini", "--"]
@@ -143,6 +147,10 @@ RUN mkdir -p /app/cache/covers /app/cache/transcodes /app/logs && \
 
 # An arbitrary UID has no passwd entry or home directory.
 ENV HOME=/tmp
+
+# Fail the build when a UID other than 1000 in group 0 cannot write a runtime path.
+USER 1500:0
+RUN test -w /app/cache/covers && test -w /app/cache/transcodes && test -w /app/logs
 
 USER 1000
 
