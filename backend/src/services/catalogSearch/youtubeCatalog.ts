@@ -4,8 +4,8 @@ import type { CatalogPage, CatalogPageRequest, CatalogSong } from "./types";
 const YOUTUBE_PAGE_SIZE = 20;
 const YOUTUBE_MAX_PAGE = 5;
 const YOUTUBE_DEADLINE_MS = 20_000;
-// The canonical mapper uses this text when YouTube Music names no artist.
-const NO_ARTIST = "Unknown Artist";
+// The sidecar and the canonical mapper use these texts for a missing artist.
+const NO_ARTIST = new Set(["Unknown", "Unknown Artist"]);
 
 /**
  * Load one page of YouTube Music songs. YouTube Music has no offset, so a later
@@ -31,7 +31,7 @@ export async function loadYouTubeSongs({
         page * YOUTUBE_PAGE_SIZE,
     );
     const items = rows
-        .filter((song) => song.artistName !== NO_ARTIST)
+        .filter((song) => !NO_ARTIST.has(song.artistName))
         .map((song): CatalogSong => ({
             provider: "youtube",
             id: `youtube:${song.providerTrackId}`,

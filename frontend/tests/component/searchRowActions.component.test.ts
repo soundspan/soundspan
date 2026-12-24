@@ -25,6 +25,7 @@ const state = {
     tidalMatches: [] as Array<{
         id: number;
         title: string;
+        version?: string;
         artist: string;
         duration: number;
     } | null>,
@@ -430,7 +431,9 @@ test("another listener on this device gets matches of their own", async () => {
 });
 
 test("the preferred service is asked for a song that only the other one listed", async () => {
-    state.tidalMatches = [{ id: 31, title: "", artist: "", duration: 9 }];
+    state.tidalMatches = [
+        { id: 31, title: "Preferred Song", artist: "Artist", duration: 9 },
+    ];
     const { DiscoverTracksList } =
         await import("../../features/search/components/DiscoverTracksList");
     const { container, unmount } = await render(
@@ -458,6 +461,73 @@ test("the preferred service is asked for a song that only the other one listed",
     });
     const played = state.played[0].tracks[0] as Record<string, unknown>;
     assert.equal(played.tidalTrackId, 31);
+    unmount();
+});
+
+test("a match never swaps in another version of a song", async () => {
+    state.userId = "version-listener";
+    const live = {
+        id: 41,
+        title: "Versioned Song",
+        version: "Live",
+        artist: "Artist",
+        duration: 200,
+    };
+    state.tidalMatches = [live, { ...live, id: 42 }];
+    const { DiscoverTracksList } =
+        await import("../../features/search/components/DiscoverTracksList");
+    const { container, unmount } = await render(
+        React.createElement(DiscoverTracksList, {
+            tracks: [
+                {
+                    type: "track" as const,
+                    name: "Versioned Song",
+                    artist: "Artist",
+                },
+                {
+                    type: "track" as const,
+                    name: "Versioned Song (Live)",
+                    artist: "Artist",
+                },
+            ],
+        }),
+    );
+
+    const labels = [...container.querySelectorAll('[role="button"]')].map(
+        (row) => row.getAttribute("aria-label"),
+    );
+    assert.deepEqual(labels, [
+        "Go to Artist",
+        "Play Versioned Song (Live) by Artist",
+    ]);
+    unmount();
+});
+
+test("a known recording gives way only to the same recording", async () => {
+    state.tidalMatches = [
+        { id: 51, title: "Other Song", artist: "Artist", duration: 200 },
+    ];
+    const { DiscoverTracksList } =
+        await import("../../features/search/components/DiscoverTracksList");
+    const { container, unmount } = await render(
+        React.createElement(DiscoverTracksList, {
+            tracks: [
+                {
+                    type: "track" as const,
+                    name: "Known Song",
+                    artist: "Artist",
+                    durationSec: 200,
+                    youtubeVideoId: "v51",
+                },
+            ],
+        }),
+    );
+
+    await React.act(async () => {
+        (container.querySelector('[role="button"]') as HTMLElement).click();
+    });
+    const played = state.played[0].tracks[0] as Record<string, unknown>;
+    assert.equal(played.youtubeVideoId, "v51");
     unmount();
 });
 

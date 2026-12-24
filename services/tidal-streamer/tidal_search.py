@@ -183,6 +183,7 @@ async def _run_batch_search_query(
                 "artist": track.artists[0].name if track.artists else "Unknown",
                 "duration": track.duration,
                 "isrc": track.isrc,
+                "version": getattr(track, "version", None),
             }
             for track in results.tracks.items[: query.limit]
         ]

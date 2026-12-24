@@ -200,6 +200,21 @@ test("a row on screen stays when a slower catalog adds its length", () => {
     assert.deepEqual(shown([later]), []);
 });
 
+test("one exact copy makes a joined row an exact match", () => {
+    const rows = mergeCatalogSongs(
+        [
+            arrival("deezer", [
+                song("deezer", "Other"),
+                song("deezer", "Heroes - 2017 Remaster"),
+            ]),
+            arrival("tidal", [song("tidal", "Other"), song("tidal", "Heroes")]),
+        ],
+        "heroes",
+    );
+
+    assert.deepEqual(names(rows), ["Heroes - 2017 Remaster", "Other"]);
+});
+
 test("a catalog that repeats a song does not push it up", () => {
     const rows = mergeCatalogSongs(
         [
