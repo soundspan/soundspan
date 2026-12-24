@@ -172,10 +172,12 @@ function sameTitled(
     candidates: readonly RemoteAlbumMbidCandidate[],
     readTitle = (title: string) => title,
 ): RemoteAlbumMbidCandidate[] {
-    // Titles such as "?" have no letters, so compare them as written.
-    const keyOf = (title: string) =>
-        exactKey(withFixedDates(readTitle(title))) ??
-        title.trim().toLowerCase();
+    const keyOf = (title: string) => {
+        const key = exactKey(withFixedDates(readTitle(title))) ?? "";
+        const name = withoutAlbumEditions(title);
+        // Names such as "?" have no letters, so compare them as written.
+        return exactKey(name) ? key : `${name} ${key}`;
+    };
     const wanted = keyOf(albumTitle);
     return candidates.filter(
         ({ artistMatches, rgMbid, title }) =>

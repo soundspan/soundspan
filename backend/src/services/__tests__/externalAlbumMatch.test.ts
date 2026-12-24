@@ -212,9 +212,17 @@ describe("matchExternalAlbum", () => {
             group("!", "XXXTENTACION", OTHER_RG),
         ]);
 
+        for (const title of ["?", "? (Deluxe)"])
+            await expect(
+                matchExternalAlbum({ title, artist: "XXXTENTACION" }),
+            ).resolves.toMatchObject({ rgMbid: RG });
+
+        mockSearchReleaseGroups.mockResolvedValue([
+            group("! (Deluxe)", "XXXTENTACION"),
+        ]);
         await expect(
-            matchExternalAlbum({ title: "?", artist: "XXXTENTACION" }),
-        ).resolves.toMatchObject({ rgMbid: RG });
+            matchExternalAlbum({ title: "? (Deluxe)", artist: "XXXTENTACION" }),
+        ).resolves.toBeNull();
     });
 
     it("matches a single", async () => {
