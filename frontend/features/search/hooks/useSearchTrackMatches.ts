@@ -7,7 +7,7 @@ import {
     type SearchProviderMatch,
     searchMatchStore,
 } from "@/lib/searchMatchStore";
-import { isSameSong, isSameVersion, sharesArtist } from "../songIdentity";
+import { isSameSong } from "../songIdentity";
 
 /** One external search row to match against the streaming providers. */
 export interface SearchMatchTarget {
@@ -21,8 +21,6 @@ export interface SearchMatchTarget {
     isrc?: string;
     /** Services to ask, in order. The first one with the song wins. */
     services: readonly StreamingService[];
-    /** True when the song already plays from another service. */
-    isPlayable: boolean;
 }
 
 type Matches = Map<string, SearchProviderMatch>;
@@ -62,13 +60,14 @@ function cacheKey(target: SearchMatchTarget, userId: string): string {
 /** Matches keep the position of their target. */
 type MatchList = (SearchProviderMatch | null)[];
 
-interface FoundSong {
-    title: string;
-    artist?: string;
-    duration?: number;
-}
-
-function isSameRecording(target: SearchMatchTarget, found: FoundSong): boolean {
+/**
+ * Check what a service found. The server matches loosely, so accept only the
+ * same recording: another version or artist must never play in its place.
+ */
+function isRightSong(
+    target: SearchMatchTarget,
+    found: { title: string; artist?: string; duration?: number },
+): boolean {
     return (
         found.artist !== undefined &&
         isSameSong(
@@ -80,27 +79,6 @@ function isSameRecording(target: SearchMatchTarget, found: FoundSong): boolean {
             },
         )
     );
-}
-
-/**
- * Accept what a service found. The server matches loosely, so refuse another
- * version or another artist. A song that already plays needs the same recording.
- */
-function acceptMatch(
-    target: SearchMatchTarget,
-    found: FoundSong,
-    match: SearchProviderMatch,
-): SearchProviderMatch | null {
-    if (
-        isSameVersion(target.title, found.title) &&
-        isSameRecording(target, found)
-    )
-        return { ...match, duration: found.duration, isSameRecording: true };
-    if (target.isPlayable || !isSameVersion(target.title, found.title))
-        return null;
-    return found.artist && !sharesArtist(target.artist, found.artist)
-        ? null
-        : { ...match, duration: found.duration };
 }
 
 async function matchViaTidal(targets: SearchMatchTarget[]): Promise<MatchList> {
@@ -115,13 +93,11 @@ async function matchViaTidal(targets: SearchMatchTarget[]): Promise<MatchList> {
     return targets.map((target, index) => {
         const match = matches[index];
         if (!match) return null;
-        const { id: tidalTrackId, version } = match;
+        const { id: tidalTrackId, duration, version } = match;
         const title = version ? `${match.title} (${version})` : match.title;
-        return acceptMatch(
-            target,
-            { ...match, title },
-            { source: "tidal", tidalTrackId },
-        );
+        return isRightSong(target, { ...match, title })
+            ? { source: "tidal", tidalTrackId, duration }
+            : null;
     });
 }
 
@@ -139,11 +115,13 @@ async function matchViaYtMusic(
     );
     return targets.map((target, index) => {
         const match = matches[index];
-        if (!match?.videoId) return null;
-        return acceptMatch(target, match, {
-            source: "youtube",
-            youtubeVideoId: match.videoId,
-        });
+        return match?.videoId && isRightSong(target, match)
+            ? {
+                  source: "youtube",
+                  youtubeVideoId: match.videoId,
+                  duration: match.duration,
+              }
+            : null;
     });
 }
 

@@ -4,8 +4,6 @@ export interface SearchProviderMatch {
     tidalTrackId?: number;
     youtubeVideoId?: string;
     duration?: number;
-    /** True when title, artist and length agree. Playing accepts less. */
-    isSameRecording?: boolean;
 }
 
 interface StoredMatch {

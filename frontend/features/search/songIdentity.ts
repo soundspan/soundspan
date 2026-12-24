@@ -95,39 +95,10 @@ function isSameArtist(a: SongFacts, b: SongFacts): boolean {
     );
 }
 
-/** Parts of a title after the song name, in brackets or behind a dash. */
-function qualifiers(title: string): string[] {
-    const inBrackets = [...title.matchAll(/[([]([^()[\]]*)[)\]]/g)].map(
-        ([, inner]) => inner,
-    );
-    const dash = title.lastIndexOf(" - ");
-    return dash > 0 ? [...inBrackets, title.slice(dash + 3)] : inBrackets;
-}
-
-/** Name the version of a song. Each remix or edit is a version of its own. */
-function versionKey(title: string): string {
-    const parts = qualifiers(title).filter((part) => OTHER_VERSION.test(part));
-    const keys = parts.map((part) =>
-        /\b(?:remix|mix|edit)\b/i.test(part)
-            ? foldText(part)
-            : (OTHER_VERSION.exec(part)?.[0].toLowerCase() ?? ""),
-    );
-    return [...new Set(keys)].sort().join();
-}
-
-/** Report whether two titles name the same version of a song. */
-export function isSameVersion(first: string, second: string): boolean {
-    return versionKey(first) === versionKey(second);
-}
-
-/** Report whether two credits share an artist. They can list different guests. */
-export function sharesArtist(first: string, second: string): boolean {
-    const [a, b] = [foldText(first), foldText(second)];
-    return (
-        a.includes(b) ||
-        b.includes(a) ||
-        firstArtist(first) === firstArtist(second)
-    );
+/** Report whether a title names a version, such as "(Live)" or "- Remix". */
+export function namesVersion(title: string): boolean {
+    const labels = title.split(/ - |[([]/).slice(1);
+    return labels.some((label) => OTHER_VERSION.test(label));
 }
 
 /** Report whether two rows name one recording. Live versions stay separate. */

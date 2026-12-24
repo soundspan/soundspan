@@ -21,19 +21,17 @@ export function albumAcquisitionKind(
 
 /**
  * Pick the single-song download for a viewer who may start one. TIDAL comes
- * first, because its files can be lossless. A text match counts only when it is
- * surely the same recording, because a wrong file would stay in the library.
+ * first, because its files can be lossless.
  */
 export function songDownload(
     track: DiscoverResult,
     match: SearchProviderMatch | null,
     policy: RemoteTrackAcquisitionPolicy,
 ): SongDownload | null {
-    const sure = match?.isSameRecording ? match : null;
-    const tidalTrackId = track.tidalTrackId ?? sure?.tidalTrackId;
+    const tidalTrackId = track.tidalTrackId ?? match?.tidalTrackId;
     if (policy.tidalDownloadsEnabled && tidalTrackId)
         return { kind: "download-tidal", tidalTrackId, title: track.name };
-    const videoId = track.youtubeVideoId ?? sure?.youtubeVideoId;
+    const videoId = track.youtubeVideoId ?? match?.youtubeVideoId;
     if (policy.downloadsEnabled && videoId)
         return { kind: "download-youtube", videoId, title: track.name };
     return null;

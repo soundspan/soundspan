@@ -8,7 +8,7 @@ import {
     albumAcquisitionKind,
     type SongDownload,
 } from "../externalAcquisition";
-import { isSameVersion } from "../songIdentity";
+import { namesVersion } from "../songIdentity";
 import type { DiscoverResult } from "../types";
 
 interface NamedAlbum {
@@ -72,7 +72,7 @@ async function matchAlbum(album: NamedAlbum): Promise<FoundAlbum> {
 async function matchSongAlbum(track: DiscoverResult): Promise<FoundAlbum> {
     const artist = track.artist ?? "";
     if (track.album) return matchAlbum({ artist, title: track.album });
-    if (!isSameVersion(track.name, "")) throw new UncertainAlbumError();
+    if (namesVersion(track.name)) throw new UncertainAlbumError();
     const { albumTitle } = await api.getTrackAlbum(artist, track.name);
     return matchAlbum({ artist, title: albumTitle });
 }

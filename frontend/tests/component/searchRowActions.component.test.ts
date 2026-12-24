@@ -100,9 +100,18 @@ mock.module("@/lib/api", {
                 state.matchRequests.push("tidal");
                 return { matches: state.tidalMatches };
             },
-            matchYtMusicBatch: async () => {
+            matchYtMusicBatch: async (
+                tracks: { title: string; artist: string }[],
+            ) => {
                 state.matchRequests.push("ytmusic");
-                return { matches: [{ videoId: "v9", title: "", duration: 9 }] };
+                return {
+                    matches: tracks.map(({ title, artist }) => ({
+                        videoId: "v9",
+                        title,
+                        artist,
+                        duration: 9,
+                    })),
+                };
             },
         },
     },
@@ -415,7 +424,9 @@ test("another listener on this device gets matches of their own", async () => {
                 ],
             }),
         );
-    state.tidalMatches = [{ id: 8, title: "", artist: "", duration: 1 }];
+    state.tidalMatches = [
+        { id: 8, title: "Private Match", artist: "Artist", duration: 1 },
+    ];
     const first = await show();
     assert.ok(first.container.querySelector('[aria-label^="Play "]'));
     first.unmount();
@@ -577,7 +588,9 @@ test("a failed status check does not mark a song as unplayable", async () => {
     assert.deepEqual(state.matchRequests, []);
 
     state.tidalStatusFails = false;
-    state.tidalMatches = [{ id: 4, title: "", artist: "", duration: 1 }];
+    state.tidalMatches = [
+        { id: 4, title: "Outage Song", artist: "Artist", duration: 1 },
+    ];
     const { container, unmount } = await show();
     assert.ok(container.querySelector('[aria-label^="Play Outage Song"]'));
     unmount();

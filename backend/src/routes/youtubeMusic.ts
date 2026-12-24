@@ -1194,7 +1194,8 @@ router.post(
                         await trackMappingService.upsertTrackYtMusic({
                             videoId: match.videoId,
                             title: match.title,
-                            artist: inputTrack.artist,
+                            // The match can be a cover. Keep its own artist.
+                            artist: match.artist ?? inputTrack.artist,
                             album: inputTrack.albumTitle || "",
                             duration: match.duration,
                         });
