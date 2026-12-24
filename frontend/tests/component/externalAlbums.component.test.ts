@@ -246,10 +246,8 @@ test("a double click asks and requests once", async () => {
     assert.equal(state.acquired.length, 1);
 });
 
-test("two songs of one album are looked up apart and add it once", async () => {
-    const answer = holdLookups();
-    let finish = () => {};
-    state.acquiring = new Promise((resolve) => (finish = resolve));
+/** Give a test the actions of the hook without any page around them. */
+async function showActions() {
     const { useExternalAlbums } =
         await import("../../features/search/hooks/useExternalAlbums");
     let actions!: ReturnType<typeof useExternalAlbums>;
@@ -263,6 +261,14 @@ test("two songs of one album are looked up apart and add it once", async () => {
     const { createRoot } = await import("react-dom/client");
     const root = createRoot(document.createElement("div"));
     await React.act(async () => root.render(React.createElement(Probe)));
+    return { actions, close: () => React.act(async () => root.unmount()) };
+}
+
+test("two songs of one album are looked up apart and add it once", async () => {
+    const answer = holdLookups();
+    let finish = () => {};
+    state.acquiring = new Promise((resolve) => (finish = resolve));
+    const { actions, close } = await showActions();
     const added = ["One", "Two"].map((track) =>
         actions.addAlbum({ artist: "Artist", title: "Record", track }),
     );
@@ -274,7 +280,36 @@ test("two songs of one album are looked up apart and add it once", async () => {
     finish();
     state.acquiring = Promise.resolve();
     await React.act(async () => void (await Promise.all(added)));
-    await React.act(async () => root.unmount());
+    await close();
+});
+
+test("one row starts one download, also when the service changes between clicks", async () => {
+    let finish = () => {};
+    state.acquiring = new Promise((resolve) => (finish = resolve));
+    const { actions, close } = await showActions();
+    const title = "Song";
+    const clicks = [
+        actions.addSong(
+            { kind: "download-youtube", videoId: "v1", title },
+            "row",
+        ),
+        actions.addSong(
+            { kind: "download-tidal", tidalTrackId: 7, title },
+            "row",
+        ),
+        actions.addSong(
+            { kind: "download-tidal", tidalTrackId: 8, title },
+            "other",
+        ),
+    ];
+    assert.deepEqual(
+        state.acquired.map(({ kind }) => kind),
+        ["download-youtube", "download-tidal"],
+    );
+    finish();
+    state.acquiring = Promise.resolve();
+    await React.act(async () => void (await Promise.all(clicks)));
+    await close();
 });
 
 test("an outage is not reported as a missing album", async () => {

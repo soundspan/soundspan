@@ -120,7 +120,8 @@ export const DiscoverTrackRow = memo(function DiscoverTrackRow({
                     showAddToPlaylist={playable}
                     showMatchVibe={false}
                     showVibeMap={false}
-                    extraItemsBefore={
+                    // Last, because a late match can still add an action.
+                    extraItemsAfter={
                         <ExternalSongActions track={track} match={match} />
                     }
                 />

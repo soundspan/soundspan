@@ -49,7 +49,7 @@ export function ExternalSongActions({
                 <TrackMenuButton
                     onClick={(e) => {
                         e.stopPropagation();
-                        void addSong(song);
+                        void addSong(song, `${artist}:${track.name}`);
                     }}
                     icon={<Download className="h-4 w-4" />}
                     label="Add song to library"

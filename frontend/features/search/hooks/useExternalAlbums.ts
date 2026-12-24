@@ -139,8 +139,11 @@ export function useExternalAlbums(search = "") {
         [addFound],
     );
     const addSong = useCallback(
-        (song: SongDownload) =>
-            runOnce(adding, songKey(song), () => acquire(song)),
+        (song: SongDownload, row: string) =>
+            // The preferred service can answer between two clicks on one row.
+            runOnce(adding, `row:${row}`, () =>
+                runOnce(adding, songKey(song), () => acquire(song)),
+            ),
         [acquire],
     );
 
