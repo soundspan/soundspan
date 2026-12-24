@@ -19,6 +19,8 @@ const GUEST_CREDIT = /\s*[([](?:feat|ft|featuring)\b[^()[\]]*[)\]]/gi;
 // A label is a part in brackets or after a dash. Other words are the song name.
 const LABEL = /\s*[([]([^()[\]]*)[)\]]|\s-\s+(.+)$/g;
 const CLEAN_LABEL = /(?:[([]|\s-\s)[^()[\]]*\bclean\b/i;
+// A clean label beside a guest, but not a guest such as Clean Bandit.
+const CLEAN_BESIDE_GUEST = /\bclean version\b|[-,]\s*clean\s*[)\]]$/i;
 // Words of a live label that name no place or date.
 const FILLER = new Set(["a", "at", "from", "in", "on", "the", "version"]);
 
@@ -29,7 +31,9 @@ function versionWords(text: string): string[] {
 /** Drop guest credits, except one that also names a version. */
 function withoutGuests(title: string): string {
     return title.replace(GUEST_CREDIT, (credit) =>
-        versionWords(credit).length > 0 ? credit : "",
+        versionWords(credit).length > 0 || CLEAN_BESIDE_GUEST.test(credit)
+            ? credit
+            : "",
     );
 }
 
@@ -70,17 +74,41 @@ function detailWords(text: string): string[] {
     return normalizeForFuzzyMatch(spaced).split(" ").filter(Boolean);
 }
 
+/** The place in a live label or comment field, without dates and versions. */
+function placeOf(text: string): string {
+    return detailWords(text)
+        .filter((word) => !FILLER.has(word) && !/^\d+$/.test(word))
+        .filter((word) => versionWords(word).length === 0)
+        .join(" ");
+}
+
+/** Report whether a comment names a place as one field or as fields in a row. */
+function namesPlace(comment: string, place: string): boolean {
+    const fields = comment.split(/[,:;]/).map(placeOf).filter(Boolean);
+    return fields.some((_field, start) =>
+        fields.some(
+            (_end, end) => fields.slice(start, end + 1).join(" ") === place,
+        ),
+    );
+}
+
 /** Report whether a comment confirms every detail of a live label. */
 function confirmsLiveLabel(label: string, comment: string): boolean {
     // A label can name the whole date or only its year.
     const confirmed = new Set([
         ...detailWords(comment),
         ...detailWords(datesToYears(comment)),
+        ...versionWords(comment),
     ]);
-    const details = detailWords(label);
+    const facts = [
+        ...versionWords(label),
+        ...detailWords(label).filter((word) => /^\d+$/.test(word)),
+    ];
+    const place = placeOf(label);
     return (
-        details.includes("live") &&
-        details.every((word) => FILLER.has(word) || confirmed.has(word))
+        facts.includes("live") &&
+        facts.every((fact) => confirmed.has(fact)) &&
+        (place === "" || namesPlace(comment, place))
     );
 }
 

@@ -23,7 +23,7 @@ const pages = {
     hasMore: false,
     isLoadingMore: false,
     loadMore: () => undefined,
-    failedProviders: [],
+    failedProviders: [] as "deezer"[],
 };
 const state = {
     policy: {
@@ -89,7 +89,7 @@ beforeEach(() => {
         list.length = 0;
 });
 
-async function showAlbums(albums = [album]) {
+async function showAlbums(albums = [album], shownPages = pages) {
     const { createRoot } = await import("react-dom/client");
     const { CatalogAlbums } =
         await import("../../features/search/components/CatalogAlbums");
@@ -101,7 +101,7 @@ async function showAlbums(albums = [album]) {
                 React.createElement(CatalogAlbums, {
                     query,
                     albums,
-                    pages,
+                    pages: shownPages,
                     showAll: false,
                     showAllHref: "/search",
                 }),
@@ -191,6 +191,16 @@ test("an album without a certain match, or one that is owned, is never requested
     await click(add);
     assert.match(state.toasts[1], /already in the library/);
     assert.deepEqual(state.acquired, []);
+});
+
+test("the preview names a failed catalog when it has no albums", async () => {
+    const failed = await showAlbums([], {
+        ...pages,
+        failedProviders: ["deezer"],
+    });
+    assert.match(failed.container.textContent ?? "", /Deezer/);
+    const empty = await showAlbums([]);
+    assert.equal(empty.container.textContent, "");
 });
 
 test("no album opens after the listener left or searched again", async () => {

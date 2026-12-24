@@ -31,8 +31,10 @@ export function CatalogAlbums({
     const canLoad =
         showAll && pages.hasMore && !pages.isLoadingMore && !pages.isHolding;
     const end = useLoadMoreOnScroll(canLoad, albums.length, pages.loadMore);
-    if (albums.length === 0 && !(showAll && hasCatalogActivity(pages)))
-        return null;
+    const hasNews = showAll
+        ? hasCatalogActivity(pages)
+        : pages.failedProviders.length > 0;
+    if (albums.length === 0 && !hasNews) return null;
 
     const hasMoreToShow =
         !showAll && (albums.length > PREVIEW_ALBUMS || pages.hasMore);
@@ -60,11 +62,9 @@ export function CatalogAlbums({
                     />
                 ))}
             </div>
-            {showAll && (
-                <>
-                    <div ref={end} />
-                    <CatalogStatus pages={pages} what="albums" />
-                </>
+            {showAll && <div ref={end} />}
+            {(showAll || albums.length === 0) && (
+                <CatalogStatus pages={pages} what="albums" />
             )}
         </section>
     );

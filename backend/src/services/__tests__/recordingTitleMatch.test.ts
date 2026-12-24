@@ -27,6 +27,14 @@ describe("isWantedRecording", () => {
         ["Hurt (Clean)", recording("Hurt", "clean")],
         ["Hurt (Clean Version Remastered)", recording("Hurt", "clean")],
         ["Hurt (feat. Clean Bandit)", recording("Hurt")],
+        [
+            "Hurt (feat. B - Clean Version)",
+            recording("Hurt (feat. B - Clean Version)"),
+        ],
+        [
+            "Hurt (Live at the Forum, Omaha)",
+            recording("Hurt", "live, 1995-02-18: The Forum, Omaha, NE"),
+        ],
         ["Hurt (Live 2/3/1995)", recording("Hurt (Live 02/03/1995)")],
         ["Hurt (Clean Version)", recording("Hurt (clean)")],
         ["Come Clean", recording("Come Clean")],
@@ -53,6 +61,12 @@ describe("isWantedRecording", () => {
         ["Hurt (Live 1995-2-3)", recording("Hurt", "live, 1995-3-2")],
         ["Hurt (Live 1995-1-12)", recording("Hurt (Live 1995-11-2)")],
         ["Hurt (Clean)", recording("Hurt", "explicit")],
+        ["Hurt (feat. B - Clean Version)", recording("Hurt [Explicit]")],
+        ["Hurt [Explicit]", recording("Hurt (feat. B - Clean Version)")],
+        [
+            "Hurt (Live in York)",
+            recording("Hurt", "live, 1995-02-18: New York, NY"),
+        ],
         ["Hurt (Clean Version Remastered)", recording("Hurt", "explicit")],
         ["Hurt", recording("Hurt (Remastered Clean Version)")],
         ["Hurt (Live 1/12/1995)", recording("Hurt (Live 11/2/1995)")],
