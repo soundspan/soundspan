@@ -65,7 +65,10 @@ export const queryKeys = {
 
     // Recommendations
     recommendationsAll: () => ["recommendations"] as const,
-    recommendations: (limit?: number) => ["recommendations", limit] as const,
+    forYou: () => ["recommendations", "for-you"] as const,
+    recommendations: (limit?: number) =>
+        ["recommendations", "for-you", limit] as const,
+    suggestionImage: (id: string) => ["recommendations", "image", id] as const,
     similarArtists: (seedArtistId: string, limit?: number) =>
         ["recommendations", "artists", seedArtistId, limit] as const,
     similarAlbums: (seedAlbumId: string, limit?: number) =>

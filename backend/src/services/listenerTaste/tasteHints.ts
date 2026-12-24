@@ -99,7 +99,8 @@ export function selectableTrackWhere(
     };
 }
 
-async function loadDislikedTrackIds(
+/** Library track ids whose latest signal from the listener is a dislike. */
+export async function loadDislikedTrackIds(
     client: RadioSelectionClient,
     userId: string,
 ): Promise<string[]> {

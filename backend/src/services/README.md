@@ -42,6 +42,14 @@ WARNING: Do not feed the hints to Discover Weekly or to any other path that can 
 
 `tastePolicy.ts`, `tasteSelection.ts`, `preferencePlan.ts` and `pickerPages.ts` hold the pure rules. The genre catalog reads the same fields that the genre station matches, so each offered genre selects tracks.
 
+`tasteProfile.ts` answers which artists steer a listener's suggestions. `loadTasteProfile(userId)` weighs plays and likes from every source, dislikes and saved picks per artist, and also returns every artist the listener already knows. The rules are in `tasteProfilePolicy.ts`.
+
+## Artist suggestions
+
+`backend/src/services/listenerDiscovery/artistSuggestions.ts` serves Recommended For You. The first read of a UTC day draws the shelf from the similar artists stored in `Artist.similarArtistsJson` and keeps it in `ListenerSuggestion`. `suggestionPolicy.ts` holds the pure scoring, resting and drawing rules.
+
+Reading a shelf never contacts a provider. The worker job in `backend/src/workers/processors/listenerSuggestionsProcessor.ts` runs every six hours for listeners who played something in the last 30 days. It refreshes similar artists, draws the shelf and looks up pictures, for at most ten minutes. Only the picture route looks up a picture that is still missing.
+
 ## Personal station
 
 `backend/src/services/personalStation/personalStation.ts` serves the next batch. `stationPool.ts` coordinates the reads in `stationLibrary.ts`, `stationProviders.ts`, `stationHistory.ts`, `stationDislikes.ts` and `recordingLinks.ts`. `stationRanker.ts`, `stationBaseline.ts`, `stationCandidates.ts` and `recordingIdentity.ts` are pure. [The design](../../../docs/designs/personal-station.md) lists the pool, the ranking, the relaxation order and the rollout thresholds.
@@ -189,6 +197,7 @@ WARNING: Station pools are private to one listener. Do not store them in `librar
 | `backend/src/services/lidarr/lidarrReconciliation.ts` | Queue and downloaded-album reconciliation snapshots |
 | `backend/src/services/lidarr/lidarrReleaseGrab.ts` | Lidarr album monitoring, search, and edition fallback acquisition |
 | `backend/src/services/lidarr/lidarrTagService.ts` | Lidarr discovery-tag lifecycle and artist tagging |
+| `backend/src/services/listenerDiscovery/` | [Artist suggestions](#artist-suggestions) outside the library |
 | `backend/src/services/listenerTaste/` | Private artist and genre choices: storage, pickers, preview, and [recommendation hints](#listener-taste) |
 | `backend/src/services/listeningStatistics/index.ts` | Private play statistics for one listener, from one repeatable-read snapshot |
 | `backend/src/services/listeningStatistics/catalogLinks.ts` | Pure choice of rows to load, copies and links behind the recording catalog |

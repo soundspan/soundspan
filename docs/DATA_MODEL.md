@@ -295,11 +295,12 @@ password and no other linked identity.
 | `ListenerTasteProfile`               | Taste setup status per user. Every account-creation path writes a `PENDING` row with the user. No row means an existing listener who is never prompted |
 | `ListenerArtistPreference`           | Saved artist choice with `position`. `artistId` becomes null when the artist row is deleted. The `artistMbid` and `artistName` snapshots then find the artist again by MBID, or by one matching normalized name. Unique by user and artist |
 | `ListenerGenrePreference`            | Saved genre choice: case-folded `genre`, display `label` and `position`. Unique by user and genre |
+| `ListenerSuggestion`                 | Artist suggested to one listener in Recommended For You. The rows whose `shelfDay` is the current UTC day are that day's shelf, ordered by `position`. `shownOn` is the last day on which the listener received the artist, which then rests. `hiddenAt` marks an artist the listener is not interested in. `artistKey` is the normalized name, because a suggested artist needs no `Artist` row. Unique by user and artist key. The worker removes rows that are not hidden 90 days after their last shelf |
 | `PersonalStationSettings`            | Personal station tuning per user: `familiarity` 0 to 100, `energy` 0 to 100 or null for any energy, and `sources`. No row means 50, any energy and `LIBRARY`. Deleted with the user |
 
 The listener taste rows are private starting hints. Only the owning listener can read them. The taste
 service lowers their weight from 1 with no history to 0 at 50 distinct played tracks. They feed
-previews, Favorites radio before the first play on any source, missing Recommended For You seeds and the personal station. They
+previews, Favorites radio before the first play on any source, Recommended For You and the personal station. They
 never feed Discover Weekly or another path that can acquire music.
 
 ### Content & Media

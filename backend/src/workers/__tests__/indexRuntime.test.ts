@@ -211,6 +211,12 @@ function mockMaintenanceProcessors() {
         reaped: 0,
         remaining: 0,
     }));
+    const processListenerSuggestions = jest.fn(async () => ({
+        skipped: false,
+        listeners: 0,
+        prepared: 0,
+        changed: 0,
+    }));
     const registerRecoveryJobs = jest.fn(async () => undefined);
     jest.doMock("../processors/trackRemovalPurgeProcessor", () => ({
         TRACK_REMOVAL_PURGE_JOB_NAME: "track-removal-purge",
@@ -225,6 +231,9 @@ function mockMaintenanceProcessors() {
     }));
     jest.doMock("../processors/catalogRetentionProcessor", () => ({
         processCatalogRetention,
+    }));
+    jest.doMock("../processors/listenerSuggestionsProcessor", () => ({
+        processListenerSuggestions,
     }));
     jest.doMock("../../services/genericImportJobRunner", () => ({
         RUN_JOB_NAME: "generic-import-run",
@@ -647,6 +656,16 @@ describe("workers runtime behavior", () => {
             {
                 jobId: "scheduler:catalog-retention:repeat",
                 repeat: { every: 60 * 60_000 },
+                removeOnComplete: true,
+                removeOnFail: 10,
+            },
+        );
+        expect(mocks.schedulerMaintenanceQueue.add).toHaveBeenCalledWith(
+            "listener-suggestions",
+            { mode: "repeat" },
+            {
+                jobId: "scheduler:listener-suggestions:repeat",
+                repeat: { every: 6 * 60 * 60_000 },
                 removeOnComplete: true,
                 removeOnFail: 10,
             },

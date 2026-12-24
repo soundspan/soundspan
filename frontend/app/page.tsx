@@ -15,6 +15,7 @@ import { ContinueFromDeviceRow } from "@/features/home/components/ContinueFromDe
 import { ContinueListening } from "@/features/home/components/ContinueListening";
 import { ArtistsGrid } from "@/features/home/components/ArtistsGrid";
 import { PopularArtistsGrid } from "@/features/home/components/PopularArtistsGrid";
+import { RecommendedArtistsGrid } from "@/features/home/components/RecommendedArtistsGrid";
 import { FeaturedPlaylistsGrid } from "@/features/home/components/FeaturedPlaylistsGrid";
 import { PodcastsGrid } from "@/features/home/components/PodcastsGrid";
 import { AudiobooksGrid } from "@/features/home/components/AudiobooksGrid";
@@ -187,12 +188,8 @@ export default function HomePage() {
                     {/* Recommended For You */}
                     {recommended.length > 0 && (
                         <section>
-                            <SectionHeader
-                                title="Recommended For You"
-                                showAllHref="/discover"
-                                badge="Last.fm"
-                            />
-                            <ArtistsGrid artists={recommended} />
+                            <SectionHeader title="Recommended For You" />
+                            <RecommendedArtistsGrid artists={recommended} />
                         </section>
                     )}
 

@@ -32,11 +32,6 @@ export function tasteHintWeight(distinctPlayedTracks: number): number {
     return Math.min(1, Math.max(0, remaining));
 }
 
-/** Open recommendation seeds that saved artists may fill at this weight. */
-export function tasteSeedSlots(openSlots: number, weight: number): number {
-    return Math.round(openSlots * weight);
-}
-
 /** A saved artist row with the snapshot taken when the listener chose it. */
 export interface SavedArtistRow {
     id: string;
