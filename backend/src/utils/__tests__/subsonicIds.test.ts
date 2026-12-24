@@ -1,4 +1,9 @@
-import { parseSubsonicId, SubsonicIdError, toSubsonicId } from "../subsonicIds";
+import {
+    isPodcastEpisodeId,
+    parseSubsonicId,
+    SubsonicIdError,
+    toSubsonicId,
+} from "../subsonicIds";
 
 describe("subsonicIds", () => {
     it("formats IDs with deterministic prefixes", () => {
@@ -41,5 +46,30 @@ describe("subsonicIds", () => {
 
     it("requires expected type for unprefixed IDs", () => {
         expect(() => parseSubsonicId("raw-id")).toThrow(SubsonicIdError);
+    });
+
+    it.each([
+        ["podcast", "pc-show"],
+        ["podcastEpisode", "pe-show"],
+    ] as const)("round-trips %s IDs", (type, id) => {
+        expect(toSubsonicId(type, "show")).toBe(id);
+        expect(parseSubsonicId(id)).toEqual({ type, id: "show" });
+        expect(parseSubsonicId("show", type)).toEqual({ type, id: "show" });
+    });
+
+    it("never reads a podcast ID as a track", () => {
+        expect(() => parseSubsonicId("pe-ep", "track")).toThrow(
+            SubsonicIdError,
+        );
+        expect(() => parseSubsonicId("pc-show", "track")).toThrow(
+            SubsonicIdError,
+        );
+    });
+
+    it("selects episodes only by prefix", () => {
+        expect(isPodcastEpisodeId(" pe-ep ")).toBe(true);
+        expect(isPodcastEpisodeId("ep")).toBe(false);
+        expect(isPodcastEpisodeId("tr-pe-ep")).toBe(false);
+        expect(isPodcastEpisodeId("pc-show")).toBe(false);
     });
 });

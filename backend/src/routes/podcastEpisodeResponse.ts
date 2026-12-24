@@ -2,7 +2,7 @@ import { PodcastMediaError } from "../services/podcastErrors";
 import type { Readable } from "node:stream";
 import type { Response } from "express";
 import { config } from "../config";
-import { classifyPodcastEnclosureMimeType } from "../services/podcastEnclosurePolicy";
+import { episodePlaybackType } from "../services/podcastEnclosurePolicy";
 import type { EpisodeRange } from "../services/podcastMedia";
 import { closeStream } from "../services/remoteProviders/response";
 import { terminateCommittedStream } from "../services/remoteProviders/streamResponse";
@@ -19,20 +19,10 @@ interface EpisodeBody {
     range?: EpisodeRange & { contentRange?: string };
 }
 
-function playbackType(value: string | null) {
-    const fallback = "audio/mpeg";
-    if (!value || /[\r\n]/.test(value)) return fallback;
-    const media = classifyPodcastEnclosureMimeType(value);
-    if (media.kind === "video") return media.mimeType;
-    if (media.kind === "audio" && /^audio\/[a-z0-9.+_-]+$/.test(media.mimeType))
-        return media.mimeType;
-    return fallback;
-}
-
 function writeMediaHeaders(res: Response, body: EpisodeBody) {
     const { range, length } = body;
     const headers = {
-        "Content-Type": playbackType(body.mimeType),
+        "Content-Type": episodePlaybackType(body.mimeType),
         "Accept-Ranges": "bytes",
         "Cache-Control": "private, no-store",
         "X-Content-Type-Options": "nosniff",

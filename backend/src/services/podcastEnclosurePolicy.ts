@@ -47,3 +47,39 @@ export function classifyPodcastEnclosureMimeType(
     }
     return { kind: "unsupported" };
 }
+
+const DEFAULT_PLAYBACK_TYPE = "audio/mpeg";
+
+/** Media type that episode responses declare. Unsafe or unknown values fall back to MP3. */
+export function episodePlaybackType(value: string | null): string {
+    if (!value || /[\r\n]/.test(value)) return DEFAULT_PLAYBACK_TYPE;
+    const media = classifyPodcastEnclosureMimeType(value);
+    if (media.kind === "video") return media.mimeType;
+    if (media.kind === "audio" && /^audio\/[a-z0-9.+_-]+$/.test(media.mimeType))
+        return media.mimeType;
+    return DEFAULT_PLAYBACK_TYPE;
+}
+
+const SUFFIX_BY_PLAYBACK_TYPE = new Map([
+    ["audio/aac", "aac"],
+    ["audio/aacp", "aac"],
+    ["audio/flac", "flac"],
+    ["audio/x-flac", "flac"],
+    ["audio/m4a", "m4a"],
+    ["audio/mp4", "m4a"],
+    ["audio/x-m4a", "m4a"],
+    ["audio/ogg", "ogg"],
+    ["audio/opus", "opus"],
+    ["audio/wav", "wav"],
+    ["audio/x-wav", "wav"],
+    ["audio/webm", "webm"],
+    ["video/m4v", "m4v"],
+    ["video/x-m4v", "m4v"],
+    ["video/mp4", "mp4"],
+    ["video/webm", "webm"],
+]);
+
+/** File suffix that matches the declared playback type. */
+export function episodeFileSuffix(value: string | null): string {
+    return SUFFIX_BY_PLAYBACK_TYPE.get(episodePlaybackType(value)) ?? "mp3";
+}
