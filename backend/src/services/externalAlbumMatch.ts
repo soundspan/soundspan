@@ -1,11 +1,12 @@
-import { foldText } from "@soundspan/media-metadata-contract";
+import {
+    foldText,
+    withoutAlbumEditions,
+} from "@soundspan/media-metadata-contract";
 import { withinBudget } from "../utils/withTimeout";
 import { musicBrainzService } from "./musicbrainz";
 import {
     pickCertainAlbumMatch,
     type RemoteAlbumMbidCandidate,
-    stripNarrowEdition,
-    withPlainLabels,
 } from "./remoteAlbumMbidMatch";
 import {
     isCreditedTo,
@@ -40,7 +41,7 @@ async function findReleaseGroup({
     kind,
 }: ExternalAlbumQuery): Promise<string | null> {
     // MusicBrainz files editions under one release group with the plain title.
-    const short = stripNarrowEdition(withPlainLabels(title));
+    const short = withoutAlbumEditions(title);
     const titles =
         foldText(short) === foldText(title) ? [title] : [title, short];
     const candidates: RemoteAlbumMbidCandidate[] = [];

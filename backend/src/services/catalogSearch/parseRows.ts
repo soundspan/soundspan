@@ -31,10 +31,16 @@ export const releaseKind = optionalText.transform(
     (kind) => kind?.toLowerCase() ?? null,
 );
 
-/** Keep the rows that match the schema and drop the rest. */
+/**
+ * Keep the rows that match the schema and drop the rest. Throws when no row
+ * matches, because a broken reply must not look like an empty one.
+ */
 export function parseRows<Row>(rows: unknown[], schema: z.ZodType<Row>): Row[] {
-    return rows.flatMap((row) => {
-        const parsed = schema.safeParse(row);
-        return parsed.success ? [parsed.data] : [];
+    const parsed = rows.flatMap((row) => {
+        const result = schema.safeParse(row);
+        return result.success ? [result.data] : [];
     });
+    if (rows.length > 0 && parsed.length === 0)
+        throw new Error("The catalog sent no usable row");
+    return parsed;
 }

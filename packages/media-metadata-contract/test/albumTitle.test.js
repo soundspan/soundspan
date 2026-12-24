@@ -1,0 +1,36 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+
+const { withoutAlbumEditions } = require("../dist/index.js");
+
+for (const [title, name] of [
+    ["Record", "Record"],
+    ["Record (Deluxe Edition)", "Record"],
+    ["Record [2011 Remaster] (Deluxe)", "Record"],
+    ["Record - 25th Anniversary Edition", "Record"],
+    ["Record – Deluxe Edition – 2011 Remaster", "Record"],
+    ["Record (Deluxe Edition, 2011)", "Record"],
+    ["Record (Remastered & Expanded)", "Record"],
+    ["Record (Remastered/Expanded)", "Record"],
+    ["Record (Live, 2011 Remaster)", "Record (Live)"],
+    ["Record (Live/Remastered)", "Record (Live)"],
+    ["Record (Live – 2011 Remaster)", "Record (Live)"],
+    ["Record - Live, 2011 Remaster", "Record - Live"],
+    ["Record (2011 Remaster) [Live]", "Record (Live)"],
+    ["Record (Live) [Deluxe Edition]", "Record (Live)"],
+    ["Record (Live & Unplugged, Deluxe)", "Record (Live & Unplugged)"],
+    ["Record (Live 1995-2-3, Deluxe)", "Record (Live 19950203)"],
+    ["Live (Part 1/2)", "Live (Part 1/2)"],
+    ["Simon & Garfunkel", "Simon & Garfunkel"],
+    ["1989", "1989"],
+    ["1989 - 2014", "1989 - 2014"],
+    ["(Deluxe Edition)", "(Deluxe Edition)"],
+])
+    test(`reads ${title} as ${name}`, () => {
+        assert.equal(withoutAlbumEditions(title), name);
+    });
+
+test("a long title without an end does not block", { timeout: 5_000 }, () => {
+    for (const part of [" - (deluxe", " - ", "((", " ", "/", " & "])
+        withoutAlbumEditions("Record" + part.repeat(100_000) + "x");
+});

@@ -1,4 +1,7 @@
-import { withFixedDates } from "@soundspan/media-metadata-contract";
+import {
+    withFixedDates,
+    withoutAlbumEditions,
+} from "@soundspan/media-metadata-contract";
 import { normalizeForExactKey } from "../utils/artistNormalization";
 import { isValidMbid } from "../utils/musicIds";
 
@@ -50,36 +53,7 @@ function isEditionGroup(value: string): boolean {
     );
 }
 
-// A label in brackets or after a dash.
-const LABEL = /[([][^()[\]]*[)\]]| - [^()[\]]*/g;
-
-/** Drop the editions of a mixed label: "(Live, 2011 Remaster)" is "(Live)". */
-function keepVersions(label: string): string {
-    const isDash = label.startsWith(" - ");
-    const parts = (isDash ? label.slice(3) : label.slice(1, -1)).split(
-        /[,;]| [-/] /,
-    );
-    const kept = parts.filter((part) => !isEditionGroup(part));
-    if (kept.length === parts.length) return label;
-    // Without a version, the editions become one label that can be dropped.
-    const inner = kept.length > 0 ? kept.join(", ") : parts.join(" ");
-    return isDash ? ` - ${inner}` : `(${inner})`;
-}
-
-/**
- * Write labels as `stripNarrowEdition` reads them: long dashes as hyphens, no
- * editions next to a version, and spaces for the signs between two editions.
- * Comparing titles ignores these signs anyway.
- */
-export function withPlainLabels(title: string): string {
-    return title
-        .replace(/\s[–—]\s/g, " - ")
-        .replace(LABEL, keepVersions)
-        .replace(/[,;/]/g, " ");
-}
-
-/** Drop trailing edition labels such as "(Deluxe Edition)" from an album title. */
-export function stripNarrowEdition(title: string): string {
+function stripNarrowEdition(title: string): string {
     let stripped = title.trim();
     if (title.length > MAX_EDITION_TITLE_LENGTH) return stripped;
     for (let count = 0; count < MAX_EDITION_GROUPS; count += 1) {
@@ -193,6 +167,24 @@ function isKindConflict(
     );
 }
 
+/** Find the groups with this title, or else those that differ in the edition. */
+function closestCandidates(
+    albumTitle: string,
+    candidates: readonly RemoteAlbumMbidCandidate[],
+): RemoteAlbumMbidCandidate[] {
+    const usable = candidates.filter(
+        ({ artistMatches, rgMbid }) => artistMatches && isValidMbid(rgMbid),
+    );
+    for (const readTitle of [withFixedDates, withoutAlbumEditions]) {
+        const wanted = exactKey(readTitle(albumTitle));
+        const same = usable.filter(
+            ({ title }) => wanted && exactKey(readTitle(title)) === wanted,
+        );
+        if (same.length > 0) return same;
+    }
+    return [];
+}
+
 /**
  * Select a release group only when nothing else fits. An album and a single can
  * share a title, so the release kind decides when the caller knows it.
@@ -202,17 +194,9 @@ export function pickCertainAlbumMatch(
     candidates: readonly RemoteAlbumMbidCandidate[],
     kind: string | null,
 ): string | null {
-    const eligible = eligibleTieredCandidates(
-        withPlainLabels(withFixedDates(albumTitle)),
-        candidates.map((candidate) => ({
-            ...candidate,
-            title: withPlainLabels(withFixedDates(candidate.title)),
-        })),
-    );
-    const exact = eligible.filter(({ tier }) => tier === "exact");
-    const closest = exact.length > 0 ? exact : eligible;
+    const closest = closestCandidates(albumTitle, candidates);
     const wantedType = kind ? supportedPrimaryType(kind) : null;
-    const typeOf = (candidate: TieredCandidate) =>
+    const typeOf = (candidate: RemoteAlbumMbidCandidate) =>
         supportedPrimaryType(candidate.primaryType);
     const sameKind = closest.filter(
         (candidate) => wantedType !== null && typeOf(candidate) === wantedType,

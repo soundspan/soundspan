@@ -336,3 +336,4 @@ export {
     withFixedDates,
     withoutTitleLabels,
 } from "./songTitle";
+export { withoutAlbumEditions } from "./albumTitle";
