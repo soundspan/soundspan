@@ -1,5 +1,5 @@
+import { withFixedDates } from "@soundspan/media-metadata-contract";
 import { normalizeForExactKey } from "../utils/artistNormalization";
-import { compactDates } from "../utils/compactDates";
 import { isValidMbid } from "../utils/musicIds";
 
 type MatchTier = "exact" | "edition";
@@ -175,10 +175,10 @@ export function pickCertainAlbumMatch(
     kind: string | null,
 ): string | null {
     const eligible = eligibleTieredCandidates(
-        compactDates(albumTitle),
+        withFixedDates(albumTitle),
         candidates.map((candidate) => ({
             ...candidate,
-            title: compactDates(candidate.title),
+            title: withFixedDates(candidate.title),
         })),
     );
     const exact = eligible.filter(({ tier }) => tier === "exact");

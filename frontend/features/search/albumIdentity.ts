@@ -1,4 +1,4 @@
-import { foldText } from "./songIdentity";
+import { foldText } from "@soundspan/media-metadata-contract";
 
 const EDITION_WORD =
     /^(?:deluxe|super|expanded|remaster|remastered|anniversary|bonus|tracks?|explicit|clean|mono|stereo|edition|version|special|collector(?:['’]?s)?|limited|digital|standard|\d{4}|\d+(?:st|nd|rd|th))$/i;

@@ -1,10 +1,10 @@
 import {
-    normalizeForExactKey,
-    normalizeForFuzzyMatch,
-} from "../utils/artistNormalization";
-import { CLEAN_LABEL } from "../utils/cleanLabel";
-import { compactDates, datesToYears } from "../utils/compactDates";
-import { stripNarrowEdition } from "./remoteAlbumMbidMatch";
+    foldText,
+    namesOtherVersion,
+    readSongTitle,
+    withFixedDates,
+} from "@soundspan/media-metadata-contract";
+import { normalizeForFuzzyMatch } from "../utils/artistNormalization";
 
 /** The MusicBrainz recording fields that name a version. */
 export interface RecordingName {
@@ -13,139 +13,99 @@ export interface RecordingName {
     disambiguation: string;
 }
 
-// Words that name a different recording of a song.
-const VERSION_WORDS =
-    /\b(?:live|remix|mix|edit|acoustic|demo|instrumental|karaoke|session|unplugged|re-?record(?:ed|ing)|alternat(?:e|ive)|outtake|rehearsal|cover|nightcore|sped[ -]up|slowed)\b/gi;
-const GUEST_CREDIT = /\s*[([](?:feat|ft|featuring)\b[^()[\]]*[)\]]/gi;
-// A label is a part in brackets or after a dash. Other words are the song name.
-const LABEL = /\s*[([]([^()[\]]*)[)\]]|\s-\s+(.+)$/g;
-// Words of a comment that name no other recording. "Clean" is checked apart.
-const USUAL_WORDS = new Set(
-    "album clean censored digital edition explicit main master mastered mono original remaster remastered single standard stereo studio the version".split(
-        " ",
-    ),
-);
-const PLAIN_GUEST = /\b(?:feat|ft|featuring)\b\.? [^,;:]*/gi;
+// Words of a comment that name no other recording.
+const USUAL_WORD =
+    /^(?:album|edition|main|mono|original|single|standard|stereo|studio|the|version|\d+)$/;
 // Words of a live label that name no place or date.
 const FILLER = new Set(["a", "at", "from", "in", "on", "the", "version"]);
 
-function versionWords(text: string): string[] {
-    return (text.match(VERSION_WORDS) ?? []).map((word) => word.toLowerCase());
-}
-
-/** Drop guest credits, except one that also names a version. */
-function withoutGuests(title: string): string {
-    return title.replace(GUEST_CREDIT, (credit) =>
-        versionWords(credit).length > 0 ? credit : "",
-    );
-}
-
-function titleKey(title: string): string {
-    const plain = stripNarrowEdition(compactDates(withoutGuests(title)));
-    // Titles such as "÷" have no letters, so compare them as written.
-    return normalizeForExactKey(plain) || title.trim();
-}
-
-/** Split a title into the song name and the labels that name a version. */
-function splitVersion(title: string): { name: string; label: string } {
-    const labels: string[] = [];
-    const name = withoutGuests(title).replace(
-        LABEL,
-        (part, bracketed?: string, dashed?: string) => {
-            const label = bracketed ?? dashed ?? "";
-            if (versionWords(label).length === 0) return part;
-            labels.push(label);
-            return "";
-        },
-    );
-    return { name, label: labels.join(" ") };
-}
-
-/** The song name without version labels. It finds a live recording as well. */
+/** The song name without labels. It finds every version of the song. */
 export function songNameOf(title: string): string {
-    return splitVersion(title).name.trim() || title;
+    return readSongTitle(title).name || title;
 }
 
 /** Single words. A full date stays one word. */
-function detailWords(text: string): string[] {
-    const spaced = compactDates(text).replace(/[^\p{L}\p{N}\p{M}'’]+/gu, " ");
+function wordsOf(text: string): string[] {
+    const spaced = withFixedDates(text).replace(/[^\p{L}\p{N}\p{M}'’]+/gu, " ");
     return normalizeForFuzzyMatch(spaced).split(" ").filter(Boolean);
 }
 
+const isDate = (word: string): boolean => /^\d+$/.test(word);
+
 /** The place in a live label or comment field, without dates and versions. */
 function placeOf(text: string): string {
-    return detailWords(text)
-        .filter((word) => !FILLER.has(word) && !/^\d+$/.test(word))
-        .filter((word) => versionWords(word).length === 0)
+    return wordsOf(text)
+        .filter((word) => !FILLER.has(word) && !isDate(word))
+        .filter((word) => !namesOtherVersion(word))
         .join(" ");
 }
 
 /** Report whether a comment names a place as one field or as fields in a row. */
-function namesPlace(comment: string, place: string): boolean {
-    const fields = comment.split(/[,:;]/).map(placeOf).filter(Boolean);
-    return fields.some((_field, start) =>
-        fields.some(
-            (_end, end) => fields.slice(start, end + 1).join(" ") === place,
+function namesPlace(fields: readonly string[], place: string): boolean {
+    const places = fields.map(placeOf).filter(Boolean);
+    return places.some((_field, start) =>
+        places.some(
+            (_end, end) => places.slice(start, end + 1).join(" ") === place,
         ),
     );
 }
 
-/** Report whether a comment confirms every detail of a live label. */
-function confirmsLiveLabel(label: string, comment: string): boolean {
-    // A label can name the whole date or only its year.
-    const confirmed = new Set([
-        ...detailWords(comment),
-        ...detailWords(datesToYears(comment)),
-        ...versionWords(comment),
-    ]);
-    const facts = [
-        ...versionWords(label),
-        ...detailWords(label).filter((word) => /^\d+$/.test(word)),
-    ];
+/** Report whether comment fields confirm every detail of a live label. */
+function confirmsLiveLabel(label: string, fields: readonly string[]): boolean {
+    const confirmed = new Set(
+        fields
+            .flatMap(wordsOf)
+            // A label can name the whole date or only its year.
+            .flatMap((word) =>
+                /^\d{8}$/.test(word)
+                    ? [word, word.slice(0, 4), word.slice(4)]
+                    : [word],
+            ),
+    );
+    const facts = wordsOf(label).filter(
+        (word) => isDate(word) || namesOtherVersion(word),
+    );
     const place = placeOf(label);
     return (
-        facts.includes("live") &&
         facts.every((fact) => confirmed.has(fact)) &&
-        (place === "" || namesPlace(comment, place))
+        (place === "" || namesPlace(fields, place))
     );
 }
 
-/**
- * Report whether a comment says more than the usual words and the labels of the
- * wanted title. Such a comment can name another version, so it is a doubt.
- */
-function namesUnknown(comment: string, wanted: string): boolean {
-    const labels = [...wanted.matchAll(LABEL)].map(([label]) => label);
-    const known = new Set(detailWords(labels.join(" ")));
-    return detailWords(comment.replace(PLAIN_GUEST, "")).some(
-        (word) =>
-            !USUAL_WORDS.has(word) && !/^\d/.test(word) && !known.has(word),
-    );
+/** Report whether a comment field names a version that the song title lacks. */
+function isForeign(field: string, label: string, isLive: boolean): boolean {
+    const known = new Set(wordsOf(label));
+    const rest = wordsOf(field).filter((word) => !known.has(word));
+    // A live comment also names places, so only version words are a doubt.
+    return isLive
+        ? namesOtherVersion(rest.join(" "))
+        : rest.some((word) => !USUAL_WORD.test(word));
 }
 
 /**
  * Report whether a recording is the wanted song in the wanted version. Most
- * versions stand in the title. MusicBrainz names a live one in the comment.
+ * versions stand in the title. MusicBrainz names a live one in the comment. Any
+ * comment that is not understood is a doubt, and then this is not the song.
  */
 export function isWantedRecording(
     wanted: string,
     { title, disambiguation }: RecordingName,
 ): boolean {
-    // Edition labels are ignored, but clean and explicit songs must not mix.
-    const isClean =
-        CLEAN_LABEL.test(title) ||
-        /\b(?:clean|censored)\b/i.test(disambiguation);
-    if (CLEAN_LABEL.test(wanted) !== isClean) return false;
-    const { name, label } = splitVersion(wanted);
-    const labelled = versionWords(label);
-    // A live comment names places and dates, so look only for version words.
-    const hasOtherVersion = labelled.includes("live")
-        ? versionWords(disambiguation).some((word) => !labelled.includes(word))
-        : namesUnknown(disambiguation, wanted);
-    if (hasOtherVersion) return false;
+    const want = readSongTitle(wanted);
+    const found = readSongTitle(title);
+    const comment = readSongTitle(
+        `x (${disambiguation.replace(/\bcensored\b/gi, "clean").replace(/[()[\]]/g, ", ")})`,
+    );
+    if (want.isClean !== (found.isClean || comment.isClean)) return false;
+
+    const label = want.versions.join(", ");
+    const isLive = wordsOf(label).includes("live");
+    const fields = comment.versions.flatMap((field) => field.split(":"));
+    if (fields.some((field) => isForeign(field, label, isLive))) return false;
+    if (foldText(found.text) === foldText(want.text)) return true;
     return (
-        titleKey(title) === titleKey(wanted) ||
-        (titleKey(title) === titleKey(name) &&
-            confirmsLiveLabel(label, disambiguation))
+        isLive &&
+        foldText(found.text) === foldText(want.name) &&
+        confirmsLiveLabel(label, fields)
     );
 }
