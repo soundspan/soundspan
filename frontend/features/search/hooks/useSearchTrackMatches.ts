@@ -7,7 +7,7 @@ import {
     type SearchProviderMatch,
     searchMatchStore,
 } from "@/lib/searchMatchStore";
-import { isSameSong, isSameVersion } from "../songIdentity";
+import { isSameSong, isSameVersion, sharesArtist } from "../songIdentity";
 
 /** One external search row to match against the streaming providers. */
 export interface SearchMatchTarget {
@@ -63,20 +63,23 @@ function cacheKey(target: SearchMatchTarget, userId: string): string {
 type MatchList = (SearchProviderMatch | null)[];
 
 /**
- * Check what a service found. The server matches loosely, so refuse a live
- * version for a studio song. A song that already plays needs the same recording.
+ * Check what a service found. The server matches loosely, so refuse another
+ * version or another artist. A song that already plays needs the same recording.
  */
 function isRightSong(
     target: SearchMatchTarget,
-    found: { title: string; artist: string; duration?: number },
+    found: { title: string; artist?: string; duration?: number },
 ): boolean {
     if (!isSameVersion(target.title, found.title)) return false;
-    return (
-        !target.isPlayable ||
-        isSameSong(
-            { ...target, durationSec: target.duration, isrc: undefined },
-            { ...found, durationSec: found.duration },
-        )
+    if (!found.artist) return !target.isPlayable;
+    if (!target.isPlayable) return sharesArtist(target.artist, found.artist);
+    return isSameSong(
+        { ...target, durationSec: target.duration, isrc: undefined },
+        {
+            title: found.title,
+            artist: found.artist,
+            durationSec: found.duration,
+        },
     );
 }
 
@@ -114,9 +117,7 @@ async function matchViaYtMusic(
     );
     return targets.map((target, index) => {
         const match = matches[index];
-        // YouTube Music replies name no artist. The server has compared it.
-        return match?.videoId &&
-            isRightSong(target, { ...match, artist: target.artist })
+        return match?.videoId && isRightSong(target, match)
             ? {
                   source: "youtube",
                   youtubeVideoId: match.videoId,

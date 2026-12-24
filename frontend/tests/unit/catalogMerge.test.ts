@@ -212,6 +212,21 @@ test("one exact copy makes a joined row an exact match", () => {
     assert.deepEqual(names(rows), ["Heroes - 2017 Remaster", "Other"]);
 });
 
+test("an exact copy counts when one catalog lists both titles", () => {
+    const rows = mergeCatalogSongs(
+        [
+            arrival("deezer", [
+                song("deezer", "Other"),
+                song("deezer", "Heroes - 2017 Remaster"),
+                song("deezer", "Heroes"),
+            ]),
+        ],
+        "heroes",
+    );
+
+    assert.equal(rows[0].name, "Heroes - 2017 Remaster");
+});
+
 test("a catalog that repeats a song does not push it up", () => {
     const rows = mergeCatalogSongs(
         [

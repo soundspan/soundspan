@@ -106,11 +106,15 @@ async function searchLastFm(
     request: CatalogSearchRequest,
 ): Promise<Page | null> {
     if (!(await lastFmService.isConfigured())) return null;
-    return loadCached(cacheKey(request, "all"), () =>
+    const page = await loadCached(cacheKey(request, "all"), () =>
         request.type === "songs"
             ? loadLastFmSongs(request)
             : loadLastFmArtists(request),
     );
+    // The cached page can come from another spelling of the same search.
+    return page.alias
+        ? { ...page, alias: { ...page.alias, original: request.query } }
+        : page;
 }
 
 async function searchDeezer(

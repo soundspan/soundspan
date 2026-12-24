@@ -372,7 +372,12 @@ it.each(["ECONNRESET", "ECONNREFUSED"])(
         const pending = matchAlbum();
         await jest.runAllTimersAsync();
         const expected: unknown[] = [...expectedEmpty];
-        expected[1] = { title: "Track 1", videoId: VIDEO, duration: 120 };
+        expected[1] = {
+            title: "Track 1",
+            artist: "Artist",
+            videoId: VIDEO,
+            duration: 120,
+        };
         await expect(pending).resolves.toEqual(expected);
         expect(mockPost.mock.calls.length).toBeLessThanOrEqual(39);
     },
@@ -444,6 +449,7 @@ it("retains the unfiltered fallback on an ordinary 400", async () => {
     await expect(matchTrack()).resolves.toEqual({
         videoId: VIDEO,
         title: "Title",
+        artist: "private-fixture",
         duration: 200,
     });
     expect(mockPost).toHaveBeenCalledTimes(2);
@@ -487,7 +493,7 @@ it("keeps resolved tracks when a later batch receives a long pause", async () =>
     await expect(
         ytMusicService.findMatchesForAlbum(listener, tracks.slice(0, 2)),
     ).resolves.toEqual([
-        { videoId: VIDEO, title: "Track 0", duration: 124 },
+        { videoId: VIDEO, title: "Track 0", artist: "Artist", duration: 124 },
         null,
     ]);
     expect(mockPost).toHaveBeenCalledTimes(2);
@@ -614,7 +620,12 @@ it.each([400, 404, 405])(
         await expect(
             ytMusicService.findMatchesForAlbum(listener, [tracks[0]]),
         ).resolves.toEqual([
-            { title: "Track 0", videoId: VIDEO, duration: 215 },
+            {
+                title: "Track 0",
+                artist: "Artist",
+                videoId: VIDEO,
+                duration: 215,
+            },
         ]);
         expect(mockPost.mock.calls.map(([path]) => path)).toEqual([
             "/search/batch",
@@ -662,7 +673,12 @@ it("fills all 50 positions individually after a first batch 500", async () => {
     const pending = matchAlbum();
     await jest.runAllTimersAsync();
     await expect(pending).resolves.toEqual(
-        tracks.map(({ title }) => ({ title, videoId: VIDEO, duration: 120 })),
+        tracks.map(({ title }) => ({
+            title,
+            artist: "Artist",
+            videoId: VIDEO,
+            duration: 120,
+        })),
     );
     expect(mockPost).toHaveBeenCalledTimes(54);
 });
