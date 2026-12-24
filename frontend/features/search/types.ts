@@ -1,3 +1,4 @@
+import type { StreamingCopy } from "@/lib/searchMatchStore";
 import type { Track as LibraryBrowseTrack } from "@/features/library/types";
 import type { SongFacts } from "./songIdentity";
 import type { RemoteBadgeSource } from "@/components/ui/RemoteSourceBadges";
@@ -101,14 +102,6 @@ export interface SearchResult {
     remoteTracks?: LibraryBrowseTrack[];
     /** The viewer's streaming-only albums (albums of their liked streaming songs). */
     remoteAlbums?: Album[];
-}
-
-/** A song as one streaming service describes it. */
-export interface StreamingCopy {
-    title: string;
-    artist: string;
-    album: string | null;
-    durationSec: number | null;
 }
 
 export interface DiscoverResult {

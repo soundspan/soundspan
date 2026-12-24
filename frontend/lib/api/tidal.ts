@@ -106,6 +106,7 @@ export function WithTidal<TBase extends ApiClientConstructor>(Base: TBase) {
                 duration: number;
                 isrc?: string;
                 version?: string;
+                album?: string;
             } | null>;
         }> {
             return this.request("/tidal-streaming/match-batch", {

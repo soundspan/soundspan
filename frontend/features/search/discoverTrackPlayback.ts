@@ -2,7 +2,7 @@ import type { StreamingService } from "@/lib/api/settings";
 import type { RemoteBadgeSource } from "@/components/ui/RemoteSourceBadges";
 import type { SearchProviderMatch } from "@/lib/searchMatchStore";
 import type { SearchMatchTarget } from "./hooks/useSearchTrackMatches";
-import type { DiscoverResult, StreamingCopy } from "./types";
+import type { DiscoverResult } from "./types";
 
 /**
  * Pick the streaming copy that the search itself found. The admin's playback
@@ -12,20 +12,18 @@ export function ownStreamingMatch(
     track: DiscoverResult,
     order: readonly StreamingService[],
 ): SearchProviderMatch | null {
-    const durationOf = (source: SearchProviderMatch["source"]) =>
-        (track.copies?.[source] ?? track).durationSec ?? undefined;
+    const factsOf = (source: SearchProviderMatch["source"]) => ({
+        source,
+        duration: (track.copies?.[source] ?? track).durationSec ?? undefined,
+        copy: track.copies?.[source],
+    });
     for (const service of order) {
         if (service === "tidal" && track.tidalTrackId)
-            return {
-                source: "tidal",
-                tidalTrackId: track.tidalTrackId,
-                duration: durationOf("tidal"),
-            };
+            return { ...factsOf("tidal"), tidalTrackId: track.tidalTrackId };
         if (service === "ytmusic" && track.youtubeVideoId)
             return {
-                source: "youtube",
+                ...factsOf("youtube"),
                 youtubeVideoId: track.youtubeVideoId,
-                duration: durationOf("youtube"),
             };
     }
     return null;
@@ -52,7 +50,6 @@ export function toMatchTarget(
         key,
         artist: track.artist,
         title: track.name,
-        album: track.album ?? undefined,
         duration: track.durationSec ?? undefined,
         isrc: track.isrc ?? undefined,
         services,
@@ -71,19 +68,6 @@ export function streamingSources(
     return [...sources];
 }
 
-/** What the service calls the copy that plays, when the search found it there. */
-function playedCopy(
-    track: DiscoverResult,
-    match: SearchProviderMatch | null,
-): StreamingCopy | undefined {
-    if (!match) return undefined;
-    const isOwn =
-        match.source === "tidal"
-            ? match.tidalTrackId === track.tidalTrackId
-            : match.youtubeVideoId === track.youtubeVideoId;
-    return isOwn ? track.copies?.[match.source] : undefined;
-}
-
 /**
  * Build the player track for a song, with its streaming copy when it has one.
  * Playlists save these facts for every listener, so they must be the copy's.
@@ -98,7 +82,7 @@ export function toDiscoverPlaybackTrack(
         artist: track.artist ?? "",
         album: track.album ?? null,
     };
-    const { title, artist, album } = playedCopy(track, match) ?? shown;
+    const { title, artist, album } = match?.copy ?? shown;
     return {
         id: key,
         title,
