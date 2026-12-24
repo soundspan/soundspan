@@ -1,10 +1,4 @@
-import {
-    useEffect,
-    useMemo,
-    useRef,
-    useState,
-    useSyncExternalStore,
-} from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { api } from "@/lib/api";
 import type { StreamingService } from "@/lib/api/settings";
 import { useAuth } from "@/lib/auth-context";
@@ -142,45 +136,56 @@ async function matchViaYtMusic(
     });
 }
 
-interface Resolution {
-    resolved: Map<SearchMatchTarget, SearchProviderMatch>;
-    /** False when a service could not be asked, so a miss proves nothing. */
-    isComplete: boolean;
+type OpenTargets = Map<string, SearchMatchTarget>;
+type Release = ReturnType<typeof searchMatchStore.claim>;
+
+/** Give up songs that no list shows any more, so that a later list asks anew. */
+function dropUnwanted(open: OpenTargets, release: Release): void {
+    const left = [...open.keys()].filter(
+        (key) => !searchMatchStore.isWanted(key),
+    );
+    release(left);
+    left.forEach((key) => open.delete(key));
 }
 
 /**
- * Ask each available service in order for the songs that still lack a match.
- * After an account change the next request would carry another listener's
- * session, so none may start. None starts either for songs that left the page.
+ * Ask each available service in order for the songs that still lack a match,
+ * and move the found ones out of the open targets. After an account change the
+ * next request would carry another listener's session, so none may start.
  */
 async function resolveTargets(
-    targets: SearchMatchTarget[],
+    open: OpenTargets,
     services: readonly StreamingService[],
     userId: string,
-    isWanted: () => boolean,
-): Promise<Resolution> {
+    release: Release,
+): Promise<{
+    found: [string, SearchProviderMatch][];
+    /** False when a service could not be asked, so a miss proves nothing. */
+    isComplete: boolean;
+}> {
     const isSameAccount = searchMatchStore.watch();
-    const mayAsk = () => isSameAccount() && isWanted();
-    const resolved: Resolution["resolved"] = new Map();
+    const found: [string, SearchProviderMatch][] = [];
     let isComplete = true;
     for (const service of services) {
-        const open = targets.filter((target) => !resolved.has(target));
-        if (open.length === 0) break;
-        if (!mayAsk()) return { resolved, isComplete: false };
         try {
-            const canPlay = await searchMatchStore.isAvailable(
-                `${userId}:${service}`,
-                () => checkAvailable(service),
-            );
-            if (!canPlay) continue;
-            if (!mayAsk()) return { resolved, isComplete: false };
-            const found =
+            const canPlay =
+                open.size > 0 &&
+                (await searchMatchStore.isAvailable(
+                    `${userId}:${service}`,
+                    () => checkAvailable(service),
+                ));
+            if (!isSameAccount()) return { found, isComplete: false };
+            dropUnwanted(open, release);
+            if (!canPlay || open.size === 0) continue;
+            const asked = [...open];
+            const targets = asked.map(([, target]) => target);
+            const matches =
                 service === "tidal"
-                    ? await matchViaTidal(open)
-                    : await matchViaYtMusic(open);
-            open.forEach((target, index) => {
-                const match = found[index];
-                if (match) resolved.set(target, match);
+                    ? await matchViaTidal(targets)
+                    : await matchViaYtMusic(targets);
+            asked.forEach(([key], index) => {
+                const match = matches[index];
+                if (match && open.delete(key)) found.push([key, match]);
             });
         } catch (error) {
             isComplete = false;
@@ -190,37 +195,34 @@ async function resolveTargets(
             });
         }
     }
-    return { resolved, isComplete };
+    return { found, isComplete };
 }
 
 async function loadMatches(
-    targets: Map<string, SearchMatchTarget>,
-    services: readonly StreamingService[],
+    batch: readonly [string, SearchMatchTarget][],
     userId: string,
-    isWanted: () => boolean,
+    release: Release,
 ): Promise<void> {
-    const release = searchMatchStore.claim([...targets.keys()]);
-    const { resolved, isComplete } = await resolveTargets(
-        [...targets.values()],
+    const open: OpenTargets = new Map(batch);
+    const { services } = batch[0][1];
+    const { found, isComplete } = await resolveTargets(
+        open,
         services,
         userId,
-        isWanted,
+        release,
     );
-    if (!release()) return;
-    const answers = [...targets].map(
-        ([key, target]) => [key, resolved.get(target) ?? null] as const,
-    );
+    const missed = [...open.keys()];
+    if (!release([...missed, ...found.map(([key]) => key)])) return;
     // A miss without every service proves nothing. Ask again later for a song
     // that the preferred service did not have, because it may have failed.
-    const isPreferred = (match: SearchProviderMatch | null) =>
-        (match?.source === "tidal") === (services[0] === "tidal");
+    const isPreferred = (match: SearchProviderMatch) =>
+        (match.source === "tidal") === (services[0] === "tidal");
+    searchMatchStore.save(found.filter(([, match]) => isPreferred(match)));
     searchMatchStore.save(
-        answers.filter(([, match]) => match && isPreferred(match)),
-    );
-    searchMatchStore.save(
-        answers.filter(([, match]) =>
-            match ? !isPreferred(match) : isComplete,
-        ),
+        [
+            ...found.filter(([, match]) => !isPreferred(match)),
+            ...(isComplete ? missed : []).map((key) => [key, null] as const),
+        ],
         { isFinal: false },
     );
 }
@@ -229,7 +231,6 @@ async function loadMatches(
 function requestMatches(
     targets: readonly SearchMatchTarget[],
     userId: string,
-    isWanted: (key: string) => boolean,
 ): () => void {
     const groups = new Map<string, Map<string, SearchMatchTarget>>();
     for (const target of targets) {
@@ -244,7 +245,7 @@ function requestMatches(
         groups.set(services, group.set(key, target));
     }
     const queues = [...groups.values()].map((group) =>
-        startQueue([...group], userId, isWanted),
+        startQueue([...group], userId),
     );
     return () => queues.forEach((stop) => stop());
 }
@@ -256,10 +257,9 @@ function requestMatches(
 function startQueue(
     open: [string, SearchMatchTarget][],
     userId: string,
-    isWanted: (key: string) => boolean,
 ): () => void {
     const isCurrent = searchMatchStore.watch();
-    const waiting: { batch: typeof open; release: () => boolean }[] = [];
+    const waiting: { batch: typeof open; release: Release }[] = [];
     for (let start = 0; start < open.length; start += MAX_BATCH) {
         const batch = open.slice(start, start + MAX_BATCH);
         const release = searchMatchStore.claim(batch.map(([key]) => key));
@@ -271,11 +271,7 @@ function startQueue(
             next && isCurrent();
             next = waiting.shift()
         ) {
-            const { batch } = next;
-            const { services } = batch[0][1];
-            await loadMatches(new Map(batch), services, userId, () =>
-                batch.some(([key]) => isWanted(key)),
-            );
+            await loadMatches(next.batch, userId, next.release);
         }
     };
     void run();
@@ -301,15 +297,12 @@ export function useSearchTrackMatches(targets: SearchMatchTarget[]): {
     const keys = targets.map((target) => cacheKey(target, userId));
     const [asked, setAsked] = useState({ keys, targets, userId });
     if (keys.join() !== asked.keys.join()) setAsked({ keys, targets, userId });
-    const wanted = useRef(new Set<string>());
     // New rows or another search replace the lookups that are still in line.
     useEffect(() => {
-        wanted.current = new Set(asked.keys);
-        const stop = requestMatches(asked.targets, asked.userId, (key) =>
-            wanted.current.has(key),
-        );
+        const leave = searchMatchStore.want(asked.keys);
+        const stop = requestMatches(asked.targets, asked.userId);
         return () => {
-            wanted.current = new Set();
+            leave();
             stop();
         };
     }, [asked]);

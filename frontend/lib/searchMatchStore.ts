@@ -29,6 +29,8 @@ const AVAILABILITY_TTL_MS = 60_000;
 
 const matches = new Map<string, StoredMatch>();
 const pending = new Set<string>();
+/** How many lists show a song. */
+const wanted = new Map<string, number>();
 const availability = new Map<string, { value: boolean; checkedAt: number }>();
 let generation = 0;
 const listeners = new Set<() => void>();
@@ -69,18 +71,30 @@ export const searchMatchStore = {
     },
     isPending: (key: string): boolean => pending.has(key),
     /**
-     * Mark songs as being looked up. Call the result when the answer is in. It
-     * reports false when the account changed meanwhile, so the answer is void.
+     * Mark songs as being looked up. Call the result when the answer is in, or
+     * earlier for songs that get none. It reports false when the account
+     * changed meanwhile, so the answer is void.
      */
-    claim(keys: readonly string[]): () => boolean {
+    claim(keys: readonly string[]): (done?: readonly string[]) => boolean {
         const claimed = generation;
         keys.forEach((key) => pending.add(key));
-        return () => {
+        return (done = keys) => {
             if (claimed !== generation) return false;
-            keys.forEach((key) => pending.delete(key));
+            done.forEach((key) => pending.delete(key));
             return true;
         };
     },
+    /** Note that a list shows these songs. Call the result when it stops. */
+    want(keys: readonly string[]): () => void {
+        const change = (key: string, by: number) => {
+            const count = (wanted.get(key) ?? 0) + by;
+            if (count > 0) wanted.set(key, count);
+            else wanted.delete(key);
+        };
+        keys.forEach((key) => change(key, 1));
+        return () => keys.forEach((key) => change(key, -1));
+    },
+    isWanted: (key: string): boolean => wanted.has(key),
     /** Watch for an account change. The result reports false after one. */
     watch(): () => boolean {
         const started = generation;
