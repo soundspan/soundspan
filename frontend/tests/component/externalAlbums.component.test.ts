@@ -283,6 +283,41 @@ test("two songs of one album are looked up apart and add it once", async () => {
     await close();
 });
 
+test("an open song menu does not change when a late catalog answers", async () => {
+    const { ExternalSongActions } =
+        await import("../../features/search/components/ExternalSongActions");
+    const { createRoot } = await import("react-dom/client");
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    const track = {
+        type: "track" as const,
+        name: "Song",
+        artist: "Artist",
+        youtubeVideoId: "v1",
+    };
+    const show = (changes: object, key = "menu") =>
+        React.act(async () =>
+            root.render(
+                React.createElement(ExternalSongActions, {
+                    key,
+                    rowKey: "row",
+                    track: { ...track, ...changes },
+                    match: null,
+                }),
+            ),
+        );
+    const items = () =>
+        [...container.querySelectorAll("button")].map((b) => b.textContent);
+
+    await show({});
+    assert.deepEqual(items(), ["Add song to library"]);
+    await show({ album: "Record" });
+    assert.deepEqual(items(), ["Add song to library"]);
+    await show({ album: "Record" }, "opened again");
+    assert.deepEqual(items(), ["Add album to library", "Add song to library"]);
+    await React.act(async () => root.unmount());
+});
+
 test("one row starts one download, also when the service changes between clicks", async () => {
     let finish = () => {};
     state.acquiring = new Promise((resolve) => (finish = resolve));
