@@ -206,6 +206,17 @@ describe("matchExternalAlbum", () => {
         });
     });
 
+    it("matches a title without letters as written", async () => {
+        mockSearchReleaseGroups.mockResolvedValue([
+            group("?", "XXXTENTACION"),
+            group("!", "XXXTENTACION", OTHER_RG),
+        ]);
+
+        await expect(
+            matchExternalAlbum({ title: "?", artist: "XXXTENTACION" }),
+        ).resolves.toMatchObject({ rgMbid: RG });
+    });
+
     it("matches a single", async () => {
         mockSearchReleaseGroups.mockResolvedValue([
             group("Creep", "Radiohead", RG, "Single"),

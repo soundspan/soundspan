@@ -38,8 +38,8 @@ const catalogRequest = z.object({
  * search that never asks YouTube Music does not count.
  */
 async function limitYouTube(req: Request, res: Response, next: NextFunction) {
-    if (req.params.provider !== "youtube" || req.query.type === "artists")
-        return next();
+    const { type = "songs" } = req.query;
+    if (req.params.provider !== "youtube" || type !== "songs") return next();
     // The search itself reports settings that cannot be read.
     const isEnabled = await isYtMusicEnabled().catch(() => true);
     return isEnabled ? ytMusicSearchLimiter(req, res, next) : next();
