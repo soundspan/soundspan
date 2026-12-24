@@ -816,6 +816,16 @@ test("11. split-stack PostgreSQL starts the server and rejects the published sen
     assert.match(sentinelResult.stderr, /must not be changeme/);
     assert.equal(configuredResult.status, 0, configuredResult.stderr);
     assert.equal(configuredResult.stdout.trim(), "postgres");
+
+    const customCommandResult = runPostgresEntrypoint(
+        { ...postgres, command: ["postgres", "-c", "max_connections=200"] },
+        "test-explicit-postgres-password",
+        fixtureDirectory,
+    );
+    assert.equal(
+        customCommandResult.stdout.trim(),
+        "postgres -c max_connections=200",
+    );
 });
 
 test("12. Prisma CLI stages copy relative prisma.config.ts imports", () => {
