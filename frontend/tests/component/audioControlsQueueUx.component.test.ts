@@ -765,3 +765,46 @@ test("natural episode advance ignores a lagging controls clock", async () => {
         ["pod", "one", 100, 100, true],
     ]);
 });
+
+for (const { name, progress, startAt } of [
+    {
+        name: "finished episode from the beginning",
+        progress: { currentTime: 1800, progress: 100, isFinished: true },
+        startAt: 0,
+    },
+    {
+        name: "partly played episode from its saved position",
+        progress: { currentTime: 600, progress: 33, isFinished: false },
+        startAt: 600,
+    },
+]) {
+    test(`the podcast page plays a ${name}`, async () => {
+        const item = await makeEpisodeQueueItem("pod1", "ep1", 1800);
+        const state = createDeferredAudioState({});
+        const playback = createPlaybackStub();
+        const controls = await renderControls({ state, playback });
+        controls.playPodcast({
+            id: item.id,
+            title: item.title,
+            podcastTitle: item.podcastTitle,
+            coverUrl: null,
+            duration: 1800,
+            progress: { ...progress, lastPlayedAt: new Date() },
+        });
+        state.commit();
+
+        const { selectPlaybackLoadSource } =
+            await import("../../components/player/playbackLoadSource");
+        const source = selectPlaybackLoadSource(
+            state as unknown as Parameters<typeof selectPlaybackLoadSource>[0],
+            {
+                getPodcastEpisodeStreamUrl: () => "/episode",
+            } as unknown as Parameters<typeof selectPlaybackLoadSource>[1],
+            false,
+            0,
+        );
+        assert.equal(source?.startTime, startAt);
+        assert.equal(playback.currentTime, startAt);
+        assert.equal(playback.isPlaying, true);
+    });
+}

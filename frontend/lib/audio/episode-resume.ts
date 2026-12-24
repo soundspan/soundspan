@@ -57,6 +57,31 @@ export function resolveEpisodeStartPosition(
 }
 
 /**
+ * Keeps only progress that playback should start from. The player loads an
+ * episode at `progress.currentTime`, and a finished one stores its end there.
+ */
+export function withResumableProgress<
+    T extends {
+        id: string;
+        duration: number;
+        progress?: EpisodeResumeProgress | null;
+    },
+>(episode: T): T {
+    const { id, progress, duration } = episode;
+    const start = resolveEpisodeStartPosition({
+        itemId: id,
+        activeMediaId: id,
+        progress,
+        duration,
+    });
+    if (!progress || !start?.startAt) return { ...episode, progress: null };
+    return {
+        ...episode,
+        progress: { ...progress, currentTime: start.startAt },
+    };
+}
+
+/**
  * How close (seconds) to the episode end a position must be to count as a
  * natural end. The orchestrator's ended handler persists the finished state
  * itself; switch-saves inside this window are suppressed so they can never
