@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after, beforeEach, mock, test } from "node:test";
 import React from "react";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { toast } from "sonner";
 
 GlobalRegistrator.register({ url: "http://localhost/search" });
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
@@ -65,17 +66,11 @@ const push = (path: string) => void state.routed.push(path);
 mock.module("next/navigation", {
     exports: { useRouter: () => ({ push }) },
 });
-mock.module("sonner", {
-    exports: {
-        toast: {
-            loading: () => "toast",
-            dismiss: () => undefined,
-            info: (text: string) => state.toasts.push(text),
-            error: (text: string, options: { description: string }) =>
-                state.toasts.push(`${text}: ${options.description}`),
-        },
-    },
-});
+// sonner ships two builds, so a module mock can miss the one in use.
+mock.method(toast, "info", (text: string) => state.toasts.push(text));
+mock.method(toast, "error", (text: string, options: { description: string }) =>
+    state.toasts.push(`${text}: ${options.description}`),
+);
 
 beforeEach(() => {
     state.policy = {
