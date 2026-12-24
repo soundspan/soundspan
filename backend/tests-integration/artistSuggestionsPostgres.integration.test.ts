@@ -410,15 +410,21 @@ function testTaste() {
         expect(await seedNames()).toEqual(["Liked", "Streamed", "local"]);
     });
 
-    it("credits the album artist of a provider song without its own artist", async () => {
-        await seedArtist({ id: "album-artist" });
-        await playTidal("alice", 1, "Somebody");
-        await prisma.trackTidal.update({
-            where: { tidalId: 1 },
-            data: { albumId: "album-artist" },
-        });
-        expect(await seedNames()).toEqual(["album-artist"]);
-    });
+    it.each([
+        ["Album Artist", "Album Artist"],
+        ["Various Artists", "Somebody"],
+    ])(
+        "credits a provider song on an album by %s to %s",
+        async (name, credited) => {
+            await seedArtist({ id: "album-artist", name });
+            await playTidal("alice", 1, "Somebody");
+            await prisma.trackTidal.update({
+                where: { tidalId: 1 },
+                data: { albumId: "album-artist" },
+            });
+            expect(await seedNames()).toEqual([credited]);
+        },
+    );
 
     it("never suggests a disliked artist under another spelling", async () => {
         const mbid = "0383dadf-2a4e-4d10-a46a-e9e041da8eb3";

@@ -16,6 +16,7 @@ import {
     type TasteHints,
 } from "./tasteHints";
 import {
+    artistKey,
     buildTasteProfile,
     DISLIKE_WEIGHT,
     LIKE_WEIGHT,
@@ -70,7 +71,10 @@ function toRemoteSignal(
     origin: SeedOrigin,
 ): TasteSignal | null {
     if (!row) return null;
-    const artist = row.artistEntity ?? row.albumEntity?.artist;
+    const albumArtist = row.albumEntity?.artist;
+    // A compilation names no artist, but the song itself does.
+    const namesArtist = albumArtist && artistKey(albumArtist.name) !== null;
+    const artist = row.artistEntity ?? (namesArtist ? albumArtist : null);
     if (artist) return toSignal(artist, weight, origin);
     return { name: extractPrimaryArtist(row.artist), weight, origin };
 }
