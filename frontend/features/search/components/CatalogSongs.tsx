@@ -38,7 +38,7 @@ export function CatalogSongs({
     return (
         <>
             <DiscoverTracksList tracks={songs} limit={PREVIEW_ROWS} />
-            {songs.length === 0 && <CatalogStatus pages={pages} />}
+            {songs.length === 0 && <CatalogStatus pages={pages} what="songs" />}
             {(songs.length > PREVIEW_ROWS || pages.hasMore) && (
                 <ShowAllLink href={showAllHref} label="Show all songs" />
             )}

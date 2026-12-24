@@ -200,6 +200,29 @@ describe("musicBrainzService", () => {
         );
     });
 
+    it("asks for a recording inside one release group", async () => {
+        mockHttpGet
+            .mockResolvedValueOnce({ data: { recordings: [{ id: "r" }] } })
+            .mockResolvedValueOnce({ data: { recordings: [] } });
+
+        await expect(
+            musicBrainzService.releaseGroupHasRecording(
+                "rg-1",
+                "Hurt (2011 Remaster)",
+            ),
+        ).resolves.toBe(true);
+        expect(mockHttpGet).toHaveBeenCalledWith("/recording", {
+            params: {
+                query: 'recording:"Hurt" AND rgid:rg-1',
+                limit: 1,
+                fmt: "json",
+            },
+        });
+        await expect(
+            musicBrainzService.releaseGroupHasRecording("rg-1", "Other"),
+        ).resolves.toBe(false);
+    });
+
     it("rethrows strict release-group search failures without caching a fallback", async () => {
         const error = new Error("MusicBrainz unavailable");
         mockRateLimiterExecute.mockRejectedValueOnce(error);

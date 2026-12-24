@@ -25,7 +25,11 @@ export function ExternalSongActions({
                 <TrackMenuButton
                     onClick={(e) => {
                         e.stopPropagation();
-                        void addAlbum({ artist, title: album, track: track.name });
+                        void addAlbum({
+                            artist,
+                            title: album,
+                            track: track.name,
+                        });
                     }}
                     icon={
                         kind === "request-album" ? (
