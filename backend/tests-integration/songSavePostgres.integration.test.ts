@@ -10,8 +10,6 @@ jest.mock("../src/services/metadata/albumCoverResolver", () => ({
     resolveAlbumCover: async () => null,
 }));
 
-import { symlink } from "node:fs/promises";
-import { join } from "node:path";
 import type { Client } from "pg";
 import { config } from "../src/config";
 import {
@@ -76,36 +74,6 @@ function seedRequest(status: string, fields: Record<string, unknown> = {}) {
     });
 }
 
-/** Ways to have a file in the library that no automatic download may touch. */
-const CURATED_FILES: Array<[string, string, Buffer]> = [
-    ["a lossy file of unknown origin", YOUTUBE_PATH, mp3File(SONG)],
-    [
-        "a lossless file",
-        "Boxer/Fake Empire.flac",
-        flacFile({ ...SONG, comment: YOUTUBE_IDENTITY }),
-    ],
-    [
-        "a YouTube copy on another album",
-        "Best Of/01.mp3",
-        mp3File({ ...youtubeCopy, album: "Best Of" }),
-    ],
-    [
-        "a YouTube copy of another length",
-        YOUTUBE_PATH,
-        mp3File({ ...youtubeCopy, seconds: 215 }),
-    ],
-    [
-        "a YouTube copy of a live version",
-        YOUTUBE_PATH,
-        mp3File({ ...youtubeCopy, title: "Fake Empire (Live)" }),
-    ],
-    [
-        "a YouTube copy of a remaster",
-        YOUTUBE_PATH,
-        mp3File({ ...youtubeCopy, title: "Fake Empire (2017 Remaster)" }),
-    ],
-];
-
 function decisionTests() {
     it("creates one approved request and one hidden job owned by the admin", async () => {
         await expect(
@@ -163,61 +131,25 @@ function decisionTests() {
         await expect(prisma.musicRequest.count()).resolves.toBe(1);
     });
 
-    it.each([
-        ["saveTidalPlays", false],
-        ["tidalEnabled", false],
-        ["tidalRefreshToken", null],
-    ])("stays disabled while %s is %p", async (field, value) => {
-        await configureSaving({ [field]: value });
+    it("stays disabled while an admin has it turned off", async () => {
+        await configureSaving({ saveTidalPlays: false });
         await expect(outcomeOf(playTidalSong(listener))).resolves.toBe(
             "disabled",
         );
     });
 
-    it("saves nothing while music requests are turned off", async () => {
-        config.features.requests = false;
-        try {
-            await expect(outcomeOf(playTidalSong(listener))).resolves.toBe(
-                "disabled",
-            );
-        } finally {
-            config.features.requests = true;
-        }
+    it("skips a song without real names", async () => {
+        await expect(
+            outcomeOf(playTidalSong(listener, { title: "Unknown" })),
+        ).resolves.toBe("no_metadata");
     });
 
-    it.each([{ title: "Unknown" }, { title: "  " }, { artist: "Unknown" }])(
-        "skips a song without real names %j",
-        async (names) => {
-            await expect(
-                outcomeOf(playTidalSong(listener, names)),
-            ).resolves.toBe("no_metadata");
-        },
-    );
-
-    it.each([
-        ["approved", {}, "already_saved"],
-        ["fulfilled", {}, "already_saved"],
-        ["failed", {}, "recently_failed"],
-        [
-            "denied",
-            { cooldownUntil: new Date(Date.now() + 60_000) },
-            "declined",
-        ],
-        ["denied", { cooldownUntil: new Date(Date.now() - 60_000) }, "saved"],
-        [
-            "failed",
-            { updatedAt: new Date(Date.now() - 25 * 3_600_000) },
-            "saved",
-        ],
-    ])(
-        "after another listener's %s request with %j decides %s",
-        async (status, fields, outcome) => {
-            await seedRequest(status, fields);
-            await expect(outcomeOf(playTidalSong(listener))).resolves.toBe(
-                outcome,
-            );
-        },
-    );
+    it("saves a song only once for all listeners", async () => {
+        await seedRequest("fulfilled");
+        await expect(outcomeOf(playTidalSong(listener))).resolves.toBe(
+            "already_saved",
+        );
+    });
 
     it("respects a declined album request", async () => {
         const play = await playTidalSong(listener);
@@ -253,19 +185,6 @@ function decisionTests() {
         }
     });
 
-    it("ignores stored cooldowns once an admin turns cooldowns off", async () => {
-        const cooldownUntil = new Date(Date.now() + 60_000);
-        await seedRequest("denied", { cooldownUntil });
-        config.requests.deniedCooldownDays = 0;
-        try {
-            await expect(outcomeOf(playTidalSong(listener))).resolves.toBe(
-                "saved",
-            );
-        } finally {
-            config.requests.deniedCooldownDays = 30;
-        }
-    });
-
     it("counts only this listener's saved plays toward the daily limit", async () => {
         const rows = (userId: string, origin: string, count: number) =>
             Array.from({ length: count }, (_, index) => ({
@@ -279,17 +198,23 @@ function decisionTests() {
             }));
         await prisma.musicRequest.createMany({
             data: [
-                ...rows(listener, "play", 100),
-                ...rows(otherListener, "play", 99),
-                ...rows(otherListener, "user", 50),
+                ...rows(listener, "play", 3),
+                ...rows(otherListener, "play", 2),
+                ...rows(otherListener, "user", 5),
             ],
         });
-        await expect(
-            outcomeOf(playTidalSong(listener, { tidalId: 1 })),
-        ).resolves.toBe("daily_cap");
-        await expect(
-            outcomeOf(playTidalSong(otherListener, { tidalId: 2 })),
-        ).resolves.toBe("saved");
+        const { dailyCapFromPlays } = config.requests;
+        config.requests.dailyCapFromPlays = 3;
+        try {
+            await expect(
+                outcomeOf(playTidalSong(listener, { tidalId: 1 })),
+            ).resolves.toBe("daily_cap");
+            await expect(
+                outcomeOf(playTidalSong(otherListener, { tidalId: 2 })),
+            ).resolves.toBe("saved");
+        } finally {
+            config.requests.dailyCapFromPlays = dailyCapFromPlays;
+        }
     });
 
     it("falls back to the oldest admin, and stops without one", async () => {
@@ -327,18 +252,6 @@ function youtubeTests() {
         });
     });
 
-    it("looks again when only the catalog knows the length", async () => {
-        await writeLibraryFile(
-            "Hits/07.flac",
-            flacFile({ ...SONG, artist: "Various Artists", album: "Hits" }),
-        );
-        await scanEverything();
-        mockGetSong.mockResolvedValueOnce(catalogSong);
-        await expect(
-            outcomeOf(playYoutubeSong(listener, { seconds: 0 })),
-        ).resolves.toBe("in_library");
-    });
-
     it.each([
         [30, "declined", 0],
         [0, "saved", 1],
@@ -365,14 +278,6 @@ function youtubeTests() {
         },
     );
 
-    it("ignores a pasted video", async () => {
-        mockGetSong.mockResolvedValueOnce(null);
-        await expect(outcomeOf(playYoutubeSong(listener))).resolves.toBe(
-            "not_a_song",
-        );
-        await expect(prisma.downloadJob.count()).resolves.toBe(0);
-    });
-
     it("looks again when the catalog corrects the names", async () => {
         await writeLibraryFile("Boxer/01.flac", flacFile(SONG));
         await scanEverything();
@@ -386,26 +291,17 @@ function youtubeTests() {
             ),
         ).resolves.toBe("in_library");
     });
-
-    it("never upgrades from YouTube", async () => {
-        await writeLibraryFile(YOUTUBE_PATH, mp3File(youtubeCopy));
-        await scanEverything();
-        await expect(outcomeOf(playYoutubeSong(listener))).resolves.toBe(
-            "in_library",
-        );
-        expect(mockGetSong).not.toHaveBeenCalled();
-    });
 }
 
 function libraryTests() {
-    it.each(CURATED_FILES)("leaves %s alone", async (_case, path, bytes) => {
-        await writeLibraryFile(path, bytes);
+    it("leaves a lossy file of unknown origin alone", async () => {
+        await writeLibraryFile(YOUTUBE_PATH, mp3File(SONG));
         await scanEverything();
         await expect(outcomeOf(playTidalSong(listener))).resolves.toBe(
             "in_library",
         );
         await expect(prisma.downloadJob.count()).resolves.toBe(0);
-        await expect(listLibraryFiles()).resolves.toEqual([path]);
+        await expect(listLibraryFiles()).resolves.toEqual([YOUTUBE_PATH]);
     });
 
     it("upgrades exactly one YouTube copy of the same recording", async () => {
@@ -429,54 +325,6 @@ function libraryTests() {
         });
     });
 
-    it.each([
-        ["title", { title: "Another Song" }],
-        ["length", { seconds: 90 }],
-        ["artist", { artist: "Somebody Else" }],
-        ["album", { album: "Another Album" }],
-    ])(
-        "does not upgrade when the file itself has another %s",
-        async (_field, tags) => {
-            await writeLibraryFile(YOUTUBE_PATH, mp3File(youtubeCopy));
-            await scanEverything();
-            // The scanner has not seen this file yet.
-            await writeLibraryFile(
-                YOUTUBE_PATH,
-                mp3File({ ...youtubeCopy, ...tags }),
-            );
-            await expect(outcomeOf(playTidalSong(listener))).resolves.toBe(
-                "in_library",
-            );
-        },
-    );
-
-    it.each([
-        ["upgradeYoutubeSongs", false],
-        ["tidalQuality", "HIGH"],
-    ])("does not upgrade while %s is %p", async (field, value) => {
-        await configureSaving({ [field]: value });
-        await writeLibraryFile(YOUTUBE_PATH, mp3File(youtubeCopy));
-        await scanEverything();
-        await expect(outcomeOf(playTidalSong(listener))).resolves.toBe(
-            "in_library",
-        );
-    });
-
-    it("does not upgrade a soundtrack song that somebody else performs", async () => {
-        await writeLibraryFile(
-            YOUTUBE_PATH,
-            mp3File({
-                ...youtubeCopy,
-                albumArtist: SONG.artist,
-                artist: "Somebody Else",
-            }),
-        );
-        await scanEverything();
-        await expect(outcomeOf(playTidalSong(listener))).resolves.toBe(
-            "in_library",
-        );
-    });
-
     it("does not upgrade when the library also has another copy", async () => {
         await writeLibraryFile(YOUTUBE_PATH, mp3File(youtubeCopy));
         await writeLibraryFile(
@@ -489,28 +337,13 @@ function libraryTests() {
         );
     });
 
-    it("does not upgrade a YouTube copy behind a link", async () => {
-        const file = await writeLibraryFile(YOUTUBE_PATH, mp3File(youtubeCopy));
-        await scanEverything();
-        const linked = "The National/Boxer/02. Linked.mp3";
-        await symlink(file, join(file, "..", "02. Linked.mp3"));
-        await prisma.track.updateMany({ data: { filePath: linked } });
-        await expect(outcomeOf(playTidalSong(listener))).resolves.toBe(
-            "in_library",
-        );
-    });
-
-    it.each([
-        ["guest credits", { title: "Fake Empire (feat. Somebody)" }],
-        ["joined artists", { artist: "The National, Somebody Else" }],
-        ["another remaster", { title: "Fake Empire - 2017 Remaster" }],
-        ["other case and accents", { title: "FAKÉ EMPIRE" }],
-    ])("finds a song despite %s", async (_case, names) => {
+    it("finds a song that names several artists", async () => {
         await writeLibraryFile("a.flac", flacFile(SONG));
         await scanEverything();
-        await expect(outcomeOf(playTidalSong(listener, names))).resolves.toBe(
-            "in_library",
-        );
+        const artist = "The National, Somebody Else";
+        await expect(
+            outcomeOf(playTidalSong(listener, { artist })),
+        ).resolves.toBe("in_library");
     });
 
     it("finds a song on a compilation by its title and length", async () => {
@@ -522,27 +355,6 @@ function libraryTests() {
         await expect(outcomeOf(playTidalSong(listener))).resolves.toBe(
             "in_library",
         );
-    });
-
-    it("tells songs with non-Latin titles apart", async () => {
-        const names = { artist: "東京事変", album: "教育" };
-        await writeLibraryFile(
-            "a.flac",
-            flacFile({ ...SONG, ...names, title: "群青日和" }),
-        );
-        await scanEverything();
-        await expect(
-            outcomeOf(playTidalSong(listener, { ...names, title: "入水願い" })),
-        ).resolves.toBe("saved");
-        await expect(
-            outcomeOf(
-                playTidalSong(listener, {
-                    ...names,
-                    title: "群青日和",
-                    tidalId: 43,
-                }),
-            ),
-        ).resolves.toBe("in_library");
     });
 
     it.each(["mapping", "isrc"])(

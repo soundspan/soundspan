@@ -1,4 +1,5 @@
 /** Build small valid audio files, so tests can use the real tag parser. */
+import { createHash } from "node:crypto";
 
 /** Tags and length of a generated file. */
 export interface AudioFixture {
@@ -12,6 +13,14 @@ export interface AudioFixture {
     seconds: number;
     /** Changes the audio bytes without changing the tags. */
     seed?: number;
+}
+
+/**
+ * Name the content of a file. Jest needs seconds to compare two songs byte by
+ * byte, and nothing to compare two digests.
+ */
+export function digestOf(bytes: Buffer): string {
+    return createHash("sha256").update(bytes).digest("hex");
 }
 
 const SAMPLE_RATE = 44_100;
