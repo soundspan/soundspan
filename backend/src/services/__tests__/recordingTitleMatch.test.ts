@@ -27,6 +27,9 @@ describe("isWantedRecording", () => {
         ["Hurt (Clean)", recording("Hurt", "clean")],
         ["Hurt (Clean Version Remastered)", recording("Hurt", "clean")],
         ["Hurt (feat. Clean Bandit)", recording("Hurt")],
+        ["Hurt (Clean 2011 Remaster)", recording("Hurt", "clean")],
+        ["Come Clean - Remastered", recording("Come Clean")],
+        ["Hurt (Re-Recorded)", recording("Hurt (re-recorded)")],
         [
             "Hurt (feat. B - Clean Version)",
             recording("Hurt (feat. B - Clean Version)"),
@@ -61,6 +64,11 @@ describe("isWantedRecording", () => {
         ["Hurt (Live 1995-2-3)", recording("Hurt", "live, 1995-3-2")],
         ["Hurt (Live 1995-1-12)", recording("Hurt (Live 1995-11-2)")],
         ["Hurt (Clean)", recording("Hurt", "explicit")],
+        ["Hurt (Clean 2011 Remaster)", recording("Hurt", "explicit")],
+        ["Hurt (2011 Remastered Clean Edition)", recording("Hurt")],
+        ["Hurt", recording("Hurt", "2011 re-recording")],
+        ["Hurt", recording("Hurt", "sped up")],
+        ["Hurt", recording("Hurt", "alternate take")],
         ["Hurt (feat. B - Clean Version)", recording("Hurt [Explicit]")],
         ["Hurt [Explicit]", recording("Hurt (feat. B - Clean Version)")],
         [

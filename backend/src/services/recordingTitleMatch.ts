@@ -15,7 +15,7 @@ export interface RecordingName {
 
 // Words that name a different recording of a song.
 const VERSION_WORDS =
-    /\b(?:live|remix|mix|edit|acoustic|demo|instrumental|karaoke|session|unplugged)\b/gi;
+    /\b(?:live|remix|mix|edit|acoustic|demo|instrumental|karaoke|session|unplugged|re-?record(?:ed|ing)|alternat(?:e|ive)|outtake|rehearsal|cover|nightcore|sped[ -]up|slowed)\b/gi;
 const GUEST_CREDIT = /\s*[([](?:feat|ft|featuring)\b[^()[\]]*[)\]]/gi;
 // A label is a part in brackets or after a dash. Other words are the song name.
 const LABEL = /\s*[([]([^()[\]]*)[)\]]|\s-\s+(.+)$/g;
