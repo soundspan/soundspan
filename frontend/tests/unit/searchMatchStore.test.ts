@@ -12,11 +12,12 @@ test("a found match stays and a miss is asked again later", (t) => {
     ]);
     assert.equal(searchMatchStore.read("found"), match);
     assert.equal(searchMatchStore.read("missing"), null);
-    assert.equal(searchMatchStore.read("unknown"), undefined);
+    assert.equal(searchMatchStore.isFresh("missing"), true);
+    assert.equal(searchMatchStore.isFresh("unknown"), false);
 
     t.mock.timers.tick(5 * 60 * 1000);
-    assert.equal(searchMatchStore.read("found"), match);
-    assert.equal(searchMatchStore.read("missing"), undefined);
+    assert.equal(searchMatchStore.isFresh("found"), true);
+    assert.equal(searchMatchStore.isFresh("missing"), false);
 });
 
 test("clearing tells the lists on screen", () => {
@@ -29,7 +30,7 @@ test("clearing tells the lists on screen", () => {
 
     assert.equal(calls, 1);
     assert.notEqual(searchMatchStore.version(), before);
-    assert.equal(searchMatchStore.read("found"), undefined);
+    assert.equal(searchMatchStore.read("found"), null);
     stop();
 });
 
@@ -39,7 +40,9 @@ test("a match found without every service is asked again later", (t) => {
     assert.equal(searchMatchStore.read("fallback"), match);
 
     t.mock.timers.tick(5 * 60 * 1000);
-    assert.equal(searchMatchStore.read("fallback"), undefined);
+    assert.equal(searchMatchStore.isFresh("fallback"), false);
+    // The song stays playable until the new lookup answers.
+    assert.equal(searchMatchStore.read("fallback"), match);
 });
 
 test("an account change voids lookups and availability that are under way", async () => {
