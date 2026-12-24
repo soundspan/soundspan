@@ -134,6 +134,26 @@ describe("matchExternalAlbum", () => {
                 artist: "JAY-Z & Kanye West",
             }),
         ).resolves.toMatchObject({ rgMbid: RG });
+        await expect(
+            matchExternalAlbum({ title: "Watch the Throne", artist: "JAY-Z" }),
+        ).resolves.toBeNull();
+    });
+
+    it("leaves guests out of the credit", async () => {
+        const single = group("Umbrella", "Rihanna", RG, "Single");
+        mockSearchReleaseGroups.mockResolvedValue([
+            {
+                ...single,
+                "artist-credit": [
+                    { ...single["artist-credit"][0], joinphrase: " feat. " },
+                    { name: "JAY-Z", artist: { id: "b", name: "JAY-Z" } },
+                ],
+            },
+        ]);
+
+        await expect(
+            matchExternalAlbum({ title: "Umbrella", artist: "Rihanna" }),
+        ).resolves.toMatchObject({ rgMbid: RG });
     });
 
     it("passes a MusicBrainz failure on", async () => {

@@ -32,7 +32,8 @@ export const CatalogAlbumCard = memo(function CatalogAlbumCard({
         await action(album).finally(() => setIsBusy(false));
     };
     const verb = kind === "request-album" ? "Request" : "Add to library:";
-    const addLabel = `${verb} ${album.title} by ${album.artist}`;
+    const details = releaseDetails(album);
+    const addLabel = `${verb} ${album.title} by ${album.artist}${details && `, ${details}`}`;
 
     return (
         <div className="group relative h-full rounded-lg bg-surface-sunken p-4 transition-all hover:bg-surface-elevated">
@@ -63,9 +64,7 @@ export const CatalogAlbumCard = memo(function CatalogAlbumCard({
                 <p className="line-clamp-1 text-sm text-gray-400">
                     {album.artist}
                 </p>
-                <p className="mt-1 h-4 text-xs text-gray-400">
-                    {releaseDetails(album)}
-                </p>
+                <p className="mt-1 h-4 text-xs text-gray-400">{details}</p>
             </button>
             {(kind || isBusy) && (
                 <button

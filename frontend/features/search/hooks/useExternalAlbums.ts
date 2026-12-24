@@ -103,8 +103,12 @@ export function useExternalAlbums() {
     );
     const addAlbum = useCallback(
         (album: NamedAlbum) =>
-            runOnce(`album:${album.artist}:${album.title}`, async () =>
-                addFound(await findAlbum(album.title, () => matchAlbum(album))),
+            runOnce(
+                `album:${album.artist}:${album.title}:${album.kind}`,
+                async () =>
+                    addFound(
+                        await findAlbum(album.title, () => matchAlbum(album)),
+                    ),
             ),
         [addFound],
     );

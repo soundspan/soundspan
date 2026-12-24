@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { api } from "@/lib/api";
+import { useRefreshProviderStatus } from "@/hooks/useProviderStatus";
 import { useRefreshTidalStatus } from "@/hooks/useTidalStatus";
 import { useAuth } from "@/lib/auth-context";
 import { createFrontendLogger } from "@/lib/logger";
@@ -71,6 +72,7 @@ function withoutSharing(settings: SystemSettings): Partial<SystemSettings> {
 export function useSystemSettings() {
     const { isAuthenticated, user } = useAuth();
     const refreshTidalStatus = useRefreshTidalStatus();
+    const refreshYouTubeStatus = useRefreshProviderStatus("youtube");
     // Initialize as null — settings are only valid once loaded from the DB.
     // This prevents stale frontend defaults from being saved over real values
     // if the API call fails.
@@ -217,6 +219,11 @@ export function useSystemSettings() {
                 originalSettings.tidalEnabled !== settingsToSave.tidalEnabled
             )
                 refreshTidalStatus();
+            if (
+                originalSettings.ytMusicEnabled !==
+                settingsToSave.ytMusicEnabled
+            )
+                refreshYouTubeStatus();
 
             // Also save user cache setting
             await api.updateSettings({

@@ -37,7 +37,7 @@ async function findReleaseGroup({
             ...(await searchReleaseGroupCandidates(
                 wanted,
                 { name: artist, mbid: null },
-                { acceptFullCredit: true },
+                { wholeCredit: true },
             )),
         );
         const match = pickCertainAlbumMatch(title, candidates, kind ?? null);

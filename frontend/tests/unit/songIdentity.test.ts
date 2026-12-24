@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { isSameSong, type SongFacts } from "../../features/search/songIdentity";
+import {
+    isSameSong,
+    qualifiedTitle,
+    type SongFacts,
+} from "../../features/search/songIdentity";
 
 function song(
     title: string,
@@ -99,3 +103,9 @@ for (const [name, a, b] of different)
         assert.equal(isSameSong(a, b), false);
         assert.equal(isSameSong(b, a), false);
     });
+
+test("a separate version label is added once", () => {
+    assert.equal(qualifiedTitle("Alive", "Live"), "Alive (Live)");
+    assert.equal(qualifiedTitle("Song (Live)", "Live"), "Song (Live)");
+    assert.equal(qualifiedTitle("Song"), "Song");
+});

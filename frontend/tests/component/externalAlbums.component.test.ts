@@ -148,7 +148,7 @@ test("members request it, and viewers without either right get no button", async
     const member = await showAlbum();
     assert.equal(
         member.add.getAttribute("aria-label"),
-        "Request Record by Artist",
+        "Request Record by Artist, EP • 1997",
     );
     await member.click(member.add);
     assert.equal(state.acquired[0].kind, "request-album");

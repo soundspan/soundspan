@@ -1,10 +1,9 @@
-import Link from "next/link";
-import { ChevronRight } from "lucide-react";
 import type { CatalogPages } from "../hooks/catalogPages";
 import { useLoadMoreOnScroll } from "../hooks/useLoadMoreOnScroll";
 import type { DiscoverResult } from "../types";
 import { CatalogStatus } from "./CatalogStatus";
 import { DiscoverTracksList } from "./DiscoverTracksList";
+import { ShowAllLink } from "./ShowAllLink";
 
 const PREVIEW_ROWS = 10;
 interface CatalogSongsProps {
@@ -40,17 +39,7 @@ export function CatalogSongs({
         <>
             <DiscoverTracksList tracks={songs} limit={PREVIEW_ROWS} />
             {(songs.length > PREVIEW_ROWS || pages.hasMore) && (
-                <div data-tv-section="search-show-all-songs">
-                    <Link
-                        href={showAllHref}
-                        data-tv-card
-                        data-tv-card-index={0}
-                        className="group mt-2 inline-flex items-center gap-1 px-3 text-sm font-semibold text-gray-400 transition-colors hover:text-white"
-                    >
-                        Show all songs
-                        <ChevronRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
-                    </Link>
-                </div>
+                <ShowAllLink href={showAllHref} label="Show all songs" />
             )}
         </>
     );

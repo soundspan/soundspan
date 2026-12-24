@@ -39,7 +39,7 @@ export function releaseKey(release: {
  * Name an album so that its editions and its copies in other catalogs agree.
  * The server ignores the same labels when it matches an album to MusicBrainz.
  */
-export function albumKey(album: { title: string; artist: string }): string {
+function albumKey(album: { title: string; artist: string }): string {
     let name = album.title.trim();
     for (let count = 0; count < MAX_LABELS; count += 1) {
         const parts = splitLabel(name);

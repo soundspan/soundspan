@@ -23,6 +23,8 @@ export interface Album {
     id: string;
     title: string;
     coverUrl?: string;
+    /** Release kind, for example "Album" or "Single". */
+    primaryType?: string;
     albumId?: string;
     artist?: {
         name: string;

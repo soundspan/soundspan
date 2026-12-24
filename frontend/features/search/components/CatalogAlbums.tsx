@@ -5,6 +5,7 @@ import { useExternalAlbums } from "../hooks/useExternalAlbums";
 import { useLoadMoreOnScroll } from "../hooks/useLoadMoreOnScroll";
 import { CatalogAlbumCard } from "./CatalogAlbumCard";
 import { CatalogStatus } from "./CatalogStatus";
+import { ShowAllLink } from "./ShowAllLink";
 
 const PREVIEW_ALBUMS = 10;
 
@@ -30,16 +31,17 @@ export function CatalogAlbums({
     if (albums.length === 0 && !(showAll && hasCatalogActivity(pages)))
         return null;
 
+    const hasMoreToShow =
+        !showAll && (albums.length > PREVIEW_ALBUMS || pages.hasMore);
     const visible = showAll ? albums : albums.slice(0, PREVIEW_ALBUMS);
     return (
         <section>
             <SectionHeader
                 title="More albums"
-                showAllHref={
-                    !showAll &&
-                    (albums.length > PREVIEW_ALBUMS || pages.hasMore)
-                        ? showAllHref
-                        : undefined
+                rightAction={
+                    hasMoreToShow ? (
+                        <ShowAllLink href={showAllHref} />
+                    ) : undefined
                 }
             />
             <div

@@ -1,4 +1,4 @@
-import { albumKey } from "./albumIdentity";
+import { releaseKey } from "./albumIdentity";
 import type { ExternalAlbum } from "./catalogMerge";
 import type { Album, SearchResult } from "./types";
 
@@ -36,11 +36,13 @@ export function withoutShownAlbums(
     shown: readonly Album[],
 ): ExternalAlbum[] {
     const keys = new Set(
-        shown.map(({ title, artist }) =>
-            albumKey({ title, artist: artist?.name ?? "" }),
+        shown.map(({ title, artist, primaryType }) =>
+            releaseKey({
+                title,
+                artist: artist?.name ?? "",
+                kind: primaryType?.toLowerCase() ?? null,
+            }),
         ),
     );
-    return external.filter(
-        (album) => album.kind === "single" || !keys.has(albumKey(album)),
-    );
+    return external.filter((album) => !keys.has(releaseKey(album)));
 }

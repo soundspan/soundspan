@@ -339,6 +339,11 @@ test("keeps a single apart from the album of the same name", () => {
         withoutShownAlbums(rows, owned).map(({ kind }) => kind),
         ["single"],
     );
+    const ownedSingle = [{ ...owned[0], primaryType: "Single" }];
+    assert.deepEqual(
+        withoutShownAlbums(rows, ownedSingle).map(({ kind }) => kind),
+        ["album"],
+    );
 });
 
 test("leaves out albums that the library already shows", () => {

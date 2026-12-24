@@ -212,15 +212,27 @@ function creditArtistNameMatches(
     });
 }
 
-/** Compare the whole credit, because catalogs join artists as "A & B". */
-function fullCreditMatches(
+/**
+ * Compare every main artist of a release, so that a solo artist does not match a
+ * joint album. Catalogs join artists as "A & B" and leave guests out.
+ */
+function mainCreditMatches(
     credits: readonly MusicBrainzArtistCredit[],
     artistName: string,
 ): boolean {
-    const names = credits.map(({ artist, name }) => artist?.name ?? name ?? "");
-    return (
-        normalizeForExactKey(names.join(" & ")) ===
-        normalizeForExactKey(artistName)
+    const beforeGuests = credits.findIndex(({ joinphrase }) =>
+        /\b(?:feat|ft|featuring)\b/i.test(joinphrase ?? ""),
+    );
+    const main =
+        beforeGuests < 0 ? credits : credits.slice(0, beforeGuests + 1);
+    // An artist can be credited under another name than their usual one.
+    const spellings = [
+        main.map(({ artist, name }) => artist?.name ?? name ?? ""),
+        main.map(({ artist, name }) => name ?? artist?.name ?? ""),
+    ];
+    const wanted = normalizeForExactKey(artistName);
+    return spellings.some(
+        (names) => normalizeForExactKey(names.join(" & ")) === wanted,
     );
 }
 
@@ -253,7 +265,7 @@ function mapReleaseGroup(
 export async function searchReleaseGroupCandidates(
     title: string,
     artist: { name: string; mbid: string | null },
-    { acceptFullCredit = false } = {},
+    { wholeCredit = false } = {},
 ): Promise<RemoteAlbumMbidCandidate[]> {
     const rawGroups: unknown = await musicBrainzService.searchReleaseGroups(
         title,
@@ -265,9 +277,9 @@ export async function searchReleaseGroupCandidates(
     return groups.map((group) => {
         const artistMatches = artist.mbid
             ? creditArtistIdMatches(group["artist-credit"], artist.mbid)
-            : creditArtistNameMatches(group["artist-credit"], artist.name) ||
-              (acceptFullCredit &&
-                  fullCreditMatches(group["artist-credit"], artist.name));
+            : wholeCredit
+              ? mainCreditMatches(group["artist-credit"], artist.name)
+              : creditArtistNameMatches(group["artist-credit"], artist.name);
         return mapReleaseGroup(group, artistMatches, true);
     });
 }

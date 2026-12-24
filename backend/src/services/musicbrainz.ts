@@ -28,6 +28,8 @@ export interface MusicBrainzArtistSearchResult {
 export interface MusicBrainzArtistCredit {
     name?: string;
     artist?: { id?: string; name?: string };
+    /** Text between this artist and the next, for example " feat. ". */
+    joinphrase?: string;
 }
 
 /** Release-group fields returned by MusicBrainz search. */

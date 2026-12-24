@@ -1016,6 +1016,7 @@ describe("search service", () => {
                 artistName: "Artist 10",
                 year: 2020,
                 coverUrl: null,
+                primaryType: "Album",
                 rank: 1,
             },
         ]);

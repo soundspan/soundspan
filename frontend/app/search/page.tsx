@@ -20,8 +20,10 @@ import { DiscoverPodcastsGrid } from "@/features/search/components/DiscoverPodca
 import { LibraryAudiobooksGrid } from "@/features/search/components/LibraryAudiobooksGrid";
 import { SimilarArtistsGrid } from "@/features/search/components/SimilarArtistsGrid";
 import { CatalogAlbums } from "@/features/search/components/CatalogAlbums";
-import { SongResults } from "@/features/search/components/SongResults";
-import { hasCatalogActivity } from "@/features/search/hooks/catalogPages";
+import {
+    offersCatalogSongs,
+    SongResults,
+} from "@/features/search/components/SongResults";
 import { selectSearchSongGroups } from "@/features/search/searchSongGroups";
 import {
     selectSearchAlbumGroups,
@@ -524,10 +526,11 @@ export default function SearchPage() {
                             (sectionView === null || isTracksView) &&
                             ((showLibrary && libraryTracks.length > 0) ||
                                 streamingTracks.length > 0 ||
-                                unownedDiscoverTracks.length > 0 ||
-                                (isTracksView &&
-                                    showDiscover &&
-                                    hasCatalogActivity(catalogPages))) && (
+                                offersCatalogSongs(
+                                    unownedDiscoverTracks.length,
+                                    catalogPages,
+                                    { showDiscover, showAll: isTracksView },
+                                )) && (
                                 <section>
                                     <SectionHeader
                                         title={

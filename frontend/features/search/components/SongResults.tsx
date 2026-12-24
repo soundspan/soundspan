@@ -6,6 +6,22 @@ import { LibraryTracksList } from "./LibraryTracksList";
 import { SongsSubheading } from "./SongsSubheading";
 import { StreamingLikesList } from "./StreamingLikesList";
 
+/**
+ * Report whether the external songs have a place on the page. The full list
+ * stays without rows, so that it can load further pages and name the catalogs
+ * that did not answer. The preview then still links to it.
+ */
+export function offersCatalogSongs(
+    songCount: number,
+    pages: CatalogPages,
+    { showDiscover, showAll }: { showDiscover: boolean; showAll: boolean },
+): boolean {
+    if (songCount > 0) return true;
+    return (
+        showDiscover && (showAll ? hasCatalogActivity(pages) : pages.hasMore)
+    );
+}
+
 interface SongResultsProps {
     groups: ReturnType<typeof selectSearchSongGroups>;
     catalogPages: CatalogPages;
@@ -27,11 +43,11 @@ export function SongResults({
     showAllHref,
 }: SongResultsProps) {
     const { libraryTracks, streamingTracks, unownedDiscoverTracks } = groups;
-    // The full list stays mounted without rows, so that it can load further
-    // pages and name the catalogs that did not answer.
-    const showsCatalogs =
-        unownedDiscoverTracks.length > 0 ||
-        (showDiscover && showAll && hasCatalogActivity(catalogPages));
+    const showsCatalogs = offersCatalogSongs(
+        unownedDiscoverTracks.length,
+        catalogPages,
+        { showDiscover, showAll },
+    );
     const hasOwnGroups =
         (showLibrary && libraryTracks.length > 0) || streamingTracks.length > 0;
     return (
