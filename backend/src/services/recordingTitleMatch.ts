@@ -16,7 +16,7 @@ export interface RecordingName {
 const USUAL_WORD =
     /^(?:album|anniversary|censored|clean|deluxe|digital|edition|expanded|explicit|main|master(?:ed)?|mono|original|remaster(?:ed)?|standard|stereo|studio|the|version)$/;
 // Words of a label that a comment can leave out.
-const FILLER = /^(?:a|at|from|in|on|the|version)$/;
+const FILLER = /^(?:at|from|in|on|the)$/;
 
 /** The song name without labels. It finds every version of the song. */
 export function songNameOf(title: string): string {
