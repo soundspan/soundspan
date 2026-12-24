@@ -2349,14 +2349,28 @@ describe("lastFmService", () => {
         expect(mockHttpGet).toHaveBeenCalledTimes(1);
     });
 
-    it("treats a catalog reply without results as a failure", async () => {
-        mockHttpGet.mockResolvedValueOnce({
-            data: { error: 29, message: "Rate limit exceeded" },
-        });
+    it.each([
+        ["an error", { error: 29, message: "Rate limit exceeded" }],
+        ["a partial reply", { results: { "opensearch:totalResults": "9" } }],
+    ])("treats %s to a catalog search as a failure", async (_name, data) => {
+        mockHttpGet.mockResolvedValue({ data });
 
         await expect(
             lastFmService.searchCatalogTracks("song", { limit: 50, page: 1 }),
         ).rejects.toThrow("Last.fm search returned no results");
+        await expect(
+            lastFmService.searchCatalogArtists("song", 30),
+        ).rejects.toThrow("Last.fm search returned no results");
+    });
+
+    it("accepts a catalog search that finds nothing", async () => {
+        mockHttpGet.mockResolvedValueOnce({
+            data: { results: { trackmatches: { track: [] } } },
+        });
+
+        await expect(
+            lastFmService.searchCatalogTracks("song", { limit: 50, page: 1 }),
+        ).resolves.toEqual({ rows: [], received: 0 });
     });
 
     it("does not remember a failed spelling lookup as an unknown artist", async () => {

@@ -609,6 +609,40 @@ test("a miss counts only when a list still shows the song", async () => {
     assert.deepEqual(state.matchRequests, ["tidal", "tidal"]);
 });
 
+test("a row keeps its match when another catalog adds its own copy", async () => {
+    state.tidalMatches = [
+        { id: 71, title: "Joined Later", artist: "Artist", duration: 1 },
+    ];
+    state.youtubeAvailable = true;
+    const { DiscoverTracksList } =
+        await import("../../features/search/components/DiscoverTracksList");
+    const row = {
+        type: "track" as const,
+        id: "deezer:71",
+        name: "Joined Later",
+        artist: "Artist",
+    };
+    const { createRoot } = await import("react-dom/client");
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    const show = (track: typeof row & { youtubeVideoId?: string }) =>
+        React.act(async () => {
+            root.render(
+                React.createElement(DiscoverTracksList, { tracks: [track] }),
+            );
+            await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        });
+    await show(row);
+    await show({ ...row, youtubeVideoId: "v71" });
+    await React.act(async () =>
+        container.querySelector<HTMLElement>('[role="button"]')!.click(),
+    );
+    const played = state.played[0].tracks[0] as Record<string, unknown>;
+    assert.equal(played.tidalTrackId, 71);
+    assert.deepEqual(state.matchRequests, ["tidal"]);
+    await React.act(async () => root.unmount());
+});
+
 test("a song that was matched before is known without a new lookup", async () => {
     state.tidalMatches = [
         { id: 51, title: "Seen Before", artist: "Artist", duration: 1 },
