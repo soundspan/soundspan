@@ -29,16 +29,6 @@ function wordsOf(text: string): string[] {
     return normalizeForFuzzyMatch(spaced).split(" ").filter(Boolean);
 }
 
-/** The words of the labels and guests: all words but those of the song name. */
-function labelWords(title: string, name: string): string[] {
-    const words = wordsOf(title);
-    for (const word of wordsOf(name)) {
-        const index = words.indexOf(word);
-        if (index >= 0) words.splice(index, 1);
-    }
-    return words;
-}
-
 /** Report a year or a full date. Other numbers can count takes or versions. */
 const isDate = (word: string): boolean =>
     /^(?:(?:19|20)\d{2}|\d{8})$/.test(word);
@@ -57,8 +47,8 @@ function isUnderstood(comment: string[], labels: string[]): boolean {
 /**
  * Report whether a recording is the wanted song in the wanted version. The
  * version stands in its title or in its comment. Any word of the comment that
- * the labels of the wanted title do not explain is a doubt, also the name of a
- * guest, and then this is not the song.
+ * the version labels of the wanted title do not explain is a doubt, also the
+ * name of a guest, and then this is not the song.
  */
 export function isWantedRecording(
     wanted: string,
@@ -73,13 +63,11 @@ export function isWantedRecording(
         comment.includes("censored");
     if (want.isClean !== isClean) return false;
 
-    const labels = labelWords(wanted, want.name);
+    const labels = want.versions.flatMap(wordsOf);
     if (!isUnderstood(comment, labels)) return false;
     if (foldText(found.text) === foldText(want.text)) return true;
     return (
         foldText(found.text) === foldText(want.name) &&
-        want.versions
-            .flatMap(wordsOf)
-            .every((word) => FILLER.test(word) || comment.includes(word))
+        labels.every((word) => FILLER.test(word) || comment.includes(word))
     );
 }
