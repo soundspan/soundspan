@@ -169,6 +169,40 @@ function testShelf() {
         expect(await names("bob")).toEqual(["Streamed"]);
     });
 
+    it("drops an artist whose album holds a song liked today", async () => {
+        await seedWithSimilar("air", ["Album Artist"]);
+        await playLibrary("alice", "air");
+        expect(await names()).toEqual(["Album Artist"]);
+        const { id } = await prisma.trackTidal.create({
+            data: {
+                tidalId: 8,
+                title: "Song",
+                artist: "Somebody",
+                album: "Album",
+                duration: 180,
+                albumEntity: {
+                    create: {
+                        rgMbid: "remote:8",
+                        title: "Album",
+                        primaryType: "Album",
+                        location: "REMOTE",
+                        artist: {
+                            create: {
+                                mbid: "temp-remote-aa",
+                                name: "Album Artist",
+                                normalizedName: "album artist",
+                            },
+                        },
+                    },
+                },
+            },
+        });
+        await prisma.likedRemoteTrack.create({
+            data: { userId: "alice", trackTidalId: id },
+        });
+        expect(await names()).toEqual([]);
+    });
+
     it("never moves the day of the last visit back", async () => {
         await seedWithSimilar("air", ["New"]);
         await playLibrary("alice", "air");
@@ -284,6 +318,20 @@ function testHiding() {
         expect((await names("alice", later)).sort()).toEqual(["One", "Two"]);
     });
 
+    it("keeps a hidden artist hidden under another spelling", async () => {
+        const mbid = "0383dadf-2a4e-4d10-a46a-e9e041da8eb3";
+        const rename = (name: string) =>
+            prisma.artist.update({
+                where: { id: "air" },
+                data: { similarArtistsJson: [{ name, mbid, match: 1 }] },
+            });
+        await rename("Prince");
+        const [prince] = await listArtistSuggestions("alice", 20, NOW);
+        await setSuggestionHidden("alice", prince.id, true);
+        await rename("The Artist");
+        expect(await names("alice", TOMORROW)).toEqual([]);
+    });
+
     it("keeps one listener's suggestions out of reach of another", async () => {
         await seedListener("bob");
         const [first] = await listArtistSuggestions("alice", 20, NOW);
@@ -365,13 +413,13 @@ function testTaste() {
     });
 
     it("starts a listener without picks from the largest library artists", async () => {
-        await seedArtist({ id: "small" });
-        await seedArtist({ id: "large", tracks: 5 });
+        await seedArtist({ id: "a-small" });
+        await seedArtist({ id: "z-large", tracks: 5 });
         await prisma.artist.update({
-            where: { id: "large" },
+            where: { id: "z-large" },
             data: { totalTrackCount: 5 },
         });
-        expect(await seedNames()).toEqual(["large", "small"]);
+        expect(await seedNames()).toEqual(["z-large", "a-small"]);
     });
 
     it("does not revive an artist whose dislikes cancel the plays", async () => {

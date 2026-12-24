@@ -123,6 +123,9 @@ function inLibraryOf(userId: string): Prisma.ArtistWhereInput {
             { ownedAlbums: { some: {} } },
             { tracksTidal: liked },
             { tracksYtMusic: liked },
+            // A provider song can name its artist through its album only.
+            { albums: { some: { tracksTidal: liked } } },
+            { albums: { some: { tracksYtMusic: liked } } },
         ],
     };
 }
@@ -170,16 +173,32 @@ async function findCandidates(
     const [owned, history] = await Promise.all([
         findOwnedKeys(userId, scored),
         prisma.listenerSuggestion.findMany({
-            where: { userId, artistKey: { in: scored.map(({ key }) => key) } },
-            select: { artistKey: true, shownOn: true, hiddenAt: true },
+            where: {
+                userId,
+                OR: [
+                    { artistKey: { in: scored.map(({ key }) => key) } },
+                    { artistMbid: { in: scored.flatMap((c) => c.mbid ?? []) } },
+                ],
+            },
+            select: {
+                artistKey: true,
+                artistMbid: true,
+                shownOn: true,
+                hiddenAt: true,
+            },
         }),
     ]);
     const hidden = new Set(
-        history.flatMap((row) => (row.hiddenAt ? [row.artistKey] : [])),
+        history.flatMap((row) =>
+            row.hiddenAt ? [row.artistKey, row.artistMbid] : [],
+        ),
     );
     return {
         candidates: scored.filter(
-            ({ key }) => !owned.has(key) && !hidden.has(key),
+            ({ key, mbid }) =>
+                !owned.has(key) &&
+                !hidden.has(key) &&
+                !(mbid && hidden.has(mbid)),
         ),
         shownOn: new Map(
             history.flatMap((row) =>

@@ -11,6 +11,8 @@ import { api } from "@/lib/api";
 import type { SuggestedArtist } from "@/lib/api/recommendations";
 import { queryKeys } from "@/lib/queryKeys";
 
+const MISSING_PICTURE_STALE_MS = 10 * 60 * 1000;
+
 type Shelf = { artists: SuggestedArtist[] };
 
 const refreshShelf = (client: QueryClient) =>
@@ -59,7 +61,9 @@ export function useSuggestionImage(
         queryKey: queryKeys.suggestionImage(artist.id),
         queryFn: ({ signal }) => api.getSuggestionImage(artist.id, signal),
         enabled: enabled && artist.coverPending,
-        staleTime: Infinity,
+        // The server may have missed a picture because a provider was down.
+        staleTime: ({ state }) =>
+            state.data?.coverArt ? Infinity : MISSING_PICTURE_STALE_MS,
         retry: false,
     });
     return artist.coverArt ?? data?.coverArt ?? null;

@@ -205,7 +205,7 @@ beforeEach(() => {
 test("explore data enables gated queries and passes data through when flags are on", async () => {
     const result = await renderHook();
 
-    assert.deepEqual(queryCalls.recommendations, [[10, true]]);
+    assert.deepEqual(queryCalls.recommendations, [[20, true]]);
     assert.deepEqual(queryCalls.discoverWeekly, [[true]]);
     assert.deepEqual(queryCalls.mixes, [[true]]);
     assert.equal(result.recommended.length, 1);
@@ -217,7 +217,7 @@ test("explore data disables discovery queries and hides their data when discover
     featuresState.discovery = false;
     const result = await renderHook();
 
-    assert.deepEqual(queryCalls.recommendations, [[10, false]]);
+    assert.deepEqual(queryCalls.recommendations, [[20, false]]);
     assert.deepEqual(queryCalls.discoverWeekly, [[false]]);
     assert.deepEqual(result.recommended, []);
     assert.equal(result.discoverWeekly, null);

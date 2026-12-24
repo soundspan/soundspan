@@ -65,6 +65,17 @@ export function parseSimilarArtists(value: unknown): SimilarArtistEntry[] {
     return value.flatMap((entry) => toSimilarEntry(entry) ?? []);
 }
 
+/** Keep the best spelling of artists that share a MusicBrainz id. */
+function dropAliases(ranked: SuggestionCandidate[]): SuggestionCandidate[] {
+    const seen = new Set<string>();
+    return ranked.filter(({ mbid }) => {
+        if (!mbid) return true;
+        if (seen.has(mbid)) return false;
+        seen.add(mbid);
+        return true;
+    });
+}
+
 /**
  * Score every similar artist that the listener does not know yet. An artist
  * near several seeds gains from each. The strongest seed names the reason.
@@ -96,12 +107,13 @@ export function scoreCandidates(
             });
         }
     }
-    return [...candidates.values()]
+    const ranked = [...candidates.values()]
         .map(({ strongest: _strongest, ...candidate }) => candidate)
         .sort(
             (left, right) =>
                 right.score - left.score || left.key.localeCompare(right.key),
         );
+    return dropAliases(ranked);
 }
 
 /** Share of its score that an artist keeps, from the day it was last shown. */

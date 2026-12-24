@@ -211,7 +211,10 @@ export async function loadLibrarySeeds(
         ...artistSelect,
     });
     return buildTasteProfile(
-        artists.map((artist) => toSignal(artist, PLAY_WEIGHT, "library")),
+        // The weight falls with the rank, so the largest artists stay first.
+        artists.map((artist, rank) =>
+            toSignal(artist, 1 - rank / LIBRARY_ARTISTS, "library"),
+        ),
     ).seeds.filter(({ key }) => !knownKeys.has(key));
 }
 

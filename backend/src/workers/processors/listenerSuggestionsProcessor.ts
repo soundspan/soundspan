@@ -137,8 +137,8 @@ async function prepareListeners(
 
 /**
  * Prepare suggestions for every active listener within one time budget. Work
- * that is still running at the end, a slow query included, is left behind and
- * starts nothing else.
+ * that is still running at the end, a slow query included, is left behind. It
+ * can finish its own atomic write but no further listener is prepared.
  */
 export async function processListenerSuggestions(
     now: Date = new Date(),

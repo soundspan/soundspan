@@ -88,6 +88,23 @@ describe("scoreCandidates", () => {
         expect(found.map(({ key }) => key)).toEqual(["new"]);
     });
 
+    it("keeps one spelling of an artist with one MusicBrainz id", () => {
+        const found = scoreCandidates(
+            [
+                {
+                    seed: seed("Air"),
+                    similar: [
+                        similar("Prince", 0.9, MBID),
+                        similar("The Artist", 0.5, MBID),
+                        similar("No Id", 0.4),
+                    ],
+                },
+            ],
+            known("air"),
+        );
+        expect(found.map(({ key }) => key)).toEqual(["prince", "no id"]);
+    });
+
     it("damps a dominant seed", () => {
         const [first] = scoreCandidates(
             [
