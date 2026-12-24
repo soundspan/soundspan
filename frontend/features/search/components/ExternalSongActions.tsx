@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Download, Send } from "lucide-react";
+import { toast } from "sonner";
 import { TrackMenuButton } from "@/components/ui/TrackOverflowMenu";
 import type { SearchProviderMatch } from "@/lib/searchMatchStore";
 import { songDownload } from "../externalAcquisition";
@@ -15,8 +16,8 @@ interface ExternalSongActionsProps {
 
 /**
  * Menu items that bring an external song or its album into the library. They
- * mount when the menu opens and keep what they knew then, because a late result
- * or right would move an item under the pointer. The server checks the rights.
+ * mount when the menu opens and stay as they are then, because a late result or
+ * right would move an item under the pointer. The server checks the rights.
  */
 export function ExternalSongActions({
     rowKey,
@@ -25,7 +26,13 @@ export function ExternalSongActions({
     const actions = useExternalAlbums();
     const [shown] = useState({ ...current, ...actions });
     const { track, match, policy, kind, addSong, addAlbum } = shown;
-    const song = songDownload(track, match, policy);
+    const hasSong = songDownload(track, match, policy) !== null;
+    // A late catalog can show that the matched recording is another one.
+    const addCurrentSong = () => {
+        const song = songDownload(current.track, current.match, policy);
+        if (song) return addSong(song, rowKey);
+        toast.info("This song is no longer available from a service");
+    };
     // Last.fm names no album. A guess could bring in the wrong one.
     const { artist, album } = track;
     return (
@@ -54,11 +61,11 @@ export function ExternalSongActions({
                     }
                 />
             )}
-            {song && (
+            {hasSong && (
                 <TrackMenuButton
                     onClick={(e) => {
                         e.stopPropagation();
-                        void addSong(song, rowKey);
+                        void addCurrentSong();
                     }}
                     icon={<Download className="h-4 w-4" />}
                     label="Add song to library"

@@ -341,6 +341,44 @@ test("an open song menu does not change when a late catalog answers", async () =
     await React.act(async () => root.unmount());
 });
 
+test("an open song menu downloads what the row knows at the click", async () => {
+    const { ExternalSongActions } =
+        await import("../../features/search/components/ExternalSongActions");
+    const { createRoot } = await import("react-dom/client");
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    const show = (youtubeVideoId: string | null) =>
+        React.act(async () =>
+            root.render(
+                React.createElement(ExternalSongActions, {
+                    rowKey: "changing row",
+                    track: { type: "track" as const, name: "Song" },
+                    match: youtubeVideoId
+                        ? { source: "youtube" as const, youtubeVideoId }
+                        : null,
+                }),
+            ),
+        );
+    const click = () =>
+        React.act(async () => {
+            container.querySelector("button")!.click();
+            await new Promise((resolve) => setTimeout(resolve, 5));
+        });
+    await show("first");
+    // The length of the song now rules the match out.
+    await show(null);
+    await click();
+    assert.deepEqual(state.acquired, []);
+    assert.match(state.toasts[0], /no longer available/);
+
+    await show("second");
+    await click();
+    assert.deepEqual(state.acquired, [
+        { kind: "download-youtube", videoId: "second", title: "Song" },
+    ]);
+    await React.act(async () => root.unmount());
+});
+
 test("an album is requested with the right that the open menu showed", async () => {
     state.policy = {
         downloadsEnabled: false,
