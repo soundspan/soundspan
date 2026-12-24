@@ -75,6 +75,36 @@ def test_audio_without_one_fragment_is_rejected(
         require_complete_audio(audio, 20)
 
 
+@pytest.mark.parametrize("tolerance_seconds", [2.0, 5.0])
+def test_the_caller_can_accept_a_larger_shortfall(tmp_path: Path, tolerance_seconds: float) -> None:
+    audio = tmp_path / "audio.mp4"
+    _fragmented_flac(audio, -1)
+
+    if tolerance_seconds < 4:
+        with pytest.raises(IncompleteAudioError):
+            require_complete_audio(audio, 20, tolerance_seconds)
+    else:
+        require_complete_audio(audio, 20, tolerance_seconds)
+
+
+@pytest.mark.parametrize("expected_seconds", [20, None])
+@pytest.mark.parametrize("exit_code", [0, 1])
+def test_a_failed_decoder_is_rejected_whatever_it_reported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, expected_seconds: int | None, exit_code: int
+) -> None:
+    decoder = tmp_path / "ffmpeg"
+    decoder.write_text(f"#!/bin/sh\necho out_time_us=20000000\nexit {exit_code}\n")
+    decoder.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    audio = tmp_path / "audio.flac"
+
+    if exit_code:
+        with pytest.raises(IncompleteAudioError):
+            require_complete_audio(audio, expected_seconds)
+    else:
+        require_complete_audio(audio, expected_seconds)
+
+
 @pytest.mark.parametrize("expected_seconds", [20, None])
 @pytest.mark.parametrize("payload", [b"", b"<html>Service Unavailable</html>"])
 def test_undecodable_audio_is_rejected(

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +33,7 @@ from services.common.logging_utils import exception_diagnostics
 
 _LIBRARY_EXTENSIONS = (".flac", ".m4a")
 _LOSSLESS_QUALITIES = frozenset({"LOSSLESS", "HI_RES_LOSSLESS"})
+_PROBE_TIMEOUT_SECONDS = 30
 
 
 class LosslessUnavailableError(Exception):
@@ -95,11 +97,44 @@ def _extract_staged_codec(tmp_path: Path, file_extension: str, track_id: int) ->
     return tmp_path.replace(tmp_path.with_suffix(file_extension))
 
 
+def _probe_audio_codec(path: Path) -> str | None:
+    """Return the codec of the first audio stream, or None when it is not known."""
+    command = [
+        "ffprobe",
+        *("-v", "quiet"),
+        *("-select_streams", "a:0"),
+        *("-show_entries", "stream=codec_name"),
+        *("-of", "default=noprint_wrappers=1:nokey=1"),
+        str(path),
+    ]
+    try:
+        result = subprocess.run(  # noqa: S603 -- argv is built from code-owned ffprobe options
+            command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=_PROBE_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode != 0:
+        return None
+    return result.stdout.decode(errors="replace").strip() or None
+
+
 def _require_native_flac(staged: Path) -> None:
-    """Reject AAC, and FLAC still inside MP4, whatever quality TIDAL reported."""
+    """Accept only a native FLAC file, whatever quality TIDAL reported.
+
+    Only a confirmed other codec means that TIDAL has no lossless audio. FLAC that is
+    still inside MP4 is a failed extraction, which another attempt can fix.
+    """
     with staged.open("rb") as audio:
-        if audio.read(4) != b"fLaC":
-            raise LosslessUnavailableError
+        if audio.read(4) == b"fLaC":
+            return
+    codec = _probe_audio_codec(staged)
+    if codec is not None and codec != "flac":
+        raise LosslessUnavailableError
+    raise ValueError("FLAC could not be extracted from the delivered audio")
 
 
 def _track_duration(track: Any) -> int | None:

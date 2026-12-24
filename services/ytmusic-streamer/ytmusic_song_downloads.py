@@ -36,7 +36,10 @@ from ytmusic_stream import (
     _validate_video_id,
 )
 
-from services.common.audio_completeness import require_complete_audio
+from services.common.audio_completeness import (
+    SHORTFALL_TOLERANCE_SECONDS,
+    require_complete_audio,
+)
 from services.common.job_registry import JobRegistry
 from services.common.library_publish import (
     NO_SAFE_PUBLISH,
@@ -49,6 +52,8 @@ from services.common.logging_utils import failure_reason
 
 NOT_A_CATALOG_SONG = "not_a_catalog_song"
 _DURATION_TOLERANCE_SECONDS = 3
+# A listing matched by title can be the music video, with an intro or an outro.
+_TITLE_MATCH_SHORTFALL_RATIO = 0.25
 # One worker of its own, so queued songs never hold back an album download.
 _yt_song_download_executor = ThreadPoolExecutor(
     max_workers=1, thread_name_prefix="yt-song-download"
@@ -71,7 +76,7 @@ class _CatalogSong:
     artists: list[str]
     track_number: int
     duration: int | None
-    audio_duration: int | None
+    expected_audio: tuple[int | None, float]
     album_browse_id: str
     album_title: str
     album_artist: str
@@ -113,10 +118,16 @@ def _known_duration(queued: JsonObject) -> int | None:
     return duration_seconds(queued.get("length")) or None
 
 
+def _listed_duration(track: JsonObject) -> int | None:
+    """Return the album-listing length in seconds when it is known."""
+    seconds = track.get("duration_seconds")
+    return seconds if isinstance(seconds, int) and seconds > 0 else None
+
+
 def _has_duration(track: JsonObject, expected: int | None) -> bool:
     """Compare a listed duration, treating an unknown one as different."""
-    listed = track.get("duration_seconds")
-    if expected is None or not isinstance(listed, int):
+    listed = _listed_duration(track)
+    if expected is None or listed is None:
         return False
     return abs(listed - expected) <= _DURATION_TOLERANCE_SECONDS
 
@@ -135,6 +146,18 @@ def _match_listing_position(
     return matches[0] if len(matches) == 1 else None
 
 
+def _expected_audio(
+    queued: JsonObject, track: JsonObject, video_id: str
+) -> tuple[int | None, float]:
+    """Return the length that the audio must have and the accepted shortfall."""
+    queued_seconds = _known_duration(queued)
+    listed_seconds = _listed_duration(track)
+    if queued_seconds is not None or listed_seconds is None or track.get("videoId") == video_id:
+        return queued_seconds or listed_seconds, SHORTFALL_TOLERANCE_SECONDS
+    title_match_shortfall = listed_seconds * _TITLE_MATCH_SHORTFALL_RATIO
+    return listed_seconds, max(SHORTFALL_TOLERANCE_SECONDS, title_match_shortfall)
+
+
 def _build_catalog_song(
     video_id: str, queued: JsonObject, album: JsonObject, position: int
 ) -> _CatalogSong:
@@ -145,17 +168,14 @@ def _build_catalog_song(
     listing_id, title, track_number, artists = _track_details(listing, position + 1)
     # The album fallbacks match the album job, so both file a song at one path.
     album_artist = str(album.get("artist") or "Unknown Artist")
-    audio_duration = _known_duration(queued)
-    listed_duration = track.get("duration_seconds")
     return _CatalogSong(
         video_id=video_id,
         listing_id=listing_id,
         title=title,
         artists=artists or [album_artist],
         track_number=track_number,
-        duration=audio_duration or (listed_duration if isinstance(listed_duration, int) else None),
-        # The listing can be the music video, whose length says nothing about this audio.
-        audio_duration=audio_duration,
+        duration=_known_duration(queued) or _listed_duration(track),
+        expected_audio=_expected_audio(queued, track, video_id),
         album_browse_id=str(album["browseId"]),
         album_title=str(album.get("title") or "Unknown Album"),
         album_artist=album_artist,
@@ -310,7 +330,7 @@ def _download_song_sync(
     with staging_directory(album_directory, log) as staging:
         staged = staging / f"audio.{audio_format}"
         _extract_song(job, song.video_id, staged, audio_format, quality)
-        require_complete_audio(staged, song.audio_duration)
+        require_complete_audio(staged, *song.expected_audio)
         _tag_album_track(
             staged,
             song.listing,

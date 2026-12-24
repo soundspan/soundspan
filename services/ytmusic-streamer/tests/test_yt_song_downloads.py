@@ -265,7 +265,9 @@ def library(
     monkeypatch.setattr(app, "_read_embedded_video_id", _read_identity)
     monkeypatch.setattr(app, "MUSIC_PATH", tmp_path)
     monkeypatch.setattr(
-        app, "require_complete_audio", lambda _path, seconds: state.checked.append(seconds)
+        app,
+        "require_complete_audio",
+        lambda _path, seconds, tolerance: state.checked.append((seconds, tolerance)),
     )
     return state
 
@@ -311,7 +313,7 @@ async def test_song_download_fetches_the_requested_video_and_stores_the_listing_
         "error": None,
     }
     assert library.fetched == [SONG_ID]
-    assert library.checked == [187]
+    assert library.checked == [(187, 2.0)]
     assert _library_files(library.root) == {
         "Artist/Album/02. weird song.mp3": f"new|ytmusic:{LISTING_ID}".encode()
     }
@@ -442,6 +444,32 @@ async def test_song_job_failure_leaves_no_file_and_hides_provider_secrets(
     assert _library_files(library.root) == {}
 
 
+@pytest.mark.parametrize(
+    ("listing_id", "listed_seconds", "expected"),
+    [
+        pytest.param(SONG_ID, 200, (200, 2.0), id="same-video"),
+        pytest.param(LISTING_ID, 200, (200, 50.0), id="title-match"),
+        pytest.param(LISTING_ID, 4, (4, 2.0), id="short-title-match"),
+        pytest.param(LISTING_ID, None, (None, 2.0), id="no-duration-anywhere"),
+    ],
+)
+async def test_song_length_falls_back_to_the_album_listing(
+    client: AsyncClient,
+    public: _PublicClient,
+    library: types.SimpleNamespace,
+    listing_id: str,
+    listed_seconds: int | None,
+    expected: tuple[int | None, float],
+) -> None:
+    """A title match can be the music video, so only a clearly shorter file is rejected."""
+    del public.queue["tracks"][0]["length"]
+    track = _album_track(listing_id, "Weird Song", 2, 0)
+    public.album["tracks"] = [{**track, "duration_seconds": listed_seconds}]
+
+    assert (await _finish_download(client))["status"] == "completed"
+    assert library.checked == [expected]
+
+
 async def test_song_job_fails_when_audio_is_missing(
     client: AsyncClient, library: types.SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -449,7 +477,7 @@ async def test_song_job_fails_when_audio_is_missing(
 
     from services.common.audio_completeness import IncompleteAudioError
 
-    def reject(_path: Path, _seconds: int | None) -> None:
+    def reject(_path: Path, _seconds: int | None, _tolerance: float) -> None:
         raise IncompleteAudioError("short")
 
     monkeypatch.setattr(app, "require_complete_audio", reject)

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import shutil
+import subprocess
 import sys
 import types
 from collections.abc import Callable
@@ -232,36 +234,70 @@ def _failed(source: Path) -> Path:
 
 @pytest.mark.parametrize("stream_extension", [".flac", ".m4a"])
 @pytest.mark.parametrize(
-    ("extract", "audio", "saved"),
+    ("extract", "audio", "codec", "status"),
     [
-        pytest.param(_converted(".flac"), b"fLaC-audio", True, id="flac"),
-        pytest.param(_converted(".m4a"), b"aac-audio", False, id="aac"),
-        pytest.param(_failed, b"ftyp-flac-in-mp4", False, id="flac-left-in-mp4"),
-        pytest.param(_failed, b"fLaC-audio", True, id="native-flac-without-ffmpeg"),
+        pytest.param(_converted(".flac"), b"fLaC-audio", None, 200, id="flac"),
+        pytest.param(_failed, b"fLaC-audio", None, 200, id="native-flac-without-extraction"),
+        pytest.param(_converted(".m4a"), b"ftyp-aac", "aac", 409, id="aac"),
+        pytest.param(_failed, b"ftyp-aac", "aac", 409, id="aac-after-failed-extraction"),
+        pytest.param(_failed, b"ftyp-flac", "flac", 500, id="flac-left-in-mp4"),
+        pytest.param(_failed, b"ftyp-unknown", None, 500, id="unknown-codec"),
     ],
 )
 async def test_require_lossless_saves_only_real_flac(
     client: AsyncClient,
     provider: _Provider,
+    monkeypatch: pytest.MonkeyPatch,
     stream_extension: str,
     extract: Callable[[Path], Path],
     audio: bytes,
-    saved: bool,
+    codec: str | None,
+    status: int,
 ) -> None:
-    """TIDAL can label a stream LOSSLESS and deliver AAC; Hi-Res FLAC arrives as .m4a."""
+    """Only a confirmed lossy codec is final. A failed extraction is worth a retry."""
+    import app
+
+    monkeypatch.setattr(app, "_probe_audio_codec", lambda _path: codec)
     provider.extension = stream_extension
     provider.extract = extract
     provider.audio = audio
 
     response = await _save(client, quality="HI_RES_LOSSLESS", require_lossless=True)
 
-    if saved:
-        assert response.status_code == 200
+    assert response.status_code == status
+    if status == 200:
         assert provider.files() == {"Track.flac": audio + b"|tidal:8"}
-    else:
-        assert response.status_code == 409
-        assert response.json() == {"detail": {"code": "lossless_unavailable"}}
-        assert provider.files() == {}
+        return
+    assert provider.files() == {}
+    assert response.json() == (
+        {"detail": {"code": "lossless_unavailable"}}
+        if status == 409
+        else {"error": "Download failed"}
+    )
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg is required for real audio")
+@pytest.mark.parametrize(("encoder", "codec"), [("aac", "aac"), ("flac", "flac"), (None, None)])
+def test_codec_probe_reads_the_delivered_container(
+    tmp_path: Path, encoder: str | None, codec: str | None
+) -> None:
+    import tidal_song_downloads
+
+    audio = tmp_path / "audio.mp4"
+    audio.write_bytes(b"not audio")
+    if encoder is not None:
+        subprocess.run(  # noqa: S603 -- code-owned ffmpeg arguments
+            [
+                *("ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc"),
+                *("-t", "0.2", "-c:a", encoder, "-strict", "-2", str(audio)),
+            ],
+            check=True,
+            timeout=30,
+        )
+    # A failed extraction leaves the container under the FLAC name.
+    staged = audio.rename(tmp_path / "audio.flac") if encoder is not None else audio
+
+    assert tidal_song_downloads._probe_audio_codec(staged) == codec
 
 
 @pytest.mark.parametrize(

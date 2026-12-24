@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import threading
+import time
 import types
 from base64 import b64encode
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
+
+# A scripted status for an answer that never sends its headers.
+_STALL = 0
 
 
 class _SegmentServer:
@@ -17,6 +21,7 @@ class _SegmentServer:
     def __init__(self) -> None:
         self.answers: dict[str, list[tuple[int, bytes, int | None]]] = {}
         self.requests: list[str] = []
+        self.closing = threading.Event()
         owner = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -24,6 +29,9 @@ class _SegmentServer:
                 script = owner.answers[self.path]
                 owner.requests.append(self.path)
                 status, body, declared = script.pop(0) if len(script) > 1 else script[0]
+                if status == _STALL:
+                    owner.closing.wait(10)
+                    return
                 self.send_response(status)
                 self.send_header("Content-Length", str(len(body) if declared is None else declared))
                 self.end_headers()
@@ -40,6 +48,7 @@ class _SegmentServer:
         return f"http://127.0.0.1:{self._server.server_port}{path}"
 
     def close(self) -> None:
+        self.closing.set()
         self._server.shutdown()
         self._server.server_close()
         self._thread.join(timeout=5)
@@ -117,6 +126,27 @@ def test_a_download_stops_at_its_overall_deadline(
 
     with pytest.raises(tidal_segments.SegmentDownloadError, match="deadline"):
         tidal_segments.fetch_audio_segments([server.url("/0")])
+
+    assert server.requests == []
+
+
+@pytest.mark.parametrize("answer", [(_STALL, b"", None), (503, b"", None)], ids=["stall", "retry"])
+def test_attempts_and_backoff_stay_inside_the_deadline(
+    server: _SegmentServer, monkeypatch: pytest.MonkeyPatch, answer: tuple[int, bytes, int | None]
+) -> None:
+    """A segment that starts late must not outlive the backend's own timeout."""
+    import tidal_segments
+
+    monkeypatch.setattr(tidal_segments, "_DOWNLOAD_DEADLINE_SECONDS", 0.3)
+    monkeypatch.setattr(tidal_segments, "_RETRY_DELAYS", (20.0, 20.0))
+    server.answers = {"/0": [answer]}
+    started = time.monotonic()
+
+    with pytest.raises(tidal_segments.SegmentDownloadError, match="deadline"):
+        tidal_segments.fetch_audio_segments([server.url("/0")])
+
+    assert time.monotonic() - started < 5
+    assert server.requests == ["/0"]
 
 
 def test_a_stream_without_segments_is_rejected() -> None:
