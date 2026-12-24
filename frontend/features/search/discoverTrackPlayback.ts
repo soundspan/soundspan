@@ -83,17 +83,22 @@ export function toDiscoverPlaybackTrack(
         album: track.album ?? null,
     };
     const { title, artist, album } = match?.copy ?? shown;
+    // A copy without a cover shows the one of the row.
+    const coverArt = match?.copy?.image ?? track.image;
     return {
         id: key,
         title,
         artist: { name: artist },
-        album: { title: album ?? "" },
+        album: { title: album ?? "", ...(coverArt && { coverArt }) },
         duration: match?.duration ?? track.durationSec ?? 0,
         ...(match && {
             streamSource: match.source,
             ...(match.source === "tidal"
                 ? { tidalTrackId: match.tidalTrackId }
-                : { youtubeVideoId: match.youtubeVideoId }),
+                : {
+                      youtubeVideoId: match.youtubeVideoId,
+                      thumbnailUrl: match.copy?.image ?? undefined,
+                  }),
         }),
     };
 }

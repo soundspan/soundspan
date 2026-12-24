@@ -96,8 +96,8 @@ function enrich(target: DiscoverResult, extra: DiscoverResult): void {
 
 /** Keep the facts of a streaming copy, because joined rows lose them. */
 function copiesOf(song: CatalogSong): DiscoverResult["copies"] {
-    const { title, artist, album, durationSec } = song;
-    const copy = { title, artist, album, durationSec };
+    const { title, artist, album, durationSec, image } = song;
+    const copy = { title, artist, album, durationSec, image };
     if (song.tidalTrackId) return { tidal: copy };
     return song.youtubeVideoId ? { youtube: copy } : undefined;
 }

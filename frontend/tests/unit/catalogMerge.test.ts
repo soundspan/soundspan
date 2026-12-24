@@ -9,6 +9,7 @@ import {
     ownStreamingMatch,
     toDiscoverPlaybackTrack,
 } from "../../features/search/discoverTrackPlayback";
+import { toAddToPlaylistRef } from "../../lib/trackRef";
 import { dedupeDiscoverTracks } from "../../features/search/songDedup";
 import type {
     CatalogArtist,
@@ -324,6 +325,7 @@ test("a joined row plays and saves a copy under the facts of its service", () =>
                 song("tidal", "Hit", {
                     album: "Debut",
                     durationSec: 203,
+                    image: "https://img/tidal.jpg",
                     tidalTrackId: 7,
                 }),
             ]),
@@ -337,6 +339,7 @@ test("a joined row plays and saves a copy under the facts of its service", () =>
     assert.equal(played.title, "Hit");
     assert.equal(played.album.title, "Debut");
     assert.equal(played.duration, 203);
+    assert.equal(played.album.coverArt, "https://img/tidal.jpg");
 
     const matched = toDiscoverPlaybackTrack(row, "key", {
         source: "youtube",
@@ -350,4 +353,25 @@ test("a joined row plays and saves a copy under the facts of its service", () =>
     });
     assert.equal(matched.title, "Hit (Single)");
     assert.equal(matched.album.title, "");
+    assert.equal(matched.album.coverArt, row.image);
+});
+
+test("a YouTube Music song keeps its cover for the player and playlists", () => {
+    const [row] = mergeCatalogSongs(
+        [
+            arrival("youtube", [
+                song("youtube", "Hit", {
+                    image: "https://img/yt.jpg",
+                    youtubeVideoId: "v1",
+                }),
+            ]),
+        ],
+        "query",
+    );
+    const own = ownStreamingMatch(row, ["ytmusic"]);
+    const played = toDiscoverPlaybackTrack(row, "key", own);
+    assert.equal(played.album.coverArt, "https://img/yt.jpg");
+    const saved = toAddToPlaylistRef(played);
+    assert.ok("youtubeVideoId" in saved);
+    assert.equal(saved.thumbnailUrl, "https://img/yt.jpg");
 });

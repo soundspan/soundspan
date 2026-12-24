@@ -4,6 +4,8 @@ export interface StreamingCopy {
     artist: string;
     album: string | null;
     durationSec: number | null;
+    /** Only the search knows the cover. A match by text does not tell it. */
+    image?: string | null;
 }
 
 /** A streaming-provider match for one external search row. */
