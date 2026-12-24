@@ -77,8 +77,9 @@ async function createPlayer() {
     };
     let callbacks: ReturnType<typeof useProgressSaveCallbacks>;
     let saveProgress: ReturnType<typeof useProgressWriter>[0];
+    let episodeSaves: ReturnType<typeof useProgressWriter>[1];
     function Probe() {
-        [saveProgress] = useProgressWriter(
+        [saveProgress, episodeSaves] = useProgressWriter(
             {
                 ...state,
                 setCurrentAudiobook,
@@ -94,9 +95,15 @@ async function createPlayer() {
         });
         return null;
     }
+    /** Automatic episode saves need playback since the last one. */
+    const notePlayed = () => {
+        if (state.currentPodcast)
+            episodeSaves.notePlayed(state.currentPodcast.id);
+    };
     return {
         Probe,
         state,
+        notePlayed,
         submit: (input: Parameters<typeof saveProgress>[0]) =>
             saveProgress(input),
         saveBook: (end = false) =>
@@ -105,6 +112,7 @@ async function createPlayer() {
             }),
         saveEpisode: (end = false) =>
             act(async () => {
+                notePlayed();
                 void callbacks.savePodcastProgress(end);
             }),
     };
@@ -484,6 +492,7 @@ test("a manual skip ten seconds into a replay saves before the first periodic ti
     h.state.currentAudiobook = null;
     h.render();
     await h.saveEpisode(true);
+    h.notePlayed();
     const saved = await h.submit({
         kind: "podcast",
         id: "show:one",

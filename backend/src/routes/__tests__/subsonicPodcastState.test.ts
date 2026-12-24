@@ -133,7 +133,14 @@ beforeEach(() => {
                       .map((id: string) => ({ id }))
                 : [],
         );
-    mockPrisma.podcastProgress.findMany.mockResolvedValue([]);
+    mockPrisma.podcastProgress.findMany
+        .mockReset()
+        .mockImplementation(async ({ where }) => {
+            const open = stored && !stored.isFinished;
+            return open && where.episodeId?.in.includes("ep")
+                ? [{ episodeId: "ep" }]
+                : [];
+        });
     mockPrisma.podcastProgress.upsert.mockResolvedValue({ id: "row" });
     mockPrisma.podcastProgress.deleteMany.mockResolvedValue({ count: 1 });
     mockPrisma.bookmark.findMany.mockResolvedValue([]);
@@ -422,6 +429,23 @@ describe("scrobble with episodes", () => {
         ).toMatchObject({ currentTime: 3_600, isFinished: true });
         expect(mockRecordPlays).not.toHaveBeenCalled();
         expect(mockForward).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ["no progress", null],
+        ["a finished episode", { ...nearEnd(), isFinished: true }],
+    ])("opens no transaction for %s", async (_label, progress) => {
+        stored = progress;
+        expect((await call("scrobble", { id: "pe-ep" })).status).toBe("ok");
+        expect(mockPrisma.podcastProgress.findMany).toHaveBeenCalledTimes(1);
+        expect(
+            mockPrisma.podcastProgress.findMany.mock.calls[0][0].where,
+        ).toEqual({
+            userId: "listener",
+            episodeId: { in: ["ep"] },
+            isFinished: false,
+        });
+        expect(mockPrisma.$transaction).not.toHaveBeenCalled();
     });
 
     it("ignores a now-playing report", async () => {

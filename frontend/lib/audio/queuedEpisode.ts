@@ -4,10 +4,9 @@ import type { EpisodeQueueItem } from "../queue-item";
 
 const EPISODE_PROGRESS_LOOKUP_TIMEOUT_MS = 2000;
 
-/** Read an episode's saved progress. Null means none, or a failed lookup. */
-export async function readEpisodeProgress(
-    item: Pick<EpisodeQueueItem, "podcastId" | "episodeId">,
-) {
+type EpisodeIds = Pick<EpisodeQueueItem, "podcastId" | "episodeId">;
+
+async function readEpisodeProgress(item: EpisodeIds) {
     try {
         const show: Podcast = await api.getPodcast(item.podcastId);
         return (
@@ -22,7 +21,7 @@ export async function readEpisodeProgress(
 
 /** Resolve saved progress once, honoring play or pause until the lookup settles or times out. */
 export function loadQueuedEpisode(
-    item: EpisodeQueueItem,
+    item: EpisodeIds,
     apply: (progress: Episode["progress"] | null, play: boolean) => void,
 ) {
     const timer = setTimeout(

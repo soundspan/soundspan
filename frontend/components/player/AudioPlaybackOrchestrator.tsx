@@ -100,7 +100,7 @@ export const AudioPlaybackOrchestrator = memo(
             advanceQueue: next,
             startVibeMode,
             saveProgress,
-            adoptRemote,
+            episodeSaves,
             seek,
             playQueueIndex,
         } = useAudioControls();
@@ -256,13 +256,7 @@ export const AudioPlaybackOrchestrator = memo(
                 currentAudiobook,
                 currentPodcast,
                 isBuffering,
-                saveProgress: H.useEpisodeResync({
-                    episode: playbackType === "podcast" ? currentPodcast : null,
-                    isPlaying,
-                    saveProgress,
-                    adoptRemote,
-                    seek,
-                }),
+                saveProgress,
             });
         // Refresh event behavior after every render without detaching listeners.
         useLayoutEffect(() => {
@@ -982,9 +976,9 @@ export const AudioPlaybackOrchestrator = memo(
             advancePlayIntentAtMsRef,
             trackEndWatchdogRef,
         });
-        // A load can finish after the listener selects another occurrence.
+        // A load can finish after the listener selects another occurrence or seeks.
         const liveOccurrenceRef = useLatestRef({
-            trackId: playbackType === "track" ? currentTrack?.id : null,
+            trackId: playbackType === "audiobook" ? null : currentMediaId,
             playOccurrence,
         });
         const moveLoadedTrack = H.useRepeatedSelection(
@@ -1367,6 +1361,10 @@ export const AudioPlaybackOrchestrator = memo(
             saveAudiobookProgress,
             savePodcastProgress,
             progressSaveIntervalRef,
+            episode: playbackType === "podcast" ? currentPodcast : null,
+            isLoadingRef,
+            episodeSaves,
+            seek,
         });
         H.usePlaybackUnmountCleanup({
             refs: orchestratorRefs,

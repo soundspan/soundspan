@@ -493,8 +493,6 @@ let podcastCacheStatus = {
 };
 let cacheReply: Promise<typeof podcastCacheStatus> | undefined;
 let seekToleranceOverride: boolean | null = null;
-/** Episode progress on the server. Accepted saves and other devices change it. */
-let serverEpisode = { currentTime: 0, isFinished: false };
 let mirrorMachineIntentToPlaybackState = false;
 const loggerCalls = {
     info: [] as Array<unknown[]>,
@@ -605,7 +603,6 @@ const resetPlaybackEnvironment = (): void => {
     };
     cacheReply = undefined;
     seekToleranceOverride = null;
-    serverEpisode = { currentTime: 0, isFinished: false };
     logPlayFailures = 0;
     mirrorMachineIntentToPlaybackState = false;
     loggerCalls.info.length = 0;
@@ -819,7 +816,7 @@ mock.module("@/lib/audio-playback-context", {
 });
 
 function useWriterControls() {
-    const [saveProgress, adoptRemote] = useProgressWriter(
+    const [saveProgress, episodeSaves] = useProgressWriter(
         {
             currentAudiobook: null,
             playbackType: null,
@@ -828,14 +825,13 @@ function useWriterControls() {
         },
         { setCurrentTime: () => undefined },
     );
-    return { saveProgress, adoptRemote };
+    return { saveProgress, episodeSaves };
 }
 
 mock.module("@/lib/audio-controls-context", {
     exports: {
         useAudioControls: () => ({
             ...useWriterControls(),
-            seek: (time: number) => emitSeek(time),
             pause: () => {
                 controlCalls.pause += 1;
             },
@@ -935,14 +931,6 @@ mock.module("@/lib/api", {
                     downloadProgress: podcastCacheStatus.downloadProgress,
                 };
             },
-            getPodcast: async () => ({
-                episodes: [
-                    {
-                        id: "ep1",
-                        progress: { ...serverEpisode },
-                    },
-                ],
-            }),
             updateAudiobookProgress: async () => ({ success: true }),
             updatePodcastProgress: async (
                 podcastId: string,
@@ -958,7 +946,6 @@ mock.module("@/lib/api", {
                     durationSec,
                     isFinished,
                 });
-                serverEpisode = { currentTime: positionSec, isFinished };
                 return { success: true };
             },
             reportPlaybackClientMetric: async (
@@ -2720,58 +2707,6 @@ async function loadedPodcast() {
     await flushAsync();
 }
 
-/** Pause at 600 seconds, let another device change the server, then come back. */
-async function returnToPausedPodcast(elsewhere: typeof serverEpisode) {
-    const visibility = installVisibilityDocument();
-    await loadedPodcast();
-    engine.currentTime = 600;
-    playbackState.isPlaying = false;
-    engine.playing = false;
-    rerenderOrchestrator();
-    await flushAsync();
-    assert.deepEqual(savedPositions(), [[600, false]]);
-    const comeBack = async () => {
-        visibility.dispatchVisibility("hidden");
-        visibility.dispatchVisibility("visible");
-        await flushAsync();
-        await flushAsync();
-    };
-    serverEpisode = elsewhere;
-    await comeBack();
-    return comeBack;
-}
-
-const savedPositions = () =>
-    apiCalls.updatePodcastProgress.map((call) => [
-        call.positionSec,
-        call.isFinished,
-    ]);
-
-test("a paused episode moves to the phone's position and stays paused", async () => {
-    await returnToPausedPodcast({ currentTime: 900, isFinished: false });
-    assert.deepEqual(engine.seekCalls, [900]);
-    assert.equal(engine.playing, false);
-    assert.deepEqual(savedPositions(), [[600, false]]);
-});
-
-for (const [name, elsewhere, moves] of [
-    ["advanced", { currentTime: 900, isFinished: false }, [900]],
-    ["finished", { currentTime: 1800, isFinished: true }, []],
-] as const) {
-    test(`seeking back to the last save counts after another device ${name}`, async () => {
-        const comeBack = await returnToPausedPodcast({ ...elsewhere });
-        assert.deepEqual(engine.seekCalls, moves);
-        emitSeek(600);
-        await flushAsync();
-        assert.deepEqual(savedPositions(), [
-            [600, false],
-            [600, false],
-        ]);
-        await comeBack();
-        assert.deepEqual(engine.seekCalls, [...moves, 600]);
-    });
-}
-
 function leavePodcast(action: "clear" | "replace" | "unmount") {
     if (action === "unmount") return hookRuntime.unmount();
     audioState.playbackType = action === "replace" ? "track" : null;
@@ -2989,6 +2924,8 @@ test("podcast cached seek falls back to reload when direct seek misses target", 
 
     renderOrchestrator();
     await flushAsync(10);
+    engine.emit("load", { durationSec: 1800 });
+    await flushAsync(10);
 
     emitSeek(120);
     await flushAsync(10);
@@ -3044,13 +2981,19 @@ test("podcast progress save falls back to podcast duration when engine duration 
         progress: { currentTime: 15 },
     };
     audioState.queue = [];
-    playbackState.isPlaying = false;
+    playbackState.isPlaying = true;
     playbackState.isBuffering = false;
-    engine.currentTime = 42;
-    engine.actualCurrentTime = 42;
     engine.duration = 0;
 
     renderOrchestrator();
+    await flushAsync(12);
+    engine.emit("load", { durationSec: 0 });
+    engine.currentTime = 42;
+    engine.actualCurrentTime = 42;
+    engine.playing = true;
+    engine.emit("timeupdate", { timeSec: 42 });
+    playbackState.isPlaying = false;
+    rerenderOrchestrator();
     await flushAsync(12);
 
     assert.ok(apiCalls.updatePodcastProgress.length >= 1);
@@ -3062,7 +3005,7 @@ test("podcast progress save falls back to podcast duration when engine duration 
     assert.equal(saveCall.isFinished, false);
 });
 
-test("preempting an in-flight load clears seek-reload load listener", async () => {
+test("replacing an episode during a seek reload clears the reload listener", async () => {
     mock.timers.enable();
 
     audioState.playbackType = "podcast";
@@ -3087,6 +3030,8 @@ test("preempting an in-flight load clears seek-reload load listener", async () =
 
     renderOrchestrator();
     await flushAsync(10);
+    engine.emit("load", { durationSec: 1500 });
+    await flushAsync(10);
     emitSeek(120);
     await flushAsync(10);
     mock.timers.tick(150);
@@ -3107,7 +3052,8 @@ test("preempting an in-flight load clears seek-reload load listener", async () =
     const loadOffAfter = engine.offCalls.filter(
         (call) => call.event === "load",
     ).length;
-    assert.ok(loadOffAfter - loadOffBefore >= 2);
+    // A seek reload starts only after the first load has removed its own listener.
+    assert.ok(loadOffAfter - loadOffBefore >= 1);
 });
 
 test("startup watchdog reloads when the engine plays without any progress", async (t) => {

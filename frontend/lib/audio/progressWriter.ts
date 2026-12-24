@@ -33,8 +33,6 @@ interface Entry {
     result: ReturnType<typeof pendingResult>;
     retries: number;
     notBefore: number;
-    /** Player position left behind when another device finished the item. */
-    stalePosition?: number;
     timer?: ReturnType<typeof setTimeout>;
 }
 
@@ -85,24 +83,8 @@ function valid(save: ProgressSave) {
     );
 }
 
-function isManualAction({ intent }: ProgressSave) {
-    return intent !== undefined && intent !== "switch";
-}
-
-/** The player clock publishes once per second, so a passive save can lag the engine. */
-const STALE_TOLERANCE_SEC = 1;
-
-function repeatsStalePosition({ stalePosition }: Entry, save: ProgressSave) {
-    return (
-        stalePosition !== undefined &&
-        !isManualAction(save) &&
-        !save.isFinished &&
-        Math.abs(save.currentTime - stalePosition) <= STALE_TOLERANCE_SEC
-    );
-}
-
 function supersededByManualAction(entry: Entry, save: ProgressSave) {
-    if (isManualAction(save)) return false;
+    if (save.intent && save.intent !== "switch") return false;
     const prior = entry.latest;
     if (
         (prior.intent === "complete" || prior.intent === "reset") &&
@@ -181,36 +163,14 @@ export class ProgressWriter {
         return first.result.promise;
     }
 
-    /**
-     * Take the server's state as the last acknowledged save, and cancel a retry
-     * that would overwrite it. Return false while a newer save is being sent.
-     * After a finish elsewhere, passive saves at `playerPosition` are dropped.
-     */
-    adoptRemote(remote: Omit<ProgressSave, "intent">, playerPosition: number) {
-        const key = remote.kind + ":" + remote.id;
-        const prior = this.entries.get(key);
-        const sending = prior?.state === "waiting" && !prior.timer;
-        if (sending || prior?.state === "writing") return false;
-        if (!this.active() || !valid(remote)) return false;
-        if (!prior && !this.reserve()) return true;
-        clearTimeout(prior?.timer);
-        prior?.result.resolve(false);
-        const result = pendingResult();
-        result.resolve(true);
-        this.entries.set(key, {
-            latest: remote,
-            state: "saved",
-            result,
-            retries: 0,
-            notBefore: prior?.notBefore ?? 0,
-            stalePosition: remote.isFinished ? playerPosition : undefined,
-        });
-        return true;
+    /** Last acknowledged save: undefined before any, null while a newer one is unsaved. */
+    acknowledged({ kind, id }: Pick<ProgressSave, "kind" | "id">) {
+        const entry = this.entries.get(kind + ":" + id);
+        return entry && (entry.state === "saved" ? entry.latest : null);
     }
 
     private update(entry: Entry, save: ProgressSave) {
-        const cooldown = entry.notBefore - this.effects.now();
-        if (cooldown > (entry.state === "failed" ? 0 : MAX_DELAY_MS))
+        if (entry.state === "failed" && entry.notBefore > this.effects.now())
             return Promise.resolve(false);
         // A book can be restarted, or an item replayed elsewhere, before any new
         // position is saved here. Only concurrent repeats share a request.
@@ -223,21 +183,14 @@ export class ProgressWriter {
             samePosition(entry.latest, save)
         )
             return entry.result.promise;
-        if (
-            repeatsStalePosition(entry, save) ||
-            supersededByManualAction(entry, save)
-        )
+        if (supersededByManualAction(entry, save))
             return Promise.resolve(false);
-        entry.stalePosition = undefined;
         entry.result.resolve(false);
         entry.latest = save;
         entry.result = pendingResult();
         entry.retries = 0;
-        if (entry.state !== "waiting" && entry.state !== "writing") {
-            // Adopting a remote state does not end the server's cooldown.
-            if (cooldown > 0) this.schedule(entry, cooldown);
-            else void this.send(entry);
-        }
+        if (entry.state !== "waiting" && entry.state !== "writing")
+            void this.send(entry);
         return entry.result.promise;
     }
 

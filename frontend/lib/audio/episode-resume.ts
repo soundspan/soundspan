@@ -16,6 +16,7 @@
  */
 
 import { clampPlaybackTimeToUpperBound } from "../audio-playback-normalization";
+import type { ProgressSave } from "./progressWriter";
 
 /** Saved progress shape of a podcast episode used for resume decisions. */
 export interface EpisodeResumeProgress {
@@ -81,34 +82,50 @@ export function withResumableProgress<
     };
 }
 
-/** Smaller differences are save timing, not listening on another device. */
-export const EPISODE_RESYNC_TOLERANCE_SEC = 2;
+/**
+ * Whether an automatic save comes from a player that has not played the episode
+ * since its last one. It holds no listening, and could overwrite another device.
+ */
+export function isIdleEpisodeSave(
+    save: ProgressSave,
+    playedEpisodeId: string | null,
+): boolean {
+    const automatic = !save.intent || save.intent === "switch";
+    return (
+        save.kind === "podcast" &&
+        automatic &&
+        !save.isFinished &&
+        save.id !== playedEpisodeId
+    );
+}
 
-/** Input for {@link resolvePausedEpisodeResync}. */
-export interface ResolvePausedEpisodeResyncInput extends ResolveEpisodeStartPositionInput {
-    /** Whether the player is playing at the time the lookup settles. */
-    isPlaying: boolean;
-    /** Last state that the server gave to or accepted from this tab. */
-    known: EpisodeResumeProgress;
+/** Smaller differences are save timing, not listening on another device. */
+const CONTINUE_TOLERANCE_SEC = 2;
+
+/** Input for {@link resolveEpisodeContinuation}. */
+export interface ResolveEpisodeContinuationInput {
+    /** Saved progress, or null when there is none or the lookup failed. */
+    progress: EpisodeResumeProgress | null | undefined;
+    /** Position at which this playback started. */
+    startedAt: number;
+    /** Position when the lookup settles. */
+    position: number;
 }
 
 /**
- * Decides whether another device changed a paused episode. Compares with the
- * last known server state and not the player, so an unsaved position in this tab
- * never looks like listening elsewhere. Returns `null` for no change, and no
- * `startAt` when the episode was finished and the player stays where it is.
+ * Decides where a started episode must continue because another device moved on.
+ * Returns `null` to play on: nothing changed, or the episode was finished there.
  */
-export function resolvePausedEpisodeResync(
-    input: ResolvePausedEpisodeResyncInput,
-): { startAt?: number } | null {
-    const { progress, isPlaying, known } = input;
-    const start = resolveEpisodeStartPosition(input);
-    if (isPlaying || !progress || !start) return null;
-    const finished = progress.isFinished ?? false;
-    if (finished !== (known.isFinished ?? false)) return finished ? {} : start;
-    const difference = Math.abs(progress.currentTime - known.currentTime);
-    if (finished || !(difference > EPISODE_RESYNC_TOLERANCE_SEC)) return null;
-    return start;
+export function resolveEpisodeContinuation(
+    input: ResolveEpisodeContinuationInput,
+): number | null {
+    const { progress, startedAt, position } = input;
+    if (!progress || progress.isFinished) return null;
+    const played = Math.max(0, position - startedAt);
+    const difference = Math.abs(progress.currentTime - startedAt);
+    return difference > CONTINUE_TOLERANCE_SEC + played
+        ? progress.currentTime
+        : null;
 }
 
 /**

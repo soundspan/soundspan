@@ -202,7 +202,18 @@ export async function recordEpisodeListens(
     episodes: EpisodeScrobbles,
 ): Promise<void> {
     const submitted = episodes.filter(({ kind }) => kind === "scrobble");
-    // A repeated episode needs only one transaction.
-    for (const id of new Set(submitted.map(({ episodeId }) => episodeId)))
-        await recordEpisodeListen(listenerEpisode(userId, id));
+    if (submitted.length === 0) return;
+    // Only unfinished progress can change, so other episodes need no transaction.
+    const unfinished = await prisma.podcastProgress.findMany({
+        where: {
+            userId,
+            episodeId: {
+                in: [...new Set(submitted.map(({ episodeId }) => episodeId))],
+            },
+            isFinished: false,
+        },
+        select: { episodeId: true },
+    });
+    for (const { episodeId } of unfinished)
+        await recordEpisodeListen(listenerEpisode(userId, episodeId));
 }
