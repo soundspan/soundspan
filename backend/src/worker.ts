@@ -2,6 +2,7 @@ import { createServer, type Server as HttpServer } from "http";
 import { config } from "./config";
 import { processRuntime } from "./config/processRuntime";
 import { redisClient } from "./utils/redis";
+import { waitForMigrations } from "./utils/migrationReadiness";
 import { prisma } from "./utils/db";
 import { logger } from "./utils/logger";
 import { runtimeErrorContext, toErrorMessage } from "./utils/errors";
@@ -211,6 +212,9 @@ async function checkRedisConnection() {
 
 async function startWorkerRuntime() {
     await checkPostgresConnection();
+    // Nothing may read the database before its schema matches this build.
+    await waitForMigrations(() => isShuttingDown);
+    if (isShuttingDown) return;
     await backfillFederationOutboundTokens();
     await checkRedisConnection();
     if (isSecretsDbOnlyEnabled()) {

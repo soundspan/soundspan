@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A separate worker waits until the backend has applied the database migrations of its release. A worker that started first read the old schema and could run with default settings until its next restart. After 15 minutes the worker stops with an error that names the first missing migration.
 - PostgreSQL starts in the split Compose stack (`docker-compose.yml`). It exited at once and restarted in a loop, because the password check dropped the command that starts the server.
 - The backend starts when `JWT_SECRET` is empty and uses `SESSION_SECRET`, as documented. The split Compose stack passes an empty value when you do not set it, and the backend refused to start.
 - The web player starts a finished podcast episode from the beginning. It started at the end when you played it from the show page or after a reload.
