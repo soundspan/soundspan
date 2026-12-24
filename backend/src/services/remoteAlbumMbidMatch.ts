@@ -193,7 +193,7 @@ export function pickCertainAlbumMatch(
     return groups.size === 1 &&
         first &&
         typeOf(first) &&
-        scoreIsEligible(first.score)
+        fitting.some(({ score }) => scoreIsEligible(score))
         ? first.rgMbid
         : null;
 }

@@ -1,4 +1,7 @@
-import { normalizeForExactKey } from "../utils/artistNormalization";
+import {
+    normalizeForExactKey,
+    normalizeForFuzzyMatch,
+} from "../utils/artistNormalization";
 import { stripNarrowEdition } from "./remoteAlbumMbidMatch";
 
 /** The MusicBrainz recording fields that name a version. */
@@ -12,7 +15,10 @@ export interface RecordingName {
 const VERSION_WORDS =
     /\b(?:live|remix|mix|edit|acoustic|demo|instrumental|karaoke|session|unplugged)\b/gi;
 const GUEST_CREDIT = /\s*[([](?:feat|ft|featuring)\b[^()[\]]*[)\]]/gi;
-const LIVE_LABEL = /\s*[([][^()[\]]*\blive\b[^()[\]]*[)\]]|\s-\s+live\b.*$/i;
+// A label is a part in brackets or after a dash. Other words are the song name.
+const LABEL = /\s*[([]([^()[\]]*)[)\]]|\s-\s+(.+)$/g;
+// Words of a live label that name no place or date.
+const FILLER = new Set(["a", "at", "from", "in", "on", "the", "version"]);
 
 function versionWords(text: string): string[] {
     return (text.match(VERSION_WORDS) ?? []).map((word) => word.toLowerCase());
@@ -24,6 +30,30 @@ function titleKey(title: string): string {
     return normalizeForExactKey(plain) || title.trim();
 }
 
+/** Split a title into the song name and the labels that name a version. */
+function splitVersion(title: string): { name: string; label: string } {
+    const labels: string[] = [];
+    const name = title
+        .replace(GUEST_CREDIT, "")
+        .replace(LABEL, (part, bracketed?: string, dashed?: string) => {
+            const label = bracketed ?? dashed ?? "";
+            if (versionWords(label).length === 0) return part;
+            labels.push(label);
+            return "";
+        });
+    return { name, label: labels.join(" ") };
+}
+
+/** Report whether a comment confirms every detail of a live label. */
+function confirmsLiveLabel(label: string, comment: string): boolean {
+    const confirmed = new Set(normalizeForFuzzyMatch(comment).split(" "));
+    const details = normalizeForFuzzyMatch(label).split(" ");
+    return (
+        details.includes("live") &&
+        details.every((word) => FILLER.has(word) || confirmed.has(word))
+    );
+}
+
 /**
  * Report whether a recording is the wanted song in the wanted version. Most
  * versions stand in the title. MusicBrainz names a live one in the comment.
@@ -32,14 +62,15 @@ export function isWantedRecording(
     wanted: string,
     { title, disambiguation }: RecordingName,
 ): boolean {
-    const named = versionWords(wanted);
-    const commented = versionWords(disambiguation);
-    if (titleKey(title) === titleKey(wanted)) {
-        return commented.every((word) => named.includes(word));
-    }
+    const { name, label } = splitVersion(wanted);
+    const labelled = versionWords(label);
+    const hasOtherVersion = versionWords(disambiguation).some(
+        (word) => !labelled.includes(word),
+    );
+    if (hasOtherVersion) return false;
     return (
-        LIVE_LABEL.test(wanted) &&
-        commented.includes("live") &&
-        titleKey(title) === titleKey(wanted.replace(LIVE_LABEL, ""))
+        titleKey(title) === titleKey(wanted) ||
+        (titleKey(title) === titleKey(name) &&
+            confirmsLiveLabel(label, disambiguation))
     );
 }

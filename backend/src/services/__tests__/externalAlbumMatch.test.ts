@@ -56,6 +56,20 @@ describe("matchExternalAlbum", () => {
         ).resolves.toEqual({ rgMbid: RG, inLibrary: false });
     });
 
+    it("accepts a group that only the plain title finds with a good score", async () => {
+        const found = group("In Rainbows", "Radiohead");
+        mockSearchReleaseGroups.mockImplementation(async (title: string) => [
+            title === "In Rainbows" ? found : { ...found, score: 80 },
+        ]);
+
+        await expect(
+            matchExternalAlbum({
+                title: "In Rainbows (Deluxe Edition)",
+                artist: "Radiohead",
+            }),
+        ).resolves.toMatchObject({ rgMbid: RG });
+    });
+
     it("matches a single", async () => {
         mockSearchReleaseGroups.mockResolvedValue([
             group("Creep", "Radiohead", RG, "Single"),
