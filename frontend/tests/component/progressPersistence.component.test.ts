@@ -354,6 +354,30 @@ test("an ordinary pause after completion cannot clear the finished flag", async 
     assert.deepEqual(h.calls[1], ["audiobooks/one/progress", 4, 100, false]);
 });
 
+test("the pause after an episode ends cannot save the last reported position", async (t) => {
+    const h = await setup(t);
+    h.state.currentAudiobook = null;
+    h.state.currentPodcast = episode("one");
+    h.render();
+    let answer = (_: Response) => {};
+    h.replies.push(() => new Promise((resolve) => (answer = resolve)));
+    // At double speed the last report can be seconds before the end.
+    h.noteListened(97);
+    const end = {
+        kind: "podcast" as const,
+        id: "show:one",
+        currentTime: 100,
+        duration: 100,
+    };
+    const finish = h.submit({ ...end, isFinished: true });
+    const pause = h.submit({ ...end, isFinished: false });
+    answer(response());
+    assert.deepEqual(await Promise.all([finish, pause]), [true, false]);
+    assert.deepEqual(h.calls, [
+        ["podcasts/show/episodes/one/progress", 100, 100, true],
+    ]);
+});
+
 test("a server cooldown longer than the retry budget blocks queued and repeated saves", async (t) => {
     const h = await setup(t);
     const slow = Promise.withResolvers<Response>();

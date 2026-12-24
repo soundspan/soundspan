@@ -145,6 +145,9 @@ export function useProgressWriter(state: BookState, clock: PlaybackClock) {
             const result = writer.current.submit(
                 withListenedPosition(save, listened),
             );
+            // A finish covers all of it. The pause that follows has nothing to add.
+            if (save.isFinished && listened?.id === save.id)
+                listenedRef.current = null;
             // Listening stays unsaved until the server accepts it. Playback after
             // this save reports a new object, which an answer must not clear.
             void result.then((accepted) => {
