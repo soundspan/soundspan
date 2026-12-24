@@ -2,6 +2,7 @@ import {
     normalizeForExactKey,
     normalizeForFuzzyMatch,
 } from "../utils/artistNormalization";
+import { CLEAN_LABEL } from "../utils/cleanLabel";
 import { compactDates, datesToYears } from "../utils/compactDates";
 import { stripNarrowEdition } from "./remoteAlbumMbidMatch";
 
@@ -18,9 +19,6 @@ const VERSION_WORDS =
 const GUEST_CREDIT = /\s*[([](?:feat|ft|featuring)\b[^()[\]]*[)\]]/gi;
 // A label is a part in brackets or after a dash. Other words are the song name.
 const LABEL = /\s*[([]([^()[\]]*)[)\]]|\s-\s+(.+)$/g;
-const CLEAN_LABEL = /(?:[([]|\s-\s)[^()[\]]*\bclean\b/i;
-// A clean label beside a guest, but not a guest such as Clean Bandit.
-const CLEAN_BESIDE_GUEST = /\bclean version\b|[-,]\s*clean\s*[)\]]$/i;
 // Words of a live label that name no place or date.
 const FILLER = new Set(["a", "at", "from", "in", "on", "the", "version"]);
 
@@ -31,15 +29,8 @@ function versionWords(text: string): string[] {
 /** Drop guest credits, except one that also names a version. */
 function withoutGuests(title: string): string {
     return title.replace(GUEST_CREDIT, (credit) =>
-        versionWords(credit).length > 0 || CLEAN_BESIDE_GUEST.test(credit)
-            ? credit
-            : "",
+        versionWords(credit).length > 0 ? credit : "",
     );
-}
-
-/** Report whether a label says "clean", alone or beside an edition. */
-function namesClean(title: string): boolean {
-    return CLEAN_LABEL.test(withoutGuests(title));
 }
 
 function titleKey(title: string): string {
@@ -121,8 +112,9 @@ export function isWantedRecording(
     { title, disambiguation }: RecordingName,
 ): boolean {
     // Edition labels are ignored, but clean and explicit songs must not mix.
-    const isClean = namesClean(title) || /\bclean\b/i.test(disambiguation);
-    if (namesClean(wanted) !== isClean) return false;
+    const isClean =
+        CLEAN_LABEL.test(title) || /\bclean\b/i.test(disambiguation);
+    if (CLEAN_LABEL.test(wanted) !== isClean) return false;
     const { name, label } = splitVersion(wanted);
     const labelled = versionWords(label);
     const hasOtherVersion = versionWords(disambiguation).some(

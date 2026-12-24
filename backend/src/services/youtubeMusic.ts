@@ -36,6 +36,7 @@ import {
 import { readYouTubeStreamInfo } from "./remoteProviders/youtubeStreamInfo";
 import https from "node:https";
 import { config } from "../config";
+import { CLEAN_LABEL } from "../utils/cleanLabel";
 import { logger } from "../utils/logger";
 import { asPlainObject } from "../utils/plainObject";
 import type { CanonicalMediaSearchResult } from "@soundspan/media-metadata-contract";
@@ -133,8 +134,9 @@ const NAMED_VERSION =
 // Version labels that VERSION_MISMATCH_TERMS lacks. A guest can be Clean Bandit.
 const LABELS_ONLY = [
     /(?:[([]|\s-\s)(?!\s*(?:feat|ft)\b)[^()[\]]*\bmix\b/i,
-    /(?:[([]|\s-\s)(?!\s*(?:feat|ft)\b)[^()[\]]*\bclean\b/i,
+    CLEAN_LABEL,
 ];
+const CLEAN_ENDING = /(?:\s-|,)\s*clean(?: version)?\s*$/i;
 type FoundTrack = {
     videoId: string;
     title: string;
@@ -833,7 +835,9 @@ class YouTubeMusicService {
 
         // Titles name a version in brackets, which hasTerm would drop.
         const [expected, found] = [expectedTitle, candidateTitle].map((title) =>
-            title.replace(/[()[\]]/g, " "),
+            title
+                .replace(/[()[\]]/g, " ")
+                .replace(/\bclean version\b/i, "clean"),
         );
         for (const term of YouTubeMusicService.VERSION_MISMATCH_TERMS) {
             if (this.hasTerm(expected, term) !== this.hasTerm(found, term)) {
@@ -904,13 +908,15 @@ class YouTubeMusicService {
 
     /**
      * Titles to compare. Brackets are dropped later, so open them when the
-     * wanted title names a version: two remixes differ only in that name.
+     * wanted title names a version: two remixes differ only in that name. A
+     * clean ending goes like a clean label in brackets. The penalty covers it.
      */
     private comparableTitles(wanted: string, found: string): string[] {
-        if (!NAMED_VERSION.test(wanted)) return [wanted, found];
-        return [wanted, found].map((title) =>
-            title.replace(/[()[\]]| - /g, " "),
+        const titles = [wanted, found].map((title) =>
+            title.replace(CLEAN_ENDING, ""),
         );
+        if (!NAMED_VERSION.test(wanted)) return titles;
+        return titles.map((title) => title.replace(/[()[\]]| - /g, " "));
     }
 
     private scoreCandidate(track: YtMusicMatchInput, candidate: any): number {

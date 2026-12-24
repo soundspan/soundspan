@@ -40,6 +40,11 @@ const same: [string, SongFacts, SongFacts][] = [
         song("Hurt (Live 1995-01-12)", "A"),
     ],
     [
+        "clean versions written in two ways",
+        song("Hurt - Clean", "A"),
+        song("Hurt (feat. B) [Clean Version]", "A"),
+    ],
+    [
         "a guest named like a label",
         song("Song (feat. Clean Bandit)", "A"),
         song("Song", "A"),
@@ -79,6 +84,16 @@ const different: [string, SongFacts, SongFacts][] = [
         "a concert of another date",
         song("Hurt (Live 1995-1-12)", "A"),
         song("Hurt (Live 1995-11-2)", "A"),
+    ],
+    [
+        "a clean version after a plain guest credit",
+        song("Hurt feat. B, Clean Version", "A"),
+        song("Hurt [Explicit]", "A"),
+    ],
+    [
+        "a clean remaster with a guest",
+        song("Hurt ft. B (2024 Remaster, Clean)", "A"),
+        song("Hurt", "A"),
     ],
     [
         "a clean version with a guest",

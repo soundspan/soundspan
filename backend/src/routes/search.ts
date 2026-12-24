@@ -259,8 +259,9 @@ async function searchCachedLibrary(
     });
 }
 
-router.use(requireAuth);
+// This router signs requests in itself. Mounted later, it would do so twice.
 router.use(searchCatalogRouter);
+router.use(requireAuth);
 
 /**
  * @openapi
