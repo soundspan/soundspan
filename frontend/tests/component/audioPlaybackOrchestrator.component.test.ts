@@ -204,6 +204,10 @@ class FakeAudioEngine {
         this.onCalls.push({ event });
     }
 
+    listenersOf(event: string): Array<(payload?: unknown) => void> {
+        return [...(this.handlers.get(event) ?? [])];
+    }
+
     off(event: string, handler: (payload?: unknown) => void): void {
         this.handlers.get(event)?.delete(handler);
         this.offCalls.push({ event });
@@ -2991,6 +2995,7 @@ test("podcast progress save falls back to podcast duration when engine duration 
     engine.currentTime = 42;
     engine.actualCurrentTime = 42;
     engine.playing = true;
+    engine.emit("timeupdate", { timeSec: 41 });
     engine.emit("timeupdate", { timeSec: 42 });
     playbackState.isPlaying = false;
     rerenderOrchestrator();
@@ -3032,15 +3037,18 @@ test("replacing an episode during a seek reload clears the reload listener", asy
     await flushAsync(10);
     engine.emit("load", { durationSec: 1500 });
     await flushAsync(10);
+    const beforeReload = engine.listenersOf("load");
     emitSeek(120);
     await flushAsync(10);
     mock.timers.tick(150);
     await flushAsync(8);
     assert.equal(engine.reloadCalls, 1);
 
-    const loadOffBefore = engine.offCalls.filter(
-        (call) => call.event === "load",
-    ).length;
+    const [reloadListener, ...others] = engine
+        .listenersOf("load")
+        .filter((listener) => !beforeReload.includes(listener));
+    assert.ok(reloadListener);
+    assert.equal(others.length, 0);
 
     audioState.playbackType = "track";
     audioState.currentPodcast = null;
@@ -3049,11 +3057,7 @@ test("replacing an episode during a seek reload clears the reload listener", asy
     rerenderOrchestrator();
     await flushAsync(12);
 
-    const loadOffAfter = engine.offCalls.filter(
-        (call) => call.event === "load",
-    ).length;
-    // A seek reload starts only after the first load has removed its own listener.
-    assert.ok(loadOffAfter - loadOffBefore >= 1);
+    assert.equal(engine.listenersOf("load").includes(reloadListener), false);
 });
 
 test("startup watchdog reloads when the engine plays without any progress", async (t) => {

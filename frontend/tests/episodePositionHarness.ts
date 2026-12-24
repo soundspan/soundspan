@@ -25,13 +25,18 @@ let server: Progress;
 let writes: number[];
 let acceptSave: Reply;
 let beforeAnswer: Reply;
+/** An episode seek waits for the cache status before it moves the engine. */
+let cacheStatus: Reply;
 let player: Player;
 
 function installServer() {
     Object.assign(answers, {
         getPodcastEpisodeStreamUrl: (_show: string, id: string) =>
             `https://stream.example/${id}.mp3`,
-        getPodcastEpisodeCacheStatus: async () => ({ cached: false }),
+        getPodcastEpisodeCacheStatus: async () => {
+            await cacheStatus();
+            return { cached: false };
+        },
         getPodcast: async () => {
             // Read first, so that a slow answer can be out of date.
             const progress = { ...server };
@@ -83,19 +88,28 @@ async function finishLoading() {
     await settle();
 }
 
-/** Let the audio move on and report its clock, as a browser does. */
+/** Move the audio in steps and report its clock, as a browser does. */
 async function listen(seconds: number) {
     const element = media();
     assert.equal(element.paused, false, "the episode is playing");
+    const steps = 3;
+    for (let step = 0; step < steps; step++) {
+        await act(async () => {
+            element.dispatchEvent(new ControlledMedia.NodeEvent("timeupdate"));
+            // Howler polls the clock four times per second.
+            await new Promise((resolve) => setTimeout(resolve, 260));
+            element.currentTime += seconds / steps;
+        });
+    }
     await act(async () => {
-        element.currentTime += seconds;
+        element.currentTime = Math.round(element.currentTime);
         element.dispatchEvent(new ControlledMedia.NodeEvent("timeupdate"));
-    });
-    // The native engine ignores its clock briefly after a seek and ticks itself.
-    await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 1100));
+        await new Promise((resolve) => setTimeout(resolve, 260));
     });
 }
+
+/** Playing without data: both engines keep reporting the same position. */
+const stall = () => listen(0);
 
 /** Open the page with a selection that an earlier visit stored. */
 async function reload(storedTime: number) {
@@ -171,6 +185,62 @@ function testReload(engine: string) {
     });
 }
 
+function testStalledStart(engine: string) {
+    test(`${engine}: buffering without progress is not listening`, async () => {
+        server = { currentTime: 600, isFinished: false };
+        await reload(600);
+        await finishLoading();
+        await play();
+        server = { currentTime: END, isFinished: true };
+        await stall();
+        await pause();
+        await switchToMusic();
+        assert.deepEqual(writes, []);
+        assert.equal(server.isFinished, true);
+    });
+}
+
+/** Play after the phone moved to 900, with the move held before the engine. */
+async function actBeforeLanding(action: () => Promise<unknown>) {
+    await pausedHere();
+    server = { currentTime: 900, isFinished: false };
+    const held = Promise.withResolvers<void>();
+    cacheStatus = () => held.promise;
+    await play();
+    assert.equal(media().currentTime, 600);
+    await action();
+    held.resolve();
+    await settle();
+}
+
+function testPendingMove(engine: string) {
+    test(`${engine}: a pause before the move lands keeps the phone's position`, async () => {
+        await actBeforeLanding(async () => {
+            await listen(1);
+            await pause();
+        });
+        assert.equal(server.currentTime, 900);
+        await switchToMusic();
+        assert.equal(server.currentTime, 900);
+    });
+
+    test(`${engine}: listening counts once the move has landed`, async () => {
+        await actBeforeLanding(() => listen(1));
+        assert.equal(media().currentTime, 900);
+        await listen(10);
+        await pause();
+        assert.equal(server.currentTime, 910);
+    });
+
+    test(`${engine}: listening after a seek before the move lands counts`, async () => {
+        await actBeforeLanding(() => seek(50));
+        assert.equal(media().currentTime, 50);
+        await listen(10);
+        await pause();
+        assert.equal(server.currentTime, 60);
+    });
+}
+
 function testPausedTab(engine: string) {
     for (const elsewhere of [900, 300])
         test(`${engine}: playing on continues at ${elsewhere} from another device`, async () => {
@@ -231,12 +301,33 @@ function testInterruptedLookup(engine: string) {
         assert.equal(media().currentTime, 50);
     });
 
-    test(`${engine}: a pause during the lookup wins`, async () => {
+    test(`${engine}: a short listen during the lookup never overwrites the phone`, async () => {
         await pausedHere();
         server = { currentTime: 900, isFinished: false };
-        await actDuringLookup(pause);
-        assert.equal(media().currentTime, 600);
+        await actDuringLookup(async () => {
+            await listen(1);
+            await pause();
+        });
+        assert.equal(media().currentTime, 601);
+        await switchToMusic();
         assert.deepEqual(writes, []);
+        assert.equal(server.currentTime, 900);
+    });
+
+    test(`${engine}: listening counts again once the lookup has settled`, async () => {
+        await pausedHere();
+        await actDuringLookup(() => listen(1));
+        await listen(4);
+        await pause();
+        assert.equal(server.currentTime, 605);
+    });
+
+    test(`${engine}: listening after a seek during the lookup counts`, async () => {
+        await pausedHere();
+        await actDuringLookup(() => seek(50));
+        await listen(10);
+        await pause();
+        assert.equal(server.currentTime, 60);
     });
 
     test(`${engine}: a switch during the lookup wins`, async () => {
@@ -275,6 +366,56 @@ function testInterruptedLookup(engine: string) {
     });
 }
 
+function testUnsavedListening(engine: string) {
+    test(`${engine}: a switch saves the position that a failed pause lost`, async () => {
+        await pausedHere();
+        await play();
+        await listen(100);
+        acceptSave = rejected(403);
+        await pause();
+        assert.equal(server.currentTime, 600);
+        acceptSave = async () => {};
+        await switchToMusic();
+        assert.equal(server.currentTime, 700);
+    });
+
+    test(`${engine}: a slow save does not cover the listening after it`, async () => {
+        await pausedHere();
+        await play();
+        await listen(100);
+        const slow = Promise.withResolvers<void>();
+        acceptSave = () => slow.promise;
+        await pause();
+        await play();
+        await listen(20);
+        acceptSave = async () => {};
+        slow.resolve();
+        await settle();
+        assert.equal(server.currentTime, 700);
+        await switchToMusic();
+        assert.equal(server.currentTime, 720);
+    });
+
+    test(`${engine}: a switch after an unsaved seek saves the target`, async () => {
+        await pausedHere();
+        await play();
+        await listen(100);
+        acceptSave = rejected(403);
+        await seek(50);
+        await pause();
+        acceptSave = async () => {};
+        await switchToMusic();
+        assert.equal(server.currentTime, 50);
+    });
+
+    test(`${engine}: a saved pause leaves nothing for a later switch`, async () => {
+        await pausedHere();
+        server = { currentTime: 900, isFinished: false };
+        await switchToMusic();
+        assert.equal(server.currentTime, 900);
+    });
+}
+
 /** Prove shared positions with the real controls, writer, player and engine. */
 export function testEpisodePositions(engine: "native" | "howler") {
     installBrowser(engine);
@@ -283,6 +424,7 @@ export function testEpisodePositions(engine: "native" | "howler") {
         writes = [];
         acceptSave = async () => {};
         beforeAnswer = async () => {};
+        cacheStatus = async () => {};
     });
     afterEach(async () => {
         await player.close();
@@ -290,6 +432,9 @@ export function testEpisodePositions(engine: "native" | "howler") {
     });
     after(() => GlobalRegistrator.unregister());
     testReload(engine);
+    testStalledStart(engine);
     testPausedTab(engine);
+    testPendingMove(engine);
     testInterruptedLookup(engine);
+    testUnsavedListening(engine);
 }

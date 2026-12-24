@@ -172,11 +172,12 @@ export class ProgressWriter {
     private update(entry: Entry, save: ProgressSave) {
         if (entry.state === "failed" && entry.notBefore > this.effects.now())
             return Promise.resolve(false);
-        // A book can be restarted, or an item replayed elsewhere, before any new
-        // position is saved here. Only concurrent repeats share a request.
+        // An item can change elsewhere, or a book restart, before any new position
+        // is saved here. Only concurrent repeats of a choice share a request.
         const freshChoice =
             entry.state === "saved" &&
-            (save.intent === "reset" || save.intent === "complete");
+            save.intent !== undefined &&
+            save.intent !== "switch";
         if (
             !freshChoice &&
             entry.state !== "failed" &&

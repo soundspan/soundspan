@@ -95,15 +95,18 @@ async function createPlayer() {
         });
         return null;
     }
-    /** Automatic episode saves need playback since the last one. */
-    const notePlayed = () => {
+    /** Automatic episode saves need listening that is not saved yet. */
+    const noteListened = (position = clock.time) => {
         if (state.currentPodcast)
-            episodeSaves.notePlayed(state.currentPodcast.id);
+            episodeSaves.noteListened({
+                id: state.currentPodcast.id,
+                position,
+            });
     };
     return {
         Probe,
         state,
-        notePlayed,
+        noteListened,
         submit: (input: Parameters<typeof saveProgress>[0]) =>
             saveProgress(input),
         saveBook: (end = false) =>
@@ -112,7 +115,7 @@ async function createPlayer() {
             }),
         saveEpisode: (end = false) =>
             act(async () => {
-                notePlayed();
+                noteListened();
                 void callbacks.savePodcastProgress(end);
             }),
     };
@@ -492,7 +495,7 @@ test("a manual skip ten seconds into a replay saves before the first periodic ti
     h.state.currentAudiobook = null;
     h.render();
     await h.saveEpisode(true);
-    h.notePlayed();
+    h.noteListened(10);
     const saved = await h.submit({
         kind: "podcast",
         id: "show:one",

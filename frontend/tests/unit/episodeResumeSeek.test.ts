@@ -282,8 +282,9 @@ for (const [name, change, played, idle] of [
     ["an audiobook", { kind: "audiobook" }, null, false],
 ] as const) {
     test(`${idle ? "drops" : "keeps"} the save of ${name}`, () => {
+        const listened = played && { id: played, position: 600 };
         assert.equal(
-            isIdleEpisodeSave({ ...passive, ...change }, played),
+            isIdleEpisodeSave({ ...passive, ...change }, listened),
             idle,
         );
     });
