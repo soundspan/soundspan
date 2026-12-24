@@ -17,6 +17,7 @@ from yt_download import (
     _stamp_audio_tags,
     build_album_track_paths,
     build_audio_download_opts,
+    build_literal_outtmpl,
 )
 from ytmusic_client import _get_public_ytmusic
 from ytmusic_download_queue import TERMINAL_DOWNLOAD_STATUSES, DownloadTasks, request_cancel
@@ -291,7 +292,7 @@ def _extract_album_track(
     _extract_pacer.wait()
     hook = _album_progress_hook(job, yt_dlp.utils.DownloadCancelled, tasks)
     options = build_audio_download_opts(
-        str(tmp_path.with_suffix(".%(ext)s")),
+        build_literal_outtmpl(tmp_path),
         audio_format,
         quality,
         _USER_AGENT,
