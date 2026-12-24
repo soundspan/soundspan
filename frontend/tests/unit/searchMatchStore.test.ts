@@ -60,3 +60,10 @@ test("an account change voids lookups and availability that are under way", asyn
     );
     assert.equal(available, true);
 });
+
+test("a watcher learns that the listener changed", () => {
+    const isCurrent = searchMatchStore.watch();
+    assert.equal(isCurrent(), true);
+    searchMatchStore.clear();
+    assert.equal(isCurrent(), false);
+});

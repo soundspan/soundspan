@@ -18,6 +18,7 @@ import { LibraryAlbumsGrid } from "@/features/search/components/LibraryAlbumsGri
 import { LibraryPodcastsGrid } from "@/features/search/components/LibraryPodcastsGrid";
 import { DiscoverPodcastsGrid } from "@/features/search/components/DiscoverPodcastsGrid";
 import { LibraryAudiobooksGrid } from "@/features/search/components/LibraryAudiobooksGrid";
+import { ShowAllLink } from "@/features/search/components/ShowAllLink";
 import { SimilarArtistsGrid } from "@/features/search/components/SimilarArtistsGrid";
 import {
     offersCatalogSongs,
@@ -550,6 +551,15 @@ export default function SearchPage() {
                             }
                             title="Artists"
                             titleHref={sectionViewLinks.artists}
+                        />
+                    )}
+                {hasSearched &&
+                    showDiscover &&
+                    sectionView === null &&
+                    secondaryDiscoverArtists.length > ARTIST_PREVIEW && (
+                        <ShowAllLink
+                            href={sectionViewLinks.artists}
+                            label="Show all artists"
                         />
                     )}
 
