@@ -8,6 +8,17 @@ export const optionalText = z
     .transform((value) => value || null)
     .catch(null);
 
+/**
+ * The recording code of a song. Providers also send placeholders such as "N/A",
+ * which would join unrelated songs and fail a whole match request.
+ */
+export const optionalIsrc = z
+    .string()
+    .transform((value) => value.replace(/[\s-]/g, "").toUpperCase())
+    .pipe(z.string().regex(/^[A-Z]{2}[A-Z0-9]{3}\d{7}$/))
+    .nullable()
+    .catch(null);
+
 /** A positive number that a provider may leave out or send as text. */
 export const optionalCount = z.coerce
     .number()

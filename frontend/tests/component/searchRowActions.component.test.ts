@@ -534,7 +534,8 @@ test("the next service is asked only for songs that a list still shows", async (
             title,
             services: ["tidal" as const, "ytmusic" as const],
         }));
-        found.push([...useSearchTrackMatches(targets).matches.keys()]);
+        const { matchOf } = useSearchTrackMatches(targets);
+        found.push(titles.filter((_, index) => matchOf(targets[index])));
         return null;
     };
     const preview = await render(
@@ -582,6 +583,33 @@ test("a miss counts only when a list still shows the song", async () => {
     (await show()).unmount();
     (await show()).unmount();
     assert.deepEqual(state.matchRequests, ["tidal", "tidal"]);
+});
+
+test("a song that was matched before is known without a new lookup", async () => {
+    state.tidalMatches = [
+        { id: 51, title: "Seen Before", artist: "Artist", duration: 1 },
+    ];
+    const { useSearchTrackMatches } =
+        await import("../../features/search/hooks/useSearchTrackMatches");
+    const target = {
+        key: "seen",
+        artist: "Artist",
+        title: "Seen Before",
+        services: ["tidal" as const],
+    };
+    const known: (number | undefined)[] = [];
+    // A row that scrolls back is not among the looked up songs at first.
+    const List = ({ lookedUp }: { lookedUp: boolean }) => {
+        const { matchOf } = useSearchTrackMatches(lookedUp ? [target] : []);
+        known.push(matchOf(target)?.tidalTrackId);
+        return null;
+    };
+    const first = await render(React.createElement(List, { lookedUp: true }));
+    first.unmount();
+    known.length = 0;
+    const back = await render(React.createElement(List, { lookedUp: false }));
+    assert.equal(known[0], 51);
+    back.unmount();
 });
 
 test("the preferred service is asked for a song that only the other one listed", async () => {

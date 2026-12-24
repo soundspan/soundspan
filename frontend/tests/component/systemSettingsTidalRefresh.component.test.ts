@@ -12,6 +12,7 @@ after(() => GlobalRegistrator.unregister());
 const user = { id: "admin", role: "admin" };
 const refresh = mock.fn();
 const refreshYouTube = mock.fn();
+const forgetCatalogs = mock.fn();
 const sent: object[] = [];
 let saveSystem: () => Promise<unknown>;
 let saveCache: () => Promise<unknown>;
@@ -30,7 +31,10 @@ mock.module("@/hooks/useTidalStatus", {
     exports: { useRefreshTidalStatus: () => refresh },
 });
 mock.module("@/hooks/useProviderStatus", {
-    exports: { useRefreshProviderStatus: () => refreshYouTube },
+    exports: {
+        useForgetCatalogResults: () => forgetCatalogs,
+        useRefreshProviderStatus: () => refreshYouTube,
+    },
 });
 mock.module("@/lib/api", {
     exports: {
@@ -85,6 +89,7 @@ beforeEach(() => {
     sent.length = 0;
     refresh.mock.resetCalls();
     refreshYouTube.mock.resetCalls();
+    forgetCatalogs.mock.resetCalls();
     saveSystem = async () => ({});
     saveCache = async () => ({});
 });
@@ -115,6 +120,17 @@ test("switching YouTube Music drops what the browser knows about it", async (t) 
     await edit({ ytMusicEnabled: true });
     await save();
     assert.equal(refreshYouTube.mock.callCount(), 1);
+});
+
+test("a new Last.fm key drops the catalog results of the browser", async (t) => {
+    const { edit, save } = await mount(t);
+    await edit({ showVersion: true });
+    await save();
+    assert.equal(forgetCatalogs.mock.callCount(), 0);
+
+    await edit({ lastfmApiKey: "changed" });
+    await save();
+    assert.equal(forgetCatalogs.mock.callCount(), 1);
 });
 
 test("an edit made while a save runs is sent by the next save", async (t) => {

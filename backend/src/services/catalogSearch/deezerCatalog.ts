@@ -2,6 +2,7 @@ import { z } from "zod";
 import { deezerService } from "../deezer";
 import {
     optionalCount,
+    optionalIsrc,
     optionalText,
     parseRows,
     releaseKind,
@@ -29,7 +30,7 @@ const songRow = z
             .nullish()
             .catch(null),
         duration: optionalCount,
-        isrc: optionalText,
+        isrc: optionalIsrc,
     })
     .transform((row): CatalogSong => ({
         provider: "deezer",

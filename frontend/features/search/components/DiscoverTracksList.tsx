@@ -72,9 +72,12 @@ function useRowMatches(tracks: DiscoverResult[], range: ListRange | null) {
             return target ? [target] : [];
         });
     }, [tracks, range, streamingServiceOrder]);
-    const { matches } = useSearchTrackMatches(targets);
-    return (track: DiscoverResult, key: string) =>
-        matches.get(key) ?? ownStreamingMatch(track, streamingServiceOrder);
+    const { matchOf } = useSearchTrackMatches(targets);
+    return (track: DiscoverResult, key: string) => {
+        const target = toMatchTarget(track, key, streamingServiceOrder);
+        const match = target && matchOf(target);
+        return match ?? ownStreamingMatch(track, streamingServiceOrder);
+    };
 }
 
 /**

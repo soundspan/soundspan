@@ -109,6 +109,15 @@ export function useProviderStatus(
     };
 }
 
+/** Drop search results of outside catalogs, because a source came or went. */
+export function useForgetCatalogResults() {
+    const client = useQueryClient();
+    return useCallback(
+        () => client.removeQueries({ queryKey: queryKeys.catalogAll() }),
+        [client],
+    );
+}
+
 /** Retire reads and personal data for the changed provider before requesting status again. */
 export function useRefreshProviderStatus(provider: StreamingProvider) {
     const { user } = useAuth();

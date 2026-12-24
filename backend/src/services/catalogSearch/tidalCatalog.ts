@@ -7,6 +7,7 @@ import { SHARED_TIDAL_LISTENER } from "../tidalSharing";
 import { tidalStreamingService } from "../tidalStreaming";
 import {
     optionalCount,
+    optionalIsrc,
     optionalText,
     parseRows,
     releaseKind,
@@ -38,7 +39,7 @@ const songRow = z
         artist: knownArtist,
         album: z.object({ title: optionalText }).nullish().catch(null),
         duration: optionalCount,
-        isrc: optionalText,
+        isrc: optionalIsrc,
         thumbnailUrl: optionalText,
     })
     .transform((row): CatalogSong => ({

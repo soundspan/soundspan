@@ -80,7 +80,7 @@ function deezerRow(id: number) {
         artist: { name: "Artist" },
         album: { title: "Album", cover_medium: "https://img/cover.jpg" },
         duration: 200,
-        isrc: "ISRC1",
+        isrc: "GBAYE9700105",
     };
 }
 
@@ -158,7 +158,7 @@ describe("Deezer", () => {
                     album: "Album",
                     durationSec: 200,
                     image: "https://img/cover.jpg",
-                    isrc: "ISRC1",
+                    isrc: "GBAYE9700105",
                     mbid: null,
                     listeners: null,
                 },
