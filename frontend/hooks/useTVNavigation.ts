@@ -306,7 +306,9 @@ export function useTVNavigation(
                 isTV &&
                 isContentFocused &&
                 sections.length > 0 &&
-                !sections[focusedSectionIndex];
+                // Another section can take the place of a removed one.
+                (!sections[focusedSectionIndex] ||
+                    document.activeElement === document.body);
             if (!isLost) return handleKeyDown(e);
             if (DIRECTION_KEYS.includes(e.key)) {
                 e.preventDefault();

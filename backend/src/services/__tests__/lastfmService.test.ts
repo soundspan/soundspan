@@ -2353,6 +2353,16 @@ describe("lastFmService", () => {
         ["an error", { error: 29, message: "Rate limit exceeded" }],
         ["a partial reply", { results: { "opensearch:totalResults": "9" } }],
         [
+            "a reply with a broken row",
+            {
+                results: {
+                    trackmatches: { track: {} },
+                    artistmatches: { artist: [{}] },
+                    "opensearch:totalResults": "9",
+                },
+            },
+        ],
+        [
             "a reply without rows",
             {
                 results: {

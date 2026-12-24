@@ -855,11 +855,14 @@ class LastFmService {
             api_key: this.apiKey,
             format: "json",
         });
-        const rows = data?.results?.[`${list}matches`]?.[list];
-        const isEmpty = data?.results?.["opensearch:totalResults"] === "0";
-        if (!isEmpty && (rows === null || typeof rows !== "object"))
+        const found = data?.results?.[`${list}matches`]?.[list];
+        const rows: any[] = normalizeToArray(found);
+        const isEmpty =
+            (Array.isArray(found) && found.length === 0) ||
+            data?.results?.["opensearch:totalResults"] === "0";
+        if (!isEmpty && !rows.some((row) => row?.name))
             throw new Error("Last.fm search returned no results");
-        return normalizeToArray(rows);
+        return rows;
     }
 
     /**

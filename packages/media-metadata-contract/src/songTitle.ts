@@ -76,7 +76,10 @@ function versionParts(label: string): { kept: string[]; dropped: string[] } {
             /\bclean(?: version\b|$)/i.test(withoutNames(part))
         )
             dropped.push(part);
-        else if (!isAfterGuest || VERSION_ENDING.test(part)) kept.push(part);
+        else if (!isAfterGuest || VERSION_ENDING.test(part)) {
+            kept.push(part);
+            isAfterGuest = false;
+        }
     }
     return { kept, dropped };
 }

@@ -45,6 +45,7 @@ const different = [
     ["Hurt (Live feat. B at Wembley)", "Hurt (Live feat. B at Leeds)"],
     ["Hurt (Live feat. B, Wembley, 1992)", "Hurt (Live feat. B, Leeds, 1993)"],
     ["Hurt (Live feat. B, Wembley)", "Hurt (Live)"],
+    ["Hurt (feat. B, DJ Rework, Extended)", "Hurt (feat. B, DJ Rework, Radio)"],
     ["Hurt (Remix feat. B Clean)", "Hurt (Remix)"],
     ["Hurt (Special Version)", "Hurt"],
     ["Hurt (Anniversary)", "Hurt"],
