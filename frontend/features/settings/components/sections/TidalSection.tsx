@@ -419,7 +419,7 @@ function SavePlaysPreferences({ settings, onUpdate }: PreferencesProps) {
                     htmlFor="tidal-upgrade-youtube"
                     description={
                         isLossless
-                            ? "Replace a song that was downloaded from YouTube when TIDAL has a lossless copy. No other file is ever replaced."
+                            ? "Replace a song that was downloaded from YouTube when TIDAL has a lossless copy. The YouTube file moves to a hidden folder. No other file is ever replaced."
                             : "Needs a lossless Download Quality. Replaces only songs that were downloaded from YouTube."
                     }
                 >

@@ -41,6 +41,7 @@ Start-here guide for `frontend/features/settings`.
 | `components/sections/PlaybackSourcesSection.tsx` | components |
 | `components/sections/QueueDashboardSection.tsx` | components |
 | `components/sections/PlaybackSection.tsx` | components |
+| `components/sections/SavePlaysRow.tsx` | Toggle that saves the songs users finish, shared by the TIDAL and YouTube Music sections. It is unavailable while music requests are off. |
 | `components/sections/ScrobblingSection.tsx` | components |
 | `components/sections/SocialSection.tsx` | components |
 | `components/sections/SignInSecuritySection.tsx` | components |

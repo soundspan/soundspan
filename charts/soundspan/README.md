@@ -672,6 +672,7 @@ When `deploymentMode=individual` and `backendWorker.enabled=true`, the chart inj
 | `AUTO_PLAYLISTS_ENABLED` | `config.features.autoPlaylists` | No | `true` |
 | `FEATURE_REQUESTS` | `config.features.requests` | No | `true` |
 | `REQUESTS_DENIED_COOLDOWN_DAYS` | `config.requestsDeniedCooldownDays` | No | App default: `30` (chart leaves unset unless configured) |
+| `REQUESTS_FROM_PLAYS_PER_USER_PER_DAY` | `config.requestsFromPlaysPerUserPerDay` | No | App default: `100` songs saved from plays per user per rolling 24 hours (chart leaves unset unless configured) |
 | `REQUESTS_PER_USER_PER_DAY` | `config.requestsPerUserPerDay` | No | App default: `10` requests per rolling 24 hours (chart leaves unset unless configured) |
 | `REQUESTS_FROM_PLAYS_PER_USER_PER_DAY` | `config.requestsFromPlaysPerUserPerDay` | No | App default: `100` songs saved from finished plays per rolling 24 hours (chart leaves unset unless configured) |
 | `FEDERATION_ENABLED` | `config.features.federation` | No | `false` |
