@@ -81,6 +81,33 @@ export function withResumableProgress<
     };
 }
 
+/** Smaller differences are save timing, not listening on another device. */
+export const EPISODE_RESYNC_TOLERANCE_SEC = 2;
+
+/** Input for {@link resolvePausedEpisodeResync}. */
+export interface ResolvePausedEpisodeResyncInput extends ResolveEpisodeStartPositionInput {
+    /** Whether the player is playing at the time the lookup settles. */
+    isPlaying: boolean;
+    /** Last position that this tab loaded from or saved to the server. */
+    syncedPosition: number;
+}
+
+/**
+ * Decides whether a paused episode should move because another device saved a
+ * different position. Compares with the last synced position and not the player
+ * clock, so a failed save in this tab never looks like listening elsewhere.
+ * Returns the target position, or `null` to leave the player alone.
+ */
+export function resolvePausedEpisodeResync(
+    input: ResolvePausedEpisodeResyncInput,
+): number | null {
+    const { progress, isPlaying, syncedPosition } = input;
+    if (isPlaying || !progress || progress.isFinished) return null;
+    const difference = Math.abs(progress.currentTime - syncedPosition);
+    if (!(difference > EPISODE_RESYNC_TOLERANCE_SEC)) return null;
+    return resolveEpisodeStartPosition(input)?.startAt ?? null;
+}
+
 /**
  * How close (seconds) to the episode end a position must be to count as a
  * natural end. The orchestrator's ended handler persists the finished state

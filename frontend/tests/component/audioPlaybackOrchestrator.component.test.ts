@@ -827,6 +827,7 @@ mock.module("@/lib/audio-controls-context", {
                 },
                 { setCurrentTime: () => undefined },
             ),
+            seek: (time: number) => emitSeek(time),
             pause: () => {
                 controlCalls.pause += 1;
             },
@@ -926,6 +927,14 @@ mock.module("@/lib/api", {
                     downloadProgress: podcastCacheStatus.downloadProgress,
                 };
             },
+            getPodcast: async () => ({
+                episodes: [
+                    {
+                        id: "ep1",
+                        progress: { currentTime: 900, isFinished: false },
+                    },
+                ],
+            }),
             updateAudiobookProgress: async () => ({ success: true }),
             updatePodcastProgress: async (
                 podcastId: string,
@@ -2701,6 +2710,26 @@ async function loadedPodcast() {
     engine.playing = true;
     await flushAsync();
 }
+
+test("a paused episode moves to the phone's position and stays paused", async () => {
+    const visibility = installVisibilityDocument();
+    await loadedPodcast();
+    playbackState.isPlaying = false;
+    engine.playing = false;
+    rerenderOrchestrator();
+    await flushAsync();
+    const saves = apiCalls.updatePodcastProgress.length;
+    const { playCalls } = engine;
+
+    visibility.dispatchVisibility("hidden");
+    visibility.dispatchVisibility("visible");
+    await flushAsync();
+    await flushAsync();
+
+    assert.equal(engine.seekCalls.at(-1), 900);
+    assert.equal(engine.playCalls, playCalls);
+    assert.equal(apiCalls.updatePodcastProgress.length, saves);
+});
 
 function leavePodcast(action: "clear" | "replace" | "unmount") {
     if (action === "unmount") return hookRuntime.unmount();
