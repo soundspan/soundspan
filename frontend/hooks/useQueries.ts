@@ -530,9 +530,9 @@ export function useLibraryTracksQuery({
 }
 
 /**
- * Hook to fetch personalized recommendations
+ * Hook to fetch suggested artists outside the library
  *
- * Cache time: 5 minutes
+ * The server changes them once a day. Cache time: 5 minutes
  *
  * @param limit - Number of recommendations (default: 10)
  * @param enabled - Set false to disable fetching (e.g. discovery feature off)
@@ -549,6 +549,9 @@ export function useRecommendationsQuery(
         queryKey: queryKeys.recommendations(limit),
         queryFn: ({ signal }) => api.getRecommendationsForYou(limit, signal),
         staleTime: 5 * 60 * 1000, // 5 minutes
+        // An open page moves on to the next day's artists.
+        refetchInterval: 60 * 60 * 1000,
+        refetchOnWindowFocus: true,
         enabled,
     });
 }

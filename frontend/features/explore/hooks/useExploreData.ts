@@ -9,8 +9,9 @@ import { frontendLogger as log } from "@/lib/logger";
 import { useAuth } from "@/lib/auth-context";
 import { useFeatures } from "@/lib/features-context";
 import { api } from "@/lib/api";
+import type { SuggestedArtist } from "@/lib/api/recommendations";
 import { toast } from "sonner";
-import type { Artist, Mix, PopularArtist } from "@/features/home/types";
+import type { Mix, PopularArtist } from "@/features/home/types";
 import {
     useLibraryRadioData,
     type RadioStation,
@@ -80,8 +81,8 @@ export interface UseExploreDataReturn {
     discoverWeekly: DiscoverWeeklySummary | null;
     /** Made For You mixes. */
     mixes: Mix[];
-    /** Recommended artists from Last.fm. */
-    recommended: Artist[];
+    /** Suggested artists outside the library. */
+    recommended: SuggestedArtist[];
     /** YT Music home shelves. */
     homeShelves: YtMusicHomeShelf[];
     /** YT Music charts by section. */
@@ -169,7 +170,7 @@ export function useExploreData(options?: {
     const likedQuery = useLikedPlaylistQuery(4);
     const discoverQuery = useDiscoverWeeklySummaryQuery(discovery);
     const mixesQuery = useMixesQuery(autoPlaylists);
-    const recommendedQuery = useRecommendationsQuery(10, discovery);
+    const recommendedQuery = useRecommendationsQuery(20, discovery);
     const { data: likedData } = likedQuery;
     const { data: discoverData } = discoverQuery;
     const { data: mixesData, isLoading: isLoadingMixes } = mixesQuery;

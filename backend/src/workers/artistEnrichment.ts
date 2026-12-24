@@ -1,9 +1,11 @@
+import { isDeepStrictEqual } from "node:util";
 import { Artist, Prisma } from "@prisma/client";
 import { prisma } from "../utils/db";
 import { logger } from "../utils/logger";
 import { normalizeArtistName } from "../utils/artistNormalization";
 import { redisClient } from "../utils/redis";
 import { lastFmService } from "../services/lastfm";
+import { parseSimilarArtists } from "../services/listenerDiscovery/suggestionPolicy";
 import {
     prepareAlbumEnrichmentWrite,
     resolveAlbumEnrichmentFields,
@@ -14,7 +16,7 @@ import {
     resolveArtistEnrichmentFields,
     resolveArtistMbid,
 } from "../services/metadata/artistEnrichmentFields";
-import { rgMbidKind } from "../utils/musicIds";
+import { isRealArtistMbid, rgMbidKind } from "../utils/musicIds";
 
 const log = logger.child("ArtistEnrichmentWorker");
 const ALBUM_BATCH_SIZE = 3;
@@ -68,8 +70,9 @@ async function loadSimilarArtists(
     artist: Artist,
 ): Promise<SimilarArtistResult[]> {
     try {
+        // Last.fm knows no synthetic ids. An empty id searches by name.
         const similar = await lastFmService.getSimilarArtists(
-            artist.mbid,
+            isRealArtistMbid(artist.mbid) ? artist.mbid : "",
             artist.name,
         );
         return similar.slice(0, MAX_SIMILAR_ARTISTS);
@@ -137,6 +140,48 @@ function similarArtistsJson(
         mbid: similar.mbid ?? null,
         match: similar.match,
     }));
+}
+
+/** Resolve similar artists to the ones that have a local row. */
+async function findSimilarLinks(
+    fromArtistId: string,
+    similarArtists: SimilarArtistResult[],
+): Promise<Prisma.SimilarArtistCreateManyInput[]> {
+    const links: Prisma.SimilarArtistCreateManyInput[] = [];
+    for (const similar of similarArtists) {
+        const target = await findLocalSimilarArtist(similar);
+        if (!target) continue;
+        links.push({
+            fromArtistId,
+            toArtistId: target.id,
+            weight: similar.match,
+        });
+    }
+    return links;
+}
+
+/**
+ * Fetch an artist's similar artists again and store a changed list. A failed
+ * or empty lookup keeps the stored list. Returns whether the list changed.
+ */
+export async function refreshSimilarArtists(artist: Artist): Promise<boolean> {
+    const similarArtists = await loadSimilarArtists(artist);
+    const entries = similarArtistsJson(similarArtists);
+    if (!entries) return false;
+    const stored = parseSimilarArtists(artist.similarArtistsJson);
+    const fresh = parseSimilarArtists(entries);
+    if (isDeepStrictEqual(stored, fresh)) return false;
+    const links = await findSimilarLinks(artist.id, similarArtists);
+    // The list decides whether a refresh is due, so it commits with its links.
+    await prisma.$transaction([
+        prisma.artist.update({
+            where: { id: artist.id },
+            data: { similarArtistsJson: entries },
+        }),
+        prisma.similarArtist.deleteMany({ where: { fromArtistId: artist.id } }),
+        prisma.similarArtist.createMany({ data: links, skipDuplicates: true }),
+    ]);
+    return true;
 }
 
 async function cacheArtistHero(
