@@ -65,7 +65,7 @@ _LOSSLESS_QUALITIES = frozenset({"LOSSLESS", "HI_RES_LOSSLESS"})
 
 
 class LosslessUnavailableError(Exception):
-    """TIDAL offers only a lossy stream for a download that requires lossless audio."""
+    """TIDAL did not offer or deliver FLAC for a download that requires lossless audio."""
 
 
 class TrackDownloadAPIProtocol(Protocol):
@@ -542,6 +542,13 @@ def _extract_staged_codec(tmp_path: Path, file_extension: str, track_id: int) ->
     return tmp_path.replace(tmp_path.with_suffix(file_extension))
 
 
+def _require_native_flac(staged: Path) -> None:
+    """Reject AAC, and FLAC still inside MP4, whatever quality TIDAL reported."""
+    with staged.open("rb") as audio:
+        if audio.read(4) != b"fLaC":
+            raise LosslessUnavailableError
+
+
 def _publish_new_track(
     urls: list[str],
     file_extension: str,
@@ -549,6 +556,7 @@ def _publish_new_track(
     track_id: int,
     track: Any,
     album: Any,
+    require_lossless: bool,
 ) -> FiledTrack:
     """Tag a download in staging, then publish it without replacing a library file."""
     stream_data = _fetch_audio_bytes(urls)
@@ -559,6 +567,8 @@ def _publish_new_track(
         tmp_path = staging / "audio.tmp"
         tmp_path.write_bytes(stream_data)
         staged = _extract_staged_codec(tmp_path, file_extension, track_id)
+        if require_lossless:
+            _require_native_flac(staged)
         _embed_download_metadata(staged, track, album, track_id, cover_data)
         # A file without its identity would look like a stranger's file from then on.
         if _read_embedded_tidal_id(staged) != track_id:
@@ -575,6 +585,7 @@ def _install_or_refresh_track(
     track_id: int,
     track: Any,
     album: Any,
+    require_lossless: bool,
 ) -> Path:
     """Install a download, refreshing this track's own file or an unidentified one."""
     _relative_file, planned_file_path, tmp_path = _build_download_file_path(
@@ -587,6 +598,11 @@ def _install_or_refresh_track(
     try:
         # The 33-byte ``.<uuid4 hex>`` infix is included in the 255-byte name budget.
         tmp_path.write_bytes(stream_data)
+        if require_lossless:
+            staged = _extract_staged_codec(tmp_path, file_extension, track_id)
+            _require_native_flac(staged)
+            # The normal install extracts from the temporary name, so give it back.
+            staged.replace(tmp_path)
         return _install_download_with_metadata(
             tmp_path,
             planned_file_path,
@@ -646,11 +662,23 @@ def _download_track_sync(
             raise LosslessUnavailableError
         urls, file_extension = parse_track_stream(stream)
         urls = _prepend_dash_init_segment(stream, urls, track_id)
+        if require_lossless:
+            # Hi-Res FLAC arrives inside MP4. Extract it, so the codec can be verified.
+            file_extension = ".flac"
         if target is not None:
-            filed = _publish_new_track(urls, file_extension, target, track_id, track, album)
+            filed = _publish_new_track(
+                urls, file_extension, target, track_id, track, album, require_lossless
+            )
         else:
             installed_path = _install_or_refresh_track(
-                urls, file_extension, relative_stem, dest_base, track_id, track, album
+                urls,
+                file_extension,
+                relative_stem,
+                dest_base,
+                track_id,
+                track,
+                album,
+                require_lossless,
             )
             filed = FiledTrack(installed_path, None)
     return _build_download_result(

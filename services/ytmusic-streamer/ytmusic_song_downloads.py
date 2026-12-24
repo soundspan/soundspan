@@ -29,7 +29,13 @@ from ytmusic_search_parser import duration_seconds
 from ytmusic_stream import _browse_public_bounded, _validate_video_id
 
 from services.common.job_registry import JobRegistry
-from services.common.library_publish import FiledTrack, LibraryTarget, staging_directory
+from services.common.library_publish import (
+    NO_SAFE_PUBLISH,
+    FiledTrack,
+    LibraryTarget,
+    NoSafePublishError,
+    staging_directory,
+)
 from services.common.logging_utils import failure_reason
 
 NOT_A_CATALOG_SONG = "not_a_catalog_song"
@@ -307,6 +313,10 @@ async def _run_yt_song_download_job(
     """Own the complete background lifecycle of one song job."""
     try:
         await _resolve_and_download(job, audio_format, quality, music_path)
+    except NoSafePublishError as exc:
+        job["status"] = "failed"
+        job["error"] = NO_SAFE_PUBLISH
+        log.error("%s video_id=%s job_id=%s", exc, job["video_id"], job.get("job_id"))
     except Exception as exc:
         if _song_tasks.cancelled(job):
             job["status"] = "cancelled"

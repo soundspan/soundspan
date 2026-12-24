@@ -5,14 +5,17 @@ from __future__ import annotations
 import errno
 import logging
 import os
-import shutil
+import stat
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from services.common import library_publish
+from services.common.download_identity import resolve_identity_path
 from services.common.library_publish import (
     LibraryTarget,
+    NoSafePublishError,
     publish_without_replacing,
     staging_directory,
 )
@@ -51,6 +54,13 @@ def _refuse_links(monkeypatch: pytest.MonkeyPatch, code: int = errno.EPERM) -> N
     monkeypatch.setattr(os, "link", refuse)
 
 
+def _refuse_renames(monkeypatch: pytest.MonkeyPatch, code: int = errno.EINVAL) -> None:
+    def refuse(_staged: Path, _target: Path) -> None:
+        raise OSError(code, os.strerror(code))
+
+    monkeypatch.setattr(library_publish, "_rename_without_replacing", refuse)
+
+
 @pytest.fixture(
     params=[None, errno.EPERM, errno.EOPNOTSUPP, errno.ENOSYS, errno.EXDEV],
     ids=["hard-link", "eperm", "eopnotsupp", "enosys", "exdev"],
@@ -62,14 +72,12 @@ def filesystem(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) 
 
 
 @pytest.mark.usefixtures("filesystem")
-def test_publish_moves_the_staged_file_to_a_free_path(tmp_path: Path) -> None:
-    staged = _staged(tmp_path)
+def test_publish_files_the_staged_audio_at_a_free_path(tmp_path: Path) -> None:
     target = tmp_path / "Track.mp3"
 
-    publish_without_replacing(staged, target)
+    publish_without_replacing(_staged(tmp_path), target)
 
     assert target.read_bytes() == b"new|id:song-1"
-    assert not staged.exists()
 
 
 @pytest.mark.usefixtures("filesystem")
@@ -103,52 +111,125 @@ def test_publish_accepts_a_link_whose_first_reply_was_lost(
     assert target.read_bytes() == b"new|id:song-1"
 
 
-def test_failed_copy_removes_only_its_own_partial_file(
+def test_publish_accepts_a_link_whose_reply_was_an_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _refuse_links(monkeypatch)
+    """The link worked on the server, but the client saw a connection fault."""
+    link = os.link
 
-    def fill_disk(_source: Any, published: Any) -> None:
-        published.write(b"ne")
-        raise OSError(errno.ENOSPC, "full")
+    def link_then_fail(source: Path, target: Path) -> None:
+        link(source, target)
+        raise OSError(errno.EIO, "connection fault")
 
-    monkeypatch.setattr(shutil, "copyfileobj", fill_disk)
+    monkeypatch.setattr(os, "link", link_then_fail)
     target = tmp_path / "Track.mp3"
 
-    with pytest.raises(OSError, match="full"):
-        publish_without_replacing(_staged(tmp_path), target)
+    publish_without_replacing(_staged(tmp_path), target)
+
+    assert target.read_bytes() == b"new|id:song-1"
+
+
+@pytest.mark.parametrize("rename_code", [errno.EINVAL, errno.ENOSYS, errno.EXDEV])
+def test_publish_fails_closed_without_an_atomic_primitive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rename_code: int
+) -> None:
+    _refuse_links(monkeypatch)
+    _refuse_renames(monkeypatch, rename_code)
+    staged = _staged(tmp_path)
+    target = tmp_path / "Track.mp3"
+
+    with pytest.raises(NoSafePublishError):
+        publish_without_replacing(staged, target)
 
     assert not target.exists()
+    assert staged.read_bytes() == b"new|id:song-1"
 
 
-def test_failed_copy_keeps_a_file_that_replaced_the_partial_one(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("link_code", "rename_code", "reported"),
+    [
+        pytest.param(errno.ENOSPC, errno.EINVAL, errno.ENOSPC, id="full-disk-with-links-only"),
+        pytest.param(errno.EPERM, errno.ENOSPC, errno.ENOSPC, id="full-disk-with-renames-only"),
+        pytest.param(errno.EPERM, errno.EPERM, errno.EPERM, id="permission-denied"),
+    ],
+)
+def test_publish_reports_a_storage_fault_as_itself(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    link_code: int,
+    rename_code: int,
+    reported: int,
 ) -> None:
-    _refuse_links(monkeypatch)
-    target = tmp_path / "Track.mp3"
-    curated = tmp_path / "curated.mp3"
-    curated.write_bytes(b"curated")
+    """A retry can fix a full disk, but not a filesystem without safe publication."""
+    _refuse_links(monkeypatch, link_code)
+    _refuse_renames(monkeypatch, rename_code)
 
-    def replaced_during_copy(_source: Any, _published: Any) -> None:
-        curated.replace(target)
-        raise OSError(errno.EIO, "interrupted")
+    with pytest.raises(OSError, match=os.strerror(reported)) as failure:
+        publish_without_replacing(_staged(tmp_path), tmp_path / "Track.mp3")
 
-    monkeypatch.setattr(shutil, "copyfileobj", replaced_during_copy)
-
-    with pytest.raises(OSError, match="interrupted"):
-        publish_without_replacing(_staged(tmp_path), target)
-
-    assert target.read_bytes() == b"curated"
+    assert failure.value.errno == reported
 
 
-def test_staging_directory_is_hidden_and_removed_after_failure(tmp_path: Path) -> None:
+def test_staging_directory_is_private_and_removed_after_failure(tmp_path: Path) -> None:
     with pytest.raises(RuntimeError, match="failed"), staging_directory(tmp_path, log) as staging:
         assert staging.parent == tmp_path
         assert staging.name.startswith(".")
+        assert stat.S_IMODE(staging.stat().st_mode) & 0o077 == 0
         (staging / "audio.mp3").write_bytes(b"partial")
         raise RuntimeError("failed")
 
     assert list(tmp_path.iterdir()) == []
+
+
+def test_staging_cleanup_keeps_a_directory_that_took_its_name(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    moved = tmp_path / "moved"
+    with staging_directory(tmp_path, log) as staging:
+        (staging / "audio.mp3").write_bytes(b"partial")
+        staging.rename(moved)
+        staging.mkdir()
+        (staging / "curated.mp3").write_bytes(b"curated")
+
+    assert (staging / "curated.mp3").read_bytes() == b"curated"
+    assert list(moved.iterdir()) == []
+    assert "staging directory" in caplog.text
+
+
+def test_staging_cleanup_leaves_unexpected_entries(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    curated = tmp_path / "curated.mp3"
+    curated.write_bytes(b"curated")
+    with staging_directory(tmp_path, log) as staging:
+        (staging / "audio.mp3").write_bytes(b"partial")
+        (staging / "folder").mkdir()
+        (staging / "folder" / "kept.mp3").write_bytes(b"kept")
+        (staging / "link.mp3").symlink_to(curated)
+
+    assert {path.name for path in staging.iterdir()} == {"folder", "link.mp3"}
+    assert (staging / "folder" / "kept.mp3").read_bytes() == b"kept"
+    assert curated.read_bytes() == b"curated"
+    assert "staging directory" in caplog.text
+
+
+def test_staging_refuses_a_directory_that_is_not_its_own(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mkdir = Path.mkdir
+    replaced: list[Path] = []
+
+    def replaced_at_once(path: Path, mode: int = 0o777) -> None:
+        mkdir(path, mode)
+        (path / "curated.mp3").write_bytes(b"curated")
+        replaced.append(path)
+
+    monkeypatch.setattr(Path, "mkdir", replaced_at_once)
+
+    with pytest.raises(RuntimeError, match="not empty"), staging_directory(tmp_path, log):
+        raise AssertionError("a foreign directory must not be used")
+
+    assert (replaced[0] / "curated.mp3").read_bytes() == b"curated"
 
 
 @pytest.mark.parametrize(
@@ -198,7 +279,7 @@ def test_target_publishes_beside_a_different_known_track(tmp_path: Path) -> None
     assert (tmp_path / "Track.mp3").read_bytes() == b"old|id:song-2"
 
 
-@pytest.mark.parametrize("links", [True, False], ids=["hard-link", "exclusive-create"])
+@pytest.mark.parametrize("links", [True, False], ids=["hard-link", "no-replace-rename"])
 @pytest.mark.parametrize(
     ("payload", "name", "expected"),
     [
@@ -264,5 +345,27 @@ def test_target_stops_when_every_attempt_finds_the_path_taken(
 
     with pytest.raises(RuntimeError, match="keeps changing"):
         _target(tmp_path, ".mp3").publish(_staged(tmp_path))
+
+    assert not (tmp_path / "Track.mp3").exists()
+
+
+def test_target_checks_cancellation_after_the_path_is_resolved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Shutdown can start while a slow share answers the last lookups."""
+    stopping: list[bool] = []
+
+    def stop_during_resolution(*args: Any) -> Path:
+        stopping.append(True)
+        return resolve_identity_path(*args)
+
+    def before_install() -> None:
+        if stopping:
+            raise InterruptedError("shutting down")
+
+    monkeypatch.setattr(library_publish, "resolve_identity_path", stop_during_resolution)
+
+    with pytest.raises(InterruptedError):
+        _target(tmp_path, ".mp3").publish(_staged(tmp_path), before_install)
 
     assert not (tmp_path / "Track.mp3").exists()

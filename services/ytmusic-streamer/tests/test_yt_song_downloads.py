@@ -431,6 +431,23 @@ async def test_song_job_failure_leaves_no_file_and_hides_provider_secrets(
     assert _library_files(library.root) == {}
 
 
+async def test_song_job_fails_closed_without_safe_publication(
+    client: AsyncClient, library: types.SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from services.common import library_publish
+
+    def refuse(*_args: Any) -> None:
+        raise library_publish.NoSafePublishError
+
+    monkeypatch.setattr(library_publish, "publish_without_replacing", refuse)
+
+    job = await _finish_download(client)
+
+    assert (job["status"], job["error"]) == ("failed", "no_safe_publish")
+    assert job["relative_path"] is None
+    assert _library_files(library.root) == {}
+
+
 async def test_shutdown_during_a_song_download_installs_nothing(
     client: AsyncClient, library: types.SimpleNamespace
 ) -> None:

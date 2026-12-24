@@ -783,27 +783,17 @@ async def test_download_route_reports_what_happened_to_a_curated_file(
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize(
-    ("quality", "expected_status"),
-    [("LOW", 409), ("HIGH", 409), ("LOSSLESS", 200), ("HI_RES_LOSSLESS", 200)],
-)
+@pytest.mark.parametrize("quality", ["LOW", "HIGH"])
 async def test_require_lossless_rejects_a_lossy_stream_before_any_write(
     client: AsyncClient,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     quality: str,
-    expected_status: int,
 ) -> None:
     import app
     import tidal_downloads
 
-    fetched: list[int] = []
-
-    def fetch(track_id: int) -> bytes:
-        fetched.append(track_id)
-        return b"new"
-
-    _configure_kept_download(monkeypatch, tidal_downloads, fetch)
+    _configure_kept_download(monkeypatch, tidal_downloads, _unexpected_fetch)
     monkeypatch.setattr(app, "_build_api", lambda *_args: _FakeDownloadApi({8: "Track"}))
     monkeypatch.setattr(app, "MUSIC_PATH", tmp_path / "music")
 
@@ -813,8 +803,38 @@ async def test_require_lossless_rejects_a_lossy_stream_before_any_write(
         headers={"Authorization": "Bearer token"},
     )
 
-    assert response.status_code == expected_status
-    if expected_status == 409:
-        assert response.json() == {"detail": {"code": "lossless_unavailable"}}
-        assert fetched == []
-        assert os.listdir(tmp_path) == []
+    assert response.status_code == 409
+    assert response.json() == {"detail": {"code": "lossless_unavailable"}}
+    assert os.listdir(tmp_path) == []
+
+
+@pytest.mark.anyio
+async def test_download_route_fails_closed_without_safe_publication(
+    client: AsyncClient,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    import app
+    import tidal_downloads
+
+    from services.common import library_publish
+
+    def refuse(*_args: Any) -> None:
+        raise library_publish.NoSafePublishError
+
+    _configure_kept_download(monkeypatch, tidal_downloads, lambda _track_id: b"new")
+    monkeypatch.setattr(library_publish, "publish_without_replacing", refuse)
+    monkeypatch.setattr(app, "_build_api", lambda *_args: _FakeDownloadApi({8: "Track"}))
+    monkeypatch.setattr(app, "MUSIC_PATH", tmp_path)
+
+    response = await client.post(
+        "/download/track",
+        json={"track_id": 8, "keep_existing_files": True},
+        headers={"Authorization": "Bearer token"},
+    )
+
+    assert response.status_code == 409
+    assert response.json() == {"detail": {"code": "no_safe_publish"}}
+    assert os.listdir(tmp_path / "Artist" / "Album") == []
+    assert "track_id=8" in caplog.text

@@ -12,13 +12,21 @@ from tidal_downloads import (
     _get_album_with_tracks,
 )
 from tidal_models import AdminCredentials, DownloadAlbumRequest, DownloadTrackRequest
-from tidal_runtime import MUSIC_PATH, JsonObject, _build_api, _sanitized_http_error, app
+from tidal_runtime import MUSIC_PATH, JsonObject, _build_api, _sanitized_http_error, app, log
 from tiddl.core.api import ApiError
+
+from services.common.library_publish import NO_SAFE_PUBLISH, NoSafePublishError
 
 
 def _download_error_status(error: Exception) -> int:
     """Report a rejected token as 401, because the backend refreshes and retries on it."""
     return 401 if getattr(error, "status", None) == 401 else 400
+
+
+def _conflict(code: str) -> HTTPException:
+    """Build a 409 that a retry cannot fix, with a stable machine-readable code."""
+    # The shared handler sends an object detail as the whole response body.
+    return HTTPException(status_code=409, detail={"detail": {"code": code}})
 
 
 @app.post("/download/track")
@@ -42,10 +50,10 @@ async def download_track(
             require_lossless=req.require_lossless,
         )
     except LosslessUnavailableError as error:
-        # The shared handler sends an object detail as the whole response body.
-        raise HTTPException(
-            status_code=409, detail={"detail": {"code": "lossless_unavailable"}}
-        ) from error
+        raise _conflict("lossless_unavailable") from error
+    except NoSafePublishError as error:
+        log.error("%s track_id=%s", error, req.track_id)
+        raise _conflict(NO_SAFE_PUBLISH) from error
     except ApiError as error:
         raise _sanitized_http_error(
             f"TIDAL API download for track {req.track_id}",

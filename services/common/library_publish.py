@@ -2,16 +2,18 @@
 
 The library can be on NFS, SMB or a FUSE union, and other programs write to it.
 A check before the install is therefore never enough: the install itself must fail
-when the path is taken.
+when the path is taken. Nothing here writes to or removes a published path.
 """
 
 from __future__ import annotations
 
+import ctypes
+import errno
 import logging
 import os
-import shutil
+import stat
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Generic, Literal
@@ -22,7 +24,25 @@ from .download_paths import require_contained_download_path
 
 ExistingFile = Literal["same_track", "other_file"]
 
+NO_SAFE_PUBLISH = "no_safe_publish"
+
 _PUBLISH_ATTEMPTS = 5
+_AT_FDCWD = -100
+_RENAME_NOREPLACE = 1
+# How filesystems say that an operation does not exist or cannot cross to the target.
+# 524 is ENOTSUPP, which the Linux NFS client passes on without a public name.
+_RENAME_UNSUPPORTED = frozenset({errno.EINVAL, errno.ENOSYS, errno.EOPNOTSUPP, errno.EXDEV, 524})
+_LINK_UNSUPPORTED = _RENAME_UNSUPPORTED | {errno.EPERM, errno.EMLINK}
+
+
+class NoSafePublishError(Exception):
+    """The filesystem cannot add a file without a risk of replacing another one."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "The music library filesystem supports neither hard links nor no-replace "
+            "renames; the download was discarded"
+        )
 
 
 @contextmanager
@@ -32,30 +52,90 @@ def staging_directory(parent: Path, logger: logging.Logger) -> Iterator[Path]:
     The library scanner skips dot directories, so it never sees unfinished audio.
     """
     staging = parent / f".soundspan-{uuid4().hex}"
-    staging.mkdir()
+    staging.mkdir(mode=0o700)
+    handle = os.open(staging, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        if os.listdir(handle):
+            raise RuntimeError("The new staging directory is not empty")
+    except BaseException:
+        os.close(handle)
+        raise
     try:
         yield staging
     finally:
-        shutil.rmtree(staging, ignore_errors=True)
-        if staging.exists():
-            logger.warning("Could not remove a download staging directory")
+        _remove_staging(staging, handle, logger)
+
+
+def _remove_staging(staging: Path, handle: int, logger: logging.Logger) -> None:
+    """Remove staged files through the handle, and the directory only when it is empty."""
+    try:
+        try:
+            _unlink_regular_files(handle)
+        finally:
+            # SMB refuses to remove a directory that is still open.
+            os.close(handle)
+        staging.rmdir()
+    except OSError as error:
+        logger.warning(
+            "Left a download staging directory with unexpected contents: %s",
+            errno.errorcode.get(error.errno or 0, "unknown error"),
+        )
+
+
+def _unlink_regular_files(handle: int) -> None:
+    """Unlink the regular files directly inside an open directory."""
+    for name in os.listdir(handle):
+        if stat.S_ISREG(os.stat(name, dir_fd=handle, follow_symlinks=False).st_mode):
+            os.unlink(name, dir_fd=handle)
 
 
 def publish_without_replacing(staged: Path, target: Path) -> None:
-    """Move a staged file to a free path, or raise FileExistsError when it is taken."""
+    """Give a staged file its library path, or raise FileExistsError when it is taken.
+
+    Raises NoSafePublishError when the filesystem has no atomic way to do this. A hard
+    link keeps the staged name too, which the staging directory removes.
+    """
     try:
         os.link(staged, target)
-    except FileExistsError:
-        # An NFS client can resend a link that worked and then report EEXIST.
-        if not _is_same_file(staged, target):
+    except OSError as link_error:
+        # A network client can report an error for a link that worked on the server.
+        if _is_same_file(staged, target):
+            return
+        if isinstance(link_error, FileExistsError):
             raise
-    except OSError:
-        # Shares report missing hard links with many error codes. A real fault, such as
-        # a full or read-only disk, fails again in the copy with its own error.
-        _copy_to_new_file(staged, target)
-    # The file is published. The staging directory removes a name that stays behind.
-    with suppress(OSError):
-        staged.unlink()
+        _publish_by_rename(staged, target, link_error)
+
+
+def _publish_by_rename(staged: Path, target: Path, link_error: OSError) -> None:
+    """Publish where hard links failed, separating a missing feature from a fault."""
+    try:
+        _rename_without_replacing(staged, target)
+    except OSError as rename_error:
+        if rename_error.errno not in _RENAME_UNSUPPORTED:
+            raise
+        if link_error.errno not in _LINK_UNSUPPORTED:
+            # Links exist here, so this is a storage fault that a retry can pass.
+            raise link_error from rename_error
+        raise NoSafePublishError from rename_error
+
+
+def _rename_without_replacing(staged: Path, target: Path) -> None:
+    """Rename atomically with the Linux RENAME_NOREPLACE flag, which Python lacks."""
+    try:
+        renameat2 = ctypes.CDLL(None, use_errno=True).renameat2
+    except AttributeError:
+        raise OSError(errno.ENOSYS, os.strerror(errno.ENOSYS)) from None
+    renameat2.argtypes = (
+        ctypes.c_int,
+        ctypes.c_char_p,
+        ctypes.c_int,
+        ctypes.c_char_p,
+        ctypes.c_uint,
+    )
+    renameat2.restype = ctypes.c_int
+    if renameat2(_AT_FDCWD, os.fsencode(staged), _AT_FDCWD, os.fsencode(target), _RENAME_NOREPLACE):
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code))
 
 
 def _is_same_file(staged: Path, target: Path) -> bool:
@@ -64,31 +144,6 @@ def _is_same_file(staged: Path, target: Path) -> bool:
         return os.path.samestat(os.lstat(staged), os.lstat(target))
     except OSError:
         return False
-
-
-def _copy_to_new_file(staged: Path, target: Path) -> None:
-    """Copy into a file that this call creates; the path is visible while it fills."""
-    created: os.stat_result | None = None
-    try:
-        with staged.open("rb") as source, target.open("xb") as published:
-            created = os.fstat(published.fileno())
-            shutil.copyfileobj(source, published)
-            published.flush()
-            os.fsync(published.fileno())
-    except Exception:
-        if created is not None:
-            _remove_partial_copy(target, created)
-        raise
-
-
-def _remove_partial_copy(target: Path, created: os.stat_result) -> None:
-    """Remove a failed copy only while the path still names the file created here."""
-    try:
-        if os.path.samestat(os.lstat(target), created):
-            target.unlink()
-    except OSError:
-        # The copy failure is the error to report. An unremovable partial file stays.
-        return
 
 
 @dataclass(frozen=True)
@@ -134,7 +189,7 @@ class LibraryTarget(Generic[Identity]):
     ) -> FiledTrack:
         """File a tagged download, or keep a library file that appeared meanwhile.
 
-        ``before_install`` runs after the last lookup and can raise to stop the install.
+        ``before_install`` runs after each blocking lookup and can raise to stop the install.
         """
         planned_path = self._planned_path_for(staged)
         for _ in range(_PUBLISH_ATTEMPTS):
@@ -149,6 +204,7 @@ class LibraryTarget(Generic[Identity]):
                 self.expected_identity,
                 self.read_embedded_id,
             )
+            before_install()
             try:
                 publish_without_replacing(staged, path)
             except FileExistsError:

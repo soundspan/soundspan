@@ -453,3 +453,64 @@ def test_kept_download_publishes_the_tagged_extraction_result(
     assert result["existing_file"] is None
     assert expected.read_bytes() == b"audio|tidal:8"
     assert list(expected.parent.iterdir()) == [expected]
+
+
+@pytest.mark.parametrize("keep_existing_files", [True, False])
+@pytest.mark.parametrize("stream_extension", [".flac", ".m4a"])
+@pytest.mark.parametrize(
+    ("delivered", "audio"),
+    [
+        pytest.param("flac", b"fLaC-audio", id="flac"),
+        pytest.param("aac", b"aac-audio", id="aac"),
+        pytest.param("failed", b"ftyp-flac-in-mp4", id="flac-left-in-mp4"),
+        pytest.param("failed", b"fLaC-audio", id="native-flac-without-ffmpeg"),
+    ],
+)
+def test_require_lossless_publishes_only_real_flac(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    keep_existing_files: bool,
+    stream_extension: str,
+    delivered: str,
+    audio: bytes,
+) -> None:
+    """TIDAL can label a stream LOSSLESS and deliver AAC; Hi-Res FLAC arrives as .m4a."""
+    import tidal_downloads
+
+    def extract_flac(source: Path) -> Path:
+        if delivered == "failed":
+            raise _FakeFFmpegError("ffmpeg failed")
+        converted = source.with_suffix(".flac" if delivered == "flac" else ".m4a")
+        source.replace(converted)
+        converted.write_bytes(audio)
+        return converted
+
+    _configure_flac_download(monkeypatch, tidal_downloads, extract_flac)
+    monkeypatch.setattr(sys.modules["tiddl.core.utils.download"], "download", lambda _urls: audio)
+    monkeypatch.setattr(
+        tidal_downloads, "parse_track_stream", lambda _stream: (["url"], stream_extension)
+    )
+    monkeypatch.setattr(
+        tidal_downloads,
+        "_read_embedded_tidal_id",
+        lambda path: 8 if path.is_file() else None,
+    )
+
+    def download() -> Any:
+        return tidal_downloads._download_track_sync(
+            _FakeDownloadApi(),
+            8,
+            "HI_RES_LOSSLESS",
+            "ignored",
+            tmp_path,
+            keep_existing_files=keep_existing_files,
+            require_lossless=True,
+        )
+
+    if audio.startswith(b"fLaC"):
+        assert download()["relative_path"] == "Artist/Album/01. Track.flac"
+        assert [path.read_bytes() for path in tmp_path.rglob("*.*") if path.is_file()] == [audio]
+    else:
+        with pytest.raises(tidal_downloads.LosslessUnavailableError):
+            download()
+        assert [path for path in tmp_path.rglob("*") if path.is_file()] == []
