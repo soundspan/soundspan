@@ -5,7 +5,7 @@ import type {
     CatalogProvider,
     CatalogSong,
 } from "@/lib/api/catalogSearch";
-import { isNamesake, releaseKey } from "./albumIdentity";
+import { releaseKey } from "./albumIdentity";
 import { toSongFacts } from "./songDedup";
 import { SongIndex } from "./songIdentity";
 import type { DiscoverResult } from "./types";
@@ -167,19 +167,12 @@ function createSongIndex() {
     };
 }
 
-/** Find rows by one text key. Rows with one key can still differ. */
-function createKeyIndex<Result>(
-    keyOf: (result: Result) => string,
-    isSame: (row: Result, result: Result) => boolean = () => true,
-) {
-    const rows = new Map<string, Result[]>();
+/** Find rows by one text key. */
+function createKeyIndex<Result>(keyOf: (result: Result) => string) {
+    const rows = new Map<string, Result>();
     return {
-        find: (result: Result) =>
-            rows.get(keyOf(result))?.find((row) => isSame(row, result)),
-        add: (result: Result) => {
-            const key = keyOf(result);
-            rows.set(key, [...(rows.get(key) ?? []), result]);
-        },
+        find: (result: Result) => rows.get(keyOf(result)),
+        add: (result: Result) => void rows.set(keyOf(result), result),
     };
 }
 
@@ -257,10 +250,6 @@ export function mergeCatalogAlbums(
             album.year ??= extra.year;
             album.trackCount ??= extra.trackCount;
         },
-        createIndex: () =>
-            createKeyIndex<ExternalAlbum>(
-                releaseKey,
-                (row, album) => !isNamesake(row, album),
-            ),
+        createIndex: () => createKeyIndex<ExternalAlbum>(releaseKey),
     });
 }
