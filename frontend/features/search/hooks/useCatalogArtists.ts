@@ -30,6 +30,7 @@ export function useCatalogArtists(query: string, enabled: boolean) {
     const deezer = useProviderArtists("deezer", query, enabled);
     const tidal = useProviderArtists("tidal", query, enabled);
     const lastfm = useProviderArtists("lastfm", query, enabled);
+    const searches = { deezer, tidal, lastfm };
 
     const arrivals = useMemo(
         () =>
@@ -51,5 +52,8 @@ export function useCatalogArtists(query: string, enabled: boolean) {
         artists,
         alias: (enabled && lastfm.data?.alias) || null,
         isSearching,
+        failedProviders: (
+            Object.keys(searches) as (keyof typeof searches)[]
+        ).filter((provider) => searches[provider].isError),
     };
 }

@@ -31,7 +31,10 @@ mock.module("@/lib/api", {
             search: () => library.promise,
             discoverSearch: async () => ({ results: [], aliasInfo: null }),
             discoverSimilarArtists: async () => ({ similarArtists: [] }),
-            searchCatalogArtists: async (provider: string) => page(provider),
+            searchCatalogArtists: async (provider: string) => {
+                if (provider === "tidal") throw new Error("late");
+                return page(provider);
+            },
             searchCatalogAlbums: async (provider: string) =>
                 page(provider, provider === "deezer" ? [album] : []),
             searchCatalogSongs: async (provider: string) => {
@@ -100,6 +103,9 @@ test("external music waits for the library and leaves the podcast tab", async ()
     assert.equal(songs().length, 1);
     assert.equal(latest!.catalogAlbums.albums.length, 1);
     assert.equal(latest!.aliasInfo?.canonical, "Q");
+    // The songs of a catalog can arrive although its artists do not.
+    assert.deepEqual(latest!.artistPages.failedProviders, ["tidal"]);
+    assert.deepEqual(latest!.catalogPages.failedProviders, []);
 
     await show("podcasts");
     await pause(20);

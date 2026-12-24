@@ -1,5 +1,4 @@
 import type { CatalogProvider } from "@/lib/api/catalogSearch";
-import type { CatalogPages } from "../hooks/catalogPages";
 
 const PROVIDER_NAMES: Record<CatalogProvider, string> = {
     deezer: "Deezer",
@@ -9,8 +8,12 @@ const PROVIDER_NAMES: Record<CatalogProvider, string> = {
 };
 
 interface CatalogStatusProps {
-    pages: CatalogPages;
-    what: "songs" | "albums";
+    pages: {
+        isSearching: boolean;
+        isLoadingMore?: boolean;
+        failedProviders: CatalogProvider[];
+    };
+    what: "songs" | "albums" | "artists";
 }
 
 /** Say that a full list still loads, or which catalogs did not answer. */
