@@ -57,11 +57,15 @@ export function songNameOf(title: string): string {
     return splitVersion(title).name.trim() || title;
 }
 
-const FULL_DATE = /\b(\d{4})[-./](\d{2})[-./](\d{2})\b/g;
+const FULL_DATE = /\b(\d{4})[-./](\d{1,2})[-./](\d{1,2})\b/g;
 
 /** Single words. A full date stays one word. */
 function detailWords(text: string): string[] {
-    const dated = text.replace(FULL_DATE, "$1$2$3");
+    const dated = text.replace(
+        FULL_DATE,
+        (_date, year: string, month: string, day: string) =>
+            year + month.padStart(2, "0") + day.padStart(2, "0"),
+    );
     const spaced = dated.replace(/[^\p{L}\p{N}\p{M}'’]+/gu, " ");
     return normalizeForFuzzyMatch(spaced).split(" ").filter(Boolean);
 }
