@@ -2358,4 +2358,18 @@ describe("lastFmService", () => {
             lastFmService.searchCatalogTracks("song", { limit: 50, page: 1 }),
         ).rejects.toThrow("Last.fm search returned no results");
     });
+
+    it("does not remember a failed spelling lookup as an unknown artist", async () => {
+        mockHttpGet.mockResolvedValue({
+            data: { error: 29, message: "Rate limit exceeded" },
+        });
+
+        await expect(
+            lastFmService.lookUpArtistCorrection("bjork"),
+        ).rejects.toThrow("29");
+        await expect(
+            lastFmService.getArtistCorrection("bjork"),
+        ).resolves.toBeNull();
+        expect(mockRedisSetEx).not.toHaveBeenCalled();
+    });
 });

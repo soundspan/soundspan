@@ -9,7 +9,7 @@ import {
     streamingSources,
     toDiscoverPlaybackTrack,
 } from "../discoverTrackPlayback";
-import type { SearchProviderMatch } from "../hooks/useSearchTrackMatches";
+import type { SearchProviderMatch } from "@/lib/searchMatchStore";
 import type { DiscoverResult } from "../types";
 
 interface DiscoverTrackRowProps {

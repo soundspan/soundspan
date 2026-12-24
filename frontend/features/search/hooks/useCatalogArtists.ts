@@ -41,7 +41,7 @@ export function useCatalogArtists(query: string, enabled: boolean) {
         [enabled, deezer.data, tidal.data, lastfm.data],
     );
     const isSearching = deezer.isLoading || tidal.isLoading || lastfm.isLoading;
-    const settled = useSettledArrivals(arrivals, isSearching);
+    const { settled } = useSettledArrivals(arrivals, isSearching);
     const artists = useMemo(
         () => mergeCatalogArtists(settled, query),
         [settled, query],

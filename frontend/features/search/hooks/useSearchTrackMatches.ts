@@ -4,6 +4,10 @@ import type { StreamingService } from "@/lib/api/settings";
 import { useAuth } from "@/lib/auth-context";
 import { useFeatures } from "@/lib/features-context";
 import { frontendLogger as sharedFrontendLogger } from "@/lib/logger";
+import {
+    type SearchProviderMatch,
+    searchMatchStore,
+} from "@/lib/searchMatchStore";
 
 /** One external search row to match against the streaming providers. */
 export interface SearchMatchTarget {
@@ -15,14 +19,6 @@ export interface SearchMatchTarget {
     /** Length and ISRC keep the match on the same version of the song. */
     duration?: number;
     isrc?: string;
-}
-
-/** A streaming-provider match for one external search row. */
-export interface SearchProviderMatch {
-    source: "tidal" | "youtube";
-    tidalTrackId?: number;
-    youtubeVideoId?: string;
-    duration?: number;
 }
 
 type Matches = Map<string, SearchProviderMatch>;
@@ -58,7 +54,7 @@ async function isAvailable(
     const cached = availabilityCache.get(key);
     if (cached && Date.now() - cached.checkedAt < AVAILABILITY_TTL_MS)
         return cached.value;
-    const value = await checkAvailable(service).catch(() => false);
+    const value = await checkAvailable(service);
     availabilityCache.set(key, { value, checkedAt: Date.now() });
     return value;
 }
@@ -75,21 +71,7 @@ function cacheKey(target: SearchMatchTarget, scope: MatchScope): string {
     ]);
 }
 
-/** null = looked up, no provider match. */
-const matchCache = new Map<string, SearchProviderMatch | null>();
 const pending = new Set<string>();
-const listeners = new Set<() => void>();
-let cacheVersion = 0;
-
-function subscribe(listener: () => void) {
-    listeners.add(listener);
-    return () => void listeners.delete(listener);
-}
-
-function publish() {
-    cacheVersion += 1;
-    listeners.forEach((listener) => listener());
-}
 
 /** Matches keep the position of their target. */
 type MatchList = (SearchProviderMatch | null)[];
@@ -137,26 +119,41 @@ async function matchViaYtMusic(
     );
 }
 
+interface Resolution {
+    resolved: Map<SearchMatchTarget, SearchProviderMatch>;
+    /** False when a service could not be asked, so a miss proves nothing. */
+    isComplete: boolean;
+}
+
 /** Ask each available service in order for the songs that still lack a match. */
 async function resolveTargets(
     targets: SearchMatchTarget[],
     scope: MatchScope,
-): Promise<Map<SearchMatchTarget, SearchProviderMatch>> {
-    const resolved = new Map<SearchMatchTarget, SearchProviderMatch>();
+): Promise<Resolution> {
+    const resolved: Resolution["resolved"] = new Map();
+    let isComplete = true;
     for (const service of scope.order) {
         const open = targets.filter((target) => !resolved.has(target));
         if (open.length === 0) break;
-        if (!(await isAvailable(service, scope))) continue;
-        const found =
-            service === "tidal"
-                ? await matchViaTidal(open)
-                : await matchViaYtMusic(open);
-        open.forEach((target, index) => {
-            const match = found[index];
-            if (match) resolved.set(target, match);
-        });
+        try {
+            if (!(await isAvailable(service, scope))) continue;
+            const found =
+                service === "tidal"
+                    ? await matchViaTidal(open)
+                    : await matchViaYtMusic(open);
+            open.forEach((target, index) => {
+                const match = found[index];
+                if (match) resolved.set(target, match);
+            });
+        } catch (error) {
+            isComplete = false;
+            sharedFrontendLogger.error("Search match failed:", {
+                service,
+                error,
+            });
+        }
     }
-    return resolved;
+    return { resolved, isComplete };
 }
 
 async function loadMatches(
@@ -164,20 +161,17 @@ async function loadMatches(
     scope: MatchScope,
 ): Promise<void> {
     targets.forEach((_, key) => pending.add(key));
-    try {
-        const resolved = await resolveTargets([...targets.values()], scope);
-        targets.forEach((target, key) =>
-            matchCache.set(key, resolved.get(target) ?? null),
-        );
-        publish();
-    } catch (error) {
-        sharedFrontendLogger.error(
-            "Search provider batch match failed:",
-            error,
-        );
-    } finally {
-        targets.forEach((_, key) => pending.delete(key));
-    }
+    const { resolved, isComplete } = await resolveTargets(
+        [...targets.values()],
+        scope,
+    );
+    targets.forEach((_, key) => pending.delete(key));
+    searchMatchStore.save(
+        [...targets].flatMap(([key, target]) => {
+            const match = resolved.get(target) ?? null;
+            return match || isComplete ? [[key, match] as const] : [];
+        }) as [string, SearchProviderMatch | null][],
+    );
 }
 
 function requestMatches(
@@ -187,7 +181,8 @@ function requestMatches(
     const missing = new Map<string, SearchMatchTarget>();
     for (const target of targets) {
         const key = cacheKey(target, scope);
-        if (!matchCache.has(key) && !pending.has(key)) missing.set(key, target);
+        if (searchMatchStore.read(key) === undefined && !pending.has(key))
+            missing.set(key, target);
     }
     const open = [...missing];
     for (let start = 0; start < open.length; start += MAX_BATCH)
@@ -206,8 +201,8 @@ export function useSearchTrackMatches(targets: SearchMatchTarget[]): {
     const userId = useAuth().user?.id ?? "";
     const scope = useMemo(() => ({ userId, order }), [userId, order]);
     const version = useSyncExternalStore(
-        subscribe,
-        () => cacheVersion,
+        searchMatchStore.subscribe,
+        searchMatchStore.version,
         () => 0,
     );
 
@@ -217,10 +212,10 @@ export function useSearchTrackMatches(targets: SearchMatchTarget[]): {
 
     const matches = useMemo(() => {
         const found: Matches = new Map();
-        // The version stands for the contents of the shared cache.
+        // The version stands for the contents of the shared store.
         if (version === 0) return found;
         for (const target of targets) {
-            const match = matchCache.get(cacheKey(target, scope));
+            const match = searchMatchStore.read(cacheKey(target, scope));
             if (match) found.set(target.key, match);
         }
         return found;

@@ -119,6 +119,12 @@ export class SongIndex<Row> {
         if (isrc) this.byIsrc.set(isrc, row);
     }
 
+    /** Note an ISRC that a listed row gained. */
+    learn(row: Row): void {
+        const { isrc } = this.factsOf(row);
+        if (isrc && !this.byIsrc.has(isrc)) this.byIsrc.set(isrc, row);
+    }
+
     find(song: SongFacts): Row | undefined {
         const exact = song.isrc ? this.byIsrc.get(song.isrc) : undefined;
         return (

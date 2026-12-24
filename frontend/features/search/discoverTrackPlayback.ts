@@ -1,9 +1,7 @@
 import type { StreamingService } from "@/lib/api/settings";
 import type { RemoteBadgeSource } from "@/components/ui/RemoteSourceBadges";
-import type {
-    SearchMatchTarget,
-    SearchProviderMatch,
-} from "./hooks/useSearchTrackMatches";
+import type { SearchProviderMatch } from "@/lib/searchMatchStore";
+import type { SearchMatchTarget } from "./hooks/useSearchTrackMatches";
 import type { DiscoverResult } from "./types";
 
 /**

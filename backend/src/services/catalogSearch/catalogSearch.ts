@@ -73,6 +73,8 @@ function cacheKey(request: CatalogSearchRequest, scope: string): string {
 }
 
 async function readCache(key: string): Promise<Page | null> {
+    // The client queues commands without a limit while it reconnects.
+    if (!redisClient.isReady) return null;
     try {
         const cached = await withinBudget(
             () => redisClient.get(key),
@@ -86,6 +88,7 @@ async function readCache(key: string): Promise<Page | null> {
 }
 
 function writeCache(key: string, page: Page): void {
+    if (!redisClient.isReady) return;
     redisClient
         .setEx(key, CACHE_TTL_SECONDS, JSON.stringify(page))
         .catch((error: unknown) =>

@@ -69,6 +69,8 @@ interface MergeRules<Row> {
     createIndex(): {
         find(result: DiscoverResult): DiscoverResult | undefined;
         add(result: DiscoverResult): void;
+        /** Take in the facts that a listed row gained. */
+        learn?(result: DiscoverResult): void;
     };
 }
 
@@ -102,8 +104,10 @@ function mergeArrivals<Row>(
             items.forEach((item, rank) => {
                 const found = rules.toResult(item);
                 const known = index.find(found);
-                if (known) enrich(known, found);
-                else index.add(found);
+                if (known) {
+                    enrich(known, found);
+                    index.learn?.(known);
+                } else index.add(found);
                 const row = known ?? found;
                 // A provider can list one song twice. A shown row keeps its place.
                 if (listed.has(row) || (known && !scores.has(known))) return;
@@ -112,7 +116,10 @@ function mergeArrivals<Row>(
                 scores.set(row, score + 1 / (RANK_OFFSET + rank));
             });
         }
-        merged.push(...rankGroup(scores, rules));
+        const ranked = rankGroup(scores, rules);
+        for (const row of ranked)
+            if (row.type === "track") row.firstFacts = toSongFacts(row);
+        merged.push(...ranked);
     }
     return merged;
 }
@@ -132,6 +139,7 @@ function createSongIndex() {
     return {
         find: (result: DiscoverResult) => songs.find(toSongFacts(result)),
         add: (result: DiscoverResult) => songs.add(result),
+        learn: (result: DiscoverResult) => songs.learn(result),
     };
 }
 

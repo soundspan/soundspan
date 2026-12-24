@@ -21,7 +21,8 @@ export function toSongFacts(track: DiscoverResult): SongFacts {
 /**
  * Drop external songs that the library results or the viewer's liked streaming
  * songs already show. External rows without an artist cannot be safely compared
- * and are kept.
+ * and are kept. The decision uses the first known facts of a row, so a row on
+ * screen stays when a slower catalog adds its length.
  */
 export function dedupeDiscoverTracks(
     discoverTracks: DiscoverResult[],
@@ -37,6 +38,8 @@ export function dedupeDiscoverTracks(
     }));
     libraryTracks.forEach((track) => shown.add(track));
     return discoverTracks.filter(
-        (track) => !track.artist || !shown.find(toSongFacts(track)),
+        (track) =>
+            !track.artist ||
+            !shown.find(track.firstFacts ?? toSongFacts(track)),
     );
 }

@@ -1,4 +1,5 @@
 import type { Track as LibraryBrowseTrack } from "@/features/library/types";
+import type { SongFacts } from "./songIdentity";
 import type { RemoteBadgeSource } from "@/components/ui/RemoteSourceBadges";
 import type {
     FederatedTrackPeer,
@@ -117,6 +118,8 @@ export interface DiscoverResult {
     trackCount?: number;
     listeners?: number;
     durationSec?: number | null;
+    /** Facts from when the row was first ranked. They decide whether it shows. */
+    firstFacts?: SongFacts;
     isrc?: string | null;
     /** Set when TIDAL has this song. It then plays without matching. */
     tidalTrackId?: number;

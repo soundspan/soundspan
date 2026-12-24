@@ -14,6 +14,7 @@ const mockUserSettings = jest.fn();
 const mockSystemSettings = jest.fn();
 const cache = new Map<string, string>();
 const mockRedisGet = jest.fn();
+const mockRedis = { ready: true };
 
 jest.mock("../../deezer", () => ({
     deezerService: { searchCatalog: mockDeezerSearch },
@@ -45,6 +46,9 @@ jest.mock("../../../utils/db", () => ({
 }));
 jest.mock("../../../utils/redis", () => ({
     redisClient: {
+        get isReady() {
+            return mockRedis.ready;
+        },
         get: mockRedisGet,
         setEx: jest.fn(async (key: string, _ttl: number, value: string) => {
             cache.set(key, value);
@@ -118,6 +122,7 @@ function serveTidalAs(listener: string | null) {
 beforeEach(() => {
     jest.clearAllMocks();
     cache.clear();
+    mockRedis.ready = true;
     mockRedisGet.mockImplementation(async (key: string) => cache.get(key));
     mockLastFm.isConfigured.mockResolvedValue(true);
     mockLastFm.lookUpArtistCorrection.mockResolvedValue(null);
@@ -414,6 +419,15 @@ describe("caching and time limits", () => {
         release.forEach((resolve) => resolve([]));
         await Promise.all([...running, joined]);
         expect(mockDeezerSearch).toHaveBeenCalledTimes(20);
+    });
+
+    it("does not queue cache commands while Redis reconnects", async () => {
+        mockRedis.ready = false;
+        mockDeezerSearch.mockResolvedValueOnce([deezerRow(1)]);
+
+        await expect(searchCatalog(request("deezer"))).resolves.toBeTruthy();
+        expect(mockRedisGet).not.toHaveBeenCalled();
+        expect(cache.size).toBe(0);
     });
 
     it("searches without the cache when Redis fails", async () => {
