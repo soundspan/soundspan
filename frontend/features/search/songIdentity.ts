@@ -95,6 +95,15 @@ function isSameArtist(a: SongFacts, b: SongFacts): boolean {
     );
 }
 
+/** Add a separate version label to a title, unless the title already has it. */
+export function qualifiedTitle(title: string, version?: string): string {
+    if (!version) return title;
+    const isNamed = ["(", "[", "- "].some((start) =>
+        title.toLowerCase().includes(start + version.toLowerCase()),
+    );
+    return isNamed ? title : `${title} (${version})`;
+}
+
 /** Report whether two rows name one recording. Live versions stay separate. */
 export function isSameSong(a: SongFacts, b: SongFacts): boolean {
     if (a.isrc && a.isrc === b.isrc) return true;

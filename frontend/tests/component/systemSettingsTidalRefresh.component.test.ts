@@ -11,6 +11,7 @@ after(() => GlobalRegistrator.unregister());
 
 const user = { id: "admin", role: "admin" };
 const refresh = mock.fn();
+const refreshYouTube = mock.fn();
 const sent: object[] = [];
 let saveSystem: () => Promise<unknown>;
 let saveCache: () => Promise<unknown>;
@@ -27,6 +28,9 @@ mock.module("@/lib/logger", {
 });
 mock.module("@/hooks/useTidalStatus", {
     exports: { useRefreshTidalStatus: () => refresh },
+});
+mock.module("@/hooks/useProviderStatus", {
+    exports: { useRefreshProviderStatus: () => refreshYouTube },
 });
 mock.module("@/lib/api", {
     exports: {
@@ -80,6 +84,7 @@ const lastSent = () => Reflect.get(sent[sent.length - 1], sharing);
 beforeEach(() => {
     sent.length = 0;
     refresh.mock.resetCalls();
+    refreshYouTube.mock.resetCalls();
     saveSystem = async () => ({});
     saveCache = async () => ({});
 });
@@ -99,6 +104,17 @@ test("a save leaves the sharing mode out unless this admin edited it", async (t)
     await edit({ showVersion: false });
     assert.equal(await save(), true);
     assert.equal(sharing in sent[2], false);
+});
+
+test("switching YouTube Music drops what the browser knows about it", async (t) => {
+    const { edit, save } = await mount(t);
+    await edit({ showVersion: true });
+    await save();
+    assert.equal(refreshYouTube.mock.callCount(), 0);
+
+    await edit({ ytMusicEnabled: true });
+    await save();
+    assert.equal(refreshYouTube.mock.callCount(), 1);
 });
 
 test("an edit made while a save runs is sent by the next save", async (t) => {

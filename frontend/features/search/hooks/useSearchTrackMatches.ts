@@ -7,7 +7,7 @@ import {
     type SearchProviderMatch,
     searchMatchStore,
 } from "@/lib/searchMatchStore";
-import { isSameSong } from "../songIdentity";
+import { isSameSong, qualifiedTitle } from "../songIdentity";
 
 /** One external search row to match against the streaming providers. */
 export interface SearchMatchTarget {
@@ -94,7 +94,7 @@ async function matchViaTidal(targets: SearchMatchTarget[]): Promise<MatchList> {
         const match = matches[index];
         if (!match) return null;
         const { id: tidalTrackId, duration, version } = match;
-        const title = version ? `${match.title} (${version})` : match.title;
+        const title = qualifiedTitle(match.title, version);
         return isRightSong(target, { ...match, title })
             ? { source: "tidal", tidalTrackId, duration }
             : null;

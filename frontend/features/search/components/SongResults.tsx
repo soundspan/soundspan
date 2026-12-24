@@ -7,11 +7,25 @@ import { SongsSubheading } from "./SongsSubheading";
 import { StreamingLikesList } from "./StreamingLikesList";
 
 /** Report whether the catalogs can still add songs or have a failure to show. */
-export function hasCatalogActivity(
-    pages: Omit<CatalogSongPages, "songs">,
-): boolean {
+function hasCatalogActivity(pages: Omit<CatalogSongPages, "songs">): boolean {
     return (
         pages.hasMore || pages.isSearching || pages.failedProviders.length > 0
+    );
+}
+
+/**
+ * Report whether the external songs have a place on the page. The full list
+ * stays without rows, so that it can load further pages and name the catalogs
+ * that did not answer. The preview then still links to it.
+ */
+export function offersCatalogSongs(
+    songCount: number,
+    pages: Omit<CatalogSongPages, "songs">,
+    { showDiscover, showAll }: { showDiscover: boolean; showAll: boolean },
+): boolean {
+    if (songCount > 0) return true;
+    return (
+        showDiscover && (showAll ? hasCatalogActivity(pages) : pages.hasMore)
     );
 }
 
@@ -36,11 +50,11 @@ export function SongResults({
     showAllHref,
 }: SongResultsProps) {
     const { libraryTracks, streamingTracks, unownedDiscoverTracks } = groups;
-    // The full list stays mounted without rows, so that it can load further
-    // pages and name the catalogs that did not answer.
-    const showsCatalogs =
-        unownedDiscoverTracks.length > 0 ||
-        (showDiscover && showAll && hasCatalogActivity(catalogPages));
+    const showsCatalogs = offersCatalogSongs(
+        unownedDiscoverTracks.length,
+        catalogPages,
+        { showDiscover, showAll },
+    );
     const hasOwnGroups =
         (showLibrary && libraryTracks.length > 0) || streamingTracks.length > 0;
     return (
