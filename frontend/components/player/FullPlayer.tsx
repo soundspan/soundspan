@@ -603,8 +603,10 @@ export function FullPlayer() {
 
                     {/* Stack metadata above the actions when one row would push the transport off center. */}
                     <div className="ml-4 grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 min-[1360px]:flex min-[1360px]:gap-4">
-                        {/* Quality badge — centered in space between controls and time */}
-                        <div className="flex min-w-0 flex-1 justify-end min-[1360px]:justify-center">
+                        {/* Quality badge — centered in space between controls and time.
+                            min-h-6 reserves the badge height, which is taller than the timer,
+                            so the actions below do not move when the quality loads. */}
+                        <div className="flex min-h-6 min-w-0 flex-1 justify-end min-[1360px]:justify-center">
                             <PlaybackQualityBadgeWithStats size="full" />
                         </div>
 
