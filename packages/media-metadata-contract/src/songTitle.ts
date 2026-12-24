@@ -44,13 +44,22 @@ function withoutNames(guests: string): string {
         .replace(/^(?:feat|ft|featuring)\b\.? \S+/i, "");
 }
 
+/** Split "Remix feat. B" in two, unless a place or a date follows the guest. */
+function splitGuest(part: string): string[] {
+    const start = part.search(/ (?:feat|ft|featuring)\b/i);
+    if (start < 0) return [part];
+    const guest = part.slice(start + 1);
+    if (/\d| (?:at|from|in) /i.test(guest)) return [part];
+    return [part.slice(0, start), guest];
+}
+
 /** Split a label at commas and drop its guests and editions. */
 function versionParts(label: string): { kept: string[]; dropped: string[] } {
     const kept: string[] = [];
     const dropped: string[] = [];
     let isAfterGuest = false;
     const parts = isEdition(label) ? [label] : label.split(/[,;]/);
-    for (const part of parts.map((text) => text.trim())) {
+    for (const part of parts.flatMap((text) => splitGuest(text.trim()))) {
         isAfterGuest ||= GUEST.test(part);
         // A list of guests goes on until a part names a version.
         if (isAfterGuest && OTHER_VERSION.test(withoutNames(part))) {
