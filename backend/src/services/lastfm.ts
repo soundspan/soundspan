@@ -846,19 +846,20 @@ class LastFmService {
      * reply without them. A search that finds nothing still names an empty list.
      */
     private async requestCatalog(
-        list: "trackmatches" | "artistmatches",
+        list: "track" | "artist",
         params: Record<string, unknown>,
-    ) {
+    ): Promise<any[]> {
         await this.ensureInitialized();
         const data = await this.request({
             ...params,
             api_key: this.apiKey,
             format: "json",
         });
-        const matches = data?.results?.[list];
-        if (matches === undefined || matches === null)
+        const rows = data?.results?.[`${list}matches`]?.[list];
+        const isEmpty = data?.results?.["opensearch:totalResults"] === "0";
+        if (!isEmpty && (rows === null || typeof rows !== "object"))
             throw new Error("Last.fm search returned no results");
-        return matches;
+        return normalizeToArray(rows);
     }
 
     /**
@@ -869,12 +870,11 @@ class LastFmService {
         query: string,
         page: { limit: number; page: number },
     ): Promise<{ rows: unknown[]; received: number }> {
-        const matches = await this.requestCatalog("trackmatches", {
+        const tracks = await this.requestCatalog("track", {
             method: "track.search",
             track: query,
             ...page,
         });
-        const tracks: any[] = normalizeToArray(matches.track);
         return {
             rows: tracks.filter(
                 (track) => !this.isInvalidArtistName(track?.artist),
@@ -888,12 +888,12 @@ class LastFmService {
         query: string,
         limit: number,
     ): Promise<unknown[]> {
-        const matches = await this.requestCatalog("artistmatches", {
+        const artists = await this.requestCatalog("artist", {
             method: "artist.search",
             artist: query,
             limit,
         });
-        return this.rankArtists(query, normalizeToArray(matches.artist));
+        return this.rankArtists(query, artists);
     }
 
     /**

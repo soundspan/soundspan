@@ -2352,6 +2352,16 @@ describe("lastFmService", () => {
     it.each([
         ["an error", { error: 29, message: "Rate limit exceeded" }],
         ["a partial reply", { results: { "opensearch:totalResults": "9" } }],
+        [
+            "a reply without rows",
+            {
+                results: {
+                    trackmatches: {},
+                    artistmatches: {},
+                    "opensearch:totalResults": "9",
+                },
+            },
+        ],
     ])("treats %s to a catalog search as a failure", async (_name, data) => {
         mockHttpGet.mockResolvedValue({ data });
 
@@ -2363,14 +2373,20 @@ describe("lastFmService", () => {
         ).rejects.toThrow("Last.fm search returned no results");
     });
 
-    it("accepts a catalog search that finds nothing", async () => {
-        mockHttpGet.mockResolvedValueOnce({
-            data: { results: { trackmatches: { track: [] } } },
-        });
+    it.each([
+        ["nothing", { trackmatches: { track: [] } }, 0],
+        ["a count of zero", { "opensearch:totalResults": "0" }, 0],
+        [
+            "one song",
+            { trackmatches: { track: { name: "A", artist: "B" } } },
+            1,
+        ],
+    ])("accepts a catalog search with %s", async (_name, results, received) => {
+        mockHttpGet.mockResolvedValueOnce({ data: { results } });
 
         await expect(
             lastFmService.searchCatalogTracks("song", { limit: 50, page: 1 }),
-        ).resolves.toEqual({ rows: [], received: 0 });
+        ).resolves.toMatchObject({ received });
     });
 
     it.each([
