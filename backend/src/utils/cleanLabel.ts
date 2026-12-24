@@ -1,6 +1,6 @@
 /**
- * Finds a label that names a clean version anywhere in a song title. The search
- * page uses the same rule. A guest such as Clean Bandit is no label.
+ * Finds "clean" in any label of a song title, but not as the name of a guest
+ * such as Clean Bandit. The search page uses the same rule.
  */
 export const CLEAN_LABEL =
-    /(?:[([,]|\s-\s).*?\bclean(?=\s*(?:$|[)\],-]|\d|version|edit|re-?master|album|single|radio))/i;
+    /(?:[([,]|\s-\s).*?(?<!(?:\bfeat|\bft|\bfeaturing|\bwith|\band|&|\bx)\.?\s+)\bclean\b(?!\s+bandit)/i;
