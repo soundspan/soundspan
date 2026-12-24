@@ -30,10 +30,14 @@ export function CatalogSongs({ songs, pages, showAll }: CatalogSongsProps) {
             </>
         );
     }
+    // Without more songs, no link leads to the full list that names a failure.
+    const isWholeList = songs.length <= PREVIEW_ROWS && !pages.hasMore;
+    const showsStatus =
+        songs.length === 0 || (isWholeList && pages.failedProviders.length > 0);
     return (
         <>
             <DiscoverTracksList tracks={songs} limit={PREVIEW_ROWS} />
-            {songs.length === 0 && <CatalogStatus pages={pages} what="songs" />}
+            {showsStatus && <CatalogStatus pages={pages} what="songs" />}
         </>
     );
 }

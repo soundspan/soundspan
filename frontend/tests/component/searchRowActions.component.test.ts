@@ -1057,6 +1057,64 @@ test("a long library list links to all songs without any catalog song", async ()
     assert.equal(await show(10), false);
 });
 
+test("the preview names a failed catalog when it shows every song", async () => {
+    const { CatalogSongs } =
+        await import("../../features/search/components/CatalogSongs");
+    const show = async (count: number, hasMore: boolean) => {
+        const { container, unmount } = await render(
+            React.createElement(CatalogSongs, {
+                songs: Array.from({ length: count }, (_, index) => ({
+                    type: "track" as const,
+                    name: `Song ${index}`,
+                })),
+                pages: {
+                    isSearching: false,
+                    hasMore,
+                    isLoadingMore: false,
+                    isHolding: false,
+                    loadMore: () => undefined,
+                    failedProviders: ["deezer"],
+                },
+                showAll: false,
+            }),
+        );
+        const text = container.querySelector('[role="status"]')?.textContent;
+        unmount();
+        return /No answer from Deezer/.test(text ?? "");
+    };
+
+    assert.equal(await show(2, false), true);
+    // The full list names it.
+    assert.equal(await show(2, true), false);
+    assert.equal(await show(11, false), false);
+});
+
+test("the song list keeps its focus when an artist arrives late", async () => {
+    const { TopResultAndSongs } =
+        await import("../../features/search/components/TopResultAndSongs");
+    const { createRoot } = await import("react-dom/client");
+    const container = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(container);
+    const show = (topResult: React.ReactNode) =>
+        React.act(async () =>
+            root.render(
+                React.createElement(TopResultAndSongs, {
+                    topResult,
+                    songs: React.createElement("button", null, "Song"),
+                    sideBySide: topResult !== null,
+                }),
+            ),
+        );
+    await show(null);
+    const song = container.querySelector("button")!;
+    song.focus();
+    await show(React.createElement("p", null, "Artist"));
+    assert.equal(container.textContent, "ArtistSong");
+    assert.equal(document.activeElement, song);
+    await React.act(async () => root.unmount());
+    container.remove();
+});
+
 test("library search rows render preference buttons and an overflow menu", async () => {
     const { LibraryTracksList } =
         await import("../../features/search/components/LibraryTracksList");

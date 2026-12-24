@@ -38,6 +38,11 @@ export function CatalogAlbums({
 
     const hasMoreToShow =
         !showAll && (albums.length > PREVIEW_ALBUMS || pages.hasMore);
+    // Without more albums, no link leads to the full list that names a failure.
+    const showsStatus =
+        showAll ||
+        albums.length === 0 ||
+        (!hasMoreToShow && pages.failedProviders.length > 0);
     const visible = showAll ? albums : albums.slice(0, PREVIEW_ALBUMS);
     return (
         <section>
@@ -68,9 +73,7 @@ export function CatalogAlbums({
                 ))}
             </div>
             {showAll && <div ref={end} />}
-            {(showAll || albums.length === 0) && (
-                <CatalogStatus pages={pages} what="albums" />
-            )}
+            {showsStatus && <CatalogStatus pages={pages} what="albums" />}
         </section>
     );
 }

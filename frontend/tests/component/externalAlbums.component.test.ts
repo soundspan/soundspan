@@ -204,6 +204,12 @@ test("the preview names a failed catalog when it has no albums", async () => {
     assert.equal(failed.container.querySelector("[data-tv-section]"), null);
     const empty = await showAlbums([]);
     assert.equal(empty.container.textContent, "");
+    // A short list has no link to the full one, which would name it.
+    const short = await showAlbums([album], {
+        ...pages,
+        failedProviders: ["deezer"],
+    });
+    assert.match(short.container.textContent ?? "", /No answer from Deezer/);
 });
 
 test("no album opens after the listener left or searched again", async () => {

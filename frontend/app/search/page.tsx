@@ -13,6 +13,7 @@ import { useYouTubePlaylist } from "@/features/search/hooks/useYouTubePlaylist";
 import { YouTubePlaylistPreviewCard } from "@/features/search/components/YouTubePlaylistPreviewCard";
 import { SearchFilters } from "@/features/search/components/SearchFilters";
 import { TopResult } from "@/features/search/components/TopResult";
+import { TopResultAndSongs } from "@/features/search/components/TopResultAndSongs";
 import { EmptyState } from "@/features/search/components/EmptyState";
 import { LibraryAlbumsGrid } from "@/features/search/components/LibraryAlbumsGrid";
 import { LibraryPodcastsGrid } from "@/features/search/components/LibraryPodcastsGrid";
@@ -219,6 +220,18 @@ export default function SearchPage() {
         !isSectionView &&
         !isPodcastTab;
 
+    // Owned results with unowned continuation
+    const showsSongs =
+        hasSearched &&
+        !isPodcastTab &&
+        (sectionView === null || isTracksView) &&
+        ((showLibrary && libraryTracks.length > 0) ||
+            streamingTracks.length > 0 ||
+            offersCatalogSongs(unownedDiscoverTracks.length, catalogPages, {
+                showDiscover,
+                showAll: isTracksView,
+            }));
+
     // Handle TV search
     const handleTVSearch = (searchQuery: string) => {
         setQuery(searchQuery);
@@ -361,92 +374,46 @@ export default function SearchPage() {
                         </div>
                     )}
 
-                {/* 2-Column Layout: Top Result (left) + Songs (right) */}
-                {show2ColumnLayout ? (
-                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                        {/* Left Column: Top Result */}
-                        <div>
+                <TopResultAndSongs
+                    sideBySide={!!show2ColumnLayout}
+                    topResult={
+                        hasSearched &&
+                        (showDiscover || showLibrary) &&
+                        hasTopResult &&
+                        !isPodcastTab && (
                             <TopResult
                                 libraryArtist={visibleLibraryTopArtist}
                                 discoveryArtist={topArtist}
                                 preferDiscovery={preferDiscoveryTopResult}
                             />
-                        </div>
-
-                        {/* Right Column: Songs */}
-                        <div>
-                            <h2 className="text-2xl font-bold text-white mb-6">
-                                <Link
-                                    href={sectionViewLinks.tracks}
-                                    className="hover:underline"
-                                >
-                                    Songs
-                                </Link>
-                            </h2>
-                            <SongResults
-                                groups={songGroups}
-                                catalogPages={catalogPages}
-                                acquisition={acquisition}
-                                showLibrary={showLibrary}
-                                showDiscover={showDiscover}
-                                showAll={isTracksView}
-                                showAllHref={sectionViewLinks.tracks}
-                            />
-                        </div>
-                    </div>
-                ) : (
-                    <>
-                        {/* Original single-column layout when not showing 2-column */}
-                        {hasSearched &&
-                            (showDiscover || showLibrary) &&
-                            hasTopResult &&
-                            !isPodcastTab && (
-                                <div>
-                                    <TopResult
-                                        libraryArtist={visibleLibraryTopArtist}
-                                        discoveryArtist={topArtist}
-                                        preferDiscovery={
-                                            preferDiscoveryTopResult
-                                        }
-                                    />
-                                </div>
-                            )}
-
-                        {/* Songs — owned results with unowned continuation */}
-                        {hasSearched &&
-                            !isPodcastTab &&
-                            (sectionView === null || isTracksView) &&
-                            ((showLibrary && libraryTracks.length > 0) ||
-                                streamingTracks.length > 0 ||
-                                offersCatalogSongs(
-                                    unownedDiscoverTracks.length,
-                                    catalogPages,
-                                    { showDiscover, showAll: isTracksView },
-                                )) && (
-                                <section>
-                                    <SectionHeader
-                                        title={
-                                            <Link
-                                                href={sectionViewLinks.tracks}
-                                                className="hover:underline"
-                                            >
-                                                Songs
-                                            </Link>
-                                        }
-                                    />
-                                    <SongResults
-                                        groups={songGroups}
-                                        catalogPages={catalogPages}
-                                        acquisition={acquisition}
-                                        showLibrary={showLibrary}
-                                        showDiscover={showDiscover}
-                                        showAll={isTracksView}
-                                        showAllHref={sectionViewLinks.tracks}
-                                    />
-                                </section>
-                            )}
-                    </>
-                )}
+                        )
+                    }
+                    songs={
+                        showsSongs && (
+                            <>
+                                <SectionHeader
+                                    title={
+                                        <Link
+                                            href={sectionViewLinks.tracks}
+                                            className="hover:underline"
+                                        >
+                                            Songs
+                                        </Link>
+                                    }
+                                />
+                                <SongResults
+                                    groups={songGroups}
+                                    catalogPages={catalogPages}
+                                    acquisition={acquisition}
+                                    showLibrary={showLibrary}
+                                    showDiscover={showDiscover}
+                                    showAll={isTracksView}
+                                    showAllHref={sectionViewLinks.tracks}
+                                />
+                            </>
+                        )
+                    }
+                />
 
                 {/* Soulseek files follow the songs, so they never replace them */}
                 {hasSearched &&
