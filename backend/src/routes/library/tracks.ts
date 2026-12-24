@@ -266,6 +266,59 @@ export async function handleGetTracks(req: Request, res: Response) {
 
 tracksBrowseRouter.get("/tracks", asyncHandler(handleGetTracks));
 
+/** Group liked entries that track mappings identify as the same recording. */
+function groupLinkedLikes<T extends { token: string }>(
+    mergedEntries: T[],
+    mappings: Array<{
+        trackId: string | null;
+        trackTidalId: string | null;
+        trackYtMusicId: string | null;
+    }>,
+): T[][] {
+    const parent = new Map<string, string>();
+    const findRoot = (token: string): string => {
+        const existing = parent.get(token);
+        if (!existing) {
+            parent.set(token, token);
+            return token;
+        }
+        if (existing === token) return token;
+        const root = findRoot(existing);
+        parent.set(token, root);
+        return root;
+    };
+    const unionTokens = (left: string, right: string) => {
+        const leftRoot = findRoot(left);
+        const rightRoot = findRoot(right);
+        if (leftRoot !== rightRoot) {
+            parent.set(rightRoot, leftRoot);
+        }
+    };
+
+    for (const entry of mergedEntries) {
+        findRoot(entry.token);
+    }
+
+    for (const mapping of mappings) {
+        const tokens: string[] = [];
+        if (mapping.trackId) tokens.push(`l:${mapping.trackId}`);
+        if (mapping.trackTidalId) tokens.push(`t:${mapping.trackTidalId}`);
+        if (mapping.trackYtMusicId) tokens.push(`y:${mapping.trackYtMusicId}`);
+        for (let i = 1; i < tokens.length; i += 1) {
+            unionTokens(tokens[0], tokens[i]);
+        }
+    }
+
+    const grouped = new Map<string, T[]>();
+    for (const entry of mergedEntries) {
+        const root = findRoot(entry.token);
+        const bucket = grouped.get(root) ?? [];
+        bucket.push(entry);
+        grouped.set(root, bucket);
+    }
+    return Array.from(grouped.values());
+}
+
 /**
  * @openapi
  * /api/library/liked:
@@ -619,47 +672,7 @@ export async function handleGetLikedTracks(req: Request, res: Response) {
               })
             : [];
 
-    const parent = new Map<string, string>();
-    const findRoot = (token: string): string => {
-        const existing = parent.get(token);
-        if (!existing) {
-            parent.set(token, token);
-            return token;
-        }
-        if (existing === token) return token;
-        const root = findRoot(existing);
-        parent.set(token, root);
-        return root;
-    };
-    const unionTokens = (left: string, right: string) => {
-        const leftRoot = findRoot(left);
-        const rightRoot = findRoot(right);
-        if (leftRoot !== rightRoot) {
-            parent.set(rightRoot, leftRoot);
-        }
-    };
-
-    for (const entry of mergedEntries) {
-        findRoot(entry.token);
-    }
-
-    for (const mapping of mappings) {
-        const tokens: string[] = [];
-        if (mapping.trackId) tokens.push(`l:${mapping.trackId}`);
-        if (mapping.trackTidalId) tokens.push(`t:${mapping.trackTidalId}`);
-        if (mapping.trackYtMusicId) tokens.push(`y:${mapping.trackYtMusicId}`);
-        for (let i = 1; i < tokens.length; i += 1) {
-            unionTokens(tokens[0], tokens[i]);
-        }
-    }
-
-    const grouped = new Map<string, MergedEntry[]>();
-    for (const entry of mergedEntries) {
-        const root = findRoot(entry.token);
-        const bucket = grouped.get(root) ?? [];
-        bucket.push(entry);
-        grouped.set(root, bucket);
-    }
+    const grouped = groupLinkedLikes(mergedEntries, mappings);
 
     const sourceOrder = parsePlaybackSourceOrder(
         (systemSettings as { playbackSourceOrder?: unknown } | null)
@@ -688,7 +701,7 @@ export async function handleGetLikedTracks(req: Request, res: Response) {
         );
     };
 
-    const deduped = Array.from(grouped.values())
+    const deduped = grouped
         .map((entries) => {
             const sortedCandidates = [...entries].sort((left, right) => {
                 const priorityDiff =

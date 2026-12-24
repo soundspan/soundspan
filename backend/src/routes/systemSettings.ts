@@ -159,6 +159,140 @@ type SystemSettingsSecret =
     (typeof ENCRYPTED_SETTINGS_COLUMNS.systemSettings)[number];
 type EffectiveSecret = (field: SystemSettingsSecret) => string | null;
 
+// Match current webhook names and URL aliases.
+function isSoundspanWebhook(n: any): boolean {
+    if (n.implementation !== "Webhook") {
+        return false;
+    }
+
+    const nameMatch = WEBHOOK_NAME_ALIASES.some(
+        (candidate) =>
+            typeof n.name === "string" &&
+            n.name.toLowerCase() === candidate.toLowerCase(),
+    );
+
+    const urlValue = n.fields?.find((f: any) => f.name === "url")?.value;
+    const urlMatch =
+        typeof urlValue === "string" &&
+        (urlValue.includes("webhooks/lidarr") ||
+            WEBHOOK_URL_ALIASES.some((alias) => urlValue.includes(alias)));
+
+    return nameMatch || urlMatch;
+}
+
+/** Create or update the Lidarr webhook. A failure never fails the settings save. */
+async function configureLidarrWebhook(
+    lidarrUrl: string,
+    apiKey: string,
+): Promise<void> {
+    try {
+        logger.debug("[LIDARR] Auto-configuring webhook...");
+
+        const axios = (await import("axios")).default;
+
+        // In Docker, services communicate via service/network names.
+        const callbackHost = config.soundspanCallbackUrl;
+        const webhookUrl = `${callbackHost}/api/webhooks/lidarr`;
+
+        logger.debug(`   Webhook URL: ${webhookUrl}`);
+
+        // Check if webhook already exists by compatible name or URL patterns.
+        const notificationsResponse = await axios.get(
+            `${lidarrUrl}/api/v1/notification`,
+            {
+                headers: { "X-Api-Key": apiKey },
+                timeout: 10000,
+            },
+        );
+
+        const existingWebhook =
+            notificationsResponse.data.find(isSoundspanWebhook);
+
+        if (existingWebhook) {
+            const currentUrl = existingWebhook.fields?.find(
+                (f: any) => f.name === "url",
+            )?.value;
+            logger.debug(
+                `   Found existing webhook: "${existingWebhook.name}" with URL: ${currentUrl}`,
+            );
+            if (currentUrl !== webhookUrl) {
+                logger.debug(`   URL needs updating from: ${currentUrl}`);
+                logger.debug(`   URL will be updated to: ${webhookUrl}`);
+            }
+        }
+
+        const webhookConfig = {
+            onGrab: true,
+            onReleaseImport: true,
+            onAlbumDownload: true,
+            onDownloadFailure: true,
+            onImportFailure: true,
+            onAlbumDelete: true,
+            onRename: true,
+            onHealthIssue: false,
+            onApplicationUpdate: false,
+            supportsOnGrab: true,
+            supportsOnReleaseImport: true,
+            supportsOnAlbumDownload: true,
+            supportsOnDownloadFailure: true,
+            supportsOnImportFailure: true,
+            supportsOnAlbumDelete: true,
+            supportsOnRename: true,
+            supportsOnHealthIssue: true,
+            supportsOnApplicationUpdate: true,
+            includeHealthWarnings: false,
+            name: BRAND_NAME,
+            implementation: "Webhook",
+            implementationName: "Webhook",
+            configContract: "WebhookSettings",
+            infoLink: "https://wiki.servarr.com/lidarr/supported#webhook",
+            tags: [],
+            fields: [
+                { name: "url", value: webhookUrl },
+                { name: "method", value: 1 }, // 1 = POST
+                { name: "username", value: "" },
+                { name: "password", value: "" },
+            ],
+        };
+
+        if (existingWebhook) {
+            // Update existing webhook
+            await axios.put(
+                `${lidarrUrl}/api/v1/notification/${existingWebhook.id}?forceSave=true`,
+                { ...existingWebhook, ...webhookConfig },
+                {
+                    headers: { "X-Api-Key": apiKey },
+                    timeout: 10000,
+                },
+            );
+            logger.debug("   Webhook updated");
+        } else {
+            // Create new webhook (use forceSave to skip test)
+            await axios.post(
+                `${lidarrUrl}/api/v1/notification?forceSave=true`,
+                webhookConfig,
+                {
+                    headers: { "X-Api-Key": apiKey },
+                    timeout: 10000,
+                },
+            );
+            logger.debug("   Webhook created");
+        }
+
+        logger.debug("Lidarr webhook configured automatically\n");
+    } catch (webhookError: any) {
+        logger.error("Failed to auto-configure webhook:", webhookError.message);
+        if (webhookError.response?.data) {
+            logger.error(
+                "   Lidarr error details:",
+                JSON.stringify(webhookError.response.data, null, 2),
+            );
+        }
+        logger.debug(" User can configure webhook manually in Lidarr UI\n");
+        // Don't fail the request if webhook config fails
+    }
+}
+
 // Disconnect Soulseek if credentials changed. An empty-string password is a
 // no-change round-trip, so it must not bounce the connection. Null (explicit
 // clear) and non-empty values are real credential changes.
@@ -443,149 +577,7 @@ router.post("/", async (req, res) => {
         // Auto-configure Lidarr webhook if Lidarr is enabled
         const effectiveLidarrApiKey = effectiveSecret("lidarrApiKey");
         if (data.lidarrEnabled && data.lidarrUrl && effectiveLidarrApiKey) {
-            try {
-                logger.debug("[LIDARR] Auto-configuring webhook...");
-
-                const axios = (await import("axios")).default;
-                const lidarrUrl = data.lidarrUrl;
-                const apiKey = effectiveLidarrApiKey;
-
-                // In Docker, services communicate via service/network names.
-                const callbackHost = config.soundspanCallbackUrl;
-                const webhookUrl = `${callbackHost}/api/webhooks/lidarr`;
-
-                logger.debug(`   Webhook URL: ${webhookUrl}`);
-
-                // Check if webhook already exists by compatible name or URL patterns.
-                const notificationsResponse = await axios.get(
-                    `${lidarrUrl}/api/v1/notification`,
-                    {
-                        headers: { "X-Api-Key": apiKey },
-                        timeout: 10000,
-                    },
-                );
-
-                // Match current webhook names and URL aliases.
-                const existingWebhook = notificationsResponse.data.find(
-                    (n: any) => {
-                        if (n.implementation !== "Webhook") {
-                            return false;
-                        }
-
-                        const nameMatch = WEBHOOK_NAME_ALIASES.some(
-                            (candidate) =>
-                                typeof n.name === "string" &&
-                                n.name.toLowerCase() ===
-                                    candidate.toLowerCase(),
-                        );
-
-                        const urlValue = n.fields?.find(
-                            (f: any) => f.name === "url",
-                        )?.value;
-                        const urlMatch =
-                            typeof urlValue === "string" &&
-                            (urlValue.includes("webhooks/lidarr") ||
-                                WEBHOOK_URL_ALIASES.some((alias) =>
-                                    urlValue.includes(alias),
-                                ));
-
-                        return nameMatch || urlMatch;
-                    },
-                );
-
-                if (existingWebhook) {
-                    const currentUrl = existingWebhook.fields?.find(
-                        (f: any) => f.name === "url",
-                    )?.value;
-                    logger.debug(
-                        `   Found existing webhook: "${existingWebhook.name}" with URL: ${currentUrl}`,
-                    );
-                    if (currentUrl !== webhookUrl) {
-                        logger.debug(
-                            `   URL needs updating from: ${currentUrl}`,
-                        );
-                        logger.debug(
-                            `   URL will be updated to: ${webhookUrl}`,
-                        );
-                    }
-                }
-
-                const webhookConfig = {
-                    onGrab: true,
-                    onReleaseImport: true,
-                    onAlbumDownload: true,
-                    onDownloadFailure: true,
-                    onImportFailure: true,
-                    onAlbumDelete: true,
-                    onRename: true,
-                    onHealthIssue: false,
-                    onApplicationUpdate: false,
-                    supportsOnGrab: true,
-                    supportsOnReleaseImport: true,
-                    supportsOnAlbumDownload: true,
-                    supportsOnDownloadFailure: true,
-                    supportsOnImportFailure: true,
-                    supportsOnAlbumDelete: true,
-                    supportsOnRename: true,
-                    supportsOnHealthIssue: true,
-                    supportsOnApplicationUpdate: true,
-                    includeHealthWarnings: false,
-                    name: BRAND_NAME,
-                    implementation: "Webhook",
-                    implementationName: "Webhook",
-                    configContract: "WebhookSettings",
-                    infoLink:
-                        "https://wiki.servarr.com/lidarr/supported#webhook",
-                    tags: [],
-                    fields: [
-                        { name: "url", value: webhookUrl },
-                        { name: "method", value: 1 }, // 1 = POST
-                        { name: "username", value: "" },
-                        { name: "password", value: "" },
-                    ],
-                };
-
-                if (existingWebhook) {
-                    // Update existing webhook
-                    await axios.put(
-                        `${lidarrUrl}/api/v1/notification/${existingWebhook.id}?forceSave=true`,
-                        { ...existingWebhook, ...webhookConfig },
-                        {
-                            headers: { "X-Api-Key": apiKey },
-                            timeout: 10000,
-                        },
-                    );
-                    logger.debug("   Webhook updated");
-                } else {
-                    // Create new webhook (use forceSave to skip test)
-                    await axios.post(
-                        `${lidarrUrl}/api/v1/notification?forceSave=true`,
-                        webhookConfig,
-                        {
-                            headers: { "X-Api-Key": apiKey },
-                            timeout: 10000,
-                        },
-                    );
-                    logger.debug("   Webhook created");
-                }
-
-                logger.debug("Lidarr webhook configured automatically\n");
-            } catch (webhookError: any) {
-                logger.error(
-                    "Failed to auto-configure webhook:",
-                    webhookError.message,
-                );
-                if (webhookError.response?.data) {
-                    logger.error(
-                        "   Lidarr error details:",
-                        JSON.stringify(webhookError.response.data, null, 2),
-                    );
-                }
-                logger.debug(
-                    " User can configure webhook manually in Lidarr UI\n",
-                );
-                // Don't fail the request if webhook config fails
-            }
+            await configureLidarrWebhook(data.lidarrUrl, effectiveLidarrApiKey);
         }
 
         res.json({
