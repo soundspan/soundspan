@@ -115,13 +115,20 @@ const names = (result: CatalogSongs) => result.songs.map((song) => song.name);
 
 test("shows the first answer while a slow catalog is still searching", async () => {
     let answerSlow: (page: Reply) => void = () => undefined;
-    answers.deezer = async () => reply("deezer", ["Fast"]);
+    answers.deezer = async (page) =>
+        reply("deezer", page === 1 ? ["Fast"] : [], page === 1);
     answers.lastfm = () =>
         new Promise((resolve) => {
             answerSlow = resolve;
         });
 
     const read = await search();
+    await pause(20);
+    assert.deepEqual(names(read()), []);
+    requests.length = 0;
+    await React.act(async () => read().loadMore());
+    assert.deepEqual(requests, []);
+
     await pause(400);
     assert.deepEqual(names(read()), ["Fast"]);
     assert.equal(read().isSearching, true);

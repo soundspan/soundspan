@@ -16,6 +16,7 @@ const state = {
     played: [] as Array<{ tracks: unknown[]; index: number }>,
     routed: [] as string[],
     tidalAvailable: true,
+    tidalStatusFails: false,
     youtubeAvailable: false,
     serviceOrder: ["tidal", "ytmusic"],
     matchRequests: [] as string[],
@@ -76,12 +77,15 @@ mock.module("@/lib/api", {
         api: {
             getCoverArtUrl: (url: string) => url,
             addTrackToPlaylist: async () => undefined,
-            getTidalStreamingStatus: async () => ({
-                enabled: state.tidalAvailable,
-                available: state.tidalAvailable,
-                authenticated: state.tidalAvailable,
-                credentialsConfigured: state.tidalAvailable,
-            }),
+            getTidalStreamingStatus: async () => {
+                if (state.tidalStatusFails) throw new Error("status failed");
+                return {
+                    enabled: state.tidalAvailable,
+                    available: state.tidalAvailable,
+                    authenticated: state.tidalAvailable,
+                    credentialsConfigured: state.tidalAvailable,
+                };
+            },
             getYtMusicStatus: async () => ({
                 enabled: state.youtubeAvailable,
                 available: state.youtubeAvailable,
@@ -410,6 +414,33 @@ test("another listener on this device gets matches of their own", async () => {
     second.unmount();
 });
 
+test("a failed status check does not mark a song as unplayable", async () => {
+    const { DiscoverTracksList } =
+        await import("../../features/search/components/DiscoverTracksList");
+    const show = () =>
+        render(
+            React.createElement(DiscoverTracksList, {
+                tracks: [
+                    {
+                        type: "track" as const,
+                        name: "Outage Song",
+                        artist: "Artist",
+                    },
+                ],
+            }),
+        );
+    state.userId = "outage-listener";
+    state.tidalStatusFails = true;
+    (await show()).unmount();
+    assert.deepEqual(state.matchRequests, []);
+
+    state.tidalStatusFails = false;
+    state.tidalMatches = [{ id: 4, title: "", artist: "", duration: 1 }];
+    const { container, unmount } = await show();
+    assert.ok(container.querySelector('[aria-label^="Play Outage Song"]'));
+    unmount();
+});
+
 test("the full song list loads on when the first page shows no new song", async (t) => {
     const original = globalThis.IntersectionObserver;
     class InView {
@@ -436,6 +467,7 @@ test("the full song list loads on when the first page shows no new song", async 
                 isSearching: false,
                 hasMore: true,
                 isLoadingMore: false,
+                isHolding: false,
                 loadMore: () => void loads++,
                 failedProviders: ["lastfm"],
             },

@@ -30,7 +30,7 @@ export async function stampArrival<Row>(
 export function useSettledArrivals<Row>(
     arrivals: readonly CatalogArrival<Row>[],
     isSearching: boolean,
-): readonly CatalogArrival<Row>[] {
+): { settled: readonly CatalogArrival<Row>[]; isHolding: boolean } {
     const [closedAt, setClosedAt] = useState(0);
     const groups = useMemo(() => groupArrivals(arrivals), [arrivals]);
     const newest = groups.findLastIndex(
@@ -48,11 +48,12 @@ export function useSettledArrivals<Row>(
         return () => clearTimeout(timer);
     }, [isOpen, startedAt]);
 
-    return useMemo(
+    const settled = useMemo(
         () =>
             isOpen
                 ? groups.slice(0, newest).flatMap((group) => group.arrivals)
                 : arrivals,
         [arrivals, groups, isOpen, newest],
     );
+    return { settled, isHolding: isOpen };
 }

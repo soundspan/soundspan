@@ -17,11 +17,8 @@ jest.mock("../../middleware/auth", () => ({
     },
 }));
 jest.mock("../../middleware/rateLimiter", () => ({
-    catalogSearchLimiter: (
-        _req: Request,
-        _res: Response,
-        next: NextFunction,
-    ) => next(),
+    catalogSearchLimiter: (_req: Request, _res: Response, next: NextFunction) =>
+        next(),
 }));
 
 import { BudgetExpiredError } from "../../utils/withTimeout";

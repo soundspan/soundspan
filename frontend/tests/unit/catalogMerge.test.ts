@@ -5,6 +5,7 @@ import {
     mergeCatalogArtists,
     mergeCatalogSongs,
 } from "../../features/search/catalogMerge";
+import { dedupeDiscoverTracks } from "../../features/search/songDedup";
 import type {
     CatalogArtist,
     CatalogProvider,
@@ -152,6 +153,48 @@ test("a row that gained a length does not absorb a longer cut", () => {
         rows.map((row) => row.durationSec),
         [200, 300],
     );
+});
+
+test("a row that gained an ISRC absorbs the same recording under another title", () => {
+    const rows = mergeCatalogSongs(
+        [
+            arrival("lastfm", [song("lastfm", "Hit")]),
+            arrival(
+                "deezer",
+                [song("deezer", "Hit", { isrc: "X1" })],
+                ARRIVAL_WINDOW_MS + 1,
+            ),
+            arrival(
+                "tidal",
+                [song("tidal", "Hit (Titel)", { isrc: "X1", tidalTrackId: 3 })],
+                2 * ARRIVAL_WINDOW_MS + 2,
+            ),
+        ],
+        "query",
+    );
+
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].tidalTrackId, 3);
+});
+
+test("a row on screen stays when a slower catalog adds its length", () => {
+    const owned = [
+        { title: "Hit", duration: 200, album: { artist: { name: "A" } } },
+    ];
+    const first = arrival("lastfm", [
+        song("lastfm", "Hit", { artist: "A & B" }),
+    ]);
+    const later = arrival(
+        "deezer",
+        [song("deezer", "Hit", { artist: "A & B", durationSec: 200 })],
+        ARRIVAL_WINDOW_MS + 1,
+    );
+
+    const shown = (arrivals: (typeof first)[]) =>
+        names(dedupeDiscoverTracks(mergeCatalogSongs(arrivals, "q"), owned));
+    assert.deepEqual(shown([first]), ["Hit"]);
+    assert.deepEqual(shown([first, later]), ["Hit"]);
+    assert.deepEqual(shown([later]), []);
 });
 
 test("a catalog that repeats a song does not push it up", () => {

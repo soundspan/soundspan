@@ -6,6 +6,7 @@ import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import { frontendLogger } from "@/lib/logger";
 import { queryKeys } from "@/lib/queryKeys";
+import { searchMatchStore } from "@/lib/searchMatchStore";
 import {
     isRemoteProviderConnected,
     PROVIDER_STATUS_POSITIVE_TTL_MS,
@@ -127,6 +128,8 @@ export function useRefreshProviderStatus(provider: StreamingProvider) {
         client.removeQueries({
             queryKey: queryKeys.playbackQuality(userId, provider),
         });
+        client.removeQueries({ queryKey: queryKeys.catalogAll() });
+        searchMatchStore.clear();
         void client.resetQueries({
             queryKey: statusKey[provider](userId),
             exact: true,

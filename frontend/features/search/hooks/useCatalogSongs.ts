@@ -14,6 +14,8 @@ import {
 /** Songs from every catalog, merged and loaded page by page. */
 export interface CatalogSongs {
     songs: DiscoverResult[];
+    /** True while the first answers wait for others to rank with them. */
+    isHolding: boolean;
     /** True until every catalog has answered or failed for the first page. */
     isSearching: boolean;
     hasMore: boolean;
@@ -63,7 +65,7 @@ export function useCatalogSongs(query: string, enabled: boolean): CatalogSongs {
                 : [],
         [enabled, deezer.data, tidal.data, youtube.data, lastfm.data],
     );
-    const settled = useSettledArrivals(arrivals, isSearching);
+    const { settled, isHolding } = useSettledArrivals(arrivals, isSearching);
     const songs = useMemo(
         () => mergeCatalogSongs(settled, query),
         [settled, query],
@@ -77,6 +79,8 @@ export function useCatalogSongs(query: string, enabled: boolean): CatalogSongs {
         (search) => search.hasNextPage && !search.isError,
     );
     const loadMore = () => {
+        // The first page is not on screen yet, so its end is not either.
+        if (isHolding) return;
         for (const search of unfinished)
             if (!search.isFetching)
                 void search.fetchNextPage({ cancelRefetch: false });
@@ -84,6 +88,7 @@ export function useCatalogSongs(query: string, enabled: boolean): CatalogSongs {
 
     return {
         songs,
+        isHolding,
         isSearching,
         hasMore: unfinished.length > 0,
         isLoadingMore: all.some((search) => search.isFetchingNextPage),

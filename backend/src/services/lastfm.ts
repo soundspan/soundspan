@@ -1077,6 +1077,10 @@ class LastFmService {
                 format: "json",
             });
 
+            // Last.fm can report a failure in a normal reply. Error 6 means that
+            // it does not know the artist.
+            if (data.error && data.error !== 6)
+                throw new Error(`Last.fm correction error ${data.error}`);
             const correction = data.corrections?.correction?.artist;
 
             if (!correction || !correction.name) {

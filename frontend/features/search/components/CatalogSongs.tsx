@@ -46,7 +46,8 @@ export function CatalogSongs({
     showAll,
     showAllHref,
 }: CatalogSongsProps) {
-    const canLoad = showAll && pages.hasMore && !pages.isLoadingMore;
+    const canLoad =
+        showAll && pages.hasMore && !pages.isLoadingMore && !pages.isHolding;
     const end = useLoadMoreOnScroll(canLoad, songs.length, pages.loadMore);
 
     if (showAll) {

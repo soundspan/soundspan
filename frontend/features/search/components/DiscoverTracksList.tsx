@@ -12,10 +12,8 @@ import {
     toDiscoverPlaybackTrack,
     toMatchTarget,
 } from "../discoverTrackPlayback";
-import {
-    type SearchProviderMatch,
-    useSearchTrackMatches,
-} from "../hooks/useSearchTrackMatches";
+import type { SearchProviderMatch } from "@/lib/searchMatchStore";
+import { useSearchTrackMatches } from "../hooks/useSearchTrackMatches";
 import type { DiscoverResult } from "../types";
 import { DiscoverTrackRow } from "./DiscoverTrackRow";
 
