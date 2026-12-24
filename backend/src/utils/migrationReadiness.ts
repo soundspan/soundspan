@@ -1,7 +1,8 @@
 import { readdir } from "node:fs/promises";
 import path from "node:path";
-import { prisma } from "./db";
+import { prisma, type Prisma } from "./db";
 import { logger } from "./logger";
+import { databaseSchema } from "./prismaClientFactory";
 import { prismaErrorSummary } from "./prismaErrors";
 
 const log = logger.child("MigrationReadiness");
@@ -10,6 +11,7 @@ const log = logger.child("MigrationReadiness");
 const MIGRATIONS_DIRECTORY = path.resolve(__dirname, "../../prisma/migrations");
 const POLL_INTERVAL_MS = 2_000;
 const LOG_INTERVAL_MS = 30_000;
+const LOOKUP_TIMEOUT_MS = 5_000;
 // Data migrations on a large library can take minutes. A restart waits again.
 const WAIT_LIMIT_MS = 15 * 60_000;
 
@@ -27,6 +29,23 @@ export async function readBundledMigrations(
         .sort();
 }
 
+async function readFinishedMigrations(
+    tx: Prisma.TransactionClient,
+): Promise<Set<string> | "unmanaged" | "empty"> {
+    await tx.$queryRaw`SELECT
+        set_config('search_path', quote_ident(${databaseSchema()}), true),
+        set_config('statement_timeout', ${String(LOOKUP_TIMEOUT_MS)}, true)`;
+    const [tables] = await tx.$queryRaw<
+        Array<{ history: boolean; schema: boolean }>
+    >`SELECT to_regclass('"_prisma_migrations"') IS NOT NULL AS history,
+             to_regclass('"SystemSettings"') IS NOT NULL AS schema`;
+    if (!tables.history) return tables.schema ? "unmanaged" : "empty";
+    const rows = await tx.$queryRaw<Array<{ migration_name: string }>>`
+        SELECT migration_name FROM "_prisma_migrations"
+         WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL`;
+    return new Set(rows.map((row) => row.migration_name));
+}
+
 /**
  * List the bundled migrations that the database has not finished. Compare all
  * of them, because a later release can add one with an earlier timestamp.
@@ -34,29 +53,27 @@ export async function readBundledMigrations(
 export async function findPendingMigrations(
     bundled: string[],
 ): Promise<string[]> {
-    const [tables] = await prisma.$queryRaw<
-        Array<{ history: boolean; schema: boolean }>
-    >`SELECT to_regclass('"_prisma_migrations"') IS NOT NULL AS history,
-             to_regclass('"SystemSettings"') IS NOT NULL AS schema`;
+    const finished = await prisma.$transaction(readFinishedMigrations, {
+        maxWait: LOOKUP_TIMEOUT_MS,
+        timeout: LOOKUP_TIMEOUT_MS,
+    });
     // A schema without a history was not created by migrations, for example in
     // development. An empty database is a first start that is still running.
-    if (!tables.history) return tables.schema ? [] : bundled;
-    const finished = await prisma.$queryRaw<Array<{ migration_name: string }>>`
-        SELECT migration_name FROM "_prisma_migrations"
-         WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL`;
-    const applied = new Set(finished.map((row) => row.migration_name));
-    return bundled.filter((name) => !applied.has(name));
+    if (finished === "unmanaged") return [];
+    if (finished === "empty") return bundled;
+    return bundled.filter((name) => !finished.has(name));
 }
 
-/** A failed lookup counts as pending. The next poll tries again. */
-async function pollPending(bundled: string[]): Promise<string[]> {
+/** Describe why the worker still waits, or return null when it can start. */
+async function describeWait(bundled: string[]): Promise<string | null> {
     try {
-        return await findPendingMigrations(bundled);
+        const pending = await findPendingMigrations(bundled);
+        return pending.length === 0
+            ? null
+            : `${pending.length} database migrations are pending, first ${pending[0]}`;
     } catch (error) {
-        log.warn("Could not read the migration history", {
-            cause: prismaErrorSummary(error) ?? "Unknown",
-        });
-        return bundled;
+        const { name, code } = prismaErrorSummary(error) ?? { name: "Error" };
+        return `the migration history cannot be read (${code ?? name})`;
     }
 }
 
@@ -69,28 +86,25 @@ function pause(): Promise<void> {
  * backend applies them, and a worker of the same release can start first.
  *
  * @param stopped Ends the wait early when the process shuts down.
- * @throws {PendingMigrationsError} When migrations are still pending after 15 minutes.
+ * @throws {PendingMigrationsError} When the database is still not ready after 15 minutes.
  */
 export async function waitForMigrations(stopped: () => boolean): Promise<void> {
     const bundled = await readBundledMigrations();
     const startedAt = Date.now();
     let loggedAt: number | null = null;
     while (!stopped()) {
-        const pending = await pollPending(bundled);
+        const reason = await describeWait(bundled);
         const now = Date.now();
-        if (pending.length === 0) {
+        if (reason === null) {
             if (loggedAt !== null) log.info("Database migrations are complete");
             return;
         }
         if (now - startedAt >= WAIT_LIMIT_MS)
             throw new PendingMigrationsError(
-                `Database migrations are still pending: ${pending.length}, first ${pending[0]}. Check the backend startup log, or run the migrations if you manage them separately.`,
+                `The worker cannot start: ${reason}. Check the backend startup log, or run the migrations if you manage them separately.`,
             );
         if (loggedAt === null || now - loggedAt >= LOG_INTERVAL_MS) {
-            log.info("Waiting for the backend to apply database migrations", {
-                pending: pending.length,
-                first: pending[0],
-            });
+            log.info(`Waiting for the backend: ${reason}`);
             loggedAt = now;
         }
         await pause();

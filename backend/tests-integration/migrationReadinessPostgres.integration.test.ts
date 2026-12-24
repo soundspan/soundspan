@@ -56,6 +56,41 @@ describeWithPostgres("migration readiness", () => {
             WHERE migration_name = ${name}`;
     });
 
+    it("reads the schema of the connection, not public", async () => {
+        const url = new URL(process.env.DATABASE_URL ?? "");
+        url.searchParams.set("schema", "Tenant one");
+        const original = process.env.DATABASE_URL;
+        process.env.DATABASE_URL = url.toString();
+        try {
+            // Public still has the full history. This schema starts empty.
+            await prisma.$executeRaw`CREATE SCHEMA "Tenant one"`;
+            await expect(findPendingMigrations(bundled)).resolves.toEqual(
+                bundled,
+            );
+            await prisma.$executeRaw`CREATE TABLE "Tenant one"."_prisma_migrations"
+                AS TABLE public."_prisma_migrations"`;
+            await prisma.$executeRaw`DELETE FROM "Tenant one"."_prisma_migrations"
+                WHERE migration_name = ${bundled[5]}`;
+            await expect(findPendingMigrations(bundled)).resolves.toEqual([
+                bundled[5],
+            ]);
+        } finally {
+            process.env.DATABASE_URL = original;
+        }
+        await expect(findPendingMigrations(bundled)).resolves.toEqual([]);
+    });
+
+    it("gives up on a locked history instead of hanging", async () => {
+        const lookup = prisma.$transaction(
+            async (tx) => {
+                await tx.$executeRaw`LOCK TABLE "_prisma_migrations" IN ACCESS EXCLUSIVE MODE`;
+                return findPendingMigrations(bundled).catch(() => "failed");
+            },
+            { timeout: 20_000 },
+        );
+        await expect(lookup).resolves.toBe("failed");
+    }, 25_000);
+
     it("accepts a schema without a migration history", async () => {
         await prisma.$executeRaw`DROP TABLE "_prisma_migrations"`;
         await expect(findPendingMigrations(bundled)).resolves.toEqual([]);
