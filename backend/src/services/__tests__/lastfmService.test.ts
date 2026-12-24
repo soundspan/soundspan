@@ -2366,7 +2366,7 @@ describe("lastFmService", () => {
 
         await expect(
             lastFmService.lookUpArtistCorrection("bjork"),
-        ).rejects.toThrow("29");
+        ).rejects.toThrow("Last.fm rejected the spelling lookup");
         await expect(
             lastFmService.getArtistCorrection("bjork"),
         ).resolves.toBeNull();

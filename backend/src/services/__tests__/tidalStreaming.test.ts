@@ -2000,6 +2000,39 @@ describe("tidal streaming service", () => {
         });
     });
 
+    describe("song versions", () => {
+        const found = (id: number, version: string | null) => ({
+            id,
+            title: "Heroes",
+            artist: "David Bowie",
+            duration: 370,
+            version,
+        });
+        const match = async (title: string, ...results: object[]) => {
+            mockClient.post.mockResolvedValueOnce({
+                data: { results: [{ query: title, results }] },
+            });
+            const [best] = await tidalStreamingService.findMatchesForAlbum(
+                "user-1",
+                [{ artist: "David Bowie", title }],
+            );
+            return best?.id;
+        };
+
+        it("prefers the asked version whatever comes first", async () => {
+            const live = found(1, "Live");
+            const studio = found(2, null);
+            await expect(match("Heroes", live, studio)).resolves.toBe(2);
+            await expect(match("Heroes (Live)", studio, live)).resolves.toBe(1);
+        });
+
+        it("still accepts a remaster when it is the only copy", async () => {
+            await expect(
+                match("Heroes", found(3, "2017 Remaster")),
+            ).resolves.toBe(3);
+        });
+    });
+
     describe("quality preferences", () => {
         it("caches user quality in non-test environments and clears the cache on demand", async () => {
             mockConfig.nodeEnv = "production";

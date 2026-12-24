@@ -14,6 +14,7 @@
 import axios, { AxiosInstance } from "axios";
 import type { Readable } from "node:stream";
 import { requireTidalTrackId } from "./remoteProviders/streamInput";
+import { qualifiedTidalTitle } from "./tidalTitle";
 import { readTidalStreamInfo } from "./remoteProviders/tidalStreamInfo";
 import { getHttpErrorStatus, streamError } from "./remoteProviders/response";
 import { BrowseCacheBusy } from "./browseResultCache";
@@ -855,7 +856,13 @@ class TidalStreamingService {
         const ranked = candidates
             .map((candidate) => ({
                 candidate,
-                score: this.scoreCandidate(track, candidate),
+                score: this.scoreCandidate(track, {
+                    ...candidate,
+                    title: qualifiedTidalTitle(
+                        String(candidate?.title ?? ""),
+                        candidate?.version,
+                    ),
+                }),
             }))
             .sort((a, b) => b.score - a.score);
 
