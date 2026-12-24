@@ -23,6 +23,7 @@ jest.mock("../src/services/tidal", () => ({
 jest.mock("../src/workers/queues", () => ({
     songDownloadQueue: { add: jest.fn(async () => ({})), getJob: mockGetJob },
     scanQueue: { add: mockScanAdd },
+    queues: [],
 }));
 jest.mock("../src/services/metadata/albumCoverResolver", () => ({
     resolveAlbumCover: async () => null,
@@ -39,6 +40,7 @@ import {
 } from "../src/services/__tests__/support/audioFixtures";
 import { TidalTrackRefusedError } from "../src/services/download/tidalTrackTransfer";
 import { MusicScannerService } from "../src/services/musicScanner";
+import { staleJobCleanupService } from "../src/services/staleJobCleanup";
 import { recoverSongDownloads } from "../src/services/songDownload/songDownloadQueueService";
 import { saveFinishedPlay } from "../src/services/songSave/saveDecision";
 import { repointTrack } from "../src/services/songUpgrade/trackRepoint";
@@ -473,6 +475,15 @@ function refusalTests() {
 
     it.each([
         ["is lossy", mp3File({ ...SONG, comment: "tidal:42" })],
+        [
+            "is performed by somebody else",
+            flacFile({
+                ...SONG,
+                comment: "tidal:42",
+                albumArtist: SONG.artist,
+                artist: "Somebody Else",
+            }),
+        ],
         ["is another track", flacFile({ ...SONG, comment: "tidal:43" })],
         [
             "is cut short",
@@ -649,6 +660,69 @@ function redeliveryTests() {
             failure: "The TIDAL file disappeared",
         });
         await expectYoutubeCopyKept(track);
+    });
+
+    /** End the process right after the archived file got its private name. */
+    async function crashDuringRestore(jobId: string) {
+        await failOnce(jobId, mockScanAdd);
+        await rm(join(config.music.musicPath, TIDAL_PATH));
+        mockRename.mockImplementationOnce(async (from, to, move) => {
+            await move(from, to);
+            throw new Error("worker lost");
+        });
+        await expect(runJob(jobId)).rejects.toThrow("worker lost");
+        const files = await listLibraryFiles();
+        expect(files).toHaveLength(1);
+        expect(files[0]).toContain("/.soundspan-");
+    }
+
+    it("resumes a restore that ended at the private name", async () => {
+        const { jobId, track } = await startUpgrade();
+        await crashDuringRestore(jobId);
+        await expect(runJob(jobId)).rejects.toMatchObject({
+            failure: "The TIDAL file disappeared",
+        });
+        await expectYoutubeCopyKept(track);
+    });
+
+    it("shows a half-restored file when the job fails for good", async () => {
+        const { jobId } = await startUpgrade();
+        await crashDuringRestore(jobId);
+        await finalizeSongDownloadFailure(
+            { data: { jobId } } as unknown as Job<unknown>,
+            new Error("lost"),
+        );
+        await expect(readLibrary(YOUTUBE_PATH)).resolves.toEqual(youtubeBytes);
+    });
+
+    it("leaves a held song job to its own recovery during stale cleanup", async () => {
+        const { jobId } = await startUpgrade();
+        await crashAfterClaim(jobId);
+        const others = [
+            { id: "album-queue", metadata: { queuedVia: "album-queue" } },
+            { id: "no-metadata" },
+            { id: "no-queue", metadata: { artistName: "A" } },
+        ];
+        await prisma.downloadJob.createMany({
+            data: others.map((row) => ({
+                ...row,
+                userId: listener,
+                subject: "Old",
+                type: "album",
+                targetMbid: row.id,
+                status: "processing",
+            })),
+        });
+        await prisma.downloadJob.updateMany({
+            data: { createdAt: new Date(Date.now() - 3 * 3_600_000) },
+        });
+
+        const { downloadJobs } = await staleJobCleanupService.cleanupAll();
+
+        expect(downloadJobs.ids.sort()).toEqual(others.map(({ id }) => id));
+        await expect(
+            prisma.downloadJob.findUnique({ where: { id: jobId } }),
+        ).resolves.toMatchObject({ status: "processing" });
     });
 
     it("does not take an empty reservation for the YouTube file", async () => {

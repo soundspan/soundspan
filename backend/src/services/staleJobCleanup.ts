@@ -2,6 +2,7 @@ import { prisma } from "../utils/db";
 import { logger } from "../utils/logger";
 import { queues } from "../workers/queues";
 import { audioAnalysisCleanupService } from "./audioAnalysisCleanup";
+import { notSongDownloadQueueOwned } from "./songDownload/songDownloadOwnership";
 
 const STALE_THRESHOLDS = {
     discoveryBatch: 60 * 60 * 1000, // 1 hour
@@ -118,6 +119,7 @@ class StaleJobCleanupService {
             where: {
                 status: { in: ACTIVE_DOWNLOAD_JOB_STATUSES },
                 createdAt: { lt: cutoff },
+                ...notSongDownloadQueueOwned(),
             },
             select: { id: true },
             data: {

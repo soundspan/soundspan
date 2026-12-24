@@ -5,6 +5,8 @@ export interface AudioFixture {
     title: string;
     artist: string;
     album: string;
+    /** Defaults to the artist. */
+    albumArtist?: string;
     /** Provider identity, such as `ytmusic:<id>`. */
     comment?: string;
     seconds: number;
@@ -37,8 +39,8 @@ function id3Frame(id: string, ...texts: string[]): Buffer {
 export function mp3File(fixture: AudioFixture): Buffer {
     const frames = Buffer.concat([
         id3Frame("TIT2", fixture.title),
-        id3Frame("TPE1", fixture.artist),
-        id3Frame("TPE2", fixture.artist),
+        ...(fixture.artist ? [id3Frame("TPE1", fixture.artist)] : []),
+        id3Frame("TPE2", fixture.albumArtist ?? fixture.artist),
         id3Frame("TALB", fixture.album),
         ...(fixture.comment
             ? [id3Frame("TXXX", "comment", fixture.comment)]
@@ -98,8 +100,8 @@ function streamInfo(seconds: number): Buffer {
 export function flacFile(fixture: AudioFixture): Buffer {
     const comments = [
         `TITLE=${fixture.title}`,
-        `ARTIST=${fixture.artist}`,
-        `ALBUMARTIST=${fixture.artist}`,
+        ...(fixture.artist ? [`ARTIST=${fixture.artist}`] : []),
+        `ALBUMARTIST=${fixture.albumArtist ?? fixture.artist}`,
         `ALBUM=${fixture.album}`,
         ...(fixture.comment ? [`COMMENT=${fixture.comment}`] : []),
     ];

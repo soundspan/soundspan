@@ -13,9 +13,10 @@ import {
     fileErrorCode,
     privateNameFor,
     putFileBack,
+    takeFromArchive,
 } from "./privateFiles";
 import { moveToReplacedFiles } from "./replacedFiles";
-import { findTargetCopy } from "./youtubeCopy";
+import { findTargetCopy, type YoutubeCopy } from "./youtubeCopy";
 
 const log = logger.child("YoutubeCopyRetirement");
 const MOVE_ATTEMPTS = 3;
@@ -28,6 +29,14 @@ export interface OldFile {
     target: SongUpgradeTarget;
 }
 
+function newClaim(replacesPath: string, { file }: YoutubeCopy): FileClaim {
+    return {
+        path: privateNameFor(replacesPath),
+        size: file.stats.size,
+        modifiedMs: file.stats.mtimeMs,
+    };
+}
+
 /** Take the file at the public path, if it looks like the one to replace. */
 async function claimVisibleCopy({
     job,
@@ -37,11 +46,7 @@ async function claimVisibleCopy({
     const { replacesPath } = target;
     const copy = await findTargetCopy(musicPath, replacesPath, target);
     if (!copy) return;
-    const claim: FileClaim = {
-        path: privateNameFor(replacesPath),
-        size: copy.file.stats.size,
-        modifiedMs: copy.file.stats.mtimeMs,
-    };
+    const claim = newClaim(replacesPath, copy);
     if (await saveClaim(job, claim))
         await claimFile(musicPath, replacesPath, claim.path);
 }
@@ -146,9 +151,15 @@ export async function restoreYoutubeCopy(old: OldFile): Promise<string | null> {
         if (await findTargetCopy(musicPath, candidate, target))
             return candidate;
     const { archivePaths } = await loadHeldFiles(job.id);
-    for (const archivePath of archivePaths)
+    for (const archivePath of archivePaths) {
+        const copy = await findTargetCopy(musicPath, archivePath, target);
         // An unused reservation is empty and holds no recording.
-        if (await findTargetCopy(musicPath, archivePath, target))
-            return releaseHeldFile(old, archivePath);
+        if (!copy) continue;
+        // A crash after this move leaves a claim that every recovery knows.
+        const claim = newClaim(target.replacesPath, copy);
+        if (!(await saveClaim(job, claim))) return null;
+        await takeFromArchive(musicPath, archivePath, claim.path);
+        return releaseHeldFile(old, claim.path);
+    }
     return null;
 }

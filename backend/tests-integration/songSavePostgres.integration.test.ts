@@ -462,6 +462,21 @@ function libraryTests() {
         );
     });
 
+    it("does not upgrade a soundtrack song that somebody else performs", async () => {
+        await writeLibraryFile(
+            YOUTUBE_PATH,
+            mp3File({
+                ...youtubeCopy,
+                albumArtist: SONG.artist,
+                artist: "Somebody Else",
+            }),
+        );
+        await scanEverything();
+        await expect(outcomeOf(playTidalSong(listener))).resolves.toBe(
+            "in_library",
+        );
+    });
+
     it("does not upgrade when the library also has another copy", async () => {
         await writeLibraryFile(YOUTUBE_PATH, mp3File(youtubeCopy));
         await writeLibraryFile(

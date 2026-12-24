@@ -108,8 +108,12 @@ export async function supportsSafeLinks(folder: string): Promise<boolean> {
     }
 }
 
-/** Give a private file in the same folder its wanted name, or a unique one. */
-async function showPrivateFile(
+/**
+ * Give a private file a visible name in its own folder without replacing
+ * anything: its wanted name, or a unique one when somebody took that name.
+ * Returns the visible path, or null when the private file is gone.
+ */
+export async function putFileBack(
     musicPath: string,
     privatePath: string,
     wantedPath: string,
@@ -131,29 +135,21 @@ async function showPrivateFile(
 }
 
 /**
- * Give a held file a visible name again without replacing anything: its wanted
- * name, or a unique one beside it when somebody took that name. Returns the
- * visible path, or null when the held file is gone.
+ * Bring a file from the hidden folder to a private name in another folder. On a
+ * union mount the hidden file stays as a second copy.
  */
-export async function putFileBack(
+export async function takeFromArchive(
     musicPath: string,
-    heldPath: string,
-    wantedPath: string,
-): Promise<string | null> {
-    if (path.dirname(heldPath) === path.dirname(wantedPath))
-        return showPrivateFile(musicPath, heldPath, wantedPath);
-    // Bring a file from the hidden folder close first. Links and renames can
-    // fail between folders of a union mount.
-    const nearPath = privateNameFor(wantedPath);
+    archivePath: string,
+    privatePath: string,
+): Promise<void> {
     try {
-        if (!(await claimFile(musicPath, heldPath, nearPath))) return null;
+        await claimFile(musicPath, archivePath, privatePath);
     } catch (error) {
         if (fileErrorCode(error) !== "EXDEV") throw error;
-        // The held file stays as a second copy, out of sight.
         await copyVerified(
-            path.join(musicPath, heldPath),
-            path.join(musicPath, nearPath),
+            path.join(musicPath, archivePath),
+            path.join(musicPath, privatePath),
         );
     }
-    return showPrivateFile(musicPath, nearPath, wantedPath);
 }

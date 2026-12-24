@@ -95,6 +95,30 @@ describe("song audio facts", () => {
         },
     );
 
+    it.each([
+        ["the artist itself", { artist: "Artist" }, true],
+        ["one of several artists", { artist: "Artist, Guest" }, true],
+        ["a guest first", { artist: "Guest & Artist" }, true],
+        ["another artist", { artist: "Performer" }, false],
+        ["no artist", { artist: "" }, true],
+    ])(
+        "with album artist Artist and %s as track artist",
+        async (_case, change, expected) => {
+            const fixture = { ...tags, albumArtist: "Artist", ...change };
+            const recording = {
+                recordingTitle: "Song",
+                recordingArtist: "Artist",
+                recordingAlbum: "Album",
+                recordingDuration: 200,
+            };
+            for (const audio of [
+                await read("song.mp3", mp3File(fixture)),
+                await read("song.flac", flacFile(fixture)),
+            ])
+                expect(holdsRecording(audio, recording)).toBe(expected);
+        },
+    );
+
     // Shapes that music-metadata returns for files written by ffmpeg.
     it.each([
         ["TXXX:comment", "ytmusic:dQw4w9WgXcQ"],

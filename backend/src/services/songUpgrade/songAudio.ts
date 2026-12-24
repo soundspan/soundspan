@@ -3,6 +3,7 @@ import { type IAudioMetadata, parseFile } from "music-metadata";
 import { deriveAudioFormatLabel } from "../audioFormatLabel";
 import type { LibraryFile } from "../libraryFile";
 import { isSameName } from "../songDownload/songNames";
+import { artistNames } from "../songSave/songMatching";
 
 // Tag ids that ffmpeg and the sidecars use for a comment or description in MP3,
 // M4A, Opus and FLAC files.
@@ -43,7 +44,7 @@ export function readSongIdentities(
 /** Facts about one audio file, read from the file and never from the database. */
 export interface SongAudio {
     title: string | null;
-    /** Names from the artist and the album artist tag. */
+    /** Track artists. The album artist only when no track artist is tagged. */
     artists: string[];
     album: string | null;
     /** Seconds. */
@@ -52,6 +53,14 @@ export interface SongAudio {
     lossless: boolean | undefined;
     formatLabel: string;
     identities: ReadonlySet<string>;
+}
+
+function readArtists(common: IAudioMetadata["common"]): string[] {
+    const named = (names: Array<string | undefined>) =>
+        names.filter((name): name is string => Boolean(name?.trim()));
+    const artists = named([common.artist, ...(common.artists ?? [])]);
+    // On a soundtrack the album artist did not perform every song.
+    return artists.length > 0 ? artists : named([common.albumArtist]);
 }
 
 /** Parse one library file. */
@@ -64,11 +73,7 @@ export async function readSongAudio(
     });
     return {
         title: common.title ?? null,
-        artists: [
-            common.albumArtist,
-            common.artist,
-            ...(common.artists ?? []),
-        ].filter((name): name is string => Boolean(name)),
+        artists: readArtists(common),
         album: common.album ?? null,
         duration: format.duration ?? 0,
         lossless: format.lossless,
@@ -106,9 +111,9 @@ export function holdsRecording(
         audio.album !== null &&
         isSameName(audio.title, expected.recordingTitle) &&
         isSameName(audio.album, expected.recordingAlbum) &&
-        audio.artists.some((artist) =>
-            isSameName(artist, expected.recordingArtist),
-        ) &&
+        audio.artists
+            .flatMap(artistNames)
+            .some((artist) => isSameName(artist, expected.recordingArtist)) &&
         Math.abs(audio.duration - expected.recordingDuration) <=
             MAX_DURATION_DIFFERENCE_SECONDS
     );

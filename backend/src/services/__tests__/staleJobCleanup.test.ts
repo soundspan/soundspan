@@ -150,6 +150,7 @@ describe("staleJobCleanupService", () => {
                 where: {
                     status: { in: ["pending", "processing"] },
                     createdAt: { lt: expect.any(Date) },
+                    OR: expect.any(Array),
                 },
                 select: { id: true },
             }),
