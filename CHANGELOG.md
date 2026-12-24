@@ -9,9 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Podcasts in Subsonic clients.** Apps such as Tempus, DSub2000 and Ultrasonic show the podcasts you subscribe to in soundspan. Play, seek and download episodes there, and continue in the web player from the same position, or the other way round. Manage subscriptions in soundspan. Podcasts stay out of play history and scrobbles. Each app resumes in its own way: see [Podcasts in Subsonic clients](docs/SUBSONIC_CLIENTS.md#podcasts).
+- **Choose the owner of your media files.** Set `SOUNDSPAN_UID` and `SOUNDSPAN_GID` to run the split Compose stack with the IDs that your storage needs. The default stays `1000`. Existing installs must change the owner of their volumes first: see [File ownership](docs/DEPLOYMENT.md#file-ownership-uid-and-gid). On Kubernetes, use the [chart's pod security context](docs/KUBERNETES.md#custom-uid-and-gid).
+- The individual container images run as any UID in group 0, as OpenShift's `restricted-v2` policy requires. The All-in-One image still needs root. See [OpenShift and arbitrary UIDs](docs/KUBERNETES.md#openshift-and-arbitrary-uids).
 
 ### Changed
 
+- The individual images set `HOME=/tmp`, name their user as the number `1000` instead of `node` or a service name, and give group 0 write access to their cache, log and data directories. The split Compose containers join group 0, except YouTube Music. Nothing changes for installs that use the default IDs.
 - The audio analyzer and All-in-One images include the license notice of the Essentia MusiCNN models in `/app/licenses/essentia-models`. The models are unchanged and allow non-commercial use only.
 
 ### Fixed

@@ -536,10 +536,12 @@ test("3. frontend runtime uses the base node image UID 1000 user", () => {
         !dockerfile.includes("1001"),
         `${relativePath}: must not contain UID or GID 1001`,
     );
+    // The base image's `node` user is UID 1000; the numeric form lets
+    // Kubernetes verify runAsNonRoot without resolving a user name.
     assert.match(
         dockerfile,
-        /^\s*USER\s+node\s*$/im,
-        `${relativePath}: runtime must end as USER node`,
+        /^\s*USER\s+(?:node|1000)\s*$/im,
+        `${relativePath}: runtime must end as USER node (UID 1000)`,
     );
 });
 
@@ -744,6 +746,42 @@ test("8d. compose forwards per-process pool overrides to the backend", () => {
 
 test("8e. compose forwards per-process pool overrides to the dedicated worker", () => {
     assertPoolSettings("docker-compose.yml", "backend-worker");
+});
+
+test("8f. split-stack compose runs app services as the configured UID and GID", () => {
+    const defaults = composeConfig("test-password", ["*"], {
+        SOUNDSPAN_UID: "",
+        SOUNDSPAN_GID: "",
+    });
+    const custom = composeConfig("test-password", ["*"], {
+        SOUNDSPAN_UID: "1500",
+        SOUNDSPAN_GID: "1600",
+    });
+
+    for (const [result, uid, gid] of [
+        [defaults, "1000", "1000"],
+        [custom, "1500", "1600"],
+    ]) {
+        assert.equal(result.status, 0, result.stderr);
+        const services = JSON.parse(result.stdout).services;
+        for (const serviceName of [
+            "backend",
+            "backend-worker",
+            "frontend",
+            "tidal-streamer",
+            "audio-analyzer",
+            "vibe-provider-dclap",
+        ]) {
+            assert.equal(services[serviceName].user, `${uid}:${gid}`);
+            // Group 0 owns the writable paths baked into the images.
+            assert.deepEqual(services[serviceName].group_add, ["0"]);
+        }
+        // This image starts as root to repair /data, then drops privileges.
+        const ytmusic = services["ytmusic-streamer"];
+        assert.equal(ytmusic.user, undefined);
+        assert.equal(ytmusic.environment.SOUNDSPAN_UID, uid);
+        assert.equal(ytmusic.environment.SOUNDSPAN_GID, gid);
+    }
 });
 
 test("9. compose files never interpolate PostgreSQL components into DATABASE_URL", () => {

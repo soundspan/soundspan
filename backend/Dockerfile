@@ -69,15 +69,28 @@ COPY --from=worker-deps --chown=node:node /app/dist ./dist
 COPY --from=worker-deps --chown=node:node /app/databaseUrl.js ./databaseUrl.js
 COPY --from=worker-deps --chown=node:node /packages/media-metadata-contract /packages/media-metadata-contract
 
-# Create writable runtime dirs and harden image
-RUN mkdir -p /app/cache /app/logs && \
-    chown -R node:node /app/cache /app/logs && \
-    rm -f /usr/bin/wget /usr/bin/curl /bin/wget /bin/curl 2>/dev/null || true && \
+# Harden image
+RUN rm -f /usr/bin/wget /usr/bin/curl /bin/wget /bin/curl 2>/dev/null || true && \
     rm -f /usr/bin/nc /bin/nc /usr/bin/ncat /usr/bin/netcat 2>/dev/null || true && \
     rm -f /usr/bin/ftp /usr/bin/tftp /usr/bin/telnet 2>/dev/null || true && \
     rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
 
-USER node
+# Runtime-written paths belong to group 0 with owner permissions so an
+# arbitrary UID in group 0 (OpenShift restricted-v2) can write them as well as
+# UID 1000.
+RUN mkdir -p /app/cache /app/logs && \
+    chown -R node:node /app/cache /app/logs && \
+    chgrp -R 0 /app/cache /app/logs && \
+    chmod -R g=u /app/cache /app/logs
+
+# An arbitrary UID has no passwd entry or home directory.
+ENV HOME=/tmp
+
+# Fail the build when a UID other than 1000 in group 0 cannot write a runtime path.
+USER 1500:0
+RUN test -w /app/cache && test -w /app/logs
+
+USER 1000
 
 ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["node", "dist/worker.js"]
@@ -117,16 +130,29 @@ COPY --from=build --chown=node:node /packages/media-metadata-contract /packages/
 COPY --chown=node:node healthcheck.js ./
 COPY docker-entrypoint.sh /usr/local/bin/
 
-RUN mkdir -p /app/cache/covers /app/cache/transcodes /app/logs && \
-    chown -R node:node /app/cache /app/logs && \
-    sed -i 's/\r$//' /usr/local/bin/docker-entrypoint.sh && \
+RUN sed -i 's/\r$//' /usr/local/bin/docker-entrypoint.sh && \
     chmod +x /usr/local/bin/docker-entrypoint.sh && \
     rm -f /usr/bin/wget /usr/bin/curl /bin/wget /bin/curl 2>/dev/null || true && \
     rm -f /usr/bin/nc /bin/nc /usr/bin/ncat /usr/bin/netcat 2>/dev/null || true && \
     rm -f /usr/bin/ftp /usr/bin/tftp /usr/bin/telnet 2>/dev/null || true && \
     rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
 
-USER node
+# Runtime-written paths belong to group 0 with owner permissions so an
+# arbitrary UID in group 0 (OpenShift restricted-v2) can write them as well as
+# UID 1000.
+RUN mkdir -p /app/cache/covers /app/cache/transcodes /app/logs && \
+    chown -R node:node /app/cache /app/logs && \
+    chgrp -R 0 /app/cache /app/logs && \
+    chmod -R g=u /app/cache /app/logs
+
+# An arbitrary UID has no passwd entry or home directory.
+ENV HOME=/tmp
+
+# Fail the build when a UID other than 1000 in group 0 cannot write a runtime path.
+USER 1500:0
+RUN test -w /app/cache/covers && test -w /app/cache/transcodes && test -w /app/logs
+
+USER 1000
 
 # Startup migrations must work without downloading a schema engine.
 RUN --network=none ./node_modules/.bin/prisma -v

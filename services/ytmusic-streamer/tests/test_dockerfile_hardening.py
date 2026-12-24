@@ -5,6 +5,8 @@ import re
 import subprocess
 from pathlib import Path
 
+import pytest
+
 SERVICE_ROOT = Path(__file__).resolve().parents[1]
 DOCKERFILE = SERVICE_ROOT / "Dockerfile"
 ENTRYPOINT_SCRIPT = SERVICE_ROOT / "docker-entrypoint.sh"
@@ -77,3 +79,74 @@ def test_entrypoint_script_fixes_legacy_volume_ownership() -> None:
 def test_entrypoint_script_is_executable() -> None:
     """The startup entrypoint script must have an executable mode bit."""
     assert os.access(ENTRYPOINT_SCRIPT, os.X_OK)
+
+
+def _run_entrypoint(
+    tmp_path: Path, uid: str, environment: dict[str, str]
+) -> subprocess.CompletedProcess[str]:
+    """Run the entrypoint with stand-ins that print the privileged commands."""
+    stubs = {
+        "id": f"echo {uid}",
+        "chown": 'echo "chown $*"',
+        "setpriv": 'echo "setpriv $*"',
+    }
+    for name, body in stubs.items():
+        stub = tmp_path / name
+        stub.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+        stub.chmod(0o755)
+    return subprocess.run(  # noqa: S603 -- repo-owned script with fixed arguments
+        ["/bin/sh", str(ENTRYPOINT_SCRIPT), "echo", "started"],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=10,
+        env={"PATH": f"{tmp_path}:/usr/bin:/bin", **environment},
+    )
+
+
+@pytest.mark.parametrize(
+    ("environment", "uid", "gid"),
+    [
+        ({}, "1000", "1000"),
+        ({"SOUNDSPAN_UID": "1500", "SOUNDSPAN_GID": "1600"}, "1500", "1600"),
+        ({"SOUNDSPAN_UID": "1500", "SOUNDSPAN_GID": "0"}, "1500", "0"),
+    ],
+)
+def test_root_start_drops_to_the_configured_ids(
+    tmp_path: Path, environment: dict[str, str], uid: str, gid: str
+) -> None:
+    """A root start gives /data to the configured IDs and runs as them."""
+    result = _run_entrypoint(tmp_path, "0", environment)
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == [
+        f"chown -R {uid}:{gid} /data",
+        f"setpriv --reuid={uid} --regid={gid} --clear-groups echo started",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("SOUNDSPAN_UID", "0"),
+        ("SOUNDSPAN_UID", "00"),
+        ("SOUNDSPAN_UID", "media"),
+        ("SOUNDSPAN_UID", "-1"),
+        ("SOUNDSPAN_GID", "media"),
+    ],
+)
+def test_root_start_rejects_root_and_malformed_ids(tmp_path: Path, name: str, value: str) -> None:
+    """Invalid IDs stop startup before anything changes ownership."""
+    result = _run_entrypoint(tmp_path, "0", {name: value})
+
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert name in result.stderr
+
+
+def test_nonroot_start_runs_the_command_unchanged(tmp_path: Path) -> None:
+    """A container started as a non-root user keeps the IDs it was given."""
+    result = _run_entrypoint(tmp_path, "1500", {"SOUNDSPAN_UID": "1600"})
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "started\n"

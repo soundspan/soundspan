@@ -116,6 +116,56 @@ writable mounts for every path used by the selected component. The AIO image
 runs as root internally due to supervisord orchestration; individual images are
 non-root.
 
+### Custom UID and GID
+
+Set your own IDs when the storage behind your volumes needs a specific owner:
+
+```yaml
+global:
+    podSecurityContext:
+        runAsUser: 1500
+        runAsGroup: 1500
+        fsGroup: 1500
+        supplementalGroups: [0]
+```
+
+Keep group `0` in `supplementalGroups`. The individual images give that group
+write access to their cache, log and data directories. Without it, a UID other
+than `1000` cannot write the directories that are not on a volume. Group `0`
+gives no root privileges.
+
+These settings apply to the backend, worker, frontend, sidecars, analyzer and
+vibe provider. The bundled PostgreSQL and Redis keep their own users. AIO mode
+always uses UID and GID `1000` for media.
+
+### OpenShift and arbitrary UIDs
+
+OpenShift's `restricted-v2` SCC starts each container as a random UID with group
+`0`. The individual images support this: group `0` can write every path that an
+image writes at runtime, and `HOME` is `/tmp`. The one exception is
+`PRISMA_GENERATE_ON_STARTUP=true`, which writes to `node_modules` and needs UID
+`1000`. Keep its default, `false`: the images already include the client.
+
+1. Remove the chart's fixed IDs, so that the SCC assigns them. The chart sets
+   `1000` by default, so use `null`. Leaving the values out is not enough:
+
+```yaml
+global:
+    podSecurityContext:
+        runAsUser: null
+        runAsGroup: null
+        fsGroup: null
+```
+
+2. Use an external PostgreSQL and Redis. Set `postgresql.enabled` and
+   `redis.enabled` to `false`. The bundled ones request fixed IDs that
+   `restricted-v2` rejects.
+3. Make the music, cache and data volumes writable for the pod's group. Use a
+   `supplementalGroups` entry that the SCC allows, or change the group of the
+   volume.
+
+The AIO image needs root and does not run under `restricted-v2`.
+
 ## Process and Health Check Notes
 
 | Service                          | Tini (PID 1) | Healthcheck                                                                        |

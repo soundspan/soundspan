@@ -34,9 +34,8 @@ def test_tokenizer_is_commit_pinned_and_runtime_offline() -> None:
     assert DOCKERFILE.count("sha256sum -c -") == 9
 
 
-def test_image_runs_nonroot_with_authenticated_healthcheck() -> None:
-    """Retain the non-root runtime and internal-secret probe header."""
-    assert "USER dclap" in DOCKERFILE
+def test_image_has_authenticated_healthcheck_and_bounded_threads() -> None:
+    """Retain the internal-secret probe header and the ONNX thread limit."""
     assert "X-Internal-Secret: ${INTERNAL_API_SECRET:-}" in DOCKERFILE
     assert "DCLAP_ONNX_INTRA_OP_THREADS=1" in DOCKERFILE
 

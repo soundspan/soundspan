@@ -20,6 +20,10 @@ services:
             dockerfile: Dockerfile
             additional_contexts:
                 media-metadata-contract: ./packages/media-metadata-contract
+        # Host user and group for mounted media. Group 0 owns the image's own
+        # writable paths, so any UID/GID can still write them.
+        user: "${SOUNDSPAN_UID:-1000}:${SOUNDSPAN_GID:-1000}"
+        group_add: ["0"]
         environment:
             # Database
             # An explicit DATABASE_URL passes through unchanged. When empty, the
@@ -211,6 +215,8 @@ services:
                 NEXT_PUBLIC_LOG_LEVEL: ${NEXT_PUBLIC_LOG_LEVEL:-}
                 # Build type: "nightly" for dev builds, unset/empty for tagged releases
                 NEXT_PUBLIC_BUILD_TYPE: ${NEXT_PUBLIC_BUILD_TYPE:-nightly}
+        user: "${SOUNDSPAN_UID:-1000}:${SOUNDSPAN_GID:-1000}"
+        group_add: ["0"]
         environment:
             NODE_ENV: ${NODE_ENV:-production}
             # Used by next.config.ts rewrites() inside the container.
@@ -248,6 +254,8 @@ services:
             additional_contexts:
                 media-metadata-contract: ./packages/media-metadata-contract
             target: worker-runtime
+        user: "${SOUNDSPAN_UID:-1000}:${SOUNDSPAN_GID:-1000}"
+        group_add: ["0"]
         environment:
             # Keep the component path identical to the API service. The worker
             # constructs an encoded URL unless an explicit DATABASE_URL is set.
@@ -421,6 +429,8 @@ services:
         build:
             context: .
             dockerfile: services/tidal-streamer/Dockerfile
+        user: "${SOUNDSPAN_UID:-1000}:${SOUNDSPAN_GID:-1000}"
+        group_add: ["0"]
         container_name: ${SOUNDSPAN_TIDAL_CONTAINER_NAME:-soundspan_tidal_streamer}
         environment:
             - TIDDL_PATH=/data/.tiddl
@@ -473,8 +483,11 @@ services:
             context: .
             dockerfile: services/ytmusic-streamer/Dockerfile
         container_name: ${SOUNDSPAN_YTMUSIC_CONTAINER_NAME:-soundspan_ytmusic_streamer}
+        # Starts as root to repair /data ownership, then drops to this UID and GID.
         environment:
             DATA_PATH: /data
+            SOUNDSPAN_UID: ${SOUNDSPAN_UID:-1000}
+            SOUNDSPAN_GID: ${SOUNDSPAN_GID:-1000}
             DEBUG: ${YTMUSIC_DEBUG:-}
             # ── Rate-pacing & request safety ─────────────────────
             # Max concurrent InnerTube search requests in a batch
@@ -540,6 +553,8 @@ services:
         build:
             context: .
             dockerfile: services/audio-analyzer/Dockerfile
+        user: "${SOUNDSPAN_UID:-1000}:${SOUNDSPAN_GID:-1000}"
+        group_add: ["0"]
         container_name: ${SOUNDSPAN_AUDIO_ANALYZER_CONTAINER_NAME:-soundspan_audio_analyzer}
         environment:
             REDIS_URL: redis://redis:6379
@@ -609,6 +624,8 @@ services:
         build:
             context: .
             dockerfile: services/vibe-provider-dclap/Dockerfile
+        user: "${SOUNDSPAN_UID:-1000}:${SOUNDSPAN_GID:-1000}"
+        group_add: ["0"]
         container_name: ${SOUNDSPAN_DCLAP_CONTAINER_NAME:-soundspan_vibe_provider_dclap}
         environment:
             MUSIC_PATH: /music

@@ -142,6 +142,49 @@ Notes:
 - Redis remains critical for sessions/queues/realtime; use a highly available Redis endpoint for HA-focused deployments.
 - Compose defaults set `REDIS_FLUSH_ON_STARTUP=false` to preserve Redis stream/group metadata unless you explicitly override it.
 
+## File ownership (UID and GID)
+
+The split-stack containers read and write your music as UID `1000` and GID
+`1000`. If your storage needs a different owner, set both IDs in `.env`:
+
+```bash
+SOUNDSPAN_UID=1500
+SOUNDSPAN_GID=1500
+```
+
+Use numeric IDs. The UID must not be `0`. New downloads get this owner. Files
+that already exist keep theirs. PostgreSQL and Redis keep their own users, and
+Lidarr uses `PUID` and `PGID`.
+
+The containers also join group `0`. That group can write the cache, log and
+data directories inside the images, so any UID works. It gives no root
+privileges. The YouTube Music container does not need it, because it changes
+the owner of its own volume at startup.
+
+A new installation needs no other step. If the stack has run before, its volumes
+belong to the old UID. Change the owner before you start with the new IDs:
+
+1. Set `SOUNDSPAN_UID` and `SOUNDSPAN_GID` in `.env`.
+2. Build the images: `docker compose --profile worker build`
+3. Stop the stack: `docker compose --profile worker down`
+4. Change the owner of the volumes. Replace `1500` with your UID:
+
+```bash
+docker compose run --rm --no-deps --user 0:0 --entrypoint chown backend -R 1500:0 /app/cache /app/logs
+```
+
+```bash
+docker compose run --rm --no-deps --user 0:0 --entrypoint chown tidal-streamer -R 1500:0 /data
+```
+
+5. Start the stack again: `docker compose up -d`. If you use the worker, run
+   `docker compose --profile worker up -d`. If you use override files, add the
+   same `-f` options to every command.
+
+On Kubernetes, set the IDs in the
+[chart's pod security context](KUBERNETES.md#custom-uid-and-gid). The AIO
+container always uses UID and GID `1000` for media.
+
 ## Building Images with Docker Bake
 
 The repository includes a `docker-bake.json` file that defines all buildable images organized into groups. This is an alternative to `docker compose build` when you want fine-grained control over which images to build, or want to leverage BuildKit parallelism across targets.
