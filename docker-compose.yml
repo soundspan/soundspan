@@ -361,6 +361,8 @@ services:
                 fi
                 exec docker-entrypoint.sh "$$@"
             - --
+        # Setting an entrypoint drops the image's default command.
+        command: ["postgres"]
         container_name: ${SOUNDSPAN_DB_CONTAINER_NAME:-soundspan_db}
         environment:
             POSTGRES_USER: ${POSTGRES_USER:-soundspan}

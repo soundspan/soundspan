@@ -439,7 +439,9 @@ function runPostgresEntrypoint(postgres, postgresPassword, executablePath) {
     );
     return childProcess.spawnSync(
         entrypoint[0],
-        [...entrypoint.slice(1), ...(postgres.command ?? ["postgres"])],
+        // Compose drops the image's default command when a service sets an
+        // entrypoint, so only the command from the Compose file counts.
+        [...entrypoint.slice(1), ...(postgres.command ?? [])],
         {
             encoding: "utf8",
             env: {
@@ -460,7 +462,7 @@ function createEntrypointFixture(t) {
     );
     fs.writeFileSync(
         path.join(fixtureDirectory, "docker-entrypoint.sh"),
-        "#!/bin/sh\nexit 0\n",
+        '#!/bin/sh\necho "$@"\n',
         { mode: 0o700 },
     );
     return fixtureDirectory;
@@ -793,7 +795,7 @@ test("10. split-stack worker requires its startup secrets", () => {
     }
 });
 
-test("11. split-stack PostgreSQL startup rejects the published sentinel", (t) => {
+test("11. split-stack PostgreSQL starts the server and rejects the published sentinel", (t) => {
     const configResult = composeConfig("changeme");
     assert.equal(configResult.status, 0, configResult.stderr);
 
@@ -813,6 +815,7 @@ test("11. split-stack PostgreSQL startup rejects the published sentinel", (t) =>
     assert.notEqual(sentinelResult.status, 0);
     assert.match(sentinelResult.stderr, /must not be changeme/);
     assert.equal(configuredResult.status, 0, configuredResult.stderr);
+    assert.equal(configuredResult.stdout.trim(), "postgres");
 });
 
 test("12. Prisma CLI stages copy relative prisma.config.ts imports", () => {
