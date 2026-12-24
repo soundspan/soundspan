@@ -42,6 +42,7 @@ describe("isWantedRecording", () => {
         ["Hurt (Live 1995/2/3)", recording("Hurt", "live, 1995/02/03")],
         ["Hurt (Live 2/18/1995)", recording("Hurt", "live, 02/18/1995")],
         ["Hurt (Demo)", recording("Hurt", "demo")],
+        ["Hurt (Part 1, Take 2)", recording("Hurt", "part 1, take 2")],
     ])("accepts the wanted version of %s", (wanted, found) => {
         expect(isWantedRecording(wanted, found)).toBe(true);
     });
@@ -137,6 +138,7 @@ describe("isWantedRecording", () => {
         ["Hurt (Demo)", recording("Hurt", "demo #2")],
         ["Hurt (Remix)", recording("Hurt", "remix 2")],
         ["Hurt (Version A)", recording("Hurt")],
+        ["Hurt (Part 1, Take 2)", recording("Hurt", "part 2, take 1")],
         ["Hurt (Mix A)", recording("Hurt", "mix")],
         ["Hurt (Live)", recording("Hurt", "live, re\u2011recorded")],
     ])("rejects another recording for %s", (wanted, found) => {

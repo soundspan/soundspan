@@ -33,6 +33,13 @@ function wordsOf(text: string): string[] {
 const isDate = (word: string): boolean =>
     /^(?:(?:19|20)\d{2}|\d{8})$/.test(word);
 
+/** Report whether all wanted words stand in the text in the same order. */
+function hasInOrder(text: string[], wanted: string[]): boolean {
+    let next = 0;
+    for (const word of text) if (word === wanted[next]) next += 1;
+    return next === wanted.length;
+}
+
 /** Report whether a comment adds nothing that the wanted labels do not say. */
 function isUnderstood(comment: string[], labels: string[]): boolean {
     const hasDate = labels.some(isDate);
@@ -68,6 +75,9 @@ export function isWantedRecording(
     if (foldText(found.text) === foldText(want.text)) return true;
     return (
         foldText(found.text) === foldText(want.name) &&
-        labels.every((word) => FILLER.test(word) || comment.includes(word))
+        hasInOrder(
+            comment,
+            labels.filter((word) => !FILLER.test(word)),
+        )
     );
 }
