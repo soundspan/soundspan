@@ -5,7 +5,12 @@ import { readTidalSession } from "../tidalCredentials";
 import { qualifiedTidalTitle } from "../tidalTitle";
 import { SHARED_TIDAL_LISTENER } from "../tidalSharing";
 import { tidalStreamingService } from "../tidalStreaming";
-import { optionalCount, optionalText, parseRows } from "./parseRows";
+import {
+    optionalCount,
+    optionalIsrc,
+    optionalText,
+    parseRows,
+} from "./parseRows";
 import {
     ARTIST_LIMIT,
     type CatalogArtist,
@@ -32,7 +37,7 @@ const songRow = z
         artist: knownArtist,
         album: z.object({ title: optionalText }).nullish().catch(null),
         duration: optionalCount,
-        isrc: optionalText,
+        isrc: optionalIsrc,
         thumbnailUrl: optionalText,
     })
     .transform((row): CatalogSong => ({

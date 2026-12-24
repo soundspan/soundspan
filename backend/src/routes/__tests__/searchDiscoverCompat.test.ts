@@ -146,20 +146,31 @@ describe("search discover compatibility", () => {
         expect(mockArtistFindMany).toHaveBeenCalledWith(
             expect.objectContaining({
                 where: {
-                    OR: expect.arrayContaining([
+                    AND: [
                         {
-                            name: {
-                                equals: "Radiohead",
-                                mode: "insensitive",
-                            },
+                            OR: expect.arrayContaining([
+                                {
+                                    name: {
+                                        equals: "Radiohead",
+                                        mode: "insensitive",
+                                    },
+                                },
+                                {
+                                    name: {
+                                        equals: "Boards of Canada",
+                                        mode: "insensitive",
+                                    },
+                                },
+                            ]),
                         },
+                        // Only artists with songs are listed.
                         {
-                            name: {
-                                equals: "Boards of Canada",
-                                mode: "insensitive",
-                            },
+                            OR: [
+                                { albums: expect.anything() },
+                                { remoteTrackCount: { gt: 0 } },
+                            ],
                         },
-                    ]),
+                    ],
                 },
             }),
         );

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { api } from "@/lib/api";
 import type { StreamingService } from "@/lib/api/settings";
 import { useAuth } from "@/lib/auth-context";
@@ -22,8 +22,6 @@ export interface SearchMatchTarget {
     /** Services to ask, in order. The first one with the song wins. */
     services: readonly StreamingService[];
 }
-
-type Matches = Map<string, SearchProviderMatch>;
 
 // Both match routes accept at most 50 songs per request.
 const MAX_BATCH = 50;
@@ -286,7 +284,7 @@ function startQueue(
  * screen.
  */
 export function useSearchTrackMatches(targets: SearchMatchTarget[]): {
-    matches: Matches;
+    matchOf: (target: SearchMatchTarget) => SearchProviderMatch | null;
 } {
     const userId = useAuth().user?.id ?? "";
     const version = useSyncExternalStore(
@@ -309,15 +307,12 @@ export function useSearchTrackMatches(targets: SearchMatchTarget[]): {
         };
     }, [asked]);
 
-    const matches = useMemo(() => {
-        const found: Matches = new Map();
-        // The version stands for the contents of the shared store.
-        if (version === 0) return found;
-        for (const target of targets) {
-            const match = searchMatchStore.read(cacheKey(target, userId));
-            if (match) found.set(target.key, match);
-        }
-        return found;
-    }, [targets, userId, version]);
-    return { matches };
+    // Rows can read what the store knows before they are looked up.
+    return {
+        matchOf: (target) =>
+            // The version stands for the contents of the shared store.
+            version > 0
+                ? (searchMatchStore.read(cacheKey(target, userId)) ?? null)
+                : null,
+    };
 }
