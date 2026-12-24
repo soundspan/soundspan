@@ -432,6 +432,22 @@ describe("scrobble with episodes", () => {
         expect(mockForward).not.toHaveBeenCalled();
     });
 
+    it("records a repeated episode once and keeps repeated songs", async () => {
+        stored = nearEnd();
+        await call("scrobble", {
+            id: ["pe-ep", "tr-one", "pe-ep", "tr-one", "pe-ep"],
+            submission: ["false", "true", "true", "true", "true"],
+        });
+        expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
+        expect(mockPrisma.podcastProgress.upsert).toHaveBeenCalledTimes(1);
+        expect(
+            mockRecordPlays.mock.calls[0][1].map(
+                ({ trackId }: { trackId: string }) => trackId,
+            ),
+        ).toEqual(["one", "one"]);
+        expect(mockForward).toHaveBeenCalledTimes(2);
+    });
+
     it("keeps each song with its own time and submission", async () => {
         stored = nearEnd();
         await call("scrobble", {
