@@ -51,7 +51,7 @@ function withoutNames(guests: string): string {
 function splitLabel(label: string): string[] {
     const start = label.search(/ (?:feat|ft|featuring)\b/i);
     const guest = start < 0 ? "" : label.slice(start);
-    if (start < 0 || /[,;\d]| (?:at|from|in) /i.test(guest))
+    if (start < 0 || /[,;\d@]| (?:at|from|in) /i.test(guest))
         return label.split(/[,;]/);
     return [...label.slice(0, start).split(/[,;]/), guest];
 }
