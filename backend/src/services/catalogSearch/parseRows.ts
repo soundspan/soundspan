@@ -15,6 +15,11 @@ export const optionalCount = z.coerce
     .nullable()
     .catch(null);
 
+/** Release kind in lower case. */
+export const releaseKind = optionalText.transform(
+    (kind) => kind?.toLowerCase() ?? null,
+);
+
 /** Keep the rows that match the schema and drop the rest. */
 export function parseRows<Row>(rows: unknown[], schema: z.ZodType<Row>): Row[] {
     return rows.flatMap((row) => {

@@ -9,7 +9,7 @@ import {
     type CatalogPageRequest,
     type CatalogSong,
     hasNextPage,
-    SONG_PAGE_SIZE,
+    CATALOG_PAGE_SIZE,
 } from "./types";
 
 const images = z.array(z.unknown()).catch([]);
@@ -70,7 +70,7 @@ export async function loadLastFmSongs({
     const alias = await findAlias(query);
     const { rows, received } = await lastFmService.searchCatalogTracks(
         alias?.canonical ?? query,
-        { limit: SONG_PAGE_SIZE, page },
+        { limit: CATALOG_PAGE_SIZE, page },
     );
     return {
         items: parseRows(rows, songRow),

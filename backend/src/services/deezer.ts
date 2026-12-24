@@ -526,7 +526,7 @@ class DeezerService {
      * as a normal reply without rows, so a reply without rows is a failure.
      */
     async searchCatalog(
-        kind: "track" | "artist",
+        kind: "track" | "artist" | "album",
         query: string,
         page: { limit: number; index: number },
     ): Promise<unknown[]> {

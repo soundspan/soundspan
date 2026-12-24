@@ -237,28 +237,26 @@ function mapReleaseGroup(
     };
 }
 
-async function searchMusicBrainzMatch(
-    album: RemoteAlbumCandidate,
-    artistMbid: string | null,
+/** Search MusicBrainz for one unambiguous release group. Request failures propagate. */
+export async function searchMusicBrainzMatch(
+    title: string,
+    artist: { name: string; mbid: string | null },
     allowSingle: boolean,
 ): Promise<RemoteAlbumMbidMatch | null> {
     const rawGroups: unknown = await musicBrainzService.searchReleaseGroups(
-        album.title,
-        album.artist.name,
+        title,
+        artist.name,
         SEARCH_RESULT_LIMIT,
         { strict: true },
     );
     const groups = parseSearchReleaseGroups(rawGroups);
     const candidates = groups.map((group) => {
-        const artistMatches = artistMbid
-            ? creditArtistIdMatches(group["artist-credit"], artistMbid)
-            : creditArtistNameMatches(
-                  group["artist-credit"],
-                  album.artist.name,
-              );
+        const artistMatches = artist.mbid
+            ? creditArtistIdMatches(group["artist-credit"], artist.mbid)
+            : creditArtistNameMatches(group["artist-credit"], artist.name);
         return mapReleaseGroup(group, artistMatches, true);
     });
-    return pickRemoteAlbumMbidMatch(album.title, candidates, { allowSingle });
+    return pickRemoteAlbumMbidMatch(title, candidates, { allowSingle });
 }
 
 function browseCandidates(
@@ -289,7 +287,11 @@ async function browseMusicBrainzMatch(
         100,
     );
     if (groups.length >= 100) {
-        return searchMusicBrainzMatch(album, artistMbid, allowSingle);
+        return searchMusicBrainzMatch(
+            album.title,
+            { name: album.artist.name, mbid: artistMbid },
+            allowSingle,
+        );
     }
     return pickRemoteAlbumMbidMatch(
         album.title,
@@ -316,7 +318,11 @@ function findMusicBrainzMatch(
     const allowSingle = allowsSingleMatch(album);
     return artistMbid !== null && isRealArtistMbid(artistMbid)
         ? browseMusicBrainzMatch(album, artistMbid, allowSingle)
-        : searchMusicBrainzMatch(album, null, allowSingle);
+        : searchMusicBrainzMatch(
+              album.title,
+              { name: album.artist.name, mbid: null },
+              allowSingle,
+          );
 }
 
 function isVariousArtists(album: RemoteAlbumCandidate): boolean {

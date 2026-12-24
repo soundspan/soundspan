@@ -49,7 +49,8 @@ function isEditionGroup(value: string): boolean {
     );
 }
 
-function stripNarrowEdition(title: string): string {
+/** Drop trailing edition labels such as "(Deluxe Edition)" from an album title. */
+export function stripNarrowEdition(title: string): string {
     let stripped = title.trim();
     if (title.length > MAX_EDITION_TITLE_LENGTH) return stripped;
     for (let count = 0; count < MAX_EDITION_GROUPS; count += 1) {
