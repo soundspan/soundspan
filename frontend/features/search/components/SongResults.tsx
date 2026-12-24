@@ -1,23 +1,14 @@
 import type { useRemoteTrackAcquisition } from "@/features/library/hooks/useRemoteTrackAcquisition";
 import type { selectSearchSongGroups } from "../searchSongGroups";
-import type { CatalogSongs as CatalogSongPages } from "../hooks/useCatalogSongs";
+import { type CatalogPages, hasCatalogActivity } from "../hooks/catalogPages";
 import { CatalogSongs } from "./CatalogSongs";
 import { LibraryTracksList } from "./LibraryTracksList";
 import { SongsSubheading } from "./SongsSubheading";
 import { StreamingLikesList } from "./StreamingLikesList";
 
-/** Report whether the catalogs can still add songs or have a failure to show. */
-export function hasCatalogActivity(
-    pages: Omit<CatalogSongPages, "songs">,
-): boolean {
-    return (
-        pages.hasMore || pages.isSearching || pages.failedProviders.length > 0
-    );
-}
-
 interface SongResultsProps {
     groups: ReturnType<typeof selectSearchSongGroups>;
-    catalogPages: Omit<CatalogSongPages, "songs">;
+    catalogPages: CatalogPages;
     acquisition: ReturnType<typeof useRemoteTrackAcquisition>;
     showLibrary: boolean;
     showDiscover: boolean;

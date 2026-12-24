@@ -79,6 +79,8 @@ export const queryKeys = {
     catalogAll: () => ["search", "catalog"] as const,
     catalogSongs: (provider: string, query: string) =>
         ["search", "catalog", "songs", provider, query] as const,
+    catalogAlbums: (provider: string, query: string) =>
+        ["search", "catalog", "albums", provider, query] as const,
     catalogArtists: (provider: string, query: string) =>
         ["search", "catalog", "artists", provider, query] as const,
     discoverSimilar: (artist: string, mbid: string, limit: number) =>

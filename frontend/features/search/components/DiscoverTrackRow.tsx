@@ -11,6 +11,7 @@ import {
 } from "../discoverTrackPlayback";
 import type { SearchProviderMatch } from "@/lib/searchMatchStore";
 import type { DiscoverResult } from "../types";
+import { ExternalSongActions } from "./ExternalSongActions";
 
 interface DiscoverTrackRowProps {
     track: DiscoverResult;
@@ -118,6 +119,9 @@ export const DiscoverTrackRow = memo(function DiscoverTrackRow({
                     showAddToPlaylist={playable}
                     showMatchVibe={false}
                     showVibeMap={false}
+                    extraItemsBefore={
+                        <ExternalSongActions track={track} match={match} />
+                    }
                 />
             </div>
         </div>

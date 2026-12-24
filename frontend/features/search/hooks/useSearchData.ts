@@ -5,6 +5,7 @@ import {
 } from "@/hooks/useQueries";
 import type { SearchResult, DiscoverResult, AliasInfo } from "../types";
 import { deriveDiscoverySelection } from "../discoverySelection";
+import { type CatalogAlbums, useCatalogAlbums } from "./useCatalogAlbums";
 import { useCatalogArtists } from "./useCatalogArtists";
 import { type CatalogSongs, useCatalogSongs } from "./useCatalogSongs";
 import { useMemo } from "react";
@@ -26,6 +27,8 @@ interface UseSearchDataReturn {
     discoverResults: DiscoverResult[];
     /** Loading state of the external songs in `discoverResults`. */
     catalogPages: Omit<CatalogSongs, "songs">;
+    /** Albums from outside the library, with their loading state. */
+    catalogAlbums: CatalogAlbums;
     similarArtists: DiscoverResult[];
     aliasInfo: AliasInfo | null;
     isLibrarySearching: boolean;
@@ -56,6 +59,7 @@ export function useSearchData({
         searchText,
         searchesMusic,
     );
+    const catalogAlbums = useCatalogAlbums(searchText, searchesMusic);
     const catalogArtists = useCatalogArtists(searchText, searchesMusic);
     const aliasInfo = catalogArtists.alias;
     const { data: podcastData, isFetching: isPodcastFetching } =
@@ -101,12 +105,14 @@ export function useSearchData({
         libraryResults: libraryResults || null,
         discoverResults,
         catalogPages,
+        catalogAlbums,
         similarArtists,
         aliasInfo,
         isLibrarySearching: isLibrarySearching || isLibraryFetching,
         isDiscoverSearching:
             catalogPages.isSearching ||
             catalogArtists.isSearching ||
+            catalogAlbums.isSearching ||
             isPodcastFetching,
         hasSearched,
     };

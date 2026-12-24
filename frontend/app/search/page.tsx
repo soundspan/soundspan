@@ -19,12 +19,14 @@ import { LibraryPodcastsGrid } from "@/features/search/components/LibraryPodcast
 import { DiscoverPodcastsGrid } from "@/features/search/components/DiscoverPodcastsGrid";
 import { LibraryAudiobooksGrid } from "@/features/search/components/LibraryAudiobooksGrid";
 import { SimilarArtistsGrid } from "@/features/search/components/SimilarArtistsGrid";
-import {
-    hasCatalogActivity,
-    SongResults,
-} from "@/features/search/components/SongResults";
+import { CatalogAlbums } from "@/features/search/components/CatalogAlbums";
+import { SongResults } from "@/features/search/components/SongResults";
+import { hasCatalogActivity } from "@/features/search/hooks/catalogPages";
 import { selectSearchSongGroups } from "@/features/search/searchSongGroups";
-import { selectSearchAlbumGroups } from "@/features/search/searchAlbumGroups";
+import {
+    selectSearchAlbumGroups,
+    withoutShownAlbums,
+} from "@/features/search/searchAlbumGroups";
 import { useRemoteTrackAcquisition } from "@/features/library/hooks/useRemoteTrackAcquisition";
 import {
     deriveDiscoverySelection,
@@ -81,6 +83,7 @@ export default function SearchPage() {
         libraryResults,
         discoverResults,
         catalogPages,
+        catalogAlbums,
         similarArtists,
         aliasInfo,
         isLibrarySearching,
@@ -189,6 +192,12 @@ export default function SearchPage() {
         showLibrary,
         libraryResults,
     });
+    const moreAlbums = showDiscover
+        ? withoutShownAlbums(catalogAlbums.albums, [
+              ...(showLibrary ? libraryAlbums : []),
+              ...streamingAlbums,
+          ])
+        : [];
     const libraryPodcasts = libraryResults?.podcasts ?? [];
     const hasPodcastResults =
         libraryPodcasts.length > 0 || discoverPodcastResults.length > 0;
@@ -584,6 +593,19 @@ export default function SearchPage() {
                         </section>
                     )}
 
+                {/* Albums from outside the library */}
+                {hasSearched &&
+                    showDiscover &&
+                    !isPodcastTab &&
+                    (sectionView === null || isAlbumsView) && (
+                        <CatalogAlbums
+                            albums={moreAlbums}
+                            pages={catalogAlbums}
+                            showAll={isAlbumsView}
+                            showAllHref={sectionViewLinks.albums}
+                        />
+                    )}
+
                 {/* Library Podcasts */}
                 {hasSearched &&
                     showPodcastResults &&
@@ -671,6 +693,7 @@ export default function SearchPage() {
                         : !topArtist &&
                           secondaryDiscoverArtists.length === 0 &&
                           discoverTracks.length === 0 &&
+                          moreAlbums.length === 0 &&
                           (!showPodcastResults ||
                               discoverPodcastResults.length === 0) &&
                           (!showSoulseek || soulseekResults.length === 0) &&
