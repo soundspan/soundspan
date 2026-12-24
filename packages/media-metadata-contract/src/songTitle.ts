@@ -55,10 +55,10 @@ function versionParts(label: string): { kept: string[]; dropped: string[] } {
             kept.push(part);
             // The place and the date of a concert can follow.
             isAfterGuest = false;
-        }
-        else if (isEdition(part)) dropped.push(part);
+        } else if (isEdition(part)) dropped.push(part);
         // "feat. B Clean Version" has no mark between the guest and the label.
-        else if (isAfterGuest && /\bclean version\b/i.test(part)) dropped.push(part);
+        else if (isAfterGuest && /\bclean version\b/i.test(part))
+            dropped.push(part);
         else if (!isAfterGuest || VERSION_ENDING.test(part)) kept.push(part);
     }
     return { kept, dropped };
