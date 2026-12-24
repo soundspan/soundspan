@@ -93,6 +93,17 @@ describe("matchExternalAlbum", () => {
         ).resolves.toMatchObject({ rgMbid: RG });
     });
 
+    it("counts a rival with a weak score as a doubt", async () => {
+        mockSearchReleaseGroups.mockResolvedValue([
+            group("Creep", "Radiohead", RG, "Album"),
+            { ...group("Creep", "Radiohead", OTHER_RG, "Single"), score: 89 },
+        ]);
+
+        await expect(
+            matchExternalAlbum({ title: "Creep", artist: "Radiohead" }),
+        ).resolves.toBeNull();
+    });
+
     it("accepts the only release when catalogs disagree about its kind", async () => {
         mockSearchReleaseGroups.mockResolvedValue([
             group("Airbag", "Radiohead", RG, "EP"),

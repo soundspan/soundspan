@@ -40,6 +40,7 @@ export const CatalogAlbumCard = memo(function CatalogAlbumCard({
             <button
                 type="button"
                 onClick={() => void run(openAlbum)}
+                aria-busy={isBusy}
                 data-tv-card
                 data-tv-card-index={index}
                 className="block w-full text-left"
@@ -66,7 +67,7 @@ export const CatalogAlbumCard = memo(function CatalogAlbumCard({
                 </p>
                 <p className="mt-1 h-4 text-xs text-gray-400">{details}</p>
             </button>
-            {(kind || isBusy) && (
+            {kind && (
                 <button
                     type="button"
                     disabled={isBusy}

@@ -154,7 +154,7 @@ export function pickRemoteAlbumMbidMatch(
 // Catalogs disagree about EPs, but an album is never the single of its name.
 function isKindConflict(
     wanted: SupportedPrimaryType | null,
-    found: SupportedPrimaryType,
+    found: SupportedPrimaryType | null,
 ): boolean {
     return (
         (wanted === "Single" && found === "Album") ||
@@ -171,22 +171,25 @@ export function pickCertainAlbumMatch(
     candidates: readonly RemoteAlbumMbidCandidate[],
     kind: string | null,
 ): string | null {
-    const eligible = eligibleTieredCandidates(albumTitle, candidates).flatMap(
-        (candidate) => rankCandidate(candidate, { allowSingle: true }) ?? [],
-    );
+    const eligible = eligibleTieredCandidates(albumTitle, candidates);
     const exact = eligible.filter(({ tier }) => tier === "exact");
     const closest = exact.length > 0 ? exact : eligible;
     const wantedType = kind ? supportedPrimaryType(kind) : null;
+    const typeOf = (candidate: TieredCandidate) =>
+        supportedPrimaryType(candidate.primaryType);
     const sameKind = closest.filter(
-        ({ primaryType }) => primaryType === wantedType,
+        (candidate) => wantedType !== null && typeOf(candidate) === wantedType,
     );
     const fitting =
         sameKind.length > 0
             ? sameKind
             : closest.filter(
-                  ({ primaryType }) => !isKindConflict(wantedType, primaryType),
+                  (candidate) => !isKindConflict(wantedType, typeOf(candidate)),
               );
     const groups = new Set(fitting.map(({ rgMbid }) => rgMbid));
-    const [only] = groups;
-    return groups.size === 1 && only ? only : null;
+    const [first] = fitting;
+    // Look for a rival first. A weak score does not make the other one certain.
+    return groups.size === 1 && first && scoreIsEligible(first.score)
+        ? first.rgMbid
+        : null;
 }
