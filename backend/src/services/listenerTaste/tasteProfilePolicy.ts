@@ -7,6 +7,7 @@ import {
     normalizeArtistName,
     VARIOUS_ARTISTS_CANONICAL,
 } from "../../utils/artistNormalization";
+import { isRealArtistMbid } from "../../utils/musicIds";
 
 /** Why an artist steers suggestions, strongest evidence first. */
 export const SEED_ORIGINS = ["played", "liked", "picked", "library"] as const;
@@ -26,6 +27,7 @@ export const PICK_WEIGHT = 5;
 export interface TasteSignal {
     name: string;
     artistId?: string | null;
+    mbid?: string | null;
     weight: number;
     /** Omitted for dislikes. */
     origin?: SeedOrigin;
@@ -46,6 +48,8 @@ export interface TasteProfile {
     seeds: TasteSeed[];
     /** Every artist with any evidence, disliked ones included. */
     knownKeys: Set<string>;
+    /** Their MusicBrainz ids, because providers can spell a name differently. */
+    knownMbids: Set<string>;
 }
 
 type Tally = Omit<TasteSeed, "origin"> & { origin: SeedOrigin | null };
@@ -105,5 +109,13 @@ export function buildTasteProfile(
             (left, right) =>
                 right.weight - left.weight || left.key.localeCompare(right.key),
         );
-    return { seeds, knownKeys: new Set(tallies.keys()) };
+    return {
+        seeds,
+        knownKeys: new Set(tallies.keys()),
+        knownMbids: new Set(
+            signals.flatMap(({ name, mbid }) =>
+                mbid && isRealArtistMbid(mbid) && artistKey(name) ? [mbid] : [],
+            ),
+        ),
+    };
 }

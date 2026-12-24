@@ -64,6 +64,17 @@ describe("buildTasteProfile", () => {
         expect([...profile.knownKeys]).toEqual(["loud", "fine"]);
     });
 
+    it("remembers real MusicBrainz ids of every known artist", () => {
+        const mbid = "0383dadf-2a4e-4d10-a46a-e9e041da8eb3";
+        const { seeds, knownMbids } = buildTasteProfile([
+            { ...disliked("Prince"), mbid },
+            { ...disliked("Untagged"), mbid: "temp-1" },
+            { ...disliked("Various Artists"), mbid: mbid.replace("0", "1") },
+        ]);
+        expect(seeds).toEqual([]);
+        expect([...knownMbids]).toEqual([mbid]);
+    });
+
     it("never starts from an artist that was only disliked", () => {
         expect(seedNames(disliked("Loud"))).toEqual([]);
     });

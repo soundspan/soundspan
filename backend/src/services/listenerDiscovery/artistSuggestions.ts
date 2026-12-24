@@ -202,7 +202,8 @@ async function findCandidates(
                 profile.knownKeys.has(key) ||
                 owned.has(key) ||
                 hidden.has(key) ||
-                (mbid !== null && hidden.has(mbid)),
+                (mbid !== null &&
+                    (hidden.has(mbid) || profile.knownMbids.has(mbid))),
         ),
         shownOn: lastShownDays(scored, history),
     };

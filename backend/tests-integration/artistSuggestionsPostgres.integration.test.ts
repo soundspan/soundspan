@@ -428,27 +428,34 @@ function testTaste() {
         },
     );
 
-    it("never suggests a disliked artist under another spelling", async () => {
-        const mbid = "0383dadf-2a4e-4d10-a46a-e9e041da8eb3";
-        await seedWithSimilar("air", []);
-        await prisma.artist.update({
-            where: { id: "air" },
-            data: {
-                similarArtistsJson: [
-                    { name: "The Artist", mbid, match: 1 },
-                    { name: "Prince", mbid, match: 0.5 },
-                ],
-            },
-        });
-        await seedArtist({ id: "prince", name: "Prince" });
-        await playLibrary("alice", "air");
-        await dislike("alice", ["prince-0"]);
-        await prisma.album.update({
-            where: { id: "prince" },
-            data: { location: "CATALOG" },
-        });
-        expect(await names()).toEqual([]);
-    });
+    it.each([
+        ["both spellings", ["The Artist", "Prince"]],
+        ["only the other spelling", ["The Artist"]],
+    ])(
+        "never suggests a disliked artist when Last.fm knows %s",
+        async (_case, similar) => {
+            const mbid = "0383dadf-2a4e-4d10-a46a-e9e041da8eb3";
+            await seedWithSimilar("air", []);
+            await prisma.artist.update({
+                where: { id: "air" },
+                data: {
+                    similarArtistsJson: similar.map((name) => ({
+                        name,
+                        mbid,
+                        match: 1,
+                    })),
+                },
+            });
+            await seedArtist({ id: "prince", name: "Prince", mbid });
+            await playLibrary("alice", "air");
+            await dislike("alice", ["prince-0"]);
+            await prisma.album.update({
+                where: { id: "prince" },
+                data: { location: "CATALOG" },
+            });
+            expect(await names()).toEqual([]);
+        },
+    );
 
     it("still counts plays of music that was deleted", async () => {
         await seedArtist({ id: "gone" });
