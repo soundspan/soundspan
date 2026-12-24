@@ -6,7 +6,7 @@ const EDITION_NAME =
     /master|deluxe|explicit|clean|album version|(?:anniversary|expanded) (?:edition|version)|(?:special|limited) edition|\d(?:st|nd|rd|th) anniversary|bonus track/;
 // Words that name a different recording, even next to the name of a guest.
 const OTHER_VERSION =
-    /\b(?:live|remix(?:ed)?|rmx|reworked|mix|edit|acoustic|demo|instrumental|karaoke|session|unplugged|re-?record(?:ed|ing)|alternat(?:e|ive)|take \d+|outtake|rehearsal|nightcore|dub|vocal|a ?cap+ella|bootleg|sped[ -]up|slowed|(?:radio|extended|single) version)\b/i;
+    /\b(?:live|remix(?:ed)?|rmx|reworked|mix|edit|acoustic|demo|instrumental|karaoke|session|unplugged|re-?record(?:ed|ing)|alternat(?:e|ive)|take \d+|outtake|rehearsal|nightcore|dub|vocal|a[ -]?cap+ella|mash[ -]?up|mega-?mix|medley|re-?imagined|chopped|screwed|stripped[ -]down|bootleg|sped[ -]up|slowed|(?:radio|extended|single) version)\b/i;
 // A part of a guest list that says this is no name: "DJ A Rework", "Flip by B".
 const VERSION_NOTE =
     /\b(?:version|rework|re-?fix|flip|vip|cut|take)$|\S by \S/i;
