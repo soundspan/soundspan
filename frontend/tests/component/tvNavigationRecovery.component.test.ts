@@ -90,6 +90,19 @@ for (const [key, focused, backs] of [
         await page.unmount();
     });
 
+test("the next key finds a card when another section took the place", async () => {
+    const page = await showPage();
+    await page.show(["songs"]);
+    await page.focusLast();
+
+    reportRemovals(document.querySelector("main")!);
+    await page.show(["top", "artists"]);
+    assert.equal(document.activeElement, document.body);
+    await page.press("ArrowDown");
+    assert.equal(document.activeElement?.textContent, "top");
+    await page.unmount();
+});
+
 test("the next key starts from the focused card after a section loads above", async () => {
     const page = await showPage();
     await page.show(["songs", "show-all"]);
