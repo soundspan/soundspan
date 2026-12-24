@@ -650,6 +650,49 @@ test("a row keeps its match when another catalog adds its own copy", async () =>
     await React.act(async () => root.unmount());
 });
 
+test("a row keeps its match when a catalog adds facts and the lookup fails", async () => {
+    state.tidalMatches = [
+        { id: 81, title: "Late Facts", artist: "Artist", duration: 200 },
+    ];
+    const { useSearchTrackMatches } =
+        await import("../../features/search/hooks/useSearchTrackMatches");
+    const target = {
+        key: "late",
+        artist: "Artist",
+        title: "Late Facts",
+        services: ["tidal" as const],
+    };
+    type Facts = { duration?: number; isrc?: string };
+    let matched: number | undefined;
+    const Row = (facts: Facts) => {
+        const song = { ...target, ...facts };
+        const { matchOf } = useSearchTrackMatches([song]);
+        matched = matchOf(song)?.tidalTrackId;
+        return null;
+    };
+    const { createRoot } = await import("react-dom/client");
+    const root = createRoot(document.createElement("div"));
+    const show = (facts: Facts) =>
+        React.act(async () => {
+            root.render(React.createElement(Row, facts));
+            await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        });
+    await show({});
+    assert.equal(matched, 81);
+
+    state.tidalAnswer = Promise.reject(new Error("match failed"));
+    state.tidalAnswer.catch(() => undefined);
+    await show({ duration: 201 });
+    assert.equal(matched, 81);
+    await show({ duration: 201, isrc: "GBAAA0000001" });
+    assert.equal(matched, 81);
+    // The new length belongs to another version.
+    await show({ duration: 400 });
+    assert.equal(matched, undefined);
+    assert.equal(state.matchRequests.length, 4);
+    await React.act(async () => root.unmount());
+});
+
 test("a song that was matched before is known without a new lookup", async () => {
     state.tidalMatches = [
         { id: 51, title: "Seen Before", artist: "Artist", duration: 1 },

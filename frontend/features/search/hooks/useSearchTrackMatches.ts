@@ -59,6 +59,29 @@ function cacheKey(target: SearchMatchTarget, userId: string): string {
     ]);
 }
 
+/**
+ * Read the match of a song. A slow catalog can add the length or the ISRC of a
+ * shown row, which asks for a new lookup. Until that has an answer, the row
+ * keeps the earlier match when it still fits.
+ */
+function readMatch(
+    target: SearchMatchTarget,
+    userId: string,
+): SearchProviderMatch | null {
+    const key = cacheKey(target, userId);
+    if (searchMatchStore.isKnown(key)) return searchMatchStore.read(key);
+    const { duration, isrc, ...song } = target;
+    for (const facts of [{ duration }, { isrc }, {}]) {
+        const earlier = searchMatchStore.read(
+            cacheKey({ ...song, ...facts }, userId),
+        );
+        const { copy } = earlier ?? {};
+        const found = copy && { ...copy, duration: earlier?.duration };
+        if (found && isRightSong(target, found)) return earlier;
+    }
+    return null;
+}
+
 /** Matches keep the position of their target. */
 type MatchList = (SearchProviderMatch | null)[];
 
@@ -333,8 +356,6 @@ export function useSearchTrackMatches(targets: SearchMatchTarget[]): {
     return {
         matchOf: (target) =>
             // The version stands for the contents of the shared store.
-            version > 0
-                ? searchMatchStore.read(cacheKey(target, userId))
-                : null,
+            version > 0 ? readMatch(target, userId) : null,
     };
 }
