@@ -2353,6 +2353,15 @@ describe("lastFmService", () => {
         ["an error", { error: 29, message: "Rate limit exceeded" }],
         ["a partial reply", { results: { "opensearch:totalResults": "9" } }],
         [
+            "a reply without artists",
+            {
+                results: {
+                    trackmatches: { track: [{ name: "A", artist: " " }] },
+                    artistmatches: { artist: [{ mbid: "m" }] },
+                },
+            },
+        ],
+        [
             "a reply with a broken row",
             {
                 results: {
@@ -2389,6 +2398,15 @@ describe("lastFmService", () => {
         [
             "one song",
             { trackmatches: { track: { name: "A", artist: "B" } } },
+            1,
+        ],
+        [
+            "a placeholder artist",
+            {
+                trackmatches: {
+                    track: [{ name: "A", artist: "Various Artists" }],
+                },
+            },
             1,
         ],
     ])("accepts a catalog search with %s", async (_name, results, received) => {

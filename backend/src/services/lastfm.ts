@@ -860,7 +860,10 @@ class LastFmService {
         const isEmpty =
             (Array.isArray(found) && found.length === 0) ||
             data?.results?.["opensearch:totalResults"] === "0";
-        if (!isEmpty && !rows.some((row) => row?.name))
+        // Only songs carry the name of an artist next to their own.
+        const isUsable = (row: any) =>
+            row?.name && (list === "artist" || row.artist?.trim?.());
+        if (!isEmpty && !rows.some(isUsable))
             throw new Error("Last.fm search returned no results");
         return rows;
     }
