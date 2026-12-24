@@ -4,7 +4,7 @@ import type {
     Podcast,
     Track,
 } from "./audio-state-context";
-import type { ProgressSave } from "./audio/progressWriter";
+import type { ProgressSave, ProgressWriter } from "./audio/progressWriter";
 import type { PlaybackAdvanceOrigin } from "./audio-engine/playbackAdvanceOrigin";
 import type { QueueRestore } from "./audio/continuePlan";
 import type { EpisodeQueueItem } from "./queue-item";
@@ -14,8 +14,8 @@ import type { Episode } from "@/features/podcast/types";
 export interface AudioControlsContextType {
     /** Submit a playback snapshot to the account-scoped writer. */
     saveProgress: (save: ProgressSave) => Promise<boolean>;
-    /** Report that another device changed an item's saved progress. */
-    noteRemoteProgress: (item: Pick<ProgressSave, "kind" | "id">) => void;
+    /** Take over progress read from the server, unless a newer save is being sent. */
+    adoptRemote: ProgressWriter["adoptRemote"];
     playTrack: (track: Track) => void;
     playTracks: (
         tracks: Track[],

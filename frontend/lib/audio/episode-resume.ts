@@ -57,8 +57,8 @@ export function resolveEpisodeStartPosition(
 }
 
 /**
- * Keeps only progress that playback should start from. The player loads an
- * episode at `progress.currentTime`, and a finished one stores its end there.
+ * Sets the progress that playback starts from. The player loads an episode at
+ * `progress.currentTime`, and a finished one stores its end there.
  */
 export function withResumableProgress<
     T extends {
@@ -68,16 +68,16 @@ export function withResumableProgress<
     },
 >(episode: T): T {
     const { id, progress, duration } = episode;
+    if (!progress) return episode;
     const start = resolveEpisodeStartPosition({
         itemId: id,
         activeMediaId: id,
         progress,
         duration,
     });
-    if (!progress || !start?.startAt) return { ...episode, progress: null };
     return {
         ...episode,
-        progress: { ...progress, currentTime: start.startAt },
+        progress: { ...progress, currentTime: start?.startAt ?? 0 },
     };
 }
 
@@ -88,24 +88,27 @@ export const EPISODE_RESYNC_TOLERANCE_SEC = 2;
 export interface ResolvePausedEpisodeResyncInput extends ResolveEpisodeStartPositionInput {
     /** Whether the player is playing at the time the lookup settles. */
     isPlaying: boolean;
-    /** Last position that this tab loaded from or saved to the server. */
-    syncedPosition: number;
+    /** Last state that the server gave to or accepted from this tab. */
+    known: EpisodeResumeProgress;
 }
 
 /**
- * Decides whether a paused episode should move because another device saved a
- * different position. Compares with the last synced position and not the player
- * clock, so a failed save in this tab never looks like listening elsewhere.
- * Returns the target position, or `null` to leave the player alone.
+ * Decides whether another device changed a paused episode. Compares with the
+ * last known server state and not the player, so an unsaved position in this tab
+ * never looks like listening elsewhere. Returns `null` for no change, and no
+ * `startAt` when the episode was finished and the player stays where it is.
  */
 export function resolvePausedEpisodeResync(
     input: ResolvePausedEpisodeResyncInput,
-): number | null {
-    const { progress, isPlaying, syncedPosition } = input;
-    if (isPlaying || !progress || progress.isFinished) return null;
-    const difference = Math.abs(progress.currentTime - syncedPosition);
-    if (!(difference > EPISODE_RESYNC_TOLERANCE_SEC)) return null;
-    return resolveEpisodeStartPosition(input)?.startAt ?? null;
+): { startAt?: number } | null {
+    const { progress, isPlaying, known } = input;
+    const start = resolveEpisodeStartPosition(input);
+    if (isPlaying || !progress || !start) return null;
+    const finished = progress.isFinished ?? false;
+    if (finished !== (known.isFinished ?? false)) return finished ? {} : start;
+    const difference = Math.abs(progress.currentTime - known.currentTime);
+    if (finished || !(difference > EPISODE_RESYNC_TOLERANCE_SEC)) return null;
+    return start;
 }
 
 /**

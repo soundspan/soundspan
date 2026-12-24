@@ -244,39 +244,35 @@ const paused = {
     isPlaying: false,
     progress: { currentTime: 900, isFinished: false },
     duration: 1800,
-    syncedPosition: 600,
+    known: { currentTime: 600, isFinished: false },
 };
+const atEnd = { currentTime: 1800, isFinished: true };
 
-test("moves a paused episode to a position saved on another device", () => {
-    assert.equal(resolvePausedEpisodeResync(paused), 900);
-    assert.equal(
-        resolvePausedEpisodeResync({ ...paused, syncedPosition: 1200 }),
-        900,
-    );
-    assert.equal(
-        resolvePausedEpisodeResync({ ...paused, syncedPosition: 897.9 }),
-        900,
-    );
-});
-
-for (const [name, change] of [
-    ["within the tolerance", { syncedPosition: 898 }],
-    ["while playing", { isPlaying: true }],
-    ["when other media is active", { activeMediaId: "p:e2" }],
-    ["without saved progress", { progress: null }],
+for (const [name, change, expected] of [
+    ["advanced elsewhere", {}, { startAt: 900 }],
+    ["rewound elsewhere", { known: { currentTime: 1200 } }, { startAt: 900 }],
     [
-        "when the episode is finished",
-        { progress: { currentTime: 1800, isFinished: true } },
+        "just past the tolerance",
+        { known: { currentTime: 897.9 } },
+        { startAt: 900 },
     ],
+    ["finished elsewhere", { progress: atEnd }, {}],
+    ["replayed elsewhere", { known: atEnd }, { startAt: 900 }],
+    ["within the tolerance", { known: { currentTime: 898 } }, null],
+    ["still finished", { progress: atEnd, known: atEnd }, null],
+    ["playing here", { isPlaying: true }, null],
+    ["not the active media", { activeMediaId: "p:e2" }, null],
+    ["without saved progress", { progress: null }, null],
     [
-        "for a position that is not a number",
+        "saved without a usable position",
         { progress: { currentTime: Number.NaN, isFinished: false } },
+        null,
     ],
 ] as const) {
-    test(`leaves the player alone ${name}`, () => {
-        assert.equal(
+    test(`resolves a paused episode that is ${name}`, () => {
+        assert.deepEqual(
             resolvePausedEpisodeResync({ ...paused, ...change }),
-            null,
+            expected,
         );
     });
 }
