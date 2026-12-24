@@ -35,7 +35,16 @@ export function subscribedEpisode(
     return { where, userId };
 }
 
-type EpisodeAccess = NonNullable<ReturnType<typeof subscribedEpisode>>;
+/** Scope an episode read to the listener when the request names no podcast. */
+export function listenerEpisode(userId: string, episodeId: string) {
+    const where = {
+        id: episodeId,
+        podcast: { subscriptions: { some: { userId } } },
+    };
+    return { where, userId };
+}
+
+type EpisodeAccess = ReturnType<typeof listenerEpisode>;
 
 /** A download transaction failed before commit or was explicitly rolled back. */
 export class DownloadSaveAborted extends Error {}

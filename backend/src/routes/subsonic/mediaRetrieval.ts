@@ -5,11 +5,6 @@ import {
     AudioStreamingService,
     type Quality,
 } from "../../services/audioStreaming";
-import {
-    negotiateCoverArtFormat,
-    resizeCoverArt,
-    snapCoverArtSize,
-} from "../../services/coverArtResize";
 import { config } from "../../config";
 import { prisma } from "../../utils/db";
 import { getLyrics } from "../../services/lyrics";
@@ -53,8 +48,11 @@ import {
     SUBSONIC_ALBUM_LOCATION_WHERE,
     SUBSONIC_COVER_CACHE_CONTROL,
 } from "./shared";
+import { sendCoverArt } from "./coverArtResponse";
+import { loadPodcastCover, servePodcastEpisode } from "./podcastMedia";
 
 const log = logger.child("Subsonic");
+const PODCAST_COVER_CACHE_CONTROL = "private, max-age=86400";
 
 async function resolveCoverArtUrl(
     type: SubsonicEntityType | undefined,
@@ -682,6 +680,7 @@ async function handleSubsonicPeerPlayback(input: {
 
 /** Executes handleStream. */
 export async function handleStream(req: Request, res: Response): Promise<void> {
+    if (await servePodcastEpisode(req, res, "stream")) return;
     const { format, callback } = getRequestContext(req);
     const request = parseStreamRequest(req, res, format, callback);
     if (!request) return;
@@ -709,6 +708,7 @@ export async function handleDownload(
     req: Request,
     res: Response,
 ): Promise<void> {
+    if (await servePodcastEpisode(req, res, "download")) return;
     const { format, callback } = getRequestContext(req);
     const rawId = getRequiredQueryString(req, res, "id", format, callback);
     if (!rawId) {
@@ -1064,8 +1064,6 @@ export async function handleGetCoverArt(
         return;
     }
 
-    const requestedSize = snapCoverArtSize(req.query.size);
-
     let type: SubsonicEntityType | undefined;
     let entityId = rawId;
 
@@ -1078,6 +1076,12 @@ export async function handleGetCoverArt(
     }
 
     try {
+        if (type === "podcast" || type === "podcastEpisode") {
+            const image = await loadPodcastCover(req.user!.id, type, entityId);
+            if (!image) throw new Error("COVER_FETCH_FAILED:404");
+            await sendCoverArt(req, res, image, PODCAST_COVER_CACHE_CONTROL);
+            return;
+        }
         const coverUrl = await resolveCoverArtUrl(type, entityId, req.user!.id);
         if (!coverUrl) {
             if (await proxySubsonicFederatedCover(req, res, type, entityId)) {
@@ -1129,18 +1133,12 @@ export async function handleGetCoverArt(
             contentType = fetched.contentType;
         }
 
-        const imageFormat = negotiateCoverArtFormat(req.headers.accept);
-        const resized = await resizeCoverArt({
-            buffer: imageBuffer,
-            contentType,
-            size: requestedSize,
-            format: imageFormat,
-        });
-
-        res.setHeader("Content-Type", resized.contentType ?? contentType);
-        res.setHeader("Cache-Control", SUBSONIC_COVER_CACHE_CONTROL);
-        res.setHeader("Accept-Ranges", "bytes");
-        res.status(200).send(resized.buffer);
+        await sendCoverArt(
+            req,
+            res,
+            { buffer: imageBuffer, contentType },
+            SUBSONIC_COVER_CACHE_CONTROL,
+        );
     } catch (error) {
         const errorMessage = error instanceof Error ? error.message : "";
         if (errorMessage === "COVER_FETCH_FAILED:404") {

@@ -7,7 +7,6 @@ import type { EpisodeRange } from "../services/podcastMedia";
 import { closeStream } from "../services/remoteProviders/response";
 import { terminateCommittedStream } from "../services/remoteProviders/streamResponse";
 import { logger } from "../utils/logger";
-import { sendInternalRouteError } from "../utils/routeErrorResponse";
 
 const log = logger.child("PodcastPlayback");
 
@@ -17,11 +16,16 @@ interface EpisodeBody {
     mimeType: string | null;
     length?: number | string;
     range?: EpisodeRange & { contentRange?: string };
+    /** Extra response headers, such as an attachment name. */
+    headers?: Record<string, string>;
+    /** Answer a failure that happens before the response headers are sent. */
+    onFailure: () => void;
 }
 
 function writeMediaHeaders(res: Response, body: EpisodeBody) {
     const { range, length } = body;
     const headers = {
+        ...body.headers,
         "Content-Type": episodePlaybackType(body.mimeType),
         "Accept-Ranges": "bytes",
         "Cache-Control": "private, no-store",
@@ -60,7 +64,7 @@ function attachMedia(res: Response, body: EpisodeBody) {
         log.warn("Episode delivery failed", { source: body.source });
         if (res.headersSent || body.source === "rss")
             return terminateCommittedStream(res);
-        sendInternalRouteError(res, "Failed to stream episode");
+        body.onFailure();
     };
     res.on("close", stop);
     res.on("finish", stop);

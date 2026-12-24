@@ -7,7 +7,8 @@ jest.mock("../../middleware/subsonicAuth", () => ({
         _res: express.Response,
         next: NextFunction,
     ) => {
-        req.user = { id: "listener", username: "alice", role: "user" };
+        const id = req.get("x-listener") ?? "listener";
+        req.user = { id, username: id, role: "user" };
         next();
     },
     subsonicRateLimiter: (
@@ -199,6 +200,29 @@ describe("getPodcasts", () => {
             orderBy: [{ publishedAt: "desc" }, { id: "desc" }],
             select: { progress: { where: { userId: "listener" } } },
         });
+    });
+
+    it("keeps two subscribers of one show apart", async () => {
+        const saved = [
+            { userId: "listener", currentTime: 12.5, isFinished: false },
+            { userId: "other", currentTime: 99, isFinished: false },
+        ];
+        mockShows.mockImplementation(async ({ select }) => {
+            const { userId } = select.episodes.select.progress.where;
+            const progress = saved.filter((row) => row.userId === userId);
+            return [{ ...show, episodes: [{ ...episode, progress }] }];
+        });
+        for (const { userId, currentTime } of saved) {
+            const response = await request(app)
+                .get("/rest/getPodcasts")
+                .set("x-listener", userId)
+                .query({ f: "json" });
+            const [channel] =
+                response.body["subsonic-response"].podcasts.channel;
+            expect(channel.episode[0].bookmarkPosition).toBe(
+                currentTime * 1000,
+            );
+        }
     });
 
     it.each(["pc-show", "show"])(
