@@ -822,7 +822,7 @@ class TidalStreamingService {
                       0,
                   ) / totalWeight
                 : 0;
-        score -= this.mismatchPenalty(track.title, candidate?.title || "");
+        score -= this.mismatchPenalty(titles.wantedText, titles.foundText);
         if (titles.isOtherVersion) score -= 0.08;
 
         const expectedIsrc = this.normaliseIsrc(track.isrc);
@@ -831,12 +831,7 @@ class TidalStreamingService {
             score += expectedIsrc === candidateIsrc ? 0.35 : -0.2;
         }
 
-        if (
-            this.normaliseCompact(track.title) ===
-            this.normaliseCompact(candidate?.title || "")
-        ) {
-            score += 0.08;
-        }
+        if (titles.isSame) score += 0.08;
 
         if (
             this.normaliseCompact(track.artist) ===

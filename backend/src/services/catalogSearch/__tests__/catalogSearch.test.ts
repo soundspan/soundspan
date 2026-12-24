@@ -8,7 +8,6 @@ const mockLastFm = {
 };
 const mockReadTidalSession = jest.fn();
 const mockTidalSearch = jest.fn();
-const mockTidalAvailable = jest.fn();
 const mockTidalShared = jest.fn();
 const mockYouTubeSearch = jest.fn();
 const mockYouTubeEnabled = jest.fn();
@@ -36,7 +35,6 @@ jest.mock("../../tidalSharing", () => ({
 jest.mock("../../tidalStreaming", () => ({
     tidalStreamingService: {
         isEnabled: jest.fn(async () => true),
-        isAvailable: mockTidalAvailable,
         search: mockTidalSearch,
     },
 }));
@@ -132,7 +130,6 @@ beforeEach(() => {
     jest.clearAllMocks();
     cache.clear();
     mockRedis.ready = true;
-    mockTidalAvailable.mockResolvedValue(true);
     mockTidalShared.mockResolvedValue(false);
     mockRedisGet.mockImplementation(async (key: string) => cache.get(key));
     mockLastFm.isConfigured.mockResolvedValue(true);
@@ -264,24 +261,24 @@ describe("Last.fm failures", () => {
 });
 
 describe("TIDAL", () => {
-    it("is unavailable for a listener without a session", async () => {
+    it("is unavailable for a listener without an account", async () => {
         serveTidalAs(null);
+        mockUserSettings.mockResolvedValue(null);
 
         await expect(searchCatalog(request("tidal"))).resolves.toBeNull();
         expect(mockTidalSearch).not.toHaveBeenCalled();
     });
 
-    it("fails during an outage for a listener with a saved account", async () => {
+    it("fails when a saved account does not open", async () => {
         serveTidalAs(null);
-        mockTidalAvailable.mockResolvedValue(false);
         const search = () => searchCatalog(request("tidal"));
 
         mockUserSettings.mockResolvedValue({ tidalOAuthJson: "saved" });
-        await expect(search()).rejects.toThrow("not reachable");
+        await expect(search()).rejects.toThrow("did not open");
         mockUserSettings.mockResolvedValue({ tidalOAuthJson: null });
         await expect(search()).resolves.toBeNull();
         mockTidalShared.mockResolvedValue(true);
-        await expect(search()).rejects.toThrow("not reachable");
+        await expect(search()).rejects.toThrow("did not open");
     });
 
     it("searches on the shared session and pages by offset", async () => {

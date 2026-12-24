@@ -1076,22 +1076,26 @@ describe("youtubeMusic service", () => {
         },
     );
 
-    it("prefers a remaster to a live recording", async () => {
-        const song = { artist: "David Bowie", duration: 370 };
-        const rows = [
-            { ...song, videoId: "live", title: "Heroes (Live)" },
-            { ...song, videoId: "remaster", title: "Heroes - 2017 Remaster" },
-        ];
-        for (const results of [rows, [...rows].reverse()]) {
-            jest.spyOn(ytMusicService, "searchBatch").mockResolvedValueOnce([
-                { results, total: 2, error: null },
-            ] as never);
-            const [match] = await ytMusicService.findMatchesForAlbum("u1", [
-                { artist: "David Bowie", title: "Heroes" },
-            ]);
-            expect(match?.videoId).toBe("remaster");
-        }
-    });
+    it.each(["2017 Remaster", "Album Version"])(
+        "prefers the %s to other recordings",
+        async (edition) => {
+            const song = { artist: "David Bowie", duration: 370 };
+            const rows = [
+                { ...song, videoId: "live", title: "Heroes (Live)" },
+                { ...song, videoId: "remaster", title: `Heroes (${edition})` },
+                { ...song, videoId: "demo", title: "Heroes (Demo)" },
+            ];
+            for (const results of [rows, [...rows].reverse()]) {
+                jest.spyOn(ytMusicService, "searchBatch").mockResolvedValueOnce(
+                    [{ results, total: 2, error: null }] as never,
+                );
+                const [match] = await ytMusicService.findMatchesForAlbum("u1", [
+                    { artist: "David Bowie", title: "Heroes" },
+                ]);
+                expect(match?.videoId).toBe("remaster");
+            }
+        },
+    );
 
     it("limits the title before it looks for versions", async () => {
         const song = { artist: "Artist", duration: 200 };

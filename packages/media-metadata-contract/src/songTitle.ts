@@ -6,7 +6,7 @@ const EDITION_NAME =
     /master|deluxe|explicit|clean|album version|(?:anniversary|expanded) (?:edition|version)/;
 // Words that name a different recording, even next to the name of a guest.
 const OTHER_VERSION =
-    /\b(?:live|remix|mix|edit|acoustic|demo|instrumental|karaoke|session|unplugged|re[\s-]*record(?:ed|ing)|alternat(?:e|ive)|take[\s-]*\d+|outtake|rehearsal|nightcore|sped[\s-]+up|slowed|(?:radio|extended|single)[\s-]+version)\b/i;
+    /\b(?:live|remix|mix|edit|acoustic|demo|instrumental|karaoke|session|unplugged|re-?record(?:ed|ing)|alternat(?:e|ive)|take \d+|outtake|rehearsal|nightcore|dub|vocal|a ?cappella|bootleg|sped[ -]up|slowed|(?:radio|extended|single) version)\b/i;
 const GUEST = /^(?:feat|ft|featuring)\b/i;
 const PLAIN_GUEST =
     /(\S)\s+((?:(?:feat|ft)\b\.?|featuring\b)[^()[\]]*?)(?=\s+[-–—]\s|\s*[([]|$)/i;
@@ -25,23 +25,19 @@ export interface SongTitle {
     isClean: boolean;
 }
 
-/** Report whether a text names a version that is another recording. */
-export function namesOtherVersion(text: string): boolean {
-    return OTHER_VERSION.test(text);
-}
-
-/** List the versions that a text names, such as "live" and "single version". */
-export function otherVersionsOf(text: string): string[] {
-    const named = text.matchAll(new RegExp(OTHER_VERSION, "gi"));
-    return Array.from(named, ([version]) => foldText(version));
-}
-
 function isEdition(label: string): boolean {
     const words = label.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
     return (
         words.every((word) => EDITION_WORD.test(word)) &&
         EDITION_NAME.test(words.join(" "))
     );
+}
+
+/** Drop guests whose name looks like a version: Little Mix, or a band Live. */
+function withoutNames(guests: string): string {
+    return guests
+        .replace(/\blittle mix\b/gi, "")
+        .replace(/^\s*(?:feat|ft|featuring)\b\.?\s+\S+/i, "");
 }
 
 /** Split a label at commas and drop its guests and editions. */
@@ -53,7 +49,7 @@ function versionParts(label: string): { kept: string[]; dropped: string[] } {
         const isGuest = GUEST.test(part.trim());
         isAfterGuest ||= isGuest;
         // A list of guests goes on until a part names a version.
-        if (isAfterGuest && OTHER_VERSION.test(part)) kept.push(part);
+        if (isAfterGuest && OTHER_VERSION.test(withoutNames(part))) kept.push(part);
         else if (isEdition(part)) dropped.push(part);
         else if (!isAfterGuest) kept.push(part);
     }

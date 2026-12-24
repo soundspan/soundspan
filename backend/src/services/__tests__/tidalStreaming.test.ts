@@ -2036,6 +2036,10 @@ describe("tidal streaming service", () => {
             const remaster = found(13, "2017 Remaster");
             await expect(match("Heroes", live, remaster)).resolves.toBe(13);
             await expect(match("Heroes", remaster, live)).resolves.toBe(13);
+            const album = found(14, "Album Version");
+            const demo = found(12, "Demo");
+            await expect(match("Heroes", demo, album)).resolves.toBe(14);
+            await expect(match("Heroes", album, demo)).resolves.toBe(14);
         });
 
         it("tells remixes apart, and keeps the version in a single lookup", async () => {

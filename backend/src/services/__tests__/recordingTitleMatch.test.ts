@@ -11,17 +11,7 @@ describe("isWantedRecording", () => {
         ["Hurt (2011 Remaster)", recording("Hurt")],
         ["Hurt (feat. Guest)", recording("Hurt", "explicit")],
         ["Hurt (Live)", recording("Hurt (live)")],
-        ["Hurt (Live)", recording("Hurt", "live, 1995-02-18: Omaha, NE")],
-        [
-            "Hurt - Live at Omaha",
-            recording("Hurt", "live, 1995-02-18: Omaha, NE"),
-        ],
         ["Hurt (Live Acoustic)", recording("Hurt", "live acoustic, 1995")],
-        ["Hurt (Live 1995)", recording("Hurt", "live, 1995-02-18: Omaha, NE")],
-        [
-            "Hurt (Live 1995-02-18)",
-            recording("Hurt", "live, 1995-02-18: Omaha, NE"),
-        ],
         ["Hurt (Live 1995-2-3)", recording("Hurt", "live, 1995-02-03")],
         ["Hurt (Live 1995-2-3)", recording("Hurt (Live 1995-02-03)")],
         ["Hurt (Clean)", recording("Hurt", "clean")],
@@ -38,10 +28,6 @@ describe("isWantedRecording", () => {
             "Hurt (feat. B - Clean Version)",
             recording("Hurt (feat. B - Clean Version)"),
         ],
-        [
-            "Hurt (Live at the Forum, Omaha)",
-            recording("Hurt", "live, 1995-02-18: The Forum, Omaha, NE"),
-        ],
         ["Hurt (Live 2/3/1995)", recording("Hurt (Live 02/03/1995)")],
         ["Hurt (Clean Version)", recording("Hurt (clean)")],
         ["Come Clean", recording("Come Clean")],
@@ -49,6 +35,11 @@ describe("isWantedRecording", () => {
         ["Live and Let Die", recording("Live and Let Die")],
         ["Hurt (Quiet Remix)", recording("Hurt (Quiet remix)")],
         ["÷", recording("÷")],
+        ["Hurt (Live)", recording("Hurt", "live")],
+        ["Hurt (Live)", recording("Hurt", "live, 1995-02-18")],
+        ["Hurt - Live at Omaha", recording("Hurt", "live, Omaha")],
+        ["Hurt (Live 1995-2-18)", recording("Hurt", "live, 1995-02-18")],
+        ["Hurt (Demo)", recording("Hurt", "demo")],
     ])("accepts the wanted version of %s", (wanted, found) => {
         expect(isWantedRecording(wanted, found)).toBe(true);
     });
@@ -111,6 +102,26 @@ describe("isWantedRecording", () => {
         ["Hurt (feat. Guest - Live)", recording("Hurt")],
         ["Song (Part 1)", recording("Song (Part 2)")],
         ["÷", recording("×")],
+        // A comment that says more than the title is a doubt.
+        ["Hurt (Live)", recording("Hurt", "live, 1995-02-18: Omaha, NE")],
+        [
+            "Hurt - Live at Omaha",
+            recording("Hurt", "live, 1995-02-18: Omaha, NE"),
+        ],
+        ["Hurt (Live 1995)", recording("Hurt", "live, 1995-02-18: Omaha, NE")],
+        [
+            "Hurt (Live 1995-02-18)",
+            recording("Hurt", "live, 1995-02-18: Omaha, NE"),
+        ],
+        [
+            "Hurt (Live at the Forum, Omaha)",
+            recording("Hurt", "live, 1995-02-18: The Forum, Omaha, NE"),
+        ],
+        ["Hurt (Live 2012)", recording("Hurt", "live, 20/12/1995")],
+        ["Hurt", recording("Hurt", "single - version")],
+        ["Hurt (Live)", recording("Hurt", "live, sped - up")],
+        ["Hurt (Live)", recording("Hurt", "live, take #2")],
+        ["Hurt (Live)", recording("Hurt", "live, re\u2011recorded")],
     ])("rejects another recording for %s", (wanted, found) => {
         expect(isWantedRecording(wanted, found)).toBe(false);
     });

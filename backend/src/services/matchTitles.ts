@@ -12,6 +12,11 @@ const MAX_TITLE_LENGTH = 1024;
 export interface ComparedTitles {
     wanted: string;
     found: string;
+    /** The titles with their versions, but without guests and editions. */
+    wantedText: string;
+    foundText: string;
+    /** Both titles name the same version of the same song. */
+    isSame: boolean;
     /** The titles name different versions, such as a live and a studio one. */
     isOtherVersion: boolean;
 }
@@ -35,6 +40,9 @@ export function compareTitles(
     return {
         wanted: (usesText ? want.text : want.name) || wanted,
         found: (usesText ? other.text : other.name) || found,
+        wantedText: want.text || wanted,
+        foundText: other.text || found,
+        isSame: isSameText && want.isClean === other.isClean,
         isOtherVersion:
             want.isClean !== other.isClean ||
             (!isSameText && songVersionKey(wanted) !== songVersionKey(found)),
