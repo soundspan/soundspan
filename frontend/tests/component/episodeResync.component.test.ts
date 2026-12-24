@@ -19,11 +19,19 @@ const getPodcast = mock.fn(async (_id: string) => {
     return { episodes: [{ id: "one", progress }] };
 });
 mock.module("@/lib/api", { exports: { api: { getPodcast } } });
+mock.module("@/lib/audio-engine/audioPlaybackOrchestratorRuntime", {
+    exports: {
+        audioEngine: { getDuration: () => 1800, getCurrentTime: () => 600 },
+    },
+});
+/** Whether the writer accepts the server state. It refuses during a write. */
+let adoptable = true;
 
 beforeEach(() => {
     getPodcast.mock.resetCalls();
     answer = async () => undefined;
     server = null;
+    adoptable = true;
 });
 
 function episode(id: string, currentTime: number): Podcast {
@@ -88,7 +96,7 @@ async function setup(t: TestContext) {
         submit = useEpisodeResync({
             ...current,
             saveProgress,
-            noteRemoteProgress: () => undefined,
+            adoptRemote: () => adoptable,
             seek,
         });
         return null;
@@ -191,6 +199,17 @@ for (const [name, interrupt] of interruptions) {
         assert.deepEqual(h.seeks, []);
     });
 }
+
+test("keeps its position while a newer save is being sent", async (t) => {
+    const h = await setup(t);
+    server = { currentTime: 1200, isFinished: false };
+    adoptable = false;
+    await show("visible");
+    assert.deepEqual(h.seeks, []);
+    adoptable = true;
+    await show("visible");
+    assert.deepEqual(h.seeks, [1200]);
+});
 
 test("stays silent when the lookup fails", async (t) => {
     const h = await setup(t);

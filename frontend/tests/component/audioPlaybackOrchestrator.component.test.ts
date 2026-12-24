@@ -819,7 +819,7 @@ mock.module("@/lib/audio-playback-context", {
 });
 
 function useWriterControls() {
-    const [saveProgress, noteRemoteProgress] = useProgressWriter(
+    const [saveProgress, adoptRemote] = useProgressWriter(
         {
             currentAudiobook: null,
             playbackType: null,
@@ -828,7 +828,7 @@ function useWriterControls() {
         },
         { setCurrentTime: () => undefined },
     );
-    return { saveProgress, noteRemoteProgress };
+    return { saveProgress, adoptRemote };
 }
 
 mock.module("@/lib/audio-controls-context", {

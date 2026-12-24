@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import {
     ProgressWriter,
     type ProgressSave,
@@ -19,77 +19,159 @@ function save(
         ...change,
     };
 }
+const seek = (currentTime: number) => save(currentTime, { intent: "seek" });
+const finished = save(1800, { isFinished: true });
+const accept = async (): Promise<unknown> => ({ success: true });
 
-function setup() {
-    const writes: number[] = [];
+function rateLimited(retryAfterMs: number) {
+    return async () => {
+        throw Object.assign(new Error("slow down"), {
+            status: 429,
+            retryAfterMs,
+        });
+    };
+}
+
+function setup(t: TestContext) {
+    t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+    const writes: [number, boolean][] = [];
     const signals: AbortSignal[] = [];
-    let reply: () => Promise<unknown> = async () => ({ success: true });
+    let reply = accept;
     const writer = new ProgressWriter({
         current: () => true,
         write: (sent, signal) => {
-            writes.push(sent.currentTime);
+            writes.push([sent.currentTime, sent.isFinished]);
             signals.push(signal);
             return reply();
         },
         saved: () => undefined,
         failed: () => undefined,
         jitter: () => 0,
-        now: () => 0,
+        now: Date.now,
     });
+    const settle = () => new Promise<void>((done) => setImmediate(done));
     return {
         writer,
         writes,
         signals,
         replyWith: (next: typeof reply) => (reply = next),
+        settle,
+        tick: async (ms: number) => {
+            t.mock.timers.tick(ms);
+            await settle();
+        },
     };
 }
 
-const complete = { isFinished: true, intent: "complete" } as const;
-for (const [name, repeat] of [
-    ["seek", save(600, { intent: "seek" })],
-    ["manual completion", save(1800, complete)],
-    ["natural finish", save(1800, { isFinished: true })],
-] as const) {
-    test(`a repeated ${name} is sent again only after a remote change`, async () => {
-        const { writer, writes } = setup();
-        assert.equal(await writer.submit(repeat), true);
-        assert.equal(await writer.submit(repeat), true);
-        assert.equal(writes.length, 1);
-        writer.noteRemoteChange(episode);
-        assert.equal(await writer.submit(repeat), true);
-        assert.equal(await writer.submit(repeat), true);
-        assert.equal(writes.length, 2);
+test("a remote state replaces the last save as the one not to repeat", async (t) => {
+    const { writer, writes } = setup(t);
+    await writer.submit(save(600));
+    assert.equal(writer.adoptRemote(save(570), 600), true);
+    assert.equal(await writer.submit(save(570)), true);
+    assert.equal(writes.length, 1);
+    // Thirty seconds of playback end at the old position.
+    assert.equal(await writer.submit(save(600)), true);
+    assert.equal(writes.length, 2);
+    writer.adoptRemote(save(900), 600);
+    assert.equal(await writer.submit(seek(600)), true);
+    assert.equal(writes.length, 3);
+});
+
+test("a remote state never replaces a write in flight", async (t) => {
+    const { writer, writes, signals, replyWith } = setup(t);
+    const slow = Promise.withResolvers<unknown>();
+    replyWith(() => slow.promise);
+    const result = writer.submit(save(600));
+    assert.equal(writer.adoptRemote(save(900), 600), false);
+    assert.equal(signals[0].aborted, false);
+    // The next save is queued behind the first one and is newer as well.
+    const queued = writer.submit(save(610));
+    assert.equal(writer.adoptRemote(save(900), 600), false);
+    slow.resolve({ success: true });
+    assert.equal(await result, false);
+    assert.equal(await queued, true);
+    assert.deepEqual(writes, [
+        [600, false],
+        [610, false],
+    ]);
+});
+
+test("a remote state cancels a pending retry but keeps the cooldown", async (t) => {
+    const { writer, writes, replyWith, settle, tick } = setup(t);
+    replyWith(rateLimited(30_000));
+    const result = writer.submit(save(600));
+    await settle();
+    replyWith(accept);
+    assert.equal(writer.adoptRemote(save(900), 600), true);
+    assert.equal(await result, false);
+    await tick(10_000);
+    const next = writer.submit(seek(600));
+    await tick(19_999);
+    assert.equal(writes.length, 1);
+    await tick(1);
+    assert.equal(await next, true);
+    await tick(60_000);
+    assert.deepEqual(writes, [
+        [600, false],
+        [600, false],
+    ]);
+});
+
+test("a remote state never bypasses a cooldown beyond the retry budget", async (t) => {
+    const { writer, writes, replyWith, tick } = setup(t);
+    replyWith(rateLimited(120_000));
+    assert.equal(await writer.submit(save(600)), false);
+    replyWith(accept);
+    assert.equal(writer.adoptRemote(save(900), 600), true);
+    assert.equal(await writer.submit(save(930)), false);
+    await tick(120_000);
+    assert.equal(await writer.submit(save(930)), true);
+    assert.equal(writes.length, 2);
+});
+
+for (const known of [true, false]) {
+    const name = known ? "after a save" : "without an earlier save";
+    test(`an idle player never reopens a finished episode ${name}`, async (t) => {
+        const { writer, writes } = setup(t);
+        if (known) await writer.submit(save(600));
+        const before = writes.length;
+        assert.equal(writer.adoptRemote(finished, 600), true);
+        for (const passive of [
+            save(600),
+            save(599.1, { intent: "switch" }),
+            save(1800),
+        ])
+            assert.equal(await writer.submit(passive), false);
+        assert.equal(writes.length, before);
+
+        assert.equal(await writer.submit(save(630)), true);
+        assert.equal(await writer.submit(save(600)), true);
+        assert.deepEqual(writes.slice(before), [
+            [630, false],
+            [600, false],
+        ]);
     });
 }
 
-test("an automatic repeat never overwrites the other device", async () => {
-    const { writer, writes } = setup();
-    await writer.submit(save(600));
-    writer.noteRemoteChange(episode);
-    await writer.submit(save(600));
-    await writer.submit(save(600, { intent: "switch" }));
-    assert.deepEqual(writes, [600]);
+test("a seek to the stale position reopens a finished episode", async (t) => {
+    const { writer, writes } = setup(t);
+    writer.adoptRemote(finished, 600);
+    assert.equal(await writer.submit(seek(600)), true);
+    assert.deepEqual(writes, [[600, false]]);
 });
 
-test("a remote change leaves the write in flight alone and then sends the seek", async () => {
-    const { writer, writes, signals, replyWith } = setup();
-    const slow = Promise.withResolvers<unknown>();
-    replyWith(() => slow.promise);
-    void writer.submit(save(600));
-    writer.noteRemoteChange(episode);
-    const seek = writer.submit(save(600, { intent: "seek" }));
-    assert.deepEqual(writes, [600]);
-    assert.equal(signals[0].aborted, false);
-    replyWith(async () => ({ success: true }));
-    slow.resolve({ success: true });
-    assert.equal(await seek, true);
-    assert.deepEqual(writes, [600, 600]);
+test("only concurrent manual completions share a request", async (t) => {
+    const { writer, writes } = setup(t);
+    const complete = save(1800, { isFinished: true, intent: "complete" });
+    const both = [writer.submit(complete), writer.submit(complete)];
+    assert.deepEqual(await Promise.all(both), [true, true]);
+    assert.equal(writes.length, 1);
+    // The episode may have been replayed on another device since then.
+    assert.equal(await writer.submit(complete), true);
+    assert.equal(writes.length, 2);
 });
 
-test("a remote change to an unknown item is ignored", async () => {
-    const { writer, writes } = setup();
-    writer.noteRemoteChange(episode);
-    await writer.submit(save(600));
-    await writer.submit(save(600, { intent: "seek" }));
-    assert.deepEqual(writes, [600]);
+test("an invalid remote state is refused", (t) => {
+    const { writer } = setup(t);
+    assert.equal(writer.adoptRemote(save(Number.NaN), 600), false);
 });

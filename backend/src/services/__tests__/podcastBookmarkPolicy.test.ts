@@ -62,6 +62,9 @@ describe("isReachable", () => {
     it.each([
         [0, 30, 10, true],
         [0, 30.1, 10, false],
+        [3_008.997, 3_024, 5.001, true],
+        [3_008.996, 3_024, 5.001, false],
+        [3_008.997, 3_024, 5, false],
         [50, 40, 0, true],
         [50, 40, -1, false],
     ])("from %d to %d in %d s is %s", (from, to, elapsed, expected) => {

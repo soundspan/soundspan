@@ -100,7 +100,7 @@ export const AudioPlaybackOrchestrator = memo(
             advanceQueue: next,
             startVibeMode,
             saveProgress,
-            noteRemoteProgress,
+            adoptRemote,
             seek,
             playQueueIndex,
         } = useAudioControls();
@@ -260,7 +260,7 @@ export const AudioPlaybackOrchestrator = memo(
                     episode: playbackType === "podcast" ? currentPodcast : null,
                     isPlaying,
                     saveProgress,
-                    noteRemoteProgress,
+                    adoptRemote,
                     seek,
                 }),
             });

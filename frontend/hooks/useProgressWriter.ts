@@ -88,7 +88,7 @@ function createWriter(saved: (save: ProgressSave) => void) {
 
 /**
  * Share one writer across the account's controls, seeks and engine events.
- * Returns the submit function and one that reports a change by another device.
+ * Returns the submit function and the one that adopts the server's state.
  */
 export function useProgressWriter(state: BookState, clock: PlaybackClock) {
     const latest = useLatestRef({ state, clock });
@@ -117,10 +117,10 @@ export function useProgressWriter(state: BookState, clock: PlaybackClock) {
         },
         [saved],
     );
-    const noteRemote = useCallback(
-        (item: Pick<ProgressSave, "kind" | "id">) =>
-            writer.current?.noteRemoteChange(item),
+    const adoptRemote = useCallback(
+        (...args: Parameters<ProgressWriter["adoptRemote"]>) =>
+            writer.current?.adoptRemote(...args) ?? false,
         [],
     );
-    return [submit, noteRemote] as const;
+    return [submit, adoptRemote] as const;
 }
