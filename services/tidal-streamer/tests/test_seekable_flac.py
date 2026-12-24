@@ -475,23 +475,64 @@ async def test_unsupported_result_keeps_a_layout_from_another_request(
     assert info["flac_layout"] is stored
 
 
+class _TrackedStream(httpx.AsyncByteStream):
+    """An upstream body that stays open until the caller closes it."""
+
+    def __init__(self, data: bytes) -> None:
+        self.data = data
+        self.closed = False
+
+    async def __aiter__(self) -> Any:
+        for start in range(0, len(self.data), 100):
+            yield self.data[start : start + 100]
+
+    async def aclose(self) -> None:
+        self.closed = True
+
+
 @pytest.mark.anyio
-async def test_disconnect_before_the_body_closes_the_upstream(cdn: _Cdn) -> None:
+@pytest.mark.parametrize(("sent_before", "opened"), [(0, 1), (1, 1), (5, 2)])
+async def test_disconnect_closes_every_upstream_response(
+    cdn: _Cdn, sent_before: int, opened: int
+) -> None:
+    """Disconnect at the headers, in the first segment and in the second one.
+
+    Each segment fills four chunks, so its upstream response is still open.
+    """
     import tidal_seekable
 
-    upstream = cdn.client()
-    response = await tidal_seekable.open_seekable_flac(upstream, _info(), "bytes=0-", 42)
-    assert response is not None
+    payloads = [_payload(index * FRAMES_PER_SEGMENT, size=200_000) for index in range(4)]
+    cdn.files.update({f"{CDN}/{i}": _segment(p) for i, p in enumerate(payloads, 1)})
+    info = _info()
+    first = await tidal_seekable.open_seekable_flac(cdn.client(), info, "bytes=0-9", 42)
+    assert first is not None
+    bodies: list[_TrackedStream] = []
+    serve = cdn.handle
 
-    async def disconnected(_message: Any) -> None:
-        raise OSError("client is gone")
+    def tracked(request: httpx.Request) -> httpx.Response:
+        answer = serve(request)
+        bodies.append(_TrackedStream(answer.content))
+        content_range = {"Content-Range": answer.headers["content-range"]}
+        return httpx.Response(answer.status_code, headers=content_range, stream=bodies[-1])
+
+    upstream = httpx.AsyncClient(transport=httpx.MockTransport(tracked))
+    header = info["flac_layout"].header
+    response = await tidal_seekable.open_seekable_flac(upstream, info, f"bytes={len(header)}-", 42)
+    assert response is not None
+    messages: list[Any] = []
+
+    async def send(message: Any) -> None:
+        if len(messages) == sent_before:
+            raise OSError("client is gone")
+        messages.append(message)
 
     async def receive() -> Any:
         return {"type": "http.disconnect"}
 
     scope = {"type": "http", "asgi": {"spec_version": "2.4"}}
     with pytest.raises(ClientDisconnect):
-        await response(scope, receive, disconnected)
+        await response(scope, receive, send)
+    assert [body.closed for body in bodies] == [True] * opened
     assert upstream.is_closed
 
 

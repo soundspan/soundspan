@@ -2,7 +2,8 @@
 
 import asyncio
 import re
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncGenerator, Sequence
+from contextlib import aclosing
 from typing import Any
 
 import httpx
@@ -39,8 +40,8 @@ class SegmentRejectedError(Exception):
 class _OwningResponse(StreamingResponse):
     """A streaming response that closes its upstream resources in every case.
 
-    A client can disconnect before the body starts. The body generator then
-    never runs, so its own cleanup cannot release them.
+    A disconnect can leave the body generator suspended, or not started at all.
+    Its own cleanup then does not run in time to release them.
     """
 
     def __init__(self, *args: Any, resources: Sequence[Any], **kwargs: Any) -> None:
@@ -74,7 +75,7 @@ async def _open_span(client: httpx.AsyncClient, part: FilePart) -> tuple[httpx.R
     raise httpx.HTTPError(f"segment returned HTTP {response.status_code}")
 
 
-async def _read_span(response: httpx.Response, size: int) -> AsyncIterator[bytes]:
+async def _read_span(response: httpx.Response, size: int) -> AsyncGenerator[bytes, None]:
     """Yield at most ``size`` bytes and always close the response."""
     try:
         async for chunk in response.aiter_bytes(chunk_size=65536):
@@ -150,10 +151,10 @@ async def _stream_parts(
     parts: Sequence[bytes | FilePart],
     opened: httpx.Response | None,
     track_id: int,
-) -> AsyncIterator[bytes]:
+) -> AsyncGenerator[bytes, None]:
     """Yield the selected spans in order. ``opened`` serves the first upstream span.
 
-    The response closes the client and the first upstream span.
+    The response closes this generator, the first upstream span and the client.
     """
     try:
         for part in parts:
@@ -162,8 +163,9 @@ async def _stream_parts(
                 continue
             if opened is None:
                 opened, _size = await _open_span(client, part)
-            async for chunk in _read_span(opened, part.size):
-                yield chunk
+            async with aclosing(_read_span(opened, part.size)) as chunks:
+                async for chunk in chunks:
+                    yield chunk
             opened = None
     except (
         httpx.HTTPError,
@@ -222,9 +224,10 @@ async def _respond(
     headers = {"Accept-Ranges": "bytes", "Cache-Control": "no-cache"}
     if selected:
         headers["Content-Range"] = f"bytes {start}-{end - 1}/{layout.size}"
+    body = _stream_parts(client, parts, opened, track_id)
     return _OwningResponse(
-        _stream_parts(client, parts, opened, track_id),
-        resources=[opened, client] if opened else [client],
+        body,
+        resources=[body, opened, client] if opened else [body, client],
         status_code=206 if selected else 200,
         media_type="audio/flac",
         headers=headers,
