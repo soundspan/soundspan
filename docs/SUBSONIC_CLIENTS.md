@@ -6,7 +6,7 @@
 soundspan's mobile story is deliberate: there is no native soundspan app, and none is planned.
 
 - **PWA** for the full soundspan experience: install the web app from your mobile browser for discovery, Vibe, podcasts, audiobooks, admin, and the native player. It can also [save albums for offline playback](USAGE_GUIDE.md#playing-music-without-a-connection) while the app is open.
-- **Subsonic clients** for native ergonomics: background and automatic offline downloads, Android Auto / CarPlay, platform audio integration, and battery-friendly playback through soundspan's OpenSubsonic-compatible `/rest` API.
+- **Subsonic clients** for native ergonomics: music and [subscribed podcasts](#podcasts) with background and automatic offline downloads, Android Auto / CarPlay, platform audio integration, and battery-friendly playback through soundspan's OpenSubsonic-compatible `/rest` API.
 
 Both are first-class. Use the PWA when you want everything soundspan does; use a Subsonic client when you want a native music player.
 
@@ -63,7 +63,7 @@ Verdict legend:
 | Offline cache / downloads (`download`) | Yes | Expected | Expected | Expected | Expected | Expected |
 | Scrobble / now playing | Yes | Verified¹ | Expected | Expected | Expected | Expected |
 | Jukebox control | No (out of scope) | Client N/A | Client N/A | Server gap | Server gap | Server gap |
-| Podcasts over `/rest` | Empty stubs only⁷ | Client N/A | Server gap⁷ | Server gap⁷ | Server gap⁷ | Server gap⁷ |
+| Podcasts (subscribed shows, playback, positions) | Yes⁷ | Client N/A | Expected | Expected | Expected | Expected |
 | Shares | No (product decision pending) | Client N/A | Client N/A | Server gap | Client N/A | Client N/A |
 
 Notes:
@@ -74,9 +74,35 @@ Notes:
 4. Symfonium discovers capabilities via `getOpenSubsonicExtensions`; `indexBasedQueue` is advertised, so capability-driven clients can use the indexed queue endpoints.
 5. Symfonium prefers the structured `getLyricsBySongId` extension when advertised.
 6. DSub2000 and play:Sub apply gain from file tags on cached audio rather than the OpenSubsonic `replayGain` API fields.
-7. soundspan's native podcast domain is not exposed over `/rest`; `getPodcasts`/`getNewestPodcasts` return empty successes so probing clients do not fail. Use the PWA for podcasts.
+7. Subscribe, unsubscribe and refresh in soundspan. How positions sync depends on the client: see [Podcasts](#podcasts).
 
 Client capability columns are compiled from each client's documentation, changelogs, and release notes at the versions listed; re-check them when a client ships a major release.
+
+## Podcasts
+
+Subsonic clients show the podcasts you subscribe to in soundspan. You can browse shows, play, seek and download episodes. The position is shared with the web player.
+
+Subscribe and unsubscribe in soundspan. A client that offers to add, remove or refresh a podcast gets an error.
+
+### Resume in each client
+
+These notes come from the source code of Tempus 4.35.0, DSub2000 5.8.2 and Ultrasonic 4.9.0. The clients have not been tested on a device with soundspan podcasts.
+
+| Client | Saves your position | Resume an episode you started elsewhere | Marks an episode finished |
+| --- | --- | --- | --- |
+| [Tempus](https://github.com/eddyizm/tempus) | Every 15 seconds and on pause | Open it from **Continue listening** on Home | When it plays to the end |
+| DSub2000 | On pause and stop | Open it from the show or from **Bookmarks** | When you pass 84% or the last 10 minutes, if the client knows a saved position |
+| Ultrasonic | Every 30 seconds and on pause, with **Save Bookmark on Pause** on | Open it from **Bookmarks** | At the end, with **Save Bookmark on Pause** and **Scrobble my plays** on |
+
+WARNING: Tempus and Ultrasonic start an episode at the beginning when you open it from the show. soundspan keeps your saved position for the first two minutes. After that, the new position replaces it.
+
+- In Ultrasonic, keep **Clear Bookmark** off. With that setting, a skip also deletes your position.
+- DSub2000 sends nothing for an episode that you play from start to end without a pause. The web player then shows it as not played.
+- When you delete the bookmark of an older episode by hand, soundspan can mark the episode as finished. The request looks the same as the one that DSub2000 sends at the end of an episode.
+- When two devices play the same episode, the last save wins.
+- Positions sync while the client is connected. A client can lose what you play offline.
+- Episodes play in their original format. The bitrate and format settings of the client do not apply.
+- Podcasts do not count as plays and are not scrobbled.
 
 ## Extension roadmap
 
@@ -101,5 +127,5 @@ The exhaustive missing-endpoint catalog, non-goals, and revisit triggers live in
 Re-test per release:
 
 1. `cd backend && npm run test:smoke` with `SMOKE_SUBSONIC_USER`/`SMOKE_SUBSONIC_PASSWORD` runs the health and Subsonic profile checks; `SMOKE_MODE=full` plus `SMOKE_REQUIRE_TRACKS=true` covers the track-dependent surface.
-2. Device passes (upgrade Expected → Verified): connect the real client with an app password and walk browse → search → stream/seek → playlist edit → star → queue restore → lyrics → offline cache. Record client version and date here.
+2. Device passes (upgrade Expected → Verified): connect the real client with an app password and walk browse → search → stream/seek → playlist edit → star → queue restore → lyrics → offline cache → podcast play, seek, stop, resume on the web and finish. Record client version and date here.
 3. `SUBSONIC_TRACE_LOGS=true` prints per-request `/rest` trace lines (endpoint, client `c`, protocol status) without logging secrets — the fastest way to see what a misbehaving client actually sends.

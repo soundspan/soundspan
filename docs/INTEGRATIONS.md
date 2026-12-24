@@ -381,6 +381,8 @@ metadata and playback.
 2. Search the iTunes catalog or add an RSS feed
 3. Subscribe to keep the feed in your library
 
+Subscribed podcasts also appear in [Subsonic clients](SUBSONIC_CLIENTS.md#podcasts), with shared positions.
+
 ## OpenSubsonic API Compatibility
 
 soundspan exposes a Subsonic/OpenSubsonic-compatible `/rest` surface.

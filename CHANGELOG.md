@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Podcasts in Subsonic clients.** Apps such as Tempus, DSub2000 and Ultrasonic show the podcasts you subscribe to in soundspan. Play, seek and download episodes there, and continue in the web player from the same position, or the other way round. Manage subscriptions in soundspan. Podcasts stay out of play history and scrobbles. Each app resumes in its own way: see [Podcasts in Subsonic clients](docs/SUBSONIC_CLIENTS.md#podcasts).
+
 ### Changed
 
 - The audio analyzer and All-in-One images include the license notice of the Essentia MusiCNN models in `/app/licenses/essentia-models`. The models are unchanged and allow non-commercial use only.

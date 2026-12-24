@@ -233,7 +233,7 @@ High-value gaps to revisit first if future compatibility demand appears:
 Current non-goal domains unless product scope changes:
 
 1. Video endpoints (`getVideos`, `getVideoInfo`)
-2. Podcast endpoints (Subsonic-format podcast domain)
+2. Podcast management (`createPodcastChannel`, `deletePodcastChannel`, `deletePodcastEpisode`, `downloadPodcastEpisode`, `refreshPodcasts`)
 3. Chat domain
 4. Jukebox / internet-radio management domain
 5. Subsonic user-administration endpoints (`getUsers`, `createUser`, `updateUser`, `deleteUser`, `changePassword`)
@@ -243,7 +243,7 @@ Current non-goal domains unless product scope changes:
 Promote a deferred gap to in-scope when at least one of these is true:
 
 1. A target real client fails a core workflow due to a specific missing endpoint/domain.
-2. soundspan product scope expands into the corresponding domain (for example podcasts/video/share).
+2. soundspan product scope expands into the corresponding domain (for example video/share).
 3. A deployment/operator requirement explicitly depends on a missing Subsonic/OpenSubsonic contract surface.
 
 ## Implementation Gaps Inside Already-Implemented Endpoints
@@ -257,7 +257,7 @@ Promote a deferred gap to in-scope when at least one of these is true:
 - Classic `getPlayQueue`/`savePlayQueue` use the legacy playback-state device bucket (`deviceId=legacy`). `getPlayQueue.current` is the current protocol song ID, and `savePlayQueue.current` resolves a protocol or raw song ID to its first submitted queue position. A bare in-range integer remains accepted as this server's legacy index form when it does not match a submitted song ID.
 - `getPlayQueueByIndex` returns a `playQueueByIndex` envelope whose `currentIndex` is 0-based into the returned `entry` list. `savePlayQueueByIndex` reads the required `currentIndex` parameter for a non-empty queue and returns Subsonic error 10 when it is missing, negative, non-integral, or outside the submitted `id` list. Calls without `id` clear the queue and omit `currentIndex`. The optional device-bucket `index` still maps `0` to `deviceId=legacy` and `N` to `deviceId=legacy-N`.
 - Queue reads return their required queue object when no playback state exists, with `entry=[]`, `position=0`, the authenticated `username`, the empty snapshot's current server time as the ISO `changed` timestamp, and `changedBy=soundspan`. Empty classic queues omit `current`, and empty index-based queues omit the conditionally required `currentIndex`. Populated responses use the state's ISO `changed` timestamp and the same ownership metadata because playback state does not persist a client name. Reads resolve persisted current state against the unfiltered queue before projecting visible entries. Classic reads omit `current` when that track was filtered. Index-based reads select the nearest following surviving entry, or index `0` when none follows. Both forms reset `position` to `0` when the persisted current track was filtered.
-- `getBookmarks`/`createBookmark`/`deleteBookmark` persist per-user bookmark state keyed by track id, with bookmark positions stored in seconds and returned in protocol milliseconds.
+- `getBookmarks`/`createBookmark`/`deleteBookmark` persist per-user bookmark state keyed by track id, with bookmark positions stored in seconds and returned in protocol milliseconds. For podcast episodes they read and write the podcast progress of the web player instead: see [Podcast episodes](#podcast-episodes).
 - `startScan` is compatibility-throttled with a cooldown window; repeated requests during cooldown return current scan status and do not enqueue new scan jobs.
 - `getIndexes` honors `musicFolderId` filtering and `ifModifiedSince` no-change semantics.
 - `getArtists` honors `musicFolderId` filtering.
@@ -272,15 +272,32 @@ Promote a deferred gap to in-scope when at least one of these is true:
 - `getAlbumInfo2` `notes` currently use mapped library metadata (album title fallback) because soundspan does not maintain dedicated album notes fields.
 - Classic `getArtistInfo` accepts artist, album, or song IDs and resolves album/song inputs to their owning artist. Classic `getAlbumInfo` accepts album or song IDs and resolves songs to their owning album. Raw IDs use the same fallback resolution. The `*Info2` variants retain strict artist-ID and album-ID typing.
 - Local streams, including transcode tiers, are fully materialized to a file before the response starts. The streaming service therefore sends the exact file length. `estimateContentLength=true` does not replace that known value with an estimate, and Range responses continue to use their exact range length. This avoids an inaccurate HTTP message length that could truncate playback or leave a client waiting for bytes that will never arrive.
-- `getPodcasts` / `getNewestPodcasts` are empty-response compatibility stubs: soundspan's native podcast domain is not exposed over `/rest`, and stub responses keep probing clients (Music Assistant) from failing.
+- `getPodcasts` / `getNewestPodcasts` return the authenticated user's subscriptions, and a successful empty response when there are none: see [Podcast episodes](#podcast-episodes).
 - Album payload `created` reports `Album.lastSynced` — the same timestamp `getAlbumList type=newest` orders by — not the release date; `year` carries release metadata.
 - Some optional query keys outside the validated client matrix may still be ignored.
+
+### Podcast episodes
+
+Scope: every podcast request is limited to the shows the authenticated user subscribes to. An episode or show outside them returns error 70, the same as an unknown ID.
+
+- **IDs.** Shows use `pc-` and episodes use `pe-`. `id` and `streamId` of an episode are the same value. A raw ID without a prefix never selects an episode where a song is expected.
+- **`getPodcasts`** accepts `includeEpisodes` (default `true`) and `id`. With `id` it returns all episodes of that show. Without `id` it returns up to the 500 newest episodes per show.
+- **`getNewestPodcasts`** accepts `count` (default 20, limit 500).
+- **Payloads.** Episodes always report `status="completed"`, because the server streams an episode on demand. Descriptions are plain text of up to 1,000 characters. `bookmarkPosition` is present only for an unfinished episode with a saved position.
+- **`stream` and `download`** send the original file, with byte ranges. `maxBitRate`, `format` and `timeOffset` have no effect. An unsatisfiable range returns HTTP 416.
+- **`getCoverArt`** accepts both ID types. An episode without art uses the art of its show.
+- **`getBookmarks`** lists unfinished episodes together with track bookmarks, the most recent change first.
+- **`createBookmark`** saves the position of an episode. It never marks an episode as finished. A save below 2 minutes does not replace a later position. A save for a finished episode opens it again only if the listener had time to play from the start to that position, at up to 3 times speed.
+- **`deleteBookmark`** marks an episode as finished when the saved position is past the finish line, or when enough time has passed to reach it. The finish line is 84% of the episode or 10 minutes before its end, whichever is later. If the duration is unknown, the episode counts as finished. In all other cases the saved position is removed.
+- **`scrobble`** accepts episode IDs, also mixed with songs. Episodes never enter the play history and are never forwarded to Last.fm or ListenBrainz. A submission marks an episode as finished only when its saved position is past the finish line.
+- **`savePlayQueue` and `savePlayQueueByIndex`** save the songs and leave out the episodes. If the current item is an episode, the song that was current before keeps its place when it is still in the queue. Otherwise the next song becomes current. A queue with only episodes leaves the saved queue unchanged.
+- `star`, `setRating`, `getSong`, playlists and search do not accept or return episodes. `getUser` reports `podcastRole=false`, because subscriptions are managed in soundspan.
 
 ## Missing Subsonic/OpenSubsonic API Surface (Exhaustive)
 
 Spec coverage snapshot (current):
 
-- Implemented endpoints: `56` (2 of these are empty-response podcast stubs)
+- Implemented endpoints: `56`
 - Catalog endpoints tracked for compatibility: `84`
 - Missing endpoints: `28`
 
@@ -319,8 +336,7 @@ Spec coverage snapshot (current):
 
 ### Podcast (missing)
 
-`getPodcasts` and `getNewestPodcasts` are implemented as empty-response
-compatibility stubs (see Implementation Gaps above). Still missing:
+`getPodcasts` and `getNewestPodcasts` are implemented (see [Podcast episodes](#podcast-episodes)). Missing:
 
 - `refreshPodcasts`
 - `createPodcastChannel`
@@ -372,7 +388,7 @@ Decision basis:
 
 - We are currently staying on Subsonic/OpenSubsonic feature implementation.
 - Project objective is broad third-party client compatibility for soundspan's music-server use case.
-- This does **not** require implementing every historical Subsonic domain (chat, jukebox, podcasts, videos, admin user provisioning) to deliver project value.
+- This does **not** require implementing every historical Subsonic domain (chat, jukebox, podcast management, videos, admin user provisioning) to deliver project value.
 
 ### Required (P0) to move toward practical client completeness
 
@@ -385,7 +401,7 @@ None in this category remain from the current P0 list.
 ### Not required for soundspan's current Subsonic-track scope (non-goal unless strategy changes)
 
 - Video domain: `getVideos`, `getVideoInfo`
-- Podcast domain endpoints
+- Podcast management endpoints: subscriptions, refresh and server-side downloads are managed in soundspan
 - Jukebox and internet-radio management endpoints
 - Chat endpoints
 - Subsonic user-admin endpoints (`createUser`, `deleteUser`, etc.) where soundspan native auth/admin UI already owns this
