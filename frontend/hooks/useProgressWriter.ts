@@ -86,10 +86,7 @@ function createWriter(saved: (save: ProgressSave) => void) {
     });
 }
 
-/**
- * Share one writer across the account's controls, seeks and engine events.
- * Returns the submit function and the one that adopts the server's state.
- */
+/** Share one writer across the account's controls, seeks and engine events. */
 export function useProgressWriter(state: BookState, clock: PlaybackClock) {
     const latest = useLatestRef({ state, clock });
     const saved = useCallback(
@@ -109,7 +106,7 @@ export function useProgressWriter(state: BookState, clock: PlaybackClock) {
             writer.current = null;
         };
     }, [saved]);
-    const submit = useCallback(
+    return useCallback(
         (save: ProgressSave) => {
             if (disposed.current) return Promise.resolve(false);
             writer.current ??= createWriter(saved);
@@ -117,10 +114,4 @@ export function useProgressWriter(state: BookState, clock: PlaybackClock) {
         },
         [saved],
     );
-    const adoptRemote = useCallback(
-        (...args: Parameters<ProgressWriter["adoptRemote"]>) =>
-            writer.current?.adoptRemote(...args) ?? false,
-        [],
-    );
-    return [submit, adoptRemote] as const;
 }

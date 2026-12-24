@@ -100,8 +100,6 @@ export const AudioPlaybackOrchestrator = memo(
             advanceQueue: next,
             startVibeMode,
             saveProgress,
-            adoptRemote,
-            seek,
             playQueueIndex,
         } = useAudioControls();
         const currentMediaId =
@@ -256,13 +254,7 @@ export const AudioPlaybackOrchestrator = memo(
                 currentAudiobook,
                 currentPodcast,
                 isBuffering,
-                saveProgress: H.useEpisodeResync({
-                    episode: playbackType === "podcast" ? currentPodcast : null,
-                    isPlaying,
-                    saveProgress,
-                    adoptRemote,
-                    seek,
-                }),
+                saveProgress,
             });
         // Refresh event behavior after every render without detaching listeners.
         useLayoutEffect(() => {

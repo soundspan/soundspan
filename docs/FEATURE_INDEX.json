@@ -790,8 +790,6 @@
                     "subsonicPodcastPostgres.integration.test.ts"
                 ],
                 "frontend_component": [
-                    "episodeResync.component.test.ts",
-                    "episodeResyncState.component.test.ts",
                     "usePodcastQuery.component.test.ts"
                 ]
             }

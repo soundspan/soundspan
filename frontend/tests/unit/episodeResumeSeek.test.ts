@@ -3,7 +3,6 @@ import test from "node:test";
 import {
     resolveEpisodeProgressSaveOnSwitch,
     resolveEpisodeStartPosition,
-    resolvePausedEpisodeResync,
 } from "../../lib/audio/episode-resume";
 
 test("starts at the saved progress when the episode is still the active media", () => {
@@ -237,42 +236,3 @@ test("does not save when the composite episode id is malformed", () => {
     });
     assert.equal(result, null);
 });
-
-const paused = {
-    itemId: "p:e1",
-    activeMediaId: "p:e1",
-    isPlaying: false,
-    progress: { currentTime: 900, isFinished: false },
-    duration: 1800,
-    known: { currentTime: 600, isFinished: false },
-};
-const atEnd = { currentTime: 1800, isFinished: true };
-
-for (const [name, change, expected] of [
-    ["advanced elsewhere", {}, { startAt: 900 }],
-    ["rewound elsewhere", { known: { currentTime: 1200 } }, { startAt: 900 }],
-    [
-        "just past the tolerance",
-        { known: { currentTime: 897.9 } },
-        { startAt: 900 },
-    ],
-    ["finished elsewhere", { progress: atEnd }, {}],
-    ["replayed elsewhere", { known: atEnd }, { startAt: 900 }],
-    ["within the tolerance", { known: { currentTime: 898 } }, null],
-    ["still finished", { progress: atEnd, known: atEnd }, null],
-    ["playing here", { isPlaying: true }, null],
-    ["not the active media", { activeMediaId: "p:e2" }, null],
-    ["without saved progress", { progress: null }, null],
-    [
-        "saved without a usable position",
-        { progress: { currentTime: Number.NaN, isFinished: false } },
-        null,
-    ],
-] as const) {
-    test(`resolves a paused episode that is ${name}`, () => {
-        assert.deepEqual(
-            resolvePausedEpisodeResync({ ...paused, ...change }),
-            expected,
-        );
-    });
-}

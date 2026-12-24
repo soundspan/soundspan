@@ -334,10 +334,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
     // currentTimeRef via the bridge below, so the 2,000-line provider body no
     // longer re-renders 4x/second during playback (GH #785).
     const playbackStatus = usePlaybackStatus();
-    const [saveProgress, adoptRemote] = useProgressWriter(
-        state,
-        playbackStatus,
-    );
+    const saveProgress = useProgressWriter(state, playbackStatus);
     const statusRef = useRef(playbackStatus);
     const currentTimeRef = useRef(0);
     // Built lazily in the sync effect below: the react-hooks compiler forbids
@@ -764,10 +761,13 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
                             podcastTitle: item.podcastTitle,
                             coverUrl: item.coverUrl,
                             duration: item.duration,
-                            progress: progress && {
-                                ...progress,
-                                currentTime: start.startAt,
-                            },
+                            progress:
+                                progress && start.startAt > 0
+                                    ? {
+                                          ...progress,
+                                          currentTime: start.startAt,
+                                      }
+                                    : null,
                         });
                         playbackState.setCurrentTime(start.startAt);
                         playbackState.setIsPlaying(play);
@@ -1896,7 +1896,6 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
     const value = useMemo(
         () => ({
             saveProgress,
-            adoptRemote,
             playTrack,
             playTracks,
             playAudiobook,
@@ -1934,7 +1933,6 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
         }),
         [
             saveProgress,
-            adoptRemote,
             playTrack,
             playTracks,
             playAudiobook,
