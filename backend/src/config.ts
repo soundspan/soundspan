@@ -498,9 +498,13 @@ const envSchema = z
         SESSION_SECRET: z
             .string()
             .min(32, "SESSION_SECRET must be at least 32 characters"),
+        // Compose passes an unset variable as "", which means "use SESSION_SECRET".
         JWT_SECRET: z
             .string()
-            .min(32, "JWT_SECRET must be at least 32 characters")
+            .refine(
+                (secret) => secret === "" || secret.length >= 32,
+                "JWT_SECRET must be at least 32 characters",
+            )
             .optional(),
         SETTINGS_ENCRYPTION_KEY: z.string().optional(),
         ENCRYPTION_KEY: z.string().optional(),

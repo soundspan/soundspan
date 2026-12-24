@@ -367,6 +367,8 @@ services:
                     echo "POSTGRES_PASSWORD must not be changeme" >&2
                     exit 1
                 fi
+                # Setting an entrypoint drops the image's default command.
+                [ "$$#" -gt 0 ] || set -- postgres
                 exec docker-entrypoint.sh "$$@"
             - --
         container_name: ${SOUNDSPAN_DB_CONTAINER_NAME:-soundspan_db}
