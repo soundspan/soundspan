@@ -24,6 +24,7 @@ import { api } from "@/lib/api";
 import { useProviderDeviceAuth } from "../../hooks/useProviderDeviceAuth";
 import { tidalQualityOptions } from "./tidalQuality";
 import { useConnectionTest } from "@/features/settings/hooks/useConnectionTest";
+import { useRequestsFeature } from "@/hooks/useMusicRequests";
 import { SavePlaysRow } from "./SavePlaysRow";
 
 interface TidalCardProps {
@@ -404,6 +405,7 @@ const LOSSLESS_QUALITIES: ReadonlyArray<SystemSettings["tidalQuality"]> = [
 
 /** Save finished TIDAL songs, and optionally upgrade YouTube downloads. */
 function SavePlaysPreferences({ settings, onUpdate }: PreferencesProps) {
+    const requests = useRequestsFeature();
     const isLossless = LOSSLESS_QUALITIES.includes(settings.tidalQuality);
     return (
         <>
@@ -413,7 +415,7 @@ function SavePlaysPreferences({ settings, onUpdate }: PreferencesProps) {
                 onChange={(checked) => onUpdate({ saveTidalPlays: checked })}
                 description="When anyone finishes a TIDAL song, download it to everyone's library with this account. Songs the library already has are skipped."
             />
-            {settings.saveTidalPlays && (
+            {settings.saveTidalPlays && !requests.off && (
                 <SettingsRow
                     label="Upgrade songs from YouTube"
                     htmlFor="tidal-upgrade-youtube"

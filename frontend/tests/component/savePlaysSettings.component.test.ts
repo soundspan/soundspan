@@ -125,4 +125,8 @@ test("the toggles are unavailable while music requests are off", async (t) => {
     );
     await view.click("youtube-save-plays");
     assert.deepEqual(view.updates, []);
+
+    const tidal = await mount(t, "tidal", { saveTidalPlays: true });
+    assert.equal(tidal.toggle("tidal-save-plays")?.checked, false);
+    assert.equal(tidal.toggle("tidal-upgrade-youtube") === null, true);
 });
