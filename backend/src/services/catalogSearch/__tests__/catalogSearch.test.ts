@@ -406,6 +406,17 @@ describe("YouTube Music", () => {
         );
         expect(short?.hasMore).toBe(false);
     });
+
+    it("refuses a page that names no artist at all", async () => {
+        mockYouTubeSearch.mockResolvedValue({
+            results: [{ ...song(1), artistName: "Unknown" }],
+        });
+
+        const search = () => searchCatalog(request("youtube"));
+        await expect(search()).rejects.toThrow("no usable row");
+        mockYouTubeSearch.mockResolvedValue({ results: [] });
+        await expect(search()).resolves.toMatchObject({ items: [] });
+    });
 });
 
 describe("caching and time limits", () => {

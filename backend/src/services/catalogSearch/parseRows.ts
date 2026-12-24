@@ -26,16 +26,18 @@ export const optionalCount = z.coerce
     .nullable()
     .catch(null);
 
-/**
- * Keep the rows that match the schema and drop the rest. Throws when no row
- * matches, because a broken reply must not look like an empty one.
- */
+/** Refuse a reply whose rows are all broken. It must not look like an empty one. */
+export function requireUsable<Row>(rows: unknown[], usable: Row[]): Row[] {
+    if (rows.length > 0 && usable.length === 0)
+        throw new Error("The catalog sent no usable row");
+    return usable;
+}
+
+/** Keep the rows that match the schema. Throws when none of them does. */
 export function parseRows<Row>(rows: unknown[], schema: z.ZodType<Row>): Row[] {
     const parsed = rows.flatMap((row) => {
         const result = schema.safeParse(row);
         return result.success ? [result.data] : [];
     });
-    if (rows.length > 0 && parsed.length === 0)
-        throw new Error("The catalog sent no usable row");
-    return parsed;
+    return requireUsable(rows, parsed);
 }

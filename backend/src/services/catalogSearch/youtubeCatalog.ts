@@ -1,5 +1,6 @@
 import { UNNAMED_YOUTUBE_ARTISTS } from "../remoteProviders/youtubeSearchResponse";
 import { ytMusicService } from "../youtubeMusic";
+import { requireUsable } from "./parseRows";
 import type { CatalogPage, CatalogPageRequest, CatalogSong } from "./types";
 
 const YOUTUBE_PAGE_SIZE = 20;
@@ -45,7 +46,7 @@ export async function loadYouTubeSongs({
             youtubeVideoId: song.providerTrackId,
         }));
     return {
-        items,
+        items: requireUsable(rows, items),
         hasMore: rows.length === YOUTUBE_PAGE_SIZE && page < YOUTUBE_MAX_PAGE,
     };
 }
