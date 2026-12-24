@@ -1440,11 +1440,14 @@ describe("scanProcessor runtime behavior", () => {
         const { module, scannerInstances } = loadScanProcessor();
         const paths = ["Artist/Album/01. Song.flac"];
 
-        await module.processScan(createJob({ source: "song-download", paths }));
+        await module.processScan(
+            createJob({ source: "song-download", paths, intoLibrary: true }),
+        );
 
         expect(scannerInstances[0].scanKnownFiles).toHaveBeenCalledWith(
             "/library/music",
             paths,
+            { intoLibrary: true },
         );
         expect(scannerInstances[0].scanLibrary).not.toHaveBeenCalled();
     });

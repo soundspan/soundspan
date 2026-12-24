@@ -25,7 +25,7 @@ import { enqueueAlbumDownloadInBackground } from "../services/albumDownloadQueue
 import {
     MUSIC_REQUEST_ORIGINS,
     withoutListener,
-} from "../services/musicRequestSongs";
+} from "../services/musicRequestOrigin";
 import { enqueueSongDownloadInBackground } from "../services/songDownload/songDownloadQueueService";
 import { logger } from "../utils/logger";
 import {

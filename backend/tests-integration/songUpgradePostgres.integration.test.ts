@@ -24,8 +24,8 @@ jest.mock("../src/services/metadata/albumCoverResolver", () => ({
     resolveAlbumCover: async () => null,
 }));
 
-import { chmod, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { chmod, readFile, rename, rm } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import type { Job } from "bull";
 import type { Client } from "pg";
 import { config } from "../src/config";
@@ -39,7 +39,10 @@ import { saveFinishedPlay } from "../src/services/songSave/saveDecision";
 import { repointTrack } from "../src/services/songUpgrade/trackRepoint";
 import { lookUpLibraryFile } from "../src/services/libraryFile";
 import { prisma } from "../src/utils/db";
-import { processSongDownload } from "../src/workers/processors/songDownloadProcessor";
+import {
+    finalizeSongDownloadFailure,
+    processSongDownload,
+} from "../src/workers/processors/songDownloadProcessor";
 import { processRequestFulfillmentBatch } from "../src/workers/processors/requestFulfillmentProcessor";
 import {
     applyScaleMigrations,
@@ -185,7 +188,10 @@ function replacementTests() {
         });
         expect(mockScanAdd).toHaveBeenCalledWith(
             "scan",
-            expect.objectContaining({ paths: [TIDAL_PATH] }),
+            expect.objectContaining({
+                paths: [TIDAL_PATH],
+                intoLibrary: true,
+            }),
             expect.anything(),
         );
         await processRequestFulfillmentBatch();
@@ -255,7 +261,7 @@ function replacementTests() {
     it("copies the file when the mount refuses a rename", async () => {
         const { jobId, track } = await startUpgrade();
         mockRename.mockImplementation((from, to, rename) =>
-            from.endsWith(YOUTUBE_PATH)
+            dirname(from) !== dirname(to)
                 ? Promise.reject(Object.assign(new Error(), { code: "EXDEV" }))
                 : rename(from, to),
         );
@@ -283,6 +289,89 @@ function replacementTests() {
                     "Replaced the YouTube copy, but its file could not be moved",
             },
         });
+    });
+}
+
+/** Act on the disk just before the old file gets its private name. */
+function beforeClaim(act: () => Promise<unknown>) {
+    mockRename.mockImplementation(async (from, to, move) => {
+        if (from.endsWith(YOUTUBE_PATH)) await act();
+        return move(from, to);
+    });
+}
+
+function swappedFileTests() {
+    const curated = mp3File({ ...SONG, seed: 5 });
+    const visibleFiles = async () =>
+        (await listLibraryFiles()).filter((file) => !file.startsWith("."));
+
+    it("gives a curated file its name back when it arrives at the last moment", async () => {
+        const { jobId } = await startUpgrade();
+        beforeClaim(() => writeLibraryFile(YOUTUBE_PATH, curated));
+        await runJob(jobId);
+        await expect(readLibrary(YOUTUBE_PATH)).resolves.toEqual(curated);
+        await expect(listLibraryFiles()).resolves.toEqual([
+            TIDAL_PATH,
+            YOUTUBE_PATH,
+        ]);
+    });
+
+    it("keeps a curated file on a union mount too", async () => {
+        const { jobId } = await startUpgrade();
+        mockRename.mockImplementation(async (from, to, move) => {
+            if (from.endsWith(YOUTUBE_PATH))
+                await writeLibraryFile(YOUTUBE_PATH, curated);
+            if (dirname(from) !== dirname(to))
+                throw Object.assign(new Error(), { code: "EXDEV" });
+            return move(from, to);
+        });
+        await runJob(jobId);
+        await expect(readLibrary(YOUTUBE_PATH)).resolves.toEqual(curated);
+    });
+
+    it("keeps two curated files when the name is taken again", async () => {
+        const { jobId } = await startUpgrade();
+        const second = mp3File({ ...SONG, seed: 6 });
+        mockRename.mockImplementation(async (from, to, move) => {
+            if (!from.endsWith(YOUTUBE_PATH)) return move(from, to);
+            await writeLibraryFile(YOUTUBE_PATH, curated);
+            await move(from, to);
+            await writeLibraryFile(YOUTUBE_PATH, second);
+        });
+        await runJob(jobId);
+        await expect(readLibrary(YOUTUBE_PATH)).resolves.toEqual(second);
+        const renamed = (await visibleFiles()).find((file) =>
+            file.includes("(soundspan "),
+        );
+        expect(renamed).toMatch(/^The National\/Boxer\/01\. Fake Empire \(/);
+        await expect(readLibrary(renamed!)).resolves.toEqual(curated);
+    });
+
+    it("spares another YouTube recording that took the old path", async () => {
+        const { jobId } = await startUpgrade();
+        const other = mp3File({
+            ...SONG,
+            title: "Another Song",
+            comment: "ytmusic:otherVideo1",
+        });
+        beforeClaim(() => writeLibraryFile(YOUTUBE_PATH, other));
+        await runJob(jobId);
+        await expect(readLibrary(YOUTUBE_PATH)).resolves.toEqual(other);
+    });
+
+    it("puts the YouTube file back when the hidden folder refuses it", async () => {
+        const { jobId } = await startUpgrade();
+        mockRename.mockImplementation((from, to, move) =>
+            dirname(from) !== dirname(to)
+                ? Promise.reject(Object.assign(new Error(), { code: "EACCES" }))
+                : move(from, to),
+        );
+        await runJob(jobId);
+        await expect(listLibraryFiles()).resolves.toEqual([
+            TIDAL_PATH,
+            YOUTUBE_PATH,
+        ]);
+        await expect(readLibrary(YOUTUBE_PATH)).resolves.toEqual(youtubeBytes);
     });
 }
 
@@ -443,10 +532,7 @@ function redeliveryTests() {
         const { jobId, track } = await startUpgrade();
         await failOnce(jobId, mockScanAdd);
         // The state right after the track moved and before its old file did.
-        await writeFile(
-            await writeLibraryFile(YOUTUBE_PATH, youtubeBytes),
-            youtubeBytes,
-        );
+        await writeLibraryFile(YOUTUBE_PATH, youtubeBytes);
         await runJob(jobId);
         await expect(listLibraryFiles()).resolves.toEqual([
             REPLACED_PATH.replace(".mp3", " (1).mp3"),
@@ -458,6 +544,15 @@ function redeliveryTests() {
         ]);
     });
 
+    it("leaves another YouTube download of the song at the old path", async () => {
+        const { jobId } = await startUpgrade();
+        await failOnce(jobId, mockScanAdd);
+        const other = mp3File({ ...SONG, comment: "ytmusic:otherVideo1" });
+        await writeLibraryFile(YOUTUBE_PATH, other);
+        await runJob(jobId);
+        await expect(readLibrary(YOUTUBE_PATH)).resolves.toEqual(other);
+    });
+
     it("leaves a new file at the old path when a repeated attempt runs", async () => {
         const { jobId } = await startUpgrade();
         await failOnce(jobId, mockScanAdd);
@@ -466,6 +561,81 @@ function redeliveryTests() {
         await runJob(jobId);
         await expect(readLibrary(YOUTUBE_PATH)).resolves.toEqual(curated);
         await expect(readLibrary(REPLACED_PATH)).resolves.toEqual(youtubeBytes);
+    });
+
+    /** Leave the disk and the job as a crash right after the claim would. */
+    async function crashAfterClaim(jobId: string, bytes = youtubeBytes) {
+        await failOnce(jobId, mockScanAdd);
+        const claims = (await findJob()).metadata as unknown as {
+            claims: Array<{ path: string }>;
+        };
+        const held = claims.claims[0].path;
+        const root = config.music.musicPath;
+        await rename(join(root, REPLACED_PATH), join(root, held));
+        if (bytes !== youtubeBytes) await writeLibraryFile(held, bytes);
+        return held;
+    }
+
+    it("resumes from the private name after a crash", async () => {
+        const { jobId, track } = await startUpgrade();
+        await crashAfterClaim(jobId);
+        await runJob(jobId);
+        await expectReplaced(track);
+    });
+
+    it("gives a stranger's file its name back after a crash", async () => {
+        const { jobId } = await startUpgrade();
+        const curated = mp3File({ ...SONG, seed: 8 });
+        await crashAfterClaim(jobId, curated);
+        await runJob(jobId);
+        await expect(readLibrary(YOUTUBE_PATH)).resolves.toEqual(curated);
+    });
+
+    it("shows a held file again when the job fails for good", async () => {
+        const { jobId } = await startUpgrade();
+        await crashAfterClaim(jobId);
+        await finalizeSongDownloadFailure(
+            { data: { jobId } } as unknown as Job<unknown>,
+            new Error("lost"),
+        );
+        await expect(readLibrary(YOUTUBE_PATH)).resolves.toEqual(youtubeBytes);
+        await expect(findJob()).resolves.toMatchObject({ status: "failed" });
+    });
+
+    it.each(["hidden folder", "private name"])(
+        "plays the YouTube file again when the new file is gone (%s)",
+        async (place) => {
+            const { jobId, track } = await startUpgrade();
+            if (place === "private name") await crashAfterClaim(jobId);
+            else await failOnce(jobId, mockScanAdd);
+            await rm(join(config.music.musicPath, TIDAL_PATH));
+
+            await expect(runJob(jobId)).rejects.toMatchObject({
+                failure: "The TIDAL file disappeared",
+                retryable: true,
+            });
+            await expectYoutubeCopyKept(track);
+
+            // The next attempt downloads the song again.
+            await runJob(jobId);
+            await expectReplaced(track);
+        },
+    );
+
+    it("keeps both when somebody changed the new file meanwhile", async () => {
+        const { jobId, track } = await startUpgrade();
+        await crashAfterClaim(jobId);
+        const retagged = flacFile({ ...SONG, seed: 3 });
+        await writeLibraryFile(TIDAL_PATH, retagged);
+        await runJob(jobId);
+        await expect(listLibraryFiles()).resolves.toEqual([
+            TIDAL_PATH,
+            YOUTUBE_PATH,
+        ]);
+        await expect(
+            prisma.track.findUnique({ where: { id: track.id } }),
+        ).resolves.toMatchObject({ filePath: TIDAL_PATH });
+        await expect(readLibrary(TIDAL_PATH)).resolves.toEqual(retagged);
     });
 
     it("resumes after a download that was never recorded", async () => {
@@ -519,5 +689,6 @@ describeWithPostgres("replacing YouTube copies on PostgreSQL", () => {
 
     describe("replacement", replacementTests);
     describe("doubtful cases", refusalTests);
+    describe("files that change at the last moment", swappedFileTests);
     describe("repeated attempts", redeliveryTests);
 });

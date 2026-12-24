@@ -89,6 +89,7 @@ describe("processSongDownload", () => {
             "user-1",
             [file.relativePath],
             "song-download",
+            { intoLibrary: true },
         );
         expect(completed).toMatchObject({
             status: "completed",

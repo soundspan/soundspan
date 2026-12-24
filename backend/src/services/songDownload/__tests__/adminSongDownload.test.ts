@@ -127,6 +127,9 @@ describe("retrySongDownload", () => {
         const upgrade = {
             replacesTrackId: "track-1",
             replacesPath: "Artist/Album/01. Song.mp3",
+            replacesIdentity: "ytmusic:dQw4w9WgXcQ",
+            recordingTitle: "Song",
+            recordingDuration: 200,
         };
         await retrySongDownload(
             {

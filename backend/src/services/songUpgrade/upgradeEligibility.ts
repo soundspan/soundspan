@@ -33,7 +33,24 @@ export async function findUpgradeTarget(
 ): Promise<SongUpgradeTarget | null> {
     if (presence.kind !== "one" || !isSameRecording(song, presence.track))
         return null;
+    if (song.duration === null) return null;
     const { id, filePath } = presence.track;
-    const copy = await findYoutubeCopy(config.music.musicPath, filePath);
-    return copy && { replacesTrackId: id, replacesPath: filePath };
+    const recording = {
+        recordingTitle: song.title,
+        recordingDuration: song.duration,
+    };
+    // The database can lag behind the disk, so the file speaks for itself.
+    const copy = await findYoutubeCopy(
+        config.music.musicPath,
+        filePath,
+        recording,
+    );
+    return (
+        copy && {
+            replacesTrackId: id,
+            replacesPath: filePath,
+            replacesIdentity: copy.identity,
+            ...recording,
+        }
+    );
 }

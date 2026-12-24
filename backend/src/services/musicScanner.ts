@@ -237,6 +237,8 @@ interface ScanBatch {
     progress: ScanProgress;
     tracksByPath: ReadonlyMap<string, LocalIdentityTrackRow>;
     needsDiscBackfill: boolean;
+    /** The caller knows that these files belong to the library. */
+    intoLibrary: boolean;
     newTrackPaths: Set<string>;
     albumPromotions: Map<string, Promise<void>>;
     failedPaths: Set<string>;
@@ -246,6 +248,7 @@ interface RecordingPlan {
     observed?: fs.Stats;
     existing?: LocalIdentityTrackRow;
     changed: boolean;
+    intoLibrary?: boolean;
     albumPromotions: Map<string, Promise<void>>;
 }
 
@@ -267,6 +270,7 @@ function createScanBatch(
         musicPath,
         result,
         needsDiscBackfill,
+        intoLibrary: false,
         tracksByPath,
         progress: {
             filesScanned: 0,
@@ -623,11 +627,14 @@ export class MusicScannerService {
             const changed = existing
                 ? recordingChanged(existing, stats)
                 : false;
-            if (existing && !changed && !batch.needsDiscBackfill) return;
+            // A full scan may have filed a library download as a discovery.
+            const mustRead = batch.needsDiscBackfill || batch.intoLibrary;
+            if (existing && !changed && !mustRead) return;
             await this.processAudioFile(file, relativePath, {
                 observed: stats,
                 existing,
                 changed,
+                intoLibrary: batch.intoLibrary,
                 albumPromotions: batch.albumPromotions,
             });
             if (existing) {
@@ -851,6 +858,7 @@ export class MusicScannerService {
     async scanKnownFiles(
         musicPath: string,
         relativePaths: readonly string[],
+        options: { intoLibrary?: boolean } = {},
     ): Promise<ScanResult> {
         const startTime = Date.now();
         const files = resolveKnownFiles(musicPath, relativePaths);
@@ -865,6 +873,7 @@ export class MusicScannerService {
             new Map(existingTracks.map((track) => [track.filePath, track])),
             false,
         );
+        batch.intoLibrary = options.intoLibrary === true;
         await this.scanFiles(batch, await this.keepRegularFiles(batch, files));
         await this.reconcileNewPaths(batch, [...batch.newTrackPaths]);
         await this.finishScan(false);
@@ -1360,15 +1369,13 @@ export class MusicScannerService {
         recording: ScanRecording,
         artist: ScanArtist,
         paths: { relative: string; absolute: string },
-        albumPromotions: Map<string, Promise<void>>,
+        { albumPromotions, intoLibrary }: RecordingPlan,
     ): Promise<string> {
         const { albumMbid, albumTitle, year } = recording;
         const { artistId, artistName } = artist;
-        const isDiscoveryAlbum = await this.isDiscoveryRelease(
-            paths.relative,
-            artist,
-            albumTitle,
-        );
+        const isDiscoveryAlbum =
+            !intoLibrary &&
+            (await this.isDiscoveryRelease(paths.relative, artist, albumTitle));
         const key = albumMbid
             ? `mbid:${albumMbid}`
             : `title:${artistId}:${normalizeForExactKey(albumTitle)}`;
@@ -1411,7 +1418,7 @@ export class MusicScannerService {
         relativePath: string,
         plan: RecordingPlan = { changed: false, albumPromotions: new Map() },
     ): Promise<void> {
-        const { existing, changed, albumPromotions } = plan;
+        const { existing, changed } = plan;
         const existingAudioHash = existing?.audioHash ?? null;
         const computeHash = changed || !existingAudioHash;
         const recording = await readScanRecording(
@@ -1424,7 +1431,7 @@ export class MusicScannerService {
             recording,
             artist,
             { absolute: absolutePath, relative: relativePath },
-            albumPromotions,
+            plan,
         );
         const hash = await scanHash(
             absolutePath,

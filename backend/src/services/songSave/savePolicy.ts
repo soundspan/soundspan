@@ -58,6 +58,7 @@ export type PriorSave = Pick<
 export function priorSaveOutcome(
     requests: readonly PriorSave[],
     now: Date,
+    cooldownsEnabled: boolean,
 ): SongSaveOutcome | null {
     const has = (matches: (request: PriorSave) => boolean) =>
         requests.some(matches);
@@ -71,8 +72,10 @@ export function priorSaveOutcome(
         )
     )
         return "recently_failed";
+    // Turning cooldowns off also ends the ones that are already stored.
     return has(
         ({ status, cooldownUntil }) =>
+            cooldownsEnabled &&
             status === "denied" &&
             cooldownUntil !== null &&
             cooldownUntil > now,

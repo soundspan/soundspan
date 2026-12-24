@@ -25,7 +25,9 @@ export function requestSongScan(
     job: DownloadJob,
     relativePath: string,
 ): Promise<void> {
-    return requestLibraryFileScan(job.userId, [relativePath], "song-download");
+    return requestLibraryFileScan(job.userId, [relativePath], "song-download", {
+        intoLibrary: true,
+    });
 }
 
 /**

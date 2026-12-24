@@ -10,6 +10,7 @@ export type SongDownloadFailure =
     | "The music folder cannot add files safely"
     | "The TIDAL sidecar needs an update"
     | "The YouTube Music sidecar needs an update"
+    | "The TIDAL file disappeared"
     | "Song target is not valid"
     | "Downloaded file is outside the music library";
 

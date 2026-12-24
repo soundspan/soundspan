@@ -1,7 +1,7 @@
 import type { MusicRequest } from "@prisma/client";
 import { recordMusicRequestAction } from "../../metrics";
 import type { RequestFailureCause } from "../../services/notificationService";
-import { isPlayRequest } from "../../services/musicRequestSongs";
+import { isPlayRequest } from "../../services/musicRequestOrigin";
 import { prisma } from "../../utils/db";
 import { logger } from "../../utils/logger";
 import {

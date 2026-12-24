@@ -7,7 +7,10 @@ import {
     markDownloadAttemptStarted,
 } from "../../services/downloadJobStatus";
 import { completeSongDownload } from "../../services/songDownload/songDownloadCompletion";
-import { SongDownloadError } from "../../services/songDownload/songDownloadError";
+import {
+    providerDiagnostic,
+    SongDownloadError,
+} from "../../services/songDownload/songDownloadError";
 import { isSongDownloadQueueOwned } from "../../services/songDownload/songDownloadOwnership";
 import {
     libraryRelativePath,
@@ -21,6 +24,7 @@ import {
 } from "../../services/songDownload/songKey";
 import { downloadSong } from "../../services/songDownload/songProviderDownload";
 import { readUpgradeTarget } from "../../services/songDownload/songUpgradeTarget";
+import { releaseClaims } from "../../services/songUpgrade/retireYoutubeCopy";
 import { runSongUpgrade } from "../../services/songUpgrade/songUpgrade";
 import { prisma } from "../../utils/db";
 import { logger } from "../../utils/logger";
@@ -107,6 +111,19 @@ export async function processSongDownload(job: Job<unknown>): Promise<void> {
     }
 }
 
+/** A failed job must not leave a library file under a private name. */
+async function showHeldFiles(job: DownloadJob): Promise<void> {
+    const target = readUpgradeTarget(job.metadata);
+    if (!target) return;
+    const { musicPath } = config.music;
+    await releaseClaims({ job, target, musicPath }).catch((error: unknown) => {
+        log.error("A held library file could not get its name back", {
+            jobId: job.id,
+            code: providerDiagnostic(error).code,
+        });
+    });
+}
+
 /** Mark the row failed after Bull gives up on its song download. */
 export async function finalizeSongDownloadFailure(
     job: Job<unknown>,
@@ -116,6 +133,7 @@ export async function finalizeSongDownloadFailure(
     if (!payload.success) return;
     const row = await loadActiveSongJob(payload.data.jobId);
     if (!row) return;
+    await showHeldFiles(row);
     await saveSongProgress(
         row,
         { statusText: "Failed" },

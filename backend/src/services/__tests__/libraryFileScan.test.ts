@@ -25,6 +25,13 @@ describe("requestLibraryFileScan", () => {
         );
     });
 
+    it("carries the intent to file songs in the library", async () => {
+        await requestLibraryFileScan(null, ["a.flac"], "song-download", {
+            intoLibrary: true,
+        });
+        expect(mockAdd.mock.calls[0][1]).toMatchObject({ intoLibrary: true });
+    });
+
     it("rejects an empty list instead of queuing a full scan", async () => {
         await expect(
             requestLibraryFileScan(null, [], "song-download"),

@@ -1,4 +1,4 @@
-import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -6,7 +6,12 @@ import {
     flacFile,
     mp3File,
 } from "../../__tests__/support/audioFixtures";
-import { isYoutubeCopy, readSongAudio, readSongIdentities } from "../songAudio";
+import {
+    holdsRecording,
+    readSongAudio,
+    readSongIdentities,
+    youtubeIdentity,
+} from "../songAudio";
 
 const tags: AudioFixture = {
     title: "Song",
@@ -26,11 +31,7 @@ describe("song audio facts", () => {
     async function read(name: string, bytes: Buffer) {
         const absolutePath = join(folder, name);
         await writeFile(absolutePath, bytes);
-        return readSongAudio({
-            absolutePath,
-            relativePath: name,
-            stats: await stat(absolutePath),
-        });
+        return readSongAudio({ absolutePath, relativePath: name });
     }
 
     it("recognizes an MP3 that the YouTube sidecar wrote", async () => {
@@ -38,7 +39,7 @@ describe("song audio facts", () => {
         expect(audio).toMatchObject({ title: "Song", lossless: false });
         expect(Math.round(audio.duration)).toBe(200);
         expect([...audio.identities]).toEqual([tags.comment]);
-        expect(isYoutubeCopy(audio)).toBe(true);
+        expect(youtubeIdentity(audio)).toBe(tags.comment);
     });
 
     it("recognizes a lossless TIDAL file", async () => {
@@ -48,7 +49,7 @@ describe("song audio facts", () => {
         );
         expect(audio).toMatchObject({ lossless: true, duration: 200 });
         expect(audio.identities.has("tidal:42")).toBe(true);
-        expect(isYoutubeCopy(audio)).toBe(false);
+        expect(youtubeIdentity(audio)).toBeNull();
     });
 
     it.each([
@@ -62,10 +63,29 @@ describe("song audio facts", () => {
     ])("does not treat %s as a YouTube copy", async (_case, bytes) => {
         const name = bytes.subarray(0, 4).toString() === "fLaC" ? "f" : "m";
         const extension = name === "f" ? "flac" : "mp3";
-        expect(isYoutubeCopy(await read(`${name}.${extension}`, bytes))).toBe(
-            false,
-        );
+        const audio = await read(`${name}.${extension}`, bytes);
+        expect(youtubeIdentity(audio)).toBeNull();
     });
+
+    it("reads a held file that has no extension", async () => {
+        const audio = await read(".soundspan-held", mp3File(tags));
+        expect(youtubeIdentity(audio)).toBe(tags.comment);
+    });
+
+    it.each([
+        ["Song", 200, true],
+        ["SONG", 202, true],
+        ["Song (Live)", 200, false],
+        ["Song", 210, false],
+    ])(
+        "compares the file with the recording %s of %i seconds: %p",
+        async (recordingTitle, recordingDuration, expected) => {
+            const audio = await read("song.mp3", mp3File(tags));
+            expect(
+                holdsRecording(audio, { recordingTitle, recordingDuration }),
+            ).toBe(expected);
+        },
+    );
 
     // Shapes that music-metadata returns for files written by ffmpeg.
     it.each([
@@ -89,13 +109,13 @@ describe("song audio facts", () => {
         });
         expect(identities.size).toBe(2);
         expect(
-            isYoutubeCopy({
+            youtubeIdentity({
                 title: "Song",
                 duration: 200,
                 lossless: false,
                 formatLabel: "MP3",
                 identities,
             }),
-        ).toBe(false);
+        ).toBeNull();
     });
 });

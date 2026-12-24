@@ -29,6 +29,7 @@ export interface ScanJobData {
     discoveryBatchId?: string; // Optional: Discovery Weekly batch ID
     spotifyImportJobId?: string; // Optional: Spotify Import job ID
     paths?: string[]; // Optional: scan only these 1 to 100 files, relative to the music path
+    intoLibrary?: boolean; // Optional: file the named files in library albums, never as discoveries
 }
 
 /** File counts and errors returned by the library scanner. */
@@ -455,7 +456,9 @@ export async function processScan(
         const result =
             job.data.paths === undefined
                 ? await scanner.scanLibrary(scanPath)
-                : await scanner.scanKnownFiles(scanPath, job.data.paths);
+                : await scanner.scanKnownFiles(scanPath, job.data.paths, {
+                      intoLibrary: job.data.intoLibrary === true,
+                  });
         await job.progress(100);
         jobLog.debug(
             `Scan complete: +${result.tracksAdded} ~${result.tracksUpdated} -${result.tracksRemoved}`,

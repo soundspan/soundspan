@@ -14,12 +14,12 @@ import { ALBUM_DOWNLOAD_QUEUE_OWNER } from "./albumDownloadQueueOwnership";
 import { hasAlbumStop } from "./download/youtubeStopPolicy";
 import { ACTIVE_DOWNLOAD_JOB_STATUSES } from "./downloadJobStatus";
 import {
-    approveSongRequest,
     isPlayRequest,
     isSongRequest,
     type MusicRequestOrigin,
     withoutListener,
-} from "./musicRequestSongs";
+} from "./musicRequestOrigin";
+import { approveSongRequest } from "./musicRequestSongs";
 import {
     buildRequestNotificationMetadata,
     listAdminRecipientIds,
@@ -830,8 +830,13 @@ async function finishApproval(
 ): Promise<ApprovalResult> {
     if (result.kind !== "updated") return result;
     const { request } = result;
-    recordMusicRequestAction("approved");
-    log.info("Music request approved", { requestId: request.id, adminId });
+    const action = request.status === "fulfilled" ? "fulfilled" : "approved";
+    recordMusicRequestAction(action);
+    log.info("Music request approved", {
+        requestId: request.id,
+        adminId,
+        action,
+    });
     if (!isPlayRequest(request)) await bestEffortApprovalNotification(request);
     return result;
 }

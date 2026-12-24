@@ -1,22 +1,44 @@
 import { type LibraryFile, lookUpLibraryFile } from "../libraryFile";
-import { isYoutubeCopy, readSongAudio } from "./songAudio";
+import type { SongUpgradeTarget } from "../songDownload/songUpgradeTarget";
+import {
+    type ExpectedRecording,
+    holdsRecording,
+    readSongAudio,
+    youtubeIdentity,
+} from "./songAudio";
+
+/** A file that soundspan downloaded from YouTube Music. */
+export interface YoutubeCopy {
+    file: LibraryFile;
+    identity: string;
+    formatLabel: string;
+}
 
 /**
- * Find the YouTube copy at a library path. Null when the path is empty, a link
- * or a file that soundspan did not download from YouTube Music. An unreadable
- * file also counts as a stranger's file.
+ * Find the YouTube copy of a recording at a path. Null when the path is empty,
+ * a link, or a file that does not itself prove its origin and recording. An
+ * unreadable file also counts as a stranger's file.
  */
 export async function findYoutubeCopy(
     musicPath: string,
     relativePath: string,
-): Promise<LibraryFile | null> {
+    recording: ExpectedRecording,
+): Promise<YoutubeCopy | null> {
     const lookup = await lookUpLibraryFile(musicPath, relativePath);
     if (lookup.kind !== "file") return null;
-    try {
-        return isYoutubeCopy(await readSongAudio(lookup.file))
-            ? lookup.file
-            : null;
-    } catch {
-        return null;
-    }
+    const audio = await readSongAudio(lookup.file).catch(() => null);
+    const identity = audio && youtubeIdentity(audio);
+    return identity && holdsRecording(audio, recording)
+        ? { file: lookup.file, identity, formatLabel: audio.formatLabel }
+        : null;
+}
+
+/** Find exactly the file that an upgrade was decided for, under any name. */
+export async function findTargetCopy(
+    musicPath: string,
+    relativePath: string,
+    target: SongUpgradeTarget,
+): Promise<YoutubeCopy | null> {
+    const copy = await findYoutubeCopy(musicPath, relativePath, target);
+    return copy?.identity === target.replacesIdentity ? copy : null;
 }

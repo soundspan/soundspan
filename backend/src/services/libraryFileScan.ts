@@ -26,19 +26,27 @@ export function isKnownFilesScan(job: { data?: unknown }): boolean {
 /**
  * Add files that soundspan just wrote to the library. Paths are relative to the
  * music folder. The job shares the scan queue with full scans, so one worker
- * never runs both at once and library maintenance waits for it.
+ * never runs both at once and library maintenance waits for it. With
+ * `intoLibrary` the files belong to the library even when their artist or album
+ * is otherwise known from discovery only.
  */
 export async function requestLibraryFileScan(
     userId: string | null,
     relativePaths: readonly string[],
     source: string,
+    options: { intoLibrary?: boolean } = {},
 ): Promise<void> {
     const paths = parseScanPaths(relativePaths);
     // Import the queue on first use. Importing it opens Redis connections.
     const { scanQueue } = await import("../workers/queues");
     await scanQueue.add(
         "scan",
-        { userId, source, paths },
+        {
+            userId,
+            source,
+            paths,
+            ...(options.intoLibrary ? { intoLibrary: true } : {}),
+        },
         { attempts: 3, backoff: { type: "exponential", delay: 30_000 } },
     );
 }

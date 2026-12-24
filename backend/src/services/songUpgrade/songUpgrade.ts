@@ -16,7 +16,6 @@ import {
 import { SongDownloadError } from "../songDownload/songDownloadError";
 import { readRecordedSongFile, type SongFile } from "../songDownload/songFile";
 import { saveSongProgress } from "../songDownload/songJobProgress";
-import { isSameName } from "../songDownload/songNames";
 import { downloadSong } from "../songDownload/songProviderDownload";
 import {
     readUpgradeTarget,
@@ -25,14 +24,18 @@ import {
 import { findLibraryPresence } from "../songSave/libraryPresence";
 import { toTidalSong } from "../songSave/providerSong";
 import { canKeepReplacedFile } from "./replacedFiles";
-import { retireYoutubeCopy } from "./retireYoutubeCopy";
-import { readSongAudio, type SongAudio } from "./songAudio";
+import {
+    type OldFile,
+    releaseClaims,
+    restoreYoutubeCopy,
+    retireYoutubeCopy,
+} from "./retireYoutubeCopy";
+import { holdsRecording, readSongAudio, type SongAudio } from "./songAudio";
 import { repointTrack } from "./trackRepoint";
 import { allowsUpgrades, findUpgradeTarget } from "./upgradeEligibility";
-import { findYoutubeCopy } from "./youtubeCopy";
+import { findTargetCopy } from "./youtubeCopy";
 
 const log = logger.child("SongUpgrade");
-const MAX_DURATION_DIFFERENCE_SECONDS = 3;
 
 /** One upgrade job and the TIDAL track that it downloads. */
 export interface SongUpgrade {
@@ -42,6 +45,11 @@ export interface SongUpgrade {
 }
 
 const musicPath = () => config.music.musicPath;
+const oldFileOf = ({ job, target }: SongUpgrade): OldFile => ({
+    job,
+    target,
+    musicPath: musicPath(),
+});
 
 async function usesPath(trackId: string, filePath: string): Promise<boolean> {
     const track = await prisma.track.findUnique({
@@ -117,17 +125,16 @@ async function isStillEligible({
     );
     return (
         current?.replacesTrackId === target.replacesTrackId &&
-        current.replacesPath === target.replacesPath
+        current.replacesPath === target.replacesPath &&
+        current.replacesIdentity === target.replacesIdentity
     );
 }
 
 async function canStart(upgrade: SongUpgrade): Promise<boolean> {
     if (!(await isStillEligible(upgrade))) return false;
-    const copy = await findYoutubeCopy(
-        musicPath(),
-        upgrade.target.replacesPath,
-    );
-    return copy !== null && canKeepReplacedFile(musicPath(), copy);
+    const { target } = upgrade;
+    const copy = await findTargetCopy(musicPath(), target.replacesPath, target);
+    return copy !== null && canKeepReplacedFile(musicPath(), copy.file);
 }
 
 /** Null when TIDAL has no lossless stream. Other failures keep their meaning. */
@@ -147,65 +154,77 @@ async function downloadLossless(trackId: number): Promise<SongFile | null> {
     }
 }
 
-function isReplacementAudio(
-    audio: SongAudio,
-    trackId: number,
-    old: { title: string; duration: number },
-): boolean {
-    return (
-        audio.lossless === true &&
-        audio.identities.has(`tidal:${trackId}`) &&
-        // The file's tag names a version, such as "Live", that TIDAL's track
-        // title leaves out.
-        audio.title !== null &&
-        isSameName(audio.title, old.title) &&
-        Math.abs(audio.duration - old.duration) <=
-            MAX_DURATION_DIFFERENCE_SECONDS
-    );
+type Replacement =
+    | { kind: "valid"; file: LibraryFile; audio: SongAudio }
+    /** Missing, a link or unreadable, so the track cannot play it. */
+    | { kind: "gone" }
+    /** A playable file that is not this lossless TIDAL download. */
+    | { kind: "different" };
+
+/** Check the new file on disk, never what the database or the sidecar said. */
+async function readReplacement(
+    { trackId }: SongUpgrade,
+    newPath: string,
+): Promise<Replacement> {
+    const lookup = await lookUpLibraryFile(musicPath(), newPath);
+    if (lookup.kind !== "file") return { kind: "gone" };
+    const audio = await readSongAudio(lookup.file).catch(() => null);
+    if (!audio) return { kind: "gone" };
+    return audio.lossless === true && audio.identities.has(`tidal:${trackId}`)
+        ? { kind: "valid", file: lookup.file, audio }
+        : { kind: "different" };
 }
 
-/** Check the downloaded file itself before anything depends on it. */
-async function readReplacement(
-    { trackId, target }: SongUpgrade,
+/**
+ * The track points at a file that is gone. Give it the YouTube file back if any
+ * attempt still has it, and fail in a way that the queue retries.
+ */
+async function recoverYoutubeCopy(
+    upgrade: SongUpgrade,
     newPath: string,
-): Promise<{ file: LibraryFile; audio: SongAudio } | null> {
-    const lookup = await lookUpLibraryFile(musicPath(), newPath);
-    if (lookup.kind !== "file") return null;
-    if (lookup.file.relativePath === target.replacesPath) return null;
-    const [audio, old] = await Promise.all([
-        readSongAudio(lookup.file).catch(() => null),
-        prisma.track.findUnique({
-            where: { id: target.replacesTrackId },
-            select: { title: true, duration: true },
-        }),
-    ]);
-    return audio && old && isReplacementAudio(audio, trackId, old)
-        ? { file: lookup.file, audio }
-        : null;
+): Promise<never> {
+    const { job, target } = upgrade;
+    const oldPath = await restoreYoutubeCopy(oldFileOf(upgrade));
+    const copy =
+        oldPath && (await findTargetCopy(musicPath(), oldPath, target));
+    if (copy) {
+        const outcome = await repointTrack({
+            trackId: target.replacesTrackId,
+            oldPath: newPath,
+            newFile: copy.file,
+            formatLabel: copy.formatLabel,
+        });
+        await requestSongScan(job, copy.file.relativePath);
+        log.warn("Restored a YouTube copy because its replacement is gone", {
+            jobId: job.id,
+            outcome,
+        });
+    }
+    throw new SongDownloadError("The TIDAL file disappeared", true);
 }
 
 /** The track uses the new file. Hide the old one and index the new one. */
 async function finishReplacement(
-    { job, target }: SongUpgrade,
+    upgrade: SongUpgrade,
     newPath: string,
 ): Promise<void> {
-    const retired = await retireYoutubeCopy(musicPath(), target.replacesPath);
-    if (retired.kind === "moved")
-        await saveSongProgress(job, { replacedFilePath: retired.path });
-    if (retired.kind === "failed")
-        log.error(
-            "A replaced YouTube file could not be moved. Both files stay",
-            {
-                jobId: job.id,
-                code: retired.code,
-            },
-        );
+    const { job } = upgrade;
+    // An interrupted attempt can resume long after its download.
+    const { kind } = await readReplacement(upgrade, newPath);
+    if (kind === "gone") return recoverYoutubeCopy(upgrade, newPath);
+    if (kind === "different") {
+        await releaseClaims(oldFileOf(upgrade));
+        await requestSongScan(job, newPath);
+        return finishSongJob(job, {
+            statusText: "Kept both copies: somebody changed the TIDAL file",
+        });
+    }
+    const hidden = await retireYoutubeCopy(oldFileOf(upgrade));
     await requestSongScan(job, newPath);
     await finishSongJob(job, {
-        statusText:
-            retired.kind === "failed"
-                ? "Replaced the YouTube copy, but its file could not be moved"
-                : "Replaced the YouTube copy",
+        statusText: hidden
+            ? "Replaced the YouTube copy"
+            : "Replaced the YouTube copy, but its file could not be moved",
     });
 }
 
@@ -220,7 +239,13 @@ async function replaceTrackFile(
 ): Promise<void> {
     const { job, target } = upgrade;
     const replacement = await readReplacement(upgrade, newPath);
-    if (!replacement)
+    if (
+        replacement.kind !== "valid" ||
+        newPath === target.replacesPath ||
+        // The file's tag names a version, such as "Live", that TIDAL's track
+        // title leaves out.
+        !holdsRecording(replacement.audio, target)
+    )
         return keepBoth(
             upgrade,
             newPath,
@@ -241,12 +266,20 @@ async function replaceTrackFile(
         : keepBoth(upgrade, newPath, KEEP_BOTH_REASONS[outcome]);
 }
 
+/** A recorded download counts only while its file is still there. */
+async function readUsableReceipt(job: DownloadJob): Promise<SongFile | null> {
+    const file = readRecordedSongFile(job.metadata);
+    if (!file) return null;
+    const { kind } = await lookUpLibraryFile(musicPath(), file.relativePath);
+    return kind === "file" ? file : null;
+}
+
 /** Run or resume one upgrade job. */
 export async function runSongUpgrade(upgrade: SongUpgrade): Promise<void> {
     const { job, trackId } = upgrade;
     const repointed = await findRepointedPath(upgrade);
     if (repointed) return finishReplacement(upgrade, repointed);
-    const recorded = readRecordedSongFile(job.metadata);
+    const recorded = await readUsableReceipt(job);
     if (!recorded && !(await canStart(upgrade)))
         return keepYoutubeCopy(
             upgrade,

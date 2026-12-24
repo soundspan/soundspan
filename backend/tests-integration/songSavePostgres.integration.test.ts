@@ -24,6 +24,7 @@ import {
     listAllRequests,
     listRequestsForUser,
 } from "../src/services/musicRequestService";
+import { MusicScannerService } from "../src/services/musicScanner";
 import { saveFinishedPlay } from "../src/services/songSave/saveDecision";
 import { prisma } from "../src/utils/db";
 import {
@@ -242,6 +243,27 @@ function decisionTests() {
         await expect(saveFinishedPlay(play)).resolves.toMatchObject({
             outcome: "declined",
         });
+        config.requests.deniedCooldownDays = 0;
+        try {
+            await expect(saveFinishedPlay(play)).resolves.toMatchObject({
+                outcome: "saved",
+            });
+        } finally {
+            config.requests.deniedCooldownDays = 30;
+        }
+    });
+
+    it("ignores stored cooldowns once an admin turns cooldowns off", async () => {
+        const cooldownUntil = new Date(Date.now() + 60_000);
+        await seedRequest("denied", { cooldownUntil });
+        config.requests.deniedCooldownDays = 0;
+        try {
+            await expect(outcomeOf(playTidalSong(listener))).resolves.toBe(
+                "saved",
+            );
+        } finally {
+            config.requests.deniedCooldownDays = 30;
+        }
     });
 
     it("counts only this listener's saved plays toward the daily limit", async () => {
@@ -305,6 +327,18 @@ function youtubeTests() {
         });
     });
 
+    it("looks again when only the catalog knows the length", async () => {
+        await writeLibraryFile(
+            "Hits/07.flac",
+            flacFile({ ...SONG, artist: "Various Artists", album: "Hits" }),
+        );
+        await scanEverything();
+        mockGetSong.mockResolvedValueOnce(catalogSong);
+        await expect(
+            outcomeOf(playYoutubeSong(listener, { seconds: 0 })),
+        ).resolves.toBe("in_library");
+    });
+
     it("ignores a pasted video", async () => {
         mockGetSong.mockResolvedValueOnce(null);
         await expect(outcomeOf(playYoutubeSong(listener))).resolves.toBe(
@@ -357,9 +391,34 @@ function libraryTests() {
             "upgrade",
         );
         await expect(prisma.downloadJob.findFirst()).resolves.toMatchObject({
-            metadata: { replacesTrackId: track.id, replacesPath: YOUTUBE_PATH },
+            metadata: {
+                replacesTrackId: track.id,
+                replacesPath: YOUTUBE_PATH,
+                replacesIdentity: YOUTUBE_IDENTITY,
+                recordingTitle: SONG.title,
+                recordingDuration: SONG.seconds,
+            },
         });
     });
+
+    it.each([
+        ["title", { title: "Another Song" }],
+        ["length", { seconds: 90 }],
+    ])(
+        "does not upgrade when the file itself has another %s",
+        async (_field, tags) => {
+            await writeLibraryFile(YOUTUBE_PATH, mp3File(youtubeCopy));
+            await scanEverything();
+            // The scanner has not seen this file yet.
+            await writeLibraryFile(
+                YOUTUBE_PATH,
+                mp3File({ ...youtubeCopy, ...tags }),
+            );
+            await expect(outcomeOf(playTidalSong(listener))).resolves.toBe(
+                "in_library",
+            );
+        },
+    );
 
     it.each([
         ["upgradeYoutubeSongs", false],
@@ -506,43 +565,70 @@ function reviewTests() {
         });
     });
 
-    it("approves a failed song with a new song job that keeps its upgrade", async () => {
-        const upgrade = {
-            replacesTrackId: "track",
-            replacesPath: YOUTUBE_PATH,
-        };
-        const prior = await prisma.downloadJob.create({
-            data: {
-                userId: ADMIN_ID,
-                subject: "Song",
-                type: "track",
-                targetMbid: "tidal:42",
-                status: "failed",
-                metadata: { queuedVia: "song-download-queue", ...upgrade },
-            },
+    /** Fail the listener's request, as an exhausted download does. */
+    async function failRequest(): Promise<string> {
+        const request = await prisma.musicRequest.findFirstOrThrow();
+        await prisma.downloadJob.deleteMany({});
+        await prisma.musicRequest.update({
+            where: { id: request.id },
+            data: { status: "failed" },
         });
-        const request = await seedRequest("failed", {
-            downloadJobId: prior.id,
-        });
+        return request.id;
+    }
 
-        const result = await approveRequest("admin-oldest", request.id);
+    it("approves a failed song that is still missing as a plain download", async () => {
+        await expect(outcomeOf(playTidalSong(listener))).resolves.toBe("saved");
+        const result = await approveRequest(
+            "admin-oldest",
+            await failRequest(),
+        );
 
         if (result.kind !== "updated") throw new Error("Not approved");
         expect(result.dispatch).toEqual({
             type: "track",
             jobId: result.request.downloadJobId,
         });
-        await expect(
-            prisma.downloadJob.findUnique({
-                where: { id: result.request.downloadJobId ?? "" },
-            }),
-        ).resolves.toMatchObject({
+        const job = await prisma.downloadJob.findFirstOrThrow();
+        expect(job).toMatchObject({
             type: "track",
             targetMbid: "tidal:42",
             userId: "admin-oldest",
             cleared: true,
-            metadata: { automatic: true, ...upgrade },
+            metadata: { automatic: true },
         });
+        expect(job.metadata).not.toHaveProperty("replacesTrackId");
+        await expect(prisma.notification.count()).resolves.toBe(0);
+    });
+
+    it("upgrades on approval even if the failed job is gone", async () => {
+        await writeLibraryFile(YOUTUBE_PATH, mp3File(youtubeCopy));
+        await scanEverything();
+        await expect(outcomeOf(playTidalSong(listener))).resolves.toBe(
+            "upgrade",
+        );
+        await approveRequest(ADMIN_ID, await failRequest());
+        await expect(prisma.downloadJob.findFirst()).resolves.toMatchObject({
+            metadata: {
+                replacesPath: YOUTUBE_PATH,
+                replacesIdentity: YOUTUBE_IDENTITY,
+            },
+        });
+    });
+
+    it("fulfills on approval when the library has the song by now", async () => {
+        await expect(outcomeOf(playTidalSong(listener))).resolves.toBe("saved");
+        const id = await failRequest();
+        await writeLibraryFile("a.flac", flacFile(SONG));
+        await scanEverything();
+        // The provider row can be gone as well.
+        await prisma.trackTidal.deleteMany({});
+
+        await expect(approveRequest(ADMIN_ID, id)).resolves.toMatchObject({
+            kind: "updated",
+            request: { status: "fulfilled", reviewedById: ADMIN_ID },
+            dispatch: null,
+        });
+        await expect(prisma.downloadJob.count()).resolves.toBe(0);
         await expect(prisma.notification.count()).resolves.toBe(0);
     });
 
@@ -585,6 +671,55 @@ function reviewTests() {
     });
 }
 
+function discoveryTests() {
+    const path = "The National/Boxer/01. Fake Empire.flac";
+    const scanSong = () =>
+        new MusicScannerService().scanKnownFiles(
+            config.music.musicPath,
+            [path],
+            { intoLibrary: true },
+        );
+
+    async function seedDiscovery(title: string) {
+        await writeLibraryFile(
+            "discovery/The National/01.flac",
+            flacFile({ ...SONG, album: title, title: "Discovered" }),
+        );
+        await scanEverything();
+        await expect(prisma.album.findMany()).resolves.toMatchObject([
+            { title, location: "DISCOVER" },
+        ]);
+        await writeLibraryFile(path, flacFile(SONG));
+    }
+
+    const locationOf = async (title: string) =>
+        (await prisma.album.findFirst({ where: { title } }))?.location;
+
+    it("files a saved song of a discovery-only artist in the library", async () => {
+        await seedDiscovery("Trouble Will Find Me");
+        await scanSong();
+        await expect(locationOf(SONG.album)).resolves.toBe("LIBRARY");
+        await expect(locationOf("Trouble Will Find Me")).resolves.toBe(
+            "DISCOVER",
+        );
+    });
+
+    it("moves an existing discovery album into the library", async () => {
+        await seedDiscovery(SONG.album);
+        await scanSong();
+        await expect(locationOf(SONG.album)).resolves.toBe("LIBRARY");
+    });
+
+    it("corrects a song that a full scan filed as a discovery", async () => {
+        await seedDiscovery("Trouble Will Find Me");
+        await scanEverything();
+        await expect(locationOf(SONG.album)).resolves.toBe("DISCOVER");
+        await scanSong();
+        await scanEverything();
+        await expect(locationOf(SONG.album)).resolves.toBe("LIBRARY");
+    });
+}
+
 describeWithPostgres("saving finished songs on PostgreSQL", () => {
     let admin: Client | undefined;
     let root: string;
@@ -612,4 +747,5 @@ describeWithPostgres("saving finished songs on PostgreSQL", () => {
     describe("YouTube Music", youtubeTests);
     describe("library check", libraryTests);
     describe("requests", reviewTests);
+    describe("discovery", discoveryTests);
 });

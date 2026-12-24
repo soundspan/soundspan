@@ -27,8 +27,8 @@ const LIBRARY_TRACK: Prisma.TrackWhereInput = {
 
 /** A provider song with the keys that link it to library tracks directly. */
 export interface ProviderSong extends SongIdentity {
-    /** Row id in the provider's own track table. */
-    row: { trackTidalId: string } | { trackYtMusicId: string };
+    /** Row id in the provider's own track table. Null when the row is gone. */
+    row: { trackTidalId: string } | { trackYtMusicId: string } | null;
     isrc: string | null;
 }
 
@@ -58,7 +58,9 @@ function toLibrarySong(row: SongRow): LibrarySong[] {
 function linkedTracks(song: ProviderSong): Prisma.TrackWhereInput[] {
     const isrc = song.isrc?.trim();
     return [
-        { mappings: { some: { stale: false, ...song.row } } },
+        ...(song.row
+            ? [{ mappings: { some: { stale: false, ...song.row } } }]
+            : []),
         ...(isrc
             ? [{ isrc: { equals: isrc, mode: "insensitive" as const } }]
             : []),
@@ -86,7 +88,8 @@ function namedTracks(song: ProviderSong): Prisma.TrackWhereInput[] {
     ];
 }
 
-function findSongs(where: Prisma.TrackWhereInput[]) {
+async function findSongs(where: Prisma.TrackWhereInput[]) {
+    if (where.length === 0) return [];
     return prisma.track.findMany({
         where: { AND: [LIBRARY_TRACK, { OR: where }] },
         select: SONG_SELECT,

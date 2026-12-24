@@ -8,14 +8,15 @@ import { getSystemSettings } from "../../utils/systemSettings";
 import { enqueueSongDownloadInBackground } from "../songDownload/songDownloadQueueService";
 import { songKey } from "../songDownload/songKey";
 import { knownName } from "../songDownload/songNames";
-import type { SongUpgradeTarget } from "../songDownload/songUpgradeTarget";
-import {
-    allowsUpgrades,
-    findUpgradeTarget,
-} from "../songUpgrade/upgradeEligibility";
 import { youtubeDownloadService } from "../youtubeDownload";
 import { type FinishedPlay, loadFinishedPlay } from "./finishedPlay";
-import { findLibraryPresence, type ProviderSong } from "./libraryPresence";
+import {
+    checkTidalSong,
+    checkYoutubePresence,
+    type LibraryDecision,
+    type SaveSettings,
+} from "./libraryDecision";
+import type { ProviderSong } from "./libraryPresence";
 import {
     countRecentSaves,
     findSaveOwner,
@@ -25,11 +26,8 @@ import {
 import { canSavePlays, priorSaveOutcome } from "./savePolicy";
 import { createSongSave } from "./saveRequest";
 
-type Settings = Awaited<ReturnType<typeof getSystemSettings>>;
 type PlayedTrack = NonNullable<FinishedPlay["track"]>;
-type Candidate =
-    | { outcome: SongSaveOutcome }
-    | { song: ProviderSong; upgrade: SongUpgradeTarget | null };
+type Candidate = LibraryDecision | { outcome: "not_a_song" };
 
 /** Result of one decision, for metrics. */
 export interface SongSaveResult {
@@ -42,24 +40,17 @@ async function findRefusal(
     { target, rgMbids }: PlayedTrack,
     now: Date,
 ): Promise<SongSaveOutcome | null> {
-    const prior = priorSaveOutcome(await loadPriorSaves(songKey(target)), now);
+    const cooldownsEnabled = config.requests.deniedCooldownDays > 0;
+    const prior = priorSaveOutcome(
+        await loadPriorSaves(songKey(target)),
+        now,
+        cooldownsEnabled,
+    );
     if (prior) return prior;
-    if (await isAlbumDeclined(rgMbids, now)) return "declined";
+    if (cooldownsEnabled && (await isAlbumDeclined(rgMbids, now)))
+        return "declined";
     const recent = await countRecentSaves(userId, now);
     return recent >= config.requests.dailyCapFromPlays ? "daily_cap" : null;
-}
-
-async function checkTidalSong(
-    song: ProviderSong,
-    settings: Settings,
-): Promise<Candidate> {
-    const presence = await findLibraryPresence(song);
-    if (presence.kind === "absent") return { song, upgrade: null };
-    const upgrade =
-        settings && allowsUpgrades(settings)
-            ? await findUpgradeTarget(song, presence)
-            : null;
-    return upgrade ? { song, upgrade } : { outcome: "in_library" };
 }
 
 async function lookUpCatalogSong(
@@ -83,24 +74,18 @@ async function checkYoutubeSong(
     videoId: string,
     played: ProviderSong,
 ): Promise<Candidate> {
-    if ((await findLibraryPresence(played)).kind !== "absent")
-        return { outcome: "in_library" };
+    const presence = await checkYoutubePresence(played);
+    if ("outcome" in presence) return presence;
     const song = await lookUpCatalogSong(videoId, played);
-    if (!song) return { outcome: "not_a_song" };
-    const renamed =
-        song.title !== played.title ||
-        song.artist !== played.artist ||
-        song.album !== played.album;
-    if (renamed && (await findLibraryPresence(song)).kind !== "absent")
-        return { outcome: "in_library" };
-    return { song, upgrade: null };
+    // The catalog can correct the names and the length, so always look again.
+    return song ? checkYoutubePresence(song) : { outcome: "not_a_song" };
 }
 
 async function storeSave(
     userId: string,
     target: PlayedTrack["target"],
     { song, upgrade }: Extract<Candidate, { song: ProviderSong }>,
-    settings: Settings,
+    settings: SaveSettings,
 ): Promise<SongSaveOutcome> {
     const ownerId = await findSaveOwner(settings?.savePlaysAdminId);
     if (!ownerId) return "no_admin";

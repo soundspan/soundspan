@@ -3,22 +3,14 @@
  * soundspan deletes files from it.
  */
 import { randomUUID } from "node:crypto";
-import { constants, promises as fs, type Stats } from "node:fs";
+import { constants, promises as fs } from "node:fs";
 import path from "node:path";
 import type { LibraryFile } from "../libraryFile";
+import { copyVerified, fileErrorCode } from "./privateFiles";
 
 /** Folder below the music folder. The scanner skips it because of the dot. */
 export const REPLACED_FILES_FOLDER = ".soundspan-replaced";
 const MAX_NAME_ATTEMPTS = 1_000;
-
-function hasErrorCode(error: unknown, code: string): boolean {
-    return (
-        typeof error === "object" &&
-        error !== null &&
-        "code" in error &&
-        error.code === code
-    );
-}
 
 /** Create a real folder below the music folder and refuse links on the way. */
 async function ensureRealFolder(
@@ -73,7 +65,7 @@ async function reserveName(wanted: string): Promise<string> {
             await fs.writeFile(candidate, "", { flag: "wx" });
             return candidate;
         } catch (error) {
-            if (!hasErrorCode(error, "EEXIST")) throw error;
+            if (fileErrorCode(error) !== "EEXIST") throw error;
         }
     }
     throw new Error("No free name for a replaced file");
@@ -84,63 +76,18 @@ async function releaseName(reserved: string): Promise<void> {
     if (stats?.isFile() && stats.size === 0) await fs.unlink(reserved);
 }
 
-function isSameFile(first: Stats, second: Stats): boolean {
-    return (
-        first.dev === second.dev &&
-        first.ino === second.ino &&
-        first.size === second.size &&
-        first.mtimeMs === second.mtimeMs
-    );
-}
-
-async function requireUnchanged(file: LibraryFile): Promise<void> {
-    if (!isSameFile(await fs.lstat(file.absolutePath), file.stats))
-        throw new Error("The replaced file changed before its move");
-}
-
-async function syncFile(filePath: string): Promise<void> {
-    const handle = await fs.open(filePath, "r+");
-    try {
-        await handle.sync();
-    } finally {
-        await handle.close();
-    }
-}
-
-/** Union mounts refuse a rename between branches. Copy, prove, then remove. */
-async function copyAcrossBranches(
-    file: LibraryFile,
-    reserved: string,
-): Promise<void> {
-    const partial = path.join(
-        path.dirname(reserved),
-        `.partial-${randomUUID()}`,
-    );
-    try {
-        await fs.copyFile(file.absolutePath, partial, constants.COPYFILE_EXCL);
-        await syncFile(partial);
-        if ((await fs.stat(partial)).size !== file.stats.size)
-            throw new Error("Copy of a replaced file is incomplete");
-        await requireUnchanged(file);
-        await fs.rename(partial, reserved);
-    } catch (error) {
-        await fs.unlink(partial).catch(() => undefined);
-        throw error;
-    }
-    await requireUnchanged(file);
-    await fs.unlink(file.absolutePath);
-}
-
 /**
- * Move one inspected file into the hidden folder under its old relative path.
- * Never overwrites. Returns the new path relative to the music folder. Throws
- * ENOENT when another attempt has already moved the file.
+ * Move a file that is held under a private name into the hidden folder, under
+ * its original relative path. Never overwrites. Returns the new path relative
+ * to the music folder. Throws ENOENT when another attempt has moved the file.
  */
 export async function moveToReplacedFiles(
     musicPath: string,
-    file: LibraryFile,
+    privatePath: string,
+    originalPath: string,
 ): Promise<string> {
-    const relativePath = path.join(REPLACED_FILES_FOLDER, file.relativePath);
+    const held = path.join(musicPath, privatePath);
+    const relativePath = path.join(REPLACED_FILES_FOLDER, originalPath);
     const folder = await ensureRealFolder(
         musicPath,
         path.dirname(relativePath),
@@ -149,10 +96,12 @@ export async function moveToReplacedFiles(
         path.join(folder, path.basename(relativePath)),
     );
     try {
-        await requireUnchanged(file);
-        await fs.rename(file.absolutePath, reserved).catch((error: unknown) => {
-            if (!hasErrorCode(error, "EXDEV")) throw error;
-            return copyAcrossBranches(file, reserved);
+        await fs.rename(held, reserved).catch(async (error: unknown) => {
+            if (fileErrorCode(error) !== "EXDEV") throw error;
+            // Union mounts refuse a rename between branches. The held name is
+            // private, so it goes away only after its content has a copy.
+            await copyVerified(held, reserved);
+            await fs.unlink(held);
         });
     } catch (error) {
         await releaseName(reserved);
