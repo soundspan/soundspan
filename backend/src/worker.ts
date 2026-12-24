@@ -30,6 +30,7 @@ initializeFederationMetrics("worker");
 warnIfLegacyDiscoveryMode("Worker");
 let isShuttingDown = false;
 let workersInitialized = false;
+let isSchemaReady = false;
 let isStartupComplete = false;
 let healthServer: HttpServer | null = null;
 let healthCheckInterval: NodeJS.Timeout | null = null;
@@ -73,6 +74,11 @@ async function sendMetrics(
             "WWW-Authenticate": 'Bearer realm="metrics"',
         });
         res.end(JSON.stringify({ error: "Unauthorized" }));
+        return;
+    }
+    // Some collectors read the database, which can still have the old schema.
+    if (!isSchemaReady) {
+        sendHealth(res, 503);
         return;
     }
     try {
@@ -215,6 +221,7 @@ async function startWorkerRuntime() {
     // Nothing may read the database before its schema matches this build.
     await waitForMigrations(() => isShuttingDown);
     if (isShuttingDown) return;
+    isSchemaReady = true;
     await backfillFederationOutboundTokens();
     await checkRedisConnection();
     if (isSecretsDbOnlyEnabled()) {

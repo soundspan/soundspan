@@ -294,9 +294,24 @@ describe("worker entrypoint behavior", () => {
         const live = createHealthRes();
         runtime.requestHandler()?.({ url: "/health/live" }, live);
         expect(live.writeHead).toHaveBeenCalledWith(200, expect.any(Object));
+        const scrape = async () => {
+            const res = createHealthRes();
+            runtime.requestHandler()?.(
+                {
+                    url: "/metrics",
+                    headers: { authorization: "Bearer metrics-token" },
+                },
+                res,
+            );
+            await waitForResponse(res);
+            return res.writeHead.mock.calls[0]?.[0];
+        };
+        expect(await scrape()).toBe(503);
+        expect(runtime.metricsRegistry.metrics).not.toHaveBeenCalled();
 
         finish();
         await waitForWorkerReadyLog(runtime.logger);
+        expect(await scrape()).toBe(200);
         expect(runtime.initializeMusicConfig).toHaveBeenCalledTimes(1);
         expect(runtime.startWorkers).toHaveBeenCalledTimes(1);
     });

@@ -64,21 +64,32 @@ export async function findPendingMigrations(
     return bundled.filter((name) => !finished.has(name));
 }
 
+interface Wait {
+    reason: string;
+    retryAfterMs: number;
+}
+
 /** Describe why the worker still waits, or return null when it can start. */
-async function describeWait(bundled: string[]): Promise<string | null> {
+async function describeWait(bundled: string[]): Promise<Wait | null> {
     try {
         const pending = await findPendingMigrations(bundled);
-        return pending.length === 0
-            ? null
-            : `${pending.length} database migrations are pending, first ${pending[0]}`;
+        if (pending.length === 0) return null;
+        return {
+            reason: `${pending.length} database migrations are pending, first ${pending[0]}`,
+            retryAfterMs: POLL_INTERVAL_MS,
+        };
     } catch (error) {
         const { name, code } = prismaErrorSummary(error) ?? { name: "Error" };
-        return `the migration history cannot be read (${code ?? name})`;
+        // The database client logs each failure, so retry at the log interval.
+        return {
+            reason: `the migration history cannot be read (${code ?? name})`,
+            retryAfterMs: LOG_INTERVAL_MS,
+        };
     }
 }
 
-function pause(): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
+function pause(delayMs: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, delayMs));
 }
 
 /**
@@ -93,20 +104,20 @@ export async function waitForMigrations(stopped: () => boolean): Promise<void> {
     const startedAt = Date.now();
     let loggedAt: number | null = null;
     while (!stopped()) {
-        const reason = await describeWait(bundled);
+        const wait = await describeWait(bundled);
         const now = Date.now();
-        if (reason === null) {
+        if (wait === null) {
             if (loggedAt !== null) log.info("Database migrations are complete");
             return;
         }
         if (now - startedAt >= WAIT_LIMIT_MS)
             throw new PendingMigrationsError(
-                `The worker cannot start: ${reason}. Check the backend startup log, or run the migrations if you manage them separately.`,
+                `The worker cannot start: ${wait.reason}. Check the backend startup log, or run the migrations if you manage them separately.`,
             );
         if (loggedAt === null || now - loggedAt >= LOG_INTERVAL_MS) {
-            log.info(`Waiting for the backend: ${reason}`);
+            log.info(`Waiting for the backend: ${wait.reason}`);
             loggedAt = now;
         }
-        await pause();
+        await pause(wait.retryAfterMs);
     }
 }

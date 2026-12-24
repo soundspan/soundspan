@@ -81,7 +81,7 @@ describe("waitForMigrations", () => {
     it("waits through a first start and a failed lookup", async () => {
         mockPolls.push("empty", new Error("private-marker"), bundled);
         const wait = waitForMigrations(running);
-        await jest.advanceTimersByTimeAsync(4_000);
+        await jest.advanceTimersByTimeAsync(2_000 + 30_000);
         await wait;
         expect(mockTransaction).toHaveBeenCalledTimes(3);
     });
@@ -119,6 +119,9 @@ describe("waitForMigrations", () => {
         expect(error.message).toContain(cause);
         // The first line and one every 30 seconds, not one for each poll.
         expect(mockLogger.info).toHaveBeenCalledTimes(30);
+        // The database client logs each failure, so failures are also rare.
+        if (state instanceof Error)
+            expect(mockTransaction).toHaveBeenCalledTimes(31);
         expect(
             JSON.stringify(mockLogger.info.mock.calls) + error.message,
         ).not.toContain("private-marker");
