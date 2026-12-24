@@ -555,6 +555,35 @@ test("the next service is asked only for songs that a list still shows", async (
     full.unmount();
 });
 
+test("a miss counts only when a list still shows the song", async () => {
+    let answer = () => {};
+    state.tidalAnswer = new Promise((resolve) => (answer = resolve));
+    const { useSearchTrackMatches } =
+        await import("../../features/search/hooks/useSearchTrackMatches");
+    const targets = [
+        {
+            key: "gone",
+            artist: "Artist",
+            title: "Gone During The Request",
+            services: ["tidal" as const],
+        },
+    ];
+    const List = () => {
+        useSearchTrackMatches(targets);
+        return null;
+    };
+    const show = () => render(React.createElement(List));
+    (await show()).unmount();
+    await React.act(async () => {
+        answer();
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    });
+
+    (await show()).unmount();
+    (await show()).unmount();
+    assert.deepEqual(state.matchRequests, ["tidal", "tidal"]);
+});
+
 test("the preferred service is asked for a song that only the other one listed", async () => {
     state.tidalMatches = [
         {

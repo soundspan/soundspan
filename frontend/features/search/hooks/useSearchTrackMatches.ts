@@ -211,6 +211,8 @@ async function loadMatches(
         userId,
         release,
     );
+    // A song that nobody waits for is asked again when a list shows it.
+    dropUnwanted(open, release);
     const missed = [...open.keys()];
     if (!release([...missed, ...found.map(([key]) => key)])) return;
     // A miss without every service proves nothing. Ask again later for a song
