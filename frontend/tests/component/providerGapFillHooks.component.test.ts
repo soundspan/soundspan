@@ -240,7 +240,7 @@ test("disconnect invalidates the same playlist and keeps the public fallback", a
     searchMatchStore.save([["song", { source: "tidal", tidalTrackId: 11 }]]);
     await React.act(async () => view.read().refresh());
     await until(() => view.read().isMatching);
-    assert.equal(searchMatchStore.read("song"), undefined);
+    assert.equal(searchMatchStore.read("song"), null);
     assert.equal(view.read().tracks[0].tidalTrackId, undefined);
     await React.act(async () => status.resolve(false));
     await view.settled();
