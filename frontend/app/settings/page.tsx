@@ -156,7 +156,7 @@ function PreferenceSections({
                 onLoudnessModeChange={(mode) =>
                     updateUserSettings({ loudnessMode: mode })
                 }
-                tidalShared={sharedAccount}
+                tidalShared={sharedAccount === true}
             />
 
             {/* Integrations (YouTube Music, and TIDAL unless an admin shares it) */}

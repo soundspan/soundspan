@@ -56,6 +56,10 @@ async function readStatus(
     return null;
 }
 
+function sharingMode(status: RemoteProviderStatus | null | undefined) {
+    return status ? status.sharedAccount === true : status;
+}
+
 /** Share a listener's provider status. Public YouTube Music matching needs no personal link. */
 export function useProviderStatus(
     provider: StreamingProvider,
@@ -96,10 +100,9 @@ export function useProviderStatus(
         userId,
         status,
         available,
-        // Keep the mode during a recheck so the settings card does not flash.
-        sharedAccount: !!userId && result.data?.sharedAccount === true,
-        // False until the first answer, including a failed one.
-        hasStatus: !!userId && result.data !== undefined,
+        // The mode stays readable during a recheck. Null means that the check
+        // failed, and undefined that there is no answer yet.
+        sharedAccount: userId ? sharingMode(result.data) : undefined,
         isStatusResolved: !isLoading && (!userId || !checking),
         checkedAt: result.dataUpdatedAt,
     };

@@ -175,10 +175,10 @@ export function tidalBrowse(kind: Kind): RequestHandler {
                     403,
                     "TIDAL integration is not enabled or not available",
                 );
-            if (!(await openTidalListener(userId)))
-                throw new TidalBrowseSessionError(403);
+            const listener = await openTidalListener(userId);
+            if (!listener) throw new TidalBrowseSessionError(403);
             const context = await tidal
-                .getBrowseContext(userId)
+                .getBrowseContext(userId, listener)
                 .catch((error: unknown) => {
                     if (
                         error instanceof BrowseCacheBusy ||

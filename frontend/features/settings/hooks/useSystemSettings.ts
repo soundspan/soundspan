@@ -53,6 +53,18 @@ const defaultSystemSettings: SystemSettings = {
     showVersion: false,
 };
 
+/**
+ * Leave the sharing mode out of a save that does not change it. An older form
+ * must not turn sharing on again after another admin turned it off.
+ */
+function withoutUnchangedSharing(
+    before: SystemSettings,
+    after: SystemSettings,
+): Partial<SystemSettings> {
+    const { tidalStreamingUseInstanceAccount: shared, ...others } = after;
+    return shared === before.tidalStreamingUseInstanceAccount ? others : after;
+}
+
 function tidalAccessChanged(before: SystemSettings, after: SystemSettings) {
     return (
         before.tidalEnabled !== after.tidalEnabled ||
@@ -192,13 +204,12 @@ export function useSystemSettings() {
             setIsSaving(true);
 
             // Save system settings
-            await api.updateSystemSettings(settingsToSave);
-            // The next request can fail. This change is already in effect.
-            const tidalChanged = tidalAccessChanged(
-                originalSettings,
-                settingsToSave,
+            await api.updateSystemSettings(
+                withoutUnchangedSharing(originalSettings, settingsToSave),
             );
-            if (tidalChanged) refreshTidalStatus();
+            // The next request can fail. This change is already in effect.
+            if (tidalAccessChanged(originalSettings, settingsToSave))
+                refreshTidalStatus();
 
             // Also save user cache setting
             await api.updateSettings({
@@ -233,7 +244,9 @@ export function useSystemSettings() {
             ) {
                 changed.push("Audiobookshelf");
             }
-            if (tidalChanged) changed.push("TIDAL");
+            if (originalSettings.tidalEnabled !== settingsToSave.tidalEnabled) {
+                changed.push("TIDAL");
+            }
 
             setChangedServices(changed);
             setOriginalSettings(settingsToSave);

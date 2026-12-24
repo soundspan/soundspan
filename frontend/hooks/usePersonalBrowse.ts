@@ -42,7 +42,7 @@ function usePersonalBrowse<T>(
     enabled = true,
 ) {
     const provider = page[1] === "tidal" ? "tidal" : "youtube";
-    const { userId, available, isStatusResolved } = useProviderStatus(
+    const { userId, status, available, isStatusResolved } = useProviderStatus(
         provider,
         { enabled, requireLink: true },
     );
@@ -59,10 +59,12 @@ function usePersonalBrowse<T>(
                     : queryKeys.browseYtMusicMixes(),
         });
     }, [client, dropped, provider]);
+    // The shared account and a personal link show different pages.
+    const scope = status?.sharedAccount ? { userId, shared: true } : { userId };
     const result = useQuery<T[]>({
         // A confirmed link reuses its pages. This tab cannot see a relink
         // made elsewhere while the link stays confirmed here.
-        queryKey: queryKeys.personalBrowse(page, linked ? { userId } : null),
+        queryKey: queryKeys.personalBrowse(page, linked ? scope : null),
         enabled: linked,
         queryFn: linked
             ? async ({ signal }) => {

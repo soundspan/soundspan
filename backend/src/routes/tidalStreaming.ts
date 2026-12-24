@@ -714,6 +714,7 @@ function requestStream<T>(
                 track.quality ||
                 (await tidalStreamingService.getUserPreferredQuality(
                     track.userId,
+                    listener,
                 ));
             if (!current() || track.signal?.aborted) return null;
             return load(listener, quality, retired);

@@ -10,6 +10,7 @@ after(() => GlobalRegistrator.unregister());
 
 const user = { id: "admin", role: "admin" };
 const refresh = mock.fn();
+const sent: object[] = [];
 let saveCache: () => Promise<unknown> = async () => ({});
 const saved = {
     tidalEnabled: true,
@@ -30,7 +31,9 @@ mock.module("@/lib/api", {
         api: {
             getSystemSettings: async () => saved,
             getSettings: async () => ({ maxCacheSizeMb: 1 }),
-            updateSystemSettings: async () => ({}),
+            updateSystemSettings: async (settings: object) => {
+                sent.push(settings);
+            },
             updateSettings: () => saveCache(),
         },
     },
@@ -61,8 +64,14 @@ test("saving the sharing mode refreshes this browser's TIDAL status", async (t) 
         });
     await save({ showVersion: true });
     assert.equal(refresh.mock.callCount(), 0);
+    // An older form must not undo another admin's change of the mode.
+    assert.equal("tidalStreamingUseInstanceAccount" in sent[0], false);
     await save({ tidalStreamingUseInstanceAccount: true });
     assert.equal(refresh.mock.callCount(), 1);
+    assert.equal(
+        Reflect.get(sent[1], "tidalStreamingUseInstanceAccount"),
+        true,
+    );
     saveCache = async () => {
         throw new Error("offline");
     };

@@ -41,7 +41,6 @@ import {
     tidalStoredCredentials,
 } from "./tidalAuthResponses";
 import {
-    isTidalShared,
     SHARED_TIDAL_LISTENER,
     sharedTidalQuality,
     sharesTidalAccount,
@@ -966,10 +965,13 @@ class TidalStreamingService {
     private static readonly QUALITY_CACHE_TTL_MS =
         config.nodeEnv === "test" ? 0 : 60_000;
 
-    /** Read the TIDAL tier. The shared account follows the listener's Playback quality. */
-    async getUserPreferredQuality(userId: string): Promise<string> {
+    /** Read the TIDAL tier. The shared session follows the listener's Playback quality. */
+    async getUserPreferredQuality(
+        userId: string,
+        listener = userId,
+    ): Promise<string> {
+        const shared = listener === SHARED_TIDAL_LISTENER;
         try {
-            const shared = await isTidalShared();
             const cached = this.qualityCache.get(userId);
             if (cached?.shared === shared && cached.expiresAt > Date.now()) {
                 return cached.quality;
@@ -1085,13 +1087,17 @@ class TidalStreamingService {
         return {
             listener: SHARED_TIDAL_LISTENER,
             scope: state.scope,
-            quality: await this.getUserPreferredQuality(userId),
+            quality: await this.getUserPreferredQuality(
+                userId,
+                SHARED_TIDAL_LISTENER,
+            ),
         };
     }
 
-    /** Identify the listener's cache partition without retaining the stored credential. */
-    async getBrowseContext(userId: string) {
-        if (await isTidalShared()) return this.sharedBrowseContext(userId);
+    /** Identify the session's cache partition without retaining the stored credential. */
+    async getBrowseContext(userId: string, listener = userId) {
+        if (listener === SHARED_TIDAL_LISTENER)
+            return this.sharedBrowseContext(userId);
         const state = await this.personalBrowseState(userId);
         if (!state) return null;
         return {

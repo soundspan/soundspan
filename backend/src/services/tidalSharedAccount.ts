@@ -11,8 +11,13 @@ type SharedAccount = NonNullable<
     Awaited<ReturnType<typeof tidalService.getSharedAccount>>
 >;
 
-/** Compare the sign-in envelope, which a token renewal keeps and a new sign-in replaces. */
-async function isCurrentAccount(account: SharedAccount): Promise<boolean> {
+/** The saved sign-in matches the one this restore used, was replaced, or is not shared. */
+type AccountState = "current" | "replaced" | "ended";
+
+/** A token renewal keeps the sign-in envelope and a new sign-in replaces it. */
+async function checkSavedAccount(
+    account: SharedAccount,
+): Promise<AccountState> {
     const saved = await prisma.systemSettings.findUnique({
         where: { id: "default" },
         select: {
@@ -21,37 +26,15 @@ async function isCurrentAccount(account: SharedAccount): Promise<boolean> {
             tidalRefreshToken: true,
         },
     });
-    return (
-        sharesTidalAccount(saved) &&
-        saved?.tidalUserId === account.userId &&
+    if (!sharesTidalAccount(saved)) return "ended";
+    return saved?.tidalUserId === account.userId &&
         saved.tidalRefreshToken === account.source.tidalRefreshToken
-    );
+        ? "current"
+        : "replaced";
 }
 
-/**
- * Every API process shares this session. Another process can change the
- * sign-in while a restore runs, so check the saved account after the session
- * opens. A change saved after this check clears the session itself.
- */
-async function keepCurrentSession(account: SharedAccount): Promise<boolean> {
-    if (await isCurrentAccount(account).catch(() => false)) return true;
-    await tidalStreamingService.clearAuth(SHARED_TIDAL_LISTENER);
-    return false;
-}
-
-/**
- * Open the shared sidecar session with the admin account. The credentials go
- * only to the sidecar. Callers learn whether the session can serve listeners.
- */
-export async function restoreSharedTidalAccount(
-    current: () => boolean,
-): Promise<boolean> {
-    const account = await tidalService.getSharedAccount();
-    if (!account || !current()) return false;
-    const active = await tidalStreamingService
-        .servesAccount(SHARED_TIDAL_LISTENER, account.userId)
-        .catch(() => false);
-    if (active || !current()) return active && current();
+/** Send the credentials only to the sidecar. Report whether it opened this account. */
+async function openSession(account: SharedAccount): Promise<boolean> {
     const reply = await tidalStreamingService.restoreSession(
         SHARED_TIDAL_LISTENER,
         {
@@ -64,5 +47,36 @@ export async function restoreSharedTidalAccount(
     );
     if (!reply || reply.user_id !== account.userId) return false;
     if (reply.refreshed) await tidalService.saveSharedRefresh(account, reply);
-    return keepCurrentSession(account);
+    return true;
+}
+
+// One retry covers a sign-in that lands during the first restore.
+const MAX_RESTORES = 2;
+
+/**
+ * Open the shared sidecar session with the admin account.
+ *
+ * Every API process shares this session, and another one can change the
+ * sign-in while a restore runs. Check the saved account after the session
+ * opens. If it was replaced, open the new account instead of closing a session
+ * that the other process may have opened already. A change saved after the
+ * check clears the session itself.
+ */
+export async function restoreSharedTidalAccount(
+    current: () => boolean,
+): Promise<boolean> {
+    for (let restore = 0; restore < MAX_RESTORES; restore++) {
+        const account = await tidalService.getSharedAccount();
+        if (!account || !current()) return false;
+        const active = await tidalStreamingService
+            .servesAccount(SHARED_TIDAL_LISTENER, account.userId)
+            .catch(() => false);
+        if (active || !current()) return active && current();
+        if (!(await openSession(account))) return false;
+        const state = await checkSavedAccount(account).catch(() => "ended");
+        if (state === "current") return true;
+        if (state === "ended") break;
+    }
+    await tidalStreamingService.clearAuth(SHARED_TIDAL_LISTENER);
+    return false;
 }

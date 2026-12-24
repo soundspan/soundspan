@@ -140,6 +140,10 @@ const mockResetSharedSession = jest.fn();
 jest.mock("../../services/tidalCredentials", () => ({
     resetSharedTidalSession: mockResetSharedSession,
 }));
+const mockClearTidalAccess = jest.fn();
+jest.mock("../../services/tidalStreaming", () => ({
+    tidalStreamingService: { clearAccessCache: mockClearTidalAccess },
+}));
 
 jest.mock("../../services/notificationService", () => ({
     notificationService: {
@@ -961,6 +965,18 @@ function settingsPersistenceTests() {
             await save({ ...connected, [share]: on }, body);
             expect(mockResetSharedSession).not.toHaveBeenCalled();
         });
+
+        it.each([true, false])(
+            "applies TIDAL being switched to %s at once without sharing",
+            async (tidalEnabled) => {
+                await save(
+                    { ...connected, tidalEnabled: !tidalEnabled },
+                    { tidalEnabled },
+                );
+                expect(mockClearTidalAccess).toHaveBeenCalledTimes(1);
+                expect(mockResetSharedSession).not.toHaveBeenCalled();
+            },
+        );
 
         it("confirms the save when the session cannot restart", async () => {
             mockResetSharedSession.mockRejectedValue(new Error("offline"));

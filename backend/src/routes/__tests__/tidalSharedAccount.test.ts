@@ -429,12 +429,38 @@ describe("shared TIDAL account", () => {
         },
     );
 
+    it("keeps the session of a browse request when sharing starts during it", async () => {
+        linkPersonalAccount("linked");
+        await setSharing(false);
+        await as("linked").status();
+        const users = mockRows.users;
+        mockRows.users = new Map(users);
+        mockRows.users.get = (userId: string) => {
+            mockRows.system.tidalStreamingUseInstanceAccount = true;
+            clearTidalSharingCache();
+            return users.get(userId);
+        };
+        expect((await as("linked").browse()).statusCode).toBe(200);
+        const browsed = mockSidecar.get.mock.calls.filter(([url]) =>
+            url.startsWith("/user/browse/home"),
+        );
+        expect(browsed).toHaveLength(1);
+        expect(browsed[0][0]).toContain("user_id=linked");
+        mockRows.users = new Map();
+    });
+
     it("binds shared browse results to the current admin sign-in", async () => {
-        const before = await tidalStreamingService.getBrowseContext("guest");
+        const before = await tidalStreamingService.getBrowseContext(
+            "guest",
+            SHARED,
+        );
         expect((await as("guest").browse()).statusCode).toBe(200);
         signInAdmin({ account: "second-account" });
         await restartSharedTidalSession();
-        const after = await tidalStreamingService.getBrowseContext("guest");
+        const after = await tidalStreamingService.getBrowseContext(
+            "guest",
+            SHARED,
+        );
         expect(after?.listener).toBe(SHARED);
         expect(after?.scope).not.toBe(before?.scope);
         expect((await as("guest").browse()).statusCode).toBe(200);
@@ -498,22 +524,46 @@ describe("shared TIDAL account", () => {
     });
 
     it.each([null, "renewed-access"])(
-        "removes a session that another server replaced during its restore (%s)",
+        "opens the new account when another server replaces the sign-in during a restore (%s)",
         async (renewed) => {
             refreshedToken = renewed;
             mockSidecar.post.mockImplementationOnce(async (url, body) => {
                 // Another API process saves a new sign-in and clears the session.
                 signInAdmin({ account: "second-account" });
                 sessions.delete(SHARED);
-                return sidecarPost(url, body);
+                const late = await sidecarPost(url, body);
+                refreshedToken = null;
+                return late;
             });
-            expect((await as("guest").status()).body.authenticated).toBe(false);
-            expect(sessions.has(SHARED)).toBe(false);
-            refreshedToken = null;
-            expect((await as("guest").search()).statusCode).toBe(200);
+            expect((await as("guest").status()).body.authenticated).toBe(true);
             expect(sessions.get(SHARED)?.account).toBe("second-account");
         },
     );
+
+    it("keeps a newer session that another server opened during a late restore", async () => {
+        const newer = { account: "second-account", token: "by-other-server" };
+        mockSidecar.post.mockImplementationOnce(async (url, body) => {
+            const late = await sidecarPost(url, body);
+            signInAdmin({ account: "second-account" });
+            sessions.set(SHARED, newer);
+            return late;
+        });
+        expect((await as("guest").status()).body.authenticated).toBe(true);
+        expect(sessions.get(SHARED)).toBe(newer);
+    });
+
+    it("stops after two restores when the sign-in keeps changing", async () => {
+        let account = 0;
+        mockSidecar.post.mockImplementation(async (url, body) => {
+            const reply = await sidecarPost(url, body);
+            if (url.startsWith("/user/auth/restore"))
+                signInAdmin({ account: `account-${++account}` });
+            return reply;
+        });
+        expect((await as("guest").status()).body.authenticated).toBe(false);
+        expect(restores).toHaveLength(2);
+        expect(sessions.has(SHARED)).toBe(false);
+    });
 
     it("does not keep a session that opens after sharing ends elsewhere", async () => {
         mockSidecar.post.mockImplementationOnce(async (url, body) => {
@@ -526,7 +576,7 @@ describe("shared TIDAL account", () => {
 
     it.each([
         ["a download renewed the same sign-in", false, true],
-        ["an admin signed in again", true, false],
+        ["an admin signed in again", true, true],
     ])(
         "handles a renewal that loses the race because %s",
         async (_reason, relinked, authenticated) => {

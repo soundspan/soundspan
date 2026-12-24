@@ -20,14 +20,12 @@ const device = {
 
 const calls: number[] = [];
 let session = 0;
-let sharedAccount = false;
-let hasStatus = true;
+let sharedAccount: boolean | null | undefined = false;
 let reply: unknown;
 let poll: () => Promise<unknown>;
 beforeEach(() => {
     calls.length = 0;
     sharedAccount = false;
-    hasStatus = true;
     reply = device;
     poll = async () => ({ status: "pending", slowDown: true });
 });
@@ -59,7 +57,6 @@ mock.module("@/hooks/useTidalStatus", {
             isStatusResolved: true,
             available: false,
             sharedAccount,
-            hasStatus,
         }),
         useRefreshTidalStatus: () => () => {},
     },
@@ -175,15 +172,26 @@ test("the listener card waits for the first status and then stays through a rech
         await React.act(async () => root.render(element));
         return node.textContent !== "";
     };
-    hasStatus = false;
-    assert.equal(await show(), false);
-    hasStatus = true;
-    assert.equal(await show(), true);
-    hasStatus = false;
-    assert.equal(await show(), true);
-    hasStatus = true;
-    sharedAccount = true;
-    assert.equal(await show(), false);
+    const steps = [
+        ["before the first answer", undefined, false],
+        ["for a personal link", false, true],
+        ["during a recheck", undefined, true],
+        ["after a failed recheck", null, true],
+        ["once shared", true, false],
+        ["during a recheck while shared", undefined, false],
+        ["after a failed recheck while shared", null, false],
+        ["when sharing ends", false, true],
+    ] as const;
+    for (const [step, mode, visible] of steps) {
+        sharedAccount = mode;
+        assert.equal(await show(), visible, step);
+    }
+});
+
+test("the listener card reports a failed first check", async (t) => {
+    sharedAccount = null;
+    const node = await render(t, await card("listener", () => {}));
+    assert.match(node.textContent ?? "", /TIDAL/);
 });
 
 async function sharingToggle(

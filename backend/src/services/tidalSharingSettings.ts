@@ -53,10 +53,16 @@ export async function applyTidalSharingSettings(
     next: SharingUpdate,
 ): Promise<void> {
     if (!previous) return;
+    if (previous.tidalEnabled !== next.tidalEnabled) await clearTidalAccess();
     const shared = sharesTidalAccount(next);
     const moved = shared && previous.tidalCountryCode !== next.tidalCountryCode;
     if (shared === sharesTidalAccount(previous) && !moved) return;
     await restartSharedTidalSession();
+}
+
+async function clearTidalAccess(): Promise<void> {
+    const { tidalStreamingService } = await import("./tidalStreaming");
+    tidalStreamingService.clearAccessCache();
 }
 
 /** Restart the shared session. The settings are already saved, so report a failure in the log only. */
