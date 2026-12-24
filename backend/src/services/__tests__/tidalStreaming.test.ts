@@ -2025,6 +2025,8 @@ describe("tidal streaming service", () => {
             await expect(match("Heroes", live, studio)).resolves.toBe(2);
             await expect(match("Heroes (Live)", studio, live)).resolves.toBe(1);
             await expect(match("Heroes [Live]", studio, live)).resolves.toBe(1);
+            const bracketed = { ...found(4, null), title: "Heroes [Live]" };
+            await expect(match("Heroes", bracketed, studio)).resolves.toBe(2);
         });
 
         it("still accepts a remaster when it is the only copy", async () => {

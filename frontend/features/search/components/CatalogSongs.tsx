@@ -62,6 +62,7 @@ export function CatalogSongs({
     return (
         <>
             <DiscoverTracksList tracks={songs} limit={PREVIEW_ROWS} />
+            {songs.length === 0 && <CatalogStatus pages={pages} />}
             {(songs.length > PREVIEW_ROWS || pages.hasMore) && (
                 <div data-tv-section="search-show-all-songs">
                     <Link

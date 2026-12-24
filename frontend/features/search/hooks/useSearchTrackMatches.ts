@@ -213,13 +213,20 @@ function requestMatches(
         const group = groups.get(services) ?? new Map();
         groups.set(services, group.set(key, target));
     }
-    for (const group of groups.values()) {
-        const open = [...group];
-        for (let start = 0; start < open.length; start += MAX_BATCH) {
-            const batch = open.slice(start, start + MAX_BATCH);
-            void loadMatches(new Map(batch), batch[0][1].services, userId);
-        }
+    for (const group of groups.values()) void loadInBatches([...group], userId);
+}
+
+/** Load one batch after the other. A TV asks for every song in the list. */
+async function loadInBatches(
+    open: [string, SearchMatchTarget][],
+    userId: string,
+): Promise<void> {
+    const release = searchMatchStore.claim(open.map(([key]) => key));
+    for (let start = 0; start < open.length; start += MAX_BATCH) {
+        const batch = open.slice(start, start + MAX_BATCH);
+        await loadMatches(new Map(batch), batch[0][1].services, userId);
     }
+    release();
 }
 
 /**

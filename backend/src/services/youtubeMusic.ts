@@ -822,11 +822,12 @@ class YouTubeMusicService {
             }
         }
 
+        // Titles name a version in brackets, which hasTerm would drop.
+        const [expected, found] = [expectedTitle, candidateTitle].map((title) =>
+            title.replace(/[()[\]]/g, " "),
+        );
         for (const term of YouTubeMusicService.VERSION_MISMATCH_TERMS) {
-            if (
-                !this.hasTerm(expectedTitle, term) &&
-                this.hasTerm(candidateTitle, term)
-            ) {
+            if (this.hasTerm(expected, term) !== this.hasTerm(found, term)) {
                 penalty += 0.08;
             }
         }
