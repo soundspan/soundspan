@@ -1,18 +1,20 @@
 // Labels that providers add to the same recording. Every word must be one of
 // these. Any other word can name a different recording, such as "take 2".
 const EDITION_WORD =
-    /^(?:re|master(?:ed)?|remaster(?:ed)?|deluxe|expanded|anniversary|explicit|clean|album|digital|edition|version|\d{4}|\d+(?:st|nd|rd|th))$/;
+    /^(?:re|master(?:ed)?|remaster(?:ed)?|deluxe|expanded|anniversary|explicit|clean|album|digital(?:ly)?|in|edition|version|\d{4}|\d+(?:st|nd|rd|th))$/;
 const EDITION_NAME =
     /master|deluxe|explicit|clean|album version|(?:anniversary|expanded) (?:edition|version)/;
 // Words that name a different recording, even next to the name of a guest.
 const OTHER_VERSION =
     /\b(?:live|remix|mix|edit|acoustic|demo|instrumental|karaoke|session|unplugged|re-?record(?:ed|ing)|alternat(?:e|ive)|take \d+|outtake|rehearsal|nightcore|dub|vocal|a ?cappella|bootleg|sped[ -]up|slowed|(?:radio|extended|single) version)\b/i;
 // A part of a guest list with such an ending is no name.
-const VERSION_ENDING = /\b(?:version|rework|re-?fix|flip|vip|cut|take)\s*$/i;
+const VERSION_ENDING = /\b(?:version|rework|re-?fix|flip|vip|cut|take)$/i;
 const GUEST = /^(?:feat|ft|featuring)\b/i;
-const PLAIN_GUEST =
-    /(\S)\s+((?:(?:feat|ft)\b\.?|featuring\b)[^()[\]]*?)(?=\s+[-–—]\s|\s*[([]|$)/i;
-const DASH = /\s+[-–—]\s+/;
+const PLAIN_GUEST = /\S (?:feat|ft|featuring)\b/i;
+// Titles have single spaces when these patterns run, so none can run long.
+const DASH = / [-–—] /;
+const LABEL_START = / [-–—] |[([]/;
+const LABELS = /([([][^()[\]]*[)\]]| [-–—] [^()[\]]*)/;
 const FULL_DATE =
     /\b(?:(\d{4})[-./](\d{1,2})[-./](\d{1,2})|(\d{1,2})[-./](\d{1,2})[-./](\d{4}))\b/g;
 
@@ -39,7 +41,7 @@ function isEdition(label: string): boolean {
 function withoutNames(guests: string): string {
     return guests
         .replace(/\blittle mix\b/gi, "")
-        .replace(/^\s*(?:feat|ft|featuring)\b\.?\s+\S+/i, "");
+        .replace(/^(?:feat|ft|featuring)\b\.? \S+/i, "");
 }
 
 /** Split a label at commas and drop its guests and editions. */
@@ -47,9 +49,9 @@ function versionParts(label: string): { kept: string[]; dropped: string[] } {
     const kept: string[] = [];
     const dropped: string[] = [];
     let isAfterGuest = false;
-    for (const part of isEdition(label) ? [label] : label.split(/[,;]/)) {
-        const isGuest = GUEST.test(part.trim());
-        isAfterGuest ||= isGuest;
+    const parts = isEdition(label) ? [label] : label.split(/[,;]/);
+    for (const part of parts.map((text) => text.trim())) {
+        isAfterGuest ||= GUEST.test(part);
         // A list of guests goes on until a part names a version.
         if (isAfterGuest && OTHER_VERSION.test(withoutNames(part))) {
             kept.push(part);
@@ -62,6 +64,20 @@ function versionParts(label: string): { kept: string[]; dropped: string[] } {
         else if (!isAfterGuest || VERSION_ENDING.test(part)) kept.push(part);
     }
     return { kept, dropped };
+}
+
+/** Put a guest credit of the plain text into brackets, up to the next label. */
+function bracketGuest(title: string): string {
+    const found = title.search(PLAIN_GUEST);
+    if (found < 0) return title;
+    const start = found + 2;
+    const rest = title.slice(start);
+    const end = rest.search(LABEL_START);
+    const credit = end < 0 ? rest : rest.slice(0, end);
+    // The credit already stands inside a label.
+    if (/[)\]]/.test(credit)) return title;
+    const labels = end < 0 ? "" : rest.slice(end);
+    return `${title.slice(0, start)}(${credit.trim()})${labels}`;
 }
 
 /**
@@ -79,20 +95,17 @@ export function readSongTitle(title: string): SongTitle {
         isClean ||= dropped.some((part) => /\bclean\b/i.test(part));
         return ` ${kept.join(" ")} `;
     };
-    const [name, ...tails] = title
-        .replace(PLAIN_GUEST, "$1 ($2)")
-        .split(/((?:[([][^()[\]]*[)\]])|\s+[-–—]\s+[^()[\]]*)/);
+    const spaced = title.trim().split(/\s+/).join(" ");
+    const [name, ...tails] = bracketGuest(spaced).split(LABELS);
     const plain = [name];
     const rest = tails.map((part) => {
-        const label = part.match(/^[([](.*)[)\]]$/s)?.[1];
-        if (label !== undefined) return readLabel(label);
-        if (/^\s+[-–—]\s/.test(part))
-            return readLabel(part.replace(/^\s+[-–—]\s+/, ""));
+        if (/^[([]/.test(part)) return readLabel(part.slice(1, -1));
+        if (DASH.test(part.slice(0, 3))) return readLabel(part.slice(3));
         plain.push(part);
         return part;
     });
     return {
-        name: plain.join("").replace(/\s+/g, " ").trim(),
+        name: plain.join("").split(/\s+/).join(" ").trim(),
         text: [name, ...rest].join("").trim(),
         versions,
         isClean,
