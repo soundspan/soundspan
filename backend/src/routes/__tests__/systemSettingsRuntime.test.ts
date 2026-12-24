@@ -978,6 +978,18 @@ function settingsPersistenceTests() {
             },
         );
 
+        it("confirms the save while a slow sidecar still restarts the session", async () => {
+            jest.useFakeTimers();
+            try {
+                mockResetSharedSession.mockReturnValue(new Promise(() => {}));
+                const pending = save(connected, { [share]: true });
+                await jest.advanceTimersByTimeAsync(5_000);
+                expect((await pending).statusCode).toBe(200);
+            } finally {
+                jest.useRealTimers();
+            }
+        });
+
         it("confirms the save when the session cannot restart", async () => {
             mockResetSharedSession.mockRejectedValue(new Error("offline"));
             const res = await save(connected, { [share]: true });

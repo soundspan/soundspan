@@ -1,8 +1,11 @@
 import { prisma } from "../utils/db";
 import { logger } from "../utils/logger";
+import { withTimeout } from "../utils/withTimeout";
 import { sharesTidalAccount, tidalSharingSelect } from "./tidalSharing";
 
 const log = logger.child("TidalSharing");
+// The admin page gives up on a save after 15 seconds.
+const RESTART_WAIT_MS = 5_000;
 
 interface SharingUpdate {
     tidalEnabled?: boolean;
@@ -65,11 +68,20 @@ async function clearTidalAccess(): Promise<void> {
     tidalStreamingService.clearAccessCache();
 }
 
-/** Restart the shared session. The settings are already saved, so report a failure in the log only. */
+/**
+ * Restart the shared session. The settings are already saved, so report a
+ * failure in the log only. Pending shared reads stop at once. A slow sidecar
+ * finishes the restart after the admin gets the reply.
+ */
 export async function restartSharedTidalSession(): Promise<void> {
     try {
         const { resetSharedTidalSession } = await import("./tidalCredentials");
-        await resetSharedTidalSession();
+        await withTimeout(
+            resetSharedTidalSession,
+            RESTART_WAIT_MS,
+            "Shared TIDAL session restart",
+            log,
+        );
     } catch {
         log.warn("Could not restart the shared TIDAL session");
     }
