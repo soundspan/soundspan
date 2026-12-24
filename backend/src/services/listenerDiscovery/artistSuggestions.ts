@@ -171,7 +171,7 @@ async function findCandidates(
     seeds: readonly TasteSeed[],
     profile: TasteProfile,
 ): Promise<{ candidates: SuggestionCandidate[]; shownOn: Map<string, Date> }> {
-    const scored = scoreCandidates(await loadNeighbors(seeds), profile);
+    const scored = scoreCandidates(await loadNeighbors(seeds));
     const [owned, history] = await Promise.all([
         findOwnedKeys(userId, scored),
         prisma.listenerSuggestion.findMany({
@@ -199,6 +199,7 @@ async function findCandidates(
         candidates: selectEligible(
             scored,
             ({ key, mbid }) =>
+                profile.knownKeys.has(key) ||
                 owned.has(key) ||
                 hidden.has(key) ||
                 (mbid !== null && hidden.has(mbid)),
@@ -220,6 +221,23 @@ async function drawToday(
     return drawShelf({ ...found, userId, day, size: SHELF_SIZE });
 }
 
+/** MusicBrainz ids on the shelf that the listener hid since it was drawn. */
+async function findHiddenMbids(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    shelf: readonly SuggestionCandidate[],
+): Promise<Set<string | null>> {
+    const rows = await tx.listenerSuggestion.findMany({
+        where: {
+            userId,
+            hiddenAt: { not: null },
+            artistMbid: { in: shelf.flatMap(({ mbid }) => mbid ?? []) },
+        },
+        select: { artistMbid: true },
+    });
+    return new Set(rows.map((row) => row.artistMbid));
+}
+
 /**
  * Write the shelf unless one for this day or a later day exists. A draw that
  * started before midnight must not take rows from the next shelf.
@@ -239,7 +257,9 @@ async function storeShelf(
             where: { userId, shelfDay: { gte: day } },
         });
         if (stored > 0) return;
-        for (const [position, candidate] of shelf.entries()) {
+        const hidden = await findHiddenMbids(tx, userId, shelf);
+        const allowed = shelf.filter(({ mbid }) => !hidden.has(mbid));
+        for (const [position, candidate] of allowed.entries()) {
             const row = {
                 artistName: candidate.name,
                 artistMbid: candidate.mbid,
@@ -358,17 +378,28 @@ export async function setSuggestionHidden(
     id: string,
     hidden: boolean,
 ): Promise<boolean> {
-    const row = await prisma.listenerSuggestion.findFirst({
-        where: { id, userId },
-        select: { artistMbid: true },
+    return prisma.$transaction(async (tx) => {
+        // A draw must see the change or finish before it.
+        await acquireUserScopedLock(
+            tx,
+            USER_LOCK_NAMESPACES.suggestionShelf,
+            userId,
+        );
+        const row = await tx.listenerSuggestion.findFirst({
+            where: { id, userId },
+            select: { artistMbid: true },
+        });
+        if (!row) return false;
+        const { artistMbid } = row;
+        await tx.listenerSuggestion.updateMany({
+            where: {
+                userId,
+                OR: [{ id }, ...(artistMbid ? [{ artistMbid }] : [])],
+            },
+            data: { hiddenAt: hidden ? new Date() : null },
+        });
+        return true;
     });
-    if (!row) return false;
-    const sameArtist = row.artistMbid ? [{ artistMbid: row.artistMbid }] : [];
-    await prisma.listenerSuggestion.updateMany({
-        where: { userId, OR: [{ id }, ...sameArtist] },
-        data: { hiddenAt: hidden ? new Date() : null },
-    });
-    return true;
 }
 
 /** Look up the picture of one of the listener's own suggestions. */

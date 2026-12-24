@@ -7,7 +7,6 @@ import { createSeededRng, getSeededRandom } from "../artistSlotAllocation";
 import {
     artistKey,
     type SeedOrigin,
-    type TasteProfile,
     type TasteSeed,
 } from "../listenerTaste/tasteProfilePolicy";
 
@@ -66,12 +65,11 @@ export function parseSimilarArtists(value: unknown): SimilarArtistEntry[] {
 }
 
 /**
- * Score every similar artist that the listener does not know yet. An artist
- * near several seeds gains from each. The strongest seed names the reason.
+ * Score every similar artist, known ones included. An artist near several seeds
+ * gains from each. The strongest seed names the reason.
  */
 export function scoreCandidates(
     neighbors: readonly SeedNeighbors[],
-    { knownKeys }: Pick<TasteProfile, "knownKeys">,
 ): SuggestionCandidate[] {
     const candidates = new Map<
         string,
@@ -81,7 +79,7 @@ export function scoreCandidates(
         const seedWeight = Math.pow(seed.weight, SEED_WEIGHT_EXPONENT);
         for (const { name, mbid, match } of similar) {
             const key = artistKey(name);
-            if (!key || knownKeys.has(key)) continue;
+            if (!key) continue;
             const gain = match * seedWeight;
             const known = candidates.get(key);
             const leads = !known || gain > known.strongest;

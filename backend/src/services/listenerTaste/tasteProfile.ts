@@ -43,12 +43,20 @@ const trackArtistSelect = {
     select: { album: { select: { artist: artistSelect } } },
 } satisfies Prisma.TrackDefaultArgs;
 const remoteArtistSelect = {
-    select: { artist: true, artistEntity: artistSelect },
+    select: {
+        artist: true,
+        artistEntity: artistSelect,
+        albumEntity: { select: { artist: artistSelect } },
+    },
 } as const;
 
 type ArtistRow = { id: string; name: string };
 type TrackRow = { album: { artist: ArtistRow } } | null;
-type RemoteRow = { artist: string; artistEntity: ArtistRow | null } | null;
+type RemoteRow = {
+    artist: string;
+    artistEntity: ArtistRow | null;
+    albumEntity: { artist: ArtistRow } | null;
+} | null;
 
 const toSignal = (
     artist: ArtistRow,
@@ -62,7 +70,8 @@ function toRemoteSignal(
     origin: SeedOrigin,
 ): TasteSignal | null {
     if (!row) return null;
-    if (row.artistEntity) return toSignal(row.artistEntity, weight, origin);
+    const artist = row.artistEntity ?? row.albumEntity?.artist;
+    if (artist) return toSignal(artist, weight, origin);
     return { name: extractPrimaryArtist(row.artist), weight, origin };
 }
 

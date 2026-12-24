@@ -338,6 +338,34 @@ function testHiding() {
         expect(await names("alice", TOMORROW)).toEqual([]);
     });
 
+    it("keeps a new spelling off a shelf drawn while its artist is hidden", async () => {
+        const mbid = "0383dadf-2a4e-4d10-a46a-e9e041da8eb3";
+        const setSimilar = (name: string) =>
+            prisma.artist.update({
+                where: { id: "air" },
+                data: {
+                    similarArtistsJson: [
+                        { name, mbid, match: 1 },
+                        { name: "Other", mbid: null, match: 1 },
+                    ],
+                },
+            });
+        await setSimilar("Prince");
+        const shelf = await listArtistSuggestions("alice", 20, NOW);
+        const prince = shelf.find(({ name }) => name === "Prince")!;
+        await setSimilar("The Artist");
+        const profile = await loadTasteProfile("alice", TOMORROW);
+        const original = prisma.$transaction.bind(prisma);
+        const spy = jest.spyOn(prisma, "$transaction");
+        spy.mockImplementationOnce((async (work: never) => {
+            await setSuggestionHidden("alice", prince.id, true);
+            return original(work);
+        }) as never);
+        await prepareArtistSuggestions("alice", profile, TOMORROW);
+        spy.mockRestore();
+        expect(await names("alice", TOMORROW)).toEqual(["Other"]);
+    });
+
     it("keeps one listener's suggestions out of reach of another", async () => {
         await seedListener("bob");
         const [first] = await listArtistSuggestions("alice", 20, NOW);
@@ -380,6 +408,38 @@ function testTaste() {
             data: { userId: "alice", trackYtMusicId: id },
         });
         expect(await seedNames()).toEqual(["Liked", "Streamed", "local"]);
+    });
+
+    it("credits the album artist of a provider song without its own artist", async () => {
+        await seedArtist({ id: "album-artist" });
+        await playTidal("alice", 1, "Somebody");
+        await prisma.trackTidal.update({
+            where: { tidalId: 1 },
+            data: { albumId: "album-artist" },
+        });
+        expect(await seedNames()).toEqual(["album-artist"]);
+    });
+
+    it("never suggests a disliked artist under another spelling", async () => {
+        const mbid = "0383dadf-2a4e-4d10-a46a-e9e041da8eb3";
+        await seedWithSimilar("air", []);
+        await prisma.artist.update({
+            where: { id: "air" },
+            data: {
+                similarArtistsJson: [
+                    { name: "The Artist", mbid, match: 1 },
+                    { name: "Prince", mbid, match: 0.5 },
+                ],
+            },
+        });
+        await seedArtist({ id: "prince", name: "Prince" });
+        await playLibrary("alice", "air");
+        await dislike("alice", ["prince-0"]);
+        await prisma.album.update({
+            where: { id: "prince" },
+            data: { location: "CATALOG" },
+        });
+        expect(await names()).toEqual([]);
     });
 
     it("still counts plays of music that was deleted", async () => {

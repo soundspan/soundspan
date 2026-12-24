@@ -27,7 +27,6 @@ const similar = (name: string, match: number, mbid: string | null = null) => ({
     mbid,
     match,
 });
-const known = (...names: string[]) => ({ knownKeys: new Set(names) });
 
 describe("suggestionDay", () => {
     it("starts at midnight UTC", () => {
@@ -58,16 +57,13 @@ describe("parseSimilarArtists", () => {
 
 describe("scoreCandidates", () => {
     it("ranks an artist near two seeds first and names the closer seed", () => {
-        const [first, second] = scoreCandidates(
-            [
-                {
-                    seed: seed("Air"),
-                    similar: [similar("Solo", 0.6), similar("Shared", 0.4)],
-                },
-                { seed: seed("Moby"), similar: [similar("SHARED", 0.5, MBID)] },
-            ],
-            known("air", "moby"),
-        );
+        const [first, second] = scoreCandidates([
+            {
+                seed: seed("Air"),
+                similar: [similar("Solo", 0.6), similar("Shared", 0.4)],
+            },
+            { seed: seed("Moby"), similar: [similar("SHARED", 0.5, MBID)] },
+        ]);
         expect(first).toEqual({
             key: "shared",
             name: "Shared",
@@ -79,25 +75,11 @@ describe("scoreCandidates", () => {
         expect(second.key).toBe("solo");
     });
 
-    it("leaves out artists that the listener already knows", () => {
-        const neighbors = [
-            {
-                seed: seed("Air"),
-                similar: [similar("Disliked", 1), similar("New", 0.1)],
-            },
-        ];
-        const found = scoreCandidates(neighbors, known("air", "disliked"));
-        expect(found.map(({ key }) => key)).toEqual(["new"]);
-    });
-
     it("damps a dominant seed", () => {
-        const [first] = scoreCandidates(
-            [
-                { seed: seed("Top", 100), similar: [similar("Far", 0.05)] },
-                { seed: seed("Other", 1), similar: [similar("Near", 0.9)] },
-            ],
-            known(),
-        );
+        const [first] = scoreCandidates([
+            { seed: seed("Top", 100), similar: [similar("Far", 0.05)] },
+            { seed: seed("Other", 1), similar: [similar("Near", 0.9)] },
+        ]);
         expect(first.key).toBe("near");
     });
 });
