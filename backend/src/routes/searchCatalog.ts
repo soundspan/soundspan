@@ -1,6 +1,7 @@
 import { Router, type Request, type Response } from "express";
 import { z } from "zod";
 import { asyncHandler } from "../middleware/asyncHandler";
+import { requireAuth } from "../middleware/auth";
 import { catalogSearchLimiter } from "../middleware/rateLimiter";
 import { searchCatalog } from "../services/catalogSearch/catalogSearch";
 import { withoutLibraryArtists } from "../services/catalogSearch/libraryArtistFilter";
@@ -98,7 +99,8 @@ function sendCatalogFailure(res: Response, provider: string, error: unknown) {
  *       503: { description: The provider failed or took too long }
  */
 router.get(
-    "/:provider",
+    "/catalog/:provider",
+    requireAuth,
     catalogSearchLimiter,
     asyncHandler(async (req: Request, res: Response) => {
         const parsed = catalogRequest.safeParse({

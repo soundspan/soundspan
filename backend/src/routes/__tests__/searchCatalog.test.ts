@@ -10,22 +10,25 @@ jest.mock("../../services/catalogSearch/catalogSearch", () => ({
 jest.mock("../../utils/db", () => ({
     prisma: { artist: { findMany: mockFindArtists } },
 }));
-jest.mock("../../middleware/rateLimiter", () => ({
-    catalogSearchLimiter: (
-        req: Request,
-        _res: Response,
-        next: NextFunction,
-    ) => {
+jest.mock("../../middleware/auth", () => ({
+    requireAuth: (req: Request, _res: Response, next: NextFunction) => {
         req.user = { id: "user-1", username: "tester", role: "user" };
         next();
     },
+}));
+jest.mock("../../middleware/rateLimiter", () => ({
+    catalogSearchLimiter: (
+        _req: Request,
+        _res: Response,
+        next: NextFunction,
+    ) => next(),
 }));
 
 import { BudgetExpiredError } from "../../utils/withTimeout";
 import router from "../searchCatalog";
 import { createRouteTestApp } from "./helpers/createRouteTestApp";
 
-const app = createRouteTestApp("/api/search/catalog", router);
+const app = createRouteTestApp("/api/search", router);
 
 beforeEach(() => {
     jest.clearAllMocks();

@@ -259,7 +259,7 @@ async function searchCachedLibrary(
 }
 
 router.use(requireAuth);
-router.use("/catalog", searchCatalogRouter);
+router.use(searchCatalogRouter);
 
 /**
  * @openapi
