@@ -27,7 +27,6 @@ import type {
     GenreCursor,
     PickerQuery,
 } from "../src/services/listenerTaste/pickerPages";
-import { loadForYouSeedArtistIds } from "../src/services/listenerTaste/forYouSeeds";
 import { loadTasteHints } from "../src/services/listenerTaste/tasteHints";
 import {
     listArtistChoices,
@@ -395,78 +394,6 @@ function testPreviewReferences() {
     });
 }
 
-function testForYouSeeds() {
-    it("lets saved artists fill seeds only until three artists were ever played", async () => {
-        for (const id of ["a", "b", "c", "wish"]) {
-            await seedArtist({ id, tracks: 2 });
-        }
-        await saveListeningPreferences("alice", {
-            artists: [{ artistId: "wish" }],
-            genres: [],
-        });
-        const play = (trackId: string, count: number, year: number) =>
-            prisma.play.createMany({
-                data: Array.from({ length: count }, () =>
-                    libraryPlay(
-                        trackId,
-                        trackId.split("-")[0],
-                        new Date(Date.UTC(year, 0)),
-                    ),
-                ),
-            });
-        await play("a-0", 50, 2026);
-        await play("b-0", 1, 2020);
-        expect(await loadForYouSeedArtistIds("alice")).toEqual(["a", "wish"]);
-        await play("c-0", 1, 2020);
-        expect(await loadForYouSeedArtistIds("alice")).toEqual(["a"]);
-    });
-
-    it("counts played artists whose music was permanently deleted", async () => {
-        for (const id of ["a", "b", "c", "wish"]) await seedArtist({ id });
-        await saveListeningPreferences("alice", {
-            artists: [{ artistId: "wish" }],
-            genres: [],
-        });
-        await prisma.play.createMany({
-            data: ["a", "b", "c"].map((id) => libraryPlay(`${id}-0`, id)),
-        });
-        await prisma.artist.deleteMany({ where: { id: { in: ["b", "c"] } } });
-        expect(await loadForYouSeedArtistIds("alice")).toEqual(["a"]);
-    });
-
-    it("counts provider artists by name across every source", async () => {
-        await seedArtist({ id: "air", name: "Air" });
-        await seedArtist({ id: "wish" });
-        await saveListeningPreferences("alice", {
-            artists: [{ artistId: "wish" }],
-            genres: [],
-        });
-        await prisma.play.create({
-            data: libraryPlay("air-0", "Air"),
-        });
-        await playTidal("alice", 1, "AIR");
-        await playTidal("alice", 2, "Moby");
-        expect(await loadForYouSeedArtistIds("alice")).toEqual(["air", "wish"]);
-        await prisma.play.create({
-            data: {
-                user: { connect: { id: "alice" } },
-                source: "YOUTUBE_MUSIC",
-                recordedArtist: "Zero 7",
-                trackYtMusic: {
-                    create: {
-                        videoId: "video",
-                        title: "Song",
-                        artist: "Zero 7",
-                        album: "Album",
-                        duration: 180,
-                    },
-                },
-            },
-        });
-        expect(await loadForYouSeedArtistIds("alice")).toEqual(["air"]);
-    });
-}
-
 /** 60 neutral artists come first in the random order. The favorite is last. */
 async function seedFixedLibrary() {
     for (let index = 0; index < 60; index += 1) {
@@ -651,6 +578,5 @@ suite("listener taste selection", () => {
     describe("genre paging", testGenrePaging);
     describe("tracks that can play now", testPlayableNow);
     describe("preview references", testPreviewReferences);
-    describe("For You seeds", testForYouSeeds);
     describe("initial selection", testInitialSelection);
 });

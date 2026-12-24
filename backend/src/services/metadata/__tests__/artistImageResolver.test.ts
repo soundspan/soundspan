@@ -38,7 +38,7 @@ jest.mock("../../../utils/logger", () => ({
     },
 }));
 
-import { resolveArtistImage } from "../artistImageResolver";
+import { peekArtistImages, resolveArtistImage } from "../artistImageResolver";
 
 const REAL_MBID = "0383dadf-2a4e-4d10-a46a-e9e041da8eb3";
 const INPUT = { artistName: "Radiohead", mbid: REAL_MBID };
@@ -230,5 +230,32 @@ describe("resolveArtistImage", () => {
             },
         ]);
         expect(mockWikidataArtistInfo).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe("peekArtistImages", () => {
+    it("tells a known picture, a known miss and an unknown artist apart", async () => {
+        const cached: Record<string, string> = {
+            radiohead: JSON.stringify({
+                status: "hit",
+                value: { url: "https://img/1", source: "deezer" },
+            }),
+            nobody: JSON.stringify({ status: "miss" }),
+        };
+        mockRedisGet.mockImplementation(
+            async (key: string) => cached[key.split(":").pop()!] ?? null,
+        );
+        const images = await peekArtistImages(["Radiohead", "Nobody", "New"]);
+        expect([...images]).toEqual([
+            ["Radiohead", "https://img/1"],
+            ["Nobody", null],
+        ]);
+        expect(mockDeezerArtistImage).not.toHaveBeenCalled();
+        expect(mockLastFmArtistInfo).not.toHaveBeenCalled();
+    });
+
+    it("treats a Redis failure as unknown", async () => {
+        mockRedisGet.mockRejectedValue(new Error("down"));
+        expect((await peekArtistImages(["Radiohead"])).size).toBe(0);
     });
 });

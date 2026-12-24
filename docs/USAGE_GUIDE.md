@@ -38,7 +38,7 @@ Tell soundspan what you like before you have a listening history. This step is o
 
 Select `Skip` on the card, or `Skip for now` on the page, to hide the card on all your devices. You can still open the page from Settings.
 
-- Your choices shape the `Favorites` radio station until you play your first track, from your library or a streaming service. They also fill in `Recommended For You` on Home until you have played three different artists on any source. That section suggests artists similar to the ones you picked, so genres alone do not change it.
+- Your choices shape the `Favorites` radio station until you play your first track, from your library or a streaming service. They also start [`Recommended For You`](#recommended-for-you), from the artists you picked and from artists in your picked genres.
 - The influence of your choices fades as you listen. It ends after 50 different tracks.
 - Tracks you dislike stay out of previews and out of radio that uses your choices.
 - `Preview choices` and `Save` do not change your history, likes or playlists, and they never download music. Tracks that you play from a preview count as normal listening.
@@ -49,6 +49,18 @@ Select `Skip` on the card, or `Skip for now` on the page, to hide the card on al
 - If the library is empty or still being scanned, come back when the scan finishes. The card stays on Home until you save or skip.
 
 `Reset` clears your saved choices. It does not bring the card back.
+
+### Recommended For You
+
+Home and Explore suggest artists that the library does not have. Each card says why, for example `Because you play Air`. Open a card to see the artist and to download or request music.
+
+- Suggestions follow what you play and like, from your library, linked servers, TIDAL and YouTube Music alike. Artists whose songs you mostly dislike do not count and are not suggested.
+- Before you have a listening history, they follow your [listening preferences](#listening-preferences). Without those, they follow the artists with the most songs in the library.
+- The section changes every day. An artist that was just shown is unlikely to return for about three weeks.
+- Select the `X` on a card (`Not interested`) to never see that artist there again. Select `Undo` in the message to take it back.
+- Nothing downloads by itself.
+
+Suggestions need a Last.fm key on the server. They grow while soundspan collects details about the artists in the library.
 
 ### Your personal station
 

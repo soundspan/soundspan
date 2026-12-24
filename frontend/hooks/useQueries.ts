@@ -530,9 +530,9 @@ export function useLibraryTracksQuery({
 }
 
 /**
- * Hook to fetch personalized recommendations
+ * Hook to fetch suggested artists outside the library
  *
- * Cache time: 5 minutes
+ * The server changes them once a day. Cache time: 5 minutes
  *
  * @param limit - Number of recommendations (default: 10)
  * @param enabled - Set false to disable fetching (e.g. discovery feature off)

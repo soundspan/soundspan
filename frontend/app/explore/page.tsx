@@ -5,9 +5,9 @@ import { useExploreData } from "@/features/explore/hooks/useExploreData";
 import { useUserSettingsExplorePrefs } from "@/features/explore/hooks/useUserSettingsExplorePrefs";
 import { HomeHero } from "@/features/home/components/HomeHero";
 import { SectionHeader } from "@/components/layout/SectionHeader";
-import { ArtistsGrid } from "@/features/home/components/ArtistsGrid";
 import { LibraryRadioStations } from "@/features/home/components/LibraryRadioStations";
 import { PopularArtistsGrid } from "@/features/home/components/PopularArtistsGrid";
+import { RecommendedArtistsGrid } from "@/features/home/components/RecommendedArtistsGrid";
 import { MadeForYouSection } from "@/features/explore/components/MadeForYouSection";
 import { ExploreDegradedNotice } from "@/features/explore/components/ExploreDegradedNotice";
 import { MoodPills } from "@/features/explore/components/MoodPills";
@@ -165,12 +165,8 @@ export default function ExplorePage() {
                     {/* Recommended For You */}
                     {recommended.length > 0 && (
                         <section>
-                            <SectionHeader
-                                title="Recommended For You"
-                                showAllHref="/discover"
-                                badge="Last.fm"
-                            />
-                            <ArtistsGrid artists={recommended} />
+                            <SectionHeader title="Recommended For You" />
+                            <RecommendedArtistsGrid artists={recommended} />
                         </section>
                     )}
                 </div>

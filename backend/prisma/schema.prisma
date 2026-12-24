@@ -70,6 +70,7 @@ model User {
   tasteProfile              ListenerTasteProfile?
   artistPreferences         ListenerArtistPreference[]
   genrePreferences          ListenerGenrePreference[]
+  suggestions               ListenerSuggestion[]
   stationSettings           PersonalStationSettings?
 }
 
@@ -153,6 +154,29 @@ model ListenerGenrePreference {
   user     User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([userId, genre])
+}
+
+/// One artist suggested to one listener. The rows of a day are that day's shelf.
+model ListenerSuggestion {
+  id           String    @id @default(cuid())
+  userId       String
+  /// Normalized artist name. It identifies the artist without a library row.
+  artistKey    String
+  artistName   String
+  artistMbid   String?
+  /// Why it was suggested: played, liked, picked or library
+  reason       String
+  /// Artist behind the suggestion
+  reasonArtist String
+  position     Int
+  /// UTC day of the shelf that showed it last
+  shownOn      DateTime  @db.Date
+  /// Set when the listener is not interested. A hidden artist never returns.
+  hiddenAt     DateTime?
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, artistKey])
+  @@index([userId, shownOn])
 }
 
 model InviteCode {

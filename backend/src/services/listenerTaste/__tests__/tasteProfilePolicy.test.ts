@@ -1,0 +1,74 @@
+import {
+    artistKey,
+    buildTasteProfile,
+    DISLIKE_WEIGHT,
+    LIKE_WEIGHT,
+    PLAY_WEIGHT,
+    type SeedOrigin,
+} from "../tasteProfilePolicy";
+
+const played = (name: string, count = 1) =>
+    Array.from({ length: count }, () => ({
+        name,
+        weight: PLAY_WEIGHT,
+        origin: "played" as SeedOrigin,
+    }));
+const liked = (name: string) => ({
+    name,
+    weight: LIKE_WEIGHT,
+    origin: "liked" as SeedOrigin,
+});
+const disliked = (name: string) => ({ name, weight: DISLIKE_WEIGHT });
+const seedNames = (...signals: Parameters<typeof buildTasteProfile>[0]) =>
+    buildTasteProfile(signals).seeds.map(({ name }) => name);
+
+describe("artistKey", () => {
+    it("joins spellings of one artist", () => {
+        expect(artistKey(" Björk ")).toBe(artistKey("bjork"));
+        expect(artistKey("Of Mice & Men")).toBe(artistKey("Of Mice and Men"));
+    });
+
+    it.each(["Various Artists", "VA", "Unknown Artist", "Unknown", "  "])(
+        "rejects the placeholder %p",
+        (name) => expect(artistKey(name)).toBeNull(),
+    );
+});
+
+describe("buildTasteProfile", () => {
+    it("adds evidence for one artist across sources and spellings", () => {
+        const { seeds } = buildTasteProfile([
+            ...played("AIR", 2),
+            { ...liked("Air"), artistId: "air" },
+            ...played("Moby", 4),
+        ]);
+        expect(seeds).toEqual([
+            {
+                key: "air",
+                name: "AIR",
+                artistId: "air",
+                weight: 2 * PLAY_WEIGHT + LIKE_WEIGHT,
+                origin: "played",
+            },
+            expect.objectContaining({ key: "moby", weight: 4 * PLAY_WEIGHT }),
+        ]);
+    });
+
+    it("lets dislikes drop an artist that stays known", () => {
+        const profile = buildTasteProfile([
+            ...played("Loud", 2),
+            disliked("Loud"),
+            ...played("Fine", 5),
+            disliked("Fine"),
+        ]);
+        expect(profile.seeds.map(({ name }) => name)).toEqual(["Fine"]);
+        expect([...profile.knownKeys]).toEqual(["loud", "fine"]);
+    });
+
+    it("never starts from an artist that was only disliked", () => {
+        expect(seedNames(disliked("Loud"))).toEqual([]);
+    });
+
+    it("orders equal artists the same way every time", () => {
+        expect(seedNames(...played("B"), ...played("A"))).toEqual(["A", "B"]);
+    });
+});

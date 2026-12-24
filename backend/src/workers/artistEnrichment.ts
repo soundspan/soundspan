@@ -1,9 +1,11 @@
+import { isDeepStrictEqual } from "node:util";
 import { Artist, Prisma } from "@prisma/client";
 import { prisma } from "../utils/db";
 import { logger } from "../utils/logger";
 import { normalizeArtistName } from "../utils/artistNormalization";
 import { redisClient } from "../utils/redis";
 import { lastFmService } from "../services/lastfm";
+import { parseSimilarArtists } from "../services/listenerDiscovery/suggestionPolicy";
 import {
     prepareAlbumEnrichmentWrite,
     resolveAlbumEnrichmentFields,
@@ -137,6 +139,25 @@ function similarArtistsJson(
         mbid: similar.mbid ?? null,
         match: similar.match,
     }));
+}
+
+/**
+ * Fetch an artist's similar artists again and store a changed list. A failed
+ * or empty lookup keeps the stored list. Returns whether the list changed.
+ */
+export async function refreshSimilarArtists(artist: Artist): Promise<boolean> {
+    const similarArtists = await loadSimilarArtists(artist);
+    const entries = similarArtistsJson(similarArtists);
+    if (!entries) return false;
+    const stored = parseSimilarArtists(artist.similarArtistsJson);
+    const fresh = parseSimilarArtists(entries);
+    if (isDeepStrictEqual(stored, fresh)) return false;
+    await prisma.artist.update({
+        where: { id: artist.id },
+        data: { similarArtistsJson: entries },
+    });
+    await persistSimilarArtists(artist.id, similarArtists);
+    return true;
 }
 
 async function cacheArtistHero(

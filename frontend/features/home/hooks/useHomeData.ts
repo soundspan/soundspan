@@ -11,6 +11,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/lib/auth-context";
 import { useFeatures } from "@/lib/features-context";
 import { api } from "@/lib/api";
+import type { SuggestedArtist } from "@/lib/api/recommendations";
 import { toast } from "sonner";
 import { subscribeQueryEvent } from "@/lib/query-events";
 import type {
@@ -46,8 +47,8 @@ export interface UseHomeDataReturn {
     recentlyListened: ListenedItem[];
     /** Recently added artists. */
     recentlyAdded: Artist[];
-    /** Recommended artists from Last.fm. */
-    recommended: Artist[];
+    /** Suggested artists outside the library. */
+    recommended: SuggestedArtist[];
     /** Generated mixes. */
     mixes: Mix[];
     /** My Liked playlist summary. */
@@ -110,7 +111,7 @@ export function useHomeData(): UseHomeDataReturn {
     const { data: recentlyAddedData, isLoading: isLoadingAdded } =
         useRecentlyAddedQuery(10);
     const { data: recommendedData, isLoading: isLoadingRecommended } =
-        useRecommendationsQuery(10, discovery);
+        useRecommendationsQuery(20, discovery);
     const { data: mixesData, isLoading: isLoadingMixes } =
         useMixesQuery(autoPlaylists);
 

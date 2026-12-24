@@ -85,12 +85,18 @@ describe("artistEnrichment runtime", () => {
         jest.doMock("../../utils/redis", () => ({ redisClient }));
         jest.doMock("../../services/imageStorage", () => imageStorage);
 
-        const { enrichSimilarArtist } = require("../artistEnrichment");
+        const {
+            enrichSimilarArtist,
+            refreshSimilarArtists,
+        } = require("../artistEnrichment");
 
         return {
             enrichSimilarArtist: enrichSimilarArtist as (
                 artist: any,
             ) => Promise<void>,
+            refreshSimilarArtists: refreshSimilarArtists as (
+                artist: any,
+            ) => Promise<boolean>,
             prisma,
             logger,
             wikidataService,
@@ -798,5 +804,57 @@ describe("artistEnrichment runtime", () => {
             "Artist enrichment failed for Artist Four",
             expect.objectContaining({ message: "final write failed" }),
         );
+    });
+
+    describe("refreshSimilarArtists", () => {
+        const stored = [{ name: "Old", mbid: null, match: 0.5 }];
+        const artist = {
+            id: "a",
+            name: "Air",
+            mbid: "m",
+            similarArtistsJson: stored,
+        };
+
+        it("stores a changed list and its links to local artists", async () => {
+            const runtime = setupRuntime();
+            runtime.lastFmService.getSimilarArtists.mockResolvedValue([
+                { name: "New", match: 0.9 },
+            ]);
+            runtime.prisma.artist.findFirst.mockResolvedValue({ id: "local" });
+            expect(await runtime.refreshSimilarArtists(artist)).toBe(true);
+            expect(runtime.prisma.artist.update).toHaveBeenCalledWith({
+                where: { id: "a" },
+                data: {
+                    similarArtistsJson: [
+                        { name: "New", mbid: null, match: 0.9 },
+                    ],
+                },
+            });
+            expect(runtime.prisma.similarArtist.upsert).toHaveBeenCalledTimes(
+                1,
+            );
+        });
+
+        it.each([
+            ["an unchanged list", [{ name: "Old", match: 0.5 }]],
+            ["an empty lookup", []],
+        ])("writes nothing for %s", async (_case, similar) => {
+            const runtime = setupRuntime();
+            runtime.lastFmService.getSimilarArtists.mockResolvedValue(similar);
+            expect(await runtime.refreshSimilarArtists(artist)).toBe(false);
+            expect(runtime.prisma.artist.update).not.toHaveBeenCalled();
+            expect(
+                runtime.prisma.similarArtist.deleteMany,
+            ).not.toHaveBeenCalled();
+        });
+
+        it("keeps the stored list when the provider fails", async () => {
+            const runtime = setupRuntime();
+            runtime.lastFmService.getSimilarArtists.mockRejectedValue(
+                new Error("down"),
+            );
+            expect(await runtime.refreshSimilarArtists(artist)).toBe(false);
+            expect(runtime.prisma.artist.update).not.toHaveBeenCalled();
+        });
     });
 });

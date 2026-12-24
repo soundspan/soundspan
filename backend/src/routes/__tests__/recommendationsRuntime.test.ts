@@ -14,10 +14,6 @@ jest.mock("../../utils/logger", () => ({
 
 jest.mock("../../utils/db", () => ({
     prisma: {
-        play: {
-            findMany: jest.fn(),
-            groupBy: jest.fn(),
-        },
         similarArtist: {
             findMany: jest.fn(),
         },
@@ -46,15 +42,14 @@ jest.mock("../../services/lastfm", () => ({
     },
 }));
 
-jest.mock("../../utils/redis", () => ({
-    redisClient: {
-        mGet: jest.fn(),
-    },
-}));
-
-const mockLoadTasteHints = jest.fn();
-jest.mock("../../services/listenerTaste/tasteHints", () => ({
-    loadTasteHints: (...args: unknown[]) => mockLoadTasteHints(...args),
+const mockListSuggestions = jest.fn();
+const mockSetHidden = jest.fn();
+const mockFindImage = jest.fn();
+jest.mock("../../services/listenerDiscovery/artistSuggestions", () => ({
+    MAX_SUGGESTIONS: 20,
+    listArtistSuggestions: (...args: unknown[]) => mockListSuggestions(...args),
+    setSuggestionHidden: (...args: unknown[]) => mockSetHidden(...args),
+    findSuggestionImage: (...args: unknown[]) => mockFindImage(...args),
 }));
 
 import router from "../recommendations";
@@ -65,30 +60,29 @@ import {
     TRACK_VISIBLE_WHERE,
 } from "../../utils/librarySorting";
 import { lastFmService } from "../../services/lastfm";
-import { redisClient } from "../../utils/redis";
 import { createMockJsonResponse } from "./helpers/mockJsonResponse";
 
-const mockPlayFindMany = prisma.play.findMany as jest.Mock;
 const mockSimilarArtistFindMany = prisma.similarArtist.findMany as jest.Mock;
 const mockOwnedAlbumFindMany = prisma.ownedAlbum.findMany as jest.Mock;
 const mockAlbumGroupBy = prisma.album.groupBy as jest.Mock;
 const mockAlbumFindMany = prisma.album.findMany as jest.Mock;
 const mockAlbumFindUnique = prisma.album.findUnique as jest.Mock;
-const mockPlayGroupBy = prisma.play.groupBy as jest.Mock;
 const mockArtistFindUnique = prisma.artist.findUnique as jest.Mock;
 const mockArtistFindMany = prisma.artist.findMany as jest.Mock;
 const mockTrackFindUnique = prisma.track.findUnique as jest.Mock;
 const mockTrackFindMany = prisma.track.findMany as jest.Mock;
 const mockLastfmSimilarTracks = lastFmService.getSimilarTracks as jest.Mock;
-const mockRedisMGet = redisClient.mGet as jest.Mock;
 
-function getGetHandler(path: string) {
+function getHandler(path: string, method: string) {
     const layer = (router as any).stack.find(
-        (entry: any) => entry.route?.path === path && entry.route?.methods?.get,
+        (entry: any) =>
+            entry.route?.path === path && entry.route?.methods?.[method],
     );
-    if (!layer) throw new Error(`GET route not found: ${path}`);
+    if (!layer) throw new Error(`${method} route not found: ${path}`);
     return layer.route.stack[layer.route.stack.length - 1].handle;
 }
+
+const getGetHandler = (path: string) => getHandler(path, "get");
 
 const createRes = createMockJsonResponse;
 
@@ -101,13 +95,6 @@ describe("recommendations routes runtime", () => {
     beforeEach(() => {
         jest.clearAllMocks();
 
-        mockPlayFindMany.mockResolvedValue([]);
-        mockPlayGroupBy.mockResolvedValue([]);
-        mockLoadTasteHints.mockResolvedValue({
-            artistIds: [],
-            genres: [],
-            weight: 1,
-        });
         mockSimilarArtistFindMany.mockResolvedValue([]);
         mockOwnedAlbumFindMany.mockResolvedValue([]);
         mockAlbumGroupBy.mockResolvedValue([]);
@@ -118,236 +105,73 @@ describe("recommendations routes runtime", () => {
         mockTrackFindUnique.mockResolvedValue(null);
         mockTrackFindMany.mockResolvedValue([]);
         mockLastfmSimilarTracks.mockResolvedValue([]);
-        mockRedisMGet.mockResolvedValue([]);
     });
 
-    it("returns empty for-you recommendations when user has no history", async () => {
-        mockPlayFindMany.mockResolvedValue([]);
+    describe("for you", () => {
+        const user = { id: "u1" };
+        const suggestion = { id: "s1", name: "Rec One" };
 
-        const req = { user: { id: "u1" }, query: {} } as any;
-        const res = createRes();
-        await getForYou(req, res);
-
-        expect(res.statusCode).toBe(200);
-        expect(res.body).toEqual({ artists: [] });
-        expect(mockSimilarArtistFindMany).not.toHaveBeenCalled();
-    });
-
-    it("builds for-you recommendations with dedupe, ownership filtering, and cache fallback", async () => {
-        mockPlayFindMany.mockResolvedValue([
-            {
-                track: { album: { artist: { id: "a1", name: "Seed One" } } },
-            },
-            {
-                track: { album: { artist: { id: "a1", name: "Seed One" } } },
-            },
-            {
-                track: { album: { artist: { id: "a2", name: "Seed Two" } } },
-            },
-        ]);
-
-        mockSimilarArtistFindMany
-            .mockResolvedValueOnce([
-                {
-                    toArtist: {
-                        id: "r1",
-                        mbid: "mbid-r1",
-                        name: "Rec One",
-                        heroUrl: null,
-                    },
-                },
-                {
-                    toArtist: {
-                        id: "r2",
-                        mbid: "mbid-r2",
-                        name: "Rec Two",
-                        heroUrl: "native:artists/r2.jpg",
-                    },
-                },
-            ])
-            .mockResolvedValueOnce([
-                {
-                    toArtist: {
-                        id: "r1",
-                        mbid: "mbid-r1",
-                        name: "Rec One",
-                        heroUrl: null,
-                    },
-                },
-                {
-                    toArtist: {
-                        id: "r3",
-                        mbid: "mbid-r3",
-                        name: "Rec Three",
-                        heroUrl: null,
-                    },
-                },
-            ]);
-
-        mockOwnedAlbumFindMany.mockResolvedValue([{ artistId: "r2" }]);
-        mockAlbumGroupBy.mockResolvedValue([
-            { artistId: "r1", _count: { rgMbid: 5 } },
-            { artistId: "r3", _count: { rgMbid: 1 } },
-        ]);
-        mockRedisMGet.mockResolvedValue([
-            "native:artists/r1-cache.jpg",
-            "NOT_FOUND",
-        ]);
-
-        const req = { user: { id: "u1" }, query: { limit: "10" } } as any;
-        const res = createRes();
-        await getForYou(req, res);
-
-        expect(res.statusCode).toBe(200);
-        expect(res.body.artists).toHaveLength(2);
-        expect(res.body.artists[0]).toEqual(
-            expect.objectContaining({
-                id: "r1",
-                coverArt: "native:artists/r1-cache.jpg",
-                albumCount: 5,
-            }),
-        );
-        expect(res.body.artists[1]).toEqual(
-            expect.objectContaining({
-                id: "r3",
-                coverArt: null,
-                albumCount: 1,
-            }),
-        );
-        expect(mockRedisMGet).toHaveBeenCalledWith(["hero:r1", "hero:r3"]);
-    });
-
-    describe("for-you seeds", () => {
-        const playsOf = (...ids: string[]) =>
-            ids.map((id) => ({ track: { album: { artist: { id } } } }));
-        const seedsFor = async (
-            plays: ReturnType<typeof playsOf>,
-            weight: number,
-        ) => {
-            mockPlayFindMany.mockResolvedValue(plays);
-            mockLoadTasteHints.mockResolvedValue({
-                artistIds: ["saved-1", "played-1", "saved-2", "saved-3"],
-                genres: [],
-                weight,
-            });
-            const req = { user: { id: "u1" }, query: {} } as any;
-            await getForYou(req, createRes());
-            return mockSimilarArtistFindMany.mock.calls.map(
-                ([query]) => query.where.fromArtistId,
-            );
-        };
-
-        it("fills missing seeds with saved artists behind played ones", async () => {
-            const plays = playsOf("played-2", "played-1", "played-1");
-            expect(await seedsFor(plays, 0.9)).toEqual([
-                "played-1",
-                "played-2",
-                "saved-1",
-            ]);
+        it.each([
+            [undefined, 10],
+            ["5", 5],
+            ["0", 1],
+            ["900", 20],
+            ["many", 10],
+        ])("with limit %s asks for %i suggestions", async (limit, expected) => {
+            mockListSuggestions.mockResolvedValue([suggestion]);
+            const res = createRes();
+            await getForYou({ user, query: { limit } } as any, res);
+            expect(res.body).toEqual({ artists: [suggestion] });
+            expect(mockListSuggestions).toHaveBeenCalledWith("u1", expected);
         });
 
-        it("starts a listener without history from saved artists", async () => {
-            expect(await seedsFor([], 1)).toEqual([
-                "saved-1",
-                "played-1",
-                "saved-2",
-            ]);
+        it("passes a failure to the error handler", async () => {
+            const failure = new Error("db fail");
+            mockListSuggestions.mockRejectedValue(failure);
+            const next = jest.fn();
+            await getForYou({ user, query: {} } as any, createRes(), next);
+            expect(next).toHaveBeenCalledWith(failure);
         });
 
         it.each([
-            [1, 3],
-            [0.5, 2],
-            [0.02, 0],
-            [0, 0],
+            ["put", true],
+            ["delete", false],
         ])(
-            "at weight %d lets saved artists fill %i open seeds",
-            async (weight, filled) => {
-                expect(await seedsFor([], weight)).toHaveLength(filled);
+            "%s stores hidden=%s for the caller only",
+            async (method, hidden) => {
+                mockSetHidden.mockResolvedValue(true);
+                const res = createRes();
+                (res as any).end = jest.fn(() => res);
+                const handler = getHandler("/for-you/:id/hidden", method);
+                await handler({ user, params: { id: "s1" } } as any, res);
+                expect(res.statusCode).toBe(204);
+                expect(mockSetHidden).toHaveBeenCalledWith("u1", "s1", hidden);
             },
         );
 
-        it("ignores saved artists once three artists are played", async () => {
-            const three = playsOf("a", "b", "c", "d");
-            expect(await seedsFor(three, 1)).toEqual(["a", "b", "c"]);
+        it("answers 404 for a suggestion of somebody else", async () => {
+            mockSetHidden.mockResolvedValue(false);
+            mockFindImage.mockResolvedValue(null);
+            const req = { user, params: { id: "other" } } as any;
+            for (const [path, method] of [
+                ["/for-you/:id/hidden", "put"],
+                ["/for-you/:id/hidden", "delete"],
+                ["/for-you/:id/image", "get"],
+            ]) {
+                const res = createRes();
+                await getHandler(path, method)(req, res);
+                expect(res.statusCode).toBe(404);
+            }
         });
 
-        const recorded = (...names: string[]) =>
-            names.map((recordedArtist) => ({ recordedArtist }));
-
-        it("counts artists from the whole history, not only recent plays", async () => {
-            mockPlayGroupBy.mockResolvedValue(recorded("a", "old-1", "old-2"));
-            expect(await seedsFor(playsOf("a", "a"), 1)).toEqual(["a"]);
+        it("returns the looked-up picture", async () => {
+            mockFindImage.mockResolvedValue({ coverArt: "https://img/1" });
+            const res = createRes();
+            const handler = getHandler("/for-you/:id/image", "get");
+            await handler({ user, params: { id: "s1" } } as any, res);
+            expect(res.body).toEqual({ coverArt: "https://img/1" });
+            expect(mockFindImage).toHaveBeenCalledWith("u1", "s1");
         });
-
-        it("counts one artist once across letter case", async () => {
-            mockPlayGroupBy.mockResolvedValue(recorded("AIR", "Air", "Moby"));
-            expect(await seedsFor(playsOf("a"), 1)).toEqual([
-                "a",
-                "saved-1",
-                "played-1",
-            ]);
-        });
-
-        it("reads past a full page of spellings of one artist", async () => {
-            const spellings = Array.from(
-                { length: 20 },
-                (_, index) => `${" ".repeat(index)}Moby`,
-            );
-            mockPlayGroupBy
-                .mockResolvedValueOnce(recorded(...spellings))
-                .mockResolvedValueOnce(recorded("P1", "P2"));
-            expect(await seedsFor(playsOf("a"), 1)).toEqual(["a"]);
-        });
-    });
-
-    it("returns 500 for for-you query failures", async () => {
-        mockPlayFindMany.mockRejectedValue(new Error("db fail"));
-        const req = { user: { id: "u1" }, query: {} } as any;
-        const res = createRes();
-
-        await getForYou(req, res);
-
-        expect(res.statusCode).toBe(500);
-        expect(res.body).toEqual({ error: "Failed to get recommendations" });
-    });
-
-    it("falls back to DB hero URLs when Redis fails in for-you recommendations", async () => {
-        mockPlayFindMany.mockResolvedValue([
-            {
-                track: { album: { artist: { id: "seed-1", name: "Seed" } } },
-            },
-        ]);
-        mockSimilarArtistFindMany.mockResolvedValue([
-            {
-                toArtist: {
-                    id: "r1",
-                    mbid: "mbid-r1",
-                    name: "Rec Hero",
-                    heroUrl: null,
-                },
-            },
-        ]);
-        mockOwnedAlbumFindMany.mockResolvedValue([]);
-        mockAlbumGroupBy.mockResolvedValue([
-            { artistId: "r1", _count: { rgMbid: 2 } },
-        ]);
-        mockRedisMGet.mockRejectedValue(new Error("redis down"));
-
-        const req = { user: { id: "u1" }, query: { limit: "5" } } as any;
-        const res = createRes();
-
-        await getForYou(req, res);
-
-        expect(res.statusCode).toBe(200);
-        expect(res.body.artists).toHaveLength(1);
-        expect(res.body.artists[0]).toEqual(
-            expect.objectContaining({
-                id: "r1",
-                coverArt: null,
-                albumCount: 2,
-            }),
-        );
-        expect(mockRedisMGet).toHaveBeenCalledWith(["hero:r1"]);
     });
 
     it("validates seedArtistId for /recommendations", async () => {

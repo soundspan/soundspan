@@ -44,6 +44,8 @@ export const SCHEDULER_JOB_IDS = {
         "scheduler:remote-album-mbid-resolution:startup",
     remoteAlbumMbidResolutionRepeat:
         "scheduler:remote-album-mbid-resolution:repeat",
+    listenerSuggestionsStartup: "scheduler:listener-suggestions:startup",
+    listenerSuggestionsRepeat: "scheduler:listener-suggestions:repeat",
 } as const;
 
 type SchedulerRegistration = {
@@ -69,6 +71,32 @@ function analysisBackfillStartupJob(
             removeOnFail: 10,
         },
     };
+}
+
+/** Prepare listener suggestions after startup and then every six hours. */
+function listenerSuggestionJobs(): SchedulerRegistration[] {
+    const type = SCHEDULER_JOB_TYPES.listenerSuggestions;
+    const cleanup = { removeOnComplete: true, removeOnFail: 10 };
+    return [
+        {
+            type,
+            data: { mode: "startup" },
+            opts: {
+                jobId: SCHEDULER_JOB_IDS.listenerSuggestionsStartup,
+                delay: 10 * ONE_MINUTE_MS,
+                ...cleanup,
+            },
+        },
+        {
+            type,
+            data: { mode: "repeat" },
+            opts: {
+                jobId: SCHEDULER_JOB_IDS.listenerSuggestionsRepeat,
+                repeat: { every: 6 * ONE_HOUR_MS },
+                ...cleanup,
+            },
+        },
+    ];
 }
 
 /** Build scheduler registrations in their required Bull enqueue order. */
@@ -349,5 +377,6 @@ export function buildSchedulerJobs(): SchedulerRegistration[] {
                 removeOnFail: 10,
             },
         },
+        ...listenerSuggestionJobs(),
     ];
 }
