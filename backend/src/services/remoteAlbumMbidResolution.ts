@@ -261,6 +261,20 @@ function mapReleaseGroup(
     };
 }
 
+/** Report whether a MusicBrainz entry names this artist, alone or with others. */
+export function isCreditedTo(
+    entry: unknown,
+    artistName: string,
+): entry is Record<string, unknown> {
+    const credits = isRecord(entry) ? entry["artist-credit"] : null;
+    return (
+        Array.isArray(credits) &&
+        credits.every(isValidArtistCredit) &&
+        (creditArtistNameMatches(credits, artistName) ||
+            mainCreditMatches(credits, artistName))
+    );
+}
+
 /** Search MusicBrainz for release groups of an album. Request failures propagate. */
 export async function searchReleaseGroupCandidates(
     title: string,

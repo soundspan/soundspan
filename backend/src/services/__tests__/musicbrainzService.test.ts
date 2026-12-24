@@ -201,51 +201,21 @@ describe("musicBrainzService", () => {
     });
 
     it("asks for a recording inside one release group", async () => {
-        mockHttpGet
-            .mockResolvedValueOnce({
-                data: { recordings: [{ title: "Hurt Me" }, { title: "Hurt" }] },
-            })
-            .mockResolvedValueOnce({
-                data: {
-                    recordings: [{ title: "Other", disambiguation: "live" }],
+        const recordings = [{ title: "Hurt Me" }, { title: "Hurt" }];
+        mockHttpGet.mockResolvedValue({ data: { recordings } });
+
+        for (const title of ["Hurt (2011 Remaster)", "Hurt - Live at Omaha"]) {
+            await expect(
+                musicBrainzService.searchRecordingsInGroup("rg-1", title),
+            ).resolves.toEqual(recordings);
+            expect(mockHttpGet).toHaveBeenLastCalledWith("/recording", {
+                params: {
+                    query: 'recording:"Hurt" AND rgid:rg-1 AND video:false',
+                    limit: 25,
+                    fmt: "json",
                 },
             });
-
-        await expect(
-            musicBrainzService.releaseGroupHasRecording(
-                "rg-1",
-                "Hurt (2011 Remaster)",
-            ),
-        ).resolves.toBe(true);
-        expect(mockHttpGet).toHaveBeenCalledWith("/recording", {
-            params: {
-                query: 'recording:"Hurt" AND rgid:rg-1 AND video:false',
-                limit: 25,
-                fmt: "json",
-            },
-        });
-        await expect(
-            musicBrainzService.releaseGroupHasRecording("rg-1", "Other"),
-        ).resolves.toBe(false);
-
-        mockHttpGet.mockResolvedValueOnce({
-            data: {
-                recordings: [
-                    { title: "Hurt", disambiguation: "live, 1995: Omaha" },
-                ],
-            },
-        });
-        await expect(
-            musicBrainzService.releaseGroupHasRecording(
-                "rg-1",
-                "Hurt - Live at Omaha",
-            ),
-        ).resolves.toBe(true);
-        expect(mockHttpGet).toHaveBeenLastCalledWith("/recording", {
-            params: expect.objectContaining({
-                query: 'recording:"Hurt" AND rgid:rg-1 AND video:false',
-            }),
-        });
+        }
     });
 
     it("rethrows strict release-group search failures without caching a fallback", async () => {

@@ -1,11 +1,11 @@
 const mockSearchReleaseGroups = jest.fn();
-const mockHasRecording = jest.fn();
+const mockRecordings = jest.fn();
 const mockHeldGroups = jest.fn();
 
 jest.mock("../musicbrainz", () => ({
     musicBrainzService: {
         searchReleaseGroups: mockSearchReleaseGroups,
-        releaseGroupHasRecording: mockHasRecording,
+        searchRecordingsInGroup: mockRecordings,
     },
 }));
 jest.mock("../../utils/db", () => ({ prisma: {} }));
@@ -211,24 +211,45 @@ describe("matchExternalAlbum", () => {
         ).resolves.toMatchObject({ rgMbid: RG });
     });
 
-    it("needs the selected song on the album", async () => {
-        const song = {
-            title: "Greatest Hits",
-            artist: "Queen",
-            track: "Song of a compilation",
-        };
-        mockSearchReleaseGroups.mockResolvedValue([
-            group("Greatest Hits", "Queen"),
-        ]);
+    it.each([
+        ["the song", "Intro", ["Queen"], true],
+        ["the song with another artist", "Intro", ["Queen", "Bowie"], true],
+        ["no song", "", [], false],
+        ["another title", "Outro", ["Queen"], false],
+        ["a song of another artist", "Intro", ["Bowie"], false],
+        ["a song without an artist", "Intro", undefined, false],
+    ])(
+        "needs the selected song: %s",
+        async (_case, title, artists, isMatch) => {
+            mockSearchReleaseGroups.mockResolvedValue([
+                group("Greatest Hits", "Queen"),
+            ]);
+            mockRecordings.mockResolvedValueOnce(
+                title
+                    ? [
+                          {
+                              title,
+                              "artist-credit": artists?.map((name) => ({
+                                  name,
+                                  artist: { id: name, name },
+                              })),
+                          },
+                      ]
+                    : [],
+            );
 
-        mockHasRecording.mockResolvedValueOnce(false);
-        await expect(matchExternalAlbum(song)).resolves.toBeNull();
-        mockHasRecording.mockResolvedValueOnce(true);
-        await expect(matchExternalAlbum(song)).resolves.toMatchObject({
-            rgMbid: RG,
-        });
-        expect(mockHasRecording).toHaveBeenCalledWith(RG, song.track);
-    });
+            await expect(
+                matchExternalAlbum({
+                    title: "Greatest Hits",
+                    artist: "Queen",
+                    track: "Intro",
+                }),
+            ).resolves.toEqual(
+                isMatch ? { rgMbid: RG, inLibrary: false } : null,
+            );
+            expect(mockRecordings).toHaveBeenCalledWith(RG, "Intro");
+        },
+    );
 
     it("passes a MusicBrainz failure on", async () => {
         mockSearchReleaseGroups.mockRejectedValue(new Error("down"));

@@ -72,7 +72,12 @@ export function isWantedRecording(
 
     const labels = want.versions.flatMap(wordsOf);
     if (!isUnderstood(comment, labels)) return false;
-    if (foldText(found.text) === foldText(want.text)) return true;
+    if (foldText(found.text) === foldText(want.text))
+        // The comment must not give the numbers of the title to other labels.
+        return hasInOrder(
+            labels,
+            comment.filter((word) => labels.includes(word)),
+        );
     return (
         foldText(found.text) === foldText(want.name) &&
         hasInOrder(

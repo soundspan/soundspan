@@ -6,7 +6,11 @@ import {
     stripNarrowEdition,
     withPlainDashes,
 } from "./remoteAlbumMbidMatch";
-import { searchReleaseGroupCandidates } from "./remoteAlbumMbidResolution";
+import {
+    isCreditedTo,
+    searchReleaseGroupCandidates,
+} from "./remoteAlbumMbidResolution";
+import { isWantedRecording } from "./recordingTitleMatch";
 import { findLibraryHeldReleaseGroups } from "./remoteLibrary/matchedLibraryAlbums";
 
 // MusicBrainz allows one request per second, so a lookup can wait in line.
@@ -21,10 +25,11 @@ export interface ExternalAlbumMatch {
 /** An album as another catalog describes it. */
 export interface ExternalAlbumQuery {
     title: string;
+    /** The album artist, or the artist of the song when `track` is set. */
     artist: string;
     /** Release kind, when the catalog tells it. */
     kind?: "album" | "ep" | "single";
-    /** A song on the album. Its artist need not be the album artist. */
+    /** A song by this artist that the album must have. */
     track?: string;
 }
 
@@ -50,6 +55,25 @@ async function findReleaseGroup({
     return null;
 }
 
+async function hasSong(
+    rgMbid: string,
+    title: string,
+    artist: string,
+): Promise<boolean> {
+    const found = await musicBrainzService.searchRecordingsInGroup(
+        rgMbid,
+        title,
+    );
+    return found.some(
+        (entry) =>
+            isCreditedTo(entry, artist) &&
+            isWantedRecording(title, {
+                title: String(entry.title ?? ""),
+                disambiguation: String(entry.disambiguation ?? ""),
+            }),
+    );
+}
+
 /**
  * Catalogs name the artist of a song, not of its album. A compilation can share
  * its title with an album of that artist, so the album must have the song.
@@ -59,12 +83,7 @@ async function findConfirmedGroup(
 ): Promise<string | null> {
     const rgMbid = await findReleaseGroup(album);
     if (!rgMbid || !album.track) return rgMbid;
-    return (await musicBrainzService.releaseGroupHasRecording(
-        rgMbid,
-        album.track,
-    ))
-        ? rgMbid
-        : null;
+    return (await hasSong(rgMbid, album.track, album.artist)) ? rgMbid : null;
 }
 
 /**
