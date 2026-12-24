@@ -36,7 +36,7 @@ function wordsOf(text: string): string[] {
 
 /** Report a year or a full date. Other numbers can count takes or versions. */
 const isDate = (word: string): boolean =>
-    /^(?:(?:19|20)\d{2}|\d{8})$/.test(word);
+    /^(?:(?:19|20)\d{2}|\d{6}|\d{8})$/.test(word);
 
 /** Report whether all wanted words stand in the text in the same order. */
 function hasInOrder(text: string[], wanted: string[]): boolean {
