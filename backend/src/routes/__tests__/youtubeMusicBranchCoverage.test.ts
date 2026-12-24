@@ -319,8 +319,16 @@ describe("youtubeMusic routes branch coverage", () => {
             .post("/api/ytmusic/match-batch")
             .send({
                 tracks: [
-                    { artist: "Nine Inch Nails", title: "Hurt" },
-                    { artist: "Nine Inch Nails", title: "Closer" },
+                    {
+                        artist: "Nine Inch Nails",
+                        title: "Hurt",
+                        albumTitle: "The Downward Spiral",
+                    },
+                    {
+                        artist: "Nine Inch Nails",
+                        title: "Closer",
+                        albumTitle: "The Downward Spiral",
+                    },
                 ],
             });
         await new Promise((resolve) => setImmediate(resolve));
@@ -328,10 +336,14 @@ describe("youtubeMusic routes branch coverage", () => {
         expect(res.status).toBe(200);
         const saved = (
             trackMappingService.upsertTrackYtMusic as jest.Mock
-        ).mock.calls.map(([track]) => [track.videoId, track.artist]);
+        ).mock.calls.map(([track]) => [
+            track.videoId,
+            track.artist,
+            track.album,
+        ]);
         expect(saved).toEqual([
-            ["v1", "Johnny Cash"],
-            ["v2", "Nine Inch Nails"],
+            ["v1", "Johnny Cash", ""],
+            ["v2", "Nine Inch Nails", "The Downward Spiral"],
         ]);
     });
 

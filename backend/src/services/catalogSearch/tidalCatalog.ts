@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { prisma } from "../../utils/db";
 import { readTidalSession } from "../tidalCredentials";
+import { qualifiedTidalTitle } from "../tidalTitle";
 import { SHARED_TIDAL_LISTENER } from "../tidalSharing";
 import { tidalStreamingService } from "../tidalStreaming";
 import { optionalCount, optionalText, parseRows } from "./parseRows";
@@ -23,16 +24,6 @@ const knownArtist = z
     .min(1)
     .refine((name) => name !== "Unknown");
 
-// TIDAL names a remix, a live version or a remaster apart from the title.
-function fullTitle(title: string, version: string | null): string {
-    if (!version) return title;
-    const label = version.toLowerCase();
-    const isNamed = ["(", "[", "- "].some((start) =>
-        title.toLowerCase().includes(start + label),
-    );
-    return isNamed ? title : `${title} (${version})`;
-}
-
 const songRow = z
     .object({
         id: tidalId,
@@ -47,7 +38,7 @@ const songRow = z
     .transform((row): CatalogSong => ({
         provider: "tidal",
         id: `tidal:${row.id}`,
-        title: fullTitle(row.title, row.version),
+        title: qualifiedTidalTitle(row.title, row.version),
         artist: row.artist,
         album: row.album?.title ?? null,
         durationSec: row.duration,

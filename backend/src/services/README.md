@@ -357,6 +357,7 @@ WARNING: Station pools are private to one listener. Do not store them in `librar
 | `backend/src/services/tidalSharing.ts` | Sharing mode, session choice and quality mapping for the shared TIDAL account |
 | `backend/src/services/tidalSharingSettings.ts` | Checks and applies saved changes to TIDAL sharing |
 | `backend/src/services/tidalStreaming.ts` | Core |
+| `backend/src/services/tidalTitle.ts` | TIDAL song title with its separate version label |
 | `backend/src/services/trackMappingService.ts` | Core |
 | `backend/src/services/trackAlbumResolution.ts` | Bounded external-track to MusicBrainz release-group resolution |
 | `backend/src/services/trackBatch.ts` | Fixed worker pools for ordered playlist import, Soulseek track batches and Soulseek batch searches |
