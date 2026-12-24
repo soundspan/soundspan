@@ -186,6 +186,19 @@ export const scrobbleQueue = new Bull("scrobble-forwarding", {
     settings: defaultQueueSettings,
 });
 
+/** Durable, paced queue for single-song downloads. */
+export const songDownloadQueue = new Bull("song-download", {
+    redis: redisConfig,
+    limiter: { max: 1, duration: 3_000 },
+    defaultJobOptions: {
+        attempts: 2,
+        backoff: { type: "exponential", delay: 60_000 },
+        removeOnComplete: 100,
+        removeOnFail: 200,
+    },
+    settings: defaultQueueSettings,
+});
+
 // Export all queues for monitoring
 export const queues = [
     scanQueue,
@@ -200,6 +213,7 @@ export const queues = [
     albumDownloadQueue,
     artistExpansionQueue,
     scrobbleQueue,
+    songDownloadQueue,
 ];
 
 /** Bull appends the limiter group, here the user id, to a grouped job id. */

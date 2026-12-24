@@ -35,6 +35,24 @@ describe("buildReconciliationScope", () => {
             albumTargets: [{ mbids: ["lidarr"] }],
         });
     });
+    it("never asks Lidarr about a song download", () => {
+        const metadata = {
+            queuedVia: "song-download-queue",
+            currentSource: "tidal",
+            artistName: "Artist",
+            albumTitle: "Album",
+        };
+        expect(
+            buildReconciliationScope([
+                scopeJob({ targetMbid: "tidal:42", metadata }),
+                scopeJob({
+                    status: "pending",
+                    targetMbid: "tidal:43",
+                    metadata,
+                }),
+            ]),
+        ).toEqual({ needsQueue: false, albumTargets: [] });
+    });
     it("returns an empty scope when there are no active jobs", () => {
         expect(buildReconciliationScope([])).toEqual({
             needsQueue: false,

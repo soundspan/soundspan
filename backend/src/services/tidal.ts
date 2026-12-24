@@ -21,6 +21,13 @@ import {
     startTidalDeviceAuth,
 } from "./tidalDeviceAuth";
 import { tidalAuthResponses } from "./tidalAuthResponses";
+import {
+    readTrackDownload,
+    readTrackRefusal,
+    type TidalTrackDownloadOptions,
+    TidalTrackRefusedError,
+} from "./download/tidalTrackTransfer";
+import type { SongFile } from "./songDownload/songFile";
 import { pickBestAlbumMatch } from "./albumMatchPolicy";
 import { buildAlbumSearchQueries } from "./albumSearchQueries";
 
@@ -518,27 +525,42 @@ class TidalService {
     /**
      * Download a single track directly to /music,
      * using the user's configured file template.
+     * Throws TidalTrackRefusedError when a retry cannot succeed.
      */
-    async downloadTrack(trackId: number): Promise<TidalDownloadResult> {
-        return this.requestWithSingleRefresh((creds) =>
-            this.downloadTrackOnce(trackId, creds),
-        );
+    async downloadTrack(
+        trackId: number,
+        options: TidalTrackDownloadOptions = {},
+    ): Promise<SongFile> {
+        try {
+            return await this.requestWithSingleRefresh((creds) =>
+                this.downloadTrackOnce(trackId, creds, options),
+            );
+        } catch (error) {
+            const refusal = readTrackRefusal(error);
+            if (refusal) throw new TidalTrackRefusedError(refusal);
+            throw error;
+        }
     }
 
     private async downloadTrackOnce(
         trackId: number,
         creds: TidalCredentials,
-    ): Promise<TidalDownloadResult> {
-        const res = await this.client.post(
+        options: TidalTrackDownloadOptions,
+    ): Promise<SongFile> {
+        const res = await this.client.post<unknown>(
             "/download/track",
             {
                 track_id: trackId,
                 quality: creds.quality,
                 output_template: creds.fileTemplate,
+                ...(options.keepExistingFiles
+                    ? { keep_existing_files: true }
+                    : {}),
+                ...(options.requireLossless ? { require_lossless: true } : {}),
             },
             { headers: this.buildCredentialHeaders(creds) },
         );
-        return res.data;
+        return readTrackDownload(res.data);
     }
 
     /**

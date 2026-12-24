@@ -351,6 +351,13 @@ model SystemSettings {
   federationInstanceId        String?
   federationInstanceName      String?
   catalogEpoch                String?
+  // Save streamed songs to the library after a finished play, per provider
+  saveTidalPlays              Boolean  @default(false)
+  saveYoutubePlays            Boolean  @default(false)
+  // Let a lossless TIDAL download replace a song soundspan saved from YouTube
+  upgradeYoutubeSongs         Boolean  @default(true)
+  // Admin who turned saving on. Set by the server, never accepted from a client
+  savePlaysAdminId            String?
 }
 
 model Artist {
@@ -947,6 +954,9 @@ model DownloadJob {
   userId           String
   subject          String
   type             String
+  // Release group or artist MBID. Song jobs (type "track") store the played
+  // track key instead: tidal:<id> or ytmusic:<videoId>. The partial unique
+  // index on active rows then allows one active job per song.
   targetMbid       String
   status           String
   error            String?
@@ -984,7 +994,14 @@ model MusicRequest {
   artistName    String
   albumTitle    String
   artistMbid    String?
+  // Release group MBID. Song requests store the played track key instead:
+  // tidal:<id> or ytmusic:<videoId>. The partial unique index on open rows
+  // then allows one open request per user and song.
   rgMbid        String
+  // "user" for a request a person made, "play" for one a finished play made
+  origin        String    @default("user")
+  // Set on song requests only
+  trackTitle    String?
   status        String    @default("pending")
   note          String?
   deniedReason  String?
@@ -997,6 +1014,8 @@ model MusicRequest {
 
   @@index([status, createdAt])
   @@index([userId, createdAt])
+  @@index([origin, status, createdAt])
+  @@index([userId, origin, createdAt])
   @@index([rgMbid])
   @@index([downloadJobId])
 }

@@ -38,6 +38,7 @@ import {
 } from "./musicScannerIdentity";
 import { bumpSearchCacheVersion } from "./searchCacheVersion";
 import { deduplicateScannerAlbums } from "./scannerAlbumDedup";
+import { parseScanPaths } from "./libraryFileScan";
 
 const scanLogger = logger.child("MusicScannerService");
 const TRACK_IDENTITY_SELECT = {
@@ -299,6 +300,23 @@ function recordFileError(batch: ScanBatch, file: string, cause: unknown): void {
     scanLogger.error("Recording scan failed", {
         failedFiles: batch.failedPaths.size,
     });
+}
+
+/** Resolve a scan job's file list. One bad entry rejects the whole list. */
+function resolveKnownFiles(
+    musicPath: string,
+    relativePaths: readonly string[],
+): string[] {
+    const files = parseScanPaths(relativePaths).map((relativePath) => {
+        const file = safeResolvePath(musicPath, relativePath);
+        const extension = path.extname(relativePath).toLowerCase();
+        if (!file || !AUDIO_EXTENSIONS.has(extension))
+            throw new RangeError(
+                "Scan path is not an audio file in the library",
+            );
+        return file;
+    });
+    return [...new Set(files)];
 }
 
 interface ScanProgress {
@@ -685,15 +703,10 @@ export class MusicScannerService {
             result.tracksUpdated += reboundTracks;
         }
 
-        const revivedTracks = await this.reviveRemovedTracks(
+        const revivedTracks = await this.reconcileNewPaths(
+            batch,
             revivalCandidatePaths,
         );
-        result.tracksAdded -= revivedTracks;
-        result.tracksUpdated += revivedTracks;
-
-        if (config.features.federation && newTrackPaths.size > 0) {
-            await this.reconcileFederatedDuplicates([...newTrackPaths]);
-        }
 
         if (unmatchedTracks.length > 0) {
             result.tracksRemoved = await this.handleMissingTracks(
@@ -714,6 +727,23 @@ export class MusicScannerService {
             revivedTracks > 0;
 
         if (shouldCleanOrphans) await this.cleanScanOrphans();
+    }
+
+    /** Match new files to removed tracks and to federated copies. */
+    private async reconcileNewPaths(
+        { result, newTrackPaths }: ScanBatch,
+        revivalCandidatePaths: readonly string[],
+    ): Promise<number> {
+        const revivedTracks = await this.reviveRemovedTracks(
+            revivalCandidatePaths,
+        );
+        result.tracksAdded -= revivedTracks;
+        result.tracksUpdated += revivedTracks;
+
+        if (config.features.federation && newTrackPaths.size > 0) {
+            await this.reconcileFederatedDuplicates([...newTrackPaths]);
+        }
+        return revivedTracks;
     }
 
     private async cleanScanOrphans(): Promise<void> {
@@ -806,6 +836,40 @@ export class MusicScannerService {
         });
         await this.finishScan(needsDiscBackfill);
         return result;
+    }
+
+    /**
+     * Add or refresh only the named files, relative to `musicPath`. Finding
+     * missing tracks, cleaning orphans and the disc-number backfill need the
+     * whole library, so this scan never does them. Run it on the scan queue.
+     */
+    async scanKnownFiles(
+        musicPath: string,
+        relativePaths: readonly string[],
+    ): Promise<ScanResult> {
+        const startTime = Date.now();
+        const files = resolveKnownFiles(musicPath, relativePaths);
+        this.touchedArtistIds = new Set<string>();
+        this.discoveryDownloadIdentities = undefined;
+        const existingTracks = await this.loadTracksByPaths(
+            files.map((file) => path.relative(musicPath, file)),
+        );
+        const batch = createScanBatch(
+            musicPath,
+            files.length,
+            new Map(existingTracks.map((track) => [track.filePath, track])),
+            false,
+        );
+        await this.scanFiles(batch, files);
+        await this.reconcileNewPaths(batch, [...batch.newTrackPaths]);
+        await this.finishScan(false);
+        batch.result.duration = Date.now() - startTime;
+        scanLogger.debug("Known file scan complete", {
+            files: files.length,
+            added: batch.result.tracksAdded,
+            updated: batch.result.tracksUpdated,
+        });
+        return batch.result;
     }
 
     private dedupIdentity(track: {

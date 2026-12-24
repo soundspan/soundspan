@@ -35,6 +35,7 @@ jest.mock("../../services/notificationService", () => ({
 const prisma = {
     $transaction: jest.fn(),
     $connect: jest.fn(async () => {}),
+    $queryRaw: jest.fn(async () => []),
     downloadJob: {
         findMany: jest.fn(),
         updateMany: jest.fn(),
@@ -81,9 +82,13 @@ jest.mock("../../services/simpleDownloadManager", () => ({
 }));
 
 const enqueueAlbumDownload = jest.fn();
+const enqueueSong = jest.fn();
 jest.mock("../../workers/queues", () => ({
     albumDownloadQueue: {
         add: (_name: string, payload: unknown) => enqueueAlbumDownload(payload),
+    },
+    songDownloadQueue: {
+        add: async (_name: string, payload: unknown) => enqueueSong(payload),
     },
 }));
 
@@ -302,6 +307,47 @@ describe("notifications route runtime", () => {
         expect(prisma.downloadJob.updateMany).not.toHaveBeenCalled();
         expect(prisma.downloadJob.update).not.toHaveBeenCalled();
         expect(prisma.downloadJob.create).not.toHaveBeenCalled();
+    });
+
+    it("retries a failed song on the song queue, not as an artist", async () => {
+        prisma.downloadJob.findFirst.mockResolvedValueOnce({
+            id: "job-song",
+            userId: "u1",
+            subject: "Artist - Song",
+            type: "track",
+            targetMbid: "tidal:42",
+            metadata: {
+                queuedVia: "song-download-queue",
+                currentSource: "tidal",
+                downloadType: "library",
+                songTitle: "Song",
+                artistName: "Artist",
+                automatic: false,
+            },
+        });
+        prisma.downloadJob.create.mockResolvedValueOnce({ id: "job-new-song" });
+        const res = createRes();
+
+        await retryDownload(
+            { user: { id: "u1", role: "admin" }, params: { id: "job-song" } },
+            res,
+        );
+
+        expect(res.body).toMatchObject({
+            success: true,
+            newJobId: "job-new-song",
+        });
+        expect(prisma.downloadJob.create).toHaveBeenCalledWith({
+            data: expect.objectContaining({
+                type: "track",
+                status: "pending",
+                targetMbid: "tidal:42",
+                subject: "Artist - Song",
+            }),
+        });
+        expect(enqueueSong).toHaveBeenCalledWith({ jobId: "job-new-song" });
+        expect(enqueueAlbumDownload).not.toHaveBeenCalled();
+        expect(simpleDownloadManager.startDownload).not.toHaveBeenCalled();
     });
 
     it("routes an admin generic album retry through the durable queue", async () => {

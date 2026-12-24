@@ -51,16 +51,11 @@ jest.mock("../../services/tidal", () => ({
     },
 }));
 
-jest.mock("../../services/tidalTrackDownloadQueue", () => {
-    class TidalTrackDownloadQueueFullError extends Error {}
-    return {
-        __esModule: true,
-        default: {
-            enqueue: jest.fn(),
-        },
-        TidalTrackDownloadQueueFullError,
-    };
-});
+const mockQueueAdminTidalSong = jest.fn();
+jest.mock("../../services/songDownload/adminSongDownload", () => ({
+    queueAdminTidalSong: (...args: unknown[]) =>
+        mockQueueAdminTidalSong(...args),
+}));
 
 jest.mock("../../services/youtubeDownload", () => ({
     youtubeDownloadService: {
@@ -133,9 +128,6 @@ import { getSystemSettings } from "../../utils/systemSettings";
 import { lidarrService } from "../../services/lidarr";
 import { soulseekService } from "../../services/soulseek";
 import { tidalService } from "../../services/tidal";
-import tidalTrackDownloadQueue, {
-    TidalTrackDownloadQueueFullError,
-} from "../../services/tidalTrackDownloadQueue";
 import { youtubeDownloadService } from "../../services/youtubeDownload";
 import { musicBrainzService } from "../../services/musicbrainz";
 import { lastFmService } from "../../services/lastfm";
@@ -151,7 +143,6 @@ const mockLidarrGrabRelease = lidarrService.grabRelease as jest.Mock;
 
 const mockSoulseekAvailable = soulseekService.isAvailable as jest.Mock;
 const mockTidalAvailable = tidalService.isAvailable as jest.Mock;
-const mockTidalTrackEnqueue = tidalTrackDownloadQueue.enqueue as jest.Mock;
 const mockYoutubeAvailable = youtubeDownloadService.isAvailable as jest.Mock;
 
 const mockGetArtist = musicBrainzService.getArtist as jest.Mock;
@@ -294,7 +285,7 @@ describe("downloads routes runtime", () => {
 
         mockSoulseekAvailable.mockResolvedValue(true);
         mockTidalAvailable.mockResolvedValue(false);
-        mockTidalTrackEnqueue.mockReturnValue("queued");
+        mockQueueAdminTidalSong.mockResolvedValue("queued");
         mockYoutubeAvailable.mockResolvedValue(false);
         mockEnqueueAlbumDownloadInBackground.mockReturnValue(undefined);
         mockEnqueueArtistDownloadExpansionInBackground.mockReturnValue(
@@ -382,7 +373,7 @@ describe("downloads routes runtime", () => {
         "accepts an available TIDAL track with %s status",
         async (status) => {
             mockTidalAvailable.mockResolvedValueOnce(true);
-            mockTidalTrackEnqueue.mockReturnValueOnce(status);
+            mockQueueAdminTidalSong.mockResolvedValueOnce(status);
             const req = {
                 body: { tidalTrackId: 12345 },
                 user: { id: "admin-1", role: "admin" },
@@ -393,12 +384,12 @@ describe("downloads routes runtime", () => {
 
             expect(res.statusCode).toBe(202);
             expect(res.body).toEqual({ tidalTrackId: 12345, status });
-            expect(mockTidalTrackEnqueue).toHaveBeenCalledWith({
-                tidalTrackId: 12345,
-                userId: "admin-1",
-            });
+            expect(mockQueueAdminTidalSong).toHaveBeenCalledWith(
+                "admin-1",
+                12345,
+            );
             expect(mockTidalAvailable.mock.invocationCallOrder[0]).toBeLessThan(
-                mockTidalTrackEnqueue.mock.invocationCallOrder[0],
+                mockQueueAdminTidalSong.mock.invocationCallOrder[0],
             );
         },
     );
@@ -433,7 +424,7 @@ describe("downloads routes runtime", () => {
         expect(res.statusCode).toBe(400);
         expect(res.body).toEqual({ error });
         expect(mockTidalAvailable).not.toHaveBeenCalled();
-        expect(mockTidalTrackEnqueue).not.toHaveBeenCalled();
+        expect(mockQueueAdminTidalSong).not.toHaveBeenCalled();
     });
 
     it("rejects a non-admin before queuing a TIDAL track", async () => {
@@ -450,7 +441,7 @@ describe("downloads routes runtime", () => {
         expect(res.body).toEqual({ error: "Admin access required" });
         expect(next).not.toHaveBeenCalled();
         expect(mockTidalAvailable).not.toHaveBeenCalled();
-        expect(mockTidalTrackEnqueue).not.toHaveBeenCalled();
+        expect(mockQueueAdminTidalSong).not.toHaveBeenCalled();
     });
 
     it("returns 503 before enqueue when TIDAL is unavailable", async () => {
@@ -467,26 +458,7 @@ describe("downloads routes runtime", () => {
         expect(res.body).toEqual({
             error: "TIDAL downloads are not available",
         });
-        expect(mockTidalTrackEnqueue).not.toHaveBeenCalled();
-    });
-
-    it("returns 429 when the TIDAL track queue is full", async () => {
-        mockTidalAvailable.mockResolvedValueOnce(true);
-        mockTidalTrackEnqueue.mockImplementationOnce(() => {
-            throw new TidalTrackDownloadQueueFullError();
-        });
-        const req = {
-            body: { tidalTrackId: 12345 },
-            user: { id: "admin-1", role: "admin" },
-        } as any;
-        const res = createRes();
-
-        await tidalTrackHandler(req, res);
-
-        expect(res.statusCode).toBe(429);
-        expect(res.body).toEqual({
-            error: "Too many TIDAL song downloads are waiting. Try again later.",
-        });
+        expect(mockQueueAdminTidalSong).not.toHaveBeenCalled();
     });
 
     it("uses the canonical 500 response for unexpected TIDAL queue errors", async () => {
@@ -503,7 +475,7 @@ describe("downloads routes runtime", () => {
         expect(res.body).toEqual({
             error: "Failed to queue TIDAL track download",
         });
-        expect(mockTidalTrackEnqueue).not.toHaveBeenCalled();
+        expect(mockQueueAdminTidalSong).not.toHaveBeenCalled();
     });
 
     it.each([
@@ -1461,6 +1433,7 @@ describe("downloads routes runtime", () => {
         { youtubeAlbumJobId: "" },
         { youtubeAlbumStop: false },
         { currentSource: "soulseek" },
+        { queuedVia: "song-download-queue", currentSource: "tidal" },
         { source: "lidarr-auto-grab" },
         { spotifyImportJobId: "playlist-work" },
         { downloadType: "spotify_import" },
@@ -1535,6 +1508,32 @@ describe("downloads routes runtime", () => {
         ).toEqual(["cancel", "shared", "lidarr", "unavailable"]);
         expect(mockApprovedGroups).toHaveBeenCalledTimes(1);
     });
+
+    it.each(["pending", "processing"])(
+        "offers no stop for a %s song download",
+        async (status) => {
+            const songs = ["tidal", "youtube"].map((currentSource) => ({
+                ...queued,
+                id: currentSource,
+                type: "track",
+                status,
+                startedAt: status === "processing" ? new Date() : null,
+                metadata: {
+                    queuedVia: "song-download-queue",
+                    currentSource,
+                    downloadType: "library",
+                },
+            }));
+            mockDownloadFindMany.mockResolvedValueOnce(songs);
+            const res = createRes();
+            await listJobsHandler({ ...cancellationRequest(), query: {} }, res);
+            expect(
+                res.body.map(
+                    (job: { cancelAction: string }) => job.cancelAction,
+                ),
+            ).toEqual(["unavailable", "unavailable"]);
+        },
+    );
 
     it("lists jobs with default discovery filtering and cleared exclusion", async () => {
         mockDownloadFindMany.mockResolvedValueOnce([

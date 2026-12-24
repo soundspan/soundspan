@@ -54,6 +54,7 @@ function mockQueues() {
     const albumDownloadQueue = createQueueMock();
     const artistExpansionQueue = createQueueMock();
     const scrobbleQueue = createQueueMock();
+    const songDownloadQueue = createQueueMock();
     const registerFederationProcessors = jest.fn();
     const registerFederationSchedules = jest.fn(async () => undefined);
     jest.doMock("../queues", () => ({
@@ -68,6 +69,7 @@ function mockQueues() {
         albumDownloadQueue,
         artistExpansionQueue,
         scrobbleQueue,
+        songDownloadQueue,
     }));
     jest.doMock("../federationJobs", () => ({
         registerFederationProcessors,
@@ -86,6 +88,7 @@ function mockQueues() {
         albumDownloadQueue,
         artistExpansionQueue,
         scrobbleQueue,
+        songDownloadQueue,
         registerFederationProcessors,
         registerFederationSchedules,
     };
@@ -140,6 +143,14 @@ function mockDownloadProcessors() {
     const finalizeAlbumDownloadQueueFailure = jest.fn(async () => undefined);
     const recoverUnqueuedAlbumDownloads = jest.fn(async () => 0);
     const recoverUnqueuedArtistDownloadExpansions = jest.fn(async () => 0);
+    const recoverSongDownloads = jest.fn(async () => 0);
+    jest.doMock("../processors/songDownloadProcessor", () => ({
+        processSongDownload: jest.fn(async () => undefined),
+        finalizeSongDownloadFailure: jest.fn(async () => undefined),
+    }));
+    jest.doMock("../../services/songDownload/songDownloadQueueService", () => ({
+        recoverSongDownloads,
+    }));
     jest.doMock("../processors/albumDownloadProcessor", () => ({
         ALBUM_DOWNLOAD_JOB_NAME: "album-download",
         ALBUM_DOWNLOAD_WORKER_CONCURRENCY: 1,
@@ -167,6 +178,7 @@ function mockDownloadProcessors() {
         finalizeAlbumDownloadQueueFailure,
         recoverUnqueuedAlbumDownloads,
         recoverUnqueuedArtistDownloadExpansions,
+        recoverSongDownloads,
     };
 }
 
@@ -1354,6 +1366,12 @@ describe("workers runtime behavior", () => {
         expect(mocks.albumDownloadQueue.close).toHaveBeenCalledTimes(1);
         expect(mocks.artistExpansionQueue.close).toHaveBeenCalledTimes(1);
         expect(mocks.scrobbleQueue.close).toHaveBeenCalledTimes(1);
+        expect(
+            mocks.songDownloadQueue.removeAllListeners,
+        ).toHaveBeenCalledTimes(1);
+        expect(
+            mocks.songDownloadQueue.close.mock.invocationCallOrder[0],
+        ).toBeLessThan(mocks.scanQueue.close.mock.invocationCallOrder[0]);
         expect(mocks.scanQueue.close.mock.invocationCallOrder[0]).toBeLessThan(
             mocks.scanQueue.removeAllListeners.mock.invocationCallOrder[0],
         );
@@ -1653,6 +1671,7 @@ describe("scheduled worker operations", () => {
         expect(
             mocks.recoverUnqueuedArtistDownloadExpansions,
         ).toHaveBeenCalledTimes(1);
+        expect(mocks.recoverSongDownloads).toHaveBeenCalledTimes(1);
         expect(mocks.logger.info).toHaveBeenCalledWith(
             "Recovered 3 unqueued album downloads",
         );

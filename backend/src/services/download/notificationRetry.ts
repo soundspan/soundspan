@@ -5,6 +5,8 @@ import { logger } from "../../utils/logger";
 import { asPlainObject } from "../../utils/plainObject";
 import { ALBUM_DOWNLOAD_QUEUE_OWNER } from "../albumDownloadQueueOwnership";
 import { enqueueAlbumDownloadInBackground } from "../albumDownloadQueueService";
+import { retrySongDownload } from "../songDownload/adminSongDownload";
+import { isSongDownloadQueueOwned } from "../songDownload/songDownloadOwnership";
 import { retryPendingTrack } from "./pendingTrackRetry";
 import {
     SOULSEEK_INCOMPLETE_SEARCH,
@@ -322,6 +324,16 @@ async function retryLibraryJob(
     return { success: true, newJobId: retry.id, error: null };
 }
 
+async function retrySong(
+    job: DownloadJob,
+    userId: string,
+): Promise<RetryResult> {
+    const retry = await retrySongDownload(job, userId);
+    return retry
+        ? { success: true, newJobId: retry.jobId, error: null }
+        : { kind: "invalid", message: "Cannot retry: unknown song" };
+}
+
 /** Retry an owned history row without carrying provider handles into the new job. */
 export async function retryFailedDownload(
     id: string,
@@ -335,6 +347,7 @@ export async function retryFailedDownload(
     const metadata = asPlainObject(job.metadata);
     if (metadata.downloadType === "pending-track-retry")
         return retryTrack({ userId, priorId: job.id, metadata });
+    if (isSongDownloadQueueOwned(metadata)) return retrySong(job, userId);
     const identity = retryMetadata(metadata);
     if (metadata.downloadType === "spotify_import")
         return retrySpotify(job, userId, identity);

@@ -33,9 +33,7 @@ import {
     finishManualDownload,
     withDownloadActions,
 } from "../services/download/cancellation";
-import tidalTrackDownloadQueue, {
-    TidalTrackDownloadQueueFullError,
-} from "../services/tidalTrackDownloadQueue";
+import { queueAdminTidalSong } from "../services/songDownload/adminSongDownload";
 import { tidalService } from "../services/tidal";
 
 const router = Router();
@@ -126,19 +124,17 @@ router.get("/availability", async (req, res) => {
  *                 maximum: 2147483647
  *     responses:
  *       202:
- *         description: Track download queued or already queued
+ *         description: Track download saved as a job, or a job for the track is already active
  *       400:
  *         description: Invalid request body
  *       401:
  *         description: Not authenticated
  *       403:
  *         description: Admin access required
- *       429:
- *         description: Pending track download queue is full
  *       503:
  *         description: TIDAL downloads are unavailable
  *       500:
- *         description: Unexpected queue admission failure
+ *         description: The download job could not be saved
  */
 router.post("/tidal-track", requireAdmin, async (req, res) => {
     try {
@@ -150,21 +146,11 @@ router.post("/tidal-track", requireAdmin, async (req, res) => {
                 "TIDAL downloads are not available",
             );
         }
-        const status = tidalTrackDownloadQueue.enqueue({
-            tidalTrackId,
-            userId: req.user!.id,
-        });
+        const status = await queueAdminTidalSong(req.user!.id, tidalTrackId);
         return res.status(202).json({ tidalTrackId, status });
     } catch (error) {
         if (error instanceof z.ZodError) {
             return sendRouteError(res, 400, error.issues[0].message);
-        }
-        if (error instanceof TidalTrackDownloadQueueFullError) {
-            return sendRouteError(
-                res,
-                429,
-                "Too many TIDAL song downloads are waiting. Try again later.",
-            );
         }
         logger.error(
             "TIDAL track download enqueue error:",

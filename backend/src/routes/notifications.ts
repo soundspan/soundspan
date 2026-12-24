@@ -460,7 +460,7 @@ router.post(
  * /api/notifications/downloads/{id}/retry:
  *   post:
  *     summary: Retry a failed download (admin only)
- *     description: Retries a failed or exhausted download job owned by this admin. Pending tracks must still belong to the same playlist. Generic album work is queued for serialized background processing through the configured download source. Validation failures, artist retries, and pending-track or spotify_import preconditions can still return a domain result with success false.
+ *     description: Retries a failed or exhausted download job owned by this admin. Pending tracks must still belong to the same playlist. Generic album work is queued for serialized background processing through the configured download source. A song job is queued again with its original provider and file rules. Validation failures, artist retries, and pending-track or spotify_import preconditions can still return a domain result with success false.
  *     tags: [Notifications]
  *     security:
  *       - apiKeyAuth: []

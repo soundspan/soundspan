@@ -56,7 +56,7 @@ WARNING: Station pools are private to one listener. Do not store them in `librar
 | `backend/src/services/adminConnectionTest.ts` | Direct, address-checked Lidarr and Audiobookshelf admin tests |
 | `backend/src/services/albumResolutionService.ts` | Core |
 | `backend/src/services/albumMatchPolicy.ts` | Shared fail-closed provider album artist/title matching policy |
-| `backend/src/services/albumDownloadJobs.ts` | Shared locked album download-job creation and active-job deduplication |
+| `backend/src/services/albumDownloadJobs.ts` | Album download-job input, artist-name correction and creation |
 | `backend/src/services/albumDownloadQueueOwnership.ts` | Persisted album-download queue ownership marker and metadata predicate |
 | `backend/src/services/albumDownloadQueueService.ts` | Durable queue admission and recovery of pending albums, artist expansions and submitted transfers |
 | `backend/src/services/albumDownloadCompleteness.ts` | Pure downloaded-versus-expected album track-count classification |
@@ -114,10 +114,16 @@ WARNING: Station pools are private to one listener. Do not store them in `librar
 | `backend/src/services/download/notificationDismiss.ts` | Ownership and status filter for dismissing an Activity entry |
 | `backend/src/services/download/notificationRetry.ts` | Retry dispatch for owned Activity history and Spotify import fallback |
 | `backend/src/services/download/pendingTrackRetry.ts` | Playlist ownership checks, pending-track search and retry dispatch |
+| `backend/src/services/download/activeDownloadJob.ts` | Create a download job or reuse the active job of the same target, alone or in a caller's transaction |
+| `backend/src/services/download/durableQueueJob.ts` | Admission-failure notes and retained Bull job checks shared by the album and song queues |
 | `backend/src/services/download/providerOwnership.ts` | Provider ownership predicates for reconciliation reads and writes |
 | `backend/src/services/download/retryJob.ts` | Atomic history replacement, guarded retry outcomes and follow-up scans |
 | `backend/src/services/download/staleDownloadSweeper.ts` | Time-window-based stale download cleanup |
 | `backend/src/services/download/youtubeAlbumTransfer.ts` | YouTube Music album transfer identity, receipt and status validation |
+| `backend/src/services/download/youtubeSongTransfer.ts` | YouTube Music song lookup, receipt and status validation |
+| `backend/src/services/download/tidalTrackTransfer.ts` | TIDAL track download options, reply validation and final refusals |
+| `backend/src/services/songDownload/` | Durable single-song downloads: target keys, jobs, queue admission and recovery, provider downloads, completion, admin start and retry |
+| `backend/src/services/libraryFileScan.ts` | Queue a scan of only the files that soundspan just wrote |
 | `backend/src/services/download/youtubeStop.ts` | Conditional album stop reservations, shared transfer checks and provider responses |
 | `backend/src/services/download/youtubeStopPolicy.ts` | Eligibility and retry decisions for running YouTube Music library albums |
 | `backend/src/services/embeddingSpaceLifecycle.ts` | Blue/green embedding-space cutover and retirement cleanup |

@@ -68,6 +68,10 @@ import {
     createAlbumDownloadMetrics,
     type AlbumDownloadOutcome,
 } from "./albumDownloadMetrics";
+import {
+    createSongDownloadMetrics,
+    type SongDownloadOutcome,
+} from "./songDownloadMetrics";
 import { createCatalogMetrics, type CatalogWriteKind } from "./catalogMetrics";
 import {
     createSchedulerMetrics,
@@ -123,6 +127,7 @@ const providerMetrics = createProviderMetrics(metricsRegistry);
 const providerTrackGcMetrics = createProviderTrackGcMetrics(metricsRegistry);
 const requestMetrics = createRequestMetrics(metricsRegistry);
 const albumDownloadMetrics = createAlbumDownloadMetrics(metricsRegistry);
+const songDownloadMetrics = createSongDownloadMetrics(metricsRegistry);
 const catalogMetrics = createCatalogMetrics(metricsRegistry);
 const schedulerMetrics = createSchedulerMetrics(metricsRegistry);
 const soulseekAlbumMetrics = createSoulseekAlbumMetrics(metricsRegistry);
@@ -192,6 +197,11 @@ export function recordAlbumDownloadOutcome(
     outcome: AlbumDownloadOutcome,
 ): void {
     albumDownloadMetrics.downloads.inc({ outcome });
+}
+
+/** Records one bounded song download queue outcome. */
+export function recordSongDownloadOutcome(outcome: SongDownloadOutcome): void {
+    songDownloadMetrics.downloads.inc({ outcome });
 }
 
 /** Records one bounded Soulseek album folder decision and its coherence. */

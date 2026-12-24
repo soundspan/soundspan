@@ -20,6 +20,10 @@ import {
 } from "../utils/routeErrorResponse";
 import { config } from "../config";
 import { federationInstanceNameSchema } from "./systemSettingsFederationSchema";
+import {
+    savePlaysOwnerUpdate,
+    savePlaysSettingsFields,
+} from "./systemSettingsSavePlays";
 import { isPlaybackSourceOrder } from "../services/playbackSourcePriority";
 import { invalidateUserProviderProfileCache } from "../services/listenTogetherResolution";
 import {
@@ -150,6 +154,8 @@ const systemSettingsSchema = z.object({
     ytMusicEnabled: z.boolean().optional(),
     ytMusicClientId: z.string().nullable().optional(),
     ytMusicClientSecret: z.string().nullable().optional(),
+
+    ...savePlaysSettingsFields,
 
     // UI
     showVersion: z.boolean().optional(),
@@ -338,6 +344,7 @@ router.get("/", async (req, res) => {
             tidalRefreshToken: storedTidalRefreshToken,
             spotifyClientId: _storedSpotifyClientId,
             spotifyClientSecret: _storedSpotifyClientSecret,
+            savePlaysAdminId: _savePlaysAdminId,
             ...clientSafeSettings
         } = settings;
         const decryptedSettings = {
@@ -383,6 +390,9 @@ router.get("/", async (req, res) => {
  *               managed only through the TIDAL authentication endpoints.
  *             properties:
  *               federationInstanceName: { type: string, nullable: true, maxLength: 100, description: Empty or whitespace-only values clear the name }
+ *               saveTidalPlays: { type: boolean, description: Save finished TIDAL songs to the library }
+ *               saveYoutubePlays: { type: boolean, description: Save finished YouTube Music songs to the library }
+ *               upgradeYoutubeSongs: { type: boolean, description: Let a lossless TIDAL download replace a song saved from YouTube Music }
  *     responses:
  *       200:
  *         description: Settings saved successfully
@@ -404,7 +414,10 @@ router.post("/", async (req, res) => {
             data.transcodeCacheMaxGb,
         );
 
-        const encryptedData = encryptSecrets(data);
+        const encryptedData = {
+            ...encryptSecrets(data),
+            ...(await savePlaysOwnerUpdate(data, req.user!.id)),
+        };
 
         const savedSharing = await readTidalSharingSettings(data);
         if (lacksSharedTidalAccount(data, savedSharing))

@@ -763,6 +763,72 @@ function testStaleDuplicate() {
     });
 }
 
+function testSongJobs() {
+    const album = { artistName: "Artist", albumTitle: "Album" };
+    const song = (status: string, targetMbid: string) =>
+        seedDownload(targetMbid, {
+            type: "track",
+            status,
+            targetMbid,
+            createdAt: new Date(0),
+            metadata: {
+                ...album,
+                queuedVia: "song-download-queue",
+                currentSource: "tidal",
+                songTitle: "Song",
+            },
+        });
+
+    it("matches a Lidarr grab and completion to the album, not to its songs", async () => {
+        const running = await song("processing", "tidal:1");
+        const tracked = await seedDownload("album", { metadata: album });
+
+        await expect(
+            simpleDownloadManager.onDownloadGrabbed(
+                "lidarr-song",
+                "other-edition",
+                "Album",
+                "Artist",
+                7,
+            ),
+        ).resolves.toMatchObject({ matched: true, jobId: tracked.id });
+        await expect(
+            simpleDownloadManager.onDownloadComplete(
+                "lidarr-song",
+                "other-edition",
+                "Artist",
+                "Album",
+            ),
+        ).resolves.toMatchObject({ jobId: tracked.id });
+
+        expect((await stored(tracked.id)).status).toBe("completed");
+        expect(await stored(running.id)).toEqual(running);
+    });
+
+    it("does not take a downloaded song for its whole album", async () => {
+        await song("completed", "tidal:1");
+        const stale = await seedProviderJob("lidarr");
+
+        await simpleDownloadManager.markStaleJobsAsFailed(snapshot());
+
+        const settled = await stored(stale.id);
+        expect(settled.metadata).not.toHaveProperty("mergedWithJob");
+        expect(settled.status).toBe("failed");
+    });
+
+    it.each(["pending", "processing"])(
+        "leaves a %s song active through stale and local reconciliation",
+        async (status) => {
+            const running = await song(status, "tidal:1");
+            await simpleDownloadManager.markStaleJobsAsFailed(snapshot());
+            await expect(
+                completeActiveDownloads([running.id]),
+            ).resolves.toEqual([]);
+            expect(await stored(running.id)).toEqual(running);
+        },
+    );
+}
+
 function testDuplicateLookup() {
     it.each([
         "Artist",
@@ -1098,6 +1164,7 @@ describeWithPostgres("durable download lifecycle", () => {
     describe("Lidarr snapshots", testLidarrSnapshots);
     describe("Lidarr matching", testLidarrMatching);
     describe("Lidarr duplicates", testDuplicateLookup);
+    describe("song jobs", testSongJobs);
 
     beforeAll(async () => {
         const url = process.env.DATABASE_URL;
