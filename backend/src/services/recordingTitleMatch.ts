@@ -35,7 +35,7 @@ const isDate = (word: string): boolean =>
 
 /** Read each field of a comment by itself. A guest never hides the next one. */
 function readComment(comment: string): { words: string[]; isClean: boolean } {
-    const fields = comment
+    const fields = withFixedDates(comment)
         .replace(/\bcensored\b/gi, "clean")
         .split(/[,:;/()[\]]|\s[-–—]\s/)
         .map((field) => readSongTitle(`x (${field.trim()})`));

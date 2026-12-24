@@ -39,6 +39,8 @@ describe("isWantedRecording", () => {
         ["Hurt (Live)", recording("Hurt", "live, 1995-02-18")],
         ["Hurt - Live at Omaha", recording("Hurt", "live, Omaha")],
         ["Hurt (Live 1995-2-18)", recording("Hurt", "live, 1995-02-18")],
+        ["Hurt (Live 1995/2/3)", recording("Hurt", "live, 1995/02/03")],
+        ["Hurt (Live 2/18/1995)", recording("Hurt", "live, 02/18/1995")],
         ["Hurt (Demo)", recording("Hurt", "demo")],
     ])("accepts the wanted version of %s", (wanted, found) => {
         expect(isWantedRecording(wanted, found)).toBe(true);
