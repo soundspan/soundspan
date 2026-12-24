@@ -29,6 +29,7 @@ import tidal_lifecycle as _lifecycle
 import tidal_models as _models
 import tidal_runtime as _runtime
 import tidal_search as _search
+import tidal_seekable as _seekable
 import tidal_serializers as _serializers
 import tidal_stream as _stream
 
@@ -44,6 +45,7 @@ _MODULES = (
     _search,
     _downloads,
     _download_routes,
+    _seekable,
     _stream,
     _browse,
     _lifecycle,

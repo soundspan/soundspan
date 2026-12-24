@@ -63,10 +63,10 @@ export async function resolveTidalListener(userId: string): Promise<string> {
     return (await isTidalShared()) ? SHARED_TIDAL_LISTENER : userId;
 }
 
-// TIDAL has no 192 kbps tier. Original uses LOSSLESS because the sidecar
-// cannot seek inside the segmented HI_RES_LOSSLESS stream.
+// TIDAL has no 192 kbps tier. HI_RES_LOSSLESS plays the best quality that TIDAL
+// has for a song, so Original also covers songs that are only lossless.
 const qualityByPlaybackQuality = new Map([
-    ["original", "LOSSLESS"],
+    ["original", "HI_RES_LOSSLESS"],
     ["high", "HIGH"],
     ["medium", "HIGH"],
     ["low", "LOW"],
