@@ -116,7 +116,7 @@ async function showAlbum() {
 
 test("nothing is looked up before a click, and a click opens the album page", async () => {
     const { container, open, click } = await showAlbum();
-    assert.match(container.textContent ?? "", /Artist • EP • 1997/);
+    assert.match(container.textContent ?? "", /ArtistEP • 1997/);
     assert.deepEqual(state.lookups, []);
 
     await click(open);

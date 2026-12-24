@@ -13,8 +13,9 @@ interface CatalogAlbumCardProps {
     actions: ReturnType<typeof useExternalAlbums>;
 }
 
-function describeAlbum({ artist, kind, year }: ExternalAlbum): string {
-    return [artist, KIND_NAMES[kind ?? ""], year].filter(Boolean).join(" • ");
+/** Release kind and year. An album without a year needs no label. */
+function releaseDetails({ kind, year }: ExternalAlbum): string {
+    return [KIND_NAMES[kind ?? ""], year].filter(Boolean).join(" • ");
 }
 
 /** An album from outside the library. MusicBrainz is asked only on a click. */
@@ -58,8 +59,11 @@ export const CatalogAlbumCard = memo(function CatalogAlbumCard({
                 <h3 className="mb-1 line-clamp-1 text-base font-bold text-white">
                     {album.title}
                 </h3>
-                <p className="line-clamp-1 pr-9 text-sm text-gray-400">
-                    {describeAlbum(album)}
+                <p className="line-clamp-1 text-sm text-gray-400">
+                    {album.artist}
+                </p>
+                <p className="mt-1 h-4 text-xs text-gray-400">
+                    {releaseDetails(album)}
                 </p>
             </button>
             {(kind || isBusy) && (
