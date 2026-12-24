@@ -70,6 +70,19 @@ describe("matchExternalAlbum", () => {
         ).resolves.toMatchObject({ rgMbid: RG });
     });
 
+    it("keeps concerts of different dates apart", async () => {
+        mockSearchReleaseGroups.mockResolvedValue([
+            group("Live 1995-11-2", "Phish"),
+        ]);
+        const find = (title: string) =>
+            matchExternalAlbum({ title, artist: "Phish" });
+
+        await expect(find("Live 1995-1-12")).resolves.toBeNull();
+        await expect(find("Live 1995-11-02")).resolves.toMatchObject({
+            rgMbid: RG,
+        });
+    });
+
     it("matches a single", async () => {
         mockSearchReleaseGroups.mockResolvedValue([
             group("Creep", "Radiohead", RG, "Single"),

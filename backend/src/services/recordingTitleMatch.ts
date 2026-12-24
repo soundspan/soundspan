@@ -2,6 +2,7 @@ import {
     normalizeForExactKey,
     normalizeForFuzzyMatch,
 } from "../utils/artistNormalization";
+import { compactDates, datesToYears } from "../utils/compactDates";
 import { stripNarrowEdition } from "./remoteAlbumMbidMatch";
 
 /** The MusicBrainz recording fields that name a version. */
@@ -17,6 +18,7 @@ const VERSION_WORDS =
 const GUEST_CREDIT = /\s*[([](?:feat|ft|featuring)\b[^()[\]]*[)\]]/gi;
 // A label is a part in brackets or after a dash. Other words are the song name.
 const LABEL = /\s*[([]([^()[\]]*)[)\]]|\s-\s+(.+)$/g;
+const CLEAN_LABEL = /(?:[([]\s*|\s-\s+)clean(?:\s+version)?\s*(?:[)\]]|$)/i;
 // Words of a live label that name no place or date.
 const FILLER = new Set(["a", "at", "from", "in", "on", "the", "version"]);
 
@@ -32,7 +34,7 @@ function withoutGuests(title: string): string {
 }
 
 function titleKey(title: string): string {
-    const plain = stripNarrowEdition(withoutGuests(title));
+    const plain = stripNarrowEdition(compactDates(withoutGuests(title)));
     // Titles such as "÷" have no letters, so compare them as written.
     return normalizeForExactKey(plain) || title.trim();
 }
@@ -57,24 +59,19 @@ export function songNameOf(title: string): string {
     return splitVersion(title).name.trim() || title;
 }
 
-const FULL_DATE = /\b(\d{4})[-./](\d{1,2})[-./](\d{1,2})\b/g;
-
 /** Single words. A full date stays one word. */
 function detailWords(text: string): string[] {
-    const dated = text.replace(
-        FULL_DATE,
-        (_date, year: string, month: string, day: string) =>
-            year + month.padStart(2, "0") + day.padStart(2, "0"),
-    );
-    const spaced = dated.replace(/[^\p{L}\p{N}\p{M}'’]+/gu, " ");
+    const spaced = compactDates(text).replace(/[^\p{L}\p{N}\p{M}'’]+/gu, " ");
     return normalizeForFuzzyMatch(spaced).split(" ").filter(Boolean);
 }
 
 /** Report whether a comment confirms every detail of a live label. */
 function confirmsLiveLabel(label: string, comment: string): boolean {
     // A label can name the whole date or only its year.
-    const years = comment.replace(FULL_DATE, "$1");
-    const confirmed = new Set([...detailWords(comment), ...detailWords(years)]);
+    const confirmed = new Set([
+        ...detailWords(comment),
+        ...detailWords(datesToYears(comment)),
+    ]);
     const details = detailWords(label);
     return (
         details.includes("live") &&
@@ -90,6 +87,10 @@ export function isWantedRecording(
     wanted: string,
     { title, disambiguation }: RecordingName,
 ): boolean {
+    // Edition labels are ignored, but clean and explicit songs must not mix.
+    const isClean =
+        CLEAN_LABEL.test(title) || /\bclean\b/i.test(disambiguation);
+    if (CLEAN_LABEL.test(wanted) !== isClean) return false;
     const { name, label } = splitVersion(wanted);
     const labelled = versionWords(label);
     const hasOtherVersion = versionWords(disambiguation).some(

@@ -56,9 +56,20 @@ function withoutLabels(title: string): string {
     return base.trim() || title;
 }
 
+const FULL_DATE = /\b(\d{4})[-./](\d{1,2})[-./](\d{1,2})\b/g;
+
+/** Write full dates with fixed digits, or 1995-1-12 would read like 1995-11-2. */
+function withFixedDates(text: string): string {
+    return text.replace(
+        FULL_DATE,
+        (_date, year: string, month: string, day: string) =>
+            year + month.padStart(2, "0") + day.padStart(2, "0"),
+    );
+}
+
 /** Fold case, Latin accents, spacing and punctuation. Letters of all scripts stay. */
 export function foldText(value: string): string {
-    const lower = value.toLowerCase().normalize("NFKD");
+    const lower = withFixedDates(value).toLowerCase().normalize("NFKD");
     const folded = lower
         .replace(/[\u0300-\u036f]/g, "")
         .normalize("NFC")

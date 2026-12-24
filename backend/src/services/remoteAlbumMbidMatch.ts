@@ -1,4 +1,5 @@
 import { normalizeForExactKey } from "../utils/artistNormalization";
+import { compactDates } from "../utils/compactDates";
 import { isValidMbid } from "../utils/musicIds";
 
 type MatchTier = "exact" | "edition";
@@ -171,7 +172,13 @@ export function pickCertainAlbumMatch(
     candidates: readonly RemoteAlbumMbidCandidate[],
     kind: string | null,
 ): string | null {
-    const eligible = eligibleTieredCandidates(albumTitle, candidates);
+    const eligible = eligibleTieredCandidates(
+        compactDates(albumTitle),
+        candidates.map((candidate) => ({
+            ...candidate,
+            title: compactDates(candidate.title),
+        })),
+    );
     const exact = eligible.filter(({ tier }) => tier === "exact");
     const closest = exact.length > 0 ? exact : eligible;
     const wantedType = kind ? supportedPrimaryType(kind) : null;

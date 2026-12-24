@@ -35,6 +35,11 @@ const same: [string, SongFacts, SongFacts][] = [
         song("Umbrella ft. Jay-Z", "Rihanna"),
     ],
     [
+        "a date without leading zeros",
+        song("Hurt (Live 1995-1-12)", "A"),
+        song("Hurt (Live 1995-01-12)", "A"),
+    ],
+    [
         "a guest named like a label",
         song("Song (feat. Clean Bandit)", "A"),
         song("Song", "A"),
@@ -65,6 +70,11 @@ const different: [string, SongFacts, SongFacts][] = [
         song("Hurt", "A"),
     ],
     ["a remix", song("Hurt - X Remix", "A"), song("Hurt", "A")],
+    [
+        "a concert of another date",
+        song("Hurt (Live 1995-1-12)", "A"),
+        song("Hurt (Live 1995-11-2)", "A"),
+    ],
     [
         "a clean version",
         song("Hurt (Clean)", "A"),
