@@ -22,11 +22,9 @@ export function ExternalSongActions({
     rowKey,
     ...current
 }: ExternalSongActionsProps) {
-    const { addSong, addAlbum, ...rights } = useExternalAlbums();
-    const [{ track, match, policy, kind }] = useState({
-        ...current,
-        ...rights,
-    });
+    const actions = useExternalAlbums();
+    const [shown] = useState({ ...current, ...actions });
+    const { track, match, policy, kind, addSong, addAlbum } = shown;
     const song = songDownload(track, match, policy);
     // Last.fm names no album. A guess could bring in the wrong one.
     const { artist, album } = track;

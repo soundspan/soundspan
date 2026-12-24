@@ -51,7 +51,12 @@ export function CatalogAlbums({
             />
             <div
                 className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-8 3xl:grid-cols-10 gap-4"
-                data-tv-section="search-results-catalog-albums"
+                // A section without cards would stop a remote.
+                data-tv-section={
+                    visible.length > 0
+                        ? "search-results-catalog-albums"
+                        : undefined
+                }
             >
                 {visible.map((album, index) => (
                     <CatalogAlbumCard

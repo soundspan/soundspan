@@ -201,6 +201,7 @@ test("the preview names a failed catalog when it has no albums", async () => {
         failedProviders: ["deezer"],
     });
     assert.match(failed.container.textContent ?? "", /Deezer/);
+    assert.equal(failed.container.querySelector("[data-tv-section]"), null);
     const empty = await showAlbums([]);
     assert.equal(empty.container.textContent, "");
 });
@@ -319,6 +320,43 @@ test("an open song menu does not change when a late catalog answers", async () =
     assert.deepEqual(items(), ["Add song to library"]);
     await show({ album: "Record" }, "opened again");
     assert.deepEqual(items(), ["Add album to library", "Add song to library"]);
+    await React.act(async () => root.unmount());
+});
+
+test("an album is requested with the right that the open menu showed", async () => {
+    state.policy = {
+        downloadsEnabled: false,
+        tidalDownloadsEnabled: false,
+        requestsEnabled: true,
+    };
+    const { ExternalSongActions } =
+        await import("../../features/search/components/ExternalSongActions");
+    const { createRoot } = await import("react-dom/client");
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    const show = () =>
+        React.act(async () =>
+            root.render(
+                React.createElement(ExternalSongActions, {
+                    rowKey: "row",
+                    track: {
+                        type: "track" as const,
+                        name: "Song",
+                        artist: "Artist",
+                        album: "Record",
+                    },
+                    match: null,
+                }),
+            ),
+        );
+    await show();
+    state.policy = { ...state.policy, requestsEnabled: false };
+    await show();
+    await React.act(async () => {
+        container.querySelector("button")!.click();
+        await new Promise((resolve) => setTimeout(resolve, 5));
+    });
+    assert.equal(state.acquired[0]?.kind, "request-album");
     await React.act(async () => root.unmount());
 });
 
