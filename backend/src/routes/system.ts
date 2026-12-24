@@ -4,8 +4,18 @@ import { requireAuth } from "../middleware/auth";
 import { prisma } from "../utils/db";
 import { logger } from "../utils/logger";
 import { config } from "../config";
+import { parsePlaybackSourceOrder } from "../services/playbackSourcePriority";
+import { getSystemSettings } from "../utils/systemSettings";
 
 const router = Router();
+
+/** Streaming services in the order that an admin set for playback. */
+async function streamingServiceOrder() {
+    const settings = await getSystemSettings().catch(() => null);
+    return parsePlaybackSourceOrder(settings?.playbackSourceOrder).filter(
+        (source) => source === "tidal" || source === "ytmusic",
+    );
+}
 
 /**
  * @openapi
@@ -60,6 +70,10 @@ const router = Router();
  *                   minimum: -30
  *                   maximum: -10
  *                   description: Server reference loudness used for normalization metadata.
+ *                 streamingServiceOrder:
+ *                   type: array
+ *                   description: Streaming services in the configured playback order.
+ *                   items: { type: string, enum: [tidal, ytmusic] }
  *       401:
  *         description: Not authenticated
  */
@@ -73,6 +87,7 @@ router.get("/features", requireAuth, async (req, res) => {
             autoPlaylists: config.features.autoPlaylists,
             federation: config.features.federation,
             loudnessTargetLufs: config.loudnessTargetLufs,
+            streamingServiceOrder: await streamingServiceOrder(),
         });
     } catch (error: any) {
         logger.error("Feature detection error:", error);

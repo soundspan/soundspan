@@ -541,12 +541,16 @@ class TidalStreamingService {
     // ── Search ─────────────────────────────────────────────────────
 
     /**
-     * Search TIDAL using a user's session.
+     * Search TIDAL using a user's session. A page selects a part of the results.
      */
-    async search(userId: string, query: string): Promise<any> {
+    async search(
+        userId: string,
+        query: string,
+        page?: { limit: number; offset: number },
+    ): Promise<any> {
         const res = await this.client.post(
             `/user/search?user_id=${encodeURIComponent(userId)}`,
-            { query },
+            { query, ...page },
         );
         return res.data;
     }

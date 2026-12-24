@@ -45,6 +45,7 @@ def _install_tiddl_stub() -> None:
     auth_module = types.ModuleType("tiddl.core.auth")
     auth_client_module = types.ModuleType("tiddl.core.auth.client")
     api_module = types.ModuleType("tiddl.core.api")
+    api_client_module = types.ModuleType("tiddl.core.api.api")
     utils_module = types.ModuleType("tiddl.core.utils")
     format_module = types.ModuleType("tiddl.core.utils.format")
     metadata_module = types.ModuleType("tiddl.core.metadata")
@@ -55,6 +56,8 @@ def _install_tiddl_stub() -> None:
     export(api_module, "TidalAPI", _PlaceholderClient)
     export(api_module, "TidalClient", _PlaceholderClient)
     export(api_module, "ApiError", _PlaceholderApiError)
+    export(api_client_module, "Search", _PlaceholderClient)
+    export(api_client_module, "DO_NOT_CACHE", object())
     export(utils_module, "get_track_stream_data", _missing_tiddl)
     export(utils_module, "parse_track_stream", _missing_tiddl)
     export(format_module, "format_template", _missing_tiddl)
@@ -64,6 +67,7 @@ def _install_tiddl_stub() -> None:
     export(tiddl_module, "core", core_module)
     export(core_module, "auth", auth_module)
     export(core_module, "api", api_module)
+    export(api_module, "api", api_client_module)
     export(core_module, "utils", utils_module)
     export(core_module, "metadata", metadata_module)
     export(utils_module, "format", format_module)
@@ -73,6 +77,7 @@ def _install_tiddl_stub() -> None:
     sys.modules["tiddl.core.auth"] = auth_module
     sys.modules["tiddl.core.auth.client"] = auth_client_module
     sys.modules["tiddl.core.api"] = api_module
+    sys.modules["tiddl.core.api.api"] = api_client_module
     sys.modules["tiddl.core.utils"] = utils_module
     sys.modules["tiddl.core.utils.format"] = format_module
     sys.modules["tiddl.core.metadata"] = metadata_module

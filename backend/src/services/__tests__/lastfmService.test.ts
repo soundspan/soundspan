@@ -2290,4 +2290,72 @@ describe("lastFmService", () => {
             },
         ]);
     });
+
+    it("reads one page of catalog songs and counts the rows it dropped", async () => {
+        mockHttpGet.mockResolvedValueOnce({
+            data: {
+                results: {
+                    trackmatches: {
+                        track: [
+                            { name: "One", artist: "Artist" },
+                            { name: "Two", artist: "Various Artists" },
+                        ],
+                    },
+                },
+            },
+        });
+
+        await expect(
+            lastFmService.searchCatalogTracks("song", { limit: 50, page: 3 }),
+        ).resolves.toEqual({
+            rows: [{ name: "One", artist: "Artist" }],
+            received: 2,
+        });
+        expect(mockHttpGet).toHaveBeenCalledWith("/", {
+            params: expect.objectContaining({
+                method: "track.search",
+                track: "song",
+                limit: 50,
+                page: 3,
+                api_key: "test-lastfm-key",
+            }),
+        });
+    });
+
+    it("ranks catalog artists without looking up each one", async () => {
+        mockHttpGet.mockResolvedValueOnce({
+            data: {
+                results: {
+                    artistmatches: {
+                        artist: [
+                            { name: "Radiohead Tribute", listeners: "5" },
+                            { name: "Radiohead", listeners: "900", mbid: "m" },
+                            { name: "Unrelated", listeners: "9999" },
+                        ],
+                    },
+                },
+            },
+        });
+
+        const artists = await lastFmService.searchCatalogArtists(
+            "radiohead",
+            30,
+        );
+
+        expect(artists.map((artist: any) => artist.name)).toEqual([
+            "Radiohead",
+            "Radiohead Tribute",
+        ]);
+        expect(mockHttpGet).toHaveBeenCalledTimes(1);
+    });
+
+    it("treats a catalog reply without results as a failure", async () => {
+        mockHttpGet.mockResolvedValueOnce({
+            data: { error: 29, message: "Rate limit exceeded" },
+        });
+
+        await expect(
+            lastFmService.searchCatalogTracks("song", { limit: 50, page: 1 }),
+        ).rejects.toThrow("Last.fm search returned no results");
+    });
 });

@@ -410,13 +410,14 @@ class YouTubeMusicService {
         query: string,
         filter?: "songs" | "albums" | "artists" | "videos",
         signal?: AbortSignal,
+        limit?: number,
     ): Promise<YtMusicSearchResult> {
         const data = await readYouTubeWithRetry(
             "search",
             async (transport) => {
                 const res = await this.client.post<unknown>(
                     "/search",
-                    { query, filter },
+                    { query, filter, limit },
                     { ...transport, params: { user_id: userId } },
                 );
                 return res.data;
@@ -430,8 +431,15 @@ class YouTubeMusicService {
         userId: string,
         query: string,
         filter?: "songs" | "albums" | "artists" | "videos",
+        options: { limit?: number; signal?: AbortSignal } = {},
     ): Promise<YtMusicCanonicalSearchResponse> {
-        const rawResult = await this.search(userId, query, filter);
+        const rawResult = await this.search(
+            userId,
+            query,
+            filter,
+            options.signal,
+            options.limit,
+        );
         const canonicalResults = Array.isArray(rawResult.results)
             ? rawResult.results
                   .map((item) => toCanonicalSearchResultItem(item))

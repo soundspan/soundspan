@@ -77,7 +77,7 @@ describe("rateLimiter middleware config", () => {
     it("creates each limiter with the documented window and max values", async () => {
         const mod = await loadRateLimiterModule();
 
-        expect(mockRateLimit).toHaveBeenCalledTimes(21);
+        expect(mockRateLimit).toHaveBeenCalledTimes(22);
         expect(mod.apiLimiter).toBeDefined();
         expect(mod.adminSurfaceLimiter).toBeDefined();
         expect(mod.shareLinkLimiter).toBeDefined();
@@ -96,6 +96,7 @@ describe("rateLimiter middleware config", () => {
         expect(mod.restoreMutationLimiter).toBeDefined();
         expect(mod.restoreChunkLimiter).toBeDefined();
         expect(mod.ytMusicSearchLimiter).toBeDefined();
+        expect(mod.catalogSearchLimiter).toBeDefined();
         expect(mod.ytMusicStreamLimiter).toBeDefined();
         expect(mod.webhookLimiter).toBeDefined();
         expect(mod.federationPeerLimiter).toBeDefined();
@@ -119,9 +120,10 @@ describe("rateLimiter middleware config", () => {
             { index: 15, windowMs: 900_000, max: 20 },
             { index: 16, windowMs: 60_000, max: 1500 },
             { index: 17, windowMs: 60_000, max: 30 },
-            { index: 18, windowMs: 60_000, max: 20 },
-            { index: 19, windowMs: 60_000, max: 60 },
-            { index: 20, windowMs: 60_000, max: 1000 },
+            { index: 18, windowMs: 60_000, max: 240 },
+            { index: 19, windowMs: 60_000, max: 20 },
+            { index: 20, windowMs: 60_000, max: 60 },
+            { index: 21, windowMs: 60_000, max: 1000 },
         ];
 
         for (const config of expectedConfigs) {
@@ -149,8 +151,8 @@ describe("rateLimiter middleware config", () => {
         ["backup", 14],
         ["restore-mutation", 15],
         ["restore-chunk", 16],
-        ["webhook", 19],
-        ["federation-peer", 20],
+        ["webhook", 20],
+        ["federation-peer", 21],
     ])("uses the namespaced shared store for %s", async (name, index) => {
         await loadRateLimiterModule();
 
@@ -194,7 +196,8 @@ describe("rateLimiter middleware config", () => {
         ["lyrics lookup", 12],
         ["lyrics mutation", 13],
         ["YouTube Music search", 17],
-        ["YouTube Music stream", 18],
+        ["catalog search", 18],
+        ["YouTube Music stream", 19],
     ])("keeps the %s limiter in memory", async (_name, index) => {
         await loadRateLimiterModule();
 
@@ -203,12 +206,21 @@ describe("rateLimiter middleware config", () => {
 
     it("keys authenticated federation limits by peer identity", async () => {
         await loadRateLimiterModule();
-        const keyGenerator = getOptions(20).keyGenerator!;
+        const keyGenerator = getOptions(21).keyGenerator!;
 
         expect(
             keyGenerator({ ip: "10.0.0.1", federationPeer: { id: "peer-1" } }),
         ).toBe("peer-1");
         expect(keyGenerator({ ip: "10.0.0.1" })).toBe("unresolved-peer");
+    });
+
+    it("keys catalog searches by listener", async () => {
+        await loadRateLimiterModule();
+        const keyGenerator = getOptions(18).keyGenerator!;
+
+        expect(
+            keyGenerator({ ip: "10.0.0.1", user: { id: "user-1" } } as never),
+        ).toBe("user-1");
     });
 
     it("adds Retry-After to restore chunk limit responses", async () => {

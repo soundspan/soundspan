@@ -975,4 +975,32 @@ describe("deezerService", () => {
             "caa:66666666-6666-4666-8666-666666666666",
         );
     });
+
+    it("reads one page of a catalog search", async () => {
+        mockAxiosGet.mockResolvedValueOnce({ data: { data: [{ id: 1 }] } });
+
+        await expect(
+            deezerService.searchCatalog("track", "song", {
+                limit: 50,
+                index: 100,
+            }),
+        ).resolves.toEqual([{ id: 1 }]);
+        expect(mockAxiosGet).toHaveBeenCalledWith(
+            "https://api.deezer.com/search/track",
+            { params: { q: "song", limit: 50, index: 100 }, timeout: 5000 },
+        );
+    });
+
+    it("treats a catalog quota reply as a failure", async () => {
+        mockAxiosGet.mockResolvedValueOnce({
+            data: { error: { code: 4, message: "Quota limit exceeded" } },
+        });
+
+        await expect(
+            deezerService.searchCatalog("track", "song", {
+                limit: 50,
+                index: 0,
+            }),
+        ).rejects.toThrow("Deezer search returned no result list");
+    });
 });

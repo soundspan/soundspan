@@ -759,6 +759,136 @@ class LastFmService {
         };
     }
 
+    /** Drop weak and repeated name matches, then put the best known artists first. */
+    private rankArtists(query: string, artists: any[]): any[] {
+        const queryLower = query.toLowerCase().trim();
+        const words = queryLower.split(/\s+/).filter(Boolean);
+        const minWordMatches =
+            words.length <= 2 ? words.length : Math.max(1, words.length - 1);
+
+        const escapeRegex = (text: string) =>
+            text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const wordMatchers = words.map((word) => {
+            if (word.length <= 2) {
+                return (candidate: string) => candidate.includes(word);
+            }
+            const regex = new RegExp(`\\b${escapeRegex(word)}\\b`);
+            return (candidate: string) => regex.test(candidate);
+        });
+
+        const scoredArtists = artists
+            .map((artist: any) => {
+                const normalizedName = this.normalizeName(artist.name);
+                const similarity = fuzz.token_set_ratio(
+                    queryLower,
+                    normalizedName,
+                );
+                const listeners = parseInt(artist.listeners || "0", 10);
+                const hasMbid = Boolean(artist.mbid);
+                const wordMatches = wordMatchers.filter((matcher) =>
+                    matcher(normalizedName),
+                ).length;
+
+                return {
+                    artist,
+                    similarity,
+                    listeners,
+                    hasMbid,
+                    wordMatches,
+                };
+            })
+            .filter(
+                ({
+                    similarity,
+                    wordMatches,
+                }: {
+                    similarity: number;
+                    wordMatches: number;
+                }) => {
+                    if (!queryLower) return true;
+                    return similarity >= 75 || wordMatches >= minWordMatches;
+                },
+            )
+            .sort((a: any, b: any) => {
+                return (
+                    Number(b.hasMbid) - Number(a.hasMbid) ||
+                    b.wordMatches - a.wordMatches ||
+                    b.listeners - a.listeners ||
+                    b.similarity - a.similarity
+                );
+            });
+
+        const uniqueArtists: any[] = [];
+
+        for (const entry of scoredArtists) {
+            const artist = entry.artist;
+            if (this.isDuplicateArtist(uniqueArtists, artist)) {
+                continue;
+            }
+
+            uniqueArtists.push(artist);
+        }
+
+        return uniqueArtists;
+    }
+
+    /** Report whether an API key is available. */
+    async isConfigured(): Promise<boolean> {
+        await this.ensureInitialized();
+        return Boolean(this.apiKey);
+    }
+
+    /** Last.fm reports some failures in a normal reply that has no results. */
+    private async requestCatalog(params: Record<string, unknown>) {
+        await this.ensureInitialized();
+        const data = await this.request({
+            ...params,
+            api_key: this.apiKey,
+            format: "json",
+        });
+        if (!data?.results)
+            throw new Error("Last.fm search returned no results");
+        return data.results;
+    }
+
+    /**
+     * Read one page of raw song results. Request failures propagate. `received`
+     * counts the rows before unusable artists are dropped.
+     */
+    async searchCatalogTracks(
+        query: string,
+        page: { limit: number; page: number },
+    ): Promise<{ rows: unknown[]; received: number }> {
+        const results = await this.requestCatalog({
+            method: "track.search",
+            track: query,
+            ...page,
+        });
+        const tracks: any[] = normalizeToArray(results.trackmatches?.track);
+        return {
+            rows: tracks.filter(
+                (track) => !this.isInvalidArtistName(track?.artist),
+            ),
+            received: tracks.length,
+        };
+    }
+
+    /** Read raw artist results in ranked order. Request failures propagate. */
+    async searchCatalogArtists(
+        query: string,
+        limit: number,
+    ): Promise<unknown[]> {
+        const results = await this.requestCatalog({
+            method: "artist.search",
+            artist: query,
+            limit,
+        });
+        return this.rankArtists(
+            query,
+            normalizeToArray(results.artistmatches?.artist),
+        );
+    }
+
     /**
      * Search for artists on Last.fm and fetch their detailed info with images
      */
@@ -778,78 +908,7 @@ class LastFmService {
                 `\n [LAST.FM SEARCH] Found ${artists.length} artists (before filtering)`,
             );
 
-            const queryLower = query.toLowerCase().trim();
-            const words = queryLower.split(/\s+/).filter(Boolean);
-            const minWordMatches =
-                words.length <= 2
-                    ? words.length
-                    : Math.max(1, words.length - 1);
-
-            const escapeRegex = (text: string) =>
-                text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-            const wordMatchers = words.map((word) => {
-                if (word.length <= 2) {
-                    return (candidate: string) => candidate.includes(word);
-                }
-                const regex = new RegExp(`\\b${escapeRegex(word)}\\b`);
-                return (candidate: string) => regex.test(candidate);
-            });
-
-            const scoredArtists = artists
-                .map((artist: any) => {
-                    const normalizedName = this.normalizeName(artist.name);
-                    const similarity = fuzz.token_set_ratio(
-                        queryLower,
-                        normalizedName,
-                    );
-                    const listeners = parseInt(artist.listeners || "0", 10);
-                    const hasMbid = Boolean(artist.mbid);
-                    const wordMatches = wordMatchers.filter((matcher) =>
-                        matcher(normalizedName),
-                    ).length;
-
-                    return {
-                        artist,
-                        similarity,
-                        listeners,
-                        hasMbid,
-                        wordMatches,
-                    };
-                })
-                .filter(
-                    ({
-                        similarity,
-                        wordMatches,
-                    }: {
-                        similarity: number;
-                        wordMatches: number;
-                    }) => {
-                        if (!queryLower) return true;
-                        return (
-                            similarity >= 75 || wordMatches >= minWordMatches
-                        );
-                    },
-                )
-                .sort((a: any, b: any) => {
-                    return (
-                        Number(b.hasMbid) - Number(a.hasMbid) ||
-                        b.wordMatches - a.wordMatches ||
-                        b.listeners - a.listeners ||
-                        b.similarity - a.similarity
-                    );
-                });
-
-            const uniqueArtists: any[] = [];
-
-            for (const entry of scoredArtists) {
-                const artist = entry.artist;
-                if (this.isDuplicateArtist(uniqueArtists, artist)) {
-                    continue;
-                }
-
-                uniqueArtists.push(artist);
-            }
-
+            const uniqueArtists = this.rankArtists(query, artists);
             const limitedArtists = uniqueArtists.slice(0, limit);
 
             logger.debug(

@@ -40,6 +40,14 @@ class SearchRequest(BaseModel):
     query: str
 
 
+class UserSearchRequest(SearchRequest):
+    """Listener search payload. A limit selects one page of the full result list."""
+
+    limit: int | None = Field(None, ge=1, le=100)
+    # TIDAL returns at most 300 results per search.
+    offset: int = Field(0, ge=0, lt=300)
+
+
 class DownloadTrackRequest(BaseModel):
     """Payload for downloading a single TIDAL track."""
 

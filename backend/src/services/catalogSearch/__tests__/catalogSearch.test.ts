@@ -1,0 +1,361 @@
+const mockDeezerSearch = jest.fn();
+const mockLastFm = {
+    isConfigured: jest.fn(),
+    getArtistCorrection: jest.fn(),
+    searchCatalogTracks: jest.fn(),
+    searchCatalogArtists: jest.fn(),
+    getBestImage: jest.fn(() => null),
+};
+const mockReadTidalSession = jest.fn();
+const mockTidalSearch = jest.fn();
+const mockYouTubeSearch = jest.fn();
+const mockYouTubeEnabled = jest.fn();
+const cache = new Map<string, string>();
+const mockRedisGet = jest.fn();
+
+jest.mock("../../deezer", () => ({
+    deezerService: { searchCatalog: mockDeezerSearch },
+}));
+jest.mock("../../lastfm", () => ({ lastFmService: mockLastFm }));
+jest.mock("../../search", () => ({
+    normalizeCacheQuery: (query: string) => query.trim().toLowerCase(),
+}));
+jest.mock("../../tidalCredentials", () => ({
+    readTidalSession: mockReadTidalSession,
+}));
+jest.mock("../../tidalStreaming", () => ({
+    tidalStreamingService: {
+        isEnabled: jest.fn(async () => true),
+        search: mockTidalSearch,
+    },
+}));
+jest.mock("../../youtubeMusic", () => ({
+    ytMusicService: { searchCanonical: mockYouTubeSearch },
+}));
+jest.mock("../../youtubeMusicCredentials", () => ({
+    isYtMusicEnabled: mockYouTubeEnabled,
+}));
+jest.mock("../../../utils/redis", () => ({
+    redisClient: {
+        get: mockRedisGet,
+        setEx: jest.fn(async (key: string, _ttl: number, value: string) => {
+            cache.set(key, value);
+        }),
+    },
+}));
+
+import { BudgetExpiredError } from "../../../utils/withTimeout";
+import { searchCatalog, type CatalogSearchRequest } from "../catalogSearch";
+
+function request(
+    provider: CatalogSearchRequest["provider"],
+    changes: Partial<CatalogSearchRequest> = {},
+): CatalogSearchRequest {
+    return {
+        provider,
+        type: "songs",
+        query: "Song",
+        page: 1,
+        userId: "user-1",
+        ...changes,
+    };
+}
+
+function deezerRow(id: number) {
+    return {
+        id,
+        title: `Song ${id}`,
+        artist: { name: "Artist" },
+        album: { title: "Album", cover_medium: "https://img/cover.jpg" },
+        duration: 200,
+        isrc: "ISRC1",
+    };
+}
+
+function tidalReply(count: number) {
+    return {
+        tracks: Array.from({ length: count }, (_, index) => ({
+            id: index + 1,
+            title: `Song ${index + 1}`,
+            artist: "Artist",
+            album: { title: "Album" },
+            duration: 200,
+            isrc: null,
+            thumbnailUrl: null,
+        })),
+        artists: [
+            { id: 5, name: "Artist", picture: "aa-bb" },
+            { id: 6, name: "Unknown", picture: null },
+        ],
+    };
+}
+
+function serveTidalAs(listener: string | null) {
+    mockReadTidalSession.mockImplementation(
+        async (
+            _userId: string,
+            _ready: () => Promise<boolean>,
+            load: (
+                current: () => boolean,
+                retired: AbortSignal,
+                listener: string,
+            ) => Promise<unknown>,
+        ) =>
+            listener
+                ? load(() => true, new AbortController().signal, listener)
+                : null,
+    );
+}
+
+beforeEach(() => {
+    jest.clearAllMocks();
+    cache.clear();
+    mockRedisGet.mockImplementation(async (key: string) => cache.get(key));
+    mockLastFm.isConfigured.mockResolvedValue(true);
+    mockLastFm.getArtistCorrection.mockResolvedValue(null);
+    mockYouTubeEnabled.mockResolvedValue(true);
+    serveTidalAs("user-1");
+});
+
+afterEach(() => {
+    jest.useRealTimers();
+});
+
+describe("Deezer", () => {
+    it("maps songs and drops rows without a title or artist", async () => {
+        mockDeezerSearch.mockResolvedValueOnce([
+            deezerRow(1),
+            { ...deezerRow(2), title: " " },
+            { ...deezerRow(3), artist: null },
+        ]);
+
+        await expect(searchCatalog(request("deezer"))).resolves.toEqual({
+            items: [
+                {
+                    provider: "deezer",
+                    id: "deezer:1",
+                    title: "Song 1",
+                    artist: "Artist",
+                    album: "Album",
+                    durationSec: 200,
+                    image: "https://img/cover.jpg",
+                    isrc: "ISRC1",
+                    mbid: null,
+                    listeners: null,
+                },
+            ],
+            hasMore: false,
+        });
+    });
+
+    it("asks for the requested page and reports more until the last page", async () => {
+        const fullPage = Array.from({ length: 50 }, (_, i) => deezerRow(i + 1));
+        mockDeezerSearch.mockResolvedValue(fullPage);
+
+        const third = await searchCatalog(request("deezer", { page: 3 }));
+        const last = await searchCatalog(request("deezer", { page: 6 }));
+
+        expect(mockDeezerSearch).toHaveBeenNthCalledWith(1, "track", "Song", {
+            limit: 50,
+            index: 100,
+        });
+        expect(third?.hasMore).toBe(true);
+        expect(last?.hasMore).toBe(false);
+    });
+});
+
+describe("Last.fm", () => {
+    it("is unavailable without an API key", async () => {
+        mockLastFm.isConfigured.mockResolvedValue(false);
+
+        await expect(searchCatalog(request("lastfm"))).resolves.toBeNull();
+        expect(mockLastFm.searchCatalogTracks).not.toHaveBeenCalled();
+    });
+
+    it("searches the corrected spelling and reports it", async () => {
+        mockLastFm.getArtistCorrection.mockResolvedValue({
+            corrected: true,
+            canonicalName: "Of Mice & Men",
+            mbid: "mbid-1",
+        });
+        mockLastFm.searchCatalogTracks.mockResolvedValueOnce({
+            rows: [{ name: "Would", artist: "Of Mice & Men", listeners: "12" }],
+            received: 50,
+        });
+
+        const page = await searchCatalog(
+            request("lastfm", { query: "of mice", page: 2 }),
+        );
+
+        expect(mockLastFm.searchCatalogTracks).toHaveBeenCalledWith(
+            "Of Mice & Men",
+            { limit: 50, page: 2 },
+        );
+        expect(page).toMatchObject({
+            items: [{ title: "Would", listeners: 12, durationSec: null }],
+            hasMore: true,
+            alias: {
+                original: "of mice",
+                canonical: "Of Mice & Men",
+                mbid: "mbid-1",
+            },
+        });
+    });
+});
+
+describe("TIDAL", () => {
+    it("is unavailable for a listener without a session", async () => {
+        serveTidalAs(null);
+
+        await expect(searchCatalog(request("tidal"))).resolves.toBeNull();
+        expect(mockTidalSearch).not.toHaveBeenCalled();
+    });
+
+    it("searches on the shared session and pages by offset", async () => {
+        serveTidalAs("shared-tidal-account");
+        mockTidalSearch.mockResolvedValueOnce(tidalReply(50));
+
+        const page = await searchCatalog(request("tidal", { page: 2 }));
+
+        expect(mockTidalSearch).toHaveBeenCalledWith(
+            "shared-tidal-account",
+            "Song",
+            { limit: 50, offset: 50 },
+        );
+        expect(page?.items[0]).toMatchObject({
+            id: "tidal:1",
+            tidalTrackId: 1,
+        });
+        expect(page?.hasMore).toBe(true);
+    });
+
+    it("never serves one session's results to another session", async () => {
+        mockTidalSearch.mockResolvedValue(tidalReply(1));
+
+        await searchCatalog(request("tidal"));
+        await searchCatalog(request("tidal"));
+        serveTidalAs("user-2");
+        await searchCatalog(request("tidal", { userId: "user-2" }));
+
+        expect(
+            mockTidalSearch.mock.calls.map(([listener]) => listener),
+        ).toEqual(["user-1", "user-2"]);
+    });
+
+    it("maps artist pictures and drops nameless artists", async () => {
+        mockTidalSearch.mockResolvedValueOnce(tidalReply(0));
+
+        const page = await searchCatalog(request("tidal", { type: "artists" }));
+
+        expect(page?.items).toEqual([
+            {
+                provider: "tidal",
+                id: "tidal:5",
+                name: "Artist",
+                image: "https://resources.tidal.com/images/aa/bb/320x320.jpg",
+                mbid: null,
+                listeners: null,
+            },
+        ]);
+    });
+});
+
+describe("YouTube Music", () => {
+    const song = (index: number) => ({
+        providerTrackId: `video-${index}`,
+        title: `Song ${index}`,
+        artistName: index === 25 ? "Unknown Artist" : "Artist",
+        albumTitle: null,
+        durationSec: 200,
+        thumbnailUrl: null,
+    });
+
+    it("is unavailable while the integration is off", async () => {
+        mockYouTubeEnabled.mockResolvedValue(false);
+
+        await expect(searchCatalog(request("youtube"))).resolves.toBeNull();
+    });
+
+    it("asks for a longer list and returns only its last page", async () => {
+        mockYouTubeSearch.mockResolvedValueOnce({
+            results: Array.from({ length: 40 }, (_, i) => song(i + 1)),
+        });
+
+        const page = await searchCatalog(request("youtube", { page: 2 }));
+
+        expect(mockYouTubeSearch.mock.calls[0]?.[3]).toMatchObject({
+            limit: 40,
+        });
+        expect(page?.items).toHaveLength(19);
+        expect(page?.items[0]).toMatchObject({ youtubeVideoId: "video-21" });
+        expect(page?.hasMore).toBe(true);
+    });
+});
+
+describe("caching and time limits", () => {
+    it("reuses a cached page", async () => {
+        mockDeezerSearch.mockResolvedValue([deezerRow(1)]);
+
+        const first = await searchCatalog(request("deezer"));
+        const second = await searchCatalog(
+            request("deezer", { query: "song" }),
+        );
+
+        expect(second).toEqual(first);
+        expect(mockDeezerSearch).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not cache a failure", async () => {
+        mockDeezerSearch
+            .mockRejectedValueOnce(new Error("quota"))
+            .mockResolvedValueOnce([deezerRow(1)]);
+
+        await expect(searchCatalog(request("deezer"))).rejects.toThrow("quota");
+        expect(cache.size).toBe(0);
+        await expect(searchCatalog(request("deezer"))).resolves.toMatchObject({
+            items: [{ id: "deezer:1" }],
+        });
+    });
+
+    it("loads one page once for callers that arrive together", async () => {
+        mockDeezerSearch.mockResolvedValue([deezerRow(1)]);
+
+        await Promise.all([
+            searchCatalog(request("deezer")),
+            searchCatalog(request("deezer", { userId: "user-2" })),
+        ]);
+
+        expect(mockDeezerSearch).toHaveBeenCalledTimes(1);
+    });
+
+    it("stops waiting after three seconds and keeps the late answer", async () => {
+        jest.useFakeTimers();
+        let answer: (rows: unknown[]) => void = () => undefined;
+        mockDeezerSearch.mockReturnValueOnce(
+            new Promise((resolve) => {
+                answer = resolve;
+            }),
+        );
+
+        const slow = searchCatalog(request("deezer"));
+        const outcome = expect(slow).rejects.toBeInstanceOf(BudgetExpiredError);
+        await jest.advanceTimersByTimeAsync(3_000);
+        await outcome;
+
+        answer([deezerRow(1)]);
+        await jest.advanceTimersByTimeAsync(0);
+        await expect(searchCatalog(request("deezer"))).resolves.toMatchObject({
+            items: [{ id: "deezer:1" }],
+        });
+        expect(mockDeezerSearch).toHaveBeenCalledTimes(1);
+    });
+
+    it("searches without the cache when Redis fails", async () => {
+        mockRedisGet.mockRejectedValueOnce(new Error("down"));
+        mockDeezerSearch.mockResolvedValueOnce([deezerRow(1)]);
+
+        await expect(searchCatalog(request("deezer"))).resolves.toMatchObject({
+            items: [{ id: "deezer:1" }],
+        });
+    });
+});

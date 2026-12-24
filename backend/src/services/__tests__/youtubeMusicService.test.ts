@@ -958,4 +958,20 @@ describe("youtubeMusic service", () => {
             "All track search attempts failed",
         );
     });
+
+    it("passes a requested result count to the search sidecar", async () => {
+        mockClient.post.mockResolvedValueOnce({
+            data: { results: [], total: 0 },
+        });
+
+        await ytMusicService.searchCanonical("u1", "song", "songs", {
+            limit: 60,
+        });
+
+        expect(mockClient.post).toHaveBeenLastCalledWith(
+            "/search",
+            { query: "song", filter: "songs", limit: 60 },
+            expect.objectContaining({ params: { user_id: "u1" } }),
+        );
+    });
 });
