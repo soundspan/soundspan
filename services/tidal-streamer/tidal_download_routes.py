@@ -2,10 +2,11 @@
 
 import asyncio
 
-from fastapi import Depends
+from fastapi import Depends, HTTPException
 from tidal_album_artist import _album_primary_artist_name
 from tidal_auth import require_admin_credentials
 from tidal_downloads import (
+    LosslessUnavailableError,
     _download_album_tracks,
     _download_track_sync,
     _get_album_with_tracks,
@@ -13,6 +14,11 @@ from tidal_downloads import (
 from tidal_models import AdminCredentials, DownloadAlbumRequest, DownloadTrackRequest
 from tidal_runtime import MUSIC_PATH, JsonObject, _build_api, _sanitized_http_error, app
 from tiddl.core.api import ApiError
+
+
+def _download_error_status(error: Exception) -> int:
+    """Report a rejected token as 401, because the backend refreshes and retries on it."""
+    return 401 if getattr(error, "status", None) == 401 else 400
 
 
 @app.post("/download/track")
@@ -32,12 +38,19 @@ async def download_track(
             quality=req.quality,
             output_template=req.output_template,
             dest_base=MUSIC_PATH,
+            keep_existing_files=req.keep_existing_files,
+            require_lossless=req.require_lossless,
         )
+    except LosslessUnavailableError as error:
+        # The shared handler sends an object detail as the whole response body.
+        raise HTTPException(
+            status_code=409, detail={"detail": {"code": "lossless_unavailable"}}
+        ) from error
     except ApiError as error:
         raise _sanitized_http_error(
             f"TIDAL API download for track {req.track_id}",
             error,
-            400,
+            _download_error_status(error),
             "TIDAL API error",
         ) from error
     except Exception as error:
@@ -78,7 +91,7 @@ async def download_album(
         raise _sanitized_http_error(
             f"TIDAL API download for album {req.album_id}",
             error,
-            400,
+            _download_error_status(error),
             "TIDAL API error",
         ) from error
     except Exception as error:

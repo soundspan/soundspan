@@ -42,6 +42,7 @@ import ytmusic_lifecycle as _lifecycle
 import ytmusic_models as _models
 import ytmusic_runtime as _runtime
 import ytmusic_search as _search
+import ytmusic_song_downloads as _song_downloads
 import ytmusic_stream as _stream
 
 app = _runtime.app
@@ -56,6 +57,7 @@ _MODULES = (
     _library,
     _downloads,
     _album_downloads,
+    _song_downloads,
     _browse,
     _lifecycle,
 )

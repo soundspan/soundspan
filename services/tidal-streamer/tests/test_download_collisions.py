@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import sys
 import threading
 import types
@@ -11,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from httpx import AsyncClient
 
 
 class _FakeDownloadApi:
@@ -561,3 +563,258 @@ def test_metadata_embed_receives_tidal_identity_comment(
     )
 
     assert comments == ["tidal:505"]
+
+
+def _read_tagged_id(path: Path) -> int | None:
+    """Read the identity that the fake tagger appends to audio bytes."""
+    _audio, marker, identity = path.read_bytes().partition(b"|tidal:")
+    return int(identity) if marker else None
+
+
+def _configure_kept_download(
+    monkeypatch: pytest.MonkeyPatch,
+    tidal_downloads: Any,
+    payload_for_track: Callable[[int], bytes],
+) -> list[Path]:
+    """Store tags in the audio bytes so they follow a file through its publication."""
+    _configure_download(monkeypatch, tidal_downloads, payload_for_track)
+    tagged_paths: list[Path] = []
+
+    def add_metadata(*, path: Path, comment: str, **_kwargs: Any) -> None:
+        tagged_paths.append(path)
+        path.write_bytes(path.read_bytes() + b"|" + comment.encode())
+
+    monkeypatch.setattr(tidal_downloads, "add_track_metadata", add_metadata)
+    monkeypatch.setattr(tidal_downloads, "_read_embedded_tidal_id", _read_tagged_id)
+    return tagged_paths
+
+
+def _unexpected_fetch(_track_id: int) -> bytes:
+    raise AssertionError("audio bytes must not be fetched")
+
+
+@pytest.mark.parametrize(
+    ("name", "payload", "existing_file"),
+    [
+        pytest.param("Track.m4a", b"curated", "other_file", id="unidentified"),
+        pytest.param("Track.flac", b"curated", "other_file", id="unidentified-other-codec"),
+        pytest.param("Track.m4a", b"old|tidal:8", "same_track", id="same-id"),
+        pytest.param("Track.flac", b"old|tidal:8", "same_track", id="same-id-other-codec"),
+        pytest.param("Track [tidal-8].flac", b"old|tidal:8", "same_track", id="same-id-suffixed"),
+    ],
+)
+def test_keep_existing_files_returns_the_library_file_without_fetching(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    payload: bytes,
+    existing_file: str,
+) -> None:
+    import tidal_downloads
+
+    _configure_kept_download(monkeypatch, tidal_downloads, _unexpected_fetch)
+    existing = tmp_path / "Artist" / "Album" / name
+    existing.parent.mkdir(parents=True)
+    existing.write_bytes(payload)
+
+    result = tidal_downloads._download_track_sync(
+        _FakeDownloadApi({8: "Track"}),
+        8,
+        "HIGH",
+        "ignored",
+        tmp_path,
+        keep_existing_files=True,
+    )
+
+    assert result["existing_file"] == existing_file
+    assert result["relative_path"] == f"Artist/Album/{name}"
+    assert result["file_size"] == len(payload)
+    assert existing.read_bytes() == payload
+    assert list(existing.parent.iterdir()) == [existing]
+
+
+def test_keep_existing_files_saves_beside_a_different_known_track(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tidal_downloads
+
+    tagged_paths = _configure_kept_download(monkeypatch, tidal_downloads, lambda _track_id: b"new")
+    album = tmp_path / "Artist" / "Album"
+    album.mkdir(parents=True)
+    (album / "Track.m4a").write_bytes(b"old|tidal:9")
+
+    result = tidal_downloads._download_track_sync(
+        _FakeDownloadApi({8: "Track"}),
+        8,
+        "HIGH",
+        "ignored",
+        tmp_path,
+        keep_existing_files=True,
+    )
+
+    assert result["existing_file"] is None
+    assert result["relative_path"] == "Artist/Album/Track [tidal-8].m4a"
+    assert {path.name: path.read_bytes() for path in album.iterdir()} == {
+        "Track.m4a": b"old|tidal:9",
+        "Track [tidal-8].m4a": b"new|tidal:8",
+    }
+    # The scanner skips dot directories, so it never sees the untagged file.
+    assert [path.parent.name[0] for path in tagged_paths] == ["."]
+
+
+@pytest.mark.parametrize("name", ["Track.m4a", "Track.flac"])
+def test_keep_existing_files_keeps_a_file_that_appears_during_the_download(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    import tidal_downloads
+
+    curated = tmp_path / "Artist" / "Album" / name
+
+    def fetch(_track_id: int) -> bytes:
+        curated.parent.mkdir(parents=True)
+        curated.write_bytes(b"curated")
+        return b"new"
+
+    _configure_kept_download(monkeypatch, tidal_downloads, fetch)
+
+    result = tidal_downloads._download_track_sync(
+        _FakeDownloadApi({8: "Track"}),
+        8,
+        "HIGH",
+        "ignored",
+        tmp_path,
+        keep_existing_files=True,
+    )
+
+    assert result["existing_file"] == "other_file"
+    assert result["relative_path"] == f"Artist/Album/{name}"
+    assert curated.read_bytes() == b"curated"
+    assert list(curated.parent.iterdir()) == [curated]
+
+
+def test_keep_existing_files_publishes_nothing_without_an_identity_tag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tidal_downloads
+
+    _configure_kept_download(monkeypatch, tidal_downloads, lambda _track_id: b"new")
+
+    def fail_tagging(**_kwargs: Any) -> None:
+        raise ValueError("unreadable audio")
+
+    monkeypatch.setattr(tidal_downloads, "add_track_metadata", fail_tagging)
+
+    with pytest.raises(ValueError, match="identity"):
+        tidal_downloads._download_track_sync(
+            _FakeDownloadApi({8: "Track"}),
+            8,
+            "HIGH",
+            "ignored",
+            tmp_path,
+            keep_existing_files=True,
+        )
+
+    assert [path for path in tmp_path.rglob("*") if path.is_file()] == []
+
+
+def test_keep_existing_files_tags_the_track_when_its_cover_is_unavailable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tidal_downloads
+
+    _configure_kept_download(monkeypatch, tidal_downloads, lambda _track_id: b"new")
+
+    def fail_cover() -> bytes:
+        raise OSError("cover")
+
+    monkeypatch.setattr(
+        tidal_downloads,
+        "Cover",
+        lambda _cover_id: types.SimpleNamespace(fetch_data=fail_cover),
+    )
+
+    tidal_downloads._download_track_sync(
+        _FakeDownloadApi({8: "Track"}, cover="cover-id"),
+        8,
+        "HIGH",
+        "ignored",
+        tmp_path,
+        keep_existing_files=True,
+    )
+
+    assert (tmp_path / "Artist" / "Album" / "Track.m4a").read_bytes() == b"new|tidal:8"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("body", "existing_file", "stored"),
+    [
+        pytest.param({}, None, b"new|tidal:8", id="default-refreshes"),
+        pytest.param({"keep_existing_files": True}, "other_file", b"curated", id="keep"),
+    ],
+)
+async def test_download_route_reports_what_happened_to_a_curated_file(
+    client: AsyncClient,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    body: dict[str, bool],
+    existing_file: str | None,
+    stored: bytes,
+) -> None:
+    import app
+    import tidal_downloads
+
+    _configure_kept_download(monkeypatch, tidal_downloads, lambda _track_id: b"new")
+    monkeypatch.setattr(app, "_build_api", lambda *_args: _FakeDownloadApi({8: "Track"}))
+    monkeypatch.setattr(app, "MUSIC_PATH", tmp_path)
+    curated = tmp_path / "Artist" / "Album" / "Track.m4a"
+    curated.parent.mkdir(parents=True)
+    curated.write_bytes(b"curated")
+
+    response = await client.post(
+        "/download/track",
+        json={"track_id": 8, **body},
+        headers={"Authorization": "Bearer token"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["existing_file"] == existing_file
+    assert curated.read_bytes() == stored
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("quality", "expected_status"),
+    [("LOW", 409), ("HIGH", 409), ("LOSSLESS", 200), ("HI_RES_LOSSLESS", 200)],
+)
+async def test_require_lossless_rejects_a_lossy_stream_before_any_write(
+    client: AsyncClient,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    quality: str,
+    expected_status: int,
+) -> None:
+    import app
+    import tidal_downloads
+
+    fetched: list[int] = []
+
+    def fetch(track_id: int) -> bytes:
+        fetched.append(track_id)
+        return b"new"
+
+    _configure_kept_download(monkeypatch, tidal_downloads, fetch)
+    monkeypatch.setattr(app, "_build_api", lambda *_args: _FakeDownloadApi({8: "Track"}))
+    monkeypatch.setattr(app, "MUSIC_PATH", tmp_path / "music")
+
+    response = await client.post(
+        "/download/track",
+        json={"track_id": 8, "quality": quality, "require_lossless": True},
+        headers={"Authorization": "Bearer token"},
+    )
+
+    assert response.status_code == expected_status
+    if expected_status == 409:
+        assert response.json() == {"detail": {"code": "lossless_unavailable"}}
+        assert fetched == []
+        assert os.listdir(tmp_path) == []

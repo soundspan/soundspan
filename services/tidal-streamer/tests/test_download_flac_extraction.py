@@ -416,3 +416,40 @@ def test_ffmpeg_fallback_move_failure_removes_all_staged_files(
     assert not temporary.exists()
     assert not intermediate.exists()
     assert list(destination.iterdir()) == []
+
+
+@pytest.mark.parametrize("extension", [".flac", ".m4a", None])
+def test_kept_download_publishes_the_tagged_extraction_result(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, extension: str | None
+) -> None:
+    """Publish the detected codec, or the original stream when ffmpeg fails."""
+    import tidal_downloads
+
+    def extract_flac(source: Path) -> Path:
+        if extension is None:
+            source.with_suffix(".tmp.flac").write_bytes(b"partial-flac")
+            raise _FakeFFmpegError("ffmpeg failed")
+        converted = source.with_suffix(extension)
+        source.replace(converted)
+        return converted
+
+    def add_metadata(*, path: Path, comment: str, **_kwargs: Any) -> None:
+        path.write_bytes(path.read_bytes() + b"|" + comment.encode())
+
+    _configure_flac_download(monkeypatch, tidal_downloads, extract_flac)
+    monkeypatch.setattr(tidal_downloads, "add_track_metadata", add_metadata)
+    monkeypatch.setattr(
+        tidal_downloads,
+        "_read_embedded_tidal_id",
+        lambda path: 8 if path.read_bytes().endswith(b"|tidal:8") else None,
+    )
+
+    result = tidal_downloads._download_track_sync(
+        _FakeDownloadApi(), 8, "LOSSLESS", "ignored", tmp_path, keep_existing_files=True
+    )
+
+    expected = tmp_path / "Artist" / "Album" / f"01. Track{extension or '.flac'}"
+    assert Path(result["file_path"]) == expected
+    assert result["existing_file"] is None
+    assert expected.read_bytes() == b"audio|tidal:8"
+    assert list(expected.parent.iterdir()) == [expected]

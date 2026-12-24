@@ -69,3 +69,11 @@ class YtAlbumDownloadRequest(BaseModel):
     browse_id: str
     format: Literal["mp3", "opus", "flac", "m4a"] = "mp3"
     quality: Literal["LOW", "MEDIUM", "HIGH", "LOSSLESS"] = "HIGH"
+
+
+class YtSongDownloadRequest(BaseModel):
+    """Server-rooted download request for one YouTube Music catalog song."""
+
+    video_id: str
+    format: Literal["mp3", "opus", "flac", "m4a"] = "mp3"
+    quality: Literal["LOW", "MEDIUM", "HIGH", "LOSSLESS"] = "HIGH"

@@ -232,11 +232,15 @@ def _install_album_track(
         return final_path
 
 
-def _album_progress_hook(job: JsonObject, download_cancelled: type[Exception]) -> Any:
+def _album_progress_hook(
+    job: JsonObject,
+    download_cancelled: type[Exception],
+    tasks: DownloadTasks = _album_tasks,
+) -> Any:
     """Create a progress hook that supports cancellation and processing state."""
 
     def update(progress: JsonObject) -> None:
-        if _album_tasks.cancelled(job):
+        if tasks.cancelled(job):
             raise download_cancelled("cancelled by user")
         if progress.get("status") == "finished":
             job["status"] = "processing"
@@ -277,14 +281,15 @@ def _extract_album_track(
     tmp_path: Path,
     audio_format: str,
     quality: str,
+    tasks: DownloadTasks = _album_tasks,
 ) -> None:
     """Run one bounded yt-dlp extraction into a unique temporary path."""
     import yt_dlp
 
-    if _album_tasks.cancelled(job):
+    if tasks.cancelled(job):
         raise yt_dlp.utils.DownloadCancelled("cancelled by user")
     _extract_pacer.wait()
-    hook = _album_progress_hook(job, yt_dlp.utils.DownloadCancelled)
+    hook = _album_progress_hook(job, yt_dlp.utils.DownloadCancelled, tasks)
     options = build_audio_download_opts(
         str(tmp_path.with_suffix(".%(ext)s")),
         audio_format,
@@ -293,11 +298,11 @@ def _extract_album_track(
         YTDLP_SOCKET_TIMEOUT,
         hook,
     )
-    if _album_tasks.cancelled(job):
+    if tasks.cancelled(job):
         raise yt_dlp.utils.DownloadCancelled("cancelled by user")
     with yt_dlp.YoutubeDL(options) as ydl:
         info = ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=True)
-    if _album_tasks.cancelled(job):
+    if tasks.cancelled(job):
         raise yt_dlp.utils.DownloadCancelled("cancelled by user")
     if not info or not tmp_path.is_file():
         raise ValueError("Track download completed without an output file")
