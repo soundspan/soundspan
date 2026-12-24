@@ -239,6 +239,33 @@ test("a row on screen stays when a slower catalog adds its length", () => {
     assert.deepEqual(shown([later]), []);
 });
 
+test("a hidden song appears when its length shows another recording", () => {
+    const owned = [
+        { title: "Hit", duration: 200, album: { artist: { name: "Artist" } } },
+    ];
+    const first = arrival("lastfm", [
+        song("lastfm", "Hit"),
+        song("lastfm", "Other"),
+    ]);
+    const cut = (durationSec: number, at: number) =>
+        arrival("tidal", [song("tidal", "Hit", { durationSec })], at);
+    const late = ARRIVAL_WINDOW_MS + 1;
+    const more = arrival("lastfm", [song("lastfm", "More")], 3 * late, 2);
+    const shown = (...arrivals: (typeof first)[]) =>
+        names(dedupeDiscoverTracks(mergeCatalogSongs(arrivals, "q"), owned));
+
+    assert.deepEqual(shown(first), ["Other"]);
+    assert.deepEqual(shown(first, cut(201, late)), ["Other"]);
+    assert.deepEqual(shown(first, cut(300, late)), ["Other", "Hit"]);
+    // It keeps that place when further pages arrive.
+    assert.deepEqual(shown(first, cut(300, late), more), [
+        "Other",
+        "Hit",
+        "More",
+    ]);
+    assert.deepEqual(shown(first, cut(300, 0)), ["Hit", "Other"]);
+});
+
 test("one exact copy makes a joined row an exact match", () => {
     const rows = mergeCatalogSongs(
         [

@@ -137,18 +137,14 @@ function bracketGuest(title: string): string {
     return `${title.slice(0, start)}(${credit.trim()})${labels}`;
 }
 
-/**
- * Read a song title. Labels stand in brackets or after a dash. A guest credit
- * can also stand in the plain text.
- */
-export function readSongTitle(title: string): SongTitle {
+function readLabels(title: string, hasVersion: boolean): SongTitle {
     const versions: string[] = [];
     let isClean = false;
     const readLabel = (label: string): string => {
         const kept: string[] = [];
         const dropped: string[] = [];
         for (const text of label.split(DASH)) {
-            const part = versionParts(text, kept.length > 0);
+            const part = versionParts(text, hasVersion || kept.length > 0);
             kept.push(...part.kept);
             dropped.push(...part.dropped);
         }
@@ -171,6 +167,16 @@ export function readSongTitle(title: string): SongTitle {
         versions,
         isClean,
     };
+}
+
+/**
+ * Read a song title. Labels stand in brackets or after a dash. A guest credit
+ * can also stand in the plain text. A version can stand in front of the guest or
+ * behind, so a title with one is read again to keep the place of a concert.
+ */
+export function readSongTitle(title: string): SongTitle {
+    const read = readLabels(title, false);
+    return read.versions.length > 0 ? readLabels(title, true) : read;
 }
 
 /** Write full dates with fixed digits, or 1995-1-12 would read like 1995-11-2. */

@@ -75,10 +75,13 @@ export function groupArrivals<Row>(
 interface MergeRules<Row, Result> {
     toResult(row: Row): Result;
     isExact(result: Result): boolean;
-    /** Fill the facts that a row still lacks. Facts that it has never change. */
-    enrich(target: Result, extra: Result): void;
+    /**
+     * Fill the facts that a row still lacks. Facts that it has never change.
+     * Steps count the groups of answers that the page shows one after the other.
+     */
+    enrich(target: Result, extra: Result, step: number): void;
     /** Runs once for each row, before it is shown. */
-    onRanked?(row: Result): void;
+    onRanked?(row: Result, step: number): void;
     createIndex(): {
         find(result: Result): Result | undefined;
         add(result: Result): void;
@@ -87,7 +90,12 @@ interface MergeRules<Row, Result> {
     };
 }
 
-function enrichDiscovery(target: DiscoverResult, extra: DiscoverResult): void {
+function enrichDiscovery(
+    target: DiscoverResult,
+    extra: DiscoverResult,
+    step: number,
+): void {
+    if (!target.durationSec && extra.durationSec) target.lengthStep = step;
     target.mbid ||= extra.mbid;
     target.image ||= extra.image;
     target.album ||= extra.album;
@@ -118,7 +126,7 @@ function mergeArrivals<Row, Result>(
 ): Result[] {
     const index = rules.createIndex();
     const merged: Result[] = [];
-    for (const group of groupArrivals(arrivals)) {
+    groupArrivals(arrivals).forEach((group, step) => {
         const scores = new Map<Result, number>();
         const exact = new Set<Result>();
         for (const { items } of group.arrivals) {
@@ -127,7 +135,7 @@ function mergeArrivals<Row, Result>(
                 const found = rules.toResult(item);
                 const known = index.find(found);
                 if (known) {
-                    rules.enrich(known, found);
+                    rules.enrich(known, found, step);
                     index.learn?.(known);
                 } else index.add(found);
                 const row = known ?? found;
@@ -142,9 +150,9 @@ function mergeArrivals<Row, Result>(
             });
         }
         const ranked = rankGroup(scores, exact);
-        ranked.forEach((row) => rules.onRanked?.(row));
+        ranked.forEach((row) => rules.onRanked?.(row, step));
         merged.push(...ranked);
-    }
+    });
     return merged;
 }
 
@@ -200,7 +208,8 @@ export function mergeCatalogSongs(
                 (text) => foldText(text) === wanted,
             ),
         enrich: enrichDiscovery,
-        onRanked: (row) => {
+        onRanked: (row, step) => {
+            row.step = step;
             row.firstFacts = toSongFacts(row);
         },
         createIndex: createSongIndex,
