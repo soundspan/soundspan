@@ -245,6 +245,8 @@ export function mergeCatalogAlbums(
         enrich: (album, extra) => {
             album.image ??= extra.image;
             album.kind ??= extra.kind;
+            // Another edition has its own year and its own songs.
+            if (foldText(album.title) !== foldText(extra.title)) return;
             album.year ??= extra.year;
             album.trackCount ??= extra.trackCount;
         },

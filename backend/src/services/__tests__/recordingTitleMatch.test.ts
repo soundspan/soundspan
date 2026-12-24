@@ -147,6 +147,11 @@ describe("isWantedRecording", () => {
             "Hurt (Part 1, Take 2)",
             recording("Hurt (Part 1, Take 2)", "part 2, take 1"),
         ],
+        ["Hurt (Part 1, Take 2)", recording("Hurt (Part 1, Take 2)", "part 2")],
+        [
+            "Hurt (Version 1, Take 2)",
+            recording("Hurt (Version 1, Take 2)", "stereo, version 2"),
+        ],
         ["Hurt (Mix A)", recording("Hurt", "mix")],
         ["Hurt (Live)", recording("Hurt", "live, re\u2011recorded")],
     ])("rejects another recording for %s", (wanted, found) => {

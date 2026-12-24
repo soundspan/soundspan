@@ -40,6 +40,23 @@ function hasInOrder(text: string[], wanted: string[]): boolean {
     return next === wanted.length;
 }
 
+/** Report whether every phrase of a comment stands in the labels as a whole. */
+function hasSamePhrases(comment: string, labels: string[]): boolean {
+    const isLabel = (word: string) => labels.includes(word);
+    const known = ` ${labels.filter((word) => !FILLER.test(word)).join(" ")} `;
+    return withFixedDates(comment)
+        .split(/[,;:()[\]/|•]+/)
+        .map((phrase) =>
+            wordsOf(phrase).filter(
+                (word) => isLabel(word) && !FILLER.test(word),
+            ),
+        )
+        .every(
+            (words) =>
+                words.length === 0 || known.includes(` ${words.join(" ")} `),
+        );
+}
+
 /** Report whether a comment adds nothing that the wanted labels do not say. */
 function isUnderstood(comment: string[], labels: string[]): boolean {
     const hasDate = labels.some(isDate);
@@ -72,12 +89,9 @@ export function isWantedRecording(
 
     const labels = want.versions.flatMap(wordsOf);
     if (!isUnderstood(comment, labels)) return false;
-    if (foldText(found.text) === foldText(want.text))
-        // The comment must not give the numbers of the title to other labels.
-        return hasInOrder(
-            labels,
-            comment.filter((word) => labels.includes(word)),
-        );
+    // "Part 2" is no part of "Part 1, Take 2", although it knows both words.
+    if (!hasSamePhrases(disambiguation, labels)) return false;
+    if (foldText(found.text) === foldText(want.text)) return true;
     return (
         foldText(found.text) === foldText(want.name) &&
         hasInOrder(
