@@ -320,8 +320,9 @@ The YouTube file is not deleted. It moves to the hidden folder `.soundspan-repla
 All of these must be true, or nothing is replaced:
 
 - The library file was downloaded from YouTube by soundspan, still carries soundspan's YouTube tag, and is not lossless.
-- The artist, full song title and album are the same, and the lengths are within 3 seconds.
+- The artist, full song title and album are the same, in the library and in the file itself, and the lengths are within 3 seconds.
 - **Download Quality** is Lossless or Max / Hi-Res, and TIDAL has the song in lossless quality.
+- The music folder supports hard links. Without them, soundspan could not always put a file back under its own name, so it leaves the YouTube file alone.
 
 ### File naming template examples
 
