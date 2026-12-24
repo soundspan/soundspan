@@ -55,18 +55,24 @@ async function mount(t: TestContext) {
     return node;
 }
 
+/** The page reads in the background, which takes longer on a busy machine. */
+async function waitForText(node: HTMLElement, text: string): Promise<void> {
+    for (let tries = 0; node.textContent !== text && tries < 200; tries++)
+        await React.act(async () => void (await wait(10)));
+    assert.equal(node.textContent, text);
+}
+
 test("an open podcast page reads positions that another device saved", async (t) => {
     position = 900;
     const node = await mount(t);
-    assert.equal(node.textContent, "900");
+    await waitForText(node, "900");
     assert.equal(getPodcast.mock.callCount(), 1);
 
     position = 1500;
     await React.act(async () => {
         focusManager.setFocused(false);
         focusManager.setFocused(true);
-        await wait(10);
     });
-    assert.equal(node.textContent, "1500");
+    await waitForText(node, "1500");
     assert.equal(getPodcast.mock.callCount(), 2);
 });

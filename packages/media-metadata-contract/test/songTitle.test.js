@@ -11,6 +11,8 @@ const same = [
     ["Heroes - 2011 Remaster - Deluxe Edition", "Heroes"],
     ["Heroes (50th Anniversary Edition, 2017 Re-Mastered)", "Heroes"],
     ["Hurt (Album Version)", "Hurt [Explicit]"],
+    ["Hurt (feat. B Clean)", "Hurt (Clean)"],
+    ["Hurt (feat. Clean Bandit)", "Hurt [Explicit]"],
     ["Heroes (Digitally Remastered)", "Heroes (Remastered in 2017)"],
     ["Umbrella (feat. JAY-Z)", "Umbrella ft. Jay-Z"],
     ["Umbrella (feat. A, B & C)", "Umbrella"],
@@ -33,6 +35,7 @@ const same = [
 const different = [
     ["Hurt (Live)", "Hurt"],
     ["Hurt (Live, 2011 Remaster)", "Hurt"],
+    ["Hurt (feat. B Clean)", "Hurt (feat. B)"],
     ["Hurt (Live, Digitally Remastered in 2011)", "Hurt"],
     ["Hurt feat. B - Live", "Hurt"],
     ["Hurt feat. B (Remix)", "Hurt"],
