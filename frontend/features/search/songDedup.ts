@@ -22,7 +22,8 @@ export function toSongFacts(track: DiscoverResult): SongFacts {
  * Drop external songs that the library results or the viewer's liked streaming
  * songs already show. External rows without an artist cannot be safely compared
  * and are kept. The decision uses the first known facts of a row, so a row on
- * screen stays when a slower catalog adds its length.
+ * screen stays when a slower catalog adds its length. A hidden row appears when
+ * its length shows another recording. It then follows the rows of that time.
  */
 export function dedupeDiscoverTracks(
     discoverTracks: DiscoverResult[],
@@ -37,9 +38,17 @@ export function dedupeDiscoverTracks(
         durationSec: track.duration,
     }));
     libraryTracks.forEach((track) => shown.add(track));
-    return discoverTracks.filter(
-        (track) =>
-            !track.artist ||
-            !shown.find(track.firstFacts ?? toSongFacts(track)),
-    );
+    const isShown = (facts: SongFacts) => shown.find(facts) !== undefined;
+    return discoverTracks
+        .flatMap((track) => {
+            const { step = 0, lengthStep } = track;
+            const facts = toSongFacts(track);
+            if (!track.artist || !isShown(track.firstFacts ?? facts))
+                return [{ track, place: step }];
+            return lengthStep !== undefined && !isShown(facts)
+                ? [{ track, place: lengthStep + 0.5 }]
+                : [];
+        })
+        .sort((a, b) => a.place - b.place)
+        .map(({ track }) => track);
 }

@@ -121,6 +121,10 @@ export interface DiscoverResult {
     durationSec?: number | null;
     /** Facts from when the row was first ranked. They decide whether it shows. */
     firstFacts?: SongFacts;
+    /** The step of the merge that first ranked the row. */
+    step?: number;
+    /** The later step that added the length, when the row came without one. */
+    lengthStep?: number;
     isrc?: string | null;
     /** Set when TIDAL has this song. It then plays without matching. */
     tidalTrackId?: number;

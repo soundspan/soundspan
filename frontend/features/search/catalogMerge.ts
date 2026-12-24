@@ -113,7 +113,7 @@ function mergeArrivals<Row>(
 ): DiscoverResult[] {
     const index = rules.createIndex();
     const merged: DiscoverResult[] = [];
-    for (const group of groupArrivals(arrivals)) {
+    groupArrivals(arrivals).forEach((group, step) => {
         const scores = new Map<DiscoverResult, number>();
         const exact = new Set<DiscoverResult>();
         for (const { items } of group.arrivals) {
@@ -122,6 +122,8 @@ function mergeArrivals<Row>(
                 const found = rules.toResult(item);
                 const known = index.find(found);
                 if (known) {
+                    if (!known.durationSec && found.durationSec)
+                        known.lengthStep = step;
                     enrich(known, found);
                     index.learn?.(known);
                 } else index.add(found);
@@ -138,9 +140,12 @@ function mergeArrivals<Row>(
         }
         const ranked = rankGroup(scores, exact);
         for (const row of ranked)
-            if (row.type === "track") row.firstFacts = toSongFacts(row);
+            if (row.type === "track") {
+                row.step = step;
+                row.firstFacts = toSongFacts(row);
+            }
         merged.push(...ranked);
-    }
+    });
     return merged;
 }
 
