@@ -25,8 +25,10 @@ import {
 } from "../metadata/artistImageResolver";
 import {
     drawShelf,
+    lastShownDays,
     parseSimilarArtists,
     scoreCandidates,
+    selectEligible,
     suggestionDay,
     type SeedNeighbors,
     type SuggestionCandidate,
@@ -194,17 +196,14 @@ async function findCandidates(
         ),
     );
     return {
-        candidates: scored.filter(
+        candidates: selectEligible(
+            scored,
             ({ key, mbid }) =>
-                !owned.has(key) &&
-                !hidden.has(key) &&
-                !(mbid && hidden.has(mbid)),
+                owned.has(key) ||
+                hidden.has(key) ||
+                (mbid !== null && hidden.has(mbid)),
         ),
-        shownOn: new Map(
-            history.flatMap((row) =>
-                row.shownOn ? [[row.artistKey, row.shownOn] as const] : [],
-            ),
-        ),
+        shownOn: lastShownDays(scored, history),
     };
 }
 
@@ -359,11 +358,17 @@ export async function setSuggestionHidden(
     id: string,
     hidden: boolean,
 ): Promise<boolean> {
-    const { count } = await prisma.listenerSuggestion.updateMany({
+    const row = await prisma.listenerSuggestion.findFirst({
         where: { id, userId },
+        select: { artistMbid: true },
+    });
+    if (!row) return false;
+    const sameArtist = row.artistMbid ? [{ artistMbid: row.artistMbid }] : [];
+    await prisma.listenerSuggestion.updateMany({
+        where: { userId, OR: [{ id }, ...sameArtist] },
         data: { hiddenAt: hidden ? new Date() : null },
     });
-    return count > 0;
+    return true;
 }
 
 /** Look up the picture of one of the listener's own suggestions. */

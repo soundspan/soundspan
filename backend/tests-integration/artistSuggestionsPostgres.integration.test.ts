@@ -330,6 +330,12 @@ function testHiding() {
         await setSuggestionHidden("alice", prince.id, true);
         await rename("The Artist");
         expect(await names("alice", TOMORROW)).toEqual([]);
+
+        // Hiding the older row also hides the spelling on today's shelf.
+        await setSuggestionHidden("alice", prince.id, false);
+        expect(await names("alice", TOMORROW)).toEqual(["The Artist"]);
+        await setSuggestionHidden("alice", prince.id, true);
+        expect(await names("alice", TOMORROW)).toEqual([]);
     });
 
     it("keeps one listener's suggestions out of reach of another", async () => {

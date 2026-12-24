@@ -1,9 +1,11 @@
 import {
     drawShelf,
+    lastShownDays,
     parseSimilarArtists,
     REST_DAYS,
     restShare,
     scoreCandidates,
+    selectEligible,
     suggestionDay,
     type SuggestionCandidate,
 } from "../suggestionPolicy";
@@ -88,23 +90,6 @@ describe("scoreCandidates", () => {
         expect(found.map(({ key }) => key)).toEqual(["new"]);
     });
 
-    it("keeps one spelling of an artist with one MusicBrainz id", () => {
-        const found = scoreCandidates(
-            [
-                {
-                    seed: seed("Air"),
-                    similar: [
-                        similar("Prince", 0.9, MBID),
-                        similar("The Artist", 0.5, MBID),
-                        similar("No Id", 0.4),
-                    ],
-                },
-            ],
-            known("air"),
-        );
-        expect(found.map(({ key }) => key)).toEqual(["prince", "no id"]);
-    });
-
     it("damps a dominant seed", () => {
         const [first] = scoreCandidates(
             [
@@ -114,6 +99,52 @@ describe("scoreCandidates", () => {
             known(),
         );
         expect(first.key).toBe("near");
+    });
+});
+
+const candidate = (name: string, mbid: string | null = null) => ({
+    key: name.toLowerCase(),
+    name,
+    mbid,
+    score: 1,
+    reason: "played" as const,
+    reasonArtist: "Air",
+});
+
+describe("selectEligible", () => {
+    const ranked = [
+        candidate("Prince", MBID),
+        candidate("The Artist", MBID),
+        candidate("No Id"),
+    ];
+    const eligible = (...excluded: string[]) =>
+        selectEligible(ranked, ({ key }) => excluded.includes(key)).map(
+            ({ key }) => key,
+        );
+
+    it("keeps the best spelling of one artist", () => {
+        expect(eligible()).toEqual(["prince", "no id"]);
+    });
+
+    it("excludes every spelling when one is excluded", () => {
+        expect(eligible("the artist")).toEqual(["no id"]);
+    });
+});
+
+describe("lastShownDays", () => {
+    const row = (artistKey: string, days: number | null) => ({
+        artistKey,
+        artistMbid: MBID,
+        shownOn: days === null ? null : daysBefore(days),
+        hiddenAt: null,
+    });
+
+    it("takes the newest day of all spellings", () => {
+        const days = lastShownDays(
+            [candidate("Prince", MBID), candidate("Other")],
+            [row("prince", 9), row("the artist", 2), row("symbol", null)],
+        );
+        expect([...days]).toEqual([["prince", daysBefore(2)]]);
     });
 });
 

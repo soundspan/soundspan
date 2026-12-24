@@ -206,7 +206,12 @@ export async function loadLibrarySeeds(
 ): Promise<TasteSeed[]> {
     const artists = await prisma.artist.findMany({
         where: PLAYABLE_ARTIST_WHERE,
-        orderBy: [{ totalTrackCount: "desc" }, { id: "asc" }],
+        // Stored counts cover local songs. Albums rank the artists of peers.
+        orderBy: [
+            { totalTrackCount: "desc" },
+            { albums: { _count: "desc" } },
+            { id: "asc" },
+        ],
         take: LIBRARY_ARTISTS,
         ...artistSelect,
     });
