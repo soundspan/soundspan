@@ -9,7 +9,7 @@ import { StreamingLikesList } from "./StreamingLikesList";
 /**
  * Report whether the external songs have a place on the page. The full list
  * stays without rows, so that it can load further pages and name the catalogs
- * that did not answer. The preview then still links to it.
+ * that did not answer. The preview then links to it or names them itself.
  */
 export function offersCatalogSongs(
     songCount: number,
@@ -17,8 +17,10 @@ export function offersCatalogSongs(
     { showDiscover, showAll }: { showDiscover: boolean; showAll: boolean },
 ): boolean {
     if (songCount > 0) return true;
+    const hasFailure = pages.failedProviders.length > 0;
     return (
-        showDiscover && (showAll ? hasCatalogActivity(pages) : pages.hasMore)
+        showDiscover &&
+        (pages.hasMore || hasFailure || (showAll && pages.isSearching))
     );
 }
 

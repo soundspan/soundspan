@@ -854,18 +854,19 @@ class TidalStreamingService {
         if (!candidates.length) return null;
 
         // Scoring drops square brackets, which can name a version.
-        const wanted = {
-            ...track,
-            title: track.title.replace(/\[([^\[\]]*)\]/g, "($1)"),
-        };
+        const withRoundBrackets = (title: string) =>
+            title.replace(/\[([^\[\]]*)\]/g, "($1)");
+        const wanted = { ...track, title: withRoundBrackets(track.title) };
         const ranked = candidates
             .map((candidate) => ({
                 candidate,
                 score: this.scoreCandidate(wanted, {
                     ...candidate,
-                    title: qualifiedTidalTitle(
-                        String(candidate?.title ?? ""),
-                        candidate?.version,
+                    title: withRoundBrackets(
+                        qualifiedTidalTitle(
+                            String(candidate?.title ?? ""),
+                            candidate?.version,
+                        ),
                     ),
                 }),
             }))

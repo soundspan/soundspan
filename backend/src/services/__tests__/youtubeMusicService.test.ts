@@ -992,4 +992,24 @@ describe("youtubeMusic service", () => {
             expect.objectContaining({ params: { user_id: "u1" } }),
         );
     });
+
+    it.each([
+        ["Heroes", "studio"],
+        ["Heroes (Live)", "live"],
+        ["Heroes [Live]", "live"],
+    ])("prefers the asked version for %s", async (title, videoId) => {
+        const song = { artist: "David Bowie", duration: 370 };
+        const live = { ...song, videoId: "live", title: "Heroes (Live)" };
+        const studio = { ...song, videoId: "studio", title: "Heroes" };
+        const results = videoId === "live" ? [studio, live] : [live, studio];
+        jest.spyOn(ytMusicService, "searchBatch").mockResolvedValueOnce([
+            { results, total: 2, error: null },
+        ] as never);
+
+        const [match] = await ytMusicService.findMatchesForAlbum("u1", [
+            { artist: "David Bowie", title },
+        ]);
+
+        expect(match?.videoId).toBe(videoId);
+    });
 });
