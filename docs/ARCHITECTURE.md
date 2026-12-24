@@ -527,6 +527,10 @@ For small deployments, `all` is fine. For scale-out, run separate `api` and `wor
 
 The entrypoint and its shared Prisma client use one startup configuration. Without an explicit role, `index.js` and `index.ts` run `all` with up to 12 pooled connections. The dedicated `worker.js` and `worker.ts` entrypoints default to `worker` with four. An API-only process uses eight. An invalid role triggers a warning and the entrypoint default. The API entrypoint rejects `worker`. The worker entrypoint rejects `api`.
 
+#### Worker startup and migrations
+
+The backend entrypoint applies database migrations. A dedicated worker of the same release can start first, so it [compares the migrations it ships](../backend/src/utils/migrationReadiness.ts) with the finished ones in the database before it reads anything else. It checks every two seconds and logs the first missing migration every 30 seconds. `/health/live` answers during the wait. `/health/ready` and `/metrics` return 503. After 15 minutes the worker exits with an error, and the container restarts and waits again. A database that has the soundspan tables but no migration history skips the wait.
+
 Budget the sum of per-process limits across all replicas, including rollout overlap. Two API replicas and two worker replicas can use 24 pooled connections at the defaults. Allow additional connections for the analyzer, materialization, backup, migrations and other clients. Keep the total below PostgreSQL's [available connection slots](https://www.postgresql.org/docs/16/runtime-config-connection.html#GUC-MAX-CONNECTIONS) after subtracting reserved slots. Check the actual server settings and usage before scaling.
 
 ### Durable Worker Lanes

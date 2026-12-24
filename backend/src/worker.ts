@@ -2,6 +2,7 @@ import { createServer, type Server as HttpServer } from "http";
 import { config } from "./config";
 import { processRuntime } from "./config/processRuntime";
 import { redisClient } from "./utils/redis";
+import { waitForMigrations } from "./utils/migrationReadiness";
 import { prisma } from "./utils/db";
 import { logger } from "./utils/logger";
 import { runtimeErrorContext, toErrorMessage } from "./utils/errors";
@@ -29,6 +30,7 @@ initializeFederationMetrics("worker");
 warnIfLegacyDiscoveryMode("Worker");
 let isShuttingDown = false;
 let workersInitialized = false;
+let isSchemaReady = false;
 let isStartupComplete = false;
 let healthServer: HttpServer | null = null;
 let healthCheckInterval: NodeJS.Timeout | null = null;
@@ -72,6 +74,11 @@ async function sendMetrics(
             "WWW-Authenticate": 'Bearer realm="metrics"',
         });
         res.end(JSON.stringify({ error: "Unauthorized" }));
+        return;
+    }
+    // Some collectors read the database, which can still have the old schema.
+    if (!isSchemaReady) {
+        sendHealth(res, 503);
         return;
     }
     try {
@@ -211,6 +218,10 @@ async function checkRedisConnection() {
 
 async function startWorkerRuntime() {
     await checkPostgresConnection();
+    // Nothing may read the database before its schema matches this build.
+    await waitForMigrations(() => isShuttingDown);
+    if (isShuttingDown) return;
+    isSchemaReady = true;
     await backfillFederationOutboundTokens();
     await checkRedisConnection();
     if (isSecretsDbOnlyEnabled()) {

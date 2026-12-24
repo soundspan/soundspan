@@ -27,6 +27,7 @@ describe("worker entrypoint behavior", () => {
         prismaDisconnectImpl,
         prismaConnectImpl,
         initializeMusicConfigImpl,
+        waitForMigrationsImpl,
         shutdownWorkersImpl,
         processExitImpl,
         metricsRegistryOverride,
@@ -42,6 +43,7 @@ describe("worker entrypoint behavior", () => {
         prismaDisconnectImpl?: () => Promise<unknown>;
         prismaConnectImpl?: () => Promise<unknown>;
         initializeMusicConfigImpl?: () => Promise<unknown>;
+        waitForMigrationsImpl?: (stopped: () => boolean) => Promise<void>;
         shutdownWorkersImpl?: () => Promise<unknown>;
         processExitImpl?: (...args: any[]) => never | void;
         metricsRegistryOverride?: {
@@ -132,6 +134,13 @@ describe("worker entrypoint behavior", () => {
         jest.doMock("http", () => ({
             createServer,
         }));
+        const initializeMusicConfig = jest.fn(
+            initializeMusicConfigImpl || (async () => undefined),
+        );
+        const backfillFederationOutboundTokens = jest.fn(async () => 0);
+        jest.doMock("../utils/migrationReadiness", () => ({
+            waitForMigrations: waitForMigrationsImpl || (async () => undefined),
+        }));
         jest.doMock("../config", () => ({
             config: {
                 databaseUrl:
@@ -144,14 +153,12 @@ describe("worker entrypoint behavior", () => {
                 metrics: { token: "metrics-token", publicAccess: false },
                 discover: { mode: discoveryMode },
             },
-            initializeMusicConfig: jest.fn(
-                initializeMusicConfigImpl || (async () => undefined),
-            ),
+            initializeMusicConfig,
         }));
         jest.doMock("../utils/redis", () => ({ redisClient }));
         jest.doMock("../utils/db", () => ({ prisma }));
         jest.doMock("../services/federationCredentials", () => ({
-            backfillFederationOutboundTokens: jest.fn().mockResolvedValue(0),
+            backfillFederationOutboundTokens,
         }));
         jest.doMock("../utils/logger", () => ({ logger }));
         jest.doMock("../utils/dependencyReadiness", () => ({
@@ -190,7 +197,10 @@ describe("worker entrypoint behavior", () => {
             redisClient,
             logger,
             dependencyReadiness,
+            startWorkers,
             shutdownWorkers,
+            initializeMusicConfig,
+            backfillFederationOutboundTokens,
             exitMock,
             createDependencyReadinessTracker,
             metricsRegistry,
@@ -241,13 +251,14 @@ describe("worker entrypoint behavior", () => {
             prisma,
             redisClient,
             exitMock,
+            logger,
             createDependencyReadinessTracker,
             initializeFederationMetrics,
         } = setupWorkerRuntime();
 
         // eslint-disable-next-line @typescript-eslint/no-var-requires
         require("../worker");
-        await flushWorkerTicks();
+        await waitForWorkerReadyLog(logger);
 
         expect(createServer).toHaveBeenCalledTimes(1);
         expect(server.listen).toHaveBeenCalledWith(
@@ -260,6 +271,81 @@ describe("worker entrypoint behavior", () => {
         expect(createDependencyReadinessTracker).toHaveBeenCalledWith("worker");
         expect(initializeFederationMetrics).toHaveBeenCalledWith("worker");
         expect(exitMock).not.toHaveBeenCalled();
+    });
+
+    it("reads no settings and reports not ready until migrations are complete", async () => {
+        let finish!: () => void;
+        const runtime = setupWorkerRuntime({
+            waitForMigrationsImpl: () =>
+                new Promise((resolve) => {
+                    finish = resolve;
+                }),
+        });
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        require("../worker");
+        for (let tick = 0; tick < 20; tick++) await flushWorkerTicks();
+
+        expect(runtime.backfillFederationOutboundTokens).not.toHaveBeenCalled();
+        expect(runtime.initializeMusicConfig).not.toHaveBeenCalled();
+        const ready = createHealthRes();
+        runtime.requestHandler()?.({ url: "/health/ready" }, ready);
+        await waitForResponse(ready);
+        expect(ready.writeHead).toHaveBeenCalledWith(503, expect.any(Object));
+        const live = createHealthRes();
+        runtime.requestHandler()?.({ url: "/health/live" }, live);
+        expect(live.writeHead).toHaveBeenCalledWith(200, expect.any(Object));
+        const scrape = async () => {
+            const res = createHealthRes();
+            runtime.requestHandler()?.(
+                {
+                    url: "/metrics",
+                    headers: { authorization: "Bearer metrics-token" },
+                },
+                res,
+            );
+            await waitForResponse(res);
+            return res.writeHead.mock.calls[0]?.[0];
+        };
+        expect(await scrape()).toBe(503);
+        expect(runtime.metricsRegistry.metrics).not.toHaveBeenCalled();
+
+        finish();
+        await waitForWorkerReadyLog(runtime.logger);
+        expect(await scrape()).toBe(200);
+        expect(runtime.initializeMusicConfig).toHaveBeenCalledTimes(1);
+        expect(runtime.startWorkers).toHaveBeenCalledTimes(1);
+    });
+
+    it("exits without starting jobs when migrations stay pending", async () => {
+        const runtime = setupWorkerRuntime({
+            waitForMigrationsImpl: async () => {
+                throw new Error("still pending");
+            },
+        });
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        require("../worker");
+        for (let tick = 0; tick < 20; tick++) await flushWorkerTicks();
+        expect(runtime.startWorkers).not.toHaveBeenCalled();
+        expect(runtime.exitMock).toHaveBeenCalledWith(1);
+    });
+
+    it("starts nothing when a shutdown ends the wait", async () => {
+        let finish!: () => void;
+        const runtime = setupWorkerRuntime({
+            waitForMigrationsImpl: () =>
+                new Promise((resolve) => {
+                    finish = resolve;
+                }),
+        });
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        require("../worker");
+        for (let tick = 0; tick < 20; tick++) await flushWorkerTicks();
+        void getProcessHandler("SIGTERM")();
+        finish();
+        for (let tick = 0; tick < 20; tick++) await flushWorkerTicks();
+        expect(runtime.startWorkers).not.toHaveBeenCalled();
+        expect(runtime.backfillFederationOutboundTokens).not.toHaveBeenCalled();
+        expect(runtime.exitMock).toHaveBeenCalledWith(0);
     });
 
     it("warns once when the worker starts in legacy discovery mode", async () => {

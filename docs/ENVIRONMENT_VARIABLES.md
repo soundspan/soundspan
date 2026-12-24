@@ -114,7 +114,7 @@ Status labels:
 | `PRISMA_MIGRATE_MAX_ATTEMPTS`        | `backend`, `backend-worker` | Optional | `12`    | Maximum number of `prisma migrate deploy` attempts during container startup.                                            |
 | `PRISMA_MIGRATE_RETRY_DELAY_SECONDS` | `backend`, `backend-worker` | Optional | `5`     | Initial retry delay for startup migrations, in seconds.                                                                 |
 | `PRISMA_MIGRATE_MAX_DELAY_SECONDS`   | `backend`, `backend-worker` | Optional | `30`    | Maximum backoff delay for startup migrations, in seconds.                                                               |
-| `RUN_DB_MIGRATIONS_ON_STARTUP`       | `backend`, `backend-worker` | Optional | `true`  | Runs `prisma migrate deploy` before the runtime starts. Set `false` only when migrations are managed separately.        |
+| `RUN_DB_MIGRATIONS_ON_STARTUP`       | `backend`, `backend-worker` | Optional | `true`  | Runs `prisma migrate deploy` before the backend starts. Set `false` only when migrations are managed separately. The dedicated worker image does not run migrations. It [waits for them](ARCHITECTURE.md#worker-startup-and-migrations). |
 | `PRISMA_GENERATE_ON_STARTUP`         | `backend`, `backend-worker` | Optional | `false` | Runs Prisma client generation during startup when set to `true`. Published images already include the generated client. Needs UID `1000`: startup fails under any other UID. |
 
 ## Authentication Variables

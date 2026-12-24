@@ -28,6 +28,11 @@ function schemaFromDatabaseUrl(
     }
 }
 
+/** Name the schema that model queries use. Raw queries must select it themselves. */
+export function databaseSchema(): string {
+    return schemaFromDatabaseUrl(readDatabaseUrl()) ?? "public";
+}
+
 function validatePoolSettings({
     connectionLimit,
     poolTimeoutSeconds,
