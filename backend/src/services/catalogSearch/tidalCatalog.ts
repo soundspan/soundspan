@@ -76,24 +76,21 @@ const searchReply = z.object({
     artists: z.array(z.unknown()),
 });
 
-/** Report whether this listener has a saved account that TIDAL cannot open now. */
-async function isSessionDown(userId: string): Promise<boolean> {
+/** Report whether this listener searches with a saved TIDAL account. */
+async function hasSavedAccount(userId: string): Promise<boolean> {
     if (!(await tidalStreamingService.isEnabled())) return false;
-    const isSaved =
-        (await isTidalShared()) ||
-        !!(
-            await prisma.userSettings.findUnique({
-                where: { userId },
-                select: { tidalOAuthJson: true },
-            })
-        )?.tidalOAuthJson;
-    return isSaved && !(await tidalStreamingService.isAvailable());
+    if (await isTidalShared()) return true;
+    const settings = await prisma.userSettings.findUnique({
+        where: { userId },
+        select: { tidalOAuthJson: true },
+    });
+    return !!settings?.tidalOAuthJson;
 }
 
 /**
  * Run a read on the TIDAL session that serves this listener, which can be the
- * shared account. Null when TIDAL is off or the listener has no session. Throws
- * during an outage, which must not look like an empty page.
+ * shared account. Null when TIDAL is off or the listener has no account. Throws
+ * when a saved account does not open, which must not look like an empty page.
  */
 export async function withTidalListener<T>(
     userId: string,
@@ -104,8 +101,8 @@ export async function withTidalListener<T>(
         () => tidalStreamingService.isEnabled(),
         (_current, _retired, listener) => read(listener),
     );
-    if (result === null && (await isSessionDown(userId)))
-        throw new TidalUnavailableError("The TIDAL service is not reachable");
+    if (result === null && (await hasSavedAccount(userId)))
+        throw new TidalUnavailableError("The saved TIDAL account did not open");
     return result;
 }
 

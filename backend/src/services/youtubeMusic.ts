@@ -824,15 +824,11 @@ class YouTubeMusicService {
             }
         }
 
-        // Titles name a version in brackets, which hasTerm would drop.
-        const [expected, found] = [expectedTitle, candidateTitle].map((title) =>
-            title
-                .slice(0, MAX_MATCH_QUERY_INPUT_LENGTH)
-                .replace(/[()[\]]/g, " ")
-                .replace(/\bclean version\b/i, "clean"),
-        );
         for (const term of YouTubeMusicService.VERSION_MISMATCH_TERMS) {
-            if (this.hasTerm(expected, term) !== this.hasTerm(found, term)) {
+            if (
+                this.hasTerm(expectedTitle, term) !==
+                this.hasTerm(candidateTitle, term)
+            ) {
                 penalty += 0.08;
             }
         }
@@ -937,19 +933,14 @@ class YouTubeMusicService {
                       0,
                   ) / totalWeight
                 : 0;
-        score -= this.mismatchPenalty(track.title, candidateTitle);
+        score -= this.mismatchPenalty(titles.wantedText, titles.foundText);
         if (titles.isOtherVersion) score -= 0.08;
 
         if (candidate?.type && candidate.type !== "song") {
             score -= 0.25;
         }
 
-        if (
-            this.normaliseCompact(titles.wanted) ===
-            this.normaliseCompact(titles.found)
-        ) {
-            score += 0.08;
-        }
+        if (titles.isSame) score += 0.08;
 
         if (
             artistCandidates.some(

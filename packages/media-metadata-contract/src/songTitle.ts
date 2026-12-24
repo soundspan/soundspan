@@ -6,7 +6,7 @@ const EDITION_NAME =
     /master|deluxe|explicit|clean|album version|(?:anniversary|expanded) (?:edition|version)/;
 // Words that name a different recording, even next to the name of a guest.
 const OTHER_VERSION =
-    /\b(?:live|remix|mix|edit|acoustic|demo|instrumental|karaoke|session|unplugged|re-?record(?:ed|ing)|alternat(?:e|ive)|take \d+|outtake|rehearsal|nightcore|sped[ -]up|slowed|(?:radio|extended|single) version)\b/i;
+    /\b(?:live|remix|mix|edit|acoustic|demo|instrumental|karaoke|session|unplugged|re-?record(?:ed|ing)|alternat(?:e|ive)|take \d+|outtake|rehearsal|nightcore|dub|vocal|a ?cappella|bootleg|sped[ -]up|slowed|(?:radio|extended|single) version)\b/i;
 const GUEST = /^(?:feat|ft|featuring)\b/i;
 const PLAIN_GUEST =
     /(\S)\s+((?:(?:feat|ft)\b\.?|featuring\b)[^()[\]]*?)(?=\s+[-–—]\s|\s*[([]|$)/i;
@@ -38,6 +38,13 @@ function isEdition(label: string): boolean {
     );
 }
 
+/** Drop guests whose name looks like a version: Little Mix, or a band Live. */
+function withoutNames(guests: string): string {
+    return guests
+        .replace(/\blittle mix\b/gi, "")
+        .replace(/^\s*(?:feat|ft|featuring)\b\.?\s+\S+/i, "");
+}
+
 /** Split a label at commas and drop its guests and editions. */
 function versionParts(label: string): { kept: string[]; dropped: string[] } {
     const kept: string[] = [];
@@ -47,7 +54,7 @@ function versionParts(label: string): { kept: string[]; dropped: string[] } {
         const isGuest = GUEST.test(part.trim());
         isAfterGuest ||= isGuest;
         // A list of guests goes on until a part names a version.
-        if (isAfterGuest && OTHER_VERSION.test(part)) kept.push(part);
+        if (isAfterGuest && OTHER_VERSION.test(withoutNames(part))) kept.push(part);
         else if (isEdition(part)) dropped.push(part);
         else if (!isAfterGuest) kept.push(part);
     }
