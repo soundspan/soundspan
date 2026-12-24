@@ -83,6 +83,11 @@ export function withResumableProgress<
     };
 }
 
+/** Pauses, intervals and switches save on their own. The rest is a choice. */
+function isAutomaticSave({ intent, isFinished }: ProgressSave): boolean {
+    return (!intent || intent === "switch") && !isFinished;
+}
+
 /**
  * Whether an automatic save holds no listening that is still unsaved. It would
  * add nothing, and could overwrite another device.
@@ -91,24 +96,23 @@ export function isIdleEpisodeSave(
     save: ProgressSave,
     listened: ListenedPosition | null,
 ): boolean {
-    const automatic = !save.intent || save.intent === "switch";
     return (
         save.kind === "podcast" &&
-        automatic &&
-        !save.isFinished &&
+        isAutomaticSave(save) &&
         save.id !== listened?.id
     );
 }
 
 /**
- * Takes the position of a switch save from the listening it stands for. The
- * paused player clock can fall back to the position where the episode was loaded.
+ * Takes the position of an automatic save from the listening it stands for. The
+ * engine can still be on its way to a seek target, and the paused player clock
+ * can fall back to the position where the episode was loaded.
  */
 export function withListenedPosition(
     save: ProgressSave,
     listened: ListenedPosition | null,
 ): ProgressSave {
-    return save.intent === "switch" && listened?.id === save.id
+    return isAutomaticSave(save) && listened?.id === save.id
         ? { ...save, currentTime: listened.position }
         : save;
 }

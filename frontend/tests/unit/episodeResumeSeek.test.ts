@@ -5,6 +5,7 @@ import {
     resolveEpisodeContinuation,
     resolveEpisodeProgressSaveOnSwitch,
     resolveEpisodeStartPosition,
+    withListenedPosition,
 } from "../../lib/audio/episode-resume";
 
 test("starts at the saved progress when the episode is still the active media", () => {
@@ -287,5 +288,19 @@ for (const [name, change, played, idle] of [
             isIdleEpisodeSave({ ...passive, ...change }, listened),
             idle,
         );
+    });
+}
+
+for (const [name, change, position] of [
+    ["a pause", {}, 900],
+    ["a switch", { intent: "switch" }, 900],
+    ["a seek", { intent: "seek" }, 600],
+    ["a finish", { isFinished: true }, 600],
+    ["another episode", { id: "p:e2" }, 600],
+] as const) {
+    test(`saves ${name} at ${position}`, () => {
+        const listened = { id: "p:e1", position: 900 };
+        const saved = withListenedPosition({ ...passive, ...change }, listened);
+        assert.equal(saved.currentTime, position);
     });
 }

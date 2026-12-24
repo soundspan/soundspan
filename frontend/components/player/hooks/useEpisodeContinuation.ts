@@ -8,8 +8,8 @@ import { audioEngine } from "@/lib/audio-engine/audioPlaybackOrchestratorRuntime
 import { audioSeekEmitter } from "@/lib/audio-seek-emitter";
 import type { Podcast } from "@/lib/audio-state-context";
 
-/** A move normally lands within a second. A failed seek must not block saves for good. */
-const MOVE_LIMIT_MS = 30_000;
+/** A seek normally lands within a second. A failed one must not block saves for good. */
+const SEEK_LIMIT_MS = 30_000;
 
 /** What the player tells {@link useEpisodeContinuation}. */
 export interface UseEpisodeContinuationOptions {
@@ -41,6 +41,7 @@ export function useEpisodeContinuation({
     // The audio load captures this start. A later refresh changes only the episode.
     useEffect(() => {
         loadedFrom.current = live.current.episode?.progress?.currentTime ?? 0;
+        listening.current.reset();
     }, [episodeId, live]);
 
     useEffect(() => {
@@ -53,7 +54,12 @@ export function useEpisodeContinuation({
         const jump = () => listening.current.jump();
         audioEngine.on("timeupdate", report);
         audioEngine.on("seek", jump);
+        // The engine moves later, after the seek has checked the cache.
+        const unsubscribe = audioSeekEmitter.subscribe((target) =>
+            listening.current.waitFor(target, Date.now() + SEEK_LIMIT_MS),
+        );
         return () => {
+            unsubscribe();
             audioEngine.off("timeupdate", report);
             audioEngine.off("seek", jump);
         };
@@ -73,22 +79,19 @@ export function useEpisodeContinuation({
         const lookup = loadQueuedEpisode(
             { podcastId, episodeId: episodePart },
             (progress) => {
-                listening.current.settle();
+                listening.current.endLookup();
                 if (episodeSaves.acknowledged(episodeId) !== known) return;
                 const target = resolveEpisodeContinuation({
                     progress,
                     startedAt,
                     position: readPosition(startedAt),
                 });
-                if (target === null) return;
-                live.current.seek(target);
-                // The engine moves later, after the seek has checked the cache.
-                listening.current.waitFor(target, Date.now() + MOVE_LIMIT_MS);
+                if (target !== null) live.current.seek(target);
             },
         );
         const unsubscribe = audioSeekEmitter.subscribe(() => {
             lookup.cancel();
-            listening.current.settle();
+            listening.current.endLookup();
         });
         return () => {
             unsubscribe();

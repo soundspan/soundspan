@@ -241,6 +241,55 @@ function testPendingMove(engine: string) {
     });
 }
 
+/** Seek, play on and pause while the engine move and the save both wait. */
+async function pauseBeforeSeekLands(targets: number[]) {
+    const held = Promise.withResolvers<void>();
+    cacheStatus = () => held.promise;
+    acceptSave = () => held.promise;
+    for (const target of targets) await seek(target);
+    await play();
+    await listen(1);
+    await pause();
+    held.resolve();
+    await settle();
+}
+
+function testPendingSeek(engine: string) {
+    for (const [name, targets] of [
+        ["forwards", [900]],
+        ["backwards", [50]],
+        ["several times", [900, 300, 700]],
+    ] as const)
+        test(`${engine}: a pause keeps a seek ${name} that has not landed`, async () => {
+            await pausedHere();
+            await play();
+            await listen(10);
+            await pauseBeforeSeekLands([...targets]);
+            const target = targets.at(-1);
+            assert.equal(server.currentTime, target);
+            assert.equal(media().currentTime, target);
+            await switchToMusic();
+            assert.equal(server.currentTime, target);
+        });
+
+    test(`${engine}: playing on after a paused seek keeps its target`, async () => {
+        await pausedHere();
+        await pauseBeforeSeekLands([900]);
+        assert.equal(server.currentTime, 900);
+        assert.equal(media().currentTime, 900);
+    });
+
+    test(`${engine}: listening after a seek has landed counts`, async () => {
+        await pausedHere();
+        await play();
+        await listen(10);
+        await seek(900);
+        await listen(10);
+        await pause();
+        assert.equal(server.currentTime, 910);
+    });
+}
+
 function testPausedTab(engine: string) {
     for (const elsewhere of [900, 300])
         test(`${engine}: playing on continues at ${elsewhere} from another device`, async () => {
@@ -435,6 +484,7 @@ export function testEpisodePositions(engine: "native" | "howler") {
     testStalledStart(engine);
     testPausedTab(engine);
     testPendingMove(engine);
+    testPendingSeek(engine);
     testInterruptedLookup(engine);
     testUnsavedListening(engine);
 }

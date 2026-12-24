@@ -9,28 +9,34 @@ export interface ListenedPosition {
 
 /**
  * Decides which position reports are real listening. Listening counts only
- * after the start lookup, and any move it caused, is over, so a short listen
- * never overwrites a position from another device.
+ * after the start lookup and any pending seek are over, so a short listen never
+ * overwrites a position from another device or one the listener just chose.
  */
 export class EpisodeListening {
     private previous: number | null = null;
-    private pending: { target: number | null; until: number } | null = null;
+    private hasLookup = false;
+    private seek: { target: number; until: number } | null = null;
 
-    /** Begin a playback. Nothing counts until the lookup is settled. */
+    /** Another episode was loaded. */
+    reset() {
+        this.start(false);
+        this.seek = null;
+    }
+
+    /** Begin a playback. A seek from before it can still be on its way. */
     start(hasLookup: boolean) {
         this.previous = null;
-        this.pending = hasLookup ? { target: null, until: Infinity } : null;
+        this.hasLookup = hasLookup;
     }
 
-    /** Wait until the player arrives, or until a move that never does expires. */
+    /** The lookup has an answer, or a seek made it pointless. */
+    endLookup() {
+        this.hasLookup = false;
+    }
+
+    /** Wait until the player arrives. A seek that never lands expires. */
     waitFor(target: number, until: number) {
-        this.pending = { target, until };
-    }
-
-    /** Count from here on: the lookup changed nothing, or the listener moved. */
-    settle() {
-        this.previous = null;
-        this.pending = null;
+        this.seek = { target, until };
     }
 
     /** The position is about to change without playback. */
@@ -40,16 +46,19 @@ export class EpisodeListening {
 
     /** Whether playback moved forward since the last report. */
     report(position: number, now: number): boolean {
-        if (this.pending) {
-            const { target, until } = this.pending;
-            const hasLanded =
-                target !== null &&
-                Math.abs(position - target) <= LANDING_TOLERANCE_SEC;
-            if (!hasLanded && now < until) return false;
-            this.settle();
-        }
+        if (this.hasLookup || this.isSeeking(position, now)) return false;
         const movedOn = this.previous !== null && position > this.previous;
         this.previous = position;
         return movedOn;
+    }
+
+    private isSeeking(position: number, now: number): boolean {
+        if (!this.seek) return false;
+        const { target, until } = this.seek;
+        const hasLanded = Math.abs(position - target) <= LANDING_TOLERANCE_SEC;
+        if (!hasLanded && now < until) return true;
+        this.seek = null;
+        this.previous = null;
+        return false;
     }
 }
