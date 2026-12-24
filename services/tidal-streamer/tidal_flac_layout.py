@@ -1,0 +1,212 @@
+"""Byte layout of a seekable FLAC file built from segmented FLAC-in-MP4 audio.
+
+A FLAC-in-MP4 sample is one whole FLAC frame, so the ``mdat`` payloads of
+consecutive segments join into the frames of a native FLAC file. Only a new
+header is needed. The audio is never decoded or encoded.
+"""
+
+import re
+import struct
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass
+
+_STREAMINFO_LENGTH = 34
+_STREAMINFO_BLOCK = 0
+_SEEKTABLE_BLOCK = 3
+_LAST_BLOCK_FLAG = 0x80
+_TOTAL_SAMPLES_MASK = (1 << 36) - 1
+_BYTE_RANGE = re.compile(r"bytes=([0-9]{0,18})-([0-9]{0,18})", re.IGNORECASE)
+
+
+class UnsupportedLayoutError(ValueError):
+    """The segments do not have the layout that a seekable FLAC file needs."""
+
+
+class UnsatisfiableRangeError(ValueError):
+    """The requested byte range starts after the end of the file."""
+
+
+@dataclass(frozen=True)
+class SegmentHead:
+    """The first bytes of one upstream file and its full size."""
+
+    url: str
+    head: bytes
+    size: int
+
+
+@dataclass(frozen=True)
+class FilePart:
+    """A byte span of one upstream file. ``end`` is exclusive."""
+
+    url: str
+    start: int
+    end: int
+
+    @property
+    def size(self) -> int:
+        """Return the number of bytes in this span."""
+        return self.end - self.start
+
+
+@dataclass(frozen=True)
+class FlacLayout:
+    """A FLAC header followed by the frame payload of each segment."""
+
+    header: bytes
+    payloads: tuple[FilePart, ...]
+
+    @property
+    def size(self) -> int:
+        """Return the size of the complete FLAC file."""
+        return len(self.header) + sum(part.size for part in self.payloads)
+
+
+@dataclass(frozen=True)
+class _StreamInfo:
+    """The STREAMINFO fields that locate frames in time."""
+
+    block: bytes
+    block_size: int
+    sample_rate: int
+    total_samples: int
+
+
+def _read_stream_info(init: bytes) -> _StreamInfo:
+    """Read STREAMINFO from the ``dfLa`` box of an MP4 initialization segment."""
+    # Skip the box type, then one version byte and three flag bytes.
+    start = init.find(b"dfLa") + 8
+    block = init[start + 4 : start + 4 + _STREAMINFO_LENGTH]
+    header = init[start : start + 4]
+    if start < 8 or len(block) != _STREAMINFO_LENGTH:
+        raise UnsupportedLayoutError("initialization segment has no FLAC configuration")
+    if header[0] & 0x7F != _STREAMINFO_BLOCK or header[1:] != b"\x00\x00\x22":
+        raise UnsupportedLayoutError("FLAC configuration does not start with STREAMINFO")
+    packed = int.from_bytes(block[10:18], "big")
+    info = _StreamInfo(
+        block=block,
+        block_size=int.from_bytes(block[2:4], "big"),
+        sample_rate=packed >> 44,
+        total_samples=packed & _TOTAL_SAMPLES_MASK,
+    )
+    if not info.block_size or not info.sample_rate:
+        raise UnsupportedLayoutError("STREAMINFO has no block size or sample rate")
+    return info
+
+
+def _locate_payload(segment: SegmentHead) -> int:
+    """Return the offset of the frames in a segment whose last box is ``mdat``."""
+    offset = 0
+    while offset + 8 <= len(segment.head):
+        size, kind = struct.unpack_from(">I4s", segment.head, offset)
+        if kind == b"mdat":
+            if offset + size != segment.size:
+                raise UnsupportedLayoutError("segment has data after its audio frames")
+            return offset + 8
+        if size < 8:
+            raise UnsupportedLayoutError("segment has a box with an unsupported size")
+        offset += size
+    raise UnsupportedLayoutError("segment audio frames were not found")
+
+
+def _read_coded_number(data: bytes) -> int:
+    """Decode the variable-length number of a FLAC frame header."""
+    first = data[0] if data else 0xFF
+    if first < 0x80:
+        return first
+    length = 8 - (first ^ 0xFF).bit_length()
+    following = data[1:length]
+    if not 2 <= length <= 7 or len(following) != length - 1:
+        raise UnsupportedLayoutError("FLAC frame number is invalid")
+    value = first & (0x7F >> length)
+    for byte in following:
+        if byte & 0xC0 != 0x80:
+            raise UnsupportedLayoutError("FLAC frame number is invalid")
+        value = value << 6 | byte & 0x3F
+    return value
+
+
+def _read_first_sample(frame: bytes, block_size: int) -> int:
+    """Return the position of a frame's first sample in the whole track."""
+    if frame[:2] == b"\xff\xf8":
+        return _read_coded_number(frame[4:11]) * block_size
+    if frame[:2] == b"\xff\xf9":
+        return _read_coded_number(frame[4:11])
+    raise UnsupportedLayoutError("segment does not start with a FLAC frame")
+
+
+def _build_header(info: _StreamInfo, total_samples: int, points: bytes) -> bytes:
+    """Build the FLAC marker, STREAMINFO and seek table."""
+    packed = int.from_bytes(info.block[10:18], "big") & ~_TOTAL_SAMPLES_MASK
+    stream_info = info.block[:10] + (packed | total_samples).to_bytes(8, "big") + info.block[18:]
+    return b"".join(
+        (
+            b"fLaC",
+            struct.pack(">I", _STREAMINFO_BLOCK << 24 | len(stream_info)),
+            stream_info,
+            struct.pack(">I", (_LAST_BLOCK_FLAG | _SEEKTABLE_BLOCK) << 24 | len(points)),
+            points,
+        )
+    )
+
+
+def build_flac_layout(
+    init: bytes, segments: Sequence[SegmentHead], duration: tuple[int, int]
+) -> FlacLayout:
+    """Lay out segments as one FLAC file with a seek point for each segment.
+
+    ``duration`` is the manifest length as (units, units per second). It is used
+    when STREAMINFO does not hold the number of samples.
+    """
+    info = _read_stream_info(init)
+    units, timescale = duration
+    total_samples = info.total_samples or units * info.sample_rate // max(timescale, 1)
+    payloads: list[FilePart] = []
+    points = bytearray()
+    position = 0
+    previous_sample = -1
+    for segment in segments:
+        start = _locate_payload(segment)
+        sample = _read_first_sample(segment.head[start:], info.block_size)
+        if sample <= previous_sample or (not payloads and sample != 0):
+            raise UnsupportedLayoutError("FLAC frame numbers are not continuous")
+        points += struct.pack(">QQH", sample, position, info.block_size)
+        payloads.append(FilePart(segment.url, start, segment.size))
+        position += segment.size - start
+        previous_sample = sample
+    if not payloads or not previous_sample < total_samples <= _TOTAL_SAMPLES_MASK:
+        raise UnsupportedLayoutError("track length is unknown")
+    return FlacLayout(_build_header(info, total_samples, bytes(points)), tuple(payloads))
+
+
+def parse_byte_range(value: str | None, size: int) -> tuple[int, int] | None:
+    """Return the requested span with an exclusive end, or None for the whole file.
+
+    Invalid and multi-part ranges are ignored, as RFC 9110 section 14.2 allows.
+    """
+    match = _BYTE_RANGE.fullmatch((value or "").strip())
+    if match is None or match.group(0).endswith("=-"):
+        return None
+    first, last = match.groups()
+    if not first:
+        start, end = max(size - int(last), 0), size
+    else:
+        start, end = int(first), min(int(last) + 1, size) if last else size
+        if last and int(last) < start:
+            return None
+    if start >= size:
+        raise UnsatisfiableRangeError(value)
+    return start, end
+
+
+def select_parts(layout: FlacLayout, start: int, end: int) -> Iterator[bytes | FilePart]:
+    """Yield the header bytes and upstream spans that make up one file span."""
+    if start < len(layout.header):
+        yield layout.header[start:end]
+    position = len(layout.header)
+    for part in layout.payloads:
+        first = max(start - position, 0)
+        last = min(end - position, part.size)
+        if first < last:
+            yield FilePart(part.url, part.start + first, part.start + last)
+        position += part.size

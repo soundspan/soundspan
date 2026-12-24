@@ -395,3 +395,27 @@ async def test_dash_proxy_refreshes_url_once_after_401_then_streams(
     assert cleared_cache_calls["count"] == 1
     assert stale_client.sent_urls == ["https://segment.example/stale-seg-401.m4s"]
     assert fresh_client.sent_urls == ["https://segment.example/fresh-seg-401.m4s"]
+
+
+@pytest.mark.parametrize(
+    ("timeline", "expected"),
+    [
+        ('<S d="100" r="2"/><S d="40"/>', (340, 1, 4)),
+        ('<S d="100"/>', (100, 1, 1)),
+        ('<S r="2"/>', None),
+        ('<S d="many"/>', None),
+    ],
+)
+def test_dash_timeline_reads_length_and_segment_count(
+    timeline: str, expected: tuple[int, int, int] | None
+) -> None:
+    from tidal_stream import _dash_timeline
+
+    mpd = _build_mpd(segment_count=1, segment_duration=7).replace('<S d="7"/>', timeline)
+    assert _dash_timeline(_encode_manifest(mpd)) == expected
+
+
+def test_dash_timeline_is_unknown_for_an_invalid_manifest() -> None:
+    from tidal_stream import _dash_timeline
+
+    assert _dash_timeline("not-valid-base64!!!") is None

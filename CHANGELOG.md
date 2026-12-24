@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Podcasts in Subsonic clients.** Apps such as Tempus, DSub2000 and Ultrasonic show the podcasts you subscribe to in soundspan. Play, seek and download episodes there, and continue in the web player from the same position, or the other way round. Manage subscriptions in soundspan. Podcasts stay out of play history and scrobbles. Each app resumes in its own way: see [Podcasts in Subsonic clients](docs/SUBSONIC_CLIENTS.md#podcasts).
-- **Share one TIDAL account.** Admins can turn on `Share TIDAL streaming with all users` in the TIDAL download card, so users search, browse and stream without their own link. It is off by default. While it is on, everyone sees the mixes of the shared account, the TIDAL card is hidden in user settings, and the Playback quality setting selects the TIDAL quality. Sharing may be against TIDAL's terms. See [Share one TIDAL account](docs/INTEGRATIONS.md#share-one-tidal-account). Based on work by @SupremeMortal.
+- **Share one TIDAL account.** Admins can turn on `Share TIDAL streaming with all users` in the TIDAL download card, so users search, browse and stream without their own link. It is off by default. While it is on, everyone sees the mixes of the shared account, the TIDAL card is hidden in user settings, and the Playback quality setting selects the TIDAL quality, up to Hi-Res with Original. Sharing may be against TIDAL's terms. See [Share one TIDAL account](docs/INTEGRATIONS.md#share-one-tidal-account). Based on work by @SupremeMortal.
 - **Choose the owner of your media files.** Set `SOUNDSPAN_UID` and `SOUNDSPAN_GID` to run the split Compose stack with the IDs that your storage needs. The default stays `1000`. Existing installs must change the owner of their volumes first: see [File ownership](docs/DEPLOYMENT.md#file-ownership-uid-and-gid). On Kubernetes, use the [chart's pod security context](docs/KUBERNETES.md#custom-uid-and-gid).
 - The individual container images run as any UID in group 0, as OpenShift's `restricted-v2` policy requires. The All-in-One image still needs root. See [OpenShift and arbitrary UIDs](docs/KUBERNETES.md#openshift-and-arbitrary-uids).
 
@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The track buttons in the desktop player stay in place when the stream quality appears. On windows between 1025 and 1359 pixels wide they moved down by 2 pixels.
 - Builds of the audio analyzer and All-in-One images do not fail when `essentia.upf.edu` is down. They copy the MusiCNN models from a project image and check the same SHA-256 checksums.
 - All images of one nightly build get the same `main-<sha>` tag with a seven-character commit. Some older All-in-One and vibe provider tags have eight.
+- Seeking works in TIDAL songs that play in Max / Hi-Res quality. The TIDAL sidecar ignored seek requests for these songs.
 
 ## [2.9.0] - 2026-12-23
 

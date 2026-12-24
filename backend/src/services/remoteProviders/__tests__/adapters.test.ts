@@ -88,7 +88,7 @@ describe("remote provider adapter table", () => {
     );
 
     it.each([
-        ["shared-tidal-account", "original", "LOSSLESS"],
+        ["shared-tidal-account", "original", "HI_RES_LOSSLESS"],
         ["shared-tidal-account", "medium", "HIGH"],
         ["user-1", "original", "original"],
     ])(

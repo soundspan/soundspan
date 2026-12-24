@@ -19,10 +19,14 @@ from tidal_cache import (
 )
 from tidal_downloads import (
     _DASH_MANIFEST_MIME_TYPE,
+    _DASH_NS,
+    _find_segment_template,
+    _parse_dash_mpd,
     _prepend_dash_init_segment,
     _resolve_dash_codec,
 )
 from tidal_runtime import JsonObject, TidalAPIProtocol, _sanitized_http_error, app, log
+from tidal_seekable import SegmentRejectedError, can_be_seekable, open_seekable_flac
 from tiddl.core.utils import parse_track_stream
 
 from services.common.logging_utils import exception_diagnostics
@@ -42,6 +46,23 @@ def _dash_audio_codec(stream: Any) -> str:
     if dash_codec_lower.startswith("mp4a"):
         return "aac"
     return dash_codec_lower or "aac"
+
+
+def _dash_timeline(manifest: str) -> tuple[int, int, int] | None:
+    """Return the manifest length, its units per second and the segment count."""
+    tree = _parse_dash_mpd(manifest)
+    template = _find_segment_template(tree) if tree is not None else None
+    if template is None:
+        return None
+    length = count = 0
+    try:
+        for entry in template.findall(f"{_DASH_NS}SegmentTimeline/{_DASH_NS}S"):
+            repeats = int(entry.get("r", "0")) + 1
+            length += int(entry.get("d", "")) * repeats
+            count += repeats
+        return length, int(template.get("timescale", "1")), count
+    except ValueError:
+        return None
 
 
 def _direct_stream_format(file_extension: str) -> tuple[str, str]:
@@ -114,10 +135,13 @@ def _get_stream_url_sync(
         content_type = "audio/mp4"
         audio_codec = _dash_audio_codec(stream)
         urls = _prepend_dash_init_segment(stream, urls, track_id, warn_on_missing=False)
+        timeline = _dash_timeline(stream.manifest)
     else:
+        timeline = None
         content_type, audio_codec = _direct_stream_format(file_extension)
 
     result = _stream_result(stream, urls, content_type, audio_codec, normalized_quality)
+    result["dash_timeline"] = timeline
     with _user_auth_state_lock:
         if _get_user_api(user_id) is not api:
             # The backend caches a 401 as signed out. A replacement is still authenticated.
@@ -298,6 +322,51 @@ async def _dash_concat_stream(
         await client.aclose()
 
 
+async def _seekable_response(
+    user_id: str,
+    track_id: int,
+    normalized_quality: str,
+    stream_info: JsonObject,
+    range_header: str | None,
+) -> StreamingResponse | None:
+    """Serve segmented FLAC as a seekable file and refresh once after a 401 or 403."""
+    for attempt in range(2):
+        if not can_be_seekable(stream_info):
+            return None
+        try:
+            return await open_seekable_flac(
+                build_stream_proxy_client(), stream_info, range_header, track_id
+            )
+        except SegmentRejectedError:
+            log.warning("TIDAL segment URL rejected for track %s", track_id)
+        if attempt == 0:
+            stream_info = await _refresh_stream_info(user_id, track_id, normalized_quality)
+    raise HTTPException(status_code=502, detail="Failed to fetch TIDAL DASH stream segment")
+
+
+async def _concat_response(
+    user_id: str,
+    track_id: int,
+    normalized_quality: str,
+    stream_info: JsonObject,
+) -> StreamingResponse:
+    """Serve DASH segments in order for streams that cannot be made seekable."""
+    all_urls: list[str] = stream_info["urls"]
+    log.info("Proxying DASH segmented stream for track %s (%d segments)", track_id, len(all_urls))
+    client, first_response, dash_urls, dash_content_type = await _open_dash_stream_start(
+        user_id,
+        track_id,
+        normalized_quality,
+        all_urls,
+        stream_info.get("content_type", "audio/mp4"),
+    )
+    return StreamingResponse(
+        _dash_concat_stream(client, first_response, dash_urls, track_id),
+        media_type=dash_content_type,
+        headers={"Cache-Control": "no-cache"},
+    )
+
+
 async def _open_direct_attempt(
     track_id: int,
     stream_url: str,
@@ -430,31 +499,16 @@ async def user_stream_proxy(
     if not all_urls:
         raise HTTPException(status_code=404, detail="No stream URL available")
     content_type = stream_info.get("content_type", "audio/mp4")
-    is_dash = stream_info.get("is_dash", False)
-    headers = {}
     range_header = request.headers.get("range") if request else None
-    if range_header and not is_dash:
-        headers["Range"] = range_header
-
-    if is_dash:
-        log.info(
-            "Proxying DASH segmented stream for track %s (%d segments)",
-            track_id,
-            len(all_urls),
+    if stream_info.get("is_dash", False):
+        seekable = await _seekable_response(
+            user_id, track_id, normalized_quality, stream_info, range_header
         )
-        client, first_response, dash_urls, dash_content_type = await _open_dash_stream_start(
-            user_id,
-            track_id,
-            normalized_quality,
-            all_urls,
-            content_type,
-        )
-        return StreamingResponse(
-            _dash_concat_stream(client, first_response, dash_urls, track_id),
-            media_type=dash_content_type,
-            headers={"Cache-Control": "no-cache"},
+        return seekable or await _concat_response(
+            user_id, track_id, normalized_quality, stream_info
         )
 
+    headers = {"Range": range_header} if range_header else {}
     client, upstream = await _open_upstream_stream(
         user_id,
         track_id,

@@ -20,7 +20,7 @@ interface PlaybackSectionProps {
 const personalQualityHelp =
     "Controls quality for local files streamed from your library. Integration streaming quality (YouTube Music, TIDAL) is configured per-service in the Integrations section.";
 const sharedQualityHelp =
-    "Controls quality for local files streamed from your library and for TIDAL. On TIDAL, Medium plays at 320 kbps and Low at 96 kbps. YouTube Music quality is configured in the Integrations section.";
+    "Controls quality for local files streamed from your library and for TIDAL. On TIDAL, Original plays up to 24-bit / 192 kHz, Medium plays at 320 kbps and Low at 96 kbps. YouTube Music quality is configured in the Integrations section.";
 
 const qualityOptions = [
     { value: "original", label: "Original (Lossless)" },

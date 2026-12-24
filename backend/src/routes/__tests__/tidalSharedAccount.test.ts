@@ -387,7 +387,7 @@ describe("shared TIDAL account", () => {
     });
 
     it.each([
-        ["original", "LOSSLESS"],
+        ["original", "HI_RES_LOSSLESS"],
         ["high", "HIGH"],
         ["medium", "HIGH"],
         ["low", "LOW"],
@@ -396,7 +396,7 @@ describe("shared TIDAL account", () => {
         mockRows.users.set("guest", {
             userId: "guest",
             playbackQuality,
-            tidalStreamingQuality: "HI_RES_LOSSLESS",
+            tidalStreamingQuality: "LOSSLESS",
         });
         expect((await as("guest").info()).body.quality).toBe(tier);
     });

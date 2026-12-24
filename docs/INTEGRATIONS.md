@@ -233,6 +233,8 @@ Songs you like from TIDAL appear in your Library with a TIDAL badge while you ar
 | Lossless     | FLAC 16-bit / 44.1 kHz |
 | Max / Hi-Res | FLAC 24-bit / 192 kHz  |
 
+TIDAL sends Hi-Res songs in short segments. The sidecar joins them into one FLAC stream without changing the audio, so you can seek in them. If TIDAL sends segments that cannot be joined, the song still plays but seeking does not work.
+
 ### Share one TIDAL account
 
 > **Warning:** Sharing an account may be against TIDAL's terms. Many streams at once may fail or put the account at risk. You are responsible for how your server uses it. soundspan does not limit the number of streams.
@@ -253,10 +255,12 @@ While sharing is on:
 
 | Streaming quality   | TIDAL quality |
 | ------------------- | ------------- |
-| Original (Lossless) | Lossless      |
+| Original (Lossless) | Max / Hi-Res  |
 | High (320 kbps)     | High          |
 | Medium (192 kbps)   | High          |
 | Low (128 kbps)      | Low           |
+
+Original is the default for every user. With it, TIDAL sends the best quality that it has for each song, and Hi-Res songs use several times the data of Lossless ones. Users on slow or metered connections can select a lower quality.
 
 Users see only that TIDAL is available. soundspan never sends them the account name, ID or tokens.
 
