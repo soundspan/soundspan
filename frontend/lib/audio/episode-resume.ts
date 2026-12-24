@@ -16,6 +16,7 @@
  */
 
 import { clampPlaybackTimeToUpperBound } from "../audio-playback-normalization";
+import type { ListenedPosition } from "./episodeListening";
 import type { ProgressSave } from "./progressWriter";
 
 /** Saved progress shape of a podcast episode used for resume decisions. */
@@ -83,20 +84,33 @@ export function withResumableProgress<
 }
 
 /**
- * Whether an automatic save comes from a player that has not played the episode
- * since its last one. It holds no listening, and could overwrite another device.
+ * Whether an automatic save holds no listening that is still unsaved. It would
+ * add nothing, and could overwrite another device.
  */
 export function isIdleEpisodeSave(
     save: ProgressSave,
-    playedEpisodeId: string | null,
+    listened: ListenedPosition | null,
 ): boolean {
     const automatic = !save.intent || save.intent === "switch";
     return (
         save.kind === "podcast" &&
         automatic &&
         !save.isFinished &&
-        save.id !== playedEpisodeId
+        save.id !== listened?.id
     );
+}
+
+/**
+ * Takes the position of a switch save from the listening it stands for. The
+ * paused player clock can fall back to the position where the episode was loaded.
+ */
+export function withListenedPosition(
+    save: ProgressSave,
+    listened: ListenedPosition | null,
+): ProgressSave {
+    return save.intent === "switch" && listened?.id === save.id
+        ? { ...save, currentTime: listened.position }
+        : save;
 }
 
 /** Smaller differences are save timing, not listening on another device. */

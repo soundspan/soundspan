@@ -792,6 +792,7 @@
                 "frontend_component": [
                     "episodePositionHowlerEngine.component.test.ts",
                     "episodePositionNativeEngine.component.test.ts",
+                    "queuedEpisodeLookup.component.test.ts",
                     "usePodcastQuery.component.test.ts"
                 ]
             }

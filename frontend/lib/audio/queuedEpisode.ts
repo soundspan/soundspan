@@ -6,9 +6,9 @@ const EPISODE_PROGRESS_LOOKUP_TIMEOUT_MS = 2000;
 
 type EpisodeIds = Pick<EpisodeQueueItem, "podcastId" | "episodeId">;
 
-async function readEpisodeProgress(item: EpisodeIds) {
+async function readEpisodeProgress(item: EpisodeIds, signal: AbortSignal) {
     try {
-        const show: Podcast = await api.getPodcast(item.podcastId);
+        const show: Podcast = await api.getPodcast(item.podcastId, signal);
         return (
             show.episodes?.find((episode) => episode.id === item.episodeId)
                 ?.progress ?? null
@@ -29,9 +29,12 @@ export function loadQueuedEpisode(
         EPISODE_PROGRESS_LOOKUP_TIMEOUT_MS,
     );
     let active = true;
+    // An own signal also keeps the read from joining an older, shared request.
+    const controller = new AbortController();
     function cancel() {
         active = false;
         clearTimeout(timer);
+        controller.abort();
     }
     const request = { playWhenReady: true, cancel };
     function finish(progress: Episode["progress"] | null) {
@@ -39,6 +42,6 @@ export function loadQueuedEpisode(
         cancel();
         apply(progress, request.playWhenReady);
     }
-    void readEpisodeProgress(item).then(finish);
+    void readEpisodeProgress(item, controller.signal).then(finish);
     return request;
 }

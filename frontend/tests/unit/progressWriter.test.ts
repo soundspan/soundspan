@@ -25,16 +25,21 @@ function setup(write: (save: ProgressSave) => Promise<unknown>) {
     });
 }
 
-test("only concurrent manual completions share a request", async () => {
-    let writes = 0;
-    const writer = setup(async () => {
-        writes += 1;
-        return { success: true };
+for (const [name, choice] of [
+    ["manual completions", complete],
+    ["seeks", { ...complete, isFinished: false, intent: "seek" }],
+] as const) {
+    test(`only concurrent identical ${name} share a request`, async () => {
+        let writes = 0;
+        const writer = setup(async () => {
+            writes += 1;
+            return { success: true };
+        });
+        const both = [writer.submit(choice), writer.submit(choice)];
+        assert.deepEqual(await Promise.all(both), [true, true]);
+        assert.equal(writes, 1);
+        // Another device may have changed the episode since then.
+        assert.equal(await writer.submit(choice), true);
+        assert.equal(writes, 2);
     });
-    const both = [writer.submit(complete), writer.submit(complete)];
-    assert.deepEqual(await Promise.all(both), [true, true]);
-    assert.equal(writes, 1);
-    // The episode may have been replayed on another device since then.
-    assert.equal(await writer.submit(complete), true);
-    assert.equal(writes, 2);
-});
+}

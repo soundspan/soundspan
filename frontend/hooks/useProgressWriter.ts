@@ -2,7 +2,11 @@ import { useCallback, useLayoutEffect, useMemo, useRef } from "react";
 import { useLatestRef } from "./useLatestRef";
 import { api } from "@/lib/api";
 import type { Audiobook } from "@/lib/audio-state-context";
-import { isIdleEpisodeSave } from "@/lib/audio/episode-resume";
+import {
+    isIdleEpisodeSave,
+    withListenedPosition,
+} from "@/lib/audio/episode-resume";
+import type { ListenedPosition } from "@/lib/audio/episodeListening";
 import { ProgressWriter, type ProgressSave } from "@/lib/audio/progressWriter";
 import { frontendLogger } from "@/lib/logger";
 import { dispatchQueryEvent } from "@/lib/query-events";
@@ -89,8 +93,8 @@ function createWriter(saved: (save: ProgressSave) => void) {
 
 /** Facts about episode saves that the player reports and asks for. */
 export interface EpisodeSaves {
-    /** Report that the engine really played this episode. */
-    notePlayed: (id: string) => void;
+    /** Report real listening that is not saved yet, or null to forget it. */
+    noteListened: (listened: ListenedPosition | null) => void;
     /** Last save the server accepted, or null while a newer one is unsaved. */
     acknowledged: (id: string) => ProgressSave | null | undefined;
 }
@@ -115,11 +119,11 @@ export function useProgressWriter(state: BookState, clock: PlaybackClock) {
             writer.current = null;
         };
     }, [saved]);
-    const playedEpisode = useRef<string | null>(null);
+    const listenedRef = useRef<ListenedPosition | null>(null);
     const episodes: EpisodeSaves = useMemo(
         () => ({
-            notePlayed: (id) => {
-                playedEpisode.current = id;
+            noteListened: (listened) => {
+                listenedRef.current = listened;
             },
             acknowledged: (id) =>
                 writer.current?.acknowledged({ kind: "podcast", id }),
@@ -128,14 +132,27 @@ export function useProgressWriter(state: BookState, clock: PlaybackClock) {
     );
     const submit = useCallback(
         (save: ProgressSave) => {
-            if (
-                disposed.current ||
-                isIdleEpisodeSave(save, playedEpisode.current)
-            )
+            // A seek moves the unsaved position with it.
+            if (save.intent === "seek" && listenedRef.current?.id === save.id)
+                listenedRef.current = {
+                    id: save.id,
+                    position: save.currentTime,
+                };
+            const listened = listenedRef.current;
+            if (disposed.current || isIdleEpisodeSave(save, listened))
                 return Promise.resolve(false);
-            if (save.id === playedEpisode.current) playedEpisode.current = null;
             writer.current ??= createWriter(saved);
-            return writer.current.submit(save);
+            const result = writer.current.submit(
+                withListenedPosition(save, listened),
+            );
+            // Listening stays unsaved until the server accepts it. Playback after
+            // this save reports a new object, which an answer must not clear.
+            void result.then((accepted) => {
+                const isCurrent = listened === listenedRef.current;
+                if (accepted && isCurrent && listened?.id === save.id)
+                    listenedRef.current = null;
+            });
+            return result;
         },
         [saved],
     );
