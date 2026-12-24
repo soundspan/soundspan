@@ -73,7 +73,9 @@ function versionParts(label: string): { kept: string[]; dropped: string[] } {
     let isAfterGuest = false;
     const parts = isEdition(label) ? [label] : splitLabel(label);
     for (const part of parts.map((text) => text.trim())) {
-        isAfterGuest ||= GUEST.test(part);
+        const isGuest = GUEST.test(part);
+        const hasVersion = kept.length > 0;
+        isAfterGuest ||= isGuest;
         // A list of guests goes on until a part names a version.
         if (isAfterGuest && OTHER_VERSION.test(withoutNames(part))) {
             kept.push(part);
@@ -94,6 +96,8 @@ function versionParts(label: string): { kept: string[]; dropped: string[] } {
             kept.push(part);
             isAfterGuest = false;
         }
+        // "Live, feat. B, Wembley" goes on with the place, not with a guest.
+        if (isGuest && hasVersion) isAfterGuest = false;
     }
     return { kept, dropped };
 }
