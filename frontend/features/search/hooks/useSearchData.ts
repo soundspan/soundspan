@@ -1,3 +1,4 @@
+import { MAX_CATALOG_QUERY_LENGTH } from "@/lib/api/catalogSearch";
 import {
     useSearchQuery,
     useDiscoverSearchQuery,
@@ -55,7 +56,10 @@ export function useSearchData({
     } = useSearchQuery(query, libraryType, libraryLimit, source);
 
     const searchText = query.trim();
-    const searchesMusic = discoverType !== "podcasts" && searchText.length >= 2;
+    const searchesMusic =
+        discoverType !== "podcasts" &&
+        searchText.length >= 2 &&
+        searchText.length <= MAX_CATALOG_QUERY_LENGTH;
     const { songs, ...songPages } = useCatalogSongs(searchText, searchesMusic);
     const { albums, ...albumPages } = useCatalogAlbums(
         searchText,

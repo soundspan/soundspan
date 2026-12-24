@@ -9,6 +9,7 @@ GlobalRegistrator.register({ url: "http://localhost/search" });
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 after(() => GlobalRegistrator.unregister());
 
+const asked: string[] = [];
 const library = Promise.withResolvers<object>();
 const page = (provider: string, items: object[] = []) => ({
     provider,
@@ -33,8 +34,10 @@ mock.module("@/lib/api", {
             searchCatalogArtists: async (provider: string) => page(provider),
             searchCatalogAlbums: async (provider: string) =>
                 page(provider, provider === "deezer" ? [album] : []),
-            searchCatalogSongs: async (provider: string) =>
-                page(provider, provider === "deezer" ? [song] : []),
+            searchCatalogSongs: async (provider: string) => {
+                asked.push(provider);
+                return page(provider, provider === "deezer" ? [song] : []);
+            },
         },
     },
 });
@@ -56,8 +59,14 @@ test("external music waits for the library and leaves the podcast tab", async ()
     const { useSearchData: useData } =
         await import("../../features/search/hooks/useSearchData");
     let latest: ReturnType<typeof useSearchData> | undefined;
-    function Probe({ type }: { type: "all" | "podcasts" }) {
-        const data = useData({ query: "hit", discoverType: type });
+    function Probe({
+        type,
+        query,
+    }: {
+        type: "all" | "podcasts";
+        query: string;
+    }) {
+        const data = useData({ query, discoverType: type });
         React.useEffect(() => {
             latest = data;
         });
@@ -67,13 +76,13 @@ test("external music waits for the library and leaves the podcast tab", async ()
         defaultOptions: { queries: { retry: false } },
     });
     const root = createRoot(document.createElement("div"));
-    const show = (type: "all" | "podcasts") =>
+    const show = (type: "all" | "podcasts", query = "hit") =>
         React.act(async () =>
             root.render(
                 React.createElement(
                     QueryClientProvider,
                     { client },
-                    React.createElement(Probe, { type }),
+                    React.createElement(Probe, { type, query }),
                 ),
             ),
         );
@@ -97,6 +106,12 @@ test("external music waits for the library and leaves the podcast tab", async ()
     assert.equal(songs().length, 0);
     assert.equal(latest!.catalogAlbums.albums.length, 0);
     assert.equal(latest!.aliasInfo, null);
+
+    // The catalogs reject longer text. The library still searches for it.
+    asked.length = 0;
+    await show("all", "x".repeat(201));
+    await pause(20);
+    assert.deepEqual(asked, []);
 
     await React.act(async () => root.unmount());
     client.clear();

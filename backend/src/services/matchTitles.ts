@@ -8,6 +8,14 @@ import {
 // real title is this long.
 const MAX_TITLE_LENGTH = 1024;
 
+/** Compare names in any script. Case, accents and punctuation do not count. */
+export function isSameText(a: string, b: string): boolean {
+    const [first, second] = [a, b].map((text) =>
+        foldText(text.slice(0, MAX_TITLE_LENGTH)),
+    );
+    return first !== "" && first === second;
+}
+
 /** Two song titles, ready for a similarity score. */
 export interface ComparedTitles {
     wanted: string;
@@ -35,16 +43,16 @@ export function compareTitles(
     );
     const want = readSongTitle(wanted);
     const other = readSongTitle(found);
-    const isSameText = foldText(want.text) === foldText(other.text);
-    const usesText = want.versions.length > 0 || isSameText;
+    const hasSameText = isSameText(want.text, other.text);
+    const usesText = want.versions.length > 0 || hasSameText;
     return {
         wanted: (usesText ? want.text : want.name) || wanted,
         found: (usesText ? other.text : other.name) || found,
         wantedText: want.text || wanted,
         foundText: other.text || found,
-        isSame: isSameText && want.isClean === other.isClean,
+        isSame: hasSameText && want.isClean === other.isClean,
         isOtherVersion:
             want.isClean !== other.isClean ||
-            (!isSameText && songVersionKey(wanted) !== songVersionKey(found)),
+            (!hasSameText && songVersionKey(wanted) !== songVersionKey(found)),
     };
 }

@@ -14,7 +14,7 @@
 import axios, { AxiosInstance } from "axios";
 import type { Readable } from "node:stream";
 import { requireTidalTrackId } from "./remoteProviders/streamInput";
-import { compareTitles } from "./matchTitles";
+import { compareTitles, isSameText } from "./matchTitles";
 import { qualifiedTidalTitle } from "./tidalTitle";
 import { readTidalStreamInfo } from "./remoteProviders/tidalStreamInfo";
 import { getHttpErrorStatus, streamError } from "./remoteProviders/response";
@@ -686,10 +686,6 @@ class TidalStreamingService {
             .trim();
     }
 
-    private normaliseCompact(text: string): string {
-        return this.normaliseLoose(text).replace(/\s+/g, "");
-    }
-
     private tokenOverlapScore(a: string, b: string): number {
         if (!a || !b) return 0;
         const aTokens = new Set(a.split(" ").filter(Boolean));
@@ -706,7 +702,8 @@ class TidalStreamingService {
     private textSimilarity(expected: string, candidate: string): number {
         const lhs = this.normaliseLoose(expected);
         const rhs = this.normaliseLoose(candidate);
-        if (!lhs || !rhs) return 0;
+        // The loose form keeps only Latin letters. Compare other scripts whole.
+        if (!lhs || !rhs) return isSameText(expected, candidate) ? 1 : 0;
         if (lhs === rhs) return 1;
 
         const lhsCompact = lhs.replace(/\s+/g, "");
@@ -833,12 +830,7 @@ class TidalStreamingService {
 
         if (titles.isSame) score += 0.08;
 
-        if (
-            this.normaliseCompact(track.artist) ===
-            this.normaliseCompact(candidate?.artist || "")
-        ) {
-            score += 0.06;
-        }
+        if (isSameText(track.artist, candidate?.artist || "")) score += 0.06;
 
         return score;
     }

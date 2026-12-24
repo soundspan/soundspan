@@ -125,6 +125,8 @@ describe("isWantedRecording", () => {
         ["Hurt (Live)", recording("Hurt", "live, take #2")],
         ["Hurt", recording("Hurt", "version 2")],
         ["Hurt", recording("Hurt", "feat. Guest / version 2")],
+        ["Hurt", recording("Hurt", "feat. Guest • version 2")],
+        ["Hurt (Explicit)", recording("Hurt", "feat. Guest | censored")],
         ["Hurt (Explicit)", recording("Hurt", "feat. Guest / clean version")],
         ["Hurt (Demo)", recording("Hurt", "demo #2")],
         ["Hurt (Remix)", recording("Hurt", "remix 2")],

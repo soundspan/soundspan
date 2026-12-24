@@ -15,6 +15,8 @@ export interface RecordingName {
 // Words of a comment that name no other recording.
 const USUAL_WORD =
     /^(?:album|edition|main|mono|original|standard|stereo|studio|the|version)$/;
+// Any other sign than those inside names ends a field of a comment.
+const FIELD_END = /[^\p{L}\p{N}\p{M}\s'’&.+#‑-]|\s[-–—]\s/u;
 // Words of a label that a comment can leave out.
 const FILLER = /^(?:a|at|from|in|on|the|version)$/;
 
@@ -37,7 +39,7 @@ const isDate = (word: string): boolean =>
 function readComment(comment: string): { words: string[]; isClean: boolean } {
     const fields = withFixedDates(comment)
         .replace(/\bcensored\b/gi, "clean")
-        .split(/[,:;/()[\]]|\s[-–—]\s/)
+        .split(FIELD_END)
         .map((field) => readSongTitle(`x (${field.trim()})`));
     return {
         words: fields.flatMap(({ versions }) => versions.flatMap(wordsOf)),

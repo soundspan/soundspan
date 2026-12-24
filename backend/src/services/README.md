@@ -131,6 +131,7 @@ WARNING: Station pools are private to one listener. Do not store them in `librar
 | `backend/src/services/download/youtubeAlbumTransfer.ts` | YouTube Music album transfer identity, receipt and status validation |
 | `backend/src/services/download/youtubeSongTransfer.ts` | YouTube Music song lookup, receipt and status validation |
 | `backend/src/services/download/tidalTrackTransfer.ts` | TIDAL track download options, reply validation and final refusals |
+| `backend/src/services/matchTitles.ts` | Song title comparison for the TIDAL and YouTube Music matchers |
 | `backend/src/services/songDownload/` | Durable single-song downloads: target keys, jobs, queue admission and recovery, provider downloads, completion, admin start and retry |
 | `backend/src/services/songSave/` | Save finished provider plays: isolated trigger, pure policy, library matching, decision and request storage |
 | `backend/src/services/songUpgrade/` | Replace a YouTube copy with a lossless TIDAL file: eligibility, file identity, track re-point and the hidden folder for replaced files |

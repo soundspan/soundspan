@@ -40,7 +40,8 @@ export function releaseKey(release: {
  * The server ignores the same labels when it matches an album to MusicBrainz.
  */
 function albumKey(album: { title: string; artist: string }): string {
-    let name = album.title.trim();
+    // Long dashes separate a label just as a hyphen does.
+    let name = album.title.trim().replace(/\s[–—]\s/g, " - ");
     for (let count = 0; count < MAX_LABELS; count += 1) {
         const parts = splitLabel(name);
         if (!parts || !isEditionLabel(parts[1])) break;

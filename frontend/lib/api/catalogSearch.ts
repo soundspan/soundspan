@@ -1,4 +1,7 @@
 /** Music catalogs that Search queries for songs outside the library. */
+/** The catalogs accept no longer text. */
+export const MAX_CATALOG_QUERY_LENGTH = 200;
+
 export type CatalogProvider = "lastfm" | "deezer" | "tidal" | "youtube";
 
 /** A song from an external catalog. */

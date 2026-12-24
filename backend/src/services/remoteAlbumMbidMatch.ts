@@ -50,6 +50,11 @@ function isEditionGroup(value: string): boolean {
     );
 }
 
+/** Write long dashes between words as hyphens, as edition labels expect. */
+export function withPlainDashes(title: string): string {
+    return title.replace(/\s[–—]\s/g, " - ");
+}
+
 /** Drop trailing edition labels such as "(Deluxe Edition)" from an album title. */
 export function stripNarrowEdition(title: string): string {
     let stripped = title.trim();
@@ -175,10 +180,10 @@ export function pickCertainAlbumMatch(
     kind: string | null,
 ): string | null {
     const eligible = eligibleTieredCandidates(
-        withFixedDates(albumTitle),
+        withPlainDashes(withFixedDates(albumTitle)),
         candidates.map((candidate) => ({
             ...candidate,
-            title: withFixedDates(candidate.title),
+            title: withPlainDashes(withFixedDates(candidate.title)),
         })),
     );
     const exact = eligible.filter(({ tier }) => tier === "exact");

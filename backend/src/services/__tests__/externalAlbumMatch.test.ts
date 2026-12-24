@@ -43,18 +43,23 @@ describe("matchExternalAlbum", () => {
         ).resolves.toEqual({ rgMbid: RG, inLibrary: true });
     });
 
-    it("finds an edition under its plain title", async () => {
-        mockSearchReleaseGroups.mockImplementation(async (title: string) =>
-            title === "In Rainbows" ? [group("In Rainbows", "Radiohead")] : [],
-        );
+    it.each(["In Rainbows (Deluxe Edition)", "In Rainbows – Deluxe Edition"])(
+        "finds %s under its plain title",
+        async (title) => {
+            mockSearchReleaseGroups.mockImplementation(async (asked: string) =>
+                asked === "In Rainbows"
+                    ? [group("In Rainbows", "Radiohead")]
+                    : [],
+            );
 
-        await expect(
-            matchExternalAlbum({
-                title: "In Rainbows (Deluxe Edition)",
-                artist: "Radiohead",
-            }),
-        ).resolves.toEqual({ rgMbid: RG, inLibrary: false });
-    });
+            await expect(
+                matchExternalAlbum({
+                    title,
+                    artist: "Radiohead",
+                }),
+            ).resolves.toEqual({ rgMbid: RG, inLibrary: false });
+        },
+    );
 
     it("accepts a group that only the plain title finds with a good score", async () => {
         const found = group("In Rainbows", "Radiohead");

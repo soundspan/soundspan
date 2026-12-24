@@ -329,6 +329,7 @@ test("joins editions of an album and keeps live albums apart", () => {
             arrival("tidal", [
                 album("tidal", "Record (Special Edition)", { year: 1997 }),
                 album("tidal", "Record - 25th Anniversary Edition"),
+                album("tidal", "Record – Deluxe Edition"),
             ]),
         ],
         "query",
