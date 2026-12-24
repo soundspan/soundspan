@@ -55,6 +55,7 @@ export function toMatchTarget(
         duration: track.durationSec ?? undefined,
         isrc: track.isrc ?? undefined,
         services,
+        isPlayable: own !== null,
     };
 }
 

@@ -195,6 +195,8 @@ export interface TidalMatchResult {
     artist: string;
     duration: number;
     isrc?: string;
+    /** TIDAL names a remix or a live version here, not in the title. */
+    version?: string;
 }
 
 interface TidalMatchInput {
@@ -877,6 +879,7 @@ class TidalStreamingService {
             artist: match.artist,
             duration: match.duration,
             isrc: match.isrc,
+            ...(match.version && { version: String(match.version) }),
         };
     }
 

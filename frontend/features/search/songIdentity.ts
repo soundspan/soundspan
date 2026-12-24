@@ -95,6 +95,11 @@ function isSameArtist(a: SongFacts, b: SongFacts): boolean {
     );
 }
 
+/** Report whether both titles, or neither, name another version of a song. */
+export function isSameVersion(first: string, second: string): boolean {
+    return OTHER_VERSION.test(first) === OTHER_VERSION.test(second);
+}
+
 /** Report whether two rows name one recording. Live versions stay separate. */
 export function isSameSong(a: SongFacts, b: SongFacts): boolean {
     if (a.isrc && a.isrc === b.isrc) return true;

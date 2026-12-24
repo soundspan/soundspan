@@ -335,7 +335,7 @@ describe("YouTube Music", () => {
     const song = (index: number) => ({
         providerTrackId: `video-${index}`,
         title: `Song ${index}`,
-        artistName: index === 25 ? "Unknown Artist" : "Artist",
+        artistName: { 25: "Unknown Artist", 26: "Unknown" }[index] ?? "Artist",
         albumTitle: null,
         durationSec: 200,
         thumbnailUrl: null,
@@ -357,7 +357,7 @@ describe("YouTube Music", () => {
         expect(mockYouTubeSearch.mock.calls[0]?.[3]).toMatchObject({
             limit: 40,
         });
-        expect(page?.items).toHaveLength(19);
+        expect(page?.items).toHaveLength(18);
         expect(page?.items[0]).toMatchObject({ youtubeVideoId: "video-21" });
         expect(page?.hasMore).toBe(true);
     });

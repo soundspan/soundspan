@@ -99,6 +99,7 @@ function mergeArrivals<Row>(
     const merged: DiscoverResult[] = [];
     for (const group of groupArrivals(arrivals)) {
         const scores = new Map<DiscoverResult, number>();
+        const exact = new Set<DiscoverResult>();
         for (const { items } of group.arrivals) {
             const listed = new Set<DiscoverResult>();
             items.forEach((item, rank) => {
@@ -112,11 +113,13 @@ function mergeArrivals<Row>(
                 // A provider can list one song twice. A shown row keeps its place.
                 if (listed.has(row) || (known && !scores.has(known))) return;
                 listed.add(row);
+                // Catalogs label titles differently, so one exact copy is enough.
+                if (rules.isExact(found)) exact.add(row);
                 const score = scores.get(row) ?? 0;
                 scores.set(row, score + 1 / (RANK_OFFSET + rank));
             });
         }
-        const ranked = rankGroup(scores, rules);
+        const ranked = rankGroup(scores, exact);
         for (const row of ranked)
             if (row.type === "track") row.firstFacts = toSongFacts(row);
         merged.push(...ranked);
@@ -124,12 +127,12 @@ function mergeArrivals<Row>(
     return merged;
 }
 
-function rankGroup<Row>(
+function rankGroup(
     scores: Map<DiscoverResult, number>,
-    { isExact }: MergeRules<Row>,
+    exact: ReadonlySet<DiscoverResult>,
 ): DiscoverResult[] {
     return [...scores]
-        .map(([row, score]) => ({ row, score, exact: isExact(row) ? 1 : 0 }))
+        .map(([row, score]) => ({ row, score, exact: exact.has(row) ? 1 : 0 }))
         .sort((a, b) => b.exact - a.exact || b.score - a.score)
         .map(({ row }) => row);
 }

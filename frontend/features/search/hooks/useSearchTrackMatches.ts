@@ -7,6 +7,7 @@ import {
     type SearchProviderMatch,
     searchMatchStore,
 } from "@/lib/searchMatchStore";
+import { isSameSong, isSameVersion } from "../songIdentity";
 
 /** One external search row to match against the streaming providers. */
 export interface SearchMatchTarget {
@@ -20,6 +21,8 @@ export interface SearchMatchTarget {
     isrc?: string;
     /** Services to ask, in order. The first one with the song wins. */
     services: readonly StreamingService[];
+    /** True when the song already plays from another service. */
+    isPlayable: boolean;
 }
 
 type Matches = Map<string, SearchProviderMatch>;
@@ -59,6 +62,24 @@ function cacheKey(target: SearchMatchTarget, userId: string): string {
 /** Matches keep the position of their target. */
 type MatchList = (SearchProviderMatch | null)[];
 
+/**
+ * Check what a service found. The server matches loosely, so refuse a live
+ * version for a studio song. A song that already plays needs the same recording.
+ */
+function isRightSong(
+    target: SearchMatchTarget,
+    found: { title: string; artist: string; duration?: number },
+): boolean {
+    if (!isSameVersion(target.title, found.title)) return false;
+    return (
+        !target.isPlayable ||
+        isSameSong(
+            { ...target, durationSec: target.duration, isrc: undefined },
+            { ...found, durationSec: found.duration },
+        )
+    );
+}
+
 async function matchViaTidal(targets: SearchMatchTarget[]): Promise<MatchList> {
     const { matches } = await api.matchTidalBatch(
         targets.map(({ artist, title, duration, isrc }) => ({
@@ -68,15 +89,15 @@ async function matchViaTidal(targets: SearchMatchTarget[]): Promise<MatchList> {
             isrc,
         })),
     );
-    return matches.map((match) =>
-        match
-            ? {
-                  source: "tidal",
-                  tidalTrackId: match.id,
-                  duration: match.duration,
-              }
-            : null,
-    );
+    return targets.map((target, index) => {
+        const match = matches[index];
+        if (!match) return null;
+        const { id: tidalTrackId, duration, version } = match;
+        const title = version ? `${match.title} (${version})` : match.title;
+        return isRightSong(target, { ...match, title })
+            ? { source: "tidal", tidalTrackId, duration }
+            : null;
+    });
 }
 
 async function matchViaYtMusic(
@@ -91,15 +112,18 @@ async function matchViaYtMusic(
             isrc,
         })),
     );
-    return matches.map((match) =>
-        match?.videoId
+    return targets.map((target, index) => {
+        const match = matches[index];
+        // YouTube Music replies name no artist. The server has compared it.
+        return match?.videoId &&
+            isRightSong(target, { ...match, artist: target.artist })
             ? {
                   source: "youtube",
                   youtubeVideoId: match.videoId,
                   duration: match.duration,
               }
-            : null,
-    );
+            : null;
+    });
 }
 
 interface Resolution {
@@ -159,10 +183,18 @@ async function loadMatches(
     const answers = [...targets].map(
         ([key, target]) => [key, resolved.get(target) ?? null] as const,
     );
-    // A miss without every service proves nothing.
+    // A miss without every service proves nothing. Ask again later for a song
+    // that the preferred service did not have, because it may have failed.
+    const isPreferred = (match: SearchProviderMatch | null) =>
+        (match?.source === "tidal") === (services[0] === "tidal");
     searchMatchStore.save(
-        answers.filter(([, match]) => match || isComplete),
-        { isFinal: isComplete },
+        answers.filter(([, match]) => match && isPreferred(match)),
+    );
+    searchMatchStore.save(
+        answers.filter(([, match]) =>
+            match ? !isPreferred(match) : isComplete,
+        ),
+        { isFinal: false },
     );
 }
 
