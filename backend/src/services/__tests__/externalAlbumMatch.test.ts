@@ -47,6 +47,9 @@ describe("matchExternalAlbum", () => {
         "In Rainbows (Deluxe Edition)",
         "In Rainbows – Deluxe Edition",
         "In Rainbows (Deluxe Edition, 2011 Remaster)",
+        "In Rainbows (Deluxe Edition - 2011 Remaster)",
+        "In Rainbows [Deluxe Edition – 2011 Remaster]",
+        "In Rainbows - Deluxe Edition - 2011 Remaster",
         "In Rainbows - Remastered / Expanded",
     ])("finds %s under its plain title", async (title) => {
         mockSearchReleaseGroups.mockImplementation(async (asked: string) =>

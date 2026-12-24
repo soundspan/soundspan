@@ -60,8 +60,10 @@ function keepVersions(label: string): string {
         /[,;]| [-/] /,
     );
     const kept = parts.filter((part) => !isEditionGroup(part));
-    if (kept.length === 0 || kept.length === parts.length) return label;
-    return isDash ? ` - ${kept.join(", ")}` : `(${kept.join(", ")})`;
+    if (kept.length === parts.length) return label;
+    // Without a version, the editions become one label that can be dropped.
+    const inner = kept.length > 0 ? kept.join(", ") : parts.join(" ");
+    return isDash ? ` - ${inner}` : `(${inner})`;
 }
 
 /**
