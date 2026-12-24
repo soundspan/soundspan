@@ -267,6 +267,7 @@ describe("TIDAL", () => {
                 { ...track, version: "Remix" },
                 { ...track, id: 2, title: "Song (Live)", version: "Live" },
                 { ...track, id: 3, version: null },
+                { ...track, id: 4, title: "Alive", version: "Live" },
             ],
         });
 
@@ -276,6 +277,7 @@ describe("TIDAL", () => {
             { title: "Song 1 (Remix)" },
             { title: "Song (Live)" },
             { title: "Song 1" },
+            { title: "Alive (Live)" },
         ]);
     });
 

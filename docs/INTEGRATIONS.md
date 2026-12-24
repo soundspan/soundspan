@@ -194,7 +194,7 @@ Search looks for songs and artists outside the library in up to four catalogs at
 - Each catalog has three seconds to answer the first page. A slow or failed catalog does not hold up the others, and the full song list names it.
 - Results are cached for 15 minutes. Failures are not cached. TIDAL results are cached per TIDAL account, because accounts can see different catalogs. At most 20 searches run at once per catalog.
 - The admin setting **Playback Sources** decides which service plays a song that both TIDAL and YouTube Music have.
-- A song that only Deezer or Last.fm found is matched to TIDAL and YouTube Music by artist, title, length and ISRC when it appears on screen.
+- A song that only Deezer or Last.fm found is matched to TIDAL and YouTube Music by artist, title, length and ISRC when it appears on screen. A song that only your second streaming service listed is matched to the first one in the same way.
 
 API clients can read one catalog at a time with `GET /api/search/catalog/{provider}`. `GET /api/search/discover` returns Last.fm and podcast results in one reply.
 

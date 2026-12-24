@@ -6,8 +6,18 @@ import {
     groupArrivals,
 } from "../catalogMerge";
 
-/** Catalog results stay fresh as long as the server caches them. */
-export const CATALOG_STALE_MS = 15 * 60 * 1000;
+const FRESH_MS = 15 * 60 * 1000;
+const UNAVAILABLE_FRESH_MS = 60 * 1000;
+
+/**
+ * Results stay fresh as long as the server caches them. A provider that could
+ * not be used is asked again soon, because it can be back after a short outage.
+ */
+export function catalogFreshness(
+    first: { available: boolean } | undefined,
+): number {
+    return first?.available === false ? UNAVAILABLE_FRESH_MS : FRESH_MS;
+}
 // Covers the time between an answer and the render that sees it.
 const RENDER_GRACE_MS = 50;
 

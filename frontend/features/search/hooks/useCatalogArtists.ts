@@ -5,7 +5,7 @@ import type { CatalogProvider } from "@/lib/api/catalogSearch";
 import { queryKeys } from "@/lib/queryKeys";
 import { mergeCatalogArtists } from "../catalogMerge";
 import {
-    CATALOG_STALE_MS,
+    catalogFreshness,
     stampArrival,
     useSettledArrivals,
 } from "./useCatalogArrivals";
@@ -20,7 +20,7 @@ function useProviderArtists(
         queryFn: ({ signal }) =>
             stampArrival(api.searchCatalogArtists(provider, query, signal)),
         enabled,
-        staleTime: CATALOG_STALE_MS,
+        staleTime: ({ state }) => catalogFreshness(state.data),
         refetchOnReconnect: false,
     });
 }

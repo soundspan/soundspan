@@ -6,7 +6,7 @@ import { queryKeys } from "@/lib/queryKeys";
 import { mergeCatalogSongs } from "../catalogMerge";
 import type { DiscoverResult } from "../types";
 import {
-    CATALOG_STALE_MS,
+    catalogFreshness,
     stampArrival,
     useSettledArrivals,
 } from "./useCatalogArrivals";
@@ -40,7 +40,7 @@ function useProviderSongs(
         getNextPageParam: (last, _pages, page) =>
             last.hasMore ? page + 1 : undefined,
         enabled,
-        staleTime: CATALOG_STALE_MS,
+        staleTime: ({ state }) => catalogFreshness(state.data?.pages[0]),
         refetchOnReconnect: false,
     });
 }

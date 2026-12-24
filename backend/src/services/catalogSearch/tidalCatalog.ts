@@ -25,9 +25,12 @@ const knownArtist = z
 
 // TIDAL names a remix, a live version or a remaster apart from the title.
 function fullTitle(title: string, version: string | null): string {
-    return version && !title.toLowerCase().includes(version.toLowerCase())
-        ? `${title} (${version})`
-        : title;
+    if (!version) return title;
+    const label = version.toLowerCase();
+    const isNamed = ["(", "[", "- "].some((start) =>
+        title.toLowerCase().includes(start + label),
+    );
+    return isNamed ? title : `${title} (${version})`;
 }
 
 const songRow = z
