@@ -2042,6 +2042,44 @@ describe("tidal streaming service", () => {
             await expect(match("Heroes", album, demo)).resolves.toBe(14);
         });
 
+        it("leaves a song unmatched when only a long live version exists", async () => {
+            const live = { ...found(31, "Live at Wembley Stadium 1985") };
+            mockClient.post.mockResolvedValueOnce({
+                data: {
+                    results: [
+                        { query: "q", results: [{ ...live, duration: 310 }] },
+                    ],
+                },
+            });
+            await expect(
+                tidalStreamingService.findMatchesForAlbum("user-1", [
+                    { artist: "David Bowie", title: "Heroes", duration: 240 },
+                ]),
+            ).resolves.toEqual([null]);
+        });
+
+        it("tells titles in other scripts apart beside a shared version", async () => {
+            const other = {
+                id: 32,
+                title: "群青",
+                version: "Live",
+                artist: "ヨアソビ",
+                duration: 330,
+            };
+            mockClient.post.mockResolvedValueOnce({
+                data: { results: [{ query: "q", results: [other] }] },
+            });
+            await expect(
+                tidalStreamingService.findMatchesForAlbum("user-1", [
+                    {
+                        artist: "ヨアソビ",
+                        title: "夜に駆ける (Live)",
+                        duration: 260,
+                    },
+                ]),
+            ).resolves.toEqual([null]);
+        });
+
         it("matches titles and artists in any script", async () => {
             const japanese = {
                 id: 21,

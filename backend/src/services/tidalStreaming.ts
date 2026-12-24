@@ -680,8 +680,11 @@ class TidalStreamingService {
     private normaliseLoose(text: string): string {
         return this.sanitizeQuery(text || "")
             .toLowerCase()
+            .normalize("NFKD")
+            .replace(/[\u0300-\u036f]/g, "")
+            .normalize("NFC")
             .replace(/['\u2019]/g, "")
-            .replace(/[^a-z0-9]+/g, " ")
+            .replace(/[^\p{L}\p{N}\p{M}]+/gu, " ")
             .replace(/\s+/g, " ")
             .trim();
     }
@@ -702,8 +705,7 @@ class TidalStreamingService {
     private textSimilarity(expected: string, candidate: string): number {
         const lhs = this.normaliseLoose(expected);
         const rhs = this.normaliseLoose(candidate);
-        // The loose form keeps only Latin letters. Compare other scripts whole.
-        if (!lhs || !rhs) return isSameText(expected, candidate) ? 1 : 0;
+        if (!lhs || !rhs) return 0;
         if (lhs === rhs) return 1;
 
         const lhsCompact = lhs.replace(/\s+/g, "");
@@ -785,7 +787,11 @@ class TidalStreamingService {
 
     private scoreCandidate(track: TidalMatchInput, candidate: any): number {
         const titles = compareTitles(track.title, candidate?.title || "");
-        const titleScore = this.textSimilarity(titles.wanted, titles.found);
+        // The whole text keeps a live recording from filling in for the song.
+        const titleScore = this.textSimilarity(
+            titles.wantedText,
+            titles.foundText,
+        );
         const artistScore = this.textSimilarity(
             track.artist,
             candidate?.artist || "",
