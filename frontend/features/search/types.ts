@@ -105,6 +105,14 @@ export interface SearchResult {
     remoteAlbums?: Album[];
 }
 
+/** A song as one streaming service describes it. */
+export interface StreamingCopy {
+    title: string;
+    artist: string;
+    album: string | null;
+    durationSec: number | null;
+}
+
 export interface DiscoverResult {
     type: "music" | "podcast" | "track";
     id?: string;
@@ -127,6 +135,8 @@ export interface DiscoverResult {
     tidalTrackId?: number;
     /** Set when YouTube Music has this song. It then plays without matching. */
     youtubeVideoId?: string;
+    /** What each service calls its copy. A row can show another catalog's facts. */
+    copies?: { tidal?: StreamingCopy; youtube?: StreamingCopy };
 }
 
 export interface AliasInfo {

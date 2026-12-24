@@ -92,6 +92,15 @@ function enrichDiscovery(target: DiscoverResult, extra: DiscoverResult): void {
     target.listeners ||= extra.listeners;
     target.tidalTrackId ||= extra.tidalTrackId;
     target.youtubeVideoId ||= extra.youtubeVideoId;
+    if (extra.copies) target.copies = { ...extra.copies, ...target.copies };
+}
+
+/** Keep the facts of a streaming copy, because joined rows lose them. */
+function copiesOf(song: CatalogSong): DiscoverResult["copies"] {
+    const { title, artist, album, durationSec } = song;
+    const copy = { title, artist, album, durationSec };
+    if (song.tidalTrackId) return { tidal: copy };
+    return song.youtubeVideoId ? { youtube: copy } : undefined;
 }
 
 /**
@@ -170,14 +179,18 @@ export function mergeCatalogSongs(
 ): DiscoverResult[] {
     const wanted = foldText(query);
     return mergeArrivals(arrivals, {
-        toResult: ({ provider: _provider, title, ...song }) => ({
-            type: "track",
-            ...song,
-            name: title,
-            image: song.image ?? undefined,
-            mbid: song.mbid ?? undefined,
-            listeners: song.listeners ?? undefined,
-        }),
+        toResult: (found) => {
+            const { provider: _provider, title, ...song } = found;
+            return {
+                type: "track",
+                ...song,
+                name: title,
+                image: song.image ?? undefined,
+                mbid: song.mbid ?? undefined,
+                listeners: song.listeners ?? undefined,
+                copies: copiesOf(found),
+            };
+        },
         isExact: ({ name, artist = "" }) =>
             [name, artist, artist + name, name + artist].some(
                 (text) => foldText(text) === wanted,

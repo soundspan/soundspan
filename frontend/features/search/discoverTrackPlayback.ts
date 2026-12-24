@@ -2,7 +2,7 @@ import type { StreamingService } from "@/lib/api/settings";
 import type { RemoteBadgeSource } from "@/components/ui/RemoteSourceBadges";
 import type { SearchProviderMatch } from "@/lib/searchMatchStore";
 import type { SearchMatchTarget } from "./hooks/useSearchTrackMatches";
-import type { DiscoverResult } from "./types";
+import type { DiscoverResult, StreamingCopy } from "./types";
 
 /**
  * Pick the streaming copy that the search itself found. The admin's playback
@@ -12,19 +12,20 @@ export function ownStreamingMatch(
     track: DiscoverResult,
     order: readonly StreamingService[],
 ): SearchProviderMatch | null {
-    const duration = track.durationSec ?? undefined;
+    const durationOf = (source: SearchProviderMatch["source"]) =>
+        (track.copies?.[source] ?? track).durationSec ?? undefined;
     for (const service of order) {
         if (service === "tidal" && track.tidalTrackId)
             return {
                 source: "tidal",
                 tidalTrackId: track.tidalTrackId,
-                duration,
+                duration: durationOf("tidal"),
             };
         if (service === "ytmusic" && track.youtubeVideoId)
             return {
                 source: "youtube",
                 youtubeVideoId: track.youtubeVideoId,
-                duration,
+                duration: durationOf("youtube"),
             };
     }
     return null;
@@ -70,17 +71,39 @@ export function streamingSources(
     return [...sources];
 }
 
-/** Build the player track for a song, with its streaming copy when it has one. */
+/** What the service calls the copy that plays, when the search found it there. */
+function playedCopy(
+    track: DiscoverResult,
+    match: SearchProviderMatch | null,
+): StreamingCopy | undefined {
+    if (!match) return undefined;
+    const isOwn =
+        match.source === "tidal"
+            ? match.tidalTrackId === track.tidalTrackId
+            : match.youtubeVideoId === track.youtubeVideoId;
+    return isOwn ? track.copies?.[match.source] : undefined;
+}
+
+/**
+ * Build the player track for a song, with its streaming copy when it has one.
+ * Playlists save these facts for every listener, so they must be the copy's.
+ */
 export function toDiscoverPlaybackTrack(
     track: DiscoverResult,
     key: string,
     match: SearchProviderMatch | null,
 ) {
+    const shown = {
+        title: track.name,
+        artist: track.artist ?? "",
+        album: track.album ?? null,
+    };
+    const { title, artist, album } = playedCopy(track, match) ?? shown;
     return {
         id: key,
-        title: track.name,
-        artist: { name: track.artist ?? "" },
-        album: { title: track.album ?? "" },
+        title,
+        artist: { name: artist },
+        album: { title: album ?? "" },
         duration: match?.duration ?? track.durationSec ?? 0,
         ...(match && {
             streamSource: match.source,

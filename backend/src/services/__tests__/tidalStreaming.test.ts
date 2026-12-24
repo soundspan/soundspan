@@ -2029,6 +2029,27 @@ describe("tidal streaming service", () => {
             await expect(match("Heroes", bracketed, studio)).resolves.toBe(2);
         });
 
+        it("tells remixes apart, and keeps the version in a single lookup", async () => {
+            const a = found(5, "A Remix");
+            const b = found(6, "B Remix");
+            await expect(match("Heroes (B Remix)", a, b)).resolves.toBe(6);
+            await expect(match("Heroes (A Remix)", b, a)).resolves.toBe(5);
+
+            const search = jest
+                .spyOn(tidalStreamingService, "search")
+                .mockResolvedValue({
+                    tracks: [found(2, null), found(1, "Live")],
+                } as never);
+            await expect(
+                tidalStreamingService.findMatchForTrack(
+                    "user-1",
+                    "David Bowie",
+                    "Heroes [Live]",
+                ),
+            ).resolves.toMatchObject({ id: 1 });
+            search.mockRestore();
+        });
+
         it("still accepts a remaster when it is the only copy", async () => {
             await expect(
                 match("Heroes", found(3, "2017 Remaster")),

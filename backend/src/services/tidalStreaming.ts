@@ -938,7 +938,8 @@ class TidalStreamingService {
             const match = this.selectBestCandidate(
                 {
                     artist: cleanArtist,
-                    title: cleanTitle,
+                    // The search text has no version, but the choice needs it.
+                    title,
                     albumTitle,
                     duration,
                     isrc,
