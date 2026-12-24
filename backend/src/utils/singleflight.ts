@@ -4,7 +4,7 @@ export interface SingleflightOptions {
     onCoalescedWait?: () => void;
 }
 
-/** Callable cached singleflight with explicit settled-value invalidation. */
+/** Callable cached singleflight. A clear also retires a fill that is still running. */
 export interface CachedSingleflight<T> {
     (): Promise<T>;
     clear(): void;
@@ -56,7 +56,9 @@ export function cachedSingleflight<T>(
 
         const fill = (async () => factory())()
             .then((value) => {
-                cached = { value, expiresAt: Date.now() + ttlMs };
+                // A clear retires this fill, so it must not restore the old value.
+                if (inFlight === fill)
+                    cached = { value, expiresAt: Date.now() + ttlMs };
                 return value;
             })
             .finally(() => {
@@ -67,6 +69,7 @@ export function cachedSingleflight<T>(
     };
     load.clear = (): void => {
         cached = null;
+        inFlight = null;
     };
     return load;
 }

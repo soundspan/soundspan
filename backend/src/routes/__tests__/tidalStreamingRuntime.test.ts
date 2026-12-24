@@ -34,6 +34,7 @@ jest.mock("../../services/tidalStreaming", () => ({
 }));
 
 const prisma = {
+    systemSettings: { findUnique: async () => null },
     userSettings: {
         findUnique: jest.fn(),
         upsert: jest.fn(),
@@ -309,6 +310,7 @@ describe("tidal streaming route runtime", () => {
             available: true,
             authenticated: true,
             credentialsConfigured: true,
+            sharedAccount: false,
         });
         // Fifth call site (F31): the sidecar session probe goes through the
         // authenticated service client, not a bare axios.get.
@@ -344,6 +346,7 @@ describe("tidal streaming route runtime", () => {
             available: true,
             authenticated: true,
             credentialsConfigured: true,
+            sharedAccount: false,
         });
         expect(tidalStreamingService.restoreOAuth).toHaveBeenCalledWith(
             "u1",
@@ -928,7 +931,8 @@ describe("tidal streaming route runtime", () => {
                 const old = saveCredential(id, "original");
                 await started.promise;
                 const latest = saveCredential(id, "replacement");
-                await Promise.resolve();
+                // The newer save must pass its access check before the old one ends.
+                await new Promise((resolve) => setImmediate(resolve));
                 release.resolve();
                 const [a, b] = await Promise.all([old, latest]);
                 expect(a.body).toEqual({ success: false });

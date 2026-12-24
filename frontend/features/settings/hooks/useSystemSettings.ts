@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { api } from "@/lib/api";
+import { useRefreshTidalStatus } from "@/hooks/useTidalStatus";
 import { useAuth } from "@/lib/auth-context";
 import { createFrontendLogger } from "@/lib/logger";
 import { SystemSettings } from "../types";
@@ -29,6 +30,7 @@ const defaultSystemSettings: SystemSettings = {
     tidalQuality: "HIGH",
     tidalFileTemplate:
         "{album.artist}/{album.title}/{item.number:02d}. {item.title}",
+    tidalStreamingUseInstanceAccount: false,
     musicPath: "/music",
     downloadPath: "/downloads",
     transcodeCacheMaxGb: 10,
@@ -52,10 +54,20 @@ const defaultSystemSettings: SystemSettings = {
 };
 
 /**
+ * Leave the sharing mode out unless this admin edited it. An older form must
+ * not turn sharing on again after another admin turned it off.
+ */
+function withoutSharing(settings: SystemSettings): Partial<SystemSettings> {
+    const { tidalStreamingUseInstanceAccount: _shared, ...others } = settings;
+    return others;
+}
+
+/**
  * Executes useSystemSettings.
  */
 export function useSystemSettings() {
     const { isAuthenticated, user } = useAuth();
+    const refreshTidalStatus = useRefreshTidalStatus();
     // Initialize as null — settings are only valid once loaded from the DB.
     // This prevents stale frontend defaults from being saved over real values
     // if the API call fails.
@@ -69,6 +81,8 @@ export function useSystemSettings() {
         useState<SystemSettings | null>(null);
     const [loadError, setLoadError] = useState(false);
     const lastLoadAttemptAtRef = useRef(0);
+    // Set by an edit of the sharing mode until a save sends it successfully.
+    const sharingEditedRef = useRef(false);
 
     const isAdmin = user?.role === "admin";
 
@@ -181,7 +195,25 @@ export function useSystemSettings() {
             setIsSaving(true);
 
             // Save system settings
-            await api.updateSystemSettings(settingsToSave);
+            const sharingEdited = sharingEditedRef.current;
+            sharingEditedRef.current = false;
+            try {
+                await api.updateSystemSettings(
+                    sharingEdited
+                        ? settingsToSave
+                        : withoutSharing(settingsToSave),
+                );
+            } catch (error) {
+                // The request can still have changed the mode. Send it again.
+                sharingEditedRef.current ||= sharingEdited;
+                throw error;
+            }
+            // The next request can fail. This change is already in effect.
+            if (
+                sharingEdited ||
+                originalSettings.tidalEnabled !== settingsToSave.tidalEnabled
+            )
+                refreshTidalStatus();
 
             // Also save user cache setting
             await api.updateSettings({
@@ -233,6 +265,8 @@ export function useSystemSettings() {
     };
 
     const updateSystemSettings = (updates: Partial<SystemSettings>) => {
+        if (updates.tidalStreamingUseInstanceAccount !== undefined)
+            sharingEditedRef.current = true;
         setSystemSettings((prev) => (prev ? { ...prev, ...updates } : null));
     };
 

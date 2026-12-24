@@ -39,6 +39,8 @@ async function readStatus(
                 available: status.available,
                 authenticated: status.authenticated,
                 credentialsConfigured: status.credentialsConfigured === true,
+                sharedAccount:
+                    "sharedAccount" in status && status.sharedAccount === true,
                 oauthConfigured:
                     "oauthConfigured" in status
                         ? status.oauthConfigured === true
@@ -52,6 +54,10 @@ async function readStatus(
         .child("ProviderStatus")
         .warn("Cannot confirm provider availability", { provider });
     return null;
+}
+
+function sharingMode(status: RemoteProviderStatus | null | undefined) {
+    return status ? status.sharedAccount === true : status;
 }
 
 /** Share a listener's provider status. Public YouTube Music matching needs no personal link. */
@@ -94,6 +100,9 @@ export function useProviderStatus(
         userId,
         status,
         available,
+        // The mode stays readable during a recheck. Null means that the check
+        // failed, and undefined that there is no answer yet.
+        sharedAccount: userId ? sharingMode(result.data) : undefined,
         isStatusResolved: !isLoading && (!userId || !checking),
         checkedAt: result.dataUpdatedAt,
     };

@@ -51,6 +51,10 @@ jest.mock("../../services/youtubeMusic", () => ({
 }));
 
 const mockGetSystemSettings = jest.fn();
+jest.mock("../../services/tidalCredentials", () => ({
+    openTidalListener: async (userId: string) => userId,
+}));
+
 jest.mock("../../utils/systemSettings", () => ({
     getSystemSettings: (...args: unknown[]) => mockGetSystemSettings(...args),
 }));
@@ -255,8 +259,12 @@ const accountRoutes = [
     },
 ];
 
-const firstSession = { quality: "HIGH", scope: "first-session" };
-const secondSession = { quality: "HIGH", scope: "second-session" };
+const firstSession = {
+    listener: "user-1",
+    quality: "HIGH",
+    scope: "first-session",
+};
+const secondSession = { ...firstSession, scope: "second-session" };
 const firstListener = { userId: "user-1", scope: firstSession.scope };
 
 function accountTests() {
@@ -481,8 +489,8 @@ describe("browse tidal routes", () => {
             await read("playlist/p?limit=" + limit);
         expect(fetch).toHaveBeenCalledTimes(2);
         tidalStreamingService.getBrowseContext.mockResolvedValue({
+            ...firstSession,
             quality: "LOSSLESS",
-            scope: "first-session",
         });
         await read("playlist/p?limit=25");
         expect(fetch).toHaveBeenLastCalledWith(

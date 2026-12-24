@@ -341,6 +341,9 @@ WARNING: Station pools are private to one listener. Do not store them in `librar
 | `backend/src/services/tidal.ts` | Admin account checks, conditional token refresh, search and downloads |
 | `backend/src/services/tidalAuthResponses.ts` | TIDAL admin device, token, refresh and session response validation |
 | `backend/src/services/tidalLibraryDownload.ts` | TIDAL album matching and submission through the shared library processor |
+| `backend/src/services/tidalSharedAccount.ts` | Opens the shared listener session with the admin TIDAL account |
+| `backend/src/services/tidalSharing.ts` | Sharing mode, session choice and quality mapping for the shared TIDAL account |
+| `backend/src/services/tidalSharingSettings.ts` | Checks and applies saved changes to TIDAL sharing |
 | `backend/src/services/tidalStreaming.ts` | Core |
 | `backend/src/services/trackMappingService.ts` | Core |
 | `backend/src/services/trackAlbumResolution.ts` | Bounded external-track to MusicBrainz release-group resolution |

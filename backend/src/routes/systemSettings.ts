@@ -22,6 +22,12 @@ import { config } from "../config";
 import { federationInstanceNameSchema } from "./systemSettingsFederationSchema";
 import { isPlaybackSourceOrder } from "../services/playbackSourcePriority";
 import { invalidateUserProviderProfileCache } from "../services/listenTogetherResolution";
+import {
+    applyTidalSharingSettings,
+    lacksSharedTidalAccount,
+    readTidalSharingSettings,
+    restartSharedTidalSession,
+} from "../services/tidalSharingSettings";
 import { testSoulseekCredentials } from "../services/soulseek/slskSession";
 import { LASTFM_API_URL } from "../services/lastfmApi";
 import {
@@ -138,6 +144,7 @@ const systemSettingsSchema = z.object({
         .enum(["LOW", "HIGH", "LOSSLESS", "HI_RES_LOSSLESS"])
         .optional(),
     tidalFileTemplate: z.string().nullable().optional(),
+    tidalStreamingUseInstanceAccount: z.boolean().optional(),
 
     // YouTube Music streaming
     ytMusicEnabled: z.boolean().optional(),
@@ -151,6 +158,90 @@ type SystemSettingsUpdate = z.infer<typeof systemSettingsSchema>;
 type SystemSettingsSecret =
     (typeof ENCRYPTED_SETTINGS_COLUMNS.systemSettings)[number];
 type EffectiveSecret = (field: SystemSettingsSecret) => string | null;
+
+// Encrypt sensitive fields. Secret semantics: non-empty string → encrypt and
+// store; empty string → no change (the settings form round-trips every field,
+// so "" must never overwrite a stored secret); null → explicit clear. Driven by
+// the canonical encrypted-columns list so new secrets can't miss the guard.
+function encryptSecrets(data: SystemSettingsUpdate) {
+    const encryptedData: any = { ...data };
+
+    for (const field of ENCRYPTED_SETTINGS_COLUMNS.systemSettings) {
+        const value = (data as Record<string, unknown>)[field];
+        if (value === undefined) continue;
+        if (value === null) {
+            encryptedData[field] = null;
+        } else if (value === "") {
+            delete encryptedData[field];
+        } else {
+            encryptedData[field] = encrypt(value as string);
+        }
+    }
+    return encryptedData;
+}
+
+// Re-read the Last.fm API key from settings (runs on every save — the service
+// reloads its key unconditionally, cheap no-op if same).
+async function refreshLastFmKey() {
+    try {
+        const { lastFmService } = await import("../services/lastfm");
+        await lastFmService.refreshApiKey();
+    } catch (err) {
+        logger.warn("Failed to refresh Last.fm API key:", err);
+    }
+}
+
+// Clear all audiobook-related data. A failure doesn't fail the settings save.
+async function clearAudiobookProgress() {
+    logger.debug(
+        "[CLEANUP] Audiobookshelf disabled - clearing all audiobook data from database",
+    );
+    try {
+        const deletedProgress = await prisma.audiobookProgress.deleteMany({});
+        logger.debug(
+            `   Deleted ${deletedProgress.count} audiobook progress entries`,
+        );
+    } catch (clearError) {
+        logger.error("Failed to clear audiobook data:", clearError);
+    }
+}
+
+// Write to .env file for Docker containers. A failure doesn't fail the save.
+async function syncEnvironmentFile(
+    data: SystemSettingsUpdate,
+    effectiveSecret: EffectiveSecret,
+) {
+    try {
+        await writeEnvFile(buildEnvironmentUpdate(data, effectiveSecret));
+        logger.debug(".env file synchronized with database settings");
+    } catch (envError) {
+        if (envError instanceof EnvFileSyncSkippedError) {
+            logger.debug(`.env sync skipped: ${envError.message}`);
+        } else {
+            logger.error("Failed to write .env file:", envError);
+        }
+    }
+}
+
+// Disconnect Soulseek if credentials changed. An empty-string password is a
+// no-change round-trip, so it must not bounce the connection. Null (explicit
+// clear) and non-empty values are real credential changes.
+async function disconnectChangedSoulseek(data: SystemSettingsUpdate) {
+    if (data.soulseekUsername === undefined && !passwordChanged(data)) return;
+    try {
+        const { soulseekService } = await import("../services/soulseek");
+        soulseekService.disconnect();
+        logger.debug(
+            "[SYSTEM SETTINGS] Disconnected Soulseek service due to credential update",
+        );
+    } catch (err) {
+        logger.warn("Failed to disconnect Soulseek service:", err);
+    }
+}
+
+function passwordChanged({ soulseekPassword }: SystemSettingsUpdate) {
+    return soulseekPassword !== undefined && soulseekPassword !== "";
+}
 
 function buildEnvironmentUpdate(
     data: SystemSettingsUpdate,
@@ -313,24 +404,15 @@ router.post("/", async (req, res) => {
             data.transcodeCacheMaxGb,
         );
 
-        // Encrypt sensitive fields. Secret semantics: non-empty string →
-        // encrypt and store; empty string → no change (the settings form
-        // round-trips every field, so "" must never overwrite a stored
-        // secret); null → explicit clear. Driven by the canonical
-        // encrypted-columns list so new secrets can't miss the guard.
-        const encryptedData: any = { ...data };
+        const encryptedData = encryptSecrets(data);
 
-        for (const field of ENCRYPTED_SETTINGS_COLUMNS.systemSettings) {
-            const value = (data as Record<string, unknown>)[field];
-            if (value === undefined) continue;
-            if (value === null) {
-                encryptedData[field] = null;
-            } else if (value === "") {
-                delete encryptedData[field];
-            } else {
-                encryptedData[field] = encrypt(value as string);
-            }
-        }
+        const savedSharing = await readTidalSharingSettings(data);
+        if (lacksSharedTidalAccount(data, savedSharing))
+            return sendRouteError(
+                res,
+                400,
+                "Connect the TIDAL account before you share it",
+            );
 
         const settings = await prisma.systemSettings.upsert({
             where: { id: "default" },
@@ -343,6 +425,7 @@ router.post("/", async (req, res) => {
 
         invalidateSystemSettingsCache();
         invalidateUserProviderProfileCache();
+        await applyTidalSharingSettings(savedSharing, settings);
 
         // Effective plaintext secret after the no-change/clear semantics
         // above: a non-empty submitted value wins, an empty string falls
@@ -363,65 +446,13 @@ router.post("/", async (req, res) => {
             );
         };
 
-        // Re-read the Last.fm API key from settings (runs on every save —
-        // the service reloads its key unconditionally, cheap no-op if same)
-        try {
-            const { lastFmService } = await import("../services/lastfm");
-            await lastFmService.refreshApiKey();
-        } catch (err) {
-            logger.warn("Failed to refresh Last.fm API key:", err);
-        }
+        await refreshLastFmKey();
+        await disconnectChangedSoulseek(data);
 
-        // Disconnect Soulseek if credentials changed. An empty-string
-        // password is a no-change round-trip (see the secret semantics
-        // above), so it must not bounce the connection; null (explicit
-        // clear) and non-empty values are real credential changes.
-        if (
-            data.soulseekUsername !== undefined ||
-            (data.soulseekPassword !== undefined &&
-                data.soulseekPassword !== "")
-        ) {
-            try {
-                const { soulseekService } =
-                    await import("../services/soulseek");
-                soulseekService.disconnect();
-                logger.debug(
-                    "[SYSTEM SETTINGS] Disconnected Soulseek service due to credential update",
-                );
-            } catch (err) {
-                logger.warn("Failed to disconnect Soulseek service:", err);
-            }
-        }
+        if (data.audiobookshelfEnabled === false)
+            await clearAudiobookProgress();
 
-        // If Audiobookshelf was disabled, clear all audiobook-related data
-        if (data.audiobookshelfEnabled === false) {
-            logger.debug(
-                "[CLEANUP] Audiobookshelf disabled - clearing all audiobook data from database",
-            );
-            try {
-                const deletedProgress =
-                    await prisma.audiobookProgress.deleteMany({});
-                logger.debug(
-                    `   Deleted ${deletedProgress.count} audiobook progress entries`,
-                );
-            } catch (clearError) {
-                logger.error("Failed to clear audiobook data:", clearError);
-                // Don't fail the request
-            }
-        }
-
-        // Write to .env file for Docker containers
-        try {
-            await writeEnvFile(buildEnvironmentUpdate(data, effectiveSecret));
-            logger.debug(".env file synchronized with database settings");
-        } catch (envError) {
-            if (envError instanceof EnvFileSyncSkippedError) {
-                logger.debug(`.env sync skipped: ${envError.message}`);
-            } else {
-                logger.error("Failed to write .env file:", envError);
-            }
-            // Don't fail the request if .env write fails
-        }
+        await syncEnvironmentFile(data, effectiveSecret);
 
         // Auto-configure Lidarr webhook if Lidarr is enabled
         const effectiveLidarrApiKey = effectiveSecret("lidarrApiKey");
@@ -1226,6 +1257,7 @@ router.post("/tidal-auth/token", async (req, res) => {
             userId: tokens.user_id,
             countryCode: tokens.country_code,
         });
+        await restartSharedTidalSession();
 
         res.json({
             success: true,

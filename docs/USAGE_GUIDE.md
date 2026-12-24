@@ -66,7 +66,7 @@ Tune the station on the `Radio` page. Changes save by themselves and apply to th
 | `Variety` | Favors `Familiar` songs that you liked or played, or `Discovery` songs that you have not played or played least. At either end, songs of the other kind still fill in when there are not enough |
 | `Energy` | Moves between `Calm` and `Energetic`. `Any energy` turns this control off |
 | `My library` | Plays only files stored on your server |
-| `All sources` | Adds online servers that you are connected to, songs you liked on TIDAL while your TIDAL account is connected, and songs you liked on YouTube Music. YouTube Music needs no personal account when an admin has enabled it, because public playback works without one. Remote songs keep their source badge |
+| `All sources` | Adds online servers that you are connected to, songs you liked on TIDAL while your TIDAL account or a shared one is connected, and songs you liked on YouTube Music. YouTube Music needs no personal account when an admin has enabled it, because public playback works without one. Remote songs keep their source badge |
 
 - The station leaves out songs you disliked, including other copies of the same recording.
 - It avoids songs from the last 24 hours and too many songs by one artist. In a small library it loosens these limits step by step and then repeats songs.
@@ -108,7 +108,7 @@ When peer servers or a streaming service are available, buttons above the list c
 - `All` — everything: the music files on this server, music shared by peer servers, and the songs you liked on TIDAL or YouTube Music that are not in your library yet.
 - `Local` — only the music files on this server. Nothing from peers or streaming services ever appears here.
 - `Peers` — only music shared by other servers. This button appears when federation is turned on.
-- `Remote` — only the songs you liked on TIDAL or YouTube Music that are not in your library yet. This button appears when you are signed in to TIDAL, or when YouTube Music is turned on for this server.
+- `Remote` — only the songs you liked on TIDAL or YouTube Music that are not in your library yet. This button appears when you are signed in to TIDAL, when an admin shares a TIDAL account with all users, or when YouTube Music is turned on for this server.
 
 ### Songs you liked on TIDAL or YouTube Music
 

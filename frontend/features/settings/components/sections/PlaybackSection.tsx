@@ -13,7 +13,14 @@ interface PlaybackSectionProps {
     onChange: (quality: UserSettings["playbackQuality"]) => void;
     loudnessMode: UserSettings["loudnessMode"];
     onLoudnessModeChange: (mode: UserSettings["loudnessMode"]) => void;
+    /** Report that an admin shares the TIDAL account, which hides the TIDAL card. */
+    tidalShared?: boolean;
 }
+
+const personalQualityHelp =
+    "Controls quality for local files streamed from your library. Integration streaming quality (YouTube Music, TIDAL) is configured per-service in the Integrations section.";
+const sharedQualityHelp =
+    "Controls quality for local files streamed from your library and for TIDAL. On TIDAL, Medium plays at 320 kbps and Low at 96 kbps. YouTube Music quality is configured in the Integrations section.";
 
 const qualityOptions = [
     { value: "original", label: "Original (Lossless)" },
@@ -37,13 +44,16 @@ export function PlaybackSection({
     onChange,
     loudnessMode,
     onLoudnessModeChange,
+    tidalShared = false,
 }: PlaybackSectionProps) {
     return (
         <SettingsSection
             id="playback"
             title="Playback"
             titleExtra={
-                <InfoTooltip text="Controls quality for local files streamed from your library. Integration streaming quality (YouTube Music, TIDAL) is configured per-service in the Integrations section." />
+                <InfoTooltip
+                    text={tidalShared ? sharedQualityHelp : personalQualityHelp}
+                />
             }
         >
             <SettingsRow

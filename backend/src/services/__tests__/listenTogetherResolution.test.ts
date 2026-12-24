@@ -70,6 +70,18 @@ describe("listenTogetherResolution", () => {
         });
     });
 
+    it("gives a listener without a link TIDAL while the account is shared", async () => {
+        mockPrisma.userSettings.findUnique.mockResolvedValue(null);
+        mockPrisma.systemSettings.findUnique.mockResolvedValue({
+            ytMusicEnabled: true,
+            tidalEnabled: true,
+            tidalStreamingUseInstanceAccount: true,
+        });
+        await expect(getUserProviderProfile("guest")).resolves.toMatchObject({
+            hasTidal: true,
+        });
+    });
+
     it("falls back to youtube mapping for users without tidal", async () => {
         const profile = {
             userId: "user-1",

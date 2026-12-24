@@ -15,6 +15,7 @@ let listener: string | null;
 let show: boolean;
 let account: string;
 let signedIn: boolean;
+let sharedAccount: boolean;
 let preferences: () => Promise<unknown>;
 let checking: Promise<void> | undefined;
 const calls: { method: string; signal: AbortSignal; id: string | null }[] = [];
@@ -25,6 +26,7 @@ beforeEach(() => {
     show = true;
     account = "one";
     signedIn = true;
+    sharedAccount = false;
     checking = undefined;
     preferences = async () => ({});
     load = async () => listener + "-" + account;
@@ -33,7 +35,7 @@ beforeEach(() => {
 async function connection(provider: string, signal: AbortSignal) {
     calls.push({ method: provider, signal, id: listener });
     if (checking) await checking;
-    return { ...linked, authenticated: signedIn };
+    return { ...linked, authenticated: signedIn, sharedAccount };
 }
 function page(name: string, field: string) {
     return async (signal: AbortSignal) => {
@@ -208,6 +210,29 @@ test("disabled and disconnected views cannot fetch or retain private results", a
     show = false;
     await render();
     assert.ok(read().labels.every((value) => value === undefined));
+});
+
+test("TIDAL pages follow a sharing change that another admin made", async (t) => {
+    const { client, read } = await mount(t);
+    await until(() => read().labels.every((value) => value === "a-one"));
+    for (const [mode, label] of [
+        [true, "a-shared"],
+        [false, "a-one"],
+    ] as const) {
+        sharedAccount = mode;
+        account = mode ? "shared" : "one";
+        await React.act(async () => {
+            await client.refetchQueries({
+                queryKey: queryKeys.tidalStreamingStatus("a"),
+            });
+        });
+        await until(() =>
+            read()
+                .labels.slice(0, 5)
+                .every((value) => value === label),
+        );
+        assert.equal(read().labels[5], "a-one");
+    }
 });
 
 test("relinking YouTube Music refreshes only the active account's mixes", async (t) => {

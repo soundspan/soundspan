@@ -18,7 +18,8 @@ interface TidalExploreState {
 }
 
 /**
- * Require a usable connection and the listener's Explore preference.
+ * Require a usable connection and the listener's Explore preference. A shared
+ * account always shows TIDAL, because it hides the card with that preference.
  */
 export function deriveTidalExploreEnabled(status: {
     enabled: boolean;
@@ -26,11 +27,12 @@ export function deriveTidalExploreEnabled(status: {
     authenticated: boolean;
     isFetched: boolean;
     userSettingEnabled?: boolean;
+    sharedAccount?: boolean;
 }): boolean {
     if (!status.isFetched) return false;
     return (
         isRemoteProviderConnected(status, true) &&
-        status.userSettingEnabled !== false
+        (status.sharedAccount === true || status.userSettingEnabled !== false)
     );
 }
 
@@ -50,6 +52,7 @@ export function useTidalExploreEnabled(): TidalExploreState {
             authenticated: data?.authenticated ?? false,
             isFetched,
             userSettingEnabled,
+            sharedAccount: data?.sharedAccount,
         }),
     };
 }

@@ -322,6 +322,8 @@ model SystemSettings {
   tidalCountryCode            String?  @default("US")
   tidalQuality                String?  @default("HIGH")
   tidalFileTemplate           String?  @default("{album.artist}/{album.title}/{item.number:02d}. {item.title}")
+  /// Every user searches, browses and streams TIDAL through the admin account above.
+  tidalStreamingUseInstanceAccount Boolean @default(false)
   musicPath                   String?  @default("/music")
   downloadPath                String?  @default("/downloads")
   autoSync                    Boolean  @default(true)

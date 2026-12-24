@@ -8,6 +8,7 @@
  */
 
 import axios, { AxiosInstance } from "axios";
+import type { z } from "zod";
 import { config } from "../config";
 import { logger } from "../utils/logger";
 import { getSystemSettings } from "../utils/systemSettings";
@@ -39,6 +40,11 @@ interface TidalCredentials {
         tidalCountryCode: string | null;
     };
 }
+
+type RefreshedToken = Pick<
+    z.output<typeof tidalAuthResponses.refresh>,
+    "access_token" | "user_id" | "country_code"
+>;
 
 function sameSnapshot(
     a: TidalCredentials["source"],
@@ -325,24 +331,58 @@ class TidalService {
             });
             const token = tidalAuthResponses.refresh.parse(res.data);
             requireSameAccount(creds.userId, token.user_id);
-            const stored = creds.source.tidalRefreshToken;
-            const envelope = isV2Envelope(stored)
-                ? stored
-                : encrypt(creds.refreshToken);
-            const updated = await prisma.systemSettings.updateMany({
-                where: { id: "default", ...creds.source },
-                data: {
-                    tidalAccessToken: encrypt(token.access_token),
-                    ...(envelope !== stored && { tidalRefreshToken: envelope }),
-                    tidalUserId: token.user_id,
-                    tidalCountryCode: token.country_code,
-                },
-            });
-            return updated.count === 1 ? envelope : null;
+            return await this.commitRefresh(creds, token);
         } catch {
             tidalLogger.error("Token refresh failed");
             return null;
         }
+    }
+
+    /** Save a renewed access token only while the credentials it came from are current. */
+    private async commitRefresh(
+        creds: TidalCredentials,
+        token: RefreshedToken,
+    ): Promise<string | null> {
+        const stored = creds.source.tidalRefreshToken;
+        const envelope = isV2Envelope(stored)
+            ? stored
+            : encrypt(creds.refreshToken);
+        const updated = await prisma.systemSettings.updateMany({
+            where: { id: "default", ...creds.source },
+            data: {
+                tidalAccessToken: encrypt(token.access_token),
+                ...(envelope !== stored && { tidalRefreshToken: envelope }),
+                tidalUserId: token.user_id,
+                tidalCountryCode: token.country_code,
+            },
+        });
+        return updated.count === 1 ? envelope : null;
+    }
+
+    // ── Shared listener playback ───────────────────────────────────
+
+    /**
+     * Read the account for the shared listener session. Pass it only to the
+     * sidecar. An older row gets its account ID and envelope from one refresh.
+     */
+    async getSharedAccount(): Promise<TidalCredentials | null> {
+        const creds = await this.getCredentials();
+        if (!creds) return null;
+        if (creds.userId && isV2Envelope(creds.source.tidalRefreshToken))
+            return creds;
+        if (!(await this.refreshCredentials(creds.source))) return null;
+        return this.getCredentials();
+    }
+
+    /**
+     * Save a token that the sidecar renewed for the shared session. A download
+     * or a new sign-in can save first. Their token stays in that case.
+     */
+    async saveSharedRefresh(
+        creds: TidalCredentials,
+        token: RefreshedToken,
+    ): Promise<void> {
+        await this.commitRefresh(creds, token);
     }
 
     // ── Auth flow ──────────────────────────────────────────────────

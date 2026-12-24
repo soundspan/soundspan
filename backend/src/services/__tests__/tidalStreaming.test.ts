@@ -498,6 +498,7 @@ describe("tidal streaming service", () => {
             });
             expect(mockAxiosCreate).toHaveBeenCalledWith(
                 expect.objectContaining({
+                    maxRedirects: 0,
                     baseURL: "http://sidecar.test:9000",
                     timeout: 30000,
                     headers: { "Content-Type": "application/json" },
@@ -650,12 +651,11 @@ describe("tidal streaming service", () => {
                 },
             });
             expect(first).toEqual({
+                listener: "listener-a",
                 scope: expect.any(String),
                 quality: "LOSSLESS",
             });
-            expect(JSON.stringify(first)).not.toMatch(
-                /listener-a|fixture|sample/,
-            );
+            expect(JSON.stringify(first)).not.toMatch(/fixture|sample/);
             expect(
                 await tidalStreamingService.getBrowseContext("listener-a"),
             ).toEqual(first);

@@ -145,3 +145,19 @@ test("tidalExploreEnabled: unauthenticated overrides userSettingEnabled", () => 
         false,
     );
 });
+
+for (const authenticated of [true, false]) {
+    test(`tidalExploreEnabled: a shared account ignores a hidden preference only when connected (${authenticated})`, () => {
+        assert.equal(
+            deriveTidalExploreEnabled({
+                enabled: true,
+                available: true,
+                authenticated,
+                isFetched: true,
+                userSettingEnabled: false,
+                sharedAccount: true,
+            }),
+            authenticated,
+        );
+    });
+}

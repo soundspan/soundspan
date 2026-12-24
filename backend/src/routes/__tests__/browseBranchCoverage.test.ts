@@ -91,6 +91,10 @@ jest.mock("../../services/browseImageCache", () => ({
 }));
 
 const mockGetSystemSettings = jest.fn();
+jest.mock("../../services/tidalCredentials", () => ({
+    openTidalListener: async (userId: string) => userId,
+}));
+
 jest.mock("../../utils/systemSettings", () => ({
     getSystemSettings: (...args: unknown[]) => mockGetSystemSettings(...args),
 }));
@@ -148,6 +152,7 @@ describe("browse branch coverage", () => {
         tidalStreamingService.isEnabled.mockResolvedValue(true);
         tidalStreamingService.isAvailable.mockResolvedValue(true);
         tidalStreamingService.getBrowseContext.mockResolvedValue({
+            listener: "user-1",
             quality: "HIGH",
             scope: "fixture",
         });

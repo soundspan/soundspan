@@ -21,6 +21,7 @@ import { readYtLibrary } from "./youtubeMusicCredentials";
 import { spotifyService } from "./spotify";
 import { deezerService } from "./deezer";
 import { ytMusicService } from "./youtubeMusic";
+import { isTidalShared } from "./tidalSharing";
 import { tidalStreamingService } from "./tidalStreaming";
 import { trackMappingService } from "./trackMappingService";
 import { mapWithConcurrency, validateTrackBatch } from "./trackBatch";
@@ -256,12 +257,14 @@ class PlaylistImportService {
     }
 
     /**
-     * Fetch track metadata from the source URL.
+     * Fetch track metadata from the source URL. Pass the TIDAL session of the
+     * import so that retrieval and matching use the same account.
      */
     async fetchSourceTracks(
         source: SourceType,
         sourceId: string,
         userId?: string,
+        tidalListener?: string | null,
     ): Promise<{ name: string; tracks: ImportTrackMeta[] }> {
         if (source === "spotify") {
             const playlist = await spotifyService.getPlaylist(sourceId);
@@ -303,13 +306,14 @@ class PlaylistImportService {
         }
 
         if (source === "tidal") {
-            const authenticated = userId
-                ? await this.checkTidalAuth(userId)
-                : false;
+            const listener =
+                tidalListener === undefined && userId
+                    ? await this.connectTidal(userId)
+                    : (tidalListener ?? null);
             return remoteProviderAdapters.tidal.fetchPlaylist({
                 sourceId,
-                userId,
-                authenticated,
+                userId: listener ?? userId,
+                authenticated: listener !== null,
                 quality: TIDAL_IMPORT_QUALITY,
             });
         }
@@ -420,24 +424,22 @@ class PlaylistImportService {
         const parsed = this.parseSourceUrl(sourceUrl);
         if (!parsed) throw new Error("Unsupported playlist URL");
 
+        const tidalListener = await this.connectTidal(userId);
         const { name, tracks } = await this.fetchSourceTracks(
             parsed.source,
             parsed.id,
             userId,
+            tidalListener,
         );
 
         validateTrackBatch(tracks, MATCH_BATCH_CONCURRENCY);
         // Fetch local library for matching
         const localCandidates = await this.getLocalLibraryCandidates();
 
-        // Check Tidal auth
-        const hasTidalAuth = await this.checkTidalAuth(userId);
-
         const resolved = await this.resolveTracks(
             tracks,
             localCandidates,
-            userId,
-            hasTidalAuth,
+            tidalListener,
         );
 
         return buildPlaylistPreview(name, resolved);
@@ -617,8 +619,7 @@ class PlaylistImportService {
     private async resolveTracks(
         tracks: ImportTrackMeta[],
         localCandidates: LocalTrackCandidate[],
-        userId: string,
-        hasTidalAuth: boolean,
+        tidalListener: string | null,
     ): Promise<ResolvedTrack[]> {
         if (!tracks.length) return [];
         const { resolved, unresolved, duplicateLocalMatches } =
@@ -632,8 +633,12 @@ class PlaylistImportService {
             (item) => resolved[item.index].source === "unresolved",
         );
 
-        if (hasTidalAuth) {
-            await this.resolveWithTidal(userId, stillUnresolved, resolved);
+        if (tidalListener) {
+            await this.resolveWithTidal(
+                tidalListener,
+                stillUnresolved,
+                resolved,
+            );
         }
 
         const youtubeCandidates = stillUnresolved.filter(
@@ -909,14 +914,20 @@ class PlaylistImportService {
         );
     }
 
-    private async checkTidalAuth(userId: string): Promise<boolean> {
+    /** Open the session that serves this listener. Return its key, or null without TIDAL. */
+    private async connectTidal(userId: string): Promise<string | null> {
         try {
+            if (await isTidalShared()) {
+                const { openSharedTidalSession } =
+                    await import("./tidalCredentials");
+                return await openSharedTidalSession();
+            }
             const settings = await prisma.userSettings.findUnique({
                 where: { userId },
                 select: { tidalOAuthJson: true },
             });
             if (!settings?.tidalOAuthJson) {
-                return false;
+                return null;
             }
 
             const restored = await tidalStreamingService.restoreOAuth(
@@ -928,9 +939,9 @@ class PlaylistImportService {
                     "TIDAL credential restore failed, skipping TIDAL matching",
                 );
             }
-            return restored;
+            return restored ? userId : null;
         } catch {
-            return false;
+            return null;
         }
     }
 }

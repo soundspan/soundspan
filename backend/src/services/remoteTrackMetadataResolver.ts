@@ -158,7 +158,10 @@ async function resolveTidalMetadata(
     if (!tidalId) return resolved;
 
     const { tidalStreamingService } = await import("./tidalStreaming");
-    const detail = await tidalStreamingService.getTrack(lookup.userId, tidalId);
+    const { openTidalListener } = await import("./tidalCredentials");
+    const listener = await openTidalListener(lookup.userId);
+    if (!listener) return resolved;
+    const detail = await tidalStreamingService.getTrack(listener, tidalId);
     if (!detail) return resolved;
 
     if (!isPlaceholderValue("title", detail.title)) {

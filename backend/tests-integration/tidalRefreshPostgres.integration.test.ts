@@ -514,6 +514,66 @@ function testLateBrowse() {
     );
 }
 
+function testSharedAccount() {
+    async function shared() {
+        const account = await tidalService.getSharedAccount();
+        if (!account) throw new Error("Expected a shared account");
+        return account;
+    }
+    const renewed = {
+        access_token: "renewed",
+        user_id: original.userId,
+        country_code: "US",
+    };
+
+    it("stays off until an admin turns it on", async () => {
+        expect((await stored()).tidalStreamingUseInstanceAccount).toBe(false);
+    });
+
+    it("completes an older row with one refresh before sharing it", async () => {
+        await prisma.systemSettings.update({
+            where: { id: "default" },
+            data: {
+                tidalRefreshToken: original.refreshToken,
+                tidalUserId: null,
+            },
+        });
+        mockPost.mockResolvedValueOnce(reply);
+        const account = await shared();
+        expect(account.userId).toBe(original.userId);
+        expect(isV2Envelope(account.source.tidalRefreshToken)).toBe(true);
+        expect(mockPost).toHaveBeenCalledTimes(1);
+    });
+
+    it("saves a renewed token and keeps the sign-in envelope", async () => {
+        const account = await shared();
+        await tidalService.saveSharedRefresh(account, renewed);
+        const row = await stored();
+        expect(decrypt(row.tidalAccessToken ?? "")).toBe("renewed");
+        expect(row.tidalRefreshToken).toBe(account.source.tidalRefreshToken);
+    });
+
+    it.each([
+        ["a download", () => tidalService.refreshAccessToken(), "updated"],
+        [
+            "an admin sign-in",
+            () => tidalService.saveTokens(replacement),
+            replacement.accessToken,
+        ],
+    ])(
+        "does not overwrite a token that %s saved first",
+        async (_writer, save, token) => {
+            const account = await shared();
+            mockPost.mockResolvedValueOnce(reply);
+            await save();
+            await tidalService.saveSharedRefresh(account, renewed);
+            expect(decrypt((await stored()).tidalAccessToken ?? "")).toBe(
+                token,
+            );
+        },
+    );
+}
+
 describeWithPostgres("TIDAL refresh", () => {
     let admin: Client | undefined;
     beforeAll(async () => {
@@ -545,4 +605,5 @@ describeWithPostgres("TIDAL refresh", () => {
     describe("listener credential writes", testListenerWrites);
     describe("legacy listener credentials", testLegacyListenerCredentials);
     describe("personal browse results", testPersonalBrowse);
+    describe("shared account", testSharedAccount);
 });

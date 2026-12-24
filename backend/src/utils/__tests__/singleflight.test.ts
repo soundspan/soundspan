@@ -176,6 +176,29 @@ describe("cachedSingleflight", () => {
         expect(factory).toHaveBeenCalledTimes(2);
     });
 
+    it("does not cache a fill that was running when the value was cleared", async () => {
+        let finish!: (value: string) => void;
+        const factory = jest
+            .fn<Promise<string>, []>()
+            .mockImplementationOnce(
+                () =>
+                    new Promise((resolve) => {
+                        finish = resolve;
+                    }),
+            )
+            .mockResolvedValue("second");
+        const load = cachedSingleflight(factory, 1_000);
+
+        const stale = load();
+        load.clear();
+        await expect(load()).resolves.toBe("second");
+        finish("first");
+        await expect(stale).resolves.toBe("first");
+        await expect(load()).resolves.toBe("second");
+
+        expect(factory).toHaveBeenCalledTimes(2);
+    });
+
     it("can clear a settled cached value", async () => {
         const factory = jest
             .fn<Promise<string>, []>()

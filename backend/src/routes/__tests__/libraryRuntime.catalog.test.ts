@@ -78,6 +78,7 @@ import {
     mockPlayCreate,
     mockPlayFindMany,
     mockPlayGroupBy,
+    mockSystemSettingsFindUnique,
     mockTrackMappingFindMany,
     mockFederationPeerFindUnique,
     mockUserSettingsFindUnique,
@@ -3409,6 +3410,64 @@ describe("library catalog list runtime coverage", () => {
         expect(localTrack.tidalTrackId).toBeUndefined();
         expect(localTrack.filePath).toBeDefined();
     });
+
+    it.each([
+        [true, "tidal:987"],
+        [false, "yt:vid1"],
+    ])(
+        "prefers the TIDAL copy without a personal link only while the account is shared (%s)",
+        async (shared, preferred) => {
+            const likedAt = new Date("2026-03-01T12:00:00.000Z");
+            const copy = {
+                title: "Song",
+                artist: "Artist",
+                album: "Album",
+                duration: 200,
+                createdAt: likedAt,
+            };
+            mockLikedTrackCount.mockResolvedValueOnce(0);
+            mockRemoteLikedTrackCount.mockResolvedValueOnce(2);
+            mockUserSettingsFindUnique.mockResolvedValueOnce({
+                tidalOAuthJson: null,
+                ytMusicOAuthJson: "yt-token",
+            });
+            mockSystemSettingsFindUnique.mockResolvedValueOnce({
+                playbackSourceOrder: "library,peers,tidal,ytmusic",
+                tidalEnabled: true,
+                tidalStreamingUseInstanceAccount: shared,
+            });
+            mockLikedTrackFindMany.mockResolvedValueOnce([]);
+            mockRemoteLikedTrackFindMany.mockResolvedValueOnce([
+                {
+                    id: "lrt-yt",
+                    trackTidalId: null,
+                    trackYtMusicId: "yt-1",
+                    likedAt,
+                    trackTidal: null,
+                    trackYtMusic: { ...copy, id: "yt-1", videoId: "vid1" },
+                },
+                {
+                    id: "lrt-tidal",
+                    trackTidalId: "tt-1",
+                    trackYtMusicId: null,
+                    likedAt,
+                    trackTidal: { ...copy, id: "tt-1", tidalId: 987 },
+                    trackYtMusic: null,
+                },
+            ]);
+            mockTrackMappingFindMany.mockResolvedValueOnce([
+                { trackId: null, trackTidalId: "tt-1", trackYtMusicId: "yt-1" },
+            ]);
+            const res = createRes();
+            await likedPlaylistHandler(
+                { query: { limit: "10" }, user: { id: "user-1" } } as any,
+                res,
+            );
+            expect(res.body.tracks.map((track: any) => track.id)).toEqual([
+                preferred,
+            ]);
+        },
+    );
 
     it("merge-sorts local and remote liked tracks by likedAt descending", async () => {
         // Tests the cursor stability concern: interleaved local+remote timestamps

@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import {
     DeviceAuthLinkPanel,
     SettingsRow,
@@ -18,9 +19,20 @@ interface TidalStreamingCardProps {
     onUpdate: (updates: Partial<UserSettings>) => void;
 }
 
-/** Keep the pending device flow and confirmation specific to the active listener. */
+/**
+ * Keep the pending device flow and confirmation specific to the active listener.
+ * Render nothing while an admin shares the TIDAL account.
+ */
 export function TidalStreamingCard(props: TidalStreamingCardProps) {
     const connection = useTidalStatus();
+    const { sharedAccount } = connection;
+    // Wait for the first answer, then keep the last confirmed mode. A sign-in
+    // clears the status, and a failed recheck does not change the mode.
+    const [shared, setShared] = useState<boolean>();
+    const failed = sharedAccount === null;
+    const mode = sharedAccount ?? shared ?? (failed ? false : undefined);
+    if (mode !== shared) setShared(mode);
+    if (mode !== false) return null;
     return (
         <ListenerCard
             key={connection.userId}

@@ -7,6 +7,7 @@ import {
 } from "./streamInput";
 import { prisma } from "../../utils/db";
 import type { ResolvedSource } from "../listenTogetherResolution";
+import { SHARED_TIDAL_LISTENER, sharedTidalQuality } from "../tidalSharing";
 import type {
     UnifiedPlaylistItemRecord,
     UnifiedTrackTidalRecord,
@@ -107,16 +108,21 @@ async function openTidalStream(input: RemoteProviderStreamInput) {
         await import("../tidalCredentials");
     const { tidalStreamingService } = await import("../tidalStreaming");
     const closed = () => input.signal?.aborted === true;
+    // Mapped playback sends the Playback quality, which only the shared mode maps.
+    const quality = (listener: string) =>
+        listener === SHARED_TIDAL_LISTENER
+            ? sharedTidalQuality(input.quality)
+            : input.quality;
     return readTidalSession(
         input.userId,
         async () => !closed() && (await tidalAccess(closed)) === "ready",
-        async () =>
+        async (_current, _retired, listener) =>
             closed()
                 ? null
                 : tidalStreamingService.getStreamProxy(
-                      input.userId,
+                      listener,
                       id,
-                      input.quality,
+                      quality(listener),
                       input.range,
                       input.signal,
                   ),

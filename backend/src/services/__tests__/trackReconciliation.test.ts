@@ -9,6 +9,9 @@ const mockPrisma = {
     userSettings: {
         findMany: jest.fn(),
     },
+    systemSettings: {
+        findUnique: jest.fn(),
+    },
     trackTidal: {
         findMany: jest.fn(),
     },
@@ -52,7 +55,13 @@ jest.mock("../tidalStreaming", () => ({
     },
 }));
 
+const mockOpenSharedSession = jest.fn();
+jest.mock("../tidalCredentials", () => ({
+    openSharedTidalSession: mockOpenSharedSession,
+}));
+
 import { trackReconciliationService } from "../trackReconciliation";
+import { clearTidalSharingCache } from "../tidalSharing";
 import { trackMappingService } from "../trackMappingService";
 import { tidalStreamingService } from "../tidalStreaming";
 
@@ -68,6 +77,8 @@ describe("TrackReconciliationService", () => {
         mockPrisma.trackYtMusic.findMany.mockReset();
         mockPrisma.track.findMany.mockReset();
         mockPrisma.userSettings.findMany.mockReset();
+        mockPrisma.systemSettings.findUnique.mockReset();
+        clearTidalSharingCache();
         mockPrisma.$transaction.mockReset();
         // Default: empty local library
         mockPrisma.track.findMany.mockResolvedValue([]);
@@ -951,6 +962,38 @@ describe("TrackReconciliationService", () => {
                 tidalStreamingService.findMatchesForAlbum,
             ).not.toHaveBeenCalled();
         });
+
+        it.each([
+            ["shared-tidal-account", 1],
+            [null, 0],
+        ])(
+            "matches only through the shared account when its session is %s",
+            async (session, searches) => {
+                mockPrisma.systemSettings.findUnique.mockResolvedValue({
+                    tidalEnabled: true,
+                    tidalStreamingUseInstanceAccount: true,
+                });
+                mockOpenSharedSession.mockResolvedValueOnce(session);
+                mockPrisma.trackMapping.findMany.mockResolvedValueOnce([
+                    {
+                        id: "yt-only",
+                        trackYtMusicId: "yt-row",
+                        trackYtMusic: { title: "Song", artist: "Artist" },
+                    },
+                ]);
+                const findMatches =
+                    tidalStreamingService.findMatchesForAlbum as jest.Mock;
+                if (session) findMatches.mockResolvedValueOnce([null]);
+                await trackReconciliationService.reconcileYoutubeToTidal();
+                expect(findMatches).toHaveBeenCalledTimes(searches);
+                if (session)
+                    expect(findMatches).toHaveBeenCalledWith(
+                        session,
+                        expect.any(Array),
+                    );
+                expect(mockPrisma.userSettings.findMany).not.toHaveBeenCalled();
+            },
+        );
 
         it("upgrades YT-only mapping when TIDAL match is found", async () => {
             mockPrisma.trackMapping.findMany.mockResolvedValueOnce([

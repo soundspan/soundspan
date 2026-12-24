@@ -321,6 +321,10 @@ never feed Discover Weekly or another path that can acquire music.
 | `EnrichmentFailure` | Retry tracking for failed enrichment lookups                                               |
 | `Notification`      | User notification system                                                                   |
 
+`SystemSettings.tidalStreamingUseInstanceAccount` puts every user's TIDAL
+search, browse and streaming on the admin account. Rows in `UserSettings` keep
+their own credentials.
+
 `SystemSettings.federationInstanceId` and `SystemSettings.catalogEpoch` are
 nullable schema fields populated with UUIDs when federation identity is first
 needed. The instance ID remains stable. The epoch identifies the current host
@@ -407,7 +411,7 @@ invalidate both cache rows and files.
 PlaylistItem/Queue Item
   → trackId? → active Track.filePath where Track.removedAt is null (local file, best quality)
   → trackId? → active FEDERATED Track → consumer proxy → owning peer /api/federation/v1/stream/:remoteId
-  → trackTidalId? → TrackTidal.tidalId → tidal-streamer:8585/stream (if user has TIDAL OAuth)
+  → trackTidalId? → TrackTidal.tidalId → tidal-streamer:8585/stream (if the user has TIDAL OAuth or an admin shares the TIDAL account)
   → trackYtMusicId? → TrackYtMusic.videoId → ytmusic-streamer:8586/proxy (free tier or OAuth)
   → Removed local playlist item → retained as unplayable with reason track_removed
   → Other unplayable item (skipped)

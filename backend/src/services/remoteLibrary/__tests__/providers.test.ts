@@ -50,6 +50,22 @@ describe("remote library provider access", () => {
         });
     });
 
+    it.each([
+        [true, true],
+        [false, false],
+    ])(
+        "connects a listener without a link only while TIDAL is enabled and shared (%s)",
+        async (tidalEnabled, tidal) => {
+            mockFindUserSettings.mockResolvedValueOnce(null);
+            mockGetSystemSettings.mockResolvedValueOnce({
+                tidalEnabled,
+                tidalStreamingUseInstanceAccount: true,
+            });
+            const access = await loadRemoteLibraryAccess("user-1");
+            expect(access.providers.tidal).toBe(tidal);
+        },
+    );
+
     it("allows enabled YouTube Music through its public playback path", async () => {
         mockFindUserSettings.mockResolvedValueOnce({
             tidalOAuthJson: null,

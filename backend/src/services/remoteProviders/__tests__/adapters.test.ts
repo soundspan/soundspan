@@ -1,9 +1,13 @@
 jest.mock("../../tidalCredentials", () => ({
     readTidalSession: (
-        _userId: string,
+        userId: string,
         _ready: unknown,
-        load: () => Promise<unknown>,
-    ) => load(),
+        load: (
+            current: () => boolean,
+            retired: AbortSignal,
+            listener: string,
+        ) => Promise<unknown>,
+    ) => load(() => true, new AbortController().signal, userId),
 }));
 jest.mock("../../youtubeMusicCredentials", () => ({
     readYtPlayback: (
@@ -80,6 +84,29 @@ describe("remote provider adapter table", () => {
                 }),
             ).rejects.toThrow("youtubeVideoId");
             expect(mockYoutubeStream).not.toHaveBeenCalled();
+        },
+    );
+
+    it.each([
+        ["shared-tidal-account", "original", "LOSSLESS"],
+        ["shared-tidal-account", "medium", "HIGH"],
+        ["user-1", "original", "original"],
+    ])(
+        "streams a mapped song for %s at %s as %s",
+        async (listener, quality, tier) => {
+            mockTidalStream.mockResolvedValueOnce(null);
+            await remoteProviderAdapters.tidal.streamTrack({
+                userId: listener,
+                tidalTrackId: 42,
+                quality,
+            });
+            expect(mockTidalStream).toHaveBeenCalledWith(
+                listener,
+                42,
+                tier,
+                undefined,
+                undefined,
+            );
         },
     );
 

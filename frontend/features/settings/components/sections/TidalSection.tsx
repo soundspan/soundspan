@@ -6,6 +6,7 @@ import {
     SettingsInput,
     SettingsSelect,
     SettingsToggle,
+    InfoTooltip,
     IntegrationCard,
 } from "../ui";
 import { SystemSettings } from "../../types";
@@ -18,6 +19,7 @@ import {
     Music2,
 } from "lucide-react";
 import { InlineStatus } from "@/components/ui/InlineStatus";
+import { useRefreshTidalStatus } from "@/hooks/useTidalStatus";
 import { api } from "@/lib/api";
 import { useProviderDeviceAuth } from "../../hooks/useProviderDeviceAuth";
 import { tidalQualityOptions } from "./tidalQuality";
@@ -51,7 +53,8 @@ function adminConnection(result: AdminResult) {
     return { userId: result.user_id, countryCode: result.country_code, name };
 }
 
-function useDownloadAuth(onUpdate: TidalCardProps["onUpdate"]) {
+function useDownloadAuth({ settings, onUpdate }: PreferencesProps) {
+    const refreshTidalStatus = useRefreshTidalStatus();
     const [message, setMessage] = useState("");
     const confirmed = useRef<ReturnType<typeof adminConnection>>(null);
     const flow = useProviderDeviceAuth("tidal", {
@@ -74,6 +77,8 @@ function useDownloadAuth(onUpdate: TidalCardProps["onUpdate"]) {
                 tidalUserId: account.userId,
                 tidalCountryCode: account.countryCode,
             });
+            // The server already uses the new account. Drop the old one's pages.
+            if (settings.tidalStreamingUseInstanceAccount) refreshTidalStatus();
         },
         expiredMessage: "Device code expired. Please try again.",
     });
@@ -161,7 +166,7 @@ function AuthMessage({ flow, message: authMessage }: AdminAuth) {
 
 function DownloadAccount({ settings, onUpdate }: PreferencesProps) {
     const isAuthenticated = settings.tidalEnabled && settings.tidalConnected;
-    const auth = useDownloadAuth(onUpdate);
+    const auth = useDownloadAuth({ settings, onUpdate });
     return (
         <SettingsRow
             label="TIDAL Account"
@@ -194,6 +199,38 @@ function DownloadAccount({ settings, onUpdate }: PreferencesProps) {
                 />
                 <AuthMessage {...auth} />
             </div>
+        </SettingsRow>
+    );
+}
+
+const sharingHelp =
+    "Everyone searches, browses and streams TIDAL as this account. All users see its mixes and recommendations, and what they play may change its TIDAL history and recommendations. Many streams at once may fail or put the account at risk. You are responsible for following TIDAL's terms.";
+
+function ShareAccount({
+    settings,
+    onUpdate,
+    isAuthenticated,
+}: PreferencesProps & { isAuthenticated: boolean }) {
+    const shared = settings.tidalStreamingUseInstanceAccount === true;
+    return (
+        <SettingsRow
+            label="Share TIDAL streaming with all users"
+            labelExtra={<InfoTooltip text={sharingHelp} />}
+            htmlFor="tidal-share-streaming"
+            description={
+                isAuthenticated || shared
+                    ? "Users stream through this account. Their own TIDAL settings are hidden, and their TIDAL links are paused."
+                    : "Connect the TIDAL account first."
+            }
+        >
+            <SettingsToggle
+                id="tidal-share-streaming"
+                checked={shared}
+                disabled={!isAuthenticated && !shared}
+                onChange={(checked) =>
+                    onUpdate({ tidalStreamingUseInstanceAccount: checked })
+                }
+            />
         </SettingsRow>
     );
 }
@@ -454,6 +491,11 @@ export function TidalCard({
             {settings.tidalEnabled && (
                 <div className="space-y-1">
                     <DownloadAccount settings={settings} onUpdate={onUpdate} />
+                    <ShareAccount
+                        settings={settings}
+                        isAuthenticated={isAuthenticated}
+                        onUpdate={onUpdate}
+                    />
                     <DownloadPreferences
                         settings={settings}
                         onUpdate={onUpdate}

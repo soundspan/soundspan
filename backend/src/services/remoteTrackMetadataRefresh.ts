@@ -6,6 +6,7 @@
 
 import { prisma } from "../utils/db";
 import { logger } from "../utils/logger";
+import { isTidalShared } from "./tidalSharing";
 import { tidalStreamingService } from "./tidalStreaming";
 import { ytMusicService } from "./youtubeMusic";
 
@@ -79,6 +80,54 @@ function dedupeUserIds(userIds: Array<string | null | undefined>): string[] {
     );
 }
 
+/** List the sessions that can read TIDAL metadata. The shared account replaces personal links. */
+async function loadTidalListeners(): Promise<string[]> {
+    if (await isTidalShared()) {
+        const { openSharedTidalSession } = await import("./tidalCredentials");
+        return dedupeUserIds([await openSharedTidalSession()]);
+    }
+    const linked = await prisma.userSettings.findMany({
+        where: { tidalOAuthJson: { not: null } },
+        select: { userId: true },
+    });
+    return dedupeUserIds(linked.map((user) => user.userId));
+}
+
+/** Refetch one YouTube Music row. Report whether real metadata was saved. */
+async function refreshYtRow(row: {
+    id: string;
+    videoId: string;
+}): Promise<boolean> {
+    try {
+        const song = await ytMusicService.getSong("__public__", row.videoId);
+        const ytUpdateData: Record<string, string | number> = {};
+        if (isRealValue(song?.title)) ytUpdateData.title = song.title;
+        if (isRealValue(song?.artist)) ytUpdateData.artist = song.artist;
+        if (isRealValue(song?.album)) ytUpdateData.album = song.album;
+        if (song?.duration && song.duration > 0)
+            ytUpdateData.duration = song.duration;
+
+        if (Object.keys(ytUpdateData).length > 0) {
+            await prisma.trackYtMusic.update({
+                where: { id: row.id },
+                data: ytUpdateData,
+            });
+            log.debug(
+                `Refreshed TrackYtMusic id=${row.id}: updated fields [${Object.keys(ytUpdateData).join(", ")}]`,
+            );
+            return true;
+        } else {
+            log.debug(
+                `TrackYtMusic id=${row.id}: API returned no real metadata`,
+            );
+            return false;
+        }
+    } catch (err) {
+        log.warn(`Failed to refresh TrackYtMusic id=${row.id}`, err);
+        return false;
+    }
+}
+
 class RemoteTrackMetadataRefreshService {
     /**
      * Find remote provider rows with placeholder metadata and re-fetch from provider APIs.
@@ -119,13 +168,7 @@ class RemoteTrackMetadataRefreshService {
 
         // Refresh Tidal rows
         if (unknownTidal.length > 0) {
-            const tidalUsers = await prisma.userSettings.findMany({
-                where: { tidalOAuthJson: { not: null } },
-                select: { userId: true },
-            });
-            const tidalUserIds = dedupeUserIds(
-                tidalUsers.map((user) => user.userId),
-            );
+            const tidalUserIds = await loadTidalListeners();
             const tidalUserIdSet = new Set(tidalUserIds);
             let preferredTidalUserId: string | null = null;
 
@@ -211,43 +254,8 @@ class RemoteTrackMetadataRefreshService {
                 `Refreshing ${unknownYt.length} YT Music rows via __public__ metadata lookup`,
             );
             for (const row of unknownYt) {
-                try {
-                    const song = await ytMusicService.getSong(
-                        "__public__",
-                        row.videoId,
-                    );
-                    const ytUpdateData: Record<string, string | number> = {};
-                    if (isRealValue(song?.title))
-                        ytUpdateData.title = song.title;
-                    if (isRealValue(song?.artist))
-                        ytUpdateData.artist = song.artist;
-                    if (isRealValue(song?.album))
-                        ytUpdateData.album = song.album;
-                    if (song?.duration && song.duration > 0)
-                        ytUpdateData.duration = song.duration;
-
-                    if (Object.keys(ytUpdateData).length > 0) {
-                        await prisma.trackYtMusic.update({
-                            where: { id: row.id },
-                            data: ytUpdateData,
-                        });
-                        log.debug(
-                            `Refreshed TrackYtMusic id=${row.id}: updated fields [${Object.keys(ytUpdateData).join(", ")}]`,
-                        );
-                        updated++;
-                    } else {
-                        log.debug(
-                            `TrackYtMusic id=${row.id}: API returned no real metadata`,
-                        );
-                        failed++;
-                    }
-                } catch (err) {
-                    log.warn(
-                        `Failed to refresh TrackYtMusic id=${row.id}`,
-                        err,
-                    );
-                    failed++;
-                }
+                if (await refreshYtRow(row)) updated++;
+                else failed++;
             }
         }
 

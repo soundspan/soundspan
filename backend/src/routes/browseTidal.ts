@@ -1,6 +1,7 @@
 import type { Request, RequestHandler, Response } from "express";
 import type { z } from "zod";
 import { asyncHandler } from "../middleware/asyncHandler";
+import { openTidalListener } from "../services/tidalCredentials";
 import { hasTidalStatus } from "../services/tidalDeviceAuth";
 import { tidalStreamingService as tidal } from "../services/tidalStreaming";
 import {
@@ -121,9 +122,8 @@ function selection(kind: Kind, req: Request): Selection | { error: string } {
 
 function readPage(
     kind: Kind,
-    userId: string,
     target: Selection,
-    { scope, quality }: Context,
+    { listener: userId, scope, quality }: Context,
 ) {
     const page: Page = pages[kind];
     const key = [scope, quality, kind, target.id, target.limit ?? "all"];
@@ -175,8 +175,10 @@ export function tidalBrowse(kind: Kind): RequestHandler {
                     403,
                     "TIDAL integration is not enabled or not available",
                 );
+            const listener = await openTidalListener(userId);
+            if (!listener) throw new TidalBrowseSessionError(403);
             const context = await tidal
-                .getBrowseContext(userId)
+                .getBrowseContext(userId, listener)
                 .catch((error: unknown) => {
                     if (
                         error instanceof BrowseCacheBusy ||
@@ -190,7 +192,7 @@ export function tidalBrowse(kind: Kind): RequestHandler {
             const target = selection(kind, req);
             if ("error" in target)
                 return sendRouteError(res, 400, target.error);
-            const data = await readPage(kind, userId, target, context);
+            const data = await readPage(kind, target, context);
             return res.json({ ...data, source: "tidal" });
         } catch (error) {
             return failure(res, kind, error);

@@ -20,10 +20,14 @@ const device = {
 
 const calls: number[] = [];
 let session = 0;
+let refreshes = 0;
+let sharedAccount: boolean | null | undefined = false;
 let reply: unknown;
 let poll: () => Promise<unknown>;
 beforeEach(() => {
     calls.length = 0;
+    refreshes = 0;
+    sharedAccount = false;
     reply = device;
     poll = async () => ({ status: "pending", slowDown: true });
 });
@@ -54,8 +58,11 @@ mock.module("@/hooks/useTidalStatus", {
             userId: "user",
             isStatusResolved: true,
             available: false,
+            sharedAccount,
         }),
-        useRefreshTidalStatus: () => () => {},
+        useRefreshTidalStatus: () => () => {
+            refreshes++;
+        },
     },
 });
 
@@ -65,6 +72,7 @@ async function card(
     flow: Flow,
     update: (fields: Partial<SystemSettings>) => void,
     enabled = true,
+    shared = false,
 ) {
     if (flow === "admin") {
         const { TidalCard } =
@@ -76,6 +84,7 @@ async function card(
                 tidalQuality: "HIGH",
                 tidalCountryCode: "US",
                 tidalFileTemplate: "template",
+                tidalStreamingUseInstanceAccount: shared,
             } as SystemSettings,
             onTest: async () => ({ success: true }),
             isTesting: false,
@@ -106,11 +115,12 @@ async function mount(
     t: TestContext,
     flow: Flow,
     copy: () => Promise<void> = async () => undefined,
+    shared = false,
 ) {
     const { createRoot } = await import("react-dom/client");
     const updates: Partial<SystemSettings>[] = [];
     const update = (fields: Partial<SystemSettings>) => updates.push(fields);
-    const element = await card(flow, update);
+    const element = await card(flow, update, true, shared);
     const node = document.createElement("div");
     const root = createRoot(node);
     t.after(async () => {
@@ -137,6 +147,113 @@ async function mount(
         React.act(async () => root.render(await card(flow, update, false)));
     return { node, updates, advance, open, disable };
 }
+
+async function render(t: TestContext, element: React.ReactElement) {
+    const { createRoot } = await import("react-dom/client");
+    const node = document.createElement("div");
+    const root = createRoot(node);
+    t.after(async () => {
+        await React.act(async () => root.unmount());
+    });
+    await React.act(async () => root.render(element));
+    return node;
+}
+
+test("the listener card is hidden while an admin shares the account", async (t) => {
+    const visible = await render(t, await card("listener", () => {}));
+    assert.match(visible.textContent ?? "", /TIDAL/);
+    sharedAccount = true;
+    const hidden = await render(t, await card("listener", () => {}));
+    assert.equal(hidden.textContent, "");
+});
+
+test("the listener card waits for the first status and then stays through a recheck", async (t) => {
+    const { createRoot } = await import("react-dom/client");
+    const node = document.createElement("div");
+    const root = createRoot(node);
+    t.after(async () => {
+        await React.act(async () => root.unmount());
+    });
+    const show = async () => {
+        const element = await card("listener", () => {});
+        await React.act(async () => root.render(element));
+        return node.textContent !== "";
+    };
+    const steps = [
+        ["before the first answer", undefined, false],
+        ["for a personal link", false, true],
+        ["during a recheck", undefined, true],
+        ["after a failed recheck", null, true],
+        ["once shared", true, false],
+        ["during a recheck while shared", undefined, false],
+        ["after a failed recheck while shared", null, false],
+        ["when sharing ends", false, true],
+    ] as const;
+    for (const [step, mode, visible] of steps) {
+        sharedAccount = mode;
+        assert.equal(await show(), visible, step);
+    }
+});
+
+test("the listener card reports a failed first check", async (t) => {
+    sharedAccount = null;
+    const node = await render(t, await card("listener", () => {}));
+    assert.match(node.textContent ?? "", /TIDAL/);
+});
+
+async function sharingToggle(
+    t: TestContext,
+    settings: Partial<SystemSettings>,
+) {
+    const { TidalCard } =
+        await import("../../features/settings/components/sections/TidalSection");
+    const updates: Partial<SystemSettings>[] = [];
+    const node = await render(
+        t,
+        React.createElement(TidalCard, {
+            settings: { tidalEnabled: true, ...settings } as SystemSettings,
+            onTest: async () => ({ success: true }),
+            isTesting: false,
+            onUpdate: (fields) => updates.push(fields),
+        }),
+    );
+    const input = node.querySelector<HTMLInputElement>(
+        "#tidal-share-streaming",
+    );
+    assert.ok(input);
+    return { node, input, updates };
+}
+
+test("an admin shares a connected account after reading what it affects", async (t) => {
+    const { node, input, updates } = await sharingToggle(t, {
+        tidalConnected: true,
+    });
+    assert.equal(input.checked, false);
+    assert.equal(input.disabled, false);
+    const help = node.querySelector<HTMLButtonElement>(
+        'button[aria-label="More info"]',
+    );
+    assert.ok(help);
+    await React.act(async () => help.click());
+    assert.match(node.textContent ?? "", /mixes and recommendations/);
+    assert.match(node.textContent ?? "", /history/);
+    await React.act(async () => input.click());
+    assert.deepEqual(updates, [{ tidalStreamingUseInstanceAccount: true }]);
+});
+
+test("sharing needs a connected account but can always be turned off", async (t) => {
+    const missing = await sharingToggle(t, { tidalConnected: false });
+    assert.equal(missing.input.disabled, true);
+    const lost = await sharingToggle(t, {
+        tidalConnected: false,
+        tidalStreamingUseInstanceAccount: true,
+    });
+    assert.equal(lost.input.disabled, false);
+    await React.act(async () => lost.input.click());
+    assert.deepEqual(lost.updates, [
+        { tidalStreamingUseInstanceAccount: false },
+    ]);
+});
 
 for (const flow of ["listener", "admin"] as const) {
     test(
@@ -232,6 +349,19 @@ for (const phase of ["waiting", "in flight"]) {
             assert.doesNotMatch(node.textContent ?? "", /Authenticated as/);
         },
     );
+}
+
+for (const shared of [true, false]) {
+    test(`a new admin sign-in drops cached TIDAL pages only while shared (${shared})`, async (t) => {
+        poll = async () => ({
+            success: true,
+            user_id: "42",
+            country_code: "US",
+        });
+        const { advance } = await mount(t, "admin", undefined, shared);
+        await advance(1_000);
+        assert.equal(refreshes, shared ? 1 : 0);
+    });
 }
 
 test("an invalid admin confirmation cannot update download credentials", async (t) => {

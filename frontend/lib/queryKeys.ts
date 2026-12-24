@@ -121,8 +121,10 @@ export const queryKeys = {
     browseTidalGenres: () => ["browse", "tidal", "genres"] as const,
     browseTidalMoods: () => ["browse", "tidal", "moods"] as const,
     browseTidalMixes: () => ["browse", "tidal", "mixes"] as const,
-    personalBrowse: (page: BrowsePage, scope: { userId: string } | null) =>
-        [...page, scope] as const,
+    personalBrowse: (
+        page: BrowsePage,
+        scope: { userId: string; shared?: boolean } | null,
+    ) => [...page, scope] as const,
 
     // Prefix keys for whole-domain invalidation of the parameterized entries
     libraryArtistsAll: () => ["library", "artists"] as const,

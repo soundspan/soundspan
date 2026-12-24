@@ -1,0 +1,136 @@
+import assert from "node:assert/strict";
+import { after, beforeEach, mock, test, type TestContext } from "node:test";
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import React from "react";
+import type { useSystemSettings } from "../../features/settings/hooks/useSystemSettings";
+import type { SystemSettings } from "../../features/settings/types";
+
+GlobalRegistrator.register({ url: "http://localhost/admin" });
+Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
+after(() => GlobalRegistrator.unregister());
+
+const user = { id: "admin", role: "admin" };
+const refresh = mock.fn();
+const sent: object[] = [];
+let saveSystem: () => Promise<unknown>;
+let saveCache: () => Promise<unknown>;
+const saved = {
+    tidalEnabled: true,
+    tidalStreamingUseInstanceAccount: false,
+    showVersion: false,
+};
+mock.module("@/lib/auth-context", {
+    exports: { useAuth: () => ({ isAuthenticated: true, user }) },
+});
+mock.module("@/lib/logger", {
+    exports: { createFrontendLogger: () => ({ error: () => {} }) },
+});
+mock.module("@/hooks/useTidalStatus", {
+    exports: { useRefreshTidalStatus: () => refresh },
+});
+mock.module("@/lib/api", {
+    exports: {
+        api: {
+            getSystemSettings: async () => saved,
+            getSettings: async () => ({ maxCacheSizeMb: 1 }),
+            updateSystemSettings: (settings: object) => {
+                sent.push(settings);
+                return saveSystem();
+            },
+            updateSettings: () => saveCache(),
+        },
+    },
+});
+
+type Form = ReturnType<typeof useSystemSettings>;
+
+async function mount(t: TestContext) {
+    const { createRoot } = await import("react-dom/client");
+    const { useSystemSettings } =
+        await import("../../features/settings/hooks/useSystemSettings");
+    let form!: Form;
+    function Probe() {
+        const current = useSystemSettings();
+        React.useEffect(() => {
+            form = current;
+        });
+        return null;
+    }
+    const root = createRoot(document.createElement("div"));
+    t.after(() => React.act(async () => root.unmount()));
+    await React.act(async () => root.render(React.createElement(Probe)));
+    return {
+        edit: (changes: Partial<SystemSettings>) =>
+            React.act(async () => form.updateSystemSettings(changes)),
+        save: async () => {
+            let failed = false;
+            await React.act(async () => {
+                assert.ok(form.systemSettings);
+                await form
+                    .saveSystemSettings(form.systemSettings)
+                    .catch(() => (failed = true));
+            });
+            return !failed;
+        },
+    };
+}
+
+const sharing = "tidalStreamingUseInstanceAccount";
+const lastSent = () => Reflect.get(sent[sent.length - 1], sharing);
+beforeEach(() => {
+    sent.length = 0;
+    refresh.mock.resetCalls();
+    saveSystem = async () => ({});
+    saveCache = async () => ({});
+});
+
+test("a save leaves the sharing mode out unless this admin edited it", async (t) => {
+    const { edit, save } = await mount(t);
+    await edit({ showVersion: true });
+    assert.equal(await save(), true);
+    assert.equal(sharing in sent[0], false);
+    assert.equal(refresh.mock.callCount(), 0);
+
+    await edit({ [sharing]: true });
+    assert.equal(await save(), true);
+    assert.equal(lastSent(), true);
+    assert.equal(refresh.mock.callCount(), 1);
+
+    await edit({ showVersion: false });
+    assert.equal(await save(), true);
+    assert.equal(sharing in sent[2], false);
+});
+
+test("an edit made while a save runs is sent by the next save", async (t) => {
+    const { edit, save } = await mount(t);
+    const pending = Promise.withResolvers<void>();
+    saveSystem = () => pending.promise;
+    await edit({ [sharing]: true });
+    const first = save();
+    await edit({ [sharing]: false });
+    pending.resolve();
+    assert.equal(await first, true);
+    saveSystem = async () => ({});
+    assert.equal(await save(), true);
+    assert.equal(lastSent(), false);
+});
+
+for (const request of ["system", "cache"]) {
+    test(`an admin can turn sharing off after the ${request} request fails`, async (t) => {
+        const { edit, save } = await mount(t);
+        const lost = async () => {
+            throw new Error("timeout");
+        };
+        if (request === "system") saveSystem = lost;
+        else saveCache = lost;
+        await edit({ [sharing]: true });
+        assert.equal(await save(), false);
+        assert.equal(lastSent(), true);
+
+        saveSystem = saveCache = async () => ({});
+        await edit({ [sharing]: false });
+        assert.equal(await save(), true);
+        assert.equal(lastSent(), false);
+        assert.ok(refresh.mock.callCount() > 0);
+    });
+}
