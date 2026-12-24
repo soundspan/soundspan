@@ -76,9 +76,9 @@ async function createPlayer() {
             typeof value === "function" ? value(state.currentAudiobook) : value;
     };
     let callbacks: ReturnType<typeof useProgressSaveCallbacks>;
-    let saveProgress: ReturnType<typeof useProgressWriter>;
+    let saveProgress: ReturnType<typeof useProgressWriter>[0];
     function Probe() {
-        saveProgress = useProgressWriter(
+        [saveProgress] = useProgressWriter(
             {
                 ...state,
                 setCurrentAudiobook,

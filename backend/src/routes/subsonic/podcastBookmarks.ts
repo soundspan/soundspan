@@ -201,8 +201,8 @@ export async function recordEpisodeListens(
     userId: string,
     episodes: EpisodeScrobbles,
 ): Promise<void> {
-    for (const { episodeId, kind } of episodes) {
-        if (kind !== "scrobble") continue;
-        await recordEpisodeListen(listenerEpisode(userId, episodeId));
-    }
+    const submitted = episodes.filter(({ kind }) => kind === "scrobble");
+    // A repeated episode needs only one transaction.
+    for (const id of new Set(submitted.map(({ episodeId }) => episodeId)))
+        await recordEpisodeListen(listenerEpisode(userId, id));
 }

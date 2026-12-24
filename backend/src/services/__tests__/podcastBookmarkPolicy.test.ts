@@ -179,3 +179,31 @@ describe("decideSubmittedListen", () => {
         expect(decideSubmittedListen(state(stored, 0))).toEqual(none);
     });
 });
+
+describe("a finish line that floating point misses", () => {
+    const duration = 1_804;
+    const complete = { ...finished, currentTime: duration, duration };
+    const at = (position: number, change = {}) =>
+        state({ currentTime: position, duration, ...change }, duration);
+
+    it("lies on a whole millisecond", () => {
+        expect(finishLine(duration)).toBe(1_515.36);
+    });
+
+    it.each([
+        ["one millisecond before", 1_515.359, false],
+        ["exactly on", 1_515.36, true],
+        ["one millisecond after", 1_515.361, true],
+    ])("decides a position %s the line", (_label, position, reached) => {
+        expect(decideSubmittedListen(at(position))).toEqual(
+            reached ? complete : none,
+        );
+        expect(decideBookmarkDelete(at(position))).toEqual(
+            reached ? complete : { kind: "clear" },
+        );
+        const done = at(duration, { isFinished: true, ago: 10_000 });
+        expect(decideBookmarkSave(done, position)).toEqual(
+            reached ? none : saved(position, duration),
+        );
+    });
+});

@@ -1176,6 +1176,67 @@ test("a paused local selection cannot overwrite the newer server intent during s
     assert.ok(api.savePlaybackState.mock.callCount() > 0);
 });
 
+for (const { from, isFinished, currentTime, startAt } of [
+    { from: "server", isFinished: true, currentTime: 1800, startAt: 0 },
+    { from: "server", isFinished: false, currentTime: 700, startAt: 700 },
+    { from: "browser", isFinished: true, currentTime: 1800, startAt: 0 },
+    { from: "browser", isFinished: false, currentTime: 700, startAt: 700 },
+]) {
+    const kind = isFinished ? "a finished" : "an unfinished";
+    test(`${kind} episode restored from the ${from} loads at ${startAt}`, async () => {
+        const episode = {
+            title: "Episode",
+            duration: 1800,
+            coverUrl: null,
+            progress: { currentTime, progress: 50, isFinished },
+        };
+        const podcastId = "show:episode";
+        if (from === "server") {
+            api.getPlaybackState.mock.mockImplementation(async () => ({
+                playbackType: "podcast",
+                podcastId,
+                currentTime,
+            }));
+        } else {
+            const keys = createPlaybackStorageKeys("one");
+            assert.ok(keys.PLAYBACK_TYPE && keys.CURRENT_PODCAST);
+            localStorage.setItem(keys.PLAYBACK_TYPE.current, "podcast");
+            localStorage.setItem(
+                keys.CURRENT_PODCAST.current,
+                JSON.stringify({
+                    ...episode,
+                    id: podcastId,
+                    podcastTitle: "Show",
+                    progress: { currentTime: 60, progress: 3 },
+                }),
+            );
+        }
+        api.getPodcast.mock.mockImplementation(async () => ({
+            title: "Show",
+            coverUrl: null,
+            episodes: [{ ...episode, id: "episode" }],
+        }));
+        await player.open("one");
+        // The next page load starts from the selection that this one stored.
+        await player.unmount();
+        player = await createPlayer();
+        api.getPlaybackState.mock.mockImplementation(async () => null);
+        api.getPodcast.mock.mockImplementation(async () => null);
+        await player.open("one");
+
+        const { selectPlaybackLoadSource } =
+            await import("../../components/player/playbackLoadSource");
+        const urls = { getPodcastEpisodeStreamUrl: () => "/episode" };
+        const source = selectPlaybackLoadSource(
+            player.read().state,
+            urls as unknown as Parameters<typeof selectPlaybackLoadSource>[1],
+            false,
+            0,
+        );
+        assert.equal(source?.startTime, startAt);
+    });
+}
+
 test("a spoken progress refresh can complete before a matching server play intent", async () => {
     const keys = createPlaybackStorageKeys("one");
     const book = {

@@ -86,7 +86,10 @@ function createWriter(saved: (save: ProgressSave) => void) {
     });
 }
 
-/** Share one writer across the account's controls, seeks and engine events. */
+/**
+ * Share one writer across the account's controls, seeks and engine events.
+ * Returns the submit function and one that reports a change by another device.
+ */
 export function useProgressWriter(state: BookState, clock: PlaybackClock) {
     const latest = useLatestRef({ state, clock });
     const saved = useCallback(
@@ -106,7 +109,7 @@ export function useProgressWriter(state: BookState, clock: PlaybackClock) {
             writer.current = null;
         };
     }, [saved]);
-    return useCallback(
+    const submit = useCallback(
         (save: ProgressSave) => {
             if (disposed.current) return Promise.resolve(false);
             writer.current ??= createWriter(saved);
@@ -114,4 +117,10 @@ export function useProgressWriter(state: BookState, clock: PlaybackClock) {
         },
         [saved],
     );
+    const noteRemote = useCallback(
+        (item: Pick<ProgressSave, "kind" | "id">) =>
+            writer.current?.noteRemoteChange(item),
+        [],
+    );
+    return [submit, noteRemote] as const;
 }
