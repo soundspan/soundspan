@@ -799,10 +799,18 @@ describe("config module access and server defaults", () => {
 });
 
 describe("config module credentials and integrations", () => {
-    it("falls back to SESSION_SECRET when JWT_SECRET is absent", async () => {
-        const fallback = await loadConfigModule({ JWT_SECRET: undefined });
-        expect(fallback.config.jwtSecret).toBe(requiredEnv().SESSION_SECRET);
-    });
+    it.each([
+        ["absent", undefined],
+        ["empty, as Compose passes an unset variable", ""],
+    ])(
+        "falls back to SESSION_SECRET when JWT_SECRET is %s",
+        async (_, value) => {
+            const fallback = await loadConfigModule({ JWT_SECRET: value });
+            expect(fallback.config.jwtSecret).toBe(
+                requiredEnv().SESSION_SECRET,
+            );
+        },
+    );
 
     it("rejects JWT_SECRET values shorter than 32 characters", async () => {
         const exitSpy = jest.spyOn(process, "exit").mockImplementation(((
