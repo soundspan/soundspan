@@ -552,6 +552,30 @@ describe("shared TIDAL account", () => {
         expect(sessions.get(SHARED)).toBe(newer);
     });
 
+    it("uses the session of another process that restores at the same time", async () => {
+        mockSidecar.post.mockImplementationOnce(async (url, body) => {
+            // The API and the worker both found no session. The later one wins.
+            await sidecarPost(url, body);
+            throw Object.assign(new Error("TIDAL session changed"), {
+                response: { status: 409, data: {} },
+            });
+        });
+        expect((await as("guest").status()).body.authenticated).toBe(true);
+        expect(restores).toHaveLength(1);
+    });
+
+    it("replaces a session that opened with an outdated country", async () => {
+        mockSidecar.post.mockImplementationOnce(async (url, body) => {
+            mockRows.system.tidalCountryCode = "CA";
+            return sidecarPost(url, body);
+        });
+        expect((await as("guest").status()).body.authenticated).toBe(true);
+        expect(restores.map(({ body }) => body.country_code)).toEqual([
+            "US",
+            "CA",
+        ]);
+    });
+
     it("stops after two restores when the sign-in keeps changing", async () => {
         let account = 0;
         mockSidecar.post.mockImplementation(async (url, body) => {
@@ -575,21 +599,22 @@ describe("shared TIDAL account", () => {
     });
 
     it.each([
-        ["a download renewed the same sign-in", false, true],
-        ["an admin signed in again", true, true],
+        ["a download renewed the same sign-in", false, 1],
+        ["an admin signed in again", true, 2],
     ])(
         "handles a renewal that loses the race because %s",
-        async (_reason, relinked, authenticated) => {
+        async (_reason, relinked, attempts) => {
             refreshedToken = "renewed-access";
-            mockSidecar.post.mockImplementation(async (url, body) => {
+            mockSidecar.post.mockImplementationOnce(async (url, body) => {
                 const reply = await sidecarPost(url, body);
-                if (!url.startsWith("/user/auth/restore")) return reply;
+                refreshedToken = null;
                 if (relinked) signInAdmin({ access: "newest-access" });
                 else mockRows.system.tidalAccessToken = encrypt("by-download");
                 return reply;
             });
             const { body } = await as("guest").status();
-            expect(body.authenticated).toBe(authenticated);
+            expect(body.authenticated).toBe(true);
+            expect(restores).toHaveLength(attempts);
             expect(mockRows.system.tidalAccessToken).toContain(
                 Buffer.from(
                     relinked ? "newest-access" : "by-download",

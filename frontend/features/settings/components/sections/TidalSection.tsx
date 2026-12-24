@@ -19,6 +19,7 @@ import {
     Music2,
 } from "lucide-react";
 import { InlineStatus } from "@/components/ui/InlineStatus";
+import { useRefreshTidalStatus } from "@/hooks/useTidalStatus";
 import { api } from "@/lib/api";
 import { useProviderDeviceAuth } from "../../hooks/useProviderDeviceAuth";
 import { tidalQualityOptions } from "./tidalQuality";
@@ -52,7 +53,8 @@ function adminConnection(result: AdminResult) {
     return { userId: result.user_id, countryCode: result.country_code, name };
 }
 
-function useDownloadAuth(onUpdate: TidalCardProps["onUpdate"]) {
+function useDownloadAuth({ settings, onUpdate }: PreferencesProps) {
+    const refreshTidalStatus = useRefreshTidalStatus();
     const [message, setMessage] = useState("");
     const confirmed = useRef<ReturnType<typeof adminConnection>>(null);
     const flow = useProviderDeviceAuth("tidal", {
@@ -75,6 +77,8 @@ function useDownloadAuth(onUpdate: TidalCardProps["onUpdate"]) {
                 tidalUserId: account.userId,
                 tidalCountryCode: account.countryCode,
             });
+            // The server already uses the new account. Drop the old one's pages.
+            if (settings.tidalStreamingUseInstanceAccount) refreshTidalStatus();
         },
         expiredMessage: "Device code expired. Please try again.",
     });
@@ -162,7 +166,7 @@ function AuthMessage({ flow, message: authMessage }: AdminAuth) {
 
 function DownloadAccount({ settings, onUpdate }: PreferencesProps) {
     const isAuthenticated = settings.tidalEnabled && settings.tidalConnected;
-    const auth = useDownloadAuth(onUpdate);
+    const auth = useDownloadAuth({ settings, onUpdate });
     return (
         <SettingsRow
             label="TIDAL Account"

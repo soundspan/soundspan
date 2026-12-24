@@ -86,4 +86,11 @@ test("saving the sharing mode refreshes this browser's TIDAL status", async (t) 
     });
     // The server already changed the mode, although the cache size failed.
     assert.equal(refresh.mock.callCount(), 2);
+    // Sharing is off on the server, so turning it on again must be sent.
+    saveCache = async () => ({});
+    await save({ tidalStreamingUseInstanceAccount: true });
+    assert.equal(
+        Reflect.get(sent[3], "tidalStreamingUseInstanceAccount"),
+        true,
+    );
 });

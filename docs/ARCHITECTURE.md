@@ -283,7 +283,9 @@ The backend decrypts the admin tokens only to send them to the sidecar, with
 and availability flags without the account. A renewed access token is saved
 only while the sign-in it came from is current. After a restore the backend
 compares the saved sign-in with the one it sent. If another process replaced
-it, the backend opens the new account once and otherwise clears the session. A failed lookup of the mode rejects the request. Browse results are cached once
+it, the backend opens the new account once and otherwise clears the session.
+When two processes restore at once, the superseded one waits up to five seconds
+for the session of the other. A failed lookup of the mode rejects the request. Browse results are cached once
 for all listeners under a revision of the admin sign-in. Each read checks the
 mode and the sign-in in one database snapshot.
 

@@ -26,7 +26,11 @@ import { asPlainObject } from "../utils/plainObject";
 import { logger } from "../utils/logger";
 import { prisma } from "../utils/db";
 import { decrypt, encrypt } from "../utils/encryption";
-import { pollTidalDeviceAuth, startTidalDeviceAuth } from "./tidalDeviceAuth";
+import {
+    hasTidalStatus,
+    pollTidalDeviceAuth,
+    startTidalDeviceAuth,
+} from "./tidalDeviceAuth";
 import { cachedSingleflight } from "../utils/singleflight";
 import {
     tidalBrowseResponses as browse,
@@ -474,11 +478,15 @@ class TidalStreamingService {
         return tidalAuthResponses.restore.parse(res.data);
     }
 
-    /** Open a session for the shared account. Return null when TIDAL or the sidecar rejects it. */
+    /**
+     * Open a session for the shared account. Return null when TIDAL or the
+     * sidecar rejects it, and "superseded" when a later restore replaced it.
+     */
     async restoreSession(userId: string, credentials: RestoreRequest) {
         try {
             return await this.postRestore(userId, credentials);
-        } catch {
+        } catch (error) {
+            if (hasTidalStatus(error, 409)) return "superseded" as const;
             // The request holds credentials. Discard the error with its details.
             authLog.error("Shared TIDAL session restore failed");
             return null;

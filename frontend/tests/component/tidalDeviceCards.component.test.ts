@@ -20,11 +20,13 @@ const device = {
 
 const calls: number[] = [];
 let session = 0;
+let refreshes = 0;
 let sharedAccount: boolean | null | undefined = false;
 let reply: unknown;
 let poll: () => Promise<unknown>;
 beforeEach(() => {
     calls.length = 0;
+    refreshes = 0;
     sharedAccount = false;
     reply = device;
     poll = async () => ({ status: "pending", slowDown: true });
@@ -58,7 +60,9 @@ mock.module("@/hooks/useTidalStatus", {
             available: false,
             sharedAccount,
         }),
-        useRefreshTidalStatus: () => () => {},
+        useRefreshTidalStatus: () => () => {
+            refreshes++;
+        },
     },
 });
 
@@ -68,6 +72,7 @@ async function card(
     flow: Flow,
     update: (fields: Partial<SystemSettings>) => void,
     enabled = true,
+    shared = false,
 ) {
     if (flow === "admin") {
         const { TidalCard } =
@@ -79,6 +84,7 @@ async function card(
                 tidalQuality: "HIGH",
                 tidalCountryCode: "US",
                 tidalFileTemplate: "template",
+                tidalStreamingUseInstanceAccount: shared,
             } as SystemSettings,
             onTest: async () => ({ success: true }),
             isTesting: false,
@@ -109,11 +115,12 @@ async function mount(
     t: TestContext,
     flow: Flow,
     copy: () => Promise<void> = async () => undefined,
+    shared = false,
 ) {
     const { createRoot } = await import("react-dom/client");
     const updates: Partial<SystemSettings>[] = [];
     const update = (fields: Partial<SystemSettings>) => updates.push(fields);
-    const element = await card(flow, update);
+    const element = await card(flow, update, true, shared);
     const node = document.createElement("div");
     const root = createRoot(node);
     t.after(async () => {
@@ -342,6 +349,19 @@ for (const phase of ["waiting", "in flight"]) {
             assert.doesNotMatch(node.textContent ?? "", /Authenticated as/);
         },
     );
+}
+
+for (const shared of [true, false]) {
+    test(`a new admin sign-in drops cached TIDAL pages only while shared (${shared})`, async (t) => {
+        poll = async () => ({
+            success: true,
+            user_id: "42",
+            country_code: "US",
+        });
+        const { advance } = await mount(t, "admin", undefined, shared);
+        await advance(1_000);
+        assert.equal(refreshes, shared ? 1 : 0);
+    });
 }
 
 test("an invalid admin confirmation cannot update download credentials", async (t) => {

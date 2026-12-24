@@ -210,6 +210,12 @@ export function useSystemSettings() {
             // The next request can fail. This change is already in effect.
             if (tidalAccessChanged(originalSettings, settingsToSave))
                 refreshTidalStatus();
+            // A retry after a failed second request must compare with this mode.
+            setOriginalSettings({
+                ...originalSettings,
+                tidalStreamingUseInstanceAccount:
+                    settingsToSave.tidalStreamingUseInstanceAccount,
+            });
 
             // Also save user cache setting
             await api.updateSettings({
