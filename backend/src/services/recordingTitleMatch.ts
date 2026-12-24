@@ -44,10 +44,21 @@ function splitVersion(title: string): { name: string; label: string } {
     return { name, label: labels.join(" ") };
 }
 
+/** The song name without version labels. It finds a live recording as well. */
+export function songNameOf(title: string): string {
+    return splitVersion(title).name.trim() || title;
+}
+
+/** Single words. A date such as 1995-02-18 gives its year, month and day. */
+function detailWords(text: string): string[] {
+    const spaced = text.replace(/[^\p{L}\p{N}\p{M}'’]+/gu, " ");
+    return normalizeForFuzzyMatch(spaced).split(" ").filter(Boolean);
+}
+
 /** Report whether a comment confirms every detail of a live label. */
 function confirmsLiveLabel(label: string, comment: string): boolean {
-    const confirmed = new Set(normalizeForFuzzyMatch(comment).split(" "));
-    const details = normalizeForFuzzyMatch(label).split(" ");
+    const confirmed = new Set(detailWords(comment));
+    const details = detailWords(label);
     return (
         details.includes("live") &&
         details.every((word) => FILLER.has(word) || confirmed.has(word))

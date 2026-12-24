@@ -1,4 +1,4 @@
-import { isWantedRecording } from "../recordingTitleMatch";
+import { isWantedRecording, songNameOf } from "../recordingTitleMatch";
 
 const recording = (title: string, disambiguation = "") => ({
     title,
@@ -17,6 +17,7 @@ describe("isWantedRecording", () => {
             recording("Hurt", "live, 1995-02-18: Omaha, NE"),
         ],
         ["Hurt (Live Acoustic)", recording("Hurt", "live acoustic, 1995")],
+        ["Hurt (Live 1995)", recording("Hurt", "live, 1995-02-18: Omaha, NE")],
         ["Live and Let Die", recording("Live and Let Die")],
         ["Hurt (Quiet Remix)", recording("Hurt (Quiet remix)")],
         ["÷", recording("÷")],
@@ -33,10 +34,22 @@ describe("isWantedRecording", () => {
         ["Hurt", recording("Hurt Me")],
         ["Hurt - Live at Omaha", recording("Hurt", "live, 1995: London")],
         ["Hurt (Live Acoustic)", recording("Hurt", "live, 1995")],
+        ["Hurt (Live 1995)", recording("Hurt", "live, 1996-02-18: Omaha, NE")],
         ["Live and Let Die", recording("Live and Let Die", "live, 1995")],
         ["Song (Part 1)", recording("Song (Part 2)")],
         ["÷", recording("×")],
     ])("rejects another recording for %s", (wanted, found) => {
         expect(isWantedRecording(wanted, found)).toBe(false);
+    });
+});
+
+describe("songNameOf", () => {
+    it.each([
+        ["Hurt - Live at Omaha", "Hurt"],
+        ["Hurt (Live)", "Hurt"],
+        ["Live and Let Die", "Live and Let Die"],
+        ["(Live)", "(Live)"],
+    ])("drops the version label of %s", (title, name) => {
+        expect(songNameOf(title)).toBe(name);
     });
 });

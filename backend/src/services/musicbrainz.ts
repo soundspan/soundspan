@@ -9,7 +9,11 @@ import {
 import { BRAND_USER_AGENT } from "../config/brand";
 import { isValidMbid } from "../utils/musicIds";
 import { asPlainObject, isPlainObject } from "../utils/plainObject";
-import { isWantedRecording, type RecordingName } from "./recordingTitleMatch";
+import {
+    isWantedRecording,
+    type RecordingName,
+    songNameOf,
+} from "./recordingTitleMatch";
 
 export { isValidMbid } from "../utils/musicIds";
 
@@ -358,7 +362,7 @@ class MusicBrainzService {
         title: string,
     ): Promise<boolean> {
         const phrase = this.escapeLucene(
-            this.normalizeForSearch(title) || title,
+            this.normalizeForSearch(songNameOf(title)) || title,
         );
         const query = `recording:"${phrase}" AND rgid:${rgMbid}`;
         const recordings = await this.cachedArrayRequest<

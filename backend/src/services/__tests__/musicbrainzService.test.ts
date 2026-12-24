@@ -227,6 +227,25 @@ describe("musicBrainzService", () => {
         await expect(
             musicBrainzService.releaseGroupHasRecording("rg-1", "Other"),
         ).resolves.toBe(false);
+
+        mockHttpGet.mockResolvedValueOnce({
+            data: {
+                recordings: [
+                    { title: "Hurt", disambiguation: "live, 1995: Omaha" },
+                ],
+            },
+        });
+        await expect(
+            musicBrainzService.releaseGroupHasRecording(
+                "rg-1",
+                "Hurt - Live at Omaha",
+            ),
+        ).resolves.toBe(true);
+        expect(mockHttpGet).toHaveBeenLastCalledWith("/recording", {
+            params: expect.objectContaining({
+                query: 'recording:"Hurt" AND rgid:rg-1',
+            }),
+        });
     });
 
     it("rethrows strict release-group search failures without caching a fallback", async () => {
