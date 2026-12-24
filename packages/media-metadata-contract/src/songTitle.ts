@@ -6,7 +6,7 @@ const EDITION_NAME =
     /master|deluxe|explicit|clean|album version|(?:anniversary|expanded) (?:edition|version)|(?:special|limited) edition|\d(?:st|nd|rd|th) anniversary|bonus track/;
 // Words that name a different recording, even next to the name of a guest.
 const OTHER_VERSION =
-    /\b(?:live|remix(?:ed)?|reworked|mix|edit|acoustic|demo|instrumental|karaoke|session|unplugged|re-?record(?:ed|ing)|alternat(?:e|ive)|take \d+|outtake|rehearsal|nightcore|dub|vocal|a ?cappella|bootleg|sped[ -]up|slowed|(?:radio|extended|single) version)\b/i;
+    /\b(?:live|remix(?:ed)?|rmx|reworked|mix|edit|acoustic|demo|instrumental|karaoke|session|unplugged|re-?record(?:ed|ing)|alternat(?:e|ive)|take \d+|outtake|rehearsal|nightcore|dub|vocal|a ?cappella|bootleg|sped[ -]up|slowed|(?:radio|extended|single) version)\b/i;
 // A part of a guest list with such an ending is no name.
 const VERSION_ENDING = /\b(?:version|rework|re-?fix|flip|vip|cut|take)$/i;
 const GUEST = /^(?:feat|ft|featuring)\b/i;
@@ -44,14 +44,17 @@ function withoutNames(guests: string): string {
         .replace(/^(?:feat|ft|featuring)\b\.? \S+/i, "");
 }
 
+// Only names. Any other sign can start a place or a date.
+const PLAIN_NAMES = /^[\p{L}\p{M}'’.&+ -]+$/u;
+
 /**
- * Split a label into its parts. "Remix feat. B" has two, unless more follows the
- * guest: "Live feat. B, Wembley, 1992" also names the concert.
+ * Split a label into its parts. "Remix feat. B" has two, unless more than names
+ * follows: "Live feat. B, Wembley, 1992" also names the concert.
  */
 function splitLabel(label: string): string[] {
     const start = label.search(/ (?:feat|ft|featuring)\b/i);
     const guest = start < 0 ? "" : label.slice(start);
-    if (start < 0 || /[,;\d@]| (?:at|from|in) /i.test(guest))
+    if (!PLAIN_NAMES.test(guest) || / (?:at|from|in) /i.test(guest))
         return label.split(/[,;]/);
     return [...label.slice(0, start).split(/[,;]/), guest];
 }
