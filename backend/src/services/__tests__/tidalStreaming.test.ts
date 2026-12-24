@@ -2042,6 +2042,29 @@ describe("tidal streaming service", () => {
             await expect(match("Heroes", album, demo)).resolves.toBe(14);
         });
 
+        it("matches titles and artists in any script", async () => {
+            const japanese = {
+                id: 21,
+                title: "夜に駆ける",
+                artist: "ヨアソビ",
+                duration: 260,
+            };
+            const other = { ...japanese, id: 22, title: "群青" };
+            for (const results of [
+                [japanese, other],
+                [other, japanese],
+            ]) {
+                mockClient.post.mockResolvedValueOnce({
+                    data: { results: [{ query: "q", results }] },
+                });
+                const [best] = await tidalStreamingService.findMatchesForAlbum(
+                    "user-1",
+                    [{ artist: "ヨアソビ", title: "夜に駆ける" }],
+                );
+                expect(best?.id).toBe(21);
+            }
+        });
+
         it("tells remixes apart, and keeps the version in a single lookup", async () => {
             const a = found(5, "A Remix");
             const b = found(6, "B Remix");

@@ -52,7 +52,7 @@ function versionParts(label: string): { kept: string[]; dropped: string[] } {
         if (isAfterGuest && OTHER_VERSION.test(withoutNames(part))) kept.push(part);
         else if (isEdition(part)) dropped.push(part);
         // "feat. B Clean Version" has no mark between the guest and the label.
-        else if (isGuest && /\bclean version\b/i.test(part)) dropped.push(part);
+        else if (isAfterGuest && /\bclean version\b/i.test(part)) dropped.push(part);
         else if (!isAfterGuest) kept.push(part);
     }
     return { kept, dropped };
