@@ -1,5 +1,8 @@
+import { createHash } from "node:crypto";
 import { z } from "zod";
+import { prisma } from "../../utils/db";
 import { readTidalSession } from "../tidalCredentials";
+import { SHARED_TIDAL_LISTENER } from "../tidalSharing";
 import { tidalStreamingService } from "../tidalStreaming";
 import { optionalCount, optionalText, parseRows } from "./parseRows";
 import {
@@ -79,6 +82,27 @@ export function withTidalListener<T>(
         () => tidalStreamingService.isEnabled(),
         (_current, _retired, listener) => read(listener),
     );
+}
+
+/**
+ * Name the TIDAL account behind a session. Accounts can see different catalogs,
+ * so results stay with the account that found them, also after a new sign-in.
+ */
+export async function tidalAccountKey(listener: string): Promise<string> {
+    const account =
+        listener === SHARED_TIDAL_LISTENER
+            ? await prisma.systemSettings.findUnique({
+                  where: { id: "default" },
+                  select: { tidalUserId: true, tidalCountryCode: true },
+              })
+            : await prisma.userSettings.findUnique({
+                  where: { userId: listener },
+                  select: { tidalOAuthJson: true },
+              });
+    return createHash("sha256")
+        .update(JSON.stringify([listener, account]))
+        .digest("hex")
+        .slice(0, 32);
 }
 
 /** Load one page of TIDAL songs for a session. */

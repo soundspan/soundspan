@@ -98,6 +98,15 @@ async def test_search_without_limit_keeps_the_default_size(
 
 
 @pytest.mark.anyio
+async def test_offset_alone_skips_rows(client: AsyncClient, provider: _Provider) -> None:
+    await client.post("/user/search?user_id=u1", json={"query": "song", "offset": 20})
+
+    assert provider.default_queries == []
+    assert provider.pages[0][1]["offset"] == 20
+    assert provider.pages[0][1]["limit"] == 20
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("page", [{"limit": 0}, {"limit": 101}, {"offset": -1}, {"offset": 300}])
 async def test_page_bounds_are_rejected(
     client: AsyncClient, provider: _Provider, page: dict[str, int]

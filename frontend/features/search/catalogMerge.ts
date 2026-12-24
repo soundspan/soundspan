@@ -11,10 +11,12 @@ import type { DiscoverResult } from "./types";
 export interface CatalogArrival<Row> {
     provider: CatalogProvider;
     receivedAt: number;
+    /** Result page, starting at 1. */
+    page: number;
     items: Row[];
 }
 
-/** Pages that arrive this close together are ranked as one group. */
+/** First pages that arrive this close together are ranked as one group. */
 export const ARRIVAL_WINDOW_MS = 300;
 // Reciprocal rank fusion. The constant keeps one provider's first place from
 // outweighing a song that several providers found.
@@ -26,21 +28,29 @@ const PROVIDER_ORDER: readonly CatalogProvider[] = [
     "lastfm",
 ];
 
-interface ArrivalGroup<Row> {
+/** Pages that are ranked together and shown at the same time. */
+export interface ArrivalGroup<Row> {
     startedAt: number;
     arrivals: CatalogArrival<Row>[];
 }
 
-/** Split arrivals into groups. A later page never joins an earlier group. */
+/**
+ * Split arrivals into groups in the order they arrived. A group is ranked once.
+ * Each later page is a group of its own, so it cannot move rows on screen.
+ */
 export function groupArrivals<Row>(
     arrivals: readonly CatalogArrival<Row>[],
 ): ArrivalGroup<Row>[] {
     const ordered = [...arrivals].sort((a, b) => a.receivedAt - b.receivedAt);
     const groups: ArrivalGroup<Row>[] = [];
     for (const arrival of ordered) {
-        const { receivedAt } = arrival;
+        const { page, receivedAt } = arrival;
         const current = groups.at(-1);
-        if (current && receivedAt - current.startedAt <= ARRIVAL_WINDOW_MS)
+        if (
+            page === 1 &&
+            current?.arrivals[0]?.page === 1 &&
+            receivedAt - current.startedAt <= ARRIVAL_WINDOW_MS
+        )
             current.arrivals.push(arrival);
         else groups.push({ startedAt: receivedAt, arrivals: [arrival] });
     }

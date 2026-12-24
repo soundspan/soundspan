@@ -19,7 +19,10 @@ import { LibraryPodcastsGrid } from "@/features/search/components/LibraryPodcast
 import { DiscoverPodcastsGrid } from "@/features/search/components/DiscoverPodcastsGrid";
 import { LibraryAudiobooksGrid } from "@/features/search/components/LibraryAudiobooksGrid";
 import { SimilarArtistsGrid } from "@/features/search/components/SimilarArtistsGrid";
-import { SongResults } from "@/features/search/components/SongResults";
+import {
+    hasCatalogActivity,
+    SongResults,
+} from "@/features/search/components/SongResults";
 import { selectSearchSongGroups } from "@/features/search/searchSongGroups";
 import { selectSearchAlbumGroups } from "@/features/search/searchAlbumGroups";
 import { useRemoteTrackAcquisition } from "@/features/library/hooks/useRemoteTrackAcquisition";
@@ -424,6 +427,7 @@ export default function SearchPage() {
                                         catalogPages={catalogPages}
                                         acquisition={acquisition}
                                         showLibrary={showLibrary}
+                                        showDiscover={showDiscover}
                                         showAll={isTracksView}
                                         showAllHref={sectionViewLinks.tracks}
                                     />
@@ -511,7 +515,10 @@ export default function SearchPage() {
                             (sectionView === null || isTracksView) &&
                             ((showLibrary && libraryTracks.length > 0) ||
                                 streamingTracks.length > 0 ||
-                                unownedDiscoverTracks.length > 0) && (
+                                unownedDiscoverTracks.length > 0 ||
+                                (isTracksView &&
+                                    showDiscover &&
+                                    hasCatalogActivity(catalogPages))) && (
                                 <section>
                                     <SectionHeader
                                         title={
@@ -528,6 +535,7 @@ export default function SearchPage() {
                                         catalogPages={catalogPages}
                                         acquisition={acquisition}
                                         showLibrary={showLibrary}
+                                        showDiscover={showDiscover}
                                         showAll={isTracksView}
                                         showAllHref={sectionViewLinks.tracks}
                                     />

@@ -10,6 +10,7 @@ import { loadLastFmArtists, loadLastFmSongs } from "./lastFmCatalog";
 import {
     loadTidalArtists,
     loadTidalSongs,
+    tidalAccountKey,
     withTidalListener,
 } from "./tidalCatalog";
 import type {
@@ -29,6 +30,10 @@ const CACHE_READ_MS = 500;
 const FIRST_PAGE_MS = 3_000;
 const LATER_PAGE_MS = 10_000;
 
+// Callers stop waiting at their limit, but their loads continue. This bounds
+// the queue that a burst of different searches can build behind one provider.
+const MAX_LOADS_PER_PROVIDER = 20;
+
 type Page = CatalogPage<CatalogSong> | CatalogPage<CatalogArtist>;
 
 /** One catalog lookup for one listener. */
@@ -39,8 +44,7 @@ export interface CatalogSearchRequest extends CatalogPageRequest {
 
 const inFlight = new Map<string, Promise<Page>>();
 
-// Names the results that may be shared. Listeners with their own TIDAL account
-// can see different catalogs, so a session never reads another session's page.
+// The scope keeps results apart that differ between TIDAL accounts.
 function cacheKey(request: CatalogSearchRequest, scope: string): string {
     const { provider, type, page, query } = request;
     return `search:catalog:${provider}:${scope}:${type}:${page}:${normalizeCacheQuery(query)}`;
@@ -67,6 +71,15 @@ function writeCache(key: string, page: Page): void {
         );
 }
 
+function requireFreeSlot(key: string): void {
+    const providerPrefix = key.split(":", 3).join(":") + ":";
+    const running = [...inFlight.keys()].filter((other) =>
+        other.startsWith(providerPrefix),
+    );
+    if (running.length >= MAX_LOADS_PER_PROVIDER)
+        throw new Error("Too many catalog searches are running");
+}
+
 /**
  * Serve a page from the cache or load it once for every waiting caller. A
  * failed load is not cached. A load that outlives its caller still fills the
@@ -78,6 +91,7 @@ async function loadCached(
 ): Promise<Page> {
     const cached = await readCache(key);
     if (cached) return cached;
+    if (!inFlight.has(key)) requireFreeSlot(key);
     return coalesceInFlightByKey(inFlight, key, async () => {
         const page = await load();
         writeCache(key, page);
@@ -109,8 +123,8 @@ async function searchDeezer(
 async function searchTidal(
     request: CatalogSearchRequest,
 ): Promise<Page | null> {
-    return withTidalListener(request.userId, (listener) =>
-        loadCached(cacheKey(request, listener), () =>
+    return withTidalListener(request.userId, async (listener) =>
+        loadCached(cacheKey(request, await tidalAccountKey(listener)), () =>
             request.type === "songs"
                 ? loadTidalSongs(listener, request)
                 : loadTidalArtists(listener, request),

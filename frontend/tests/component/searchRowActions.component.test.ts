@@ -19,6 +19,8 @@ const state = {
     youtubeAvailable: false,
     serviceOrder: ["tidal", "ytmusic"],
     matchRequests: [] as string[],
+    userId: "listener",
+    playedNext: [] as unknown[],
     tidalMatches: [] as Array<{
         id: number;
         title: string;
@@ -29,6 +31,7 @@ const state = {
 
 mock.module("lucide-react", {
     namedExports: {
+        ChevronRight: trackOverflowIcon,
         Play: trackOverflowIcon,
         Pause: trackOverflowIcon,
         Music: trackOverflowIcon,
@@ -48,7 +51,7 @@ mock.module("lucide-react", {
 
 installTrackOverflowHarness(mock, {
     useAudioControls: () => ({
-        playNext: () => undefined,
+        playNext: (track: unknown) => state.playedNext.push(track),
         addToQueue: () => undefined,
         playTrack: () => undefined,
         playTracks: (tracks: unknown[], index: number) => {
@@ -97,6 +100,9 @@ mock.module("@/lib/api", {
     },
 });
 
+mock.module("@/lib/auth-context", {
+    namedExports: { useAuth: () => ({ user: { id: state.userId } }) },
+});
 mock.module("@/lib/features-context", {
     namedExports: {
         useFeatures: () => ({ streamingServiceOrder: state.serviceOrder }),
@@ -190,6 +196,8 @@ beforeEach(() => {
     state.tidalMatches = [];
     state.serviceOrder = ["tidal", "ytmusic"];
     state.matchRequests.length = 0;
+    state.userId = "listener";
+    state.youtubeAvailable = false;
 });
 
 async function render(element: React.ReactElement): Promise<{
@@ -339,6 +347,105 @@ test("songs without an id are matched in the playback order", async (t) => {
 
     assert.deepEqual(state.matchRequests, ["ytmusic"]);
     assert.ok(container.querySelector('[aria-label^="Play Ordered Song"]'));
+    unmount();
+});
+
+test("the row menu queues the streaming copy of a song", async () => {
+    const { DiscoverTracksList } =
+        await import("../../features/search/components/DiscoverTracksList");
+    const { container, unmount } = await render(
+        React.createElement(DiscoverTracksList, {
+            tracks: [
+                {
+                    type: "track" as const,
+                    name: "Queued Song",
+                    artist: "Artist",
+                    tidalTrackId: 77,
+                },
+            ],
+        }),
+    );
+
+    await React.act(async () => {
+        container.querySelector<HTMLElement>('[aria-haspopup="menu"]')!.click();
+    });
+    const playNext = [...document.querySelectorAll("button")].find((button) =>
+        button.textContent?.includes("Play next"),
+    );
+    await React.act(async () => playNext!.click());
+
+    const [queued] = state.playedNext as Record<string, unknown>[];
+    assert.equal(queued.streamSource, "tidal");
+    assert.equal(queued.tidalTrackId, 77);
+    unmount();
+});
+
+test("another listener on this device gets matches of their own", async () => {
+    const { DiscoverTracksList } =
+        await import("../../features/search/components/DiscoverTracksList");
+    const show = () =>
+        render(
+            React.createElement(DiscoverTracksList, {
+                tracks: [
+                    {
+                        type: "track" as const,
+                        name: "Private Match",
+                        artist: "Artist",
+                    },
+                ],
+            }),
+        );
+    state.tidalMatches = [{ id: 8, title: "", artist: "", duration: 1 }];
+    const first = await show();
+    assert.ok(first.container.querySelector('[aria-label^="Play "]'));
+    first.unmount();
+
+    state.userId = "second";
+    state.tidalAvailable = false;
+    const second = await show();
+    assert.equal(
+        Boolean(second.container.querySelector('[aria-label^="Play "]')),
+        false,
+    );
+    second.unmount();
+});
+
+test("the full song list loads on when the first page shows no new song", async (t) => {
+    const original = globalThis.IntersectionObserver;
+    class InView {
+        constructor(private readonly callback: IntersectionObserverCallback) {}
+        observe() {
+            this.callback(
+                [{ isIntersecting: true } as IntersectionObserverEntry],
+                this as never,
+            );
+        }
+        disconnect() {}
+    }
+    globalThis.IntersectionObserver = InView as never;
+    t.after(() => {
+        globalThis.IntersectionObserver = original;
+    });
+    const { CatalogSongs } =
+        await import("../../features/search/components/CatalogSongs");
+    let loads = 0;
+    const { container, unmount } = await render(
+        React.createElement(CatalogSongs, {
+            songs: [],
+            pages: {
+                isSearching: false,
+                hasMore: true,
+                isLoadingMore: false,
+                loadMore: () => void loads++,
+                failedProviders: ["lastfm"],
+            },
+            showAll: true,
+            showAllHref: "/search?view=tracks",
+        }),
+    );
+
+    assert.equal(loads, 1);
+    assert.match(container.textContent ?? "", /No answer from Last\.fm/);
     unmount();
 });
 

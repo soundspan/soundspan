@@ -1042,7 +1042,17 @@ class LastFmService {
      * getArtistCorrection("of mice") // Returns { corrected: true, canonicalName: "Of Mice & Men", mbid: "..." }
      * getArtistCorrection("bjork")   // Returns { corrected: true, canonicalName: "Björk", mbid: "..." }
      */
-    async getArtistCorrection(artistName: string): Promise<{
+    async getArtistCorrection(artistName: string) {
+        try {
+            return await this.lookUpArtistCorrection(artistName);
+        } catch (error) {
+            logger.error(`Last.fm correction error for ${artistName}:`, error);
+            return null;
+        }
+    }
+
+    /** Look up a corrected artist name. Request failures propagate. */
+    async lookUpArtistCorrection(artistName: string): Promise<{
         corrected: boolean;
         canonicalName: string;
         mbid?: string;
@@ -1092,8 +1102,7 @@ class LastFmService {
                 await redisClient.setEx(cacheKey, 2592000, "null");
                 return null;
             }
-            logger.error(`Last.fm correction error for ${artistName}:`, error);
-            return null;
+            throw error;
         }
     }
 

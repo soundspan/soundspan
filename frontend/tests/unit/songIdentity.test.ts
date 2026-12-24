@@ -56,6 +56,21 @@ const different: [string, SongFacts, SongFacts][] = [
         song("Hurt", "A"),
     ],
     ["a remix", song("Hurt - X Remix", "A"), song("Hurt", "A")],
+    [
+        "a live version with a guest",
+        song("Hurt feat. B - Live", "A"),
+        song("Hurt", "A"),
+    ],
+    [
+        "a remix with a guest",
+        song("Hurt feat. B (Remix)", "A"),
+        song("Hurt", "A"),
+    ],
+    [
+        "a version inside the guest brackets",
+        song("Hurt (feat. B - Live)", "A"),
+        song("Hurt", "A"),
+    ],
     ["another artist", song("Hurt", "Johnny Cash"), song("Hurt", "NIN")],
     ["a clearly longer cut", song("Hurt", "A", 200), song("Hurt", "A", 260)],
     ["titles in another script", song("愛", "A"), song("夢", "A")],

@@ -53,7 +53,7 @@ const artistRow = z
 
 /** Look up the usual spelling of an artist name. Null when the text stands. */
 async function findAlias(query: string): Promise<CatalogAlias | null> {
-    const correction = await lastFmService.getArtistCorrection(query);
+    const correction = await lastFmService.lookUpArtistCorrection(query);
     if (!correction?.corrected) return null;
     return {
         original: query,

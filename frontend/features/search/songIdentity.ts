@@ -19,8 +19,27 @@ function isEdition(text: string): boolean {
     return EDITION.test(text.trim()) && !OTHER_VERSION.test(text);
 }
 
+function isGuestCredit(text: string): boolean {
+    return GUEST.test(text.trim()) && !OTHER_VERSION.test(text);
+}
+
 function isLabel(text: string): boolean {
-    return GUEST.test(text.trim()) || isEdition(text);
+    return isGuestCredit(text) || isEdition(text);
+}
+
+/** Cut a guest credit without brackets, up to the next separate part. */
+function withoutGuest(title: string): string {
+    const words = title.split(" ");
+    const guest = words.findIndex(
+        (word, index) => index > 0 && /^(?:feat|ft)\.?$|^featuring$/i.test(word),
+    );
+    if (guest < 0) return title;
+    const credit = words.slice(guest).join(" ");
+    const nextPart = credit.search(/ - |[([]/);
+    const names = nextPart < 0 ? credit : credit.slice(0, nextPart);
+    if (OTHER_VERSION.test(names)) return title;
+    const rest = nextPart < 0 ? "" : credit.slice(nextPart);
+    return `${words.slice(0, guest).join(" ")} ${rest}`;
 }
 
 /** Drop guest credits and edition labels. Keep the title when nothing is left. */
@@ -28,12 +47,7 @@ function withoutLabels(title: string): string {
     const plain = title.replace(/[([]([^()[\]]*)[)\]]/g, (segment, inner) =>
         isLabel(inner) ? " " : segment,
     );
-    const words = plain.split(" ");
-    const guest = words.findIndex(
-        (word, index) =>
-            index > 0 && /^(?:feat|ft)\.?$|^featuring$/i.test(word),
-    );
-    const own = guest > 0 ? words.slice(0, guest).join(" ") : plain;
+    const own = withoutGuest(plain);
     const dash = own.lastIndexOf(" - ");
     const base =
         dash > 0 && isEdition(own.slice(dash + 3)) ? own.slice(0, dash) : own;

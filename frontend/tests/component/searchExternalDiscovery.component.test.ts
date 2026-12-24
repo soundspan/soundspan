@@ -38,6 +38,9 @@ mock.module("@/lib/api", {
     },
 });
 
+mock.module("@/lib/auth-context", {
+    namedExports: { useAuth: () => ({ user: { id: "listener" } }) },
+});
 mock.module("@/lib/features-context", {
     namedExports: {
         useFeatures: () => ({ streamingServiceOrder: ["tidal", "ytmusic"] }),

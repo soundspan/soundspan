@@ -31,8 +31,13 @@ function song(
     };
 }
 
-function arrival<Row>(provider: CatalogProvider, items: Row[], at = 0) {
-    return { provider, receivedAt: at, items };
+function arrival<Row>(
+    provider: CatalogProvider,
+    items: Row[],
+    at = 0,
+    page = 1,
+) {
+    return { provider, receivedAt: at, page, items };
 }
 
 const names = (rows: { name: string }[]) => rows.map((row) => row.name);
@@ -112,6 +117,19 @@ test("a later page adds facts and new rows without moving shown rows", () => {
     assert.deepEqual(names(before), ["One", "Two"]);
     assert.deepEqual(names(after), ["One", "Two", "Wanted", "Three"]);
     assert.equal(after[1].tidalTrackId, 2);
+});
+
+test("a second page that arrives at once still goes below the first", () => {
+    const rows = mergeCatalogSongs(
+        [
+            arrival("deezer", [song("deezer", "One")], 0),
+            arrival("deezer", [song("deezer", "Wanted")], 10, 2),
+            arrival("tidal", [song("tidal", "Two")], 20, 2),
+        ],
+        "wanted",
+    );
+
+    assert.deepEqual(names(rows), ["One", "Wanted", "Two"]);
 });
 
 test("a row that gained a length does not absorb a longer cut", () => {

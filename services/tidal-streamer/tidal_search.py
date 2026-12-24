@@ -23,6 +23,7 @@ from services.common.logging_utils import private_exception
 
 _BATCH_SEARCH_MAX_QUERIES = 50
 _BATCH_SEARCH_CONCURRENCY = 5
+_DEFAULT_ROWS = 20
 
 
 def _serialize_admin_search(results: Any) -> JsonObject:
@@ -63,7 +64,7 @@ def _serialize_admin_search(results: Any) -> JsonObject:
 
 def _serialize_user_search(results: Any, limit: int | None = None) -> JsonObject:
     """Serialize the per-user search response. A page keeps up to `limit` rows per type."""
-    row_count = limit or 20
+    row_count = limit or _DEFAULT_ROWS
     artist_count = limit or 10
     return {
         "tracks": [
@@ -103,7 +104,7 @@ def _serialize_user_search(results: Any, limit: int | None = None) -> JsonObject
 
 def _search_catalog(api: TidalAPIProtocol, req: UserSearchRequest) -> Any:
     """Run the default search, or fetch one page. tiddl's own search takes no page size."""
-    if req.limit is None:
+    if req.limit is None and not req.offset:
         return api.get_search(req.query)
     return api.client.fetch(
         Search,
@@ -111,7 +112,7 @@ def _search_catalog(api: TidalAPIProtocol, req: UserSearchRequest) -> Any:
         {
             "countryCode": api.country_code,
             "query": req.query,
-            "limit": req.limit,
+            "limit": req.limit or _DEFAULT_ROWS,
             "offset": req.offset,
         },
         expire_after=DO_NOT_CACHE,

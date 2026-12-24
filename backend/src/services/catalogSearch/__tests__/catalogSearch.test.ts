@@ -1,7 +1,7 @@
 const mockDeezerSearch = jest.fn();
 const mockLastFm = {
     isConfigured: jest.fn(),
-    getArtistCorrection: jest.fn(),
+    lookUpArtistCorrection: jest.fn(),
     searchCatalogTracks: jest.fn(),
     searchCatalogArtists: jest.fn(),
     getBestImage: jest.fn(() => null),
@@ -10,6 +10,8 @@ const mockReadTidalSession = jest.fn();
 const mockTidalSearch = jest.fn();
 const mockYouTubeSearch = jest.fn();
 const mockYouTubeEnabled = jest.fn();
+const mockUserSettings = jest.fn();
+const mockSystemSettings = jest.fn();
 const cache = new Map<string, string>();
 const mockRedisGet = jest.fn();
 
@@ -34,6 +36,12 @@ jest.mock("../../youtubeMusic", () => ({
 }));
 jest.mock("../../youtubeMusicCredentials", () => ({
     isYtMusicEnabled: mockYouTubeEnabled,
+}));
+jest.mock("../../../utils/db", () => ({
+    prisma: {
+        userSettings: { findUnique: mockUserSettings },
+        systemSettings: { findUnique: mockSystemSettings },
+    },
 }));
 jest.mock("../../../utils/redis", () => ({
     redisClient: {
@@ -112,8 +120,13 @@ beforeEach(() => {
     cache.clear();
     mockRedisGet.mockImplementation(async (key: string) => cache.get(key));
     mockLastFm.isConfigured.mockResolvedValue(true);
-    mockLastFm.getArtistCorrection.mockResolvedValue(null);
+    mockLastFm.lookUpArtistCorrection.mockResolvedValue(null);
     mockYouTubeEnabled.mockResolvedValue(true);
+    mockUserSettings.mockResolvedValue({ tidalOAuthJson: "grant-1" });
+    mockSystemSettings.mockResolvedValue({
+        tidalUserId: "42",
+        tidalCountryCode: "US",
+    });
     serveTidalAs("user-1");
 });
 
@@ -173,7 +186,7 @@ describe("Last.fm", () => {
     });
 
     it("searches the corrected spelling and reports it", async () => {
-        mockLastFm.getArtistCorrection.mockResolvedValue({
+        mockLastFm.lookUpArtistCorrection.mockResolvedValue({
             corrected: true,
             canonicalName: "Of Mice & Men",
             mbid: "mbid-1",
@@ -200,6 +213,18 @@ describe("Last.fm", () => {
                 mbid: "mbid-1",
             },
         });
+    });
+});
+
+describe("Last.fm failures", () => {
+    it("does not cache a search whose spelling lookup failed", async () => {
+        mockLastFm.lookUpArtistCorrection.mockRejectedValueOnce(
+            new Error("timeout"),
+        );
+
+        await expect(searchCatalog(request("lastfm"))).rejects.toThrow();
+        expect(mockLastFm.searchCatalogTracks).not.toHaveBeenCalled();
+        expect(cache.size).toBe(0);
     });
 });
 
@@ -240,6 +265,25 @@ describe("TIDAL", () => {
         expect(
             mockTidalSearch.mock.calls.map(([listener]) => listener),
         ).toEqual(["user-1", "user-2"]);
+    });
+
+    it("searches again after the listener or the admin links another account", async () => {
+        mockTidalSearch.mockResolvedValue(tidalReply(1));
+
+        await searchCatalog(request("tidal"));
+        mockUserSettings.mockResolvedValue({ tidalOAuthJson: "grant-2" });
+        await searchCatalog(request("tidal"));
+        expect(mockTidalSearch).toHaveBeenCalledTimes(2);
+
+        serveTidalAs("shared-tidal-account");
+        await searchCatalog(request("tidal"));
+        mockSystemSettings.mockResolvedValue({
+            tidalUserId: "42",
+            tidalCountryCode: "NZ",
+        });
+        await searchCatalog(request("tidal"));
+        expect(mockTidalSearch).toHaveBeenCalledTimes(4);
+        expect([...cache.keys()].join()).not.toContain("grant");
     });
 
     it("maps artist pictures and drops nameless artists", async () => {
@@ -348,6 +392,28 @@ describe("caching and time limits", () => {
             items: [{ id: "deezer:1" }],
         });
         expect(mockDeezerSearch).toHaveBeenCalledTimes(1);
+    });
+
+    it("refuses new searches while too many loads run, but joins a running one", async () => {
+        const release: ((rows: unknown[]) => void)[] = [];
+        mockDeezerSearch.mockImplementation(
+            () => new Promise((resolve) => release.push(resolve)),
+        );
+        const running = Array.from({ length: 20 }, (_, index) =>
+            searchCatalog(request("deezer", { query: `song ${index}` })),
+        );
+        await new Promise((resolve) => setImmediate(resolve));
+
+        await expect(
+            searchCatalog(request("deezer", { query: "one more" })),
+        ).rejects.toThrow("Too many catalog searches");
+        const joined = searchCatalog(request("deezer", { query: "song 0" }));
+        mockTidalSearch.mockResolvedValueOnce(tidalReply(1));
+        await expect(searchCatalog(request("tidal"))).resolves.toBeTruthy();
+
+        release.forEach((resolve) => resolve([]));
+        await Promise.all([...running, joined]);
+        expect(mockDeezerSearch).toHaveBeenCalledTimes(20);
     });
 
     it("searches without the cache when Redis fails", async () => {

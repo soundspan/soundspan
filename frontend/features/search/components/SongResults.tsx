@@ -6,11 +6,19 @@ import { LibraryTracksList } from "./LibraryTracksList";
 import { SongsSubheading } from "./SongsSubheading";
 import { StreamingLikesList } from "./StreamingLikesList";
 
+/** Report whether the catalogs can still add songs or have a failure to show. */
+export function hasCatalogActivity(
+    pages: Omit<CatalogSongPages, "songs">,
+): boolean {
+    return pages.hasMore || pages.isSearching || pages.failedProviders.length > 0;
+}
+
 interface SongResultsProps {
     groups: ReturnType<typeof selectSearchSongGroups>;
     catalogPages: Omit<CatalogSongPages, "songs">;
     acquisition: ReturnType<typeof useRemoteTrackAcquisition>;
     showLibrary: boolean;
+    showDiscover: boolean;
     showAll: boolean;
     showAllHref: string;
 }
@@ -21,10 +29,16 @@ export function SongResults({
     catalogPages,
     acquisition,
     showLibrary,
+    showDiscover,
     showAll,
     showAllHref,
 }: SongResultsProps) {
     const { libraryTracks, streamingTracks, unownedDiscoverTracks } = groups;
+    // The full list stays mounted without rows, so that it can load further
+    // pages and name the catalogs that did not answer.
+    const showsCatalogs =
+        unownedDiscoverTracks.length > 0 ||
+        (showDiscover && showAll && hasCatalogActivity(catalogPages));
     const hasOwnGroups =
         (showLibrary && libraryTracks.length > 0) || streamingTracks.length > 0;
     return (
@@ -40,9 +54,9 @@ export function SongResults({
                 acquisitionPolicy={acquisition.policy}
                 onAcquire={acquisition.acquire}
             />
-            {unownedDiscoverTracks.length > 0 && (
+            {showsCatalogs && (
                 <>
-                    {hasOwnGroups && (
+                    {hasOwnGroups && unownedDiscoverTracks.length > 0 && (
                         <SongsSubheading>More songs</SongsSubheading>
                     )}
                     <CatalogSongs

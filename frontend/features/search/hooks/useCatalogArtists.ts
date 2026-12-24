@@ -33,15 +33,16 @@ export function useCatalogArtists(query: string, enabled: boolean) {
 
     const arrivals = useMemo(
         () =>
-            [deezer.data, tidal.data, lastfm.data].flatMap((page) =>
-                page ? [page] : [],
-            ),
-        [deezer.data, tidal.data, lastfm.data],
+            enabled
+                ? [deezer.data, tidal.data, lastfm.data].flatMap((page) =>
+                      page ? [page] : [],
+                  )
+                : [],
+        [enabled, deezer.data, tidal.data, lastfm.data],
     );
-    const settled = useSettledArrivals(
-        arrivals,
-        deezer.isFetching || tidal.isFetching || lastfm.isFetching,
-    );
+    const isSearching =
+        deezer.isLoading || tidal.isLoading || lastfm.isLoading;
+    const settled = useSettledArrivals(arrivals, isSearching);
     const artists = useMemo(
         () => mergeCatalogArtists(settled, query),
         [settled, query],
@@ -49,7 +50,7 @@ export function useCatalogArtists(query: string, enabled: boolean) {
 
     return {
         artists,
-        alias: lastfm.data?.alias ?? null,
-        isSearching: deezer.isLoading || tidal.isLoading || lastfm.isLoading,
+        alias: (enabled && lastfm.data?.alias) || null,
+        isSearching,
     };
 }

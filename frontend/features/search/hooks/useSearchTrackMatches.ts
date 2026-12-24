@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { api } from "@/lib/api";
 import type { StreamingService } from "@/lib/api/settings";
+import { useAuth } from "@/lib/auth-context";
 import { useFeatures } from "@/lib/features-context";
 import { frontendLogger as sharedFrontendLogger } from "@/lib/logger";
 
@@ -30,9 +31,15 @@ type Matches = Map<string, SearchProviderMatch>;
 const MAX_BATCH = 50;
 const AVAILABILITY_TTL_MS = 60_000;
 const availabilityCache = new Map<
-    StreamingService,
+    string,
     { value: boolean; checkedAt: number }
 >();
+
+/** Who searches, and which streaming service they prefer. Matches differ by both. */
+interface MatchScope {
+    userId: string;
+    order: readonly StreamingService[];
+}
 
 async function checkAvailable(service: StreamingService): Promise<boolean> {
     if (service === "tidal") {
@@ -43,17 +50,29 @@ async function checkAvailable(service: StreamingService): Promise<boolean> {
     return status.enabled && status.available;
 }
 
-async function isAvailable(service: StreamingService): Promise<boolean> {
-    const cached = availabilityCache.get(service);
+async function isAvailable(
+    service: StreamingService,
+    { userId }: MatchScope,
+): Promise<boolean> {
+    const key = `${userId}:${service}`;
+    const cached = availabilityCache.get(key);
     if (cached && Date.now() - cached.checkedAt < AVAILABILITY_TTL_MS)
         return cached.value;
     const value = await checkAvailable(service).catch(() => false);
-    availabilityCache.set(service, { value, checkedAt: Date.now() });
+    availabilityCache.set(key, { value, checkedAt: Date.now() });
     return value;
 }
 
-function cacheKey({ artist, title, duration }: SearchMatchTarget): string {
-    return `${artist.toLowerCase()}::${title.toLowerCase()}::${duration ?? ""}`;
+function cacheKey(target: SearchMatchTarget, scope: MatchScope): string {
+    const { artist, title, duration, isrc } = target;
+    return JSON.stringify([
+        scope.userId,
+        scope.order,
+        artist.toLowerCase(),
+        title.toLowerCase(),
+        duration,
+        isrc,
+    ]);
 }
 
 /** null = looked up, no provider match. */
@@ -72,7 +91,12 @@ function publish() {
     listeners.forEach((listener) => listener());
 }
 
-async function matchViaTidal(targets: SearchMatchTarget[]): Promise<Matches> {
+/** Matches keep the position of their target. */
+type MatchList = (SearchProviderMatch | null)[];
+
+async function matchViaTidal(
+    targets: SearchMatchTarget[],
+): Promise<MatchList> {
     const { matches } = await api.matchTidalBatch(
         targets.map(({ artist, title, duration, isrc }) => ({
             artist,
@@ -81,20 +105,20 @@ async function matchViaTidal(targets: SearchMatchTarget[]): Promise<Matches> {
             isrc,
         })),
     );
-    const found: Matches = new Map();
-    matches.forEach((match, index) => {
-        const target = targets[index];
-        if (match && target)
-            found.set(cacheKey(target), {
-                source: "tidal",
-                tidalTrackId: match.id,
-                duration: match.duration,
-            });
-    });
-    return found;
+    return matches.map((match) =>
+        match
+            ? {
+                  source: "tidal",
+                  tidalTrackId: match.id,
+                  duration: match.duration,
+              }
+            : null,
+    );
 }
 
-async function matchViaYtMusic(targets: SearchMatchTarget[]): Promise<Matches> {
+async function matchViaYtMusic(
+    targets: SearchMatchTarget[],
+): Promise<MatchList> {
     const { matches } = await api.matchYtMusicBatch(
         targets.map(({ artist, title, album, duration, isrc }) => ({
             artist,
@@ -104,49 +128,49 @@ async function matchViaYtMusic(targets: SearchMatchTarget[]): Promise<Matches> {
             isrc,
         })),
     );
-    const found: Matches = new Map();
-    matches.forEach((match, index) => {
-        const target = targets[index];
-        if (match?.videoId && target)
-            found.set(cacheKey(target), {
-                source: "youtube",
-                youtubeVideoId: match.videoId,
-                duration: match.duration,
-            });
-    });
-    return found;
+    return matches.map((match) =>
+        match?.videoId
+            ? {
+                  source: "youtube",
+                  youtubeVideoId: match.videoId,
+                  duration: match.duration,
+              }
+            : null,
+    );
 }
 
 /** Ask each available service in order for the songs that still lack a match. */
 async function resolveTargets(
     targets: SearchMatchTarget[],
-    order: readonly StreamingService[],
-): Promise<Matches> {
-    const resolved: Matches = new Map();
-    for (const service of order) {
-        const open = targets.filter(
-            (target) => !resolved.has(cacheKey(target)),
-        );
+    scope: MatchScope,
+): Promise<Map<SearchMatchTarget, SearchProviderMatch>> {
+    const resolved = new Map<SearchMatchTarget, SearchProviderMatch>();
+    for (const service of scope.order) {
+        const open = targets.filter((target) => !resolved.has(target));
         if (open.length === 0) break;
-        if (!(await isAvailable(service))) continue;
+        if (!(await isAvailable(service, scope))) continue;
         const found =
             service === "tidal"
                 ? await matchViaTidal(open)
                 : await matchViaYtMusic(open);
-        found.forEach((match, key) => resolved.set(key, match));
+        open.forEach((target, index) => {
+            const match = found[index];
+            if (match) resolved.set(target, match);
+        });
     }
     return resolved;
 }
 
 async function loadMatches(
-    targets: SearchMatchTarget[],
-    order: readonly StreamingService[],
+    targets: Map<string, SearchMatchTarget>,
+    scope: MatchScope,
 ): Promise<void> {
-    const keys = targets.map(cacheKey);
-    keys.forEach((key) => pending.add(key));
+    targets.forEach((_, key) => pending.add(key));
     try {
-        const resolved = await resolveTargets(targets, order);
-        keys.forEach((key) => matchCache.set(key, resolved.get(key) ?? null));
+        const resolved = await resolveTargets([...targets.values()], scope);
+        targets.forEach((target, key) =>
+            matchCache.set(key, resolved.get(target) ?? null),
+        );
         publish();
     } catch (error) {
         sharedFrontendLogger.error(
@@ -154,33 +178,35 @@ async function loadMatches(
             error,
         );
     } finally {
-        keys.forEach((key) => pending.delete(key));
+        targets.forEach((_, key) => pending.delete(key));
     }
 }
 
 function requestMatches(
     targets: readonly SearchMatchTarget[],
-    order: readonly StreamingService[],
+    scope: MatchScope,
 ): void {
     const missing = new Map<string, SearchMatchTarget>();
     for (const target of targets) {
-        const key = cacheKey(target);
+        const key = cacheKey(target, scope);
         if (!matchCache.has(key) && !pending.has(key)) missing.set(key, target);
     }
-    const open = [...missing.values()];
+    const open = [...missing];
     for (let start = 0; start < open.length; start += MAX_BATCH)
-        void loadMatches(open.slice(start, start + MAX_BATCH), order);
+        void loadMatches(new Map(open.slice(start, start + MAX_BATCH)), scope);
 }
 
 /**
  * Batch-match external songs against the streaming services, in the order that
  * the admin set for playback, so that unowned songs play in place. Results are
- * cached for the page by artist, title and length. Pass only the rows on screen.
+ * cached per listener and order. Pass only the rows on screen.
  */
 export function useSearchTrackMatches(targets: SearchMatchTarget[]): {
     matches: Matches;
 } {
-    const { streamingServiceOrder } = useFeatures();
+    const { streamingServiceOrder: order } = useFeatures();
+    const userId = useAuth().user?.id ?? "";
+    const scope = useMemo(() => ({ userId, order }), [userId, order]);
     const version = useSyncExternalStore(
         subscribe,
         () => cacheVersion,
@@ -188,18 +214,18 @@ export function useSearchTrackMatches(targets: SearchMatchTarget[]): {
     );
 
     useEffect(() => {
-        requestMatches(targets, streamingServiceOrder);
-    }, [targets, streamingServiceOrder]);
+        requestMatches(targets, scope);
+    }, [targets, scope]);
 
     const matches = useMemo(() => {
         const found: Matches = new Map();
         // The version stands for the contents of the shared cache.
         if (version === 0) return found;
         for (const target of targets) {
-            const match = matchCache.get(cacheKey(target));
+            const match = matchCache.get(cacheKey(target, scope));
             if (match) found.set(target.key, match);
         }
         return found;
-    }, [targets, version]);
+    }, [targets, scope, version]);
     return { matches };
 }
