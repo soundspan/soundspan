@@ -490,7 +490,7 @@ async function saveMatches(
                 tidalId: match.id,
                 title: qualifiedTidalTitle(match.title, match.version),
                 artist: match.artist,
-                album: tracks[i].albumTitle || "",
+                album: tracks[i].albumTitle || match.album || "",
                 duration: match.duration,
                 isrc: match.isrc,
             });

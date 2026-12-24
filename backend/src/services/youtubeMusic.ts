@@ -133,7 +133,7 @@ const NAMED_VERSION =
 // Version labels that VERSION_MISMATCH_TERMS lacks. A guest can be Clean Bandit.
 const LABELS_ONLY = [
     /(?:[([]|\s-\s)(?!\s*(?:feat|ft)\b)[^()[\]]*\bmix\b/i,
-    /(?:[([,]|\s-)\s*clean(?=\s*(?:$|[)\],-]|version|edit|re-?master))|\bclean(?: version\b|\s*[)\]])/i,
+    /(?:[([,]|\s-\s).*?(?<!(?:\bfeat|\bft|\bfeaturing|\bwith|\band|&|\bx)\.?\s+)\bclean\b(?!\s+bandit)/i,
 ];
 const CLEAN_ENDING = /(?:\s-|,)\s*clean(?: version)?\s*$/i;
 type FoundTrack = {

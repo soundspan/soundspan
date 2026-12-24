@@ -11,10 +11,10 @@ const EDITION =
     /\b(?:re-?master(?:ed)?|deluxe|(?:anniversary|expanded) (?:edition|version)|album version)\b|^(?:explicit|clean)(?: version)?$/i;
 // Words that name a different recording, even next to an edition label.
 const OTHER_VERSION =
-    /\b(?:live|remix|mix|edit|acoustic|demo|instrumental|karaoke|session|unplugged)\b/i;
-// A clean label anywhere in a title, but not a guest such as Clean Bandit.
+    /\b(?:live|remix|mix|edit|acoustic|demo|instrumental|karaoke|session|unplugged|re-?record(?:ed|ing)|alternat(?:e|ive)|outtake|rehearsal|nightcore|sped[ -]up|slowed)\b/i;
+// "Clean" in any label of a title, but not as the name of a guest.
 const CLEAN =
-    /(?:[([,]|\s-)\s*clean(?=\s*(?:$|[)\],-]|version|edit|re-?master))|\bclean(?: version\b|\s*[)\]])/i;
+    /(?:[([,]|\s-\s).*?(?<!(?:\bfeat|\bft|\bfeaturing|\bwith|\band|&|\bx)\.?\s+)\bclean\b(?!\s+bandit)/i;
 const GUEST = /^(?:feat|ft|featuring)\b/i;
 const SAME_LENGTH_SECONDS = 7;
 

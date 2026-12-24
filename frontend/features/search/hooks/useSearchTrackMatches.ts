@@ -23,8 +23,9 @@ export interface SearchMatchTarget {
     services: readonly StreamingService[];
 }
 
-// Both match routes accept at most 50 songs per request.
-const MAX_BATCH = 50;
+// YouTube Music searches a few songs at a time, with a pause before each. More
+// songs would not be answered before the request times out.
+const MAX_BATCH = 15;
 
 // An outage is not an answer. The song may be there when the service is back.
 function requireReachable(status: { enabled: boolean; available: boolean }) {
@@ -146,23 +147,54 @@ function dropUnwanted(open: OpenTargets, release: Release): void {
     left.forEach((key) => open.delete(key));
 }
 
+/** Show found matches at once. The next service can take long for the others. */
+function publishMatches(
+    found: readonly [string, SearchProviderMatch][],
+    services: readonly StreamingService[],
+    release: Release,
+): void {
+    if (!release(found.map(([key]) => key))) return;
+    // Ask again later for a song that the preferred service did not have,
+    // because it may have failed.
+    const isPreferred = (match: SearchProviderMatch) =>
+        (match.source === "tidal") === (services[0] === "tidal");
+    searchMatchStore.save(found.filter(([, match]) => isPreferred(match)));
+    searchMatchStore.save(
+        found.filter(([, match]) => !isPreferred(match)),
+        { isFinal: false },
+    );
+}
+
+/** Ask one service and move the songs that it has out of the open targets. */
+async function matchOpen(
+    open: OpenTargets,
+    service: StreamingService,
+): Promise<[string, SearchProviderMatch][]> {
+    const asked = [...open];
+    const targets = asked.map(([, target]) => target);
+    const matches =
+        service === "tidal"
+            ? await matchViaTidal(targets)
+            : await matchViaYtMusic(targets);
+    return asked.flatMap(([key], index) => {
+        const match = matches[index];
+        return match && open.delete(key) ? [[key, match]] : [];
+    });
+}
+
 /**
- * Ask each available service in order for the songs that still lack a match,
- * and move the found ones out of the open targets. After an account change the
- * next request would carry another listener's session, so none may start.
+ * Ask each available service in order for the songs that still lack a match.
+ * After an account change the next request would carry another listener's
+ * session, so none may start. Reports false when a service could not be asked,
+ * because a miss proves nothing then.
  */
 async function resolveTargets(
     open: OpenTargets,
     services: readonly StreamingService[],
     userId: string,
     release: Release,
-): Promise<{
-    found: [string, SearchProviderMatch][];
-    /** False when a service could not be asked, so a miss proves nothing. */
-    isComplete: boolean;
-}> {
+): Promise<boolean> {
     const isSameAccount = searchMatchStore.watch();
-    const found: [string, SearchProviderMatch][] = [];
     let isComplete = true;
     for (const service of services) {
         try {
@@ -172,19 +204,11 @@ async function resolveTargets(
                     `${userId}:${service}`,
                     () => checkAvailable(service),
                 ));
-            if (!isSameAccount()) return { found, isComplete: false };
+            if (!isSameAccount()) return false;
             dropUnwanted(open, release);
             if (!canPlay || open.size === 0) continue;
-            const asked = [...open];
-            const targets = asked.map(([, target]) => target);
-            const matches =
-                service === "tidal"
-                    ? await matchViaTidal(targets)
-                    : await matchViaYtMusic(targets);
-            asked.forEach(([key], index) => {
-                const match = matches[index];
-                if (match && open.delete(key)) found.push([key, match]);
-            });
+            const found = await matchOpen(open, service);
+            publishMatches(found, services, release);
         } catch (error) {
             isComplete = false;
             sharedFrontendLogger.error("Search match failed:", {
@@ -193,7 +217,7 @@ async function resolveTargets(
             });
         }
     }
-    return { found, isComplete };
+    return isComplete;
 }
 
 async function loadMatches(
@@ -203,26 +227,13 @@ async function loadMatches(
 ): Promise<void> {
     const open: OpenTargets = new Map(batch);
     const { services } = batch[0][1];
-    const { found, isComplete } = await resolveTargets(
-        open,
-        services,
-        userId,
-        release,
-    );
+    const isComplete = await resolveTargets(open, services, userId, release);
     // A song that nobody waits for is asked again when a list shows it.
     dropUnwanted(open, release);
     const missed = [...open.keys()];
-    if (!release([...missed, ...found.map(([key]) => key)])) return;
-    // A miss without every service proves nothing. Ask again later for a song
-    // that the preferred service did not have, because it may have failed.
-    const isPreferred = (match: SearchProviderMatch) =>
-        (match.source === "tidal") === (services[0] === "tidal");
-    searchMatchStore.save(found.filter(([, match]) => isPreferred(match)));
+    if (!release(missed) || !isComplete) return;
     searchMatchStore.save(
-        [
-            ...found.filter(([, match]) => !isPreferred(match)),
-            ...(isComplete ? missed : []).map((key) => [key, null] as const),
-        ],
+        missed.map((key) => [key, null] as const),
         { isFinal: false },
     );
 }

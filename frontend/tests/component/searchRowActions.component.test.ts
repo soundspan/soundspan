@@ -20,6 +20,7 @@ const state = {
     youtubeAvailable: false,
     tidalAnswer: Promise.resolve() as Promise<void>,
     youtubeTitles: [] as string[],
+    youtubeAnswer: Promise.resolve() as Promise<void>,
     serviceOrder: ["tidal", "ytmusic"],
     matchRequests: [] as string[],
     userId: "listener",
@@ -106,6 +107,7 @@ mock.module("@/lib/api", {
             ) => {
                 state.matchRequests.push("ytmusic");
                 state.youtubeTitles.push(...tracks.map(({ title }) => title));
+                await state.youtubeAnswer;
                 return {
                     matches: tracks.map(({ title, artist }) => ({
                         videoId: "v9",
@@ -219,6 +221,7 @@ beforeEach(() => {
     state.youtubeAvailable = false;
     state.tidalAnswer = Promise.resolve();
     state.youtubeTitles.length = 0;
+    state.youtubeAnswer = Promise.resolve();
 });
 
 async function render(element: React.ReactElement): Promise<{
@@ -498,8 +501,8 @@ test("lookups in line stop when the list goes away", async () => {
     // The songs that no request asked for can be looked up again.
     state.matchRequests.length = 0;
     const second = await render(React.createElement(List));
-    const asks = ["tidal", "ytmusic"];
-    assert.deepEqual(state.matchRequests, [...asks, ...asks, ...asks]);
+    const expected = Array.from({ length: 8 }, () => ["tidal", "ytmusic"]);
+    assert.deepEqual(state.matchRequests, expected.flat());
     second.unmount();
 });
 
@@ -539,6 +542,42 @@ test("the next service is asked only for songs that a list still shows", async (
     assert.deepEqual(state.youtubeTitles.sort(), ["Row 2", "Row 3"]);
     assert.deepEqual(found.at(-1), ["Row 2", "Row 3"]);
     full.unmount();
+});
+
+test("a found song plays while the next service still looks for others", async () => {
+    let answer = () => {};
+    state.youtubeAnswer = new Promise((resolve) => (answer = resolve));
+    state.youtubeAvailable = true;
+    state.tidalMatches = [
+        { id: 61, title: "Quick Song", artist: "Artist", duration: 1 },
+        null,
+    ];
+    const { useSearchTrackMatches } =
+        await import("../../features/search/hooks/useSearchTrackMatches");
+    const { searchMatchStore } = await import("../../lib/searchMatchStore");
+    searchMatchStore.clear();
+    const targets = ["Quick Song", "Slow Song"].map((title) => ({
+        key: title,
+        artist: "Artist",
+        title,
+        services: ["tidal" as const, "ytmusic" as const],
+    }));
+    let known: unknown[] = [];
+    const List = () => {
+        const { matchOf } = useSearchTrackMatches(targets);
+        known = targets.map((target) => matchOf(target)?.source);
+        return null;
+    };
+    const { unmount } = await render(React.createElement(List));
+    assert.deepEqual(known, ["tidal", undefined]);
+    assert.deepEqual(state.youtubeTitles, ["Slow Song"]);
+
+    await React.act(async () => {
+        answer();
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    });
+    assert.deepEqual(known, ["tidal", "youtube"]);
+    unmount();
 });
 
 test("a miss counts only when a list still shows the song", async () => {

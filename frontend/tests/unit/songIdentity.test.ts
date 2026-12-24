@@ -40,6 +40,11 @@ const same: [string, SongFacts, SongFacts][] = [
         song("Hurt (feat. B) [Clean Version]", "A"),
     ],
     [
+        "two guests named like a label",
+        song("Song (feat. B & Clean Bandit)", "A"),
+        song("Song", "A"),
+    ],
+    [
         "a guest named like a label",
         song("Song (feat. Clean Bandit)", "A"),
         song("Song", "A"),
@@ -84,6 +89,21 @@ const different: [string, SongFacts, SongFacts][] = [
         "a clean version with a guest",
         song("Hurt (feat. B - Clean Version)", "A"),
         song("Hurt [Explicit]", "A"),
+    ],
+    [
+        "a clean label before a year",
+        song("Hurt (Clean 2011 Remaster)", "A"),
+        song("Hurt (Explicit)", "A"),
+    ],
+    [
+        "a clean deluxe edition",
+        song("Hurt (Clean Deluxe Edition)", "A"),
+        song("Hurt", "A"),
+    ],
+    [
+        "a remastered new recording",
+        song("Hurt (Re-Recorded Remastered)", "A"),
+        song("Hurt", "A"),
     ],
     [
         "a remastered clean version",
