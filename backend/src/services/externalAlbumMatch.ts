@@ -5,8 +5,8 @@ import {
 import { withinBudget } from "../utils/withTimeout";
 import { musicBrainzService } from "./musicbrainz";
 import {
+    hasExactAlbumTitle,
     pickCertainAlbumMatch,
-    type RemoteAlbumMbidCandidate,
 } from "./remoteAlbumMbidMatch";
 import {
     isCreditedTo,
@@ -40,23 +40,22 @@ async function findReleaseGroup({
     artist,
     kind,
 }: ExternalAlbumQuery): Promise<string | null> {
-    // MusicBrainz files editions under one release group with the plain title.
-    const short = withoutAlbumEditions(title);
-    const titles =
-        foldText(short) === foldText(title) ? [title] : [title, short];
-    const candidates: RemoteAlbumMbidCandidate[] = [];
-    for (const wanted of titles) {
-        candidates.push(
-            ...(await searchReleaseGroupCandidates(
-                wanted,
-                { name: artist, mbid: null },
-                { wholeCredit: true },
-            )),
+    const search = (wanted: string) =>
+        searchReleaseGroupCandidates(
+            wanted,
+            { name: artist, mbid: null },
+            { wholeCredit: true },
         );
-        const match = pickCertainAlbumMatch(title, candidates, kind ?? null);
-        if (match) return match;
-    }
-    return null;
+    const candidates = await search(title);
+    // MusicBrainz files editions under one release group with the plain title.
+    // Another edition found first proves nothing, because that one can exist too.
+    const plain = withoutAlbumEditions(title);
+    if (
+        foldText(plain) !== foldText(title) &&
+        !hasExactAlbumTitle(title, candidates)
+    )
+        candidates.push(...(await search(plain)));
+    return pickCertainAlbumMatch(title, candidates, kind ?? null);
 }
 
 async function hasSong(

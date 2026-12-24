@@ -167,22 +167,39 @@ function isKindConflict(
     );
 }
 
+function sameTitled(
+    albumTitle: string,
+    candidates: readonly RemoteAlbumMbidCandidate[],
+    readTitle = (title: string) => title,
+): RemoteAlbumMbidCandidate[] {
+    const keyOf = (title: string) => exactKey(withFixedDates(readTitle(title)));
+    const wanted = keyOf(albumTitle);
+    return candidates.filter(
+        ({ artistMatches, rgMbid, title }) =>
+            artistMatches &&
+            isValidMbid(rgMbid) &&
+            wanted !== null &&
+            keyOf(title) === wanted,
+    );
+}
+
+/** Report whether a group has exactly this title, with its edition. */
+export function hasExactAlbumTitle(
+    albumTitle: string,
+    candidates: readonly RemoteAlbumMbidCandidate[],
+): boolean {
+    return sameTitled(albumTitle, candidates).length > 0;
+}
+
 /** Find the groups with this title, or else those that differ in the edition. */
 function closestCandidates(
     albumTitle: string,
     candidates: readonly RemoteAlbumMbidCandidate[],
 ): RemoteAlbumMbidCandidate[] {
-    const usable = candidates.filter(
-        ({ artistMatches, rgMbid }) => artistMatches && isValidMbid(rgMbid),
-    );
-    for (const readTitle of [withFixedDates, withoutAlbumEditions]) {
-        const wanted = exactKey(readTitle(albumTitle));
-        const same = usable.filter(
-            ({ title }) => wanted && exactKey(readTitle(title)) === wanted,
-        );
-        if (same.length > 0) return same;
-    }
-    return [];
+    const exact = sameTitled(albumTitle, candidates);
+    return exact.length > 0
+        ? exact
+        : sameTitled(albumTitle, candidates, withoutAlbumEditions);
 }
 
 /**

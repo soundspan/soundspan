@@ -133,6 +133,46 @@ describe("matchExternalAlbum", () => {
         expect(mockSearchReleaseGroups).toHaveBeenCalledTimes(1);
     });
 
+    it("looks for the plain title before it takes another edition", async () => {
+        const deluxe = group("Record (Deluxe Edition)", "Radiohead");
+        const find = () =>
+            matchExternalAlbum({
+                title: "Record (Deluxe)",
+                artist: "Radiohead",
+            });
+        mockSearchReleaseGroups.mockImplementation(async (title: string) =>
+            title === "Record"
+                ? [group("Record", "Radiohead", OTHER_RG), deluxe]
+                : [deluxe],
+        );
+        await expect(find()).resolves.toBeNull();
+
+        mockSearchReleaseGroups.mockClear();
+        mockSearchReleaseGroups.mockResolvedValue([
+            group("Record (Deluxe)", "Radiohead"),
+        ]);
+        await expect(find()).resolves.toMatchObject({ rgMbid: RG });
+        expect(mockSearchReleaseGroups).toHaveBeenCalledTimes(1);
+    });
+
+    it("searches a concert by its date as written", async () => {
+        mockSearchReleaseGroups.mockResolvedValue([
+            group("Live 1995-2-3", "Phish"),
+        ]);
+        await expect(
+            matchExternalAlbum({
+                title: "Live 1995-02-03 (2011 Remaster)",
+                artist: "Phish",
+            }),
+        ).resolves.toMatchObject({ rgMbid: RG });
+        expect(mockSearchReleaseGroups).toHaveBeenLastCalledWith(
+            "Live 1995-02-03",
+            "Phish",
+            expect.anything(),
+            { strict: true },
+        );
+    });
+
     it("keeps concerts of different dates apart", async () => {
         mockSearchReleaseGroups.mockResolvedValue([
             group("Live 1995-11-2", "Phish"),

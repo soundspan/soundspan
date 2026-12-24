@@ -1,5 +1,3 @@
-import { withFixedDates } from "./songTitle";
-
 // Every word of an edition label must be one of these.
 const EDITION_WORD =
     /^(?:deluxe|super|expanded|re-?master(?:ed)?|anniversary|bonus|tracks?|explicit|clean|mono|stereo|edition|version|special|collector(?:['’]?s)?|limited|digital|standard|\d{4}|\d+(?:st|nd|rd|th))$/i;
@@ -35,7 +33,7 @@ function versionsOf(label: string): string {
  * such as "Live", stay. The title stays when nothing else is left.
  */
 export function withoutAlbumEditions(title: string): string {
-    const plain = withFixedDates(title).replace(/\s[–—]\s/g, " - ");
+    const plain = title.replace(/\s[–—]\s/g, " - ");
     const name = plain.replace(LABEL, (label) => {
         const isDash = label.startsWith(" - ");
         const versions = versionsOf(
