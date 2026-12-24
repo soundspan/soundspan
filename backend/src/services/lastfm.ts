@@ -841,17 +841,24 @@ class LastFmService {
         return Boolean(this.apiKey);
     }
 
-    /** Last.fm reports some failures in a normal reply that has no results. */
-    private async requestCatalog(params: Record<string, unknown>) {
+    /**
+     * Read the matches of a search. Last.fm reports some failures in a normal
+     * reply without them. A search that finds nothing still names an empty list.
+     */
+    private async requestCatalog(
+        list: "trackmatches" | "artistmatches",
+        params: Record<string, unknown>,
+    ) {
         await this.ensureInitialized();
         const data = await this.request({
             ...params,
             api_key: this.apiKey,
             format: "json",
         });
-        if (!data?.results)
+        const matches = data?.results?.[list];
+        if (matches === undefined || matches === null)
             throw new Error("Last.fm search returned no results");
-        return data.results;
+        return matches;
     }
 
     /**
@@ -862,12 +869,12 @@ class LastFmService {
         query: string,
         page: { limit: number; page: number },
     ): Promise<{ rows: unknown[]; received: number }> {
-        const results = await this.requestCatalog({
+        const matches = await this.requestCatalog("trackmatches", {
             method: "track.search",
             track: query,
             ...page,
         });
-        const tracks: any[] = normalizeToArray(results.trackmatches?.track);
+        const tracks: any[] = normalizeToArray(matches.track);
         return {
             rows: tracks.filter(
                 (track) => !this.isInvalidArtistName(track?.artist),
@@ -881,15 +888,12 @@ class LastFmService {
         query: string,
         limit: number,
     ): Promise<unknown[]> {
-        const results = await this.requestCatalog({
+        const matches = await this.requestCatalog("artistmatches", {
             method: "artist.search",
             artist: query,
             limit,
         });
-        return this.rankArtists(
-            query,
-            normalizeToArray(results.artistmatches?.artist),
-        );
+        return this.rankArtists(query, normalizeToArray(matches.artist));
     }
 
     /**

@@ -168,10 +168,11 @@ function publishMatches(
     );
 }
 
-/** Ask one service and move the songs that it has out of the open targets. */
+/** Ask one service and take the songs that it has out of the open targets. */
 async function matchOpen(
     open: OpenTargets,
     service: StreamingService,
+    userId: string,
 ): Promise<[string, SearchProviderMatch][]> {
     const asked = [...open];
     const targets = asked.map(([, target]) => target);
@@ -179,9 +180,17 @@ async function matchOpen(
         service === "tidal"
             ? await matchViaTidal(targets)
             : await matchViaYtMusic(targets);
-    return asked.flatMap(([key], index) => {
+    return asked.flatMap(([key, target], index) => {
         const match = matches[index];
-        return match && open.delete(key) ? [[key, match]] : [];
+        if (!match) return [];
+        open.delete(key);
+        // A catalog can add its own copy to the row later. The row then asks
+        // this service alone, and that answer is known already.
+        const alone = cacheKey({ ...target, services: [service] }, userId);
+        return [
+            [key, match],
+            [alone, match],
+        ];
     });
 }
 
@@ -210,7 +219,7 @@ async function resolveTargets(
             if (!isSameAccount()) return false;
             dropUnwanted(open, release);
             if (!canPlay || open.size === 0) continue;
-            const found = await matchOpen(open, service);
+            const found = await matchOpen(open, service, userId);
             publishMatches(found, services, release);
         } catch (error) {
             isComplete = false;

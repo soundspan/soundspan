@@ -355,9 +355,13 @@ export function useTVNavigation(
         const handleFocusOut = (e: FocusEvent) => {
             // Check if focus is leaving the container entirely
             const relatedTarget = e.relatedTarget as HTMLElement;
-            if (!container.contains(relatedTarget)) {
-                setIsContentFocused(false);
-            }
+            if (container.contains(relatedTarget)) return;
+            // Some browsers report a removed card this way. The content keeps
+            // the remote then, so that the next key can find another card.
+            const left = e.target as HTMLElement;
+            queueMicrotask(() => {
+                if (left.isConnected) setIsContentFocused(false);
+            });
         };
 
         container.addEventListener("focusin", handleFocusIn);

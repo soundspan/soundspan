@@ -58,6 +58,19 @@ async function showPage() {
     };
 }
 
+/** Do as browsers that report the focused card with a focusout on removal. */
+function reportRemovals(parent: HTMLElement): void {
+    const remove = parent.removeChild.bind(parent);
+    parent.removeChild = <T extends Node>(child: T): T => {
+        const focused = document.activeElement;
+        if (focused && child.contains(focused))
+            focused.dispatchEvent(
+                new FocusEvent("focusout", { bubbles: true }),
+            );
+        return remove(child);
+    };
+}
+
 for (const [key, focused, backs] of [
     ["ArrowDown", "songs", 0],
     ["Escape", null, 1],
@@ -68,6 +81,7 @@ for (const [key, focused, backs] of [
         await page.focusLast();
         assert.equal(document.activeElement?.textContent, "show-all");
 
+        reportRemovals(document.querySelector("main")!);
         await page.show(["songs"]);
         await page.press(key);
         const target = document.activeElement?.closest("button");
