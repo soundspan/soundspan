@@ -33,6 +33,8 @@ interface Entry {
     result: ReturnType<typeof pendingResult>;
     retries: number;
     notBefore: number;
+    /** Another device wrote after this tab, so the last save may be overwritten. */
+    remoteChanged: boolean;
     timer?: ReturnType<typeof setTimeout>;
 }
 
@@ -83,8 +85,17 @@ function valid(save: ProgressSave) {
     );
 }
 
+function isManualAction({ intent }: ProgressSave) {
+    return intent !== undefined && intent !== "switch";
+}
+
+/** Repeating a save matters only for a choice or a finish that the server may have lost. */
+function mustRepeat(entry: Entry, save: ProgressSave) {
+    return entry.remoteChanged && (isManualAction(save) || save.isFinished);
+}
+
 function supersededByManualAction(entry: Entry, save: ProgressSave) {
-    if (save.intent && save.intent !== "switch") return false;
+    if (isManualAction(save)) return false;
     const prior = entry.latest;
     if (
         (prior.intent === "complete" || prior.intent === "reset") &&
@@ -156,11 +167,21 @@ export class ProgressWriter {
             retries: 0,
             state: "writing",
             notBefore: 0,
+            remoteChanged: false,
             result: pendingResult(),
         };
         this.entries.set(key, first);
         void this.send(first);
         return first.result.promise;
+    }
+
+    /**
+     * Record that another device changed this item. The next deliberate save is
+     * sent even if it repeats the last one. A write in flight continues.
+     */
+    noteRemoteChange({ kind, id }: Pick<ProgressSave, "kind" | "id">) {
+        const entry = this.entries.get(kind + ":" + id);
+        if (entry) entry.remoteChanged = true;
     }
 
     private update(entry: Entry, save: ProgressSave) {
@@ -171,6 +192,7 @@ export class ProgressWriter {
         const freshReset = entry.state === "saved" && save.intent === "reset";
         if (
             !freshReset &&
+            !mustRepeat(entry, save) &&
             entry.state !== "failed" &&
             samePosition(entry.latest, save)
         )
@@ -195,6 +217,7 @@ export class ProgressWriter {
     private async send(entry: Entry) {
         if (!this.active()) return this.fail(entry);
         entry.state = "writing";
+        entry.remoteChanged = false;
         const sent = entry.latest;
         let reply: unknown;
         try {
@@ -203,7 +226,9 @@ export class ProgressWriter {
             return this.handleFailure(entry, sent, error);
         }
         if (!this.active()) return this.fail(entry);
-        if (!samePosition(entry.latest, sent)) return this.schedule(entry);
+        const repeated = entry.latest !== sent && entry.remoteChanged;
+        if (repeated || !samePosition(entry.latest, sent))
+            return this.schedule(entry);
         if (!accepted(reply)) return this.fail(entry);
         entry.state = "saved";
         entry.result.resolve(true);

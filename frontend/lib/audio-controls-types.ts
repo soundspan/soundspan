@@ -14,6 +14,8 @@ import type { Episode } from "@/features/podcast/types";
 export interface AudioControlsContextType {
     /** Submit a playback snapshot to the account-scoped writer. */
     saveProgress: (save: ProgressSave) => Promise<boolean>;
+    /** Report that another device changed an item's saved progress. */
+    noteRemoteProgress: (item: Pick<ProgressSave, "kind" | "id">) => void;
     playTrack: (track: Track) => void;
     playTracks: (
         tracks: Track[],

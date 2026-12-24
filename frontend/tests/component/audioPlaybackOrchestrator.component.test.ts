@@ -493,6 +493,8 @@ let podcastCacheStatus = {
 };
 let cacheReply: Promise<typeof podcastCacheStatus> | undefined;
 let seekToleranceOverride: boolean | null = null;
+/** Episode progress on the server. Accepted saves and other devices change it. */
+let serverEpisode = { currentTime: 0, isFinished: false };
 let mirrorMachineIntentToPlaybackState = false;
 const loggerCalls = {
     info: [] as Array<unknown[]>,
@@ -603,6 +605,7 @@ const resetPlaybackEnvironment = (): void => {
     };
     cacheReply = undefined;
     seekToleranceOverride = null;
+    serverEpisode = { currentTime: 0, isFinished: false };
     logPlayFailures = 0;
     mirrorMachineIntentToPlaybackState = false;
     loggerCalls.info.length = 0;
@@ -815,18 +818,23 @@ mock.module("@/lib/audio-playback-context", {
     },
 });
 
+function useWriterControls() {
+    const [saveProgress, noteRemoteProgress] = useProgressWriter(
+        {
+            currentAudiobook: null,
+            playbackType: null,
+            setCurrentAudiobook: () => undefined,
+            setPlaybackType: () => undefined,
+        },
+        { setCurrentTime: () => undefined },
+    );
+    return { saveProgress, noteRemoteProgress };
+}
+
 mock.module("@/lib/audio-controls-context", {
     exports: {
         useAudioControls: () => ({
-            saveProgress: useProgressWriter(
-                {
-                    currentAudiobook: null,
-                    playbackType: null,
-                    setCurrentAudiobook: () => undefined,
-                    setPlaybackType: () => undefined,
-                },
-                { setCurrentTime: () => undefined },
-            ),
+            ...useWriterControls(),
             seek: (time: number) => emitSeek(time),
             pause: () => {
                 controlCalls.pause += 1;
@@ -931,7 +939,7 @@ mock.module("@/lib/api", {
                 episodes: [
                     {
                         id: "ep1",
-                        progress: { currentTime: 900, isFinished: false },
+                        progress: { ...serverEpisode },
                     },
                 ],
             }),
@@ -950,6 +958,7 @@ mock.module("@/lib/api", {
                     durationSec,
                     isFinished,
                 });
+                serverEpisode = { currentTime: positionSec, isFinished };
                 return { success: true };
             },
             reportPlaybackClientMetric: async (
@@ -2711,25 +2720,57 @@ async function loadedPodcast() {
     await flushAsync();
 }
 
-test("a paused episode moves to the phone's position and stays paused", async () => {
+/** Pause at 600 seconds, let another device change the server, then come back. */
+async function returnToPausedPodcast(elsewhere: typeof serverEpisode) {
     const visibility = installVisibilityDocument();
     await loadedPodcast();
+    engine.currentTime = 600;
     playbackState.isPlaying = false;
     engine.playing = false;
     rerenderOrchestrator();
     await flushAsync();
-    const saves = apiCalls.updatePodcastProgress.length;
-    const { playCalls } = engine;
+    assert.deepEqual(savedPositions(), [[600, false]]);
+    const comeBack = async () => {
+        visibility.dispatchVisibility("hidden");
+        visibility.dispatchVisibility("visible");
+        await flushAsync();
+        await flushAsync();
+    };
+    serverEpisode = elsewhere;
+    await comeBack();
+    return comeBack;
+}
 
-    visibility.dispatchVisibility("hidden");
-    visibility.dispatchVisibility("visible");
-    await flushAsync();
-    await flushAsync();
+const savedPositions = () =>
+    apiCalls.updatePodcastProgress.map((call) => [
+        call.positionSec,
+        call.isFinished,
+    ]);
 
-    assert.equal(engine.seekCalls.at(-1), 900);
-    assert.equal(engine.playCalls, playCalls);
-    assert.equal(apiCalls.updatePodcastProgress.length, saves);
+test("a paused episode moves to the phone's position and stays paused", async () => {
+    await returnToPausedPodcast({ currentTime: 900, isFinished: false });
+    assert.deepEqual(engine.seekCalls, [900]);
+    assert.equal(engine.playing, false);
+    assert.deepEqual(savedPositions(), [[600, false]]);
 });
+
+for (const [name, elsewhere, moves] of [
+    ["advanced", { currentTime: 900, isFinished: false }, [900]],
+    ["finished", { currentTime: 1800, isFinished: true }, []],
+] as const) {
+    test(`seeking back to the last save counts after another device ${name}`, async () => {
+        const comeBack = await returnToPausedPodcast({ ...elsewhere });
+        assert.deepEqual(engine.seekCalls, moves);
+        emitSeek(600);
+        await flushAsync();
+        assert.deepEqual(savedPositions(), [
+            [600, false],
+            [600, false],
+        ]);
+        await comeBack();
+        assert.deepEqual(engine.seekCalls, [...moves, 600]);
+    });
+}
 
 function leavePodcast(action: "clear" | "replace" | "unmount") {
     if (action === "unmount") return hookRuntime.unmount();

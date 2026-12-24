@@ -85,7 +85,12 @@ async function setup(t: TestContext) {
         isPlaying: false,
     };
     function Probe(current: typeof props) {
-        submit = useEpisodeResync({ ...current, saveProgress, seek });
+        submit = useEpisodeResync({
+            ...current,
+            saveProgress,
+            noteRemoteProgress: () => undefined,
+            seek,
+        });
         return null;
     }
     const render = (change: Partial<typeof props> = {}) => {

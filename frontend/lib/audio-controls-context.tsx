@@ -334,7 +334,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
     // currentTimeRef via the bridge below, so the 2,000-line provider body no
     // longer re-renders 4x/second during playback (GH #785).
     const playbackStatus = usePlaybackStatus();
-    const saveProgress = useProgressWriter(state, playbackStatus);
+    const [saveProgress, noteRemote] = useProgressWriter(state, playbackStatus);
     const statusRef = useRef(playbackStatus);
     const currentTimeRef = useRef(0);
     // Built lazily in the sync effect below: the react-hooks compiler forbids
@@ -1896,6 +1896,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
     const value = useMemo(
         () => ({
             saveProgress,
+            noteRemoteProgress: noteRemote,
             playTrack,
             playTracks,
             playAudiobook,
@@ -1933,6 +1934,7 @@ export function AudioControlsProvider({ children }: { children: ReactNode }) {
         }),
         [
             saveProgress,
+            noteRemote,
             playTrack,
             playTracks,
             playAudiobook,

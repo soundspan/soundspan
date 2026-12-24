@@ -10,6 +10,7 @@ interface UseEpisodeResyncOptions {
     episode: Podcast | null;
     isPlaying: boolean;
     saveProgress: (save: ProgressSave) => Promise<boolean>;
+    noteRemoteProgress: (item: Pick<ProgressSave, "kind" | "id">) => void;
     seek: (time: number) => void;
 }
 
@@ -22,10 +23,11 @@ export function useEpisodeResync({
     episode,
     isPlaying,
     saveProgress,
+    noteRemoteProgress,
     seek,
 }: UseEpisodeResyncOptions): (save: ProgressSave) => Promise<boolean> {
     const episodeId = episode?.id ?? null;
-    const live = useLatestRef({ episode, isPlaying, seek });
+    const live = useLatestRef({ episode, isPlaying, noteRemoteProgress, seek });
     const synced = useRef<{ id: string; position: number } | null>(null);
     const movingRef = useRef(false);
 
@@ -55,13 +57,23 @@ export function useEpisodeResync({
                 active?.progress !== loaded
             )
                 return;
+            const syncedPosition = known?.position ?? loaded?.currentTime ?? 0;
+            // The writer skips repeats of its last save, which is gone from the server.
+            if (
+                progress &&
+                (progress.isFinished || progress.currentTime !== syncedPosition)
+            )
+                live.current.noteRemoteProgress({
+                    kind: "podcast",
+                    id: episodeId,
+                });
             const target = resolvePausedEpisodeResync({
                 itemId: episodeId,
                 activeMediaId: active?.id ?? null,
                 isPlaying: playing,
                 progress,
                 duration: active?.duration ?? 0,
-                syncedPosition: known?.position ?? loaded?.currentTime ?? 0,
+                syncedPosition,
             });
             if (target === null) return;
             synced.current = { id: episodeId, position: target };
