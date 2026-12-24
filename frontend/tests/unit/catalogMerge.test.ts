@@ -462,6 +462,9 @@ test("a joined row plays and saves a copy under the facts of its service", () =>
     assert.equal(played.title, "Hit");
     assert.equal(played.album.title, "Debut");
     assert.equal(played.duration, 203);
+    // The player sends this id when the listener likes the song.
+    assert.equal(played.id, "tidal:7");
+    assert.equal(toDiscoverPlaybackTrack(row, "key", null).id, "key");
     assert.equal(played.album.coverArt, "https://img/tidal.jpg");
 
     const matched = toDiscoverPlaybackTrack(row, "key", {
@@ -494,6 +497,7 @@ test("a YouTube Music song keeps its cover for the player and playlists", () => 
     const own = ownStreamingMatch(row, ["ytmusic"]);
     const played = toDiscoverPlaybackTrack(row, "key", own);
     assert.equal(played.album.coverArt, "https://img/yt.jpg");
+    assert.equal(played.id, "yt:v1");
     const saved = toAddToPlaylistRef(played);
     assert.ok("youtubeVideoId" in saved);
     assert.equal(saved.thumbnailUrl, "https://img/yt.jpg");
