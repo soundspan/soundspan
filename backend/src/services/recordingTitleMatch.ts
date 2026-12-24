@@ -29,7 +29,9 @@ function wordsOf(text: string): string[] {
     return normalizeForFuzzyMatch(spaced).split(" ").filter(Boolean);
 }
 
-const isDate = (word: string): boolean => /^\d+$/.test(word);
+/** Report a year or a full date. Other numbers can count takes or versions. */
+const isDate = (word: string): boolean =>
+    /^(?:(?:19|20)\d{2}|\d{8})$/.test(word);
 
 /** Read each field of a comment by itself. A guest never hides the next one. */
 function readComment(comment: string): { words: string[]; isClean: boolean } {

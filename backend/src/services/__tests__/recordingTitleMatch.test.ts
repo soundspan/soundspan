@@ -121,6 +121,9 @@ describe("isWantedRecording", () => {
         ["Hurt", recording("Hurt", "single - version")],
         ["Hurt (Live)", recording("Hurt", "live, sped - up")],
         ["Hurt (Live)", recording("Hurt", "live, take #2")],
+        ["Hurt", recording("Hurt", "version 2")],
+        ["Hurt (Demo)", recording("Hurt", "demo #2")],
+        ["Hurt (Remix)", recording("Hurt", "remix 2")],
         ["Hurt (Live)", recording("Hurt", "live, re\u2011recorded")],
     ])("rejects another recording for %s", (wanted, found) => {
         expect(isWantedRecording(wanted, found)).toBe(false);
