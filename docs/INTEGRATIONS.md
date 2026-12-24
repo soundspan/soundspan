@@ -296,17 +296,19 @@ Turn on **Save songs users play** in the TIDAL card under **Admin** → **Downlo
 
 > Warning: Everyone who can play TIDAL songs adds files to the shared library while this is on. Check that you have the disk space.
 
-- Playback does not change. Each user still streams with their own TIDAL account, and the download uses the admin account.
+- Playback does not change. Each user streams as before, and the download uses the admin account.
 - A song is saved when someone finishes it: it is longer than 30 seconds, and they heard half of it or 4 minutes. This is the same rule as for scrobbles, so skipped songs are not saved.
 - Only that song is downloaded, not its album. It uses your download quality and naming template.
 - Each save is a request that is approved automatically. Admins find them under `From plays` on the `Requests` page. The page does not show who played the song.
 - Each user's plays can save up to 100 songs in 24 hours. Change it with `REQUESTS_FROM_PLAYS_PER_USER_PER_DAY`.
 - Music requests must be on (`FEATURE_REQUESTS`).
+- The TIDAL and YouTube Music sidecars must be as new as the backend. An older TIDAL sidecar refuses to save, and the request fails with `The TIDAL sidecar needs an update`.
+- The music folder must support hard links or no-overwrite renames, as local disks and most network shares do. Otherwise the song is not saved, and the request fails.
 
 Your own files are protected:
 
 - A song is skipped when the library already has it, on any album and in any quality.
-- An automatic download never overwrites or deletes a file. The only file it can replace is a YouTube download, as described below. If a file is already in the place where the song would go, soundspan keeps your file.
+- An automatic download never overwrites or deletes a file. If a file is already in the place where the song would go, soundspan keeps your file. The only file it can replace is a YouTube download, as described below.
 - A song that was saved once is not saved again. If you delete it from the library, it stays deleted.
 
 #### Upgrading songs from YouTube
