@@ -8,6 +8,7 @@ from typing import Any
 import httpx
 from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
+from starlette.types import Receive, Scope, Send
 from tidal_flac_layout import (
     FilePart,
     FlacLayout,
@@ -33,6 +34,26 @@ _CONTENT_RANGE = re.compile(r"bytes ([0-9]{1,18})-[0-9]{1,18}/([0-9]{1,18})")
 
 class SegmentRejectedError(Exception):
     """TIDAL refused a segment URL, so the URL must be resolved again."""
+
+
+class _OwningResponse(StreamingResponse):
+    """A streaming response that closes its upstream resources in every case.
+
+    A client can disconnect before the body starts. The body generator then
+    never runs, so its own cleanup cannot release them.
+    """
+
+    def __init__(self, *args: Any, resources: Sequence[Any], **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._resources = resources
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Send the response, then close the upstream resources."""
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            for resource in self._resources:
+                await resource.aclose()
 
 
 async def _open_span(client: httpx.AsyncClient, part: FilePart) -> tuple[httpx.Response, int]:
@@ -81,7 +102,8 @@ async def _fetch_heads(client: httpx.AsyncClient, urls: Sequence[str]) -> list[S
         async with asyncio.timeout(_PROBE_TIMEOUT_SECONDS), asyncio.TaskGroup() as group:
             tasks = [group.create_task(_fetch_head(client, slots, url)) for url in urls]
     except ExceptionGroup as failures:
-        raise failures.exceptions[0] from None
+        rejected = (e for e in failures.exceptions if isinstance(e, SegmentRejectedError))
+        raise next(rejected, failures.exceptions[0]) from None
     return [task.result() for task in tasks]
 
 
@@ -111,14 +133,16 @@ async def _find_layout(
         return layout
     except UnsupportedLayoutError as error:
         log.warning("TIDAL track %s cannot be made seekable: %s", track_id, error)
-        info[_LAYOUT_KEY] = None
+        # A request that ran at the same time may have stored a layout.
+        info.setdefault(_LAYOUT_KEY, None)
     except (httpx.HTTPError, TimeoutError) as error:
         log.warning(
             "Could not read TIDAL segment sizes for track %s: %s: %s",
             track_id,
             *exception_diagnostics(error)[:2],
         )
-    return None
+    stored: FlacLayout | None = info.get(_LAYOUT_KEY)
+    return stored
 
 
 async def _stream_parts(
@@ -127,7 +151,10 @@ async def _stream_parts(
     opened: httpx.Response | None,
     track_id: int,
 ) -> AsyncIterator[bytes]:
-    """Yield the selected spans in order. ``opened`` serves the first upstream span."""
+    """Yield the selected spans in order. ``opened`` serves the first upstream span.
+
+    The response closes the client and the first upstream span.
+    """
     try:
         for part in parts:
             if isinstance(part, bytes):
@@ -149,10 +176,6 @@ async def _stream_parts(
             track_id,
             *exception_diagnostics(error)[:2],
         )
-    finally:
-        if opened is not None:
-            await opened.aclose()
-        await client.aclose()
 
 
 def _select_range(layout: FlacLayout, range_header: str | None) -> tuple[int, int] | None:
@@ -199,8 +222,9 @@ async def _respond(
     headers = {"Accept-Ranges": "bytes", "Cache-Control": "no-cache"}
     if selected:
         headers["Content-Range"] = f"bytes {start}-{end - 1}/{layout.size}"
-    return StreamingResponse(
+    return _OwningResponse(
         _stream_parts(client, parts, opened, track_id),
+        resources=[opened, client] if opened else [client],
         status_code=206 if selected else 200,
         media_type="audio/flac",
         headers=headers,

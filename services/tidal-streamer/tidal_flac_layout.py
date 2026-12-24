@@ -74,11 +74,12 @@ class _StreamInfo:
 
 def _read_stream_info(init: bytes) -> _StreamInfo:
     """Read STREAMINFO from the ``dfLa`` box of an MP4 initialization segment."""
-    # Skip the box type, then one version byte and three flag bytes.
-    start = init.find(b"dfLa") + 8
-    block = init[start + 4 : start + 4 + _STREAMINFO_LENGTH]
-    header = init[start : start + 4]
-    if start < 8 or len(block) != _STREAMINFO_LENGTH:
+    box = init.find(b"dfLa") - 4
+    size = int.from_bytes(init[box : box + 4], "big") if box >= 0 else 0
+    # Skip the box size and type, then one version byte and three flag bytes.
+    config = init[box + 12 : box + size]
+    header, block = config[:4], config[4 : 4 + _STREAMINFO_LENGTH]
+    if len(block) != _STREAMINFO_LENGTH:
         raise UnsupportedLayoutError("initialization segment has no FLAC configuration")
     if header[0] & 0x7F != _STREAMINFO_BLOCK or header[1:] != b"\x00\x00\x22":
         raise UnsupportedLayoutError("FLAC configuration does not start with STREAMINFO")
@@ -109,11 +110,11 @@ def _locate_payload(segment: SegmentHead) -> int:
     raise UnsupportedLayoutError("segment audio frames were not found")
 
 
-def _read_coded_number(data: bytes) -> int:
-    """Decode the variable-length number of a FLAC frame header."""
+def _read_coded_number(data: bytes) -> tuple[int, int]:
+    """Decode the variable-length number of a FLAC frame header and its length."""
     first = data[0] if data else 0xFF
     if first < 0x80:
-        return first
+        return first, 1
     length = 8 - (first ^ 0xFF).bit_length()
     following = data[1:length]
     if not 2 <= length <= 7 or len(following) != length - 1:
@@ -123,16 +124,32 @@ def _read_coded_number(data: bytes) -> int:
         if byte & 0xC0 != 0x80:
             raise UnsupportedLayoutError("FLAC frame number is invalid")
         value = value << 6 | byte & 0x3F
-    return value
+    return value, length
 
 
-def _read_first_sample(frame: bytes, block_size: int) -> int:
-    """Return the position of a frame's first sample in the whole track."""
-    if frame[:2] == b"\xff\xf8":
-        return _read_coded_number(frame[4:11]) * block_size
-    if frame[:2] == b"\xff\xf9":
-        return _read_coded_number(frame[4:11])
-    raise UnsupportedLayoutError("segment does not start with a FLAC frame")
+def _read_block_size(code: int, extra: bytes) -> int:
+    """Decode the block size of one frame (RFC 9639 section 9.1.1)."""
+    if code == 1:
+        return 192
+    if 2 <= code <= 5:
+        return 144 << code
+    if code >= 8:
+        return 1 << code
+    size = {6: 1, 7: 2}.get(code, 0)
+    if not size or len(extra) < size:
+        raise UnsupportedLayoutError("FLAC frame has an unknown block size")
+    return int.from_bytes(extra[:size], "big") + 1
+
+
+def _read_frame_start(frame: bytes, stream_block_size: int) -> tuple[int, int]:
+    """Return a frame's first sample in the whole track and its sample count."""
+    if frame[:2] not in (b"\xff\xf8", b"\xff\xf9") or len(frame) < 5:
+        raise UnsupportedLayoutError("segment does not start with a FLAC frame")
+    number, length = _read_coded_number(frame[4:11])
+    block_size = _read_block_size(frame[2] >> 4, frame[4 + length :])
+    # The last bit is clear when frames are numbered instead of samples.
+    is_sample_number = frame[1] & 1
+    return number if is_sample_number else number * stream_block_size, block_size
 
 
 def _build_header(info: _StreamInfo, total_samples: int, points: bytes) -> bytes:
@@ -167,10 +184,10 @@ def build_flac_layout(
     previous_sample = -1
     for segment in segments:
         start = _locate_payload(segment)
-        sample = _read_first_sample(segment.head[start:], info.block_size)
+        sample, samples = _read_frame_start(segment.head[start:], info.block_size)
         if sample <= previous_sample or (not payloads and sample != 0):
             raise UnsupportedLayoutError("FLAC frame numbers are not continuous")
-        points += struct.pack(">QQH", sample, position, info.block_size)
+        points += struct.pack(">QQH", sample, position, samples)
         payloads.append(FilePart(segment.url, start, segment.size))
         position += segment.size - start
         previous_sample = sample

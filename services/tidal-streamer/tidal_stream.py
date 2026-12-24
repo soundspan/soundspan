@@ -322,28 +322,6 @@ async def _dash_concat_stream(
         await client.aclose()
 
 
-async def _seekable_response(
-    user_id: str,
-    track_id: int,
-    normalized_quality: str,
-    stream_info: JsonObject,
-    range_header: str | None,
-) -> StreamingResponse | None:
-    """Serve segmented FLAC as a seekable file and refresh once after a 401 or 403."""
-    for attempt in range(2):
-        if not can_be_seekable(stream_info):
-            return None
-        try:
-            return await open_seekable_flac(
-                build_stream_proxy_client(), stream_info, range_header, track_id
-            )
-        except SegmentRejectedError:
-            log.warning("TIDAL segment URL rejected for track %s", track_id)
-        if attempt == 0:
-            stream_info = await _refresh_stream_info(user_id, track_id, normalized_quality)
-    raise HTTPException(status_code=502, detail="Failed to fetch TIDAL DASH stream segment")
-
-
 async def _concat_response(
     user_id: str,
     track_id: int,
@@ -365,6 +343,32 @@ async def _concat_response(
         media_type=dash_content_type,
         headers={"Cache-Control": "no-cache"},
     )
+
+
+async def _dash_response(
+    user_id: str,
+    track_id: int,
+    normalized_quality: str,
+    stream_info: JsonObject,
+    range_header: str | None,
+) -> StreamingResponse:
+    """Serve segmented audio, as a seekable file when its layout allows it.
+
+    Rejected segment URLs are resolved again once.
+    """
+    for attempt in range(2):
+        try:
+            seekable = can_be_seekable(stream_info) and await open_seekable_flac(
+                build_stream_proxy_client(), stream_info, range_header, track_id
+            )
+            return seekable or await _concat_response(
+                user_id, track_id, normalized_quality, stream_info
+            )
+        except SegmentRejectedError:
+            log.warning("TIDAL segment URL rejected for track %s", track_id)
+        if attempt == 0:
+            stream_info = await _refresh_stream_info(user_id, track_id, normalized_quality)
+    raise HTTPException(status_code=502, detail="Failed to fetch TIDAL DASH stream segment")
 
 
 async def _open_direct_attempt(
@@ -501,11 +505,8 @@ async def user_stream_proxy(
     content_type = stream_info.get("content_type", "audio/mp4")
     range_header = request.headers.get("range") if request else None
     if stream_info.get("is_dash", False):
-        seekable = await _seekable_response(
+        return await _dash_response(
             user_id, track_id, normalized_quality, stream_info, range_header
-        )
-        return seekable or await _concat_response(
-            user_id, track_id, normalized_quality, stream_info
         )
 
     headers = {"Range": range_header} if range_header else {}

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 import struct
 from collections.abc import Callable
@@ -10,6 +11,7 @@ from typing import Any
 import httpx
 import pytest
 from httpx import AsyncClient
+from starlette.requests import ClientDisconnect
 
 RATE = 96000
 BLOCK = 4096
@@ -79,6 +81,24 @@ def test_layout_prefers_the_encoder_sample_count() -> None:
     assert int.from_bytes(layout.header[18:26], "big") & ((1 << 36) - 1) == total
 
 
+@pytest.mark.parametrize(
+    ("code", "extra", "samples"),
+    [(1, b"", 192), (3, b"", 1152), (6, b"\x7f", 128), (7, b"\x01\xff", 512), (12, b"", 4096)],
+)
+def test_seek_point_uses_the_block_size_of_its_frame(code: int, extra: bytes, samples: int) -> None:
+    last = b"\xff\xf8" + bytes([code << 4 | 0xB, 0x1C]) + _coded(FRAMES_PER_SEGMENT) + extra
+    layout = _layout(_init(), [_segment(PAYLOADS[0]), _segment(last + bytes(40))], DURATION)
+    points = list(struct.iter_unpack(">QQH", layout.header[46:]))
+    assert points[1] == (SEGMENT_SAMPLES, len(PAYLOADS[0]), samples)
+
+
+def test_variable_block_streams_number_samples() -> None:
+    second = b"\xff\xf9\xcb\x1c" + _coded(5000) + bytes(40)
+    first = b"\xff\xf9" + PAYLOADS[0][2:]
+    layout = _layout(_init(), [_segment(first), _segment(second)], DURATION)
+    assert struct.unpack(">QQH", layout.header[-18:])[0] == 5000
+
+
 def test_layout_accepts_boxes_before_the_audio() -> None:
     prefix = _box(b"styp", b"msdh") + _box(b"sidx", b"y" * 24)
     layout = _layout(_init(), [_segment(PAYLOADS[0], prefix=prefix)], DURATION)
@@ -90,6 +110,12 @@ def test_layout_accepts_boxes_before_the_audio() -> None:
     [
         pytest.param(b"no configuration", [_segment(PAYLOADS[0])], DURATION, id="no-dfla"),
         pytest.param(_init()[:-20], [_segment(PAYLOADS[0])], DURATION, id="short-dfla"),
+        pytest.param(
+            _init().replace(b"\x00\x00\x00\x32dfLa", b"\x00\x00\x00\x08dfLa"),
+            [_segment(PAYLOADS[0])],
+            DURATION,
+            id="configuration-outside-its-box",
+        ),
         pytest.param(_init(), [], DURATION, id="no-segments"),
         pytest.param(_init(), [_segment(b"\x00" * 40)], DURATION, id="not-flac-frames"),
         pytest.param(_init(), [_box(b"moof", b"x" * 40)], DURATION, id="no-mdat"),
@@ -357,3 +383,89 @@ async def test_short_segment_ends_the_response(client: AsyncClient, cdn: _Cdn) -
     cdn.intercept = truncate
     response = await _get(client)
     assert response.content == whole[: header + len(PAYLOADS[0]) + 100]
+
+
+@pytest.mark.anyio
+async def test_fallback_after_a_refresh_uses_the_new_urls(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import app as app_module
+
+    stale = "https://stale.example"
+    server = _Cdn(_files())
+
+    def respond(request: httpx.Request) -> httpx.Response | None:
+        if str(request.url).startswith(stale):
+            return httpx.Response(403)
+        return httpx.Response(503) if "range" in request.headers else None
+
+    server.intercept = respond
+    infos = [_info(stale), _info()]
+
+    async def resolve(*_args: Any, **_kwargs: Any) -> Any:
+        return infos.pop(0)
+
+    monkeypatch.setattr(app_module, "_run_user_api_call", resolve)
+    monkeypatch.setattr(app_module, "build_stream_proxy_client", server.client)
+
+    response = await _get(client)
+    assert response.status_code == 200
+    assert response.content == b"".join(server.files.values())
+    assert infos == []
+
+
+@pytest.mark.anyio
+async def test_rejection_wins_over_another_failure() -> None:
+    import tidal_seekable
+
+    both_started = asyncio.Event()
+
+    async def handle(request: httpx.Request) -> httpx.Response:
+        if str(request.url).endswith("/0"):
+            await both_started.wait()
+            return httpx.Response(503)
+        both_started.set()
+        return httpx.Response(403)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as cdn_client:
+        with pytest.raises(tidal_seekable.SegmentRejectedError):
+            await tidal_seekable._fetch_heads(cdn_client, [f"{CDN}/0", f"{CDN}/1"])
+
+
+@pytest.mark.anyio
+async def test_unsupported_result_keeps_a_layout_from_another_request(
+    cdn: _Cdn, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tidal_seekable
+    from tidal_flac_layout import UnsupportedLayoutError
+
+    info = _info()
+    stored = object()
+
+    async def lose_the_race(*_args: Any) -> Any:
+        info["flac_layout"] = stored
+        raise UnsupportedLayoutError("ranges ignored")
+
+    monkeypatch.setattr(tidal_seekable, "_load_layout", lose_the_race)
+    assert await tidal_seekable._find_layout(cdn.client(), info, 42) is stored
+    assert info["flac_layout"] is stored
+
+
+@pytest.mark.anyio
+async def test_disconnect_before_the_body_closes_the_upstream(cdn: _Cdn) -> None:
+    import tidal_seekable
+
+    upstream = cdn.client()
+    response = await tidal_seekable.open_seekable_flac(upstream, _info(), "bytes=0-", 42)
+    assert response is not None
+
+    async def disconnected(_message: Any) -> None:
+        raise OSError("client is gone")
+
+    async def receive() -> Any:
+        return {"type": "http.disconnect"}
+
+    scope = {"type": "http", "asgi": {"spec_version": "2.4"}}
+    with pytest.raises(ClientDisconnect):
+        await response(scope, receive, disconnected)
+    assert upstream.is_closed
