@@ -81,3 +81,12 @@ export function parseSubsonicId(
 export function isPodcastEpisodeId(rawId: string): boolean {
     return rawId.trim().startsWith(`${ENTITY_PREFIX.podcastEpisode}-`);
 }
+
+/** Parse an ID where songs and episodes may mix. An unprefixed ID is a song. */
+export function parseSongOrEpisodeId(rawId: string): {
+    type: "track" | "podcastEpisode";
+    id: string;
+} {
+    const type = isPodcastEpisodeId(rawId) ? "podcastEpisode" : "track";
+    return { type, id: parseSubsonicId(rawId, type).id };
+}

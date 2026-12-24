@@ -1,5 +1,5 @@
 import type { ScrobbleKind } from "../../services/scrobbleTypes";
-import { isPodcastEpisodeId, parseSubsonicId } from "../../utils/subsonicIds";
+import { parseSongOrEpisodeId } from "../../utils/subsonicIds";
 
 export interface SubsonicScrobbleEvent {
     trackId: string;
@@ -57,12 +57,7 @@ export function mapSubsonicScrobbleRequest(
 ): SubsonicScrobbleRequest | null {
     let items;
     try {
-        items = rawIds.map((rawId) =>
-            parseSubsonicId(
-                rawId,
-                isPodcastEpisodeId(rawId) ? "podcastEpisode" : "track",
-            ),
-        );
+        items = rawIds.map(parseSongOrEpisodeId);
     } catch {
         return null;
     }

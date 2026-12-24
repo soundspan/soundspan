@@ -471,6 +471,130 @@ describe("scrobble with episodes", () => {
     });
 });
 
+describe("play queues with episodes", () => {
+    const savedState = (playbackType = "track") => ({
+        playbackType,
+        queue: [{ id: "tr-one" }, { id: "tr-two" }],
+        currentIndex: 1,
+        currentTime: 33.5,
+    });
+
+    function savedQueue() {
+        const { update } = mockPrisma.playbackState.upsert.mock.calls[0][0];
+        return {
+            ids: update.queue.map(({ id }: { id: string }) => id),
+            currentIndex: update.currentIndex,
+            currentTime: update.currentTime,
+            trackId: update.trackId,
+        };
+    }
+
+    it.each([
+        ["savePlayQueue", { current: "tr-two" }],
+        ["savePlayQueue", { current: "3" }],
+        ["savePlayQueueByIndex", { currentIndex: "3" }],
+    ])("%s with %j keeps the current song", async (path, current) => {
+        const body = await call(path, {
+            id: ["pe-a", "tr-one", "pe-b", "tr-two", "tr-three"],
+            position: "7000",
+            ...current,
+        });
+        expect(body.status).toBe("ok");
+        expect(savedQueue()).toEqual({
+            ids: ["tr-one", "tr-two", "tr-three"],
+            currentIndex: 1,
+            currentTime: 7,
+            trackId: "two",
+        });
+        expect(mockPrisma.podcastEpisode.findMany).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ["savePlayQueue", { current: "pe-a" }],
+        ["savePlayQueueByIndex", { currentIndex: "1" }],
+    ])(
+        "%s keeps the saved song when an episode is current",
+        async (path, current) => {
+            mockPrisma.playbackState.findUnique.mockResolvedValue(savedState());
+            await call(path, {
+                id: ["tr-one", "pe-a", "tr-three", "tr-two"],
+                position: "900000",
+                ...current,
+            });
+            expect(savedQueue()).toMatchObject({
+                currentIndex: 2,
+                currentTime: 33.5,
+                trackId: "two",
+            });
+        },
+    );
+
+    it.each([
+        [["tr-one", "pe-a", "tr-three"], 1, "three"],
+        [["tr-three", "tr-one", "pe-a"], 1, "one"],
+    ])(
+        "moves on from an episode in %j when the saved song is gone",
+        async (id, currentIndex, trackId) => {
+            mockPrisma.playbackState.findUnique.mockResolvedValue(savedState());
+            await call("savePlayQueue", {
+                id,
+                current: "pe-a",
+                position: "900000",
+            });
+            expect(savedQueue()).toMatchObject({
+                currentIndex,
+                currentTime: 0,
+                trackId,
+            });
+        },
+    );
+
+    it("never gives a song the position of a saved audiobook", async () => {
+        mockPrisma.playbackState.findUnique.mockResolvedValue(
+            savedState("audiobook"),
+        );
+        await call("savePlayQueue", {
+            id: ["pe-a", "tr-one", "tr-two"],
+            current: "pe-a",
+        });
+        expect(savedQueue()).toMatchObject({ currentIndex: 0, currentTime: 0 });
+    });
+
+    it("leaves the saved queue alone when every entry is an episode", async () => {
+        for (const [path, current] of [
+            ["savePlayQueue", {}],
+            ["savePlayQueueByIndex", { currentIndex: "1" }],
+        ] as const) {
+            const id = ["pe-a", "pe-b"];
+            expect((await call(path, { id, ...current })).status).toBe("ok");
+        }
+        expect(mockPrisma.playbackState.upsert).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ["savePlayQueue", { id: ["pe-a", "tr-unknown"] }, 70],
+        ["savePlayQueue", { id: ["tr-one", "pe-"] }, 70],
+        ["savePlayQueue", { id: ["pe-a", "al-album"] }, 70],
+        [
+            "savePlayQueueByIndex",
+            { id: ["tr-one", "pe-a"], currentIndex: "2" },
+            10,
+        ],
+        ["savePlayQueueByIndex", { id: ["pe-a"] }, 10],
+    ])("rejects %s with %j", async (path, query, code) => {
+        const body = await call(path, query as Record<string, string[]>);
+        expect(body.error.code).toBe(code);
+        expect(mockPrisma.playbackState.upsert).not.toHaveBeenCalled();
+    });
+
+    it("still clears the queue with an empty list", async () => {
+        expect((await call("savePlayQueue", {})).status).toBe("ok");
+        expect(
+            mockPrisma.playbackState.upsert.mock.calls[0][0].update.trackId,
+        ).toBeNull();
+    });
+});
+
 describe("endpoints that accept only songs", () => {
     it.each([
         ["star", { id: "pe-ep" }, "Invalid song, album, or artist ID"],
