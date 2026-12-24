@@ -609,6 +609,7 @@ describe("youtubeMusic service", () => {
                 videoId: "second-match",
                 title: "Track Two",
                 artist: "Artist Two",
+                album: "Album Two",
                 duration: 200,
             },
         ]);
@@ -758,6 +759,7 @@ describe("youtubeMusic service", () => {
             videoId: "third-try",
             title: "Final Song",
             artist: "Right Artist",
+            album: "Final Album",
             duration: 225,
         });
         expect(searchSpy).toHaveBeenCalledTimes(3);
@@ -1016,13 +1018,16 @@ describe("youtubeMusic service", () => {
     it.each([
         ["Song (A Remix)", "a"],
         ["Song (B Remix)", "b"],
+        ["Song [B Remix]", "b"],
+        ["Song (C Remix)", "c"],
     ])("tells remixes apart for %s", async (title, videoId) => {
         const song = { artist: "Artist", duration: 200 };
         const a = { ...song, videoId: "a", title: "Song (A Remix)" };
         const b = { ...song, videoId: "b", title: "Song (B Remix)" };
+        const c = { ...song, videoId: "c", title: "Song - C Remix" };
         for (const results of [
-            [a, b],
-            [b, a],
+            [a, b, c],
+            [c, b, a],
         ]) {
             jest.spyOn(ytMusicService, "searchBatch").mockResolvedValueOnce([
                 { results, total: 2, error: null },

@@ -87,6 +87,7 @@ import { processTrackRemovalPurge } from "./processors/trackRemovalPurgeProcesso
 import { processRemoteAlbumMbidResolution } from "./processors/remoteAlbumMbidResolutionProcessor";
 import { processRequestFulfillmentBatch } from "./processors/requestFulfillmentProcessor";
 import { processCatalogRetention } from "./processors/catalogRetentionProcessor";
+import { processListenerSuggestions } from "./processors/listenerSuggestionsProcessor";
 import {
     REQUEST_FULFILLMENT_INTERVAL_MS,
     REQUEST_FULFILLMENT_JOB_ID,
@@ -404,6 +405,16 @@ async function processCatalogRetentionJob(): Promise<boolean> {
         30 * ONE_MINUTE_MS,
         "catalog retention sweep",
         processCatalogRetention,
+    );
+    return claim.acquired;
+}
+
+async function processListenerSuggestionsJob(): Promise<boolean> {
+    const claim = await runWithSchedulerClaim(
+        "scheduler-claim:listener-suggestions",
+        30 * ONE_MINUTE_MS,
+        "listener suggestions",
+        () => processListenerSuggestions(),
     );
     return claim.acquired;
 }
@@ -940,6 +951,8 @@ async function processMaintenanceSchedulerJob(
             return processRemoteTrackMetadataRefreshJob();
         case SCHEDULER_JOB_TYPES.remoteAlbumMbidResolution:
             return processRemoteAlbumMbidResolution();
+        case SCHEDULER_JOB_TYPES.listenerSuggestions:
+            return processListenerSuggestionsJob();
         case REQUEST_FULFILLMENT_JOB_NAME:
             if (config.features.requests) {
                 await processRequestFulfillmentBatch();

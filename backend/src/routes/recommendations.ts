@@ -1,10 +1,18 @@
-import { Router } from "express";
-import { loadForYouSeedArtistIds } from "../services/listenerTaste/forYouSeeds";
+import { Router, type Request, type Response } from "express";
+import { asyncHandler } from "../middleware/asyncHandler";
+import {
+    findSuggestionImage,
+    listArtistSuggestions,
+    MAX_SUGGESTIONS,
+    setSuggestionHidden,
+} from "../services/listenerDiscovery/artistSuggestions";
 import { loadTrackRecommendations } from "../services/trackRecommendations";
 import { logger } from "../utils/logger";
 import { prismaErrorSummary } from "../utils/prismaErrors";
 import { requireAuthOrToken } from "../middleware/auth";
 import { prisma } from "../utils/db";
+import { parseBoundedInt } from "../utils/queryParams";
+import { sendRouteError } from "../utils/routeErrorResponse";
 import {
     TRACK_BROWSE_WHERE,
     TRACK_VISIBLE_WHERE,
@@ -19,8 +27,12 @@ router.use(requireAuthOrToken);
  * @openapi
  * /api/recommendations/for-you:
  *   get:
- *     summary: Get personalized artist recommendations based on listening history
- *     description: Saved artist preferences fill missing seeds while the caller has played fewer than three artists.
+ *     summary: Get artists outside the library that fit the caller
+ *     description: >
+ *       The shelf changes once a day. It follows the caller's plays, likes,
+ *       dislikes and saved artist and genre picks from every source. Hidden
+ *       artists and artists in the library are left out. The request reads
+ *       stored data only and never contacts a provider.
  *     tags: [Recommendations]
  *     security:
  *       - apiKeyAuth: []
@@ -30,144 +42,150 @@ router.use(requireAuthOrToken);
  *         schema:
  *           type: integer
  *           default: 10
- *         description: Maximum number of recommended artists to return
+ *           minimum: 1
+ *           maximum: 20
+ *         description: Maximum number of artists to return
  *     responses:
  *       200:
- *         description: Recommended artists with metadata and album counts
+ *         description: Suggested artists, each with the reason for it
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               required: [artists]
+ *               properties:
+ *                 artists:
+ *                   type: array
+ *                   items:
+ *                     type: object
+ *                     required: [id, name, mbid, coverArt, coverPending, reason, reasonArtist]
+ *                     properties:
+ *                       id:
+ *                         type: string
+ *                         description: Suggestion id, not an artist id
+ *                       name:
+ *                         type: string
+ *                       mbid:
+ *                         type: string
+ *                         nullable: true
+ *                       coverArt:
+ *                         type: string
+ *                         nullable: true
+ *                       coverPending:
+ *                         type: boolean
+ *                         description: True while no lookup has decided whether a picture exists
+ *                       reason:
+ *                         type: string
+ *                         enum: [played, liked, picked, library]
+ *                       reasonArtist:
+ *                         type: string
+ *                         description: Artist behind the suggestion
  *       401:
  *         description: Not authenticated
  */
-router.get("/for-you", async (req, res) => {
-    try {
-        const { limit = "10" } = req.query;
-        const userId = req.user!.id;
-        const limitNum = parseInt(limit as string, 10);
+async function handleForYou(req: Request, res: Response) {
+    const limit = parseBoundedInt(req.query.limit, 10, 1, MAX_SUGGESTIONS);
+    res.json({ artists: await listArtistSuggestions(req.user!.id, limit) });
+}
+router.get("/for-you", asyncHandler(handleForYou));
 
-        const seedArtistIds = await loadForYouSeedArtistIds(userId);
+/**
+ * @openapi
+ * /api/recommendations/for-you/{id}/image:
+ *   get:
+ *     summary: Look up the picture of one of the caller's suggested artists
+ *     description: Contacts the picture providers when no result is cached.
+ *     tags: [Recommendations]
+ *     security:
+ *       - apiKeyAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: string
+ *         description: Suggestion id
+ *     responses:
+ *       200:
+ *         description: The picture, or null when no provider has one
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               required: [coverArt]
+ *               properties:
+ *                 coverArt:
+ *                   type: string
+ *                   nullable: true
+ *       401:
+ *         description: Not authenticated
+ *       404:
+ *         description: The caller has no such suggestion
+ */
+async function handleSuggestionImage(req: Request, res: Response) {
+    const image = await findSuggestionImage(
+        req.user!.id,
+        String(req.params.id),
+    );
+    if (!image) return sendRouteError(res, 404, "Suggestion not found");
+    return res.json(image);
+}
+router.get("/for-you/:id/image", asyncHandler(handleSuggestionImage));
 
-        if (seedArtistIds.length === 0) {
-            // No listening history or saved artists, return empty recommendations
-            return res.json({ artists: [] });
-        }
+const setHidden = (hidden: boolean) => async (req: Request, res: Response) => {
+    const found = await setSuggestionHidden(
+        req.user!.id,
+        String(req.params.id),
+        hidden,
+    );
+    if (!found) return sendRouteError(res, 404, "Suggestion not found");
+    return res.status(204).end();
+};
 
-        // Get similar artists for each seed artist
-        const allSimilarArtists = await Promise.all(
-            seedArtistIds.map(async (fromArtistId) => {
-                const similar = await prisma.similarArtist.findMany({
-                    where: { fromArtistId },
-                    orderBy: { weight: "desc" },
-                    take: 10,
-                    include: {
-                        toArtist: {
-                            select: {
-                                id: true,
-                                mbid: true,
-                                name: true,
-                                heroUrl: true,
-                            },
-                        },
-                    },
-                });
-                return similar.map((s) => s.toArtist);
-            }),
-        );
-
-        // Flatten and deduplicate
-        const recommendedArtists = Array.from(
-            new Map(
-                allSimilarArtists.flat().map((artist) => [artist.id, artist]),
-            ).values(),
-        );
-
-        // Filter out artists user already owns (from native library)
-        const ownedArtists = await prisma.ownedAlbum.findMany({
-            select: { artistId: true },
-            distinct: ["artistId"],
-        });
-        const ownedArtistIds = new Set(ownedArtists.map((a) => a.artistId));
-
-        logger.debug(
-            `Filtering recommendations: ${ownedArtistIds.size} owned artists to exclude`,
-        );
-
-        const newArtists = recommendedArtists.filter(
-            (artist) => !ownedArtistIds.has(artist.id),
-        );
-
-        // Get album counts for recommended artists (from enriched discography)
-        const recommendedArtistIds = newArtists
-            .slice(0, limitNum)
-            .map((a) => a.id);
-        const albumCounts = await prisma.album.groupBy({
-            by: ["artistId"],
-            where: { artistId: { in: recommendedArtistIds } },
-            _count: { rgMbid: true },
-        });
-        const albumCountMap = new Map(
-            albumCounts.map((ac) => [ac.artistId, ac._count.rgMbid]),
-        );
-
-        // Only use cached data (DB heroUrl or Redis cache) - no API calls during page loads.
-        // Background enrichment worker will populate cache over time.
-        const { redisClient } = await import("../utils/redis");
-
-        // Get all cached images in a single Redis call for efficiency
-        const artistsToCheck = newArtists.slice(0, limitNum);
-        const cacheKeys = artistsToCheck
-            .filter((a) => !a.heroUrl)
-            .map((a) => `hero:${a.id}`);
-
-        let cachedImages: (string | null)[] = [];
-        if (cacheKeys.length > 0) {
-            try {
-                cachedImages = await redisClient.mGet(cacheKeys);
-            } catch (err) {
-                // Redis errors are non-critical
-            }
-        }
-
-        // Build a map from cache results
-        const cachedImageMap = new Map<string, string>();
-        let cacheIndex = 0;
-        for (const artist of artistsToCheck) {
-            if (!artist.heroUrl) {
-                const cached = cachedImages[cacheIndex];
-                if (cached && cached !== "NOT_FOUND") {
-                    cachedImageMap.set(artist.id, cached);
-                }
-                cacheIndex++;
-            }
-        }
-
-        const artistsWithMetadata = artistsToCheck.map((artist) => {
-            // Use DB heroUrl first, then Redis cache, otherwise null
-            const coverArt =
-                artist.heroUrl || cachedImageMap.get(artist.id) || null;
-
-            return {
-                ...artist,
-                coverArt,
-                albumCount: albumCountMap.get(artist.id) || 0,
-            };
-        });
-
-        logger.debug(
-            `Recommendations: Found ${artistsWithMetadata.length} new artists`,
-        );
-        artistsWithMetadata.forEach((a) => {
-            logger.debug(
-                `  ${a.name}: coverArt=${a.coverArt ? "YES" : "NO"}, albums=${
-                    a.albumCount
-                }`,
-            );
-        });
-
-        res.json({ artists: artistsWithMetadata });
-    } catch (error) {
-        logger.error("Get recommendations for you error:", error);
-        res.status(500).json({ error: "Failed to get recommendations" });
-    }
-});
+/**
+ * @openapi
+ * /api/recommendations/for-you/{id}/hidden:
+ *   put:
+ *     summary: Never suggest this artist to the caller again
+ *     tags: [Recommendations]
+ *     security:
+ *       - apiKeyAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: string
+ *         description: Suggestion id
+ *     responses:
+ *       204:
+ *         description: The artist is hidden
+ *       401:
+ *         description: Not authenticated
+ *       404:
+ *         description: The caller has no such suggestion
+ *   delete:
+ *     summary: Undo hiding a suggested artist
+ *     tags: [Recommendations]
+ *     security:
+ *       - apiKeyAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: string
+ *         description: Suggestion id
+ *     responses:
+ *       204:
+ *         description: The artist can be suggested again
+ *       401:
+ *         description: Not authenticated
+ *       404:
+ *         description: The caller has no such suggestion
+ */
+router.put("/for-you/:id/hidden", asyncHandler(setHidden(true)));
+router.delete("/for-you/:id/hidden", asyncHandler(setHidden(false)));
 
 /**
  * @openapi

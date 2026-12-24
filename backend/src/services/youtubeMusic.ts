@@ -127,11 +127,15 @@ export interface YtMusicMixPreview {
 
 // The route and the YouTube Music batch endpoint accept at most 50 queries.
 const MAX_MATCH_TRACKS = 50;
+// A label in brackets or after a dash that names another recording of a song.
+const NAMED_VERSION =
+    /(?:[([]|\s-\s)[^()[\]]*\b(?:live|acoustic|instrumental|remix|edit|re-?recorded)\b/i;
 type FoundTrack = {
     videoId: string;
     title: string;
     /** Missing when YouTube Music names no artist. */
     artist?: string;
+    album?: string;
     duration: number;
 };
 type TrackMatch = FoundTrack | null;
@@ -831,14 +835,6 @@ class YouTubeMusicService {
                 penalty += 0.08;
             }
         }
-        // Two remixes share every version word, so compare their names too.
-        if (
-            YouTubeMusicService.VERSION_MISMATCH_TERMS.some((term) =>
-                this.hasTerm(expected, term),
-            )
-        ) {
-            penalty += 0.08 * (1 - this.textSimilarity(expected, found));
-        }
 
         return Math.min(0.45, penalty);
     }
@@ -896,11 +892,23 @@ class YouTubeMusicService {
         return "";
     }
 
+    /**
+     * Titles to compare. Brackets are dropped later, so open them when the
+     * wanted title names a version: two remixes differ only in that name.
+     */
+    private comparableTitles(wanted: string, found: string): string[] {
+        if (!NAMED_VERSION.test(wanted)) return [wanted, found];
+        return [wanted, found].map((title) =>
+            title.replace(/[()[\]]| - /g, " "),
+        );
+    }
+
     private scoreCandidate(track: YtMusicMatchInput, candidate: any): number {
-        const titleScore = this.textSimilarity(
+        const [wantedTitle, foundTitle] = this.comparableTitles(
             track.title,
             candidate?.title || "",
         );
+        const titleScore = this.textSimilarity(wantedTitle, foundTitle);
         const artistCandidates = this.extractCandidateArtists(candidate);
         const artistScore = artistCandidates.length
             ? Math.max(
@@ -948,8 +956,8 @@ class YouTubeMusicService {
         }
 
         if (
-            this.normaliseCompact(track.title) ===
-            this.normaliseCompact(candidate?.title || "")
+            this.normaliseCompact(wantedTitle) ===
+            this.normaliseCompact(foundTitle)
         ) {
             score += 0.08;
         }
@@ -995,11 +1003,13 @@ class YouTubeMusicService {
 
     private toMatchResult(candidate: any, fallbackTitle: string): FoundTrack {
         const artist = resolvePrimaryArtist(candidate);
+        const album = this.extractCandidateAlbum(candidate);
         return {
             videoId: candidate.videoId,
             title: candidate.title || fallbackTitle,
             // Callers can check the match. The scorer weighs the artist only.
             ...(UNNAMED_YOUTUBE_ARTISTS.has(artist) ? {} : { artist }),
+            ...(album && { album }),
             duration: parseDuration(candidate),
         };
     }

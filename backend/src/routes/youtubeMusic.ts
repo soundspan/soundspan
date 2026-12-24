@@ -1123,7 +1123,7 @@ router.post(
  * take the requested album only when the artist is the requested one.
  */
 function savedCredits(
-    match: { artist?: string },
+    match: { artist?: string; album?: string },
     wanted: { artist: string; albumTitle?: string },
 ) {
     const isWantedArtist =
@@ -1132,7 +1132,7 @@ function savedCredits(
             normalizeForExactKey(wanted.artist);
     return {
         artist: match.artist ?? wanted.artist,
-        album: (isWantedArtist && wanted.albumTitle) || "",
+        album: (isWantedArtist && wanted.albumTitle) || match.album || "",
     };
 }
 

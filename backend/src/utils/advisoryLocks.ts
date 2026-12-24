@@ -6,10 +6,11 @@ type AdvisoryLockTransaction = Pick<Prisma.TransactionClient, "$executeRaw">;
 // First signed 64 bits of SHA-256("oidc-role-sync").
 const ROLE_GUARD_LOCK_KEY = 8_025_773_003_692_380_079n;
 
-/** Namespaces for per-user transaction locks owned by authentication flows. */
+/** Namespaces for per-user transaction locks. */
 export const USER_LOCK_NAMESPACES = {
     identityUnlink: "identity-unlink",
     appPasswordCreate: "app-password-create",
+    suggestionShelf: "suggestion-shelf",
 } as const;
 
 type UserLockNamespace =
@@ -35,7 +36,7 @@ export async function acquireRoleGuardLock(
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(${ROLE_GUARD_LOCK_KEY})`;
 }
 
-/** Acquires a namespaced per-user transaction lock for credential mutations. */
+/** Acquires a namespaced per-user transaction lock. */
 export async function acquireUserScopedLock(
     tx: AdvisoryLockTransaction,
     namespace: UserLockNamespace,

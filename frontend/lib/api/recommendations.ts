@@ -8,6 +8,20 @@ import type {
 } from "../api";
 import { type ApiClientConstructor, type ApiData } from "./core";
 
+/** One artist outside the library, suggested to the listener. */
+export interface SuggestedArtist {
+    /** Suggestion id, not an artist id. */
+    id: string;
+    name: string;
+    mbid: string | null;
+    coverArt: string | null;
+    /** True while the server has not looked for a picture yet. */
+    coverPending: boolean;
+    reason: "played" | "liked" | "picked" | "library";
+    /** Artist behind the suggestion. */
+    reasonArtist: string;
+}
+
 /** Add recommendation-domain operations to an API client base class. */
 export function WithRecommendations<TBase extends ApiClientConstructor>(
     Base: TBase,
@@ -15,9 +29,30 @@ export function WithRecommendations<TBase extends ApiClientConstructor>(
     abstract class RecommendationsApi extends Base {
         // Recommendations
         async getRecommendationsForYou(limit = 10, signal?: AbortSignal) {
-            return this.request<{ artists: ApiData[] }>(
+            return this.request<{ artists: SuggestedArtist[] }>(
                 `/recommendations/for-you?limit=${limit}`,
                 { signal },
+            );
+        }
+
+        async getSuggestionImage(id: string, signal?: AbortSignal) {
+            return this.request<{ coverArt: string | null }>(
+                `/recommendations/for-you/${encodeURIComponent(id)}/image`,
+                { signal },
+            );
+        }
+
+        async hideSuggestion(id: string) {
+            return this.request<void>(
+                `/recommendations/for-you/${encodeURIComponent(id)}/hidden`,
+                { method: "PUT" },
+            );
+        }
+
+        async unhideSuggestion(id: string) {
+            return this.request<void>(
+                `/recommendations/for-you/${encodeURIComponent(id)}/hidden`,
+                { method: "DELETE" },
             );
         }
 

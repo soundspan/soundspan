@@ -123,8 +123,10 @@ mock.module("@/components/layout/SectionHeader", {
     },
 });
 
-mock.module("@/features/home/components/ArtistsGrid", {
-    namedExports: { ArtistsGrid: marker("artists-grid") },
+mock.module("@/features/home/components/RecommendedArtistsGrid", {
+    namedExports: {
+        RecommendedArtistsGrid: marker("recommended-artists-grid"),
+    },
 });
 
 mock.module("@/features/home/components/PopularArtistsGrid", {
@@ -225,7 +227,7 @@ test("explore page renders all sections when data is populated", async () => {
     assert.match(html, /library-radio-stations/);
     assert.match(html, /provider-tab-section/);
     assert.match(html, /Recommended For You/);
-    assert.match(html, /artists-grid/);
+    assert.match(html, /recommended-artists-grid/);
     assert.match(html, /Popular Artists/);
     assert.match(html, /popular-artists-grid/);
 });

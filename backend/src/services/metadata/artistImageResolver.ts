@@ -87,6 +87,27 @@ async function readCache(
     }
 }
 
+/**
+ * Read already resolved pictures without contacting a provider. A null value
+ * means that no provider has one. A missing entry means that nobody looked.
+ */
+export async function peekArtistImages(
+    artistNames: readonly string[],
+): Promise<Map<string, string | null>> {
+    const deadlineMs = Date.now() + CACHE_OPERATION_BUDGET_MS;
+    const lookups = await Promise.all(
+        artistNames.map(async (name) => ({
+            name,
+            lookup: await readCache(cacheKeyFor(name), deadlineMs),
+        })),
+    );
+    return new Map(
+        lookups.flatMap(({ name, lookup }) =>
+            lookup.found ? [[name, lookup.value?.url ?? null] as const] : [],
+        ),
+    );
+}
+
 async function writeCache(
     key: string,
     value: ArtistImageResolution | null,

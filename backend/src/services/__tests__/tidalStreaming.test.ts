@@ -1889,6 +1889,7 @@ describe("tidal streaming service", () => {
                 id: 101,
                 title: "Song Name",
                 artist: "Artist Name",
+                album: "Album Name",
                 duration: 210,
                 isrc: "USAB12345678",
             });
@@ -1951,6 +1952,7 @@ describe("tidal streaming service", () => {
                     id: 401,
                     title: "Anthem",
                     artist: "Artist One",
+                    album: "Compilation",
                     duration: 180,
                     isrc: "USAA19990001",
                 },

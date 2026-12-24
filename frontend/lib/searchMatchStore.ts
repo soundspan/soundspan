@@ -1,9 +1,19 @@
+/** A song as one streaming service describes it. */
+export interface StreamingCopy {
+    title: string;
+    artist: string;
+    album: string | null;
+    durationSec: number | null;
+}
+
 /** A streaming-provider match for one external search row. */
 export interface SearchProviderMatch {
     source: "tidal" | "youtube";
     tidalTrackId?: number;
     youtubeVideoId?: string;
     duration?: number;
+    /** What the service calls the song. */
+    copy?: StreamingCopy;
 }
 
 interface StoredMatch {

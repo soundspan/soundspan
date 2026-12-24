@@ -28,6 +28,7 @@ const state = {
         title: string;
         version?: string;
         artist: string;
+        album?: string;
         duration: number;
     } | null>,
 };
@@ -475,9 +476,46 @@ test("no service is asked for a song of a listener who signed out", async (t) =>
     assert.deepEqual(state.matchRequests, ["tidal"]);
 });
 
+test("lookups in line stop when the list goes away", async () => {
+    let answer = () => {};
+    state.tidalAnswer = new Promise((resolve) => (answer = resolve));
+    const { useSearchTrackMatches } =
+        await import("../../features/search/hooks/useSearchTrackMatches");
+    const { searchMatchStore } = await import("../../lib/searchMatchStore");
+    searchMatchStore.clear();
+    const targets = Array.from({ length: 120 }, (_, index) => ({
+        key: String(index),
+        artist: "Artist",
+        title: `Queued ${index}`,
+        services: ["tidal" as const],
+    }));
+    const List = () => {
+        useSearchTrackMatches(targets);
+        return null;
+    };
+    const first = await render(React.createElement(List));
+    first.unmount();
+    await React.act(async () => {
+        answer();
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    });
+    assert.deepEqual(state.matchRequests, ["tidal"]);
+
+    // The songs that no request asked for can be looked up again.
+    const second = await render(React.createElement(List));
+    assert.deepEqual(state.matchRequests, ["tidal", "tidal", "tidal"]);
+    second.unmount();
+});
+
 test("the preferred service is asked for a song that only the other one listed", async () => {
     state.tidalMatches = [
-        { id: 31, title: "Preferred Song", artist: "Artist", duration: 9 },
+        {
+            id: 31,
+            title: "Preferred Song",
+            artist: "Artist",
+            album: "Studio Album",
+            duration: 9,
+        },
     ];
     const { DiscoverTracksList } =
         await import("../../features/search/components/DiscoverTracksList");
@@ -506,6 +544,7 @@ test("the preferred service is asked for a song that only the other one listed",
     });
     const played = state.played[0].tracks[0] as Record<string, unknown>;
     assert.equal(played.tidalTrackId, 31);
+    assert.deepEqual(played.album, { title: "Studio Album" });
     unmount();
 });
 

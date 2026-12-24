@@ -6,6 +6,7 @@ import { frontendLogger as sharedFrontendLogger } from "@/lib/logger";
 import {
     type SearchProviderMatch,
     searchMatchStore,
+    type StreamingCopy,
 } from "@/lib/searchMatchStore";
 import { isSameSong, qualifiedTitle } from "../songIdentity";
 
@@ -15,7 +16,6 @@ export interface SearchMatchTarget {
     key: string;
     artist: string;
     title: string;
-    album?: string;
     /** Length and ISRC keep the match on the same version of the song. */
     duration?: number;
     isrc?: string;
@@ -81,6 +81,17 @@ function isRightSong(
     );
 }
 
+/** Keep the service's own facts. The row can come from another catalog. */
+function copyOf(found: {
+    title: string;
+    artist?: string;
+    album?: string;
+    duration: number;
+}): StreamingCopy {
+    const { title, artist = "", album = null, duration } = found;
+    return { title, artist, album, durationSec: duration };
+}
+
 async function matchViaTidal(targets: SearchMatchTarget[]): Promise<MatchList> {
     const { matches } = await api.matchTidalBatch(
         targets.map(({ artist, title, duration, isrc }) => ({
@@ -95,9 +106,9 @@ async function matchViaTidal(targets: SearchMatchTarget[]): Promise<MatchList> {
         if (!match) return null;
         const { id: tidalTrackId, duration, version } = match;
         const title = qualifiedTitle(match.title, version);
-        return isRightSong(target, { ...match, title })
-            ? { source: "tidal", tidalTrackId, duration }
-            : null;
+        if (!isRightSong(target, { ...match, title })) return null;
+        const copy = copyOf({ ...match, title });
+        return { source: "tidal", tidalTrackId, duration, copy };
     });
 }
 
@@ -105,10 +116,9 @@ async function matchViaYtMusic(
     targets: SearchMatchTarget[],
 ): Promise<MatchList> {
     const { matches } = await api.matchYtMusicBatch(
-        targets.map(({ artist, title, album, duration, isrc }) => ({
+        targets.map(({ artist, title, duration, isrc }) => ({
             artist,
             title,
-            albumTitle: album || undefined,
             duration,
             isrc,
         })),
@@ -120,6 +130,7 @@ async function matchViaYtMusic(
                   source: "youtube",
                   youtubeVideoId: match.videoId,
                   duration: match.duration,
+                  copy: copyOf(match),
               }
             : null;
     });
@@ -202,10 +213,11 @@ async function loadMatches(
     );
 }
 
+/** Look up songs without a match. The result drops lookups still in line. */
 function requestMatches(
     targets: readonly SearchMatchTarget[],
     userId: string,
-): void {
+): () => void {
     const groups = new Map<string, Map<string, SearchMatchTarget>>();
     for (const target of targets) {
         const key = cacheKey(target, userId);
@@ -218,25 +230,39 @@ function requestMatches(
         const group = groups.get(services) ?? new Map();
         groups.set(services, group.set(key, target));
     }
-    for (const group of groups.values()) void loadInBatches([...group], userId);
+    const queues = [...groups.values()].map((group) =>
+        startQueue([...group], userId),
+    );
+    return () => queues.forEach((stop) => stop());
 }
 
-/** Load one batch after the other. A TV asks for every song in the list. */
-async function loadInBatches(
+/**
+ * Load one batch after the other. A TV asks for every song in the list. The
+ * result stops the queue and frees the songs that no request has asked for.
+ */
+function startQueue(
     open: [string, SearchMatchTarget][],
     userId: string,
-): Promise<void> {
+): () => void {
     const isCurrent = searchMatchStore.watch();
-    const release = searchMatchStore.claim(open.map(([key]) => key));
-    for (
-        let start = 0;
-        start < open.length && isCurrent();
-        start += MAX_BATCH
-    ) {
+    const waiting: { batch: typeof open; release: () => boolean }[] = [];
+    for (let start = 0; start < open.length; start += MAX_BATCH) {
         const batch = open.slice(start, start + MAX_BATCH);
-        await loadMatches(new Map(batch), batch[0][1].services, userId);
+        const release = searchMatchStore.claim(batch.map(([key]) => key));
+        waiting.push({ batch, release });
     }
-    release();
+    const run = async () => {
+        for (
+            let next = waiting.shift();
+            next && isCurrent();
+            next = waiting.shift()
+        ) {
+            const { batch } = next;
+            await loadMatches(new Map(batch), batch[0][1].services, userId);
+        }
+    };
+    void run();
+    return () => waiting.splice(0).forEach(({ release }) => release());
 }
 
 /**
@@ -254,9 +280,8 @@ export function useSearchTrackMatches(targets: SearchMatchTarget[]): {
         () => 0,
     );
 
-    useEffect(() => {
-        requestMatches(targets, userId);
-    }, [targets, userId]);
+    // New rows or another search replace the lookups that are still in line.
+    useEffect(() => requestMatches(targets, userId), [targets, userId]);
 
     const matches = useMemo(() => {
         const found: Matches = new Map();

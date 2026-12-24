@@ -422,7 +422,16 @@ test("a joined row plays and saves a copy under the facts of its service", () =>
     assert.equal(played.album.title, "Debut");
     assert.equal(played.duration, 203);
 
-    const other = { source: "youtube" as const, youtubeVideoId: "v1" };
-    const matched = toDiscoverPlaybackTrack(row, "key", other);
-    assert.equal(matched.title, "Hit (Remastered)");
+    const matched = toDiscoverPlaybackTrack(row, "key", {
+        source: "youtube",
+        youtubeVideoId: "v1",
+        copy: {
+            title: "Hit (Single)",
+            artist: "Artist",
+            album: null,
+            durationSec: 201,
+        },
+    });
+    assert.equal(matched.title, "Hit (Single)");
+    assert.equal(matched.album.title, "");
 });

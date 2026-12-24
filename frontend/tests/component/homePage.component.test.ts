@@ -123,6 +123,12 @@ mock.module("@/features/home/components/ArtistsGrid", {
     namedExports: { ArtistsGrid: marker("artists-grid") },
 });
 
+mock.module("@/features/home/components/RecommendedArtistsGrid", {
+    namedExports: {
+        RecommendedArtistsGrid: marker("recommended-artists-grid"),
+    },
+});
+
 mock.module("@/features/home/components/PopularArtistsGrid", {
     namedExports: { PopularArtistsGrid: marker("popular-artists-grid") },
 });

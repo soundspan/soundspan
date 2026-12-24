@@ -120,6 +120,7 @@ export function WithYtMusic<TBase extends ApiClientConstructor>(Base: TBase) {
                 videoId: string;
                 title: string;
                 artist?: string;
+                album?: string;
                 duration: number;
             } | null>;
         }> {
