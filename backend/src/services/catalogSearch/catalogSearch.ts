@@ -168,15 +168,18 @@ async function searchYouTube(
     );
 }
 
-const SEARCHES: Record<
-    CatalogProvider,
-    (request: CatalogSearchRequest) => Promise<Page | null>
-> = {
-    lastfm: searchLastFm,
-    deezer: searchDeezer,
-    tidal: searchTidal,
-    youtube: searchYouTube,
-};
+function searchProvider(request: CatalogSearchRequest): Promise<Page | null> {
+    switch (request.provider) {
+        case "lastfm":
+            return searchLastFm(request);
+        case "deezer":
+            return searchDeezer(request);
+        case "tidal":
+            return searchTidal(request);
+        case "youtube":
+            return searchYouTube(request);
+    }
+}
 
 /**
  * Search one catalog. Null means that this listener cannot use the catalog.
@@ -186,8 +189,5 @@ export async function searchCatalog(
     request: CatalogSearchRequest,
 ): Promise<Page | null> {
     const limit = request.page === 1 ? FIRST_PAGE_MS : LATER_PAGE_MS;
-    return withinBudget(
-        () => SEARCHES[request.provider](request),
-        Date.now() + limit,
-    );
+    return withinBudget(() => searchProvider(request), Date.now() + limit);
 }

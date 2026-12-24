@@ -11,10 +11,13 @@ const same = [
     ["Heroes - 2011 Remaster - Deluxe Edition", "Heroes"],
     ["Heroes (50th Anniversary Edition, 2017 Re-Mastered)", "Heroes"],
     ["Hurt (Album Version)", "Hurt [Explicit]"],
+    ["Heroes (Digitally Remastered)", "Heroes (Remastered in 2017)"],
     ["Umbrella (feat. JAY-Z)", "Umbrella ft. Jay-Z"],
     ["Umbrella (feat. A, B & C)", "Umbrella"],
     ["Umbrella (feat. B, Album Version)", "Umbrella"],
     ["Umbrella feat. B - 2024 Remaster", "Umbrella"],
+    ["Umbrella   feat. B   -   2024 Remaster", "Umbrella"],
+    ["Hurt (X Remix feat. B)", "Hurt (X Remix feat B)"],
     ["Song (feat. Clean Bandit)", "Song"],
     ["Song (feat. B & Clean Bandit)", "Song"],
     ["Song (feat. Little Mix)", "Song"],
@@ -30,6 +33,7 @@ const same = [
 const different = [
     ["Hurt (Live)", "Hurt"],
     ["Hurt (Live, 2011 Remaster)", "Hurt"],
+    ["Hurt (Live, Digitally Remastered in 2011)", "Hurt"],
     ["Hurt feat. B - Live", "Hurt"],
     ["Hurt feat. B (Remix)", "Hurt"],
     ["Hurt (feat. B - Live)", "Hurt"],
@@ -83,7 +87,7 @@ test("names only the version of a title", () => {
 
 test("a long title without an end does not block", () => {
     const started = Date.now();
-    for (const part of [" - (clean", " feat. ", "((", "a - "])
-        songTitleKey("Song" + part.repeat(1_000));
+    for (const part of [" - (clean", " feat. ", "((", "a - ", " ", "\t", " -"])
+        songTitleKey("Song" + part.repeat(100_000) + "x");
     assert.ok(Date.now() - started < 1_000);
 });
