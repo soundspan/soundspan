@@ -64,10 +64,13 @@ export const CatalogAlbumCard = memo(function CatalogAlbumCard({
                 <h3 className="mb-1 line-clamp-1 text-base font-bold text-white">
                     {album.title}
                 </h3>
-                <p className="line-clamp-1 text-sm text-gray-400">
-                    {album.artist}
-                </p>
-                <p className="mt-1 h-4 text-xs text-gray-400">{details}</p>
+                {/* Long names end before the button in the corner. */}
+                <div className={kind ? "pr-8" : undefined}>
+                    <p className="line-clamp-1 text-sm text-gray-400">
+                        {album.artist}
+                    </p>
+                    <p className="mt-1 h-4 text-xs text-gray-400">{details}</p>
+                </div>
             </button>
             {kind && (
                 <button
