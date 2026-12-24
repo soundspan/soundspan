@@ -95,6 +95,7 @@ function tidalReply(count: number) {
             isrc: null,
             thumbnailUrl: null,
         })),
+        albums: [],
         artists: [
             { id: 5, name: "Artist", picture: "aa-bb" },
             { id: 6, name: "Unknown", picture: null },
@@ -259,6 +260,27 @@ describe("TIDAL", () => {
         expect(page?.hasMore).toBe(true);
     });
 
+    it("adds the version to the title, so a remix is not taken for the original", async () => {
+        const [track] = tidalReply(1).tracks;
+        mockTidalSearch.mockResolvedValueOnce({
+            artists: [],
+            albums: [],
+            tracks: [
+                { ...track, version: "Remix" },
+                { ...track, id: 2, title: "Song (Live)", version: "Live" },
+                { ...track, id: 3, version: null },
+            ],
+        });
+
+        const page = await searchCatalog(request("tidal"));
+
+        expect(page?.items).toMatchObject([
+            { title: "Song 1 (Remix)" },
+            { title: "Song (Live)" },
+            { title: "Song 1" },
+        ]);
+    });
+
     it("never serves one session's results to another session", async () => {
         mockTidalSearch.mockResolvedValue(tidalReply(1));
 
@@ -339,6 +361,83 @@ describe("YouTube Music", () => {
         expect(page?.items[0]).toMatchObject({ youtubeVideoId: "video-21" });
         expect(page?.hasMore).toBe(true);
     });
+});
+
+describe("albums", () => {
+    it("reads Deezer albums page by page", async () => {
+        mockDeezerSearch.mockResolvedValueOnce([
+            {
+                id: 9,
+                title: "Record",
+                artist: { name: "Artist" },
+                cover_medium: "https://img/a.jpg",
+                record_type: "EP",
+                nb_tracks: 4,
+            },
+        ]);
+
+        const page = await searchCatalog(
+            request("deezer", { type: "albums", page: 2 }),
+        );
+
+        expect(mockDeezerSearch).toHaveBeenCalledWith("album", "Song", {
+            limit: 50,
+            index: 50,
+        });
+        expect(page?.items).toEqual([
+            {
+                provider: "deezer",
+                id: "deezer:9",
+                title: "Record",
+                artist: "Artist",
+                image: "https://img/a.jpg",
+                kind: "ep",
+                year: null,
+                trackCount: 4,
+            },
+        ]);
+    });
+
+    it("maps TIDAL albums", async () => {
+        mockTidalSearch.mockResolvedValueOnce({
+            ...tidalReply(0),
+            albums: [
+                {
+                    id: 3,
+                    title: "Record",
+                    artist: "Artist",
+                    cover: "aa-bb",
+                    type: "ALBUM",
+                    releaseDate: "1997-05-21",
+                    numberOfTracks: 12,
+                },
+            ],
+        });
+
+        const page = await searchCatalog(request("tidal", { type: "albums" }));
+
+        expect(page?.items).toEqual([
+            {
+                provider: "tidal",
+                id: "tidal:3",
+                title: "Record",
+                artist: "Artist",
+                image: "https://resources.tidal.com/images/aa/bb/320x320.jpg",
+                kind: "album",
+                year: 1997,
+                trackCount: 12,
+            },
+        ]);
+    });
+
+    it.each(["lastfm", "youtube"] as const)(
+        "has no album results from %s",
+        async (provider) => {
+            await expect(
+                searchCatalog(request(provider, { type: "albums" })),
+            ).resolves.toEqual({ items: [], hasMore: false });
+        },
+    );
 });
 
 describe("caching and time limits", () => {

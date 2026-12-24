@@ -17,6 +17,8 @@ jest.mock("../../services/trackAlbumResolution", () => ({
     resolveAlbumForExternalTrack: mockResolveAlbumForExternalTrack,
 }));
 
+jest.mock("../../services/externalAlbumMatch", () => ({}));
+
 jest.mock("../../utils/logger", () => ({
     logger: {
         child: jest.fn().mockReturnValue({ error: jest.fn() }),

@@ -2,11 +2,14 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
     ARRIVAL_WINDOW_MS,
+    mergeCatalogAlbums,
     mergeCatalogArtists,
     mergeCatalogSongs,
 } from "../../features/search/catalogMerge";
 import { dedupeDiscoverTracks } from "../../features/search/songDedup";
+import { withoutShownAlbums } from "../../features/search/searchAlbumGroups";
 import type {
+    CatalogAlbum,
     CatalogArtist,
     CatalogProvider,
     CatalogSong,
@@ -241,4 +244,69 @@ test("joins artists by name and keeps the best facts", () => {
     assert.equal(rows[0].mbid, "m1");
     assert.equal(rows[0].image, "face");
     assert.equal(rows[0].listeners, 9);
+});
+
+function album(
+    provider: CatalogProvider,
+    title: string,
+    changes: Partial<CatalogAlbum> = {},
+): CatalogAlbum {
+    return {
+        provider,
+        id: `${provider}:${title}`,
+        title,
+        artist: "Artist",
+        image: null,
+        kind: null,
+        year: null,
+        trackCount: null,
+        ...changes,
+    };
+}
+
+test("joins editions of an album and keeps live albums apart", () => {
+    const rows = mergeCatalogAlbums(
+        [
+            arrival("deezer", [
+                album("deezer", "Record", { image: "cover" }),
+                album("deezer", "Record (Live)"),
+            ]),
+            arrival("tidal", [
+                album("tidal", "Record (Deluxe Edition)", { year: 1997 }),
+            ]),
+        ],
+        "query",
+    );
+
+    assert.deepEqual(
+        rows.map(({ title, image, year }) => [title, image, year]),
+        [
+            ["Record", "cover", 1997],
+            ["Record (Live)", null, null],
+        ],
+    );
+});
+
+test("leaves out albums that the library already shows", () => {
+    const external = mergeCatalogAlbums(
+        [
+            arrival("deezer", [
+                album("deezer", "Record"),
+                album("deezer", "New"),
+            ]),
+        ],
+        "query",
+    );
+    const shown = [
+        {
+            id: "1",
+            title: "Record (2011 Remaster)",
+            artist: { name: "ARTIST" },
+        },
+    ];
+
+    assert.deepEqual(
+        withoutShownAlbums(external, shown).map(({ title }) => title),
+        ["New"],
+    );
 });

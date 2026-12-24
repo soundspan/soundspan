@@ -8,6 +8,7 @@ import { fanartService } from "./fanart";
 import { deezerService } from "./deezer";
 import { rateLimiter } from "./rateLimiter";
 import { normalizeToArray } from "../utils/normalize";
+import { withinBudget } from "../utils/withTimeout";
 import { stripAlbumEdition } from "../utils/artistNormalization";
 import { LASTFM_API_URL } from "./lastfmApi";
 
@@ -17,6 +18,8 @@ interface SimilarArtist {
     match: number; // 0-1 similarity score
     url: string;
 }
+
+const CORRECTION_CACHE_READ_MS = 500;
 
 class LastFmService {
     private client: AxiosInstance;
@@ -1051,6 +1054,13 @@ class LastFmService {
         }
     }
 
+    /** Store a correction for 30 days. A cache outage must not hold up a search. */
+    private rememberCorrection(cacheKey: string, result: object | null): void {
+        redisClient
+            .setEx(cacheKey, 2592000, JSON.stringify(result))
+            .catch((err) => logger.warn("Redis set error:", err));
+    }
+
     /** Look up a corrected artist name. Request failures propagate. */
     async lookUpArtistCorrection(artistName: string): Promise<{
         corrected: boolean;
@@ -1061,7 +1071,10 @@ class LastFmService {
 
         // Check cache first (30-day TTL)
         try {
-            const cached = await redisClient.get(cacheKey);
+            const cached = await withinBudget(
+                () => redisClient.get(cacheKey),
+                Date.now() + CORRECTION_CACHE_READ_MS,
+            );
             if (cached) {
                 return cached === "null" ? null : JSON.parse(cached);
             }
@@ -1085,7 +1098,7 @@ class LastFmService {
 
             if (!correction || !correction.name) {
                 // Cache null result
-                await redisClient.setEx(cacheKey, 2592000, "null");
+                this.rememberCorrection(cacheKey, null);
                 return null;
             }
 
@@ -1097,13 +1110,13 @@ class LastFmService {
             };
 
             // Cache for 30 days
-            await redisClient.setEx(cacheKey, 2592000, JSON.stringify(result));
+            this.rememberCorrection(cacheKey, result);
 
             return result;
         } catch (error: any) {
             // Error 6 = "Artist not found" - cache negative result
             if (error.response?.data?.error === 6) {
-                await redisClient.setEx(cacheKey, 2592000, "null");
+                this.rememberCorrection(cacheKey, null);
                 return null;
             }
             throw error;

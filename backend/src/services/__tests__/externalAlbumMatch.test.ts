@@ -1,0 +1,87 @@
+const mockSearchReleaseGroups = jest.fn();
+const mockFindAlbum = jest.fn();
+
+jest.mock("../musicbrainz", () => ({
+    musicBrainzService: { searchReleaseGroups: mockSearchReleaseGroups },
+}));
+jest.mock("../../utils/db", () => ({
+    prisma: { album: { findFirst: mockFindAlbum } },
+}));
+
+import { matchExternalAlbum } from "../externalAlbumMatch";
+
+const RG = "11111111-1111-4111-8111-111111111111";
+const OTHER_RG = "22222222-2222-4222-8222-222222222222";
+
+function group(title: string, artist: string, id = RG, type = "Album") {
+    return {
+        id,
+        title,
+        "primary-type": type,
+        "artist-credit": [{ name: artist, artist: { id: "a", name: artist } }],
+        score: 100,
+    };
+}
+
+beforeEach(() => {
+    jest.clearAllMocks();
+    mockFindAlbum.mockResolvedValue(null);
+});
+
+describe("matchExternalAlbum", () => {
+    it("matches by artist and title and reports an owned album", async () => {
+        mockSearchReleaseGroups.mockResolvedValue([group("Debut", "Björk")]);
+        mockFindAlbum.mockResolvedValueOnce({ id: "album-1" });
+
+        await expect(
+            matchExternalAlbum({ title: "Debut", artist: "Bjork" }),
+        ).resolves.toEqual({ rgMbid: RG, inLibrary: true });
+    });
+
+    it("finds an edition under its plain title", async () => {
+        mockSearchReleaseGroups.mockImplementation(async (title: string) =>
+            title === "In Rainbows" ? [group("In Rainbows", "Radiohead")] : [],
+        );
+
+        await expect(
+            matchExternalAlbum({
+                title: "In Rainbows (Deluxe Edition)",
+                artist: "Radiohead",
+            }),
+        ).resolves.toEqual({ rgMbid: RG, inLibrary: false });
+    });
+
+    it("matches a single", async () => {
+        mockSearchReleaseGroups.mockResolvedValue([
+            group("Creep", "Radiohead", RG, "Single"),
+        ]);
+
+        await expect(
+            matchExternalAlbum({ title: "Creep", artist: "Radiohead" }),
+        ).resolves.toMatchObject({ rgMbid: RG });
+    });
+
+    it.each([
+        ["another artist", [group("Debut", "Someone Else")]],
+        ["another title", [group("Debut Live", "Björk")]],
+        [
+            "two equal candidates",
+            [group("Debut", "Björk"), group("Debut", "Björk", OTHER_RG)],
+        ],
+    ])("returns no match for %s", async (_case, groups) => {
+        mockSearchReleaseGroups.mockResolvedValue(groups);
+
+        await expect(
+            matchExternalAlbum({ title: "Debut", artist: "Björk" }),
+        ).resolves.toBeNull();
+        expect(mockFindAlbum).not.toHaveBeenCalled();
+    });
+
+    it("passes a MusicBrainz failure on", async () => {
+        mockSearchReleaseGroups.mockRejectedValue(new Error("down"));
+
+        await expect(
+            matchExternalAlbum({ title: "Debut", artist: "Björk" }),
+        ).rejects.toThrow("down");
+    });
+});

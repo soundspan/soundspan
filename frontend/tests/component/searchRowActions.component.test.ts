@@ -33,6 +33,8 @@ const state = {
 mock.module("lucide-react", {
     namedExports: {
         ChevronRight: trackOverflowIcon,
+        Download: trackOverflowIcon,
+        Send: trackOverflowIcon,
         Play: trackOverflowIcon,
         Pause: trackOverflowIcon,
         Music: trackOverflowIcon,
@@ -74,6 +76,7 @@ mock.module("@/lib/audio-playback-context", {
 
 mock.module("@/lib/api", {
     namedExports: {
+        hasApiErrorStatus: () => false,
         api: {
             getCoverArtUrl: (url: string) => url,
             addTrackToPlaylist: async () => undefined,
@@ -106,6 +109,18 @@ mock.module("@/lib/api", {
 
 mock.module("@/lib/auth-context", {
     namedExports: { useAuth: () => ({ user: { id: state.userId } }) },
+});
+mock.module("@/features/library/hooks/useRemoteTrackAcquisition", {
+    namedExports: {
+        useRemoteTrackAcquisition: () => ({
+            policy: {
+                downloadsEnabled: false,
+                tidalDownloadsEnabled: false,
+                requestsEnabled: false,
+            },
+            acquire: async () => undefined,
+        }),
+    },
 });
 mock.module("@/lib/features-context", {
     namedExports: {

@@ -12,10 +12,15 @@ interface StoredMatch {
     expiresAt: number;
 }
 
-// A service can gain a song or come back, so a miss does not last.
-const MISS_TTL_MS = 5 * 60 * 1000;
+// A service can gain a song or come back, so a miss does not last. Neither does
+// a match that was found while a preferred service could not be asked.
+const RECHECK_MS = 5 * 60 * 1000;
+const AVAILABILITY_TTL_MS = 60_000;
 
 const matches = new Map<string, StoredMatch>();
+const pending = new Set<string>();
+const availability = new Map<string, { value: boolean; checkedAt: number }>();
+let generation = 0;
 const listeners = new Set<() => void>();
 let version = 0;
 
@@ -39,17 +44,53 @@ export const searchMatchStore = {
             ? stored.match
             : undefined;
     },
-    save(found: Iterable<[string, SearchProviderMatch | null]>): void {
+    /** Keep final matches for the session. Others are asked again later. */
+    save(
+        found: Iterable<readonly [string, SearchProviderMatch | null]>,
+        { isFinal = true } = {},
+    ): void {
+        const expiresAt = Date.now() + RECHECK_MS;
         for (const [key, match] of found)
             matches.set(key, {
                 match,
-                expiresAt: match ? Infinity : Date.now() + MISS_TTL_MS,
+                expiresAt: match && isFinal ? Infinity : expiresAt,
             });
         publish();
     },
-    /** Forget every match, because a listener changed a provider account. */
+    isPending: (key: string): boolean => pending.has(key),
+    /**
+     * Mark songs as being looked up. Call the result when the answer is in. It
+     * reports false when the account changed meanwhile, so the answer is void.
+     */
+    claim(keys: readonly string[]): () => boolean {
+        const claimed = generation;
+        keys.forEach((key) => pending.add(key));
+        return () => {
+            if (claimed !== generation) return false;
+            keys.forEach((key) => pending.delete(key));
+            return true;
+        };
+    },
+    /** Read or refresh whether a service can play. A failed check is not kept. */
+    async isAvailable(
+        key: string,
+        check: () => Promise<boolean>,
+    ): Promise<boolean> {
+        const known = availability.get(key);
+        if (known && Date.now() - known.checkedAt < AVAILABILITY_TTL_MS)
+            return known.value;
+        const started = generation;
+        const value = await check();
+        if (started === generation)
+            availability.set(key, { value, checkedAt: Date.now() });
+        return value;
+    },
+    /** Start over, because a listener changed a provider account. */
     clear(): void {
+        generation += 1;
         matches.clear();
+        pending.clear();
+        availability.clear();
         publish();
     },
 };

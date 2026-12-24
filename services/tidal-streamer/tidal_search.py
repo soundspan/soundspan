@@ -78,6 +78,8 @@ def _serialize_user_search(results: Any, limit: int | None = None) -> JsonObject
                 "quality": track.audioQuality,
                 "isrc": track.isrc,
                 "explicit": track.explicit,
+                # TIDAL names a remix or live version here, not in the title.
+                "version": getattr(track, "version", None),
                 "thumbnailUrl": _tidal_image_url(getattr(track.album, "cover", None), 320, 320),
             }
             for track in results.tracks.items[:row_count]

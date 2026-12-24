@@ -11,6 +11,7 @@ import { type CatalogSongs, useCatalogSongs } from "./useCatalogSongs";
 import { useMemo } from "react";
 
 const PODCAST_LIMIT = 20;
+const NO_ALBUMS: CatalogAlbums["albums"] = [];
 
 interface UseSearchDataProps {
     query: string;
@@ -55,11 +56,23 @@ export function useSearchData({
 
     const searchText = query.trim();
     const searchesMusic = discoverType !== "podcasts" && searchText.length >= 2;
-    const { songs, ...catalogPages } = useCatalogSongs(
+    const { songs, ...songPages } = useCatalogSongs(searchText, searchesMusic);
+    const { albums, ...albumPages } = useCatalogAlbums(
         searchText,
         searchesMusic,
     );
-    const catalogAlbums = useCatalogAlbums(searchText, searchesMusic);
+    // Library music removes its external copies. Show external songs and albums
+    // only once the library has answered, so that nothing disappears from the
+    // screen.
+    const catalogPages = {
+        ...songPages,
+        isHolding: songPages.isHolding || isLibrarySearching,
+    };
+    const catalogAlbums = {
+        ...albumPages,
+        albums: isLibrarySearching ? NO_ALBUMS : albums,
+        isHolding: albumPages.isHolding || isLibrarySearching,
+    };
     const catalogArtists = useCatalogArtists(searchText, searchesMusic);
     const aliasInfo = catalogArtists.alias;
     const { data: podcastData, isFetching: isPodcastFetching } =
@@ -68,10 +81,10 @@ export function useSearchData({
     const discoverResults = useMemo<DiscoverResult[]>(
         () => [
             ...catalogArtists.artists,
-            ...songs,
+            ...(isLibrarySearching ? [] : songs),
             ...(podcastData?.results ?? []),
         ],
-        [catalogArtists.artists, songs, podcastData],
+        [catalogArtists.artists, isLibrarySearching, songs, podcastData],
     );
 
     // Derive top artist for the similar artists query, using the same
