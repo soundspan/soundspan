@@ -1,8 +1,16 @@
-import { Router, type Request, type Response } from "express";
+import {
+    type NextFunction,
+    type Request,
+    type Response,
+    Router,
+} from "express";
 import { z } from "zod";
 import { asyncHandler } from "../middleware/asyncHandler";
 import { requireAuth } from "../middleware/auth";
-import { catalogSearchLimiter } from "../middleware/rateLimiter";
+import {
+    catalogSearchLimiter,
+    ytMusicSearchLimiter,
+} from "../middleware/rateLimiter";
 import { searchCatalog } from "../services/catalogSearch/catalogSearch";
 import { withoutLibraryArtists } from "../services/catalogSearch/libraryArtistFilter";
 import {
@@ -23,6 +31,13 @@ const catalogRequest = z.object({
     type: z.enum(CATALOG_RESULT_TYPES).default("songs"),
     page: z.coerce.number().int().min(1).max(MAX_CATALOG_PAGE).default(1),
 });
+
+/** YouTube Music throttles a server that asks too often, so share its limit. */
+function limitYouTube(req: Request, res: Response, next: NextFunction) {
+    if (req.params.provider !== "youtube" || req.query.type === "artists")
+        return next();
+    return ytMusicSearchLimiter(req, res, next);
+}
 
 function sendCatalogFailure(res: Response, provider: string, error: unknown) {
     const timedOut = error instanceof BudgetExpiredError;
@@ -102,6 +117,7 @@ router.get(
     "/catalog/:provider",
     requireAuth,
     catalogSearchLimiter,
+    limitYouTube,
     asyncHandler(async (req: Request, res: Response) => {
         const parsed = catalogRequest.safeParse({
             ...req.query,

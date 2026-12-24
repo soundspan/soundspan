@@ -8,6 +8,8 @@ const mockLastFm = {
 };
 const mockReadTidalSession = jest.fn();
 const mockTidalSearch = jest.fn();
+const mockTidalAvailable = jest.fn();
+const mockTidalShared = jest.fn();
 const mockYouTubeSearch = jest.fn();
 const mockYouTubeEnabled = jest.fn();
 const mockUserSettings = jest.fn();
@@ -25,10 +27,16 @@ jest.mock("../../search", () => ({
 }));
 jest.mock("../../tidalCredentials", () => ({
     readTidalSession: mockReadTidalSession,
+    TidalUnavailableError: class TidalUnavailableError extends Error {},
+}));
+jest.mock("../../tidalSharing", () => ({
+    isTidalShared: mockTidalShared,
+    SHARED_TIDAL_LISTENER: "shared-tidal-account",
 }));
 jest.mock("../../tidalStreaming", () => ({
     tidalStreamingService: {
         isEnabled: jest.fn(async () => true),
+        isAvailable: mockTidalAvailable,
         search: mockTidalSearch,
     },
 }));
@@ -123,6 +131,8 @@ beforeEach(() => {
     jest.clearAllMocks();
     cache.clear();
     mockRedis.ready = true;
+    mockTidalAvailable.mockResolvedValue(true);
+    mockTidalShared.mockResolvedValue(false);
     mockRedisGet.mockImplementation(async (key: string) => cache.get(key));
     mockLastFm.isConfigured.mockResolvedValue(true);
     mockLastFm.lookUpArtistCorrection.mockResolvedValue(null);
@@ -258,6 +268,19 @@ describe("TIDAL", () => {
 
         await expect(searchCatalog(request("tidal"))).resolves.toBeNull();
         expect(mockTidalSearch).not.toHaveBeenCalled();
+    });
+
+    it("fails during an outage for a listener with a saved account", async () => {
+        serveTidalAs(null);
+        mockTidalAvailable.mockResolvedValue(false);
+        const search = () => searchCatalog(request("tidal"));
+
+        mockUserSettings.mockResolvedValue({ tidalOAuthJson: "saved" });
+        await expect(search()).rejects.toThrow("not reachable");
+        mockUserSettings.mockResolvedValue({ tidalOAuthJson: null });
+        await expect(search()).resolves.toBeNull();
+        mockTidalShared.mockResolvedValue(true);
+        await expect(search()).rejects.toThrow("not reachable");
     });
 
     it("searches on the shared session and pages by offset", async () => {

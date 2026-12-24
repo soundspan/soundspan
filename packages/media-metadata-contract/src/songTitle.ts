@@ -15,12 +15,19 @@ const FULL_DATE =
     /\b(?:(\d{4})[-./](\d{1,2})[-./](\d{1,2})|(\d{1,2})[-./](\d{1,2})[-./](\d{4}))\b/g;
 
 /** What a song title says apart from guests and editions. */
-interface ReadTitle {
+export interface SongTitle {
+    /** The title without any label. */
+    name: string;
     /** The title without guest credits and edition labels. */
     text: string;
     /** The labels that can name another recording, such as "live" or "take 2". */
     versions: string[];
     isClean: boolean;
+}
+
+/** Report whether a text names a version that is another recording. */
+export function namesOtherVersion(text: string): boolean {
+    return OTHER_VERSION.test(text);
 }
 
 function isEdition(label: string): boolean {
@@ -51,7 +58,7 @@ function versionParts(label: string): { kept: string[]; dropped: string[] } {
  * Read a song title. Labels stand in brackets or after a dash. A guest credit
  * can also stand in the plain text.
  */
-function readTitle(title: string): ReadTitle {
+export function readSongTitle(title: string): SongTitle {
     const versions: string[] = [];
     let isClean = false;
     const readLabel = (label: string): string => {
@@ -65,18 +72,25 @@ function readTitle(title: string): ReadTitle {
     const [name, ...tails] = title
         .replace(PLAIN_GUEST, "$1 ($2)")
         .split(/((?:[([][^()[\]]*[)\]])|\s+[-–—]\s+[^()[\]]*)/);
+    const plain = [name];
     const rest = tails.map((part) => {
         const label = part.match(/^[([](.*)[)\]]$/s)?.[1];
         if (label !== undefined) return readLabel(label);
-        return /^\s+[-–—]\s/.test(part)
-            ? readLabel(part.replace(/^\s+[-–—]\s+/, ""))
-            : part;
+        if (/^\s+[-–—]\s/.test(part))
+            return readLabel(part.replace(/^\s+[-–—]\s+/, ""));
+        plain.push(part);
+        return part;
     });
-    return { text: [name, ...rest].join("").trim(), versions, isClean };
+    return {
+        name: plain.join("").replace(/\s+/g, " ").trim(),
+        text: [name, ...rest].join("").trim(),
+        versions,
+        isClean,
+    };
 }
 
 /** Write full dates with fixed digits, or 1995-1-12 would read like 1995-11-2. */
-function withFixedDates(text: string): string {
+export function withFixedDates(text: string): string {
     return text.replace(FULL_DATE, (_date, ...parts: (string | undefined)[]) =>
         parts
             .slice(0, 6)
@@ -99,7 +113,7 @@ export function foldText(value: string): string {
 
 /** Drop guest credits and edition labels. Keep the title when nothing is left. */
 export function withoutTitleLabels(title: string): string {
-    return readTitle(title).text || title;
+    return readSongTitle(title).text || title;
 }
 
 function markClean(key: string, isClean: boolean): string {
@@ -111,13 +125,13 @@ function markClean(key: string, isClean: boolean): string {
  * listener who picks it must not get the explicit song.
  */
 export function songTitleKey(title: string): string {
-    const { text, isClean } = readTitle(title);
+    const { text, isClean } = readSongTitle(title);
     return markClean(foldText(text || title), isClean);
 }
 
 /** Key of the version that a title names. Empty for the plain song. */
 export function songVersionKey(title: string): string {
-    const { versions, isClean } = readTitle(title);
+    const { versions, isClean } = readSongTitle(title);
     const named = versions.join(" ").replace(/\bversion\b/gi, " ");
     return markClean(named.trim() && foldText(named), isClean);
 }

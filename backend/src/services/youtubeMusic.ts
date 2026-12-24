@@ -9,10 +9,10 @@
  * until the backend saves the grant for that listener.
  */
 
-import { songVersionKey } from "@soundspan/media-metadata-contract";
 import axios, { AxiosInstance } from "axios";
 import http from "node:http";
 import type { Readable } from "node:stream";
+import { compareTitles } from "./matchTitles";
 import {
     requireYoutubeVideoId,
     youtubeVideoIdSchema,
@@ -128,10 +128,6 @@ export interface YtMusicMixPreview {
 
 // The route and the YouTube Music batch endpoint accept at most 50 queries.
 const MAX_MATCH_TRACKS = 50;
-// A label in brackets or after a dash that names another recording of a song.
-const NAMED_VERSION =
-    /(?:[([]|\s-\s)[^()[\]]*\b(?:live|remix|mix|edit|acoustic|demo|instrumental|session|unplugged|re-?record(?:ed|ing)|alternat(?:e|ive)|take|outtake|rehearsal)\b/i;
-const CLEAN_ENDING = /(?:\s-|,)\s*clean(?: version)?\s*$/i;
 type FoundTrack = {
     videoId: string;
     title: string;
@@ -831,6 +827,7 @@ class YouTubeMusicService {
         // Titles name a version in brackets, which hasTerm would drop.
         const [expected, found] = [expectedTitle, candidateTitle].map((title) =>
             title
+                .slice(0, MAX_MATCH_QUERY_INPUT_LENGTH)
                 .replace(/[()[\]]/g, " ")
                 .replace(/\bclean version\b/i, "clean"),
         );
@@ -838,9 +835,6 @@ class YouTubeMusicService {
             if (this.hasTerm(expected, term) !== this.hasTerm(found, term)) {
                 penalty += 0.08;
             }
-        }
-        if (songVersionKey(expectedTitle) !== songVersionKey(candidateTitle)) {
-            penalty += 0.08;
         }
 
         return Math.min(0.45, penalty);
@@ -899,30 +893,10 @@ class YouTubeMusicService {
         return "";
     }
 
-    /**
-     * Titles to compare. Brackets are dropped later, so open them when the
-     * wanted title names a version: two remixes differ only in that name. A
-     * clean ending goes like a clean label in brackets. The penalty covers it.
-     */
-    private comparableTitles(wanted: string, found: string): string[] {
-        const titles = [wanted, found].map((title) =>
-            title.replace(CLEAN_ENDING, ""),
-        );
-        if (!NAMED_VERSION.test(wanted)) return titles;
-        return titles.map((title) => title.replace(/[()[\]]| - /g, " "));
-    }
-
     private scoreCandidate(track: YtMusicMatchInput, candidate: any): number {
-        // Request text has no limit of its own. The patterns need one.
-        const [expectedTitle, candidateTitle] = [
-            track.title,
-            String(candidate?.title || ""),
-        ].map((title) => title.slice(0, MAX_MATCH_QUERY_INPUT_LENGTH));
-        const [wantedTitle, foundTitle] = this.comparableTitles(
-            expectedTitle,
-            candidateTitle,
-        );
-        const titleScore = this.textSimilarity(wantedTitle, foundTitle);
+        const candidateTitle = String(candidate?.title || "");
+        const titles = compareTitles(track.title, candidateTitle);
+        const titleScore = this.textSimilarity(titles.wanted, titles.found);
         const artistCandidates = this.extractCandidateArtists(candidate);
         const artistScore = artistCandidates.length
             ? Math.max(
@@ -963,15 +937,16 @@ class YouTubeMusicService {
                       0,
                   ) / totalWeight
                 : 0;
-        score -= this.mismatchPenalty(expectedTitle, candidateTitle);
+        score -= this.mismatchPenalty(track.title, candidateTitle);
+        if (titles.isOtherVersion) score -= 0.08;
 
         if (candidate?.type && candidate.type !== "song") {
             score -= 0.25;
         }
 
         if (
-            this.normaliseCompact(wantedTitle) ===
-            this.normaliseCompact(foundTitle)
+            this.normaliseCompact(titles.wanted) ===
+            this.normaliseCompact(titles.found)
         ) {
             score += 0.08;
         }
