@@ -1,4 +1,10 @@
-import { useEffect, useMemo, useSyncExternalStore } from "react";
+import {
+    useEffect,
+    useMemo,
+    useRef,
+    useState,
+    useSyncExternalStore,
+} from "react";
 import { api } from "@/lib/api";
 import type { StreamingService } from "@/lib/api/settings";
 import { useAuth } from "@/lib/auth-context";
@@ -145,25 +151,29 @@ interface Resolution {
 /**
  * Ask each available service in order for the songs that still lack a match.
  * After an account change the next request would carry another listener's
- * session, so none may start.
+ * session, so none may start. None starts either for songs that left the page.
  */
 async function resolveTargets(
     targets: SearchMatchTarget[],
     services: readonly StreamingService[],
     userId: string,
+    isWanted: () => boolean,
 ): Promise<Resolution> {
-    const isCurrent = searchMatchStore.watch();
+    const isSameAccount = searchMatchStore.watch();
+    const mayAsk = () => isSameAccount() && isWanted();
     const resolved: Resolution["resolved"] = new Map();
     let isComplete = true;
     for (const service of services) {
         const open = targets.filter((target) => !resolved.has(target));
-        if (open.length === 0 || !isCurrent()) break;
+        if (open.length === 0) break;
+        if (!mayAsk()) return { resolved, isComplete: false };
         try {
             const canPlay = await searchMatchStore.isAvailable(
                 `${userId}:${service}`,
                 () => checkAvailable(service),
             );
-            if (!canPlay || !isCurrent()) continue;
+            if (!canPlay) continue;
+            if (!mayAsk()) return { resolved, isComplete: false };
             const found =
                 service === "tidal"
                     ? await matchViaTidal(open)
@@ -187,12 +197,14 @@ async function loadMatches(
     targets: Map<string, SearchMatchTarget>,
     services: readonly StreamingService[],
     userId: string,
+    isWanted: () => boolean,
 ): Promise<void> {
     const release = searchMatchStore.claim([...targets.keys()]);
     const { resolved, isComplete } = await resolveTargets(
         [...targets.values()],
         services,
         userId,
+        isWanted,
     );
     if (!release()) return;
     const answers = [...targets].map(
@@ -217,6 +229,7 @@ async function loadMatches(
 function requestMatches(
     targets: readonly SearchMatchTarget[],
     userId: string,
+    isWanted: (key: string) => boolean,
 ): () => void {
     const groups = new Map<string, Map<string, SearchMatchTarget>>();
     for (const target of targets) {
@@ -231,7 +244,7 @@ function requestMatches(
         groups.set(services, group.set(key, target));
     }
     const queues = [...groups.values()].map((group) =>
-        startQueue([...group], userId),
+        startQueue([...group], userId, isWanted),
     );
     return () => queues.forEach((stop) => stop());
 }
@@ -243,6 +256,7 @@ function requestMatches(
 function startQueue(
     open: [string, SearchMatchTarget][],
     userId: string,
+    isWanted: (key: string) => boolean,
 ): () => void {
     const isCurrent = searchMatchStore.watch();
     const waiting: { batch: typeof open; release: () => boolean }[] = [];
@@ -258,7 +272,10 @@ function startQueue(
             next = waiting.shift()
         ) {
             const { batch } = next;
-            await loadMatches(new Map(batch), batch[0][1].services, userId);
+            const { services } = batch[0][1];
+            await loadMatches(new Map(batch), services, userId, () =>
+                batch.some(([key]) => isWanted(key)),
+            );
         }
     };
     void run();
@@ -280,8 +297,22 @@ export function useSearchTrackMatches(targets: SearchMatchTarget[]): {
         () => 0,
     );
 
+    // The page renders often with equal rows. Only new songs change the lookups.
+    const keys = targets.map((target) => cacheKey(target, userId));
+    const [asked, setAsked] = useState({ keys, targets, userId });
+    if (keys.join() !== asked.keys.join()) setAsked({ keys, targets, userId });
+    const wanted = useRef(new Set<string>());
     // New rows or another search replace the lookups that are still in line.
-    useEffect(() => requestMatches(targets, userId), [targets, userId]);
+    useEffect(() => {
+        wanted.current = new Set(asked.keys);
+        const stop = requestMatches(asked.targets, asked.userId, (key) =>
+            wanted.current.has(key),
+        );
+        return () => {
+            wanted.current = new Set();
+            stop();
+        };
+    }, [asked]);
 
     const matches = useMemo(() => {
         const found: Matches = new Map();

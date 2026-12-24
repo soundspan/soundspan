@@ -35,6 +35,11 @@ const same: [string, SongFacts, SongFacts][] = [
         song("Umbrella ft. Jay-Z", "Rihanna"),
     ],
     [
+        "a guest named like a label",
+        song("Song (feat. Clean Bandit)", "A"),
+        song("Song", "A"),
+    ],
+    [
         "a shorter artist list with the same length",
         song("Shallow", "Lady Gaga & Bradley Cooper", 216),
         song("Shallow", "Lady Gaga", 215),
@@ -60,6 +65,11 @@ const different: [string, SongFacts, SongFacts][] = [
         song("Hurt", "A"),
     ],
     ["a remix", song("Hurt - X Remix", "A"), song("Hurt", "A")],
+    [
+        "a clean version",
+        song("Hurt (Clean)", "A"),
+        song("Hurt [Explicit]", "A"),
+    ],
     [
         "a live version with a guest",
         song("Hurt feat. B - Live", "A"),

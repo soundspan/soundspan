@@ -1020,14 +1020,18 @@ describe("youtubeMusic service", () => {
         ["Song (B Remix)", "b"],
         ["Song [B Remix]", "b"],
         ["Song (C Remix)", "c"],
+        ["Song (Club Mix)", "club"],
+        ["Song (Radio Mix)", "radio"],
     ])("tells remixes apart for %s", async (title, videoId) => {
         const song = { artist: "Artist", duration: 200 };
         const a = { ...song, videoId: "a", title: "Song (A Remix)" };
         const b = { ...song, videoId: "b", title: "Song (B Remix)" };
         const c = { ...song, videoId: "c", title: "Song - C Remix" };
+        const club = { ...song, videoId: "club", title: "Song (Club Mix)" };
+        const radio = { ...song, videoId: "radio", title: "Song (Radio Mix)" };
         for (const results of [
-            [a, b, c],
-            [c, b, a],
+            [a, b, c, club, radio],
+            [radio, club, c, b, a],
         ]) {
             jest.spyOn(ytMusicService, "searchBatch").mockResolvedValueOnce([
                 { results, total: 2, error: null },

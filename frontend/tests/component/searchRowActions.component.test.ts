@@ -487,13 +487,19 @@ test("lookups in line stop when the list goes away", async () => {
         key: String(index),
         artist: "Artist",
         title: `Queued ${index}`,
-        services: ["tidal" as const],
+        services: ["tidal" as const, "ytmusic" as const],
     }));
+    let renderAgain = () => {};
     const List = () => {
-        useSearchTrackMatches(targets);
+        const [, setCount] = React.useState(0);
+        renderAgain = () => setCount((count) => count + 1);
+        useSearchTrackMatches([...targets]);
         return null;
     };
+    state.youtubeAvailable = true;
     const first = await render(React.createElement(List));
+    await React.act(async () => renderAgain());
+    assert.deepEqual(state.matchRequests, ["tidal"]);
     first.unmount();
     await React.act(async () => {
         answer();
@@ -502,8 +508,10 @@ test("lookups in line stop when the list goes away", async () => {
     assert.deepEqual(state.matchRequests, ["tidal"]);
 
     // The songs that no request asked for can be looked up again.
+    state.matchRequests.length = 0;
     const second = await render(React.createElement(List));
-    assert.deepEqual(state.matchRequests, ["tidal", "tidal", "tidal"]);
+    const asks = ["tidal", "ytmusic"];
+    assert.deepEqual(state.matchRequests, [...asks, ...asks, ...asks]);
     second.unmount();
 });
 
