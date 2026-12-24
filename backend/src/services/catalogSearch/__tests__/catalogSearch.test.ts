@@ -259,6 +259,26 @@ describe("TIDAL", () => {
         expect(page?.hasMore).toBe(true);
     });
 
+    it("adds the version to the title, so a remix is not taken for the original", async () => {
+        const [track] = tidalReply(1).tracks;
+        mockTidalSearch.mockResolvedValueOnce({
+            artists: [],
+            tracks: [
+                { ...track, version: "Remix" },
+                { ...track, id: 2, title: "Song (Live)", version: "Live" },
+                { ...track, id: 3, version: null },
+            ],
+        });
+
+        const page = await searchCatalog(request("tidal"));
+
+        expect(page?.items).toMatchObject([
+            { title: "Song 1 (Remix)" },
+            { title: "Song (Live)" },
+            { title: "Song 1" },
+        ]);
+    });
+
     it("never serves one session's results to another session", async () => {
         mockTidalSearch.mockResolvedValue(tidalReply(1));
 

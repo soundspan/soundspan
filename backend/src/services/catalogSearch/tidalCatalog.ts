@@ -23,10 +23,18 @@ const knownArtist = z
     .min(1)
     .refine((name) => name !== "Unknown");
 
+// TIDAL names a remix, a live version or a remaster apart from the title.
+function fullTitle(title: string, version: string | null): string {
+    return version && !title.toLowerCase().includes(version.toLowerCase())
+        ? `${title} (${version})`
+        : title;
+}
+
 const songRow = z
     .object({
         id: tidalId,
         title: z.string().trim().min(1),
+        version: optionalText,
         artist: knownArtist,
         album: z.object({ title: optionalText }).nullish().catch(null),
         duration: optionalCount,
@@ -36,7 +44,7 @@ const songRow = z
     .transform((row): CatalogSong => ({
         provider: "tidal",
         id: `tidal:${row.id}`,
-        title: row.title,
+        title: fullTitle(row.title, row.version),
         artist: row.artist,
         album: row.album?.title ?? null,
         durationSec: row.duration,

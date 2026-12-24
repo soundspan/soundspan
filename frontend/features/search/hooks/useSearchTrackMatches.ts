@@ -25,11 +25,6 @@ type Matches = Map<string, SearchProviderMatch>;
 
 // Both match routes accept at most 50 songs per request.
 const MAX_BATCH = 50;
-const AVAILABILITY_TTL_MS = 60_000;
-const availabilityCache = new Map<
-    string,
-    { value: boolean; checkedAt: number }
->();
 
 /** Who searches, and which streaming service they prefer. Matches differ by both. */
 interface MatchScope {
@@ -46,19 +41,6 @@ async function checkAvailable(service: StreamingService): Promise<boolean> {
     return status.enabled && status.available;
 }
 
-async function isAvailable(
-    service: StreamingService,
-    { userId }: MatchScope,
-): Promise<boolean> {
-    const key = `${userId}:${service}`;
-    const cached = availabilityCache.get(key);
-    if (cached && Date.now() - cached.checkedAt < AVAILABILITY_TTL_MS)
-        return cached.value;
-    const value = await checkAvailable(service);
-    availabilityCache.set(key, { value, checkedAt: Date.now() });
-    return value;
-}
-
 function cacheKey(target: SearchMatchTarget, scope: MatchScope): string {
     const { artist, title, duration, isrc } = target;
     return JSON.stringify([
@@ -70,8 +52,6 @@ function cacheKey(target: SearchMatchTarget, scope: MatchScope): string {
         isrc,
     ]);
 }
-
-const pending = new Set<string>();
 
 /** Matches keep the position of their target. */
 type MatchList = (SearchProviderMatch | null)[];
@@ -136,7 +116,11 @@ async function resolveTargets(
         const open = targets.filter((target) => !resolved.has(target));
         if (open.length === 0) break;
         try {
-            if (!(await isAvailable(service, scope))) continue;
+            const canPlay = await searchMatchStore.isAvailable(
+                `${scope.userId}:${service}`,
+                () => checkAvailable(service),
+            );
+            if (!canPlay) continue;
             const found =
                 service === "tidal"
                     ? await matchViaTidal(open)
@@ -160,17 +144,19 @@ async function loadMatches(
     targets: Map<string, SearchMatchTarget>,
     scope: MatchScope,
 ): Promise<void> {
-    targets.forEach((_, key) => pending.add(key));
+    const release = searchMatchStore.claim([...targets.keys()]);
     const { resolved, isComplete } = await resolveTargets(
         [...targets.values()],
         scope,
     );
-    targets.forEach((_, key) => pending.delete(key));
+    if (!release()) return;
+    const answers = [...targets].map(
+        ([key, target]) => [key, resolved.get(target) ?? null] as const,
+    );
+    // A miss without every service proves nothing.
     searchMatchStore.save(
-        [...targets].flatMap(([key, target]) => {
-            const match = resolved.get(target) ?? null;
-            return match || isComplete ? [[key, match] as const] : [];
-        }) as [string, SearchProviderMatch | null][],
+        answers.filter(([, match]) => match || isComplete),
+        { isFinal: isComplete },
     );
 }
 
@@ -181,7 +167,10 @@ function requestMatches(
     const missing = new Map<string, SearchMatchTarget>();
     for (const target of targets) {
         const key = cacheKey(target, scope);
-        if (searchMatchStore.read(key) === undefined && !pending.has(key))
+        if (
+            searchMatchStore.read(key) === undefined &&
+            !searchMatchStore.isPending(key)
+        )
             missing.set(key, target);
     }
     const open = [...missing];

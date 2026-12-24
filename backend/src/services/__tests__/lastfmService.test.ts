@@ -2372,4 +2372,24 @@ describe("lastFmService", () => {
         ).resolves.toBeNull();
         expect(mockRedisSetEx).not.toHaveBeenCalled();
     });
+
+    it("corrects a spelling while the cache does not answer", async () => {
+        jest.useFakeTimers();
+        const silent = new Promise<never>(() => undefined);
+        mockRedisGet.mockReturnValueOnce(silent);
+        mockRedisSetEx.mockReturnValueOnce(silent);
+        mockHttpGet.mockResolvedValueOnce({
+            data: {
+                corrections: { correction: { artist: { name: "Björk" } } },
+            },
+        });
+
+        const correction = lastFmService.lookUpArtistCorrection("bjork");
+        await jest.advanceTimersByTimeAsync(500);
+
+        await expect(correction).resolves.toMatchObject({
+            canonicalName: "Björk",
+        });
+        jest.useRealTimers();
+    });
 });

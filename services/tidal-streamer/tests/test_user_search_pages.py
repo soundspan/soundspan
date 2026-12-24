@@ -13,6 +13,7 @@ def _track(index: int) -> SimpleNamespace:
     return SimpleNamespace(
         id=index,
         title=f"Song {index}",
+        version="Live",
         artists=[SimpleNamespace(name="Test Artist")],
         album=SimpleNamespace(id=7, title="Test Album", cover="aa-bb"),
         duration=180,
@@ -80,6 +81,7 @@ async def test_page_sends_limit_and_offset(client: AsyncClient, provider: _Provi
     body = response.json()
     assert len(body["tracks"]) == 50
     assert len(body["artists"]) == 50
+    assert body["tracks"][0]["version"] == "Live"
     assert body["tracks"][0]["thumbnailUrl"] == (
         "https://resources.tidal.com/images/aa/bb/320x320.jpg"
     )

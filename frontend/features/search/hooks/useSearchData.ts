@@ -52,10 +52,13 @@ export function useSearchData({
 
     const searchText = query.trim();
     const searchesMusic = discoverType !== "podcasts" && searchText.length >= 2;
-    const { songs, ...catalogPages } = useCatalogSongs(
-        searchText,
-        searchesMusic,
-    );
+    const { songs, ...songPages } = useCatalogSongs(searchText, searchesMusic);
+    // Library songs remove their external copies. Show external songs only once
+    // the library has answered, so that no row disappears from the screen.
+    const catalogPages = {
+        ...songPages,
+        isHolding: songPages.isHolding || isLibrarySearching,
+    };
     const catalogArtists = useCatalogArtists(searchText, searchesMusic);
     const aliasInfo = catalogArtists.alias;
     const { data: podcastData, isFetching: isPodcastFetching } =
@@ -64,10 +67,10 @@ export function useSearchData({
     const discoverResults = useMemo<DiscoverResult[]>(
         () => [
             ...catalogArtists.artists,
-            ...songs,
+            ...(isLibrarySearching ? [] : songs),
             ...(podcastData?.results ?? []),
         ],
-        [catalogArtists.artists, songs, podcastData],
+        [catalogArtists.artists, isLibrarySearching, songs, podcastData],
     );
 
     // Derive top artist for the similar artists query, using the same

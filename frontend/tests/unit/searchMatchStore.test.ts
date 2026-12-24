@@ -32,3 +32,31 @@ test("clearing tells the lists on screen", () => {
     assert.equal(searchMatchStore.read("found"), undefined);
     stop();
 });
+
+test("a match found without every service is asked again later", (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: 1_000 });
+    searchMatchStore.save([["fallback", match]], { isFinal: false });
+    assert.equal(searchMatchStore.read("fallback"), match);
+
+    t.mock.timers.tick(5 * 60 * 1000);
+    assert.equal(searchMatchStore.read("fallback"), undefined);
+});
+
+test("an account change voids lookups and availability that are under way", async () => {
+    const release = searchMatchStore.claim(["song"]);
+    assert.equal(searchMatchStore.isPending("song"), true);
+    await searchMatchStore.isAvailable("user:tidal", async () => false);
+
+    searchMatchStore.clear();
+
+    assert.equal(searchMatchStore.isPending("song"), false);
+    const replacement = searchMatchStore.claim(["song"]);
+    assert.equal(release(), false);
+    assert.equal(searchMatchStore.isPending("song"), true);
+    assert.equal(replacement(), true);
+    const available = await searchMatchStore.isAvailable(
+        "user:tidal",
+        async () => true,
+    );
+    assert.equal(available, true);
+});
