@@ -89,3 +89,20 @@ for (const [key, focused, backs] of [
         assert.equal(page.backs(), backs);
         await page.unmount();
     });
+
+test("the next key starts from the focused card after a section loads above", async () => {
+    const page = await showPage();
+    await page.show(["songs", "show-all"]);
+    await React.act(async () =>
+        document.querySelector<HTMLElement>("button")!.focus(),
+    );
+    await page.show(["top", "artists", "songs", "show-all"]);
+    await React.act(
+        () => new Promise<void>((resolve) => setTimeout(resolve, 0)),
+    );
+    assert.equal(document.activeElement?.textContent, "songs");
+
+    await page.press("ArrowDown");
+    assert.equal(document.activeElement?.textContent, "show-all");
+    await page.unmount();
+});

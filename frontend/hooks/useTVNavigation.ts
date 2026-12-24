@@ -333,24 +333,34 @@ export function useTVNavigation(
         const container = containerRef.current;
         if (!container || !isTV) return;
 
+        // Find which section and card index
+        const locate = (target: HTMLElement) => {
+            const sections = getSections();
+            for (let sIdx = 0; sIdx < sections.length; sIdx++) {
+                const cards = getCardsInSection(sections[sIdx]);
+                const cIdx = cards.indexOf(target);
+                if (cIdx !== -1) {
+                    setFocusedSectionIndex(sIdx);
+                    setFocusedCardIndex(cIdx);
+                    break;
+                }
+            }
+        };
+
         const handleFocusIn = (e: FocusEvent) => {
             const target = e.target as HTMLElement;
             if (target.hasAttribute("data-tv-card")) {
                 setIsContentFocused(true);
-
-                // Find which section and card index
-                const sections = getSections();
-                for (let sIdx = 0; sIdx < sections.length; sIdx++) {
-                    const cards = getCardsInSection(sections[sIdx]);
-                    const cIdx = cards.indexOf(target);
-                    if (cIdx !== -1) {
-                        setFocusedSectionIndex(sIdx);
-                        setFocusedCardIndex(cIdx);
-                        break;
-                    }
-                }
+                locate(target);
             }
         };
+
+        // Content that loads late can move the focused card to another place.
+        const observer = new MutationObserver(() => {
+            const focused = document.activeElement as HTMLElement | null;
+            if (focused?.hasAttribute("data-tv-card")) locate(focused);
+        });
+        observer.observe(container, { childList: true, subtree: true });
 
         const handleFocusOut = (e: FocusEvent) => {
             // Check if focus is leaving the container entirely
@@ -368,6 +378,7 @@ export function useTVNavigation(
         container.addEventListener("focusout", handleFocusOut);
 
         return () => {
+            observer.disconnect();
             container.removeEventListener("focusin", handleFocusIn);
             container.removeEventListener("focusout", handleFocusOut);
         };

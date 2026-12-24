@@ -51,10 +51,13 @@ export function groupArrivals<Row>(
     const groups: ArrivalGroup<Row>[] = [];
     for (const arrival of ordered) {
         const { page, receivedAt } = arrival;
-        const current = groups.at(-1);
+        // A later page can arrive between two first pages.
+        const current = groups.findLast(
+            ({ arrivals: [first] }) => first?.page === 1,
+        );
         if (
             page === 1 &&
-            current?.arrivals[0]?.page === 1 &&
+            current &&
             receivedAt - current.startedAt <= ARRIVAL_WINDOW_MS
         )
             current.arrivals.push(arrival);
