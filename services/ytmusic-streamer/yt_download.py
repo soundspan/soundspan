@@ -256,6 +256,16 @@ class _DownloadDiagnostics:
             log.warning("yt-dlp: %s", redact_diagnostic(message))
 
 
+def build_literal_outtmpl(output_path: Path) -> str:
+    """Build a yt-dlp output template that keeps every character of a path literal.
+
+    yt-dlp expands environment variables first and fields second. Its ``$$`` escape
+    still expands the variable in ``$$HOME``, so an empty field follows each ``$``.
+    """
+    literal_stem = str(output_path.with_suffix("")).replace("%", "%%")
+    return literal_stem.replace("$", "$%(_empty|)s") + ".%(ext)s"
+
+
 def build_audio_download_opts(
     outtmpl: str,
     audio_format: str,

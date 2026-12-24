@@ -8,6 +8,9 @@ from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 from typing import Any, Literal
 
+# httpx loads httpcore on first use. A test that restores sys.modules would drop
+# it again, and httpx would then not recognize the errors of the second copy.
+import httpcore  # noqa: F401 -- loaded for its side effect
 import pytest
 from httpx import ASGITransport, AsyncClient
 
@@ -95,7 +98,9 @@ APP_MODULES = (
     "tidal_models",
     "tidal_runtime",
     "tidal_search",
+    "tidal_segments",
     "tidal_serializers",
+    "tidal_song_downloads",
     "tidal_stream",
     "tidal_transport",
 )

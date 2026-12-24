@@ -144,7 +144,7 @@ export async function handleStartLibraryScan(req: Request, res: Response) {
     }
 
     const userId = req.user?.id || "system";
-    const admission = await admitLibraryMaintenance(userId);
+    const admission = await admitLibraryMaintenance(userId, "scan");
     if (!admission.admitted) {
         if (admission.reason === "cooldown") {
             return sendRouteError(
@@ -302,7 +302,10 @@ maintenanceRouter.get<{ jobId: string }>(
  * Handles POST /api/library/organize.
  */
 export async function handleOrganizeLibrary(req: Request, res: Response) {
-    const admission = await admitLibraryMaintenance(req.user?.id || "system");
+    const admission = await admitLibraryMaintenance(
+        req.user?.id || "system",
+        "organize",
+    );
     if (!admission.admitted) {
         if (admission.reason === "cooldown") {
             return sendRouteError(

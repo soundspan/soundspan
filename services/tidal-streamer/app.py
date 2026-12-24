@@ -31,6 +31,7 @@ import tidal_runtime as _runtime
 import tidal_search as _search
 import tidal_seekable as _seekable
 import tidal_serializers as _serializers
+import tidal_song_downloads as _song_downloads
 import tidal_stream as _stream
 
 app = _runtime.app
@@ -44,6 +45,7 @@ _MODULES = (
     _auth,
     _search,
     _downloads,
+    _song_downloads,
     _download_routes,
     _seekable,
     _stream,

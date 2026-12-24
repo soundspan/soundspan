@@ -364,6 +364,7 @@ Your avatar and the `Requests` entry in the avatar menu and the phone side menu 
 - `Approve all from <user>` approves that user's pending requests, up to 25 at a time. Run it again to approve the rest.
 - `Decline stale` declines every pending request older than the age you pick (7, 14, 30, or 90 days), up to 200 at a time, with an optional reason.
 - A bulk action that takes longer than 85 seconds shows a message that the server is still working on it.
+- `From plays` lists songs that were saved because someone finished playing them. They are approved automatically, send no notifications and do not say who played them. See [Saving songs users play](INTEGRATIONS.md#saving-songs-users-play).
 - A failed request shows `Retry` and `Decline`. `Retry` starts a new download. Admins also get a notification when an approved request fails.
 - Use the status filter and the page buttons to move through long lists.
 
@@ -374,6 +375,7 @@ A download that starts when an admin approves a request gets only the album that
 - You cannot request an album that is already in the library, already requested, or already downloading.
 - Each user has a daily request cap (default 10). Operators can change it with `REQUESTS_PER_USER_PER_DAY`.
 - After an admin declines an album, nobody can request it again for 30 days. If you try too early, the message says when you can ask again. Operators can change the wait with `REQUESTS_DENIED_COOLDOWN_DAYS`, and `0` turns it off. Declining stale requests does not start this wait.
+- Songs saved from plays do not use up your daily requests. Your own are under `From plays` in `My Requests`.
 - Operators can turn the whole feature off with `FEATURE_REQUESTS=false`.
 
 On the default recommendation mode, Discover Weekly playlists generate for everyone from music the server already has and never download albums. The legacy download-based mode is admin-only.

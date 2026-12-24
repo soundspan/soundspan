@@ -4,6 +4,7 @@ import { logger } from "../utils/logger";
 import { organizeSingles } from "../workers/organizeSingles";
 import { scanQueue } from "../workers/queues";
 import { isPlainObject } from "../utils/plainObject";
+import { isKnownFilesScan } from "./libraryFileScan";
 import {
     acquireSchedulerClaim,
     releaseSchedulerClaim,
@@ -28,7 +29,12 @@ interface AdmittedLibraryMaintenance {
     claimToken: string;
     cooldownKey: string;
     cooldownToken: string;
+    /** A named-files scan is queued or running, so files must stay in place. */
+    fileScanPending: boolean;
 }
+
+/** Maintenance that a user can start. */
+type LibraryMaintenanceKind = "scan" | "organize";
 
 interface RejectedLibraryMaintenance {
     admitted: false;
@@ -42,14 +48,22 @@ type LibraryMaintenanceAdmission =
 const releaseRedisClaim = (key: string, token: string): Promise<void> =>
     releaseSchedulerClaim(key, token, "library maintenance admission");
 
-const findPendingLibraryMaintenanceJob = async () => {
-    const jobs = await scanQueue.getJobs(
-        ["active", "waiting", "delayed", "paused"],
-        0,
-        0,
-        true,
-    );
-    return jobs[0] ?? null;
+const findPendingScans = async (kind: LibraryMaintenanceKind) => {
+    const jobs = (
+        await scanQueue.getJobs(
+            ["active", "waiting", "delayed", "paused"],
+            0,
+            -1,
+            true,
+        )
+    ).filter(Boolean);
+    const fullScan = jobs.find((job) => !isKnownFilesScan(job));
+    return {
+        // A full scan can wait behind a named-files scan. Organizing moves
+        // files, so it can run beside no scan at all.
+        blocker: fullScan ?? (kind === "organize" ? jobs[0] : undefined),
+        fileScanPending: jobs.some(isKnownFilesScan),
+    };
 };
 
 const removeRetainedTerminalLibraryMaintenanceJob = async (): Promise<void> => {
@@ -75,6 +89,7 @@ const removeRetainedTerminalLibraryMaintenanceJob = async (): Promise<void> => {
 /** Attempts to reserve the global library-maintenance slot for a user. */
 export const admitLibraryMaintenance = async (
     userId: string,
+    kind: LibraryMaintenanceKind,
 ): Promise<LibraryMaintenanceAdmission> => {
     const claimToken = await acquireSchedulerClaim(
         LIBRARY_MAINTENANCE_CLAIM_KEY,
@@ -86,13 +101,13 @@ export const admitLibraryMaintenance = async (
     }
 
     try {
-        const pendingJob = await findPendingLibraryMaintenanceJob();
-        if (pendingJob) {
+        const { blocker, fileScanPending } = await findPendingScans(kind);
+        if (blocker) {
             await releaseRedisClaim(LIBRARY_MAINTENANCE_CLAIM_KEY, claimToken);
             return {
                 admitted: false,
                 reason: "active",
-                jobId: String(pendingJob.id),
+                jobId: String(blocker.id),
             };
         }
         const cooldownKey = `library:maintenance:cooldown:${userId}`;
@@ -114,6 +129,7 @@ export const admitLibraryMaintenance = async (
             claimToken,
             cooldownKey,
             cooldownToken,
+            fileScanPending,
         };
     } catch (error) {
         await releaseRedisClaim(LIBRARY_MAINTENANCE_CLAIM_KEY, claimToken);
@@ -221,7 +237,11 @@ export const startAdmittedLibraryScan = async (
 ) => {
     let scanQueued = false;
     try {
-        await organizeBeforeLibraryScan();
+        if (admission.fileScanPending)
+            libraryMaintenanceLogger.info(
+                "Skipped organizing downloads because a file scan is pending",
+            );
+        else await organizeBeforeLibraryScan();
         await removeRetainedTerminalLibraryMaintenanceJob();
         const job = await scanQueue.add(
             "scan",

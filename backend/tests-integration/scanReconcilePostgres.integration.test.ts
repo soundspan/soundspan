@@ -7,6 +7,7 @@ import {
     SCAN_RECONCILE_ACTIVE_JOB_LIMIT,
     SCAN_RECONCILE_CANDIDATE_LIMIT,
 } from "../src/workers/processors/scanReconcileQuery";
+import { createSongDownloadJob } from "../src/services/songDownload/songDownloadJobs";
 import {
     applyScaleMigrations,
     createScaleDatabase,
@@ -121,6 +122,23 @@ describeWithPostgres("scan reconciliation PostgreSQL behavior", () => {
         if (admin && databaseName) {
             await dropScaleDatabase(admin, databaseName);
         }
+    });
+
+    it("leaves song downloads of a scanned album to the song queue", async () => {
+        await seedAlbum("song-album", "The National", "Boxer");
+        const { job } = await createSongDownloadJob({
+            userId: USER_ID,
+            target: { provider: "tidal", trackId: 42 },
+            songTitle: "Fake Empire",
+            artistName: "The National",
+            albumTitle: "Boxer",
+            automatic: true,
+        });
+
+        await expect(reconcileDownloadJobsWithScan()).resolves.toBe(0);
+        await expect(
+            prisma.downloadJob.findUnique({ where: { id: job.id } }),
+        ).resolves.toMatchObject({ status: "pending" });
     });
 
     it("preserves exact, fuzzy, no-track, and unmatched outcomes", async () => {

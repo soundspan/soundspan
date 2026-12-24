@@ -139,6 +139,19 @@ Anything not listed: drop-in.
 
 ---
 
+## Unreleased: single songs and sidecar images
+
+One database migration adds columns for saved songs. It runs automatically at
+startup and is safe to apply while old instances still run.
+
+Update the TIDAL and YouTube Music sidecar images together with the backend.
+With an older sidecar, songs that users play are not saved, and the request says
+that the sidecar needs an update. Nothing else changes until an admin turns on
+[Save songs users play](INTEGRATIONS.md#saving-songs-users-play).
+
+TIDAL songs that were still waiting in the old in-memory queue are dropped by the
+restart, as with any earlier restart. Choose `Add song to library` again.
+
 ## 2.9.0: plays are counted when heard, and web plays scrobble
 
 Most installs need to do nothing. Six database migrations run at startup. They

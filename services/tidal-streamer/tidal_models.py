@@ -48,6 +48,16 @@ class DownloadTrackRequest(BaseModel):
     output_template: str = "{album.artist}/{album.title}/{item.number:02d}. {item.title}"
 
 
+class DownloadSongRequest(BaseModel):
+    """Payload for saving one TIDAL song without touching existing library files."""
+
+    track_id: int
+    quality: Literal["LOW", "HIGH", "LOSSLESS", "HI_RES_LOSSLESS"] = "HIGH"
+    output_template: str = "{album.artist}/{album.title}/{item.number:02d}. {item.title}"
+    # Reject the download when TIDAL does not deliver FLAC.
+    require_lossless: bool = False
+
+
 class DownloadAlbumRequest(BaseModel):
     """Payload for downloading all tracks from a TIDAL album."""
 

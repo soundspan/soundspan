@@ -1,9 +1,10 @@
-"""Offline checks for YouTube video and album worker ownership."""
+"""Offline checks for YouTube video, album and song worker ownership."""
 
 import asyncio
 import os
 import subprocess
 import threading
+from collections.abc import Awaitable, Callable
 from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
@@ -18,6 +19,9 @@ VIDEO = "/yt/download"
 ALBUM = "/yt/download/album"
 VIDEO_BODY = {"video_id": "vid00000001"}
 ALBUM_BODY = {"browse_id": "MPREtest"}
+SONG = "/yt/download/song"
+SONG_BODY = {"video_id": "vid00000002"}
+BODIES = {VIDEO: VIDEO_BODY, ALBUM: ALBUM_BODY, SONG: SONG_BODY}
 
 
 def _paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -27,7 +31,7 @@ def _paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(app, "MUSIC_PATH", tmp_path)
 
 
-async def test_shutdown_stops_both_routes_before_waiting(
+async def test_shutdown_stops_every_route_before_waiting(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     import app
@@ -46,20 +50,23 @@ async def test_shutdown_stops_both_routes_before_waiting(
     monkeypatch.setattr(app, "shutdown_library_playlist_provider", drain)
     monkeypatch.setattr(app, "_run_yt_download_job", forbidden)
     monkeypatch.setattr(app, "_run_yt_album_download_job", forbidden)
+    monkeypatch.setattr(app, "_run_yt_song_download_job", forbidden)
     stop = asyncio.create_task(app.shutdown())
     try:
         await asyncio.wait_for(started.wait(), 2)
         video = await client.post(VIDEO, json=VIDEO_BODY)
         album = await client.post(ALBUM, json=ALBUM_BODY)
-        assert (video.status_code, album.status_code) == (503, 503)
+        song = await client.post(SONG, json=SONG_BODY)
+        assert (video.status_code, album.status_code, song.status_code) == (503, 503, 503)
         assert not app._yt_download_jobs
         assert not app._yt_album_download_jobs
+        assert not app._yt_song_download_jobs
     finally:
         release.set()
         await asyncio.wait_for(stop, 2)
 
 
-@pytest.mark.parametrize("endpoint", [VIDEO, ALBUM])
+@pytest.mark.parametrize("endpoint", [VIDEO, ALBUM, SONG])
 async def test_worker_drains_before_shutdown_returns(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, endpoint: str
 ) -> None:
@@ -83,8 +90,9 @@ async def test_worker_drains_before_shutdown_returns(
 
     monkeypatch.setattr(app, "_run_yt_download_job", worker)
     monkeypatch.setattr(app, "_run_yt_album_download_job", worker)
+    monkeypatch.setattr(app, "_run_yt_song_download_job", worker)
     monkeypatch.setattr(app, "shutdown_library_playlist_provider", provider)
-    result = await client.post(endpoint, json=VIDEO_BODY if endpoint == VIDEO else ALBUM_BODY)
+    result = await client.post(endpoint, json=BODIES[endpoint])
     assert result.status_code == 200
     await asyncio.wait_for(started.wait(), 2)
     stop = asyncio.create_task(app.shutdown())
@@ -94,8 +102,10 @@ async def test_worker_drains_before_shutdown_returns(
         with pytest.raises(RuntimeError, match="cancelled"):
             if endpoint == VIDEO:
                 app._update_yt_download_progress(seen[0], {}, RuntimeError)
-            else:
+            elif endpoint == ALBUM:
                 app._album_progress_hook(seen[0], RuntimeError)({})
+            else:
+                app._album_progress_hook(seen[0], RuntimeError, app._song_tasks)({})
         assert not stop.done()
     finally:
         release.set()
@@ -139,7 +149,7 @@ async def test_download_failures_log_ids_and_redacted_reasons(
     assert all(not row.kwargs.get("exc_info") for row in record.call_args_list)
 
 
-@pytest.mark.parametrize("endpoint", [VIDEO, ALBUM])
+@pytest.mark.parametrize("endpoint", [VIDEO, ALBUM, SONG])
 async def test_worker_exception_settles_its_job(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, endpoint: str
 ) -> None:
@@ -156,7 +166,8 @@ async def test_worker_exception_settles_its_job(
     monkeypatch.setattr(app.log, "error", record)
     monkeypatch.setattr(app, "_run_yt_download_job", broken)
     monkeypatch.setattr(app, "_run_yt_album_download_job", broken)
-    result = await client.post(endpoint, json=VIDEO_BODY if endpoint == VIDEO else ALBUM_BODY)
+    monkeypatch.setattr(app, "_run_yt_song_download_job", broken)
+    result = await client.post(endpoint, json=BODIES[endpoint])
     await asyncio.wait_for(started.wait(), 2)
     await app.shutdown()
     status = await client.get(f"{endpoint}/{result.json()['job_id']}")
@@ -166,7 +177,7 @@ async def test_worker_exception_settles_its_job(
     assert "private-provider-marker" not in str(record.call_args_list)
 
 
-@pytest.mark.parametrize("endpoint", [VIDEO, ALBUM])
+@pytest.mark.parametrize("endpoint", [VIDEO, ALBUM, SONG])
 async def test_shutdown_cancels_a_late_worker_at_the_drain_deadline(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, endpoint: str
 ) -> None:
@@ -192,7 +203,8 @@ async def test_shutdown_cancels_a_late_worker_at_the_drain_deadline(
     monkeypatch.setattr(app, "DOWNLOAD_DRAIN_SECONDS", 0.05, raising=False)
     monkeypatch.setattr(app, "_run_yt_download_job", wait_for_work)
     monkeypatch.setattr(app, "_run_yt_album_download_job", wait_for_work)
-    result = await client.post(endpoint, json=VIDEO_BODY if endpoint == VIDEO else ALBUM_BODY)
+    monkeypatch.setattr(app, "_run_yt_song_download_job", wait_for_work)
+    result = await client.post(endpoint, json=BODIES[endpoint])
     await asyncio.wait_for(entered.wait(), 2)
     try:
         await asyncio.wait_for(app.shutdown(), 2)
@@ -317,17 +329,21 @@ async def test_late_empty_album_metadata_preserves_cancellation(
     assert result["error"] is None
 
 
-@pytest.mark.parametrize("endpoint", [VIDEO, ALBUM])
-async def test_shutdown_closes_both_native_executors(endpoint: str) -> None:
+@pytest.mark.parametrize("endpoint", [VIDEO, ALBUM, SONG])
+async def test_shutdown_closes_every_native_executor(endpoint: str) -> None:
     import app
 
-    pool = app._yt_download_executor if endpoint == VIDEO else app._yt_album_download_executor
+    pools = {
+        VIDEO: app._yt_download_executor,
+        ALBUM: app._yt_album_download_executor,
+        SONG: app._yt_song_download_executor,
+    }
     await app.shutdown()
     with pytest.raises(RuntimeError, match="shutdown"):
-        pool.submit(int)
+        pools[endpoint].submit(int)
 
 
-@pytest.mark.parametrize("endpoint", [VIDEO, ALBUM])
+@pytest.mark.parametrize("endpoint", [VIDEO, ALBUM, SONG])
 async def test_scheduler_failure_does_not_leave_a_queued_job(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, endpoint: str
 ) -> None:
@@ -335,7 +351,21 @@ async def test_scheduler_failure_does_not_leave_a_queued_job(
     from fastapi import HTTPException
 
     _paths(tmp_path, monkeypatch)
-    jobs = app._yt_download_jobs if endpoint == VIDEO else app._yt_album_download_jobs
+    starts: dict[str, tuple[dict[str, Any], Callable[[], Awaitable[Any]]]] = {
+        VIDEO: (
+            app._yt_download_jobs,
+            lambda: app.yt_download(app.YtDownloadRequest(**VIDEO_BODY)),
+        ),
+        ALBUM: (
+            app._yt_album_download_jobs,
+            lambda: app.yt_album_download(app.YtAlbumDownloadRequest(**ALBUM_BODY)),
+        ),
+        SONG: (
+            app._yt_song_download_jobs,
+            lambda: app.yt_song_download(app.YtSongDownloadRequest(**SONG_BODY)),
+        ),
+    }
+    jobs, start = starts[endpoint]
 
     def refuse(_coro: Any) -> None:
         raise RuntimeError("private-scheduler-marker")
@@ -343,10 +373,7 @@ async def test_scheduler_failure_does_not_leave_a_queued_job(
     with monkeypatch.context() as patch:
         patch.setattr(asyncio, "create_task", refuse)
         with pytest.raises(HTTPException) as failure:
-            if endpoint == VIDEO:
-                await app.yt_download(app.YtDownloadRequest(**VIDEO_BODY))
-            else:
-                await app.yt_album_download(app.YtAlbumDownloadRequest(**ALBUM_BODY))
+            await start()
     assert failure.value.status_code == 503
     assert "private-scheduler-marker" not in str(failure.value.detail)
     assert [job["status"] for job in jobs.values()] == ["failed"]

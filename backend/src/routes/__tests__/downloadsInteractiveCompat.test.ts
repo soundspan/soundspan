@@ -72,10 +72,8 @@ jest.mock("../../services/tidal", () => ({
     },
 }));
 
-jest.mock("../../services/tidalTrackDownloadQueue", () => ({
-    __esModule: true,
-    default: { enqueue: jest.fn() },
-    TidalTrackDownloadQueueFullError: class extends Error {},
+jest.mock("../../services/songDownload/adminSongDownload", () => ({
+    queueAdminTidalSong: jest.fn(),
 }));
 
 jest.mock("../../services/lastfm", () => ({

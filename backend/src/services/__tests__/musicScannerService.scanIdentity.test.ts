@@ -30,6 +30,9 @@ import {
     deferred,
     waitForCondition,
     makeDirent,
+    mockDeduplicateScannerAlbums,
+    mockLstat,
+    mockRealpath,
 } from "./musicScannerService.helpers";
 
 describe("MusicScannerService.scanLibrary", () => {
@@ -2316,5 +2319,142 @@ describe("MusicScannerService.scanLibrary", () => {
             "Artist count update failed",
             { error: expect.any(Error) },
         );
+    });
+});
+
+describe("MusicScannerService.scanKnownFiles", () => {
+    const relativePath = "Artist/Test Track.flac";
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+        mockComputeAudioStreamHash.mockResolvedValue("hash-new");
+        mockUpdateArtistCountsInBatches.mockResolvedValue(undefined);
+    });
+
+    it("adds only the named file and leaves the rest of the library alone", async () => {
+        mockPrisma.systemSettings.findFirst.mockResolvedValue({
+            discNoBackfillDone: false,
+        });
+
+        const result = await new MusicScannerService().scanKnownFiles(
+            "/music",
+            [relativePath],
+        );
+
+        expect(result).toMatchObject({
+            tracksAdded: 1,
+            tracksUpdated: 0,
+            tracksRemoved: 0,
+            errors: [],
+        });
+        expect(mockPrisma.track.upsert).toHaveBeenCalledTimes(1);
+        expect(mockPrisma.track.upsert).toHaveBeenCalledWith(
+            expect.objectContaining({ where: { filePath: relativePath } }),
+        );
+        expect(mockReaddir).not.toHaveBeenCalled();
+        expect(mockPrisma.track.updateMany).not.toHaveBeenCalled();
+        expect(mockPrisma.libraryHealthRecord.upsert).not.toHaveBeenCalled();
+        expect(mockDeduplicateScannerAlbums).not.toHaveBeenCalled();
+        expect(mockPrisma.album.deleteMany).not.toHaveBeenCalled();
+        expect(mockPrisma.artist.deleteMany).not.toHaveBeenCalled();
+        expect(mockPrisma.systemSettings.updateMany).not.toHaveBeenCalled();
+        expect(mockBumpSearchCacheVersion).toHaveBeenCalledTimes(1);
+        expect(mockUpdateArtistCountsInBatches).toHaveBeenCalledWith([
+            "artist-1",
+        ]);
+    });
+
+    it("keeps an unchanged known file", async () => {
+        mockPrisma.track.findMany.mockResolvedValue([
+            identityTrack("track-1", relativePath, {
+                fileModified: new Date("2026-02-01T00:00:00.000Z"),
+            }),
+        ]);
+
+        const result = await new MusicScannerService().scanKnownFiles(
+            "/music",
+            [relativePath],
+        );
+
+        expect(result).toMatchObject({ tracksAdded: 0, tracksUpdated: 0 });
+        expect(mockPrisma.track.upsert).not.toHaveBeenCalled();
+    });
+
+    it("gives a returning song the history of its removed track", async () => {
+        const removed = identityTrack("track-old", "Old/Test Track.flac", {
+            audioHash: "hash-new",
+            removedAt: new Date(),
+        });
+        const added = identityTrack("track-new", relativePath, {
+            audioHash: "hash-new",
+        });
+        mockPrisma.track.findMany.mockImplementation(async ({ where }: any) => {
+            if (where.removedAt?.gte) return [removed];
+            if (!where.filePath?.in) return [];
+            return mockPrisma.track.upsert.mock.calls.length ? [added] : [];
+        });
+
+        const result = await new MusicScannerService().scanKnownFiles(
+            "/music",
+            [relativePath],
+        );
+
+        expect(result).toMatchObject({ tracksAdded: 0, tracksUpdated: 1 });
+    });
+
+    it("reports a file that disappeared without failing the scan", async () => {
+        mockLstat.mockRejectedValue(
+            Object.assign(new Error(), { code: "ENOENT" }),
+        );
+
+        await expect(
+            new MusicScannerService().scanKnownFiles("/music", [relativePath]),
+        ).resolves.toMatchObject({
+            tracksAdded: 0,
+            errors: [
+                { file: `/music/${relativePath}`, error: "File is missing" },
+            ],
+        });
+    });
+
+    it("skips a linked file and still scans the others", async () => {
+        const linked = "Artist/Linked.flac";
+        mockRealpath.mockImplementation(async (file: string) =>
+            file.endsWith(linked) ? "/elsewhere/Linked.flac" : file,
+        );
+
+        const result = await new MusicScannerService().scanKnownFiles(
+            "/music",
+            [linked, relativePath],
+        );
+
+        expect(result).toMatchObject({
+            tracksAdded: 1,
+            errors: [
+                {
+                    file: `/music/${linked}`,
+                    error: "Not a regular library file",
+                },
+            ],
+        });
+    });
+
+    it.each([
+        ["an empty list", []],
+        ["a hidden folder", [".soundspan-replaced/Artist/Song.mp3"]],
+        [
+            "more than 100 files",
+            Array.from({ length: 101 }, (_, i) => `${i}.flac`),
+        ],
+        ["a path outside the library", [relativePath, "../other/Song.flac"]],
+        ["an absolute path elsewhere", ["/etc/Song.flac"]],
+        ["a file that is not audio", ["Artist/cover.jpg"]],
+        ["a missing list", null],
+    ])("rejects %s before reading any file", async (_case, paths) => {
+        await expect(
+            new MusicScannerService().scanKnownFiles("/music", paths as never),
+        ).rejects.toThrow();
+        expect(mockStat).not.toHaveBeenCalled();
+        expect(mockPrisma.track.upsert).not.toHaveBeenCalled();
     });
 });

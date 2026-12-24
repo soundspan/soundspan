@@ -66,6 +66,16 @@ mock.module("@/hooks/useTidalStatus", {
     },
 });
 
+mock.module("@/hooks/useMusicRequests", {
+    exports: {
+        useRequestsFeature: () => ({
+            enabled: true,
+            off: false,
+            deniedCooldownDays: 30,
+        }),
+    },
+});
+
 type Flow = "admin" | "listener";
 
 async function card(

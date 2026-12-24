@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from httpx import AsyncClient
 
 
 class _FakeDownloadApi:
@@ -561,3 +562,47 @@ def test_metadata_embed_receives_tidal_identity_comment(
     )
 
     assert comments == ["tidal:505"]
+
+
+@pytest.mark.anyio
+async def test_admin_downloads_refresh_a_curated_file_and_keep_their_response_shape(
+    client: AsyncClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only automatic song downloads keep existing files and report them."""
+    import app
+    import tidal_downloads
+
+    api = _FakeDownloadApi({8: "Track"})
+    listed = types.SimpleNamespace(item=types.SimpleNamespace(id=8, title="Track", isrc="X"))
+    monkeypatch.setattr(
+        api,
+        "get_album_items",
+        lambda _album_id, **_kwargs: types.SimpleNamespace(items=[listed], totalNumberOfItems=1),
+        raising=False,
+    )
+    _configure_download(monkeypatch, tidal_downloads, lambda _track_id: b"new")
+    monkeypatch.setattr(app, "_build_api", lambda *_args: api)
+    monkeypatch.setattr(app, "MUSIC_PATH", tmp_path)
+    stored = tmp_path / "Artist" / "Album" / "Track.m4a"
+    stored.parent.mkdir(parents=True)
+    headers = {"Authorization": "Bearer token"}
+    expected = {
+        "track_id": 8,
+        "title": "Track",
+        "artist": "Artist",
+        "album": "Album",
+        "quality": "HIGH",
+        "file_path": str(stored),
+        "relative_path": "Artist/Album/Track.m4a",
+        "file_size": 3,
+    }
+
+    stored.write_bytes(b"curated")
+    track = await client.post("/download/track", json={"track_id": 8}, headers=headers)
+    assert track.json() == expected
+    assert stored.read_bytes() == b"new"
+
+    stored.write_bytes(b"curated")
+    album = await client.post("/download/album", json={"album_id": 22}, headers=headers)
+    assert album.json()["tracks"] == [expected]
+    assert stored.read_bytes() == b"new"

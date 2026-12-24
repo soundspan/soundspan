@@ -15,6 +15,7 @@ import { prisma } from "../utils/db";
 import { playTrackKey } from "./playTrackKey";
 import { forwardScrobbleIsolated } from "./scrobbleForwarder";
 import type { ScrobbleKind } from "./scrobbleTypes";
+import { saveFinishedPlayIsolated } from "./songSave/songSaveTrigger";
 
 const STREAM_REPEAT_WINDOW_MS = 30 * 1000;
 
@@ -205,8 +206,8 @@ export async function recordPlayOnce(
 }
 
 /**
- * Marks a play as a finished listen. Exactly one caller wins the update and
- * forwards one scrobble. Repeats return the play and forward nothing. Returns
+ * Marks a play as a finished listen. Exactly one caller wins the update,
+ * forwards one scrobble and offers the song for saving. Repeats return the play and forward nothing. Returns
  * null when the user has no play with this id.
  *
  * One window remains: if the process dies after the update commits and before
@@ -226,6 +227,7 @@ export async function completePlay(
     });
     if (count === 0) return findPlayByClientId(userId, clientPlayId);
     forwardRecordedPlay(play, "scrobble");
+    saveFinishedPlayIsolated(play);
     return { ...play, completedAt };
 }
 

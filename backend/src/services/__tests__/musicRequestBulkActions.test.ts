@@ -109,7 +109,7 @@ describe("music request bulk actions", () => {
 
         expect(MAX_BULK_APPROVALS).toBe(25);
         expect(prisma.musicRequest.findMany).toHaveBeenCalledWith({
-            where: { userId: "user-1", status: "pending" },
+            where: { userId: "user-1", origin: "user", status: "pending" },
             select: { id: true, artistName: true },
             orderBy: { createdAt: "asc" },
             take: 25,
@@ -212,6 +212,7 @@ describe("music request bulk actions", () => {
             expect(MAX_BULK_STALE_DENIALS).toBe(200);
             expect(prisma.musicRequest.findMany).toHaveBeenCalledWith({
                 where: {
+                    origin: "user",
                     status: "pending",
                     createdAt: { lt: new Date("2026-09-19T12:00:00.000Z") },
                 },

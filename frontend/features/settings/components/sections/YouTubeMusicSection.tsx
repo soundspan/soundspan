@@ -17,6 +17,7 @@ import {
 } from "@/hooks/useProviderStatus";
 import { isRemoteProviderConnected } from "@/lib/providerStatus";
 import { useListenerProviderLink } from "../../hooks/useListenerProviderLink";
+import { SavePlaysRow } from "./SavePlaysRow";
 // lucide-react 1.x removed brand icons (Youtube included); SquarePlay is the closest generic stand-in.
 import {
     CheckCircle,
@@ -70,6 +71,17 @@ export function YouTubeMusicAdminSection({
                     onChange={(v) => onUpdate({ ytMusicEnabled: v })}
                 />
             </SettingsRow>
+
+            {settings.ytMusicEnabled && (
+                <SavePlaysRow
+                    id="youtube-save-plays"
+                    checked={settings.saveYoutubePlays}
+                    onChange={(checked) =>
+                        onUpdate({ saveYoutubePlays: checked })
+                    }
+                    description="When anyone finishes a YouTube Music song, download it to everyone's library. Videos that are not on a YouTube Music album are skipped, and existing files are never replaced."
+                />
+            )}
 
             {settings.ytMusicEnabled && (
                 <div className="mx-4 mb-2">

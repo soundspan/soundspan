@@ -14,12 +14,21 @@ import { ALBUM_DOWNLOAD_QUEUE_OWNER } from "./albumDownloadQueueOwnership";
 import { hasAlbumStop } from "./download/youtubeStopPolicy";
 import { ACTIVE_DOWNLOAD_JOB_STATUSES } from "./downloadJobStatus";
 import {
+    isPlayRequest,
+    isSongRequest,
+    type MusicRequestOrigin,
+    withoutListener,
+} from "./musicRequestOrigin";
+import { approveSongRequest } from "./musicRequestSongs";
+import {
     buildRequestNotificationMetadata,
     listAdminRecipientIds,
     notificationService,
 } from "./notificationService";
 
 const log = logger.child("MusicRequestService");
+/** A request as an administrator sees it, without the listener of a play. */
+type ReviewedRequest = Omit<MusicRequest, "userId"> & { userId: string | null };
 const DEFAULT_REQUEST_LIST_LIMIT = 50;
 const OPEN_REQUEST_STATUSES = ["pending", "approved"] as const;
 
@@ -73,6 +82,8 @@ export class MusicRequestServiceError extends Error {
 /** Bounded filters accepted by music request list services. */
 export interface MusicRequestListOptions {
     status?: MusicRequestStatus;
+    /** Defaults to requests that people made. */
+    origin?: MusicRequestOrigin;
     limit: number;
     offset: number;
 }
@@ -100,8 +111,8 @@ export type RequestTransitionResult =
     | { kind: "conflict"; reason: RequestConflictReason }
     | { kind: "updated"; request: MusicRequest };
 
-/** Dispatcher input returned only for a fresh approval job. */
-export interface DownloadDispatch {
+/** Album dispatcher input returned only for a fresh approval job. */
+export interface AlbumDownloadDispatch {
     jobId: string;
     type: "album";
     mbid: string;
@@ -110,6 +121,10 @@ export interface DownloadDispatch {
     artistMbid?: string;
     albumTitle?: string;
 }
+
+/** Fresh approval job that the caller must enqueue on its own queue. */
+export type DownloadDispatch =
+    AlbumDownloadDispatch | { type: "track"; jobId: string };
 
 /** Approval result including optional background dispatch ownership. */
 export type ApprovalResult =
@@ -211,7 +226,7 @@ function dailyCutoff(now = new Date()): Date {
 
 async function requestsInLastDay(userId: string): Promise<number> {
     return prisma.musicRequest.count({
-        where: { userId, createdAt: { gt: dailyCutoff() } },
+        where: { userId, origin: "user", createdAt: { gt: dailyCutoff() } },
     });
 }
 
@@ -419,6 +434,7 @@ export async function listRequestsForUser(
     const options = listOptions(requestedOptions);
     const where = {
         userId,
+        origin: options.origin ?? "user",
         ...(options.status ? { status: options.status } : {}),
     };
     const [rows, total] = await Promise.all([
@@ -480,18 +496,26 @@ export async function cancelOwnRequest(
     return { kind: "updated", request };
 }
 
-/** List one bounded administrator queue page with requester identity. */
+/**
+ * List one bounded administrator queue page. Requests that a person made name
+ * the requester. Requests that a finished play made never name the listener.
+ */
 export async function listAllRequests(
     requestedOptions?: MusicRequestListOptions,
 ): Promise<
     MusicRequestPage<
-        MusicRequest &
+        ReviewedRequest &
             RequestLibraryLinks &
-            RequestDownloadLink & { user: { id: string; username: string } }
+            RequestDownloadLink & {
+                user: { id: string; username: string } | null;
+            }
     >
 > {
     const options = listOptions(requestedOptions);
-    const where = options.status ? { status: options.status } : undefined;
+    const where = {
+        origin: options.origin ?? "user",
+        ...(options.status ? { status: options.status } : {}),
+    };
     const [rows, total] = await Promise.all([
         prisma.musicRequest.findMany({
             where,
@@ -502,15 +526,19 @@ export async function listAllRequests(
         }),
         prisma.musicRequest.count({ where }),
     ]);
+    const enriched = await enrichRequestRows(rows);
     return {
-        requests: await enrichRequestRows(rows),
+        requests: enriched.map((row) => ({
+            ...withoutListener(row),
+            user: isPlayRequest(row) ? null : row.user,
+        })),
         total,
         offset: options.offset,
         limit: options.limit,
     };
 }
 
-/** Return every request status count with absent groups zero-filled. */
+/** Count the requests that people made by status, zero-filling absent groups. */
 export async function getRequestCounts(): Promise<
     Record<MusicRequestStatus, number>
 > {
@@ -524,7 +552,10 @@ export async function getRequestCounts(): Promise<
     };
     const grouped = await prisma.musicRequest.groupBy({
         by: ["status"],
-        where: { status: { in: [...MUSIC_REQUEST_STATUSES] } },
+        where: {
+            origin: "user",
+            status: { in: [...MUSIC_REQUEST_STATUSES] },
+        },
         _count: { _all: true },
     });
     for (const row of grouped) {
@@ -562,7 +593,7 @@ function approvalJobParams(
 function approvalDispatch(
     request: MusicRequest,
     jobResult: AlbumDownloadJobResult,
-): DownloadDispatch | null {
+): AlbumDownloadDispatch | null {
     if (jobResult.duplicate) return null;
     return {
         jobId: jobResult.job.id,
@@ -763,6 +794,11 @@ export async function approveRequest(
         return { kind: "conflict", reason: "not_reviewable" };
     }
     const observedStatus = request.status;
+    if (isSongRequest(request))
+        return finishApproval(
+            adminId,
+            await approveSongRequest(adminId, request),
+        );
     const owned = await prisma.album.findFirst({
         where: { rgMbid: request.rgMbid, location: "LIBRARY" },
         select: { id: true },
@@ -785,10 +821,23 @@ export async function approveRequest(
         rootFolderPath,
         verifiedArtistName,
     );
+    return finishApproval(adminId, result);
+}
+
+async function finishApproval(
+    adminId: string,
+    result: ApprovalResult,
+): Promise<ApprovalResult> {
     if (result.kind !== "updated") return result;
-    recordMusicRequestAction("approved");
-    log.info("Music request approved", { requestId: id, adminId });
-    await bestEffortApprovalNotification(result.request);
+    const { request } = result;
+    const action = request.status === "fulfilled" ? "fulfilled" : "approved";
+    recordMusicRequestAction(action);
+    log.info("Music request approved", {
+        requestId: request.id,
+        adminId,
+        action,
+    });
+    if (!isPlayRequest(request)) await bestEffortApprovalNotification(request);
     return result;
 }
 
@@ -846,6 +895,7 @@ export async function denyRequest(
     if (!request) return { kind: "not_found" };
     recordMusicRequestAction("denied");
     log.info("Music request denied", { requestId: id, adminId });
-    await bestEffortDenialNotification(request, deniedReason);
+    if (!isPlayRequest(request))
+        await bestEffortDenialNotification(request, deniedReason);
     return { kind: "updated", request };
 }

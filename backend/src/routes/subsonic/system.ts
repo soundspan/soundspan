@@ -1,6 +1,7 @@
 import { type Request, type Response } from "express";
 import { config } from "../../config";
 import { BRAND_SLUG } from "../../config/brand";
+import { isKnownFilesScan } from "../../services/libraryFileScan";
 import { scanQueue } from "../../workers/queues";
 import {
     sendSubsonicError,
@@ -169,10 +170,12 @@ export async function handleStartScan(
             scanQueue.getDelayed(),
         ]);
 
-        const hasPendingScan =
-            activeJobs.length > 0 ||
-            waitingJobs.length > 0 ||
-            delayedJobs.length > 0;
+        // A scan of a few named files does not replace a full scan.
+        const hasPendingScan = [
+            ...activeJobs,
+            ...waitingJobs,
+            ...delayedJobs,
+        ].some((job) => !isKnownFilesScan(job));
         const queuedNow = !hasPendingScan && canQueueSubsonicScan(nowMs);
 
         if (queuedNow) {

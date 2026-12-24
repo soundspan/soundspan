@@ -13,13 +13,17 @@ import {
     ARTIST_DOWNLOAD_EXPANSION_OWNER,
     albumDownloadQueueJobId,
 } from "./albumDownloadQueueOwnership";
-import { asPlainObject } from "../utils/plainObject";
+import {
+    persistQueueAdmissionFailure,
+    retainedQueueJobHandlesRow,
+} from "./download/durableQueueJob";
 import {
     hasProviderProcessor,
     reconcilableSource,
 } from "./download/providerOwnership";
 
 const log = logger.child("AlbumDownloadQueueService");
+const queueContext = { label: "album download", log };
 const ALBUM_DOWNLOAD_JOB_NAME = "album-download";
 export const ARTIST_DOWNLOAD_EXPANSION_JOB_NAME = "artist-download-expand";
 const ALBUM_DOWNLOAD_RECOVERY_AGE_MS = 5 * 60_000;
@@ -45,34 +49,15 @@ function readMetadataString(
     return typeof value === "string" ? value : undefined;
 }
 
-async function persistQueueAdmissionFailure(jobId: string): Promise<void> {
-    try {
-        const job = await prisma.downloadJob.findUnique({
-            where: { id: jobId, status: "pending" },
-            select: { metadata: true, updatedAt: true },
-        });
-        if (!job || hasProviderProcessor(job.metadata)) return;
-        const result = await prisma.downloadJob.updateMany({
-            where: {
-                id: jobId,
-                status: "pending",
-                updatedAt: job.updatedAt,
-                ...reconcilableSource(),
-            },
-            data: {
-                metadata: {
-                    ...asPlainObject(job.metadata),
-                    statusText: "Queue admission failed — retrying",
-                },
-            },
-        });
-        if (result.count === 0)
-            log.debug("Queue admission raced a job transition", { jobId });
-    } catch {
-        log.error("Failed to persist album download queue admission failure", {
-            jobId,
-        });
-    }
+function noteAdmissionFailure(jobId: string): Promise<void> {
+    return persistQueueAdmissionFailure(
+        jobId,
+        {
+            owns: (metadata) => !hasProviderProcessor(metadata),
+            where: reconcilableSource(),
+        },
+        queueContext,
+    );
 }
 
 /** Payload for one durable artist discography-expansion job. */
@@ -99,7 +84,7 @@ export async function enqueueAlbumDownload(
             queueJobId,
         });
     } catch (error) {
-        await persistQueueAdmissionFailure(params.jobId);
+        await noteAdmissionFailure(params.jobId);
         throw error;
     }
 }
@@ -120,7 +105,7 @@ export async function enqueueArtistDownloadExpansion(
             queueJobId,
         });
     } catch (error) {
-        await persistQueueAdmissionFailure(params.jobId);
+        await noteAdmissionFailure(params.jobId);
         throw error;
     }
 }
@@ -279,59 +264,25 @@ async function finalizeRecoveredQueueFailure(
     });
 }
 
-type RemovableQueueJob = Readonly<{ remove: () => Promise<void> }>;
-
-async function finalizeRetainedFailedQueueJob(
-    jobId: string,
-    queueJob: RemovableQueueJob,
-    submitted?: SubmittedCandidate,
-): Promise<void> {
-    try {
-        await finalizeRecoveredQueueFailure(jobId, submitted);
-        await queueJob.remove();
-    } catch {
-        log.error("Failed to finalize retained album download queue failure", {
-            jobId,
-        });
-    }
-}
-
-async function removeIncoherentQueueJob(
-    jobId: string,
-    queueJob: RemovableQueueJob,
-): Promise<void> {
-    try {
-        await queueJob.remove();
-    } catch {
-        log.error("Failed to remove incoherent album download queue job", {
-            jobId,
-        });
-    }
-}
-
 async function retainedBullJobHandlesCandidate(
     jobId: string,
     queueJobId: string,
     queue: typeof albumDownloadQueue,
     submitted?: SubmittedCandidate,
 ): Promise<boolean> {
-    const queueJob = await queue.getJob(queueJobId);
-    if (!queueJob) return false;
-    const state = await queueJob.getState();
-    switch (state) {
-        case "waiting":
-        case "active":
-        case "delayed":
-        case "paused":
-            return true;
-        case "failed":
-            // Drop the failed queue entry so recovery can poll the existing transfer.
-            if (submitted && hasYoutubeAlbumReceipt(submitted.metadata)) break;
-            await finalizeRetainedFailedQueueJob(jobId, queueJob, submitted);
-            return true;
-    }
-    await removeIncoherentQueueJob(jobId, queueJob);
-    return false;
+    // Drop the failed queue entry so recovery can poll the existing transfer.
+    const resumable = submitted && hasYoutubeAlbumReceipt(submitted.metadata);
+    return retainedQueueJobHandlesRow(
+        {
+            jobId,
+            queueJobId,
+            queue,
+            persistFailure: resumable
+                ? undefined
+                : () => finalizeRecoveredQueueFailure(jobId, submitted),
+        },
+        queueContext,
+    );
 }
 
 type AlbumCandidate = Awaited<

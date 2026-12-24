@@ -48,7 +48,10 @@ function nameFilter(
     };
 }
 
-/** Match the full normalized pair after narrowing the projected rows in PostgreSQL. */
+/**
+ * Match the full normalized pair after narrowing the projected rows in
+ * PostgreSQL. A song job names its album too, but never stands for the album.
+ */
 export async function namedDownload(
     tx: Pick<Prisma.TransactionClient, "downloadJob">,
     input: unknown,
@@ -60,6 +63,7 @@ export async function namedDownload(
         where: {
             AND: [
                 where,
+                { type: { not: "track" } },
                 nameFilter("artistName", pair.artist),
                 nameFilter("albumTitle", pair.album),
             ],

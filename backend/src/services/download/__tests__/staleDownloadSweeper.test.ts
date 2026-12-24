@@ -117,6 +117,31 @@ describe("staleDownloadSweeper time-window decisions", () => {
         expect(result.staleProcessingJobs).toEqual([]);
     });
 
+    it.each(["tidal", "youtube"])(
+        "leaves %s song jobs to the song queue at any age",
+        (currentSource) => {
+            const song = { queuedVia: "song-download-queue", currentSource };
+            const age = 24 * 60 * 60 * 1000;
+
+            expect(
+                classifyStaleDownloadJobs(
+                    [
+                        makeJob("waiting", "pending", age, null, song),
+                        makeJob("running", "processing", age, null, song),
+                    ] as never,
+                    {} as never,
+                    now,
+                    () => ({ active: false }),
+                ),
+            ).toEqual({
+                stalePendingJobs: [],
+                staleProcessingJobs: [],
+                jobsToExtend: [],
+                abandonedRetries: [],
+            });
+        },
+    );
+
     it("uses the fixed system clock when extending an active import", async () => {
         jest.useFakeTimers().setSystemTime(now);
         const mockPrisma = prisma as any;

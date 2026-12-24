@@ -248,7 +248,7 @@ is an unused legacy column retained in the schema; nothing reads or writes it.
 | `ApiKey`                         | Subsonic/API key auth                                                                                                                |
 | `DeviceLinkCode`                 | Device pairing codes                                                                                                                 |
 | `InviteCode` / `InviteCodeUsage` | Invite system                                                                                                                        |
-| `MusicRequest`                   | Non-admin album request queue backing `/api/requests`: requester, `artistName`/`albumTitle`/`rgMbid`, `status` lifecycle (`pending`, `approved`, `fulfilled`, `denied`, `failed`, `cancelled`), reviewer fields, optional `downloadJobId` (not a foreign key; several requests can share one job, and an admin retry relinks a failed request to a new job), and `cooldownUntil` (set by a single admin decline while `REQUESTS_DENIED_COOLDOWN_DAYS` is above 0, null for stale bulk declines; while it is in the future and the setting is above 0, nobody can request the same `rgMbid`) |
+| `MusicRequest`                   | Non-admin album request queue backing `/api/requests`: requester, `artistName`/`albumTitle`/`rgMbid`, `status` lifecycle (`pending`, `approved`, `fulfilled`, `denied`, `failed`, `cancelled`), reviewer fields, optional `downloadJobId` (not a foreign key; several requests can share one job, and an admin retry relinks a failed request to a new job), and `cooldownUntil` (set by a single admin decline while `REQUESTS_DENIED_COOLDOWN_DAYS` is above 0, null for stale bulk declines; while it is in the future and the setting is above 0, nobody can request the same `rgMbid`). `type` is `album` or `track`; a `track` row has a `trackTitle?`, and its `rgMbid` holds `tidal:<trackId>` or `ytmusic:<videoId>`. `origin` is `user`, or `play` for a song saved from a finished play. Responses to administrators never name the listener of a `play` row |
 
 `User.passwordHash` is nullable for OIDC-only accounts. The credential-stranding
 guard blocks unlinking an external identity when the account has no local
@@ -324,6 +324,11 @@ never feed Discover Weekly or another path that can acquire music.
 `SystemSettings.tidalStreamingUseInstanceAccount` puts every user's TIDAL
 search, browse and streaming on the admin account. Rows in `UserSettings` keep
 their own credentials.
+
+`SystemSettings.saveTidalPlays` and `saveYoutubePlays` save finished songs to
+the library. `upgradeYoutubeSongs` lets a lossless TIDAL download replace a song
+from YouTube Music. `savePlaysAdminId` names the admin who turned saving on and
+owns the downloads. If that admin is gone, the oldest admin owns them.
 
 `SystemSettings.federationInstanceId` and `SystemSettings.catalogEpoch` are
 nullable schema fields populated with UUIDs when federation identity is first

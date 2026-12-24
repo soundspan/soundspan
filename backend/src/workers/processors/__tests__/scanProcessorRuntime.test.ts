@@ -233,6 +233,7 @@ describe("scanProcessor runtime behavior", () => {
             progressCallback: (progress: ProgressEvent) => void;
             coverCachePath: string;
             scanLibrary: jest.Mock;
+            scanKnownFiles: jest.Mock;
         }> = [];
 
         const MusicScannerService = jest
@@ -258,6 +259,7 @@ describe("scanProcessor runtime behavior", () => {
                         progressCallback,
                         coverCachePath,
                         scanLibrary,
+                        scanKnownFiles: jest.fn(async () => scanResult),
                     };
                     scannerInstances.push(instance);
                     return instance;
@@ -1433,6 +1435,34 @@ describe("scanProcessor runtime behavior", () => {
             expect.any(Error),
         );
     });
+
+    it("scans only the files that a job names", async () => {
+        const { module, scannerInstances } = loadScanProcessor();
+        const paths = ["Artist/Album/01. Song.flac"];
+
+        await module.processScan(
+            createJob({ source: "song-download", paths, intoLibrary: true }),
+        );
+
+        expect(scannerInstances[0].scanKnownFiles).toHaveBeenCalledWith(
+            "/library/music",
+            paths,
+            { intoLibrary: true },
+        );
+        expect(scannerInstances[0].scanLibrary).not.toHaveBeenCalled();
+    });
+
+    it.each([{ paths: [] }, { paths: null }])(
+        "never turns the unusable file list %p into a full scan",
+        async (data) => {
+            const { module, scannerInstances } = loadScanProcessor();
+
+            await module.processScan(createJob(data));
+
+            expect(scannerInstances[0].scanLibrary).not.toHaveBeenCalled();
+            expect(scannerInstances[0].scanKnownFiles).toHaveBeenCalledTimes(1);
+        },
+    );
 
     it("logs and rethrows scanner failures", async () => {
         const scanError = new Error("scan exploded");

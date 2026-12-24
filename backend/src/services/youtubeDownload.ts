@@ -21,10 +21,20 @@ import {
     readAlbumSnapshot,
     requireBrowseId,
 } from "./download/youtubeAlbumTransfer";
+import {
+    InvalidYoutubeSong,
+    isNotACatalogSong,
+    outdatedSongSidecar,
+    readSong,
+    readSongReceipt,
+    readSongSnapshot,
+    type YtSong,
+    type YtSongDownloadJobStatus,
+} from "./download/youtubeSongTransfer";
 
 const watchLog = logger.child?.("YouTubeWatch") ?? logger;
-// Match the server JSON cap. Album responses contain metadata, never media.
-const albumRequest = {
+// Match the server JSON cap. Album and song responses contain metadata, never media.
+const metadataRequest = {
     timeout: 30_000,
     maxRedirects: 0,
     maxContentLength: 8 * 1024 * 1024,
@@ -166,6 +176,10 @@ async function watchStatus(
     } catch (error) {
         if (error instanceof InvalidYoutubeAlbum) {
             watchLog.warn("Invalid album snapshot", { jobId });
+            return "failed" as const;
+        }
+        if (error instanceof InvalidYoutubeSong) {
+            watchLog.warn("Invalid song snapshot", { jobId });
             return "failed" as const;
         }
         if (asPlainObject(asPlainObject(error).response).status === 404) {
@@ -377,7 +391,7 @@ class YouTubeDownloadService {
                 format,
                 quality,
             },
-            albumRequest,
+            metadataRequest,
         );
         return readAlbumReceipt(response.data);
     }
@@ -406,7 +420,7 @@ class YouTubeDownloadService {
     ): Promise<YtAlbumDownloadJobStatus> {
         const response = await this.client.get<unknown>(
             albumTransferPath(jobId),
-            { ...albumRequest, signal },
+            { ...metadataRequest, signal },
         );
         return readAlbumSnapshot(response.data, jobId, browseId);
     }
@@ -420,9 +434,55 @@ class YouTubeDownloadService {
         const expected = requireBrowseId(browseId);
         const response = await this.client.delete<unknown>(
             albumTransferPath(jobId),
-            { ...albumRequest, signal },
+            { ...metadataRequest, signal },
         );
         return readAlbumSnapshot(response.data, jobId, expected);
+    }
+
+    /**
+     * Look up a video as a song on a public YouTube Music album. Returns null
+     * when it is not one, and throws when YouTube Music cannot answer. The
+     * sidecar also answers 502 for an id that does not exist, so callers must
+     * bound their retries. Throws OutdatedSidecarError when the sidecar does not
+     * know songs yet.
+     */
+    async getSong(videoId: string): Promise<YtSong | null> {
+        try {
+            const response = await this.client.get<unknown>(
+                `/yt/song/${encodeURIComponent(videoId)}`,
+                metadataRequest,
+            );
+            return readSong(response.data, videoId);
+        } catch (error) {
+            if (isNotACatalogSong(error)) return null;
+            throw outdatedSongSidecar(error) ?? error;
+        }
+    }
+
+    /** Start a library download of one YouTube Music song. */
+    async startSongDownload(videoId: string): Promise<YtDownloadJobStart> {
+        try {
+            const response = await this.client.post<unknown>(
+                "/yt/download/song",
+                { video_id: videoId },
+                metadataRequest,
+            );
+            return readSongReceipt(response.data);
+        } catch (error) {
+            throw outdatedSongSidecar(error) ?? error;
+        }
+    }
+
+    /** Fetch the status of a transfer started by startSongDownload(). */
+    async getSongDownloadJobStatus(
+        jobId: string,
+        videoId: string,
+    ): Promise<YtSongDownloadJobStatus> {
+        const response = await this.client.get<unknown>(
+            `/yt/download/song/${encodeURIComponent(jobId)}`,
+            metadataRequest,
+        );
+        return readSongSnapshot(response.data, jobId, videoId);
     }
 
     /**

@@ -220,6 +220,29 @@ test("failed requests offer admins a retry or a decline", async () => {
     assert.doesNotMatch(html, /Approve all from/);
 });
 
+test("songs saved from plays show the song and never name a listener", async () => {
+    asAdmin();
+    state.pageQuery = pageOf([
+        requestRow({
+            userId: null,
+            user: null,
+            type: "track",
+            origin: "play",
+            trackTitle: "Music Is Math",
+            status: "failed",
+        }),
+    ]);
+
+    const html = await renderPage();
+
+    assert.match(html, />From plays</);
+    assert.match(html, />Music Is Math</);
+    assert.match(html, /Geogaddi · Saved from a play/);
+    assert.match(html, /aria-label="Retry Boards of Canada — Music Is Math"/);
+    assert.doesNotMatch(html, /Requested by/);
+    assert.doesNotMatch(html, /Approve all from/);
+});
+
 test("admin review actions disappear for settled requests", async () => {
     asAdmin();
     state.pageQuery = pageOf([

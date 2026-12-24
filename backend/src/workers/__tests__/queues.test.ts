@@ -50,7 +50,7 @@ describe("workers/queues", () => {
             "rediss://user:pass@cache.example:6381/2",
         );
 
-        expect(bullCtor).toHaveBeenCalledTimes(12);
+        expect(bullCtor).toHaveBeenCalledTimes(13);
         const firstCallArgs = bullCtor.mock.calls[0];
         const firstQueueOptions = firstCallArgs[1];
 
@@ -65,7 +65,7 @@ describe("workers/queues", () => {
                 tls: {},
             }),
         );
-        expect(queuesModule.queues).toHaveLength(12);
+        expect(queuesModule.queues).toHaveLength(13);
         expect(bullCtor.mock.calls.map((call) => call[0])).toEqual([
             "library-scan",
             "discover-weekly",
@@ -79,6 +79,7 @@ describe("workers/queues", () => {
             "album-download",
             "worker-artist-expansion",
             "scrobble-forwarding",
+            "song-download",
         ]);
         expect(logger.debug.mock.calls).toEqual([
             ["Bull queues initialized with stability settings"],
@@ -163,6 +164,21 @@ describe("workers/queues", () => {
             removeOnFail: 200,
         });
         expect(artistExpansionCall![1]).toEqual(albumDownloadCall![1]);
+    });
+
+    it("paces song downloads and bounds their retries and retention", () => {
+        const { bullCtor } = loadQueues("redis://cache.example:6379/0");
+        const [, options] = bullCtor.mock.calls.find(
+            (call: any[]) => call[0] === "song-download",
+        )!;
+
+        expect(options.limiter).toEqual({ max: 1, duration: 3_000 });
+        expect(options.defaultJobOptions).toEqual({
+            attempts: 2,
+            backoff: { type: "exponential", delay: 60_000 },
+            removeOnComplete: 100,
+            removeOnFail: 200,
+        });
     });
 
     it("wires queue error and stalled handlers for observability", () => {

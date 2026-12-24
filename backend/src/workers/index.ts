@@ -15,7 +15,13 @@ import {
     albumDownloadQueue,
     artistExpansionQueue,
     scrobbleQueue,
+    songDownloadQueue,
 } from "./queues";
+import {
+    runSongDownloadRecovery,
+    startSongDownloadWorker,
+    stopSongDownloadWorker,
+} from "./songDownloadWorker";
 import { processScan } from "./processors/scanProcessor";
 import {
     processDiscoverWeekly,
@@ -386,6 +392,7 @@ async function processAlbumDownloadRecoveryJob(): Promise<boolean> {
                     `Recovered ${recoveredArtists} unqueued artist expansions`,
                 );
             }
+            await runSongDownloadRecovery();
         },
     );
     return claim.acquired;
@@ -1340,6 +1347,7 @@ export function startWorkers(): void {
     registerDiscoverQueueEvents();
     registerMediaQueueEvents();
     registerImportQueueEvents();
+    startSongDownloadWorker(recordQueueProcessorEvent);
     registerSchedulerQueueEvents();
     log.debug("Worker processors registered and event handlers attached");
     startWorkerSchedules();
@@ -1368,6 +1376,9 @@ export async function shutdownWorkers(): Promise<void> {
 
     // Drain the album processor while its finalizer listener is still active.
     await albumDownloadQueue.close();
+
+    // Song downloads request scans, so drain them before the scan queue.
+    await stopSongDownloadWorker();
 
     // Drain scan jobs and their settlement follow-ups before listener removal.
     await scanQueue.close();
@@ -1445,4 +1456,5 @@ export {
     albumDownloadQueue,
     artistExpansionQueue,
     scrobbleQueue,
+    songDownloadQueue,
 };

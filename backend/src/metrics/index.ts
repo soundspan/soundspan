@@ -68,6 +68,15 @@ import {
     createAlbumDownloadMetrics,
     type AlbumDownloadOutcome,
 } from "./albumDownloadMetrics";
+import {
+    createSongDownloadMetrics,
+    type SongDownloadOutcome,
+} from "./songDownloadMetrics";
+import {
+    createSongSaveMetrics,
+    type SongSaveOutcome,
+    type SongSaveProvider,
+} from "./songSaveMetrics";
 import { createCatalogMetrics, type CatalogWriteKind } from "./catalogMetrics";
 import {
     createSchedulerMetrics,
@@ -123,6 +132,8 @@ const providerMetrics = createProviderMetrics(metricsRegistry);
 const providerTrackGcMetrics = createProviderTrackGcMetrics(metricsRegistry);
 const requestMetrics = createRequestMetrics(metricsRegistry);
 const albumDownloadMetrics = createAlbumDownloadMetrics(metricsRegistry);
+const songDownloadMetrics = createSongDownloadMetrics(metricsRegistry);
+const songSaveMetrics = createSongSaveMetrics(metricsRegistry);
 const catalogMetrics = createCatalogMetrics(metricsRegistry);
 const schedulerMetrics = createSchedulerMetrics(metricsRegistry);
 const soulseekAlbumMetrics = createSoulseekAlbumMetrics(metricsRegistry);
@@ -192,6 +203,19 @@ export function recordAlbumDownloadOutcome(
     outcome: AlbumDownloadOutcome,
 ): void {
     albumDownloadMetrics.downloads.inc({ outcome });
+}
+
+/** Records one bounded song download queue outcome. */
+export function recordSongDownloadOutcome(outcome: SongDownloadOutcome): void {
+    songDownloadMetrics.downloads.inc({ outcome });
+}
+
+/** Records one bounded decision about saving a finished provider play. */
+export function recordSongSaveDecision(
+    provider: SongSaveProvider,
+    outcome: SongSaveOutcome,
+): void {
+    songSaveMetrics.decisions.inc({ provider, outcome });
 }
 
 /** Records one bounded Soulseek album folder decision and its coherence. */

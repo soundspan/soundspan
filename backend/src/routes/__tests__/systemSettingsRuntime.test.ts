@@ -509,6 +509,82 @@ function settingsPersistenceTests() {
         expect(mockSystemSettingsUpsert).not.toHaveBeenCalled();
     });
 
+    describe("saving played songs", () => {
+        async function save(body: Record<string, unknown>) {
+            const res = createRes();
+            await postSettingsHandler(
+                { user: { id: "admin-2" }, body } as any,
+                res,
+            );
+            expect(res.statusCode).toBe(200);
+            return mockSystemSettingsUpsert.mock.calls[0][0].update;
+        }
+
+        it.each(["saveTidalPlays", "saveYoutubePlays"])(
+            "names the acting admin as owner when a save turns on %s",
+            async (field) => {
+                mockSystemSettingsFindUnique.mockResolvedValueOnce({
+                    saveTidalPlays: false,
+                    saveYoutubePlays: false,
+                } as any);
+                await expect(save({ [field]: true })).resolves.toEqual({
+                    [field]: true,
+                    savePlaysAdminId: "admin-2",
+                });
+            },
+        );
+
+        it("names an owner on the first save without a settings row", async () => {
+            mockSystemSettingsFindUnique.mockResolvedValueOnce(null);
+            await expect(save({ saveTidalPlays: true })).resolves.toMatchObject(
+                { savePlaysAdminId: "admin-2" },
+            );
+        });
+
+        it("keeps the owner when a save repeats an enabled provider", async () => {
+            mockSystemSettingsFindUnique.mockResolvedValueOnce({
+                saveTidalPlays: true,
+                saveYoutubePlays: false,
+            } as any);
+            await expect(
+                save({
+                    saveTidalPlays: true,
+                    saveYoutubePlays: false,
+                    upgradeYoutubeSongs: false,
+                }),
+            ).resolves.toEqual({
+                saveTidalPlays: true,
+                saveYoutubePlays: false,
+                upgradeYoutubeSongs: false,
+            });
+        });
+
+        it("never takes the owner from the client", async () => {
+            await expect(
+                save({ showVersion: true, savePlaysAdminId: "intruder" }),
+            ).resolves.toEqual({ showVersion: true });
+        });
+
+        it("returns the switches without the owner", async () => {
+            mockSystemSettingsFindUnique.mockResolvedValueOnce({
+                id: "default",
+                saveTidalPlays: true,
+                saveYoutubePlays: false,
+                upgradeYoutubeSongs: true,
+                savePlaysAdminId: "admin-1",
+            } as any);
+            const res = createRes();
+            await getSettingsHandler({ user: { id: "admin-2" } } as any, res);
+
+            expect(res.body).toMatchObject({
+                saveTidalPlays: true,
+                saveYoutubePlays: false,
+                upgradeYoutubeSongs: true,
+            });
+            expect(res.body).not.toHaveProperty("savePlaysAdminId");
+        });
+    });
+
     it("never returns TIDAL token material and reports tidalConnected instead", async () => {
         const req = { user: { id: "user-1" } } as any;
         const res = createRes();
@@ -1262,7 +1338,7 @@ function settingsPersistenceTests() {
     });
 
     it("preserves empty-string Lidarr URL clear semantics", async () => {
-        const req = { body: { lidarrUrl: "" } } as any;
+        const req = { user: { id: "admin-1" }, body: { lidarrUrl: "" } } as any;
         const res = createRes();
 
         await postSettingsHandler(req, res);

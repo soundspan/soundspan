@@ -142,6 +142,15 @@ async def test_download_track_missing_token_rejected(
 
 
 @pytest.mark.anyio
+async def test_download_song_missing_token_rejected(client: AsyncClient, api_recorder: Any) -> None:
+    """Song download rejects requests with no token."""
+    resp = await client.post("/download/song", json={"track_id": 1})
+
+    assert resp.status_code == 401
+    assert resp.json()["error"] == "access_token required"
+
+
+@pytest.mark.anyio
 async def test_download_album_accepts_bearer_header(client: AsyncClient, api_recorder: Any) -> None:
     """Album download accepts a bearer token header."""
     resp = await client.post(
@@ -164,3 +173,40 @@ async def test_download_album_missing_token_rejected(
 
     assert resp.status_code == 401
     assert resp.json()["error"] == "access_token required"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("kind", "id_field"), [("track", "track_id"), ("album", "album_id"), ("song", "track_id")]
+)
+@pytest.mark.parametrize(("provider_status", "expected_status"), [(401, 401), (403, 400)])
+async def test_download_reports_only_an_expired_token_as_401(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    id_field: str,
+    provider_status: int,
+    expected_status: int,
+) -> None:
+    """The backend refreshes the admin token and retries only after a 401."""
+    import app
+
+    def reject(_item_id: int) -> None:
+        error = app.ApiError("rejected")
+        error.status = provider_status
+        raise error
+
+    monkeypatch.setattr(
+        app,
+        "_build_api",
+        lambda *_args: types.SimpleNamespace(get_track=reject, get_album=reject),
+    )
+
+    response = await client.post(
+        f"/download/{kind}",
+        json={id_field: 1},
+        headers={"Authorization": "Bearer token"},
+    )
+
+    assert response.status_code == expected_status
+    assert response.json() == {"error": "TIDAL API error"}

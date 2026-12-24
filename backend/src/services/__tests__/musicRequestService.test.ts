@@ -377,7 +377,7 @@ describe("musicRequestService", () => {
             limit: 20,
         });
         expect(prisma.musicRequest.findMany).toHaveBeenCalledWith({
-            where: { userId: "user-1", status: "pending" },
+            where: { userId: "user-1", origin: "user", status: "pending" },
             orderBy: [{ createdAt: "desc" }, { id: "desc" }],
             skip: 10,
             take: 20,
@@ -426,7 +426,7 @@ describe("musicRequestService", () => {
             select: { id: true, mbid: true },
         });
         expect(prisma.musicRequest.findMany).toHaveBeenCalledWith({
-            where: { status: "pending" },
+            where: { origin: "user", status: "pending" },
             include: { user: { select: { id: true, username: true } } },
             orderBy: [{ createdAt: "desc" }, { id: "desc" }],
             skip: 0,
@@ -913,6 +913,7 @@ describe("musicRequestService", () => {
         expect(prisma.musicRequest.groupBy).toHaveBeenCalledWith({
             by: ["status"],
             where: {
+                origin: "user",
                 status: {
                     in: [
                         "pending",

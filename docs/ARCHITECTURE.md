@@ -294,17 +294,34 @@ shared reads and clears the sidecar session. Other API processes cache the
 mode for 30 seconds and the session status for up to 60 seconds. The admin API
 rejects sharing without a connected account.
 
-### TIDAL Single-Song Download
+### Single-Song Downloads
 
 ```
-Browser → POST /api/downloads/tidal-track (admin only)
-  → in-process queue in the backend API (one download at a time, up to 25 waiting)
-    → tidal-streamer /download/track writes the file under MUSIC_PATH
-      with the admin's TIDAL quality and naming template
-    → ONE coalesced library scan, the same as the YouTube URL download flow
+Admin: POST /api/downloads/tidal-track
+Finished play: completePlay → song-save job → save decision → approved MusicRequest
+  → DownloadJob (type "track") and the song-download Bull queue
+    → tidal-streamer or ytmusic-streamer writes one file under MUSIC_PATH
+    → library scan of only that file
 ```
 
-The sidecar call blocks until the file is written, so the route answers `202` as soon as the song is queued. The queue lives in memory in each API process. Songs still waiting when the process restarts are dropped, and a song that was downloading can still land without its scan request. Two replicas can download the same song. While the naming template is unchanged, a repeat download is harmless: the sidecar reuses the existing file path whose embedded TIDAL id matches and replaces that file. After a template change, a repeat download lands at the new path as a second copy.
+`DownloadJob.targetMbid` and `MusicRequest.rgMbid` hold the song key: `tidal:<trackId>` or `ytmusic:<videoId>`. The partial unique indexes then allow one active download per song and one open request per user and song. `metadata.currentSource` is set when the row is created, so the Lidarr, stale-job and scan reconcilers leave song rows alone. A five-minute sweep queues a row again when Redis lost its job.
+
+The two entry points use different TIDAL endpoints on purpose:
+
+| Endpoint | Used by | Existing files |
+| -------- | ------- | -------------- |
+| `POST /download/track` | Admin action | Refreshes the file with the same TIDAL ID, or an untagged file at the planned path |
+| `POST /download/song` | Saved plays | Never changes a file. Reports `existing_file` and keeps it |
+
+There is no fallback between them. A sidecar without `/download/song` answers 404, which ends the job. Songs from YouTube Music use `POST /yt/download/song`, with the same rule. Both sidecars prepare the audio in a hidden folder, compare its decoded length with the provider's, write the tags, and then publish it with a hard link or a no-replace rename. A filesystem with neither ends the job with `no_safe_publish`.
+
+### Saving Finished Plays
+
+`completePlay` has one winner per play. It queues a `song-save` job and never waits for it. The worker decides in this order: setting, metadata, earlier automatic requests for the song, declined album, daily cap, library match. YouTube songs must also be on a YouTube Music album. The outcome is counted in `soundspan_song_save_decisions_total`.
+
+The request row stores the listener for the daily cap and for their own list. Responses to administrators leave the listener out, and automatic requests send no notifications.
+
+An upgrade replaces a YouTube copy with a lossless TIDAL file. The worker reads both files before it acts. It points the existing `Track` row at the new file in one transaction and clears everything derived from the old audio, so likes, playlists and plays keep their track ID. An upgrade only starts when the music folder supports hard links, because they can restore a name without overwriting. The worker then retires the old file in three steps: rename it to a private `.soundspan-<uuid>` name in its own folder, check that it is still the exact YouTube file that was matched, and move it to `.soundspan-replaced/`. A file that fails the check gets its name back. If the TIDAL file has disappeared before this point, the track returns to the YouTube file and the job tries again. The job row records each name before it is used, so a repeated or overlapping attempt continues from the state that it finds.
 
 ### Gap-Fill Playback (YouTube Music)
 
@@ -538,6 +555,7 @@ Budget the sum of per-process limits across all replicas, including rollout over
 | Queue                  | Ownership      | Runtime contract                                                                                                                                     |
 | ---------------------- | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `album-download`       | backend-worker | Durable Bull queue with two attempts and exponential backoff. One processor per worker plus a renewable Redis claim serializes provider dispatch across replicas; claim contention is re-enqueued with a delay. |
+| `song-download`        | backend-worker | Durable Bull queue for `song-download` and `song-save` jobs. Two attempts with exponential backoff, one job at a time per worker, and at most one job start every three seconds. A refusal that a retry cannot fix ends after one attempt. |
 | `scrobble-forwarding`  | backend-worker | Durable, per-user-rate-limited Bull queue for Last.fm and ListenBrainz. Four processors consume secret-free jobs with three bounded attempts; invalid credentials disable only the exact connection that failed. |
 
 Scheduled and serialized worker operations share

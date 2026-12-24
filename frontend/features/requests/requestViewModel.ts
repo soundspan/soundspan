@@ -19,6 +19,12 @@ export const DEFAULT_STALE_REQUEST_AGE_DAYS = 30;
 /** Longest decline reason the API accepts. */
 export const MAX_DECLINE_REASON_LENGTH = 500;
 
+/** Title fields of a request for an album or for one song. */
+export interface RequestTitleInput {
+    albumTitle: string;
+    trackTitle?: string | null;
+}
+
 /** Status fields a request row needs for its status chip. */
 export interface RequestStatusInput {
     status: string;
@@ -107,6 +113,24 @@ export function declineCooldownNotice(
 }
 
 /**
+ * What declining a song saved from a play does. Nobody asked for the song, so
+ * nobody is notified.
+ */
+export function declineSavedPlayNotice(
+    deniedCooldownDays: number | null,
+): string {
+    if (deniedCooldownDays === null) {
+        return "Plays may not save this song again for a while.";
+    }
+    if (deniedCooldownDays <= 0) {
+        return "The next finished play can save this song again.";
+    }
+    const days =
+        deniedCooldownDays === 1 ? "1 day" : `${deniedCooldownDays} days`;
+    return `Plays do not save this song again for ${days}.`;
+}
+
+/**
  * Error text for a bulk action. A client or proxy timeout does not mean the
  * batch failed: the server keeps processing it, so say that instead.
  */
@@ -136,17 +160,27 @@ export function bulkApproveConfirmMessage(username: string): string {
     return `Approve every pending request from ${username}? Up to ${BULK_APPROVE_BATCH_SIZE} are approved at a time. Each one queues a download, or is marked fulfilled when the album is already in the library.`;
 }
 
-/** Accessible name for a row button: the action plus the album it acts on. */
+/** Whether a row is a song that was saved because someone played it. */
+export function isSavedPlay(request: { origin?: string }): boolean {
+    return request.origin === "play";
+}
+
+/** What a request is for: the song title, or the album title. */
+export function requestTitle(request: RequestTitleInput): string {
+    return request.trackTitle || request.albumTitle;
+}
+
+/** Accessible name for a row button: the action plus what it acts on. */
 export function requestActionLabel(
     action: string,
-    request: { artistName: string; albumTitle: string },
+    request: RequestTitleInput & { artistName: string },
 ): string {
-    return `${action} ${request.artistName} — ${request.albumTitle}`;
+    return `${action} ${request.artistName} — ${requestTitle(request)}`;
 }
 
 /** Approve-all is offered on pending rows that identify their requester. */
 export function canApproveAllFromRequester(
-    row: { status: string; user?: { id: string; username: string } },
+    row: { status: string; user?: { id: string; username: string } | null },
     isAdmin: boolean,
 ): boolean {
     return isAdmin && row.status === "pending" && Boolean(row.user);
@@ -207,9 +241,8 @@ export function staleDenySummary(outcome: StaleDenyOutcome): string {
 }
 
 /** Link fields a request row needs for its artist and album links. */
-export interface RequestLinkInput {
+export interface RequestLinkInput extends RequestTitleInput {
     artistName: string;
-    albumTitle: string;
     artistId?: string | null;
     albumId?: string | null;
 }
@@ -220,10 +253,10 @@ export function requestArtistHref(request: RequestLinkInput): string {
     return `/search?q=${encodeURIComponent(request.artistName)}`;
 }
 
-/** Deep link for a request's album: local page when resolved, search otherwise. */
+/** Deep link for what was requested: local album when resolved, search otherwise. */
 export function requestAlbumHref(request: RequestLinkInput): string {
     if (request.albumId) return `/album/${request.albumId}`;
     return `/search?q=${encodeURIComponent(
-        `${request.artistName} ${request.albumTitle}`,
+        `${request.artistName} ${requestTitle(request)}`,
     )}`;
 }

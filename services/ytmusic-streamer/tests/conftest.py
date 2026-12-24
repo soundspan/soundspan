@@ -33,6 +33,7 @@ APP_MODULES = (
     "ytmusic_runtime",
     "ytmusic_search",
     "ytmusic_search_parser",
+    "ytmusic_song_downloads",
     "ytmusic_stream",
 )
 

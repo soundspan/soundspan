@@ -16,6 +16,7 @@ import { useAuth } from "@/lib/auth-context";
 import {
     isOpenRequestStatus,
     requestAvailabilityFlags,
+    requestFilterParams,
     requestPollInterval,
     requestsNavEntry,
     shouldRetryRequestQuery,
@@ -163,12 +164,13 @@ export interface MusicRequestPageQuery {
 
 /**
  * One page of requests: the admin queue ("all") or the caller's own
- * ("mine"); status "all" applies no filter. Keeps the previous page on
+ * ("mine"). Status "all" applies no filter, and "plays" lists songs saved
+ * from plays. Keeps the previous page on
  * screen while the next one loads.
  */
 export function useMusicRequestsPage(query: MusicRequestPageQuery) {
     const params = {
-        status: query.status === "all" ? undefined : query.status,
+        ...requestFilterParams(query.status),
         limit: query.limit,
         offset: query.offset,
     };

@@ -9,6 +9,7 @@ import {
     bulkApproveConfirmMessage,
     clampRequestPage,
     declineCooldownNotice,
+    declineSavedPlayNotice,
     requestActionLabel,
     bulkApproveSummary,
     canApproveAllFromRequester,
@@ -239,6 +240,41 @@ test("declineCooldownNotice states the cooldown the server applies", () => {
     assert.equal(
         declineCooldownNotice(null),
         "The requester is notified. A re-request cooldown may also apply.",
+    );
+});
+
+test("declineSavedPlayNotice says when plays can save the song again", () => {
+    assert.equal(
+        declineSavedPlayNotice(30),
+        "Plays do not save this song again for 30 days.",
+    );
+    assert.equal(
+        declineSavedPlayNotice(1),
+        "Plays do not save this song again for 1 day.",
+    );
+    assert.equal(
+        declineSavedPlayNotice(0),
+        "The next finished play can save this song again.",
+    );
+    assert.equal(
+        declineSavedPlayNotice(null),
+        "Plays may not save this song again for a while.",
+    );
+});
+
+test("song requests are named and searched by song title", () => {
+    const song = {
+        artistName: "Boards of Canada",
+        albumTitle: "Geogaddi",
+        trackTitle: "Music Is Math",
+    };
+    assert.equal(
+        requestActionLabel("Retry", song),
+        "Retry Boards of Canada — Music Is Math",
+    );
+    assert.equal(
+        requestAlbumHref(song),
+        "/search?q=Boards%20of%20Canada%20Music%20Is%20Math",
     );
 });
 

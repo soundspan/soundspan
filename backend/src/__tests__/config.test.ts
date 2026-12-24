@@ -184,6 +184,7 @@ describe("config module integrations and audio", () => {
         expect(config.features.requests).toBe(true);
         expect(config.requests).toEqual({
             dailyCapPerUser: 10,
+            dailyCapFromPlays: 500,
             deniedCooldownDays: 30,
         });
         expect(config.federation.allowPrivatePeers).toBe(false);
@@ -719,22 +720,26 @@ describe("config module access and server defaults", () => {
         const enabled = await loadConfigModule({
             FEATURE_REQUESTS: "false",
             REQUESTS_PER_USER_PER_DAY: "25",
+            REQUESTS_FROM_PLAYS_PER_USER_PER_DAY: "40",
             REQUESTS_DENIED_COOLDOWN_DAYS: "0",
         });
         expect(enabled.config.features.requests).toBe(false);
         expect(enabled.config.requests).toEqual({
             dailyCapPerUser: 25,
+            dailyCapFromPlays: 40,
             deniedCooldownDays: 0,
         });
 
         const fallback = await loadConfigModule({
             FEATURE_REQUESTS: undefined,
             REQUESTS_PER_USER_PER_DAY: "0",
+            REQUESTS_FROM_PLAYS_PER_USER_PER_DAY: "0",
             REQUESTS_DENIED_COOLDOWN_DAYS: undefined,
         });
         expect(fallback.config.features.requests).toBe(true);
         expect(fallback.config.requests).toEqual({
             dailyCapPerUser: 10,
+            dailyCapFromPlays: 500,
             deniedCooldownDays: 30,
         });
     });

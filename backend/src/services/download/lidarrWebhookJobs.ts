@@ -82,6 +82,9 @@ function matchCompletion(jobs: Candidate[], event: Transfer) {
 async function activeCandidates(tx: Tx, unassigned: boolean) {
     return tx.downloadJob.findMany({
         where: {
+            // Lidarr transfers albums. A song job of the same album would hide
+            // the album job that the event belongs to.
+            type: { not: "track" },
             status: { in: ACTIVE_DOWNLOAD_JOB_STATUSES },
             ...(unassigned ? { lidarrRef: null } : {}),
         },

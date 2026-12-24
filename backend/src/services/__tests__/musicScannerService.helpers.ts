@@ -1,5 +1,7 @@
 const mockReaddir = jest.fn();
 const mockStat = jest.fn();
+const mockLstat = jest.fn();
+const mockRealpath = jest.fn();
 const mockUnlink = jest.fn();
 const mockExistsSync = jest.fn();
 const mockParseFile = jest.fn();
@@ -106,6 +108,8 @@ jest.mock("fs", () => ({
     promises: {
         readdir: mockReaddir,
         stat: mockStat,
+        lstat: mockLstat,
+        realpath: mockRealpath,
         unlink: mockUnlink,
     },
     existsSync: mockExistsSync,
@@ -358,6 +362,8 @@ beforeEach(() => {
     mockConfig.workers.trackRemovalRetentionDays = 90;
     mockConfig.features.federation = false;
 
+    mockLstat.mockResolvedValue({ isFile: () => true });
+    mockRealpath.mockImplementation(async (file: string) => file);
     mockReaddir.mockResolvedValue([]);
     mockExistsSync.mockReturnValue(true);
     mockStat.mockResolvedValue({
@@ -488,6 +494,8 @@ beforeEach(() => {
 export {
     mockReaddir,
     mockStat,
+    mockLstat,
+    mockRealpath,
     mockUnlink,
     mockExistsSync,
     mockParseFile,

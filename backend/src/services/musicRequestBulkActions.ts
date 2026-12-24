@@ -97,7 +97,7 @@ export async function approvePendingRequestsForUser(
     userId: string,
 ): Promise<BulkApprovalResult> {
     const rows = await prisma.musicRequest.findMany({
-        where: { userId, status: "pending" },
+        where: { userId, origin: "user", status: "pending" },
         select: { id: true, artistName: true },
         orderBy: { createdAt: "asc" },
         take: MAX_BULK_APPROVALS,
@@ -125,7 +125,7 @@ export async function approvePendingRequestsForUser(
         );
     }
     result.remaining = await prisma.musicRequest.count({
-        where: { userId, status: "pending" },
+        where: { userId, origin: "user", status: "pending" },
     });
     return result;
 }
@@ -195,7 +195,11 @@ export async function denyStaleRequests(
 ): Promise<{ denied: number; remaining: number }> {
     const reviewedAt = new Date();
     const cutoff = new Date(reviewedAt.getTime() - olderThanDays * ONE_DAY_MS);
-    const where = { status: "pending", createdAt: { lt: cutoff } } as const;
+    const where = {
+        origin: "user",
+        status: "pending",
+        createdAt: { lt: cutoff },
+    } as const;
     const rows = await prisma.musicRequest.findMany({
         where,
         select: {

@@ -38,6 +38,8 @@ import {
 } from "./musicScannerIdentity";
 import { bumpSearchCacheVersion } from "./searchCacheVersion";
 import { deduplicateScannerAlbums } from "./scannerAlbumDedup";
+import { isInHiddenFolder, lookUpLibraryFile } from "./libraryFile";
+import { parseScanPaths } from "./libraryFileScan";
 
 const scanLogger = logger.child("MusicScannerService");
 const TRACK_IDENTITY_SELECT = {
@@ -235,6 +237,8 @@ interface ScanBatch {
     progress: ScanProgress;
     tracksByPath: ReadonlyMap<string, LocalIdentityTrackRow>;
     needsDiscBackfill: boolean;
+    /** The caller knows that these files belong to the library. */
+    intoLibrary: boolean;
     newTrackPaths: Set<string>;
     albumPromotions: Map<string, Promise<void>>;
     failedPaths: Set<string>;
@@ -244,6 +248,7 @@ interface RecordingPlan {
     observed?: fs.Stats;
     existing?: LocalIdentityTrackRow;
     changed: boolean;
+    intoLibrary?: boolean;
     albumPromotions: Map<string, Promise<void>>;
 }
 
@@ -265,6 +270,7 @@ function createScanBatch(
         musicPath,
         result,
         needsDiscBackfill,
+        intoLibrary: false,
         tracksByPath,
         progress: {
             filesScanned: 0,
@@ -299,6 +305,27 @@ function recordFileError(batch: ScanBatch, file: string, cause: unknown): void {
     scanLogger.error("Recording scan failed", {
         failedFiles: batch.failedPaths.size,
     });
+}
+
+/** Resolve a scan job's file list. One bad entry rejects the whole list. */
+function resolveKnownFiles(
+    musicPath: string,
+    relativePaths: readonly string[],
+): string[] {
+    const files = parseScanPaths(relativePaths).map((relativePath) => {
+        const file = safeResolvePath(musicPath, relativePath);
+        const extension = path.extname(relativePath).toLowerCase();
+        if (
+            !file ||
+            !AUDIO_EXTENSIONS.has(extension) ||
+            isInHiddenFolder(path.relative(musicPath, file))
+        )
+            throw new RangeError(
+                "Scan path is not an audio file in the library",
+            );
+        return file;
+    });
+    return [...new Set(files)];
 }
 
 interface ScanProgress {
@@ -600,11 +627,14 @@ export class MusicScannerService {
             const changed = existing
                 ? recordingChanged(existing, stats)
                 : false;
-            if (existing && !changed && !batch.needsDiscBackfill) return;
+            // A full scan may have filed a library download as a discovery.
+            const mustRead = batch.needsDiscBackfill || batch.intoLibrary;
+            if (existing && !changed && !mustRead) return;
             await this.processAudioFile(file, relativePath, {
                 observed: stats,
                 existing,
                 changed,
+                intoLibrary: batch.intoLibrary,
                 albumPromotions: batch.albumPromotions,
             });
             if (existing) {
@@ -685,15 +715,10 @@ export class MusicScannerService {
             result.tracksUpdated += reboundTracks;
         }
 
-        const revivedTracks = await this.reviveRemovedTracks(
+        const revivedTracks = await this.reconcileNewPaths(
+            batch,
             revivalCandidatePaths,
         );
-        result.tracksAdded -= revivedTracks;
-        result.tracksUpdated += revivedTracks;
-
-        if (config.features.federation && newTrackPaths.size > 0) {
-            await this.reconcileFederatedDuplicates([...newTrackPaths]);
-        }
 
         if (unmatchedTracks.length > 0) {
             result.tracksRemoved = await this.handleMissingTracks(
@@ -714,6 +739,23 @@ export class MusicScannerService {
             revivedTracks > 0;
 
         if (shouldCleanOrphans) await this.cleanScanOrphans();
+    }
+
+    /** Match new files to removed tracks and to federated copies. */
+    private async reconcileNewPaths(
+        { result, newTrackPaths }: ScanBatch,
+        revivalCandidatePaths: readonly string[],
+    ): Promise<number> {
+        const revivedTracks = await this.reviveRemovedTracks(
+            revivalCandidatePaths,
+        );
+        result.tracksAdded -= revivedTracks;
+        result.tracksUpdated += revivedTracks;
+
+        if (config.features.federation && newTrackPaths.size > 0) {
+            await this.reconcileFederatedDuplicates([...newTrackPaths]);
+        }
+        return revivedTracks;
     }
 
     private async cleanScanOrphans(): Promise<void> {
@@ -806,6 +848,63 @@ export class MusicScannerService {
         });
         await this.finishScan(needsDiscBackfill);
         return result;
+    }
+
+    /**
+     * Add or refresh only the named files, relative to `musicPath`. Finding
+     * missing tracks, cleaning orphans and the disc-number backfill need the
+     * whole library, so this scan never does them. Run it on the scan queue.
+     */
+    async scanKnownFiles(
+        musicPath: string,
+        relativePaths: readonly string[],
+        options: { intoLibrary?: boolean } = {},
+    ): Promise<ScanResult> {
+        const startTime = Date.now();
+        const files = resolveKnownFiles(musicPath, relativePaths);
+        this.touchedArtistIds = new Set<string>();
+        this.discoveryDownloadIdentities = undefined;
+        const existingTracks = await this.loadTracksByPaths(
+            files.map((file) => path.relative(musicPath, file)),
+        );
+        const batch = createScanBatch(
+            musicPath,
+            files.length,
+            new Map(existingTracks.map((track) => [track.filePath, track])),
+            false,
+        );
+        batch.intoLibrary = options.intoLibrary === true;
+        await this.scanFiles(batch, await this.keepRegularFiles(batch, files));
+        await this.reconcileNewPaths(batch, [...batch.newTrackPaths]);
+        await this.finishScan(false);
+        batch.result.duration = Date.now() - startTime;
+        scanLogger.debug("Known file scan complete", {
+            files: files.length,
+            added: batch.result.tracksAdded,
+            updated: batch.result.tracksUpdated,
+        });
+        return batch.result;
+    }
+
+    /** Drop links and other entries that a full scan would not index. */
+    private async keepRegularFiles(
+        batch: ScanBatch,
+        files: readonly string[],
+    ): Promise<string[]> {
+        const regular: string[] = [];
+        for (const file of files) {
+            const { kind } = await lookUpLibraryFile(batch.musicPath, file);
+            if (kind === "file") regular.push(file);
+            else
+                recordFileError(
+                    batch,
+                    file,
+                    kind === "missing"
+                        ? "File is missing"
+                        : "Not a regular library file",
+                );
+        }
+        return regular;
     }
 
     private dedupIdentity(track: {
@@ -1270,15 +1369,13 @@ export class MusicScannerService {
         recording: ScanRecording,
         artist: ScanArtist,
         paths: { relative: string; absolute: string },
-        albumPromotions: Map<string, Promise<void>>,
+        { albumPromotions, intoLibrary }: RecordingPlan,
     ): Promise<string> {
         const { albumMbid, albumTitle, year } = recording;
         const { artistId, artistName } = artist;
-        const isDiscoveryAlbum = await this.isDiscoveryRelease(
-            paths.relative,
-            artist,
-            albumTitle,
-        );
+        const isDiscoveryAlbum =
+            !intoLibrary &&
+            (await this.isDiscoveryRelease(paths.relative, artist, albumTitle));
         const key = albumMbid
             ? `mbid:${albumMbid}`
             : `title:${artistId}:${normalizeForExactKey(albumTitle)}`;
@@ -1321,7 +1418,7 @@ export class MusicScannerService {
         relativePath: string,
         plan: RecordingPlan = { changed: false, albumPromotions: new Map() },
     ): Promise<void> {
-        const { existing, changed, albumPromotions } = plan;
+        const { existing, changed } = plan;
         const existingAudioHash = existing?.audioHash ?? null;
         const computeHash = changed || !existingAudioHash;
         const recording = await readScanRecording(
@@ -1334,7 +1431,7 @@ export class MusicScannerService {
             recording,
             artist,
             { absolute: absolutePath, relative: relativePath },
-            albumPromotions,
+            plan,
         );
         const hash = await scanHash(
             absolutePath,

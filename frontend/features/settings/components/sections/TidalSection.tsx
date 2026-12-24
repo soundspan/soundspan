@@ -24,6 +24,8 @@ import { api } from "@/lib/api";
 import { useProviderDeviceAuth } from "../../hooks/useProviderDeviceAuth";
 import { tidalQualityOptions } from "./tidalQuality";
 import { useConnectionTest } from "@/features/settings/hooks/useConnectionTest";
+import { useRequestsFeature } from "@/hooks/useMusicRequests";
+import { SavePlaysRow } from "./SavePlaysRow";
 
 interface TidalCardProps {
     settings: SystemSettings;
@@ -396,6 +398,46 @@ function DownloadPreferences({ settings, onUpdate }: PreferencesProps) {
     );
 }
 
+const LOSSLESS_QUALITIES: ReadonlyArray<SystemSettings["tidalQuality"]> = [
+    "LOSSLESS",
+    "HI_RES_LOSSLESS",
+];
+
+/** Save finished TIDAL songs, and optionally upgrade YouTube downloads. */
+function SavePlaysPreferences({ settings, onUpdate }: PreferencesProps) {
+    const requests = useRequestsFeature();
+    const isLossless = LOSSLESS_QUALITIES.includes(settings.tidalQuality);
+    return (
+        <>
+            <SavePlaysRow
+                id="tidal-save-plays"
+                checked={settings.saveTidalPlays}
+                onChange={(checked) => onUpdate({ saveTidalPlays: checked })}
+                description="When anyone finishes a TIDAL song, download it to everyone's library with this account. Songs the library already has are skipped."
+            />
+            {settings.saveTidalPlays && !requests.off && (
+                <SettingsRow
+                    label="Upgrade songs from YouTube"
+                    htmlFor="tidal-upgrade-youtube"
+                    description={
+                        isLossless
+                            ? "Replace a song that was downloaded from YouTube when TIDAL has a lossless copy. The YouTube file moves to a hidden folder. No other file is ever replaced."
+                            : "Needs a lossless Download Quality. Replaces only songs that were downloaded from YouTube."
+                    }
+                >
+                    <SettingsToggle
+                        id="tidal-upgrade-youtube"
+                        checked={settings.upgradeYoutubeSongs}
+                        onChange={(checked) =>
+                            onUpdate({ upgradeYoutubeSongs: checked })
+                        }
+                    />
+                </SettingsRow>
+            )}
+        </>
+    );
+}
+
 function TestConnection({
     isTesting,
     isAuthenticated,
@@ -497,6 +539,10 @@ export function TidalCard({
                         onUpdate={onUpdate}
                     />
                     <DownloadPreferences
+                        settings={settings}
+                        onUpdate={onUpdate}
+                    />
+                    <SavePlaysPreferences
                         settings={settings}
                         onUpdate={onUpdate}
                     />

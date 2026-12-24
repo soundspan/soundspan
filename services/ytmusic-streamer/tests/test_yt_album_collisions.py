@@ -130,6 +130,49 @@ def test_distinct_videos_with_colliding_names_are_both_preserved(
     assert app._read_embedded_video_id(second) == "video000002"
 
 
+@pytest.mark.parametrize(
+    "folder",
+    [
+        "100% (Deluxe)",
+        "%(title)s",
+        "%%",
+        "$HOME",
+        "${HOME}",
+        "50%$HOME",
+        "$$",
+        "$ome $exy $ongs",
+        "$%(title)s",
+        "~",
+        "Plain",
+    ],
+)
+def test_extraction_writes_to_the_literal_library_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, folder: str
+) -> None:
+    """The installed yt-dlp must not expand catalog names; albums and songs share this."""
+    import app
+    import yt_dlp
+
+    class LocalYoutubeDL(yt_dlp.YoutubeDL):  # type: ignore[misc,no-any-unimported]
+        """Resolve the real output template, then write there without a network call."""
+
+        def extract_info(self, _url: str, *, download: bool) -> dict[str, str]:
+            assert download is True
+            info = {"id": "video000001", "title": "Expanded", "ext": "mp3"}
+            Path(self.prepare_filename(info)).write_bytes(b"audio")
+            return info
+
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(yt_dlp, "YoutubeDL", LocalYoutubeDL)
+    monkeypatch.setattr(app, "_extract_pacer", _NoWaitPacer())
+    staged = tmp_path / folder / f"{folder}.mp3"
+    staged.parent.mkdir()
+
+    app._extract_album_track({"cancel_requested": False}, "video000001", staged, "mp3", "HIGH")
+
+    assert [path for path in tmp_path.rglob("*") if path.is_file()] == [staged]
+
+
 def test_resume_of_same_embedded_video_id_skips_redownload(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

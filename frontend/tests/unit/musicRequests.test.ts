@@ -10,6 +10,7 @@ import {
     isFinalRequestError,
     isOpenRequestStatus,
     requestAvailabilityFlags,
+    requestFilterParams,
     requestPollInterval,
     shouldRetryRequestQuery,
     isRequestableMbid,
@@ -93,6 +94,12 @@ test("filter options start with all and cover the reviewable states", () => {
     for (const status of ["pending", "approved", "denied", "fulfilled"]) {
         assert.ok(values.includes(status as (typeof values)[number]));
     }
+});
+
+test("filters map to list parameters", () => {
+    assert.deepEqual(requestFilterParams("all"), {});
+    assert.deepEqual(requestFilterParams("failed"), { status: "failed" });
+    assert.deepEqual(requestFilterParams("plays"), { origin: "play" });
 });
 
 const openRow = (rgMbid: string, status: string, downloadStatus?: string) => ({
@@ -243,6 +250,7 @@ test("buildRequestListQuery encodes only the supplied list params", async () => 
         "?status=pending&limit=25&offset=50",
     );
     assert.equal(buildRequestListQuery({ offset: 0 }), "?offset=0");
+    assert.equal(buildRequestListQuery({ origin: "play" }), "?origin=play");
 });
 
 const httpError = (status: number) =>

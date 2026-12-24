@@ -286,10 +286,43 @@ The download account is separate from personal streaming accounts. An admin can 
 
 When a liked TIDAL song's album has no MusicBrainz match, a download job cannot fetch the album. Admins can still download that one song with `Add song to library` in the song's menu in the Library or in Search. The same option replaces `Add album to library` when the library already has the song's matched album but not the song, for example a streaming-only bonus track. The song uses the same quality and naming template as album downloads.
 
-- soundspan downloads these songs one at a time. Up to 25 more can wait in line; when the line is full, try again later. If you run more than one backend instance, each one has its own line.
-- The library scan after each download brings the song in.
-- If a download fails, the song stays a streaming song. The backend log records the failure and its HTTP status, and the TIDAL sidecar log has the cause. A download that timed out can still finish and arrive after the next library scan; if it does not, choose `Add song to library` again.
-- Songs still waiting when the backend restarts are dropped. A song that was downloading at that moment can still arrive, but it shows up only after the next library scan. Choose `Add song to library` again, or run a library scan.
+- soundspan downloads these songs one at a time for each worker. Waiting songs survive a restart.
+- soundspan then adds just that file to the library, without scanning the rest.
+- A failed download is tried once more. If that also fails, the song stays a streaming song and Activity shows the failure. The backend log records the HTTP status, and the TIDAL sidecar log has the cause.
+
+### Saving songs users play
+
+Turn on **Save songs users play** in the TIDAL card under **Admin** → **Download Services** to add TIDAL songs to the library as people listen. It is off by default. YouTube Music has its own switch: see [YouTube Music Downloads](#youtube-music-downloads).
+
+> Warning: Everyone who can play TIDAL songs adds files to the shared library while this is on. Check that you have the disk space.
+
+- Playback does not change. Each user streams as before, and the download uses the admin account.
+- A song is saved when someone finishes it: it is longer than 30 seconds, and they heard half of it or 4 minutes. This is the same rule as for scrobbles, so skipped songs are not saved.
+- Only that song is downloaded, not its album. It uses your download quality and naming template.
+- Each save is a request that is approved automatically. Admins find them under `From plays` on the `Requests` page. The page does not show who played the song.
+- Each user's plays can save up to 500 songs in 24 hours. Change it with `REQUESTS_FROM_PLAYS_PER_USER_PER_DAY`.
+- Music requests must be on (`FEATURE_REQUESTS`).
+- The TIDAL and YouTube Music sidecars must be as new as the backend. An older TIDAL sidecar refuses to save, and the request fails with `The TIDAL sidecar needs an update`.
+- The music folder must support hard links or no-overwrite renames, as local disks and most network shares do. Otherwise the song is not saved, and the request fails.
+
+Your own files are protected:
+
+- A song is skipped when the library already has it, on any album and in any quality.
+- An automatic download never overwrites or deletes a file. If a file is already in the place where the song would go, soundspan keeps your file. The only file it can replace is a YouTube download, as described below.
+- A song that was saved once is not saved again. If you delete it from the library, it stays deleted.
+
+#### Upgrading songs from YouTube
+
+**Upgrade songs from YouTube** appears below the switch and is on by default. When someone finishes a TIDAL song that the library only has as a YouTube download, soundspan downloads it from TIDAL and uses that file instead. Likes, playlists and play counts stay with the song.
+
+The YouTube file is not deleted. It moves to the hidden folder `.soundspan-replaced` in your music folder, with its artist and album folders. soundspan does not scan or clean that folder, so you can restore files from it or empty it yourself.
+
+All of these must be true, or nothing is replaced:
+
+- The library file was downloaded from YouTube by soundspan, still carries soundspan's YouTube tag, and is not lossless.
+- The artist, full song title and album are the same, in the library and in the file itself, and the lengths are within 3 seconds.
+- **Download Quality** is Lossless or Max / Hi-Res, and TIDAL has the song in lossless quality.
+- The music folder supports hard links. Without them, soundspan could not always put a file back under its own name, so it leaves the YouTube file alone.
 
 ### File naming template examples
 
@@ -348,6 +381,15 @@ No account link is needed for downloads — the sidecar uses public album pages.
 When a download job runs, soundspan searches YouTube Music for the album, then the sidecar downloads each track and files it under your music folder as `Artist/Album/01. Title.mp3`. The library scanner picks the album up automatically when the job finishes.
 
 If the album is not found on YouTube Music, the job follows your **When Primary Source Fails** setting — it can hand off to Soulseek, Lidarr, or TIDAL, or skip.
+
+### Saving songs users play
+
+Turn on **Save songs users play** under **Admin** → **YouTube Music** to add YouTube Music songs to the library as people listen. It is off by default and follows the [same rules as TIDAL](#saving-songs-users-play), with these differences:
+
+- No account is used for the download.
+- The song is filed with its album, as `Artist/Album/04. Title.mp3`.
+- Only songs that YouTube Music lists on an album are saved. Other videos are skipped, for example a DJ set that you opened by pasting its link.
+- A YouTube download never replaces anything.
 
 ### Stopping downloads
 

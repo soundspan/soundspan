@@ -22,6 +22,7 @@ from ytmusic_search import (
     SEARCH_CACHE_TTL,
     _clean_search_cache,
 )
+from ytmusic_song_downloads import _song_tasks
 from ytmusic_stream import EXTRACT_DELAY_MAX, EXTRACT_DELAY_MIN, _clean_stream_cache
 
 DOWNLOAD_DRAIN_SECONDS = 20.0
@@ -84,10 +85,12 @@ async def startup() -> None:
 async def shutdown() -> None:
     _video_tasks.close()
     _album_tasks.close()
+    _song_tasks.close()
     async with asyncio.TaskGroup() as drains:
         drains.create_task(shutdown_library_playlist_provider())
         drains.create_task(_video_tasks.drain(DOWNLOAD_DRAIN_SECONDS))
         drains.create_task(_album_tasks.drain(DOWNLOAD_DRAIN_SECONDS))
+        drains.create_task(_song_tasks.drain(DOWNLOAD_DRAIN_SECONDS))
     _clean_stream_cache()
     _clean_search_cache()
     await shutdown_credential_writers(CREDENTIAL_MUTATION_SETTLEMENT_TIMEOUT_SECONDS)
