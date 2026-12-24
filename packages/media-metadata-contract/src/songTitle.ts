@@ -6,7 +6,7 @@ const EDITION_NAME =
     /master|deluxe|explicit|clean|album version|(?:anniversary|expanded) (?:edition|version)/;
 // Words that name a different recording, even next to the name of a guest.
 const OTHER_VERSION =
-    /\b(?:live|remix|mix|edit|acoustic|demo|instrumental|karaoke|session|unplugged|re-?record(?:ed|ing)|alternat(?:e|ive)|take \d+|outtake|rehearsal|nightcore|sped[ -]up|slowed|(?:radio|extended|single) version)\b/i;
+    /\b(?:live|remix|mix|edit|acoustic|demo|instrumental|karaoke|session|unplugged|re[\s-]*record(?:ed|ing)|alternat(?:e|ive)|take[\s-]*\d+|outtake|rehearsal|nightcore|sped[\s-]+up|slowed|(?:radio|extended|single)[\s-]+version)\b/i;
 const GUEST = /^(?:feat|ft|featuring)\b/i;
 const PLAIN_GUEST =
     /(\S)\s+((?:(?:feat|ft)\b\.?|featuring\b)[^()[\]]*?)(?=\s+[-–—]\s|\s*[([]|$)/i;

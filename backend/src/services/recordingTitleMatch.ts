@@ -17,6 +17,9 @@ export interface RecordingName {
 // Words of a comment that name no other recording.
 const USUAL_WORD =
     /^(?:album|edition|main|mono|original|single|standard|stereo|studio|the|version|\d+)$/;
+// Words that describe a recording and are no place, also in a live comment.
+const DESCRIPTION =
+    /\b(?:version|cover|lyrics?|recording|mono|stereo|studio|censored|clean|explicit)\b/i;
 // Words of a live label that name no place or date.
 const FILLER = new Set(["a", "at", "from", "in", "on", "the", "version"]);
 
@@ -79,9 +82,13 @@ function isForeign(field: string, label: string, isLive: boolean): boolean {
     const hasOtherVersion = otherVersionsOf(field).some(
         (version) => !labelled.includes(version),
     );
-    // A live comment also names places, so only versions are a doubt there.
-    if (hasOtherVersion || isLive) return hasOtherVersion;
+    if (hasOtherVersion) return true;
     const known = new Set(wordsOf(label));
+    // A live comment also names places, which no list can know.
+    if (isLive)
+        return wordsOf(field).some(
+            (word) => !known.has(word) && DESCRIPTION.test(word),
+        );
     return wordsOf(field).some(
         (word) => !known.has(word) && !USUAL_WORD.test(word),
     );
