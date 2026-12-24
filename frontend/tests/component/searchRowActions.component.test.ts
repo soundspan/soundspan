@@ -829,7 +829,6 @@ test("the full song list loads on when the first page shows no new song", async 
                 failedProviders: ["lastfm"],
             },
             showAll: true,
-            showAllHref: "/search?view=tracks",
         }),
     );
 
@@ -854,8 +853,62 @@ test("discover rows always carry an overflow menu trigger", async () => {
         }),
     );
 
-    assert.ok(container.querySelector('[aria-haspopup="menu"]'));
+    const trigger = container.querySelector<HTMLElement>(
+        '[aria-haspopup="menu"]',
+    );
+    assert.ok(trigger);
+    // The server can share only library songs.
+    await React.act(async () => trigger.click());
+    assert.doesNotMatch(document.body.textContent ?? "", /Share/);
     unmount();
+});
+
+test("a long library list links to all songs without any catalog song", async () => {
+    const { SongResults } =
+        await import("../../features/search/components/SongResults");
+    const song = (index: number) => ({
+        id: `lt${index}`,
+        title: `Library Song ${index}`,
+        duration: 200,
+        album: {
+            id: "al1",
+            title: "Library Album",
+            coverUrl: null,
+            artist: { id: "ar1", name: "Library Artist" },
+        },
+    });
+    const show = async (count: number) => {
+        const { container, unmount } = await render(
+            React.createElement(SongResults, {
+                groups: {
+                    libraryTracks: Array.from({ length: count }, (_, i) =>
+                        song(i),
+                    ),
+                    streamingTracks: [],
+                    unownedDiscoverTracks: [],
+                } as never,
+                catalogPages: {
+                    isSearching: false,
+                    hasMore: false,
+                    isLoadingMore: false,
+                    isHolding: false,
+                    loadMore: () => undefined,
+                    failedProviders: [],
+                },
+                acquisition: { policy: {}, acquire: () => undefined } as never,
+                showLibrary: true,
+                showDiscover: true,
+                showAll: false,
+                showAllHref: "/search?view=tracks",
+            }),
+        );
+        const link = container.querySelector('a[href="/search?view=tracks"]');
+        unmount();
+        return link !== null;
+    };
+
+    assert.equal(await show(11), true);
+    assert.equal(await show(10), false);
 });
 
 test("library search rows render preference buttons and an overflow menu", async () => {

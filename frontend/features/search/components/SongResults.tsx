@@ -1,8 +1,9 @@
 import type { useRemoteTrackAcquisition } from "@/features/library/hooks/useRemoteTrackAcquisition";
 import type { selectSearchSongGroups } from "../searchSongGroups";
 import type { CatalogSongs as CatalogSongPages } from "../hooks/useCatalogSongs";
-import { CatalogSongs } from "./CatalogSongs";
+import { CatalogSongs, PREVIEW_ROWS } from "./CatalogSongs";
 import { LibraryTracksList } from "./LibraryTracksList";
+import { ShowAllLink } from "./ShowAllLink";
 import { SongsSubheading } from "./SongsSubheading";
 import { StreamingLikesList } from "./StreamingLikesList";
 
@@ -50,6 +51,11 @@ export function SongResults({
         catalogPages,
         { showDiscover, showAll },
     );
+    const hasMoreSongs =
+        (showLibrary && libraryTracks.length > PREVIEW_ROWS) ||
+        (showsCatalogs &&
+            (unownedDiscoverTracks.length > PREVIEW_ROWS ||
+                catalogPages.hasMore));
     const hasOwnGroups =
         (showLibrary && libraryTracks.length > 0) || streamingTracks.length > 0;
     return (
@@ -57,7 +63,7 @@ export function SongResults({
             {showLibrary && libraryTracks.length > 0 && (
                 <LibraryTracksList
                     tracks={libraryTracks}
-                    limit={showAll ? null : 10}
+                    limit={showAll ? null : PREVIEW_ROWS}
                 />
             )}
             <StreamingLikesList
@@ -74,9 +80,11 @@ export function SongResults({
                         songs={unownedDiscoverTracks}
                         pages={catalogPages}
                         showAll={showAll}
-                        showAllHref={showAllHref}
                     />
                 </>
+            )}
+            {!showAll && hasMoreSongs && (
+                <ShowAllLink href={showAllHref} label="Show all songs" />
             )}
         </>
     );

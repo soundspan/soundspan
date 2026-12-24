@@ -43,6 +43,7 @@ const different = [
     ["Hurt (Clean)", "Hurt [Explicit]"],
     ["Hurt (feat. B - Clean Version)", "Hurt [Explicit]"],
     ["Hurt feat. B, Clean Version", "Hurt"],
+    ["Hurt (feat. B Clean Version)", "Hurt"],
     ["Hurt (Clean 2011 Remaster)", "Hurt"],
     ["Hurt ft. B (2024 Remaster, Clean)", "Hurt"],
     ["Hurt (Live 1995-1-12)", "Hurt (Live 1995-11-2)"],

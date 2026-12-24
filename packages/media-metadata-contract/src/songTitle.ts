@@ -25,11 +25,6 @@ export interface SongTitle {
     isClean: boolean;
 }
 
-/** Report whether a text names a version that is another recording. */
-export function namesOtherVersion(text: string): boolean {
-    return OTHER_VERSION.test(text);
-}
-
 function isEdition(label: string): boolean {
     const words = label.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
     return (
@@ -56,6 +51,8 @@ function versionParts(label: string): { kept: string[]; dropped: string[] } {
         // A list of guests goes on until a part names a version.
         if (isAfterGuest && OTHER_VERSION.test(withoutNames(part))) kept.push(part);
         else if (isEdition(part)) dropped.push(part);
+        // "feat. B Clean Version" has no mark between the guest and the label.
+        else if (isGuest && /\bclean version\b/i.test(part)) dropped.push(part);
         else if (!isAfterGuest) kept.push(part);
     }
     return { kept, dropped };

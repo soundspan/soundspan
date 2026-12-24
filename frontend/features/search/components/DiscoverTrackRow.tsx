@@ -113,6 +113,7 @@ export const DiscoverTrackRow = memo(function DiscoverTrackRow({
                 ) : null}
                 <TrackOverflowMenu
                     track={toDiscoverPlaybackTrack(track, rowKey, match)}
+                    isShareable={false}
                     showPlayNext={playable}
                     showAddToQueue={playable}
                     showAddToPlaylist={playable}
