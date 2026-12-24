@@ -19,6 +19,7 @@ const state = {
     tidalStatusFails: false,
     youtubeAvailable: false,
     tidalAnswer: Promise.resolve() as Promise<void>,
+    youtubeTitles: [] as string[],
     serviceOrder: ["tidal", "ytmusic"],
     matchRequests: [] as string[],
     userId: "listener",
@@ -107,6 +108,7 @@ mock.module("@/lib/api", {
                 tracks: { title: string; artist: string }[],
             ) => {
                 state.matchRequests.push("ytmusic");
+                state.youtubeTitles.push(...tracks.map(({ title }) => title));
                 return {
                     matches: tracks.map(({ title, artist }) => ({
                         videoId: "v9",
@@ -231,6 +233,7 @@ beforeEach(() => {
     state.userId = "listener";
     state.youtubeAvailable = false;
     state.tidalAnswer = Promise.resolve();
+    state.youtubeTitles.length = 0;
 });
 
 async function render(element: React.ReactElement): Promise<{
@@ -513,6 +516,43 @@ test("lookups in line stop when the list goes away", async () => {
     const asks = ["tidal", "ytmusic"];
     assert.deepEqual(state.matchRequests, [...asks, ...asks, ...asks]);
     second.unmount();
+});
+
+test("the next service is asked only for songs that a list still shows", async () => {
+    let answer = () => {};
+    state.tidalAnswer = new Promise((resolve) => (answer = resolve));
+    state.youtubeAvailable = true;
+    const { useSearchTrackMatches } =
+        await import("../../features/search/hooks/useSearchTrackMatches");
+    const { searchMatchStore } = await import("../../lib/searchMatchStore");
+    searchMatchStore.clear();
+    const found: string[][] = [];
+    const List = ({ titles }: { titles: string[] }) => {
+        const targets = titles.map((title) => ({
+            key: title,
+            artist: "Artist",
+            title,
+            services: ["tidal" as const, "ytmusic" as const],
+        }));
+        found.push([...useSearchTrackMatches(targets).matches.keys()]);
+        return null;
+    };
+    const preview = await render(
+        React.createElement(List, { titles: ["Row 1", "Row 2"] }),
+    );
+    preview.unmount();
+    const full = await render(
+        React.createElement(List, { titles: ["Row 2", "Row 3"] }),
+    );
+    assert.deepEqual(state.matchRequests, ["tidal", "tidal"]);
+
+    await React.act(async () => {
+        answer();
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    });
+    assert.deepEqual(state.youtubeTitles.sort(), ["Row 2", "Row 3"]);
+    assert.deepEqual(found.at(-1), ["Row 2", "Row 3"]);
+    full.unmount();
 });
 
 test("the preferred service is asked for a song that only the other one listed", async () => {

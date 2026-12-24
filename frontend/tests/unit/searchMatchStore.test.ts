@@ -61,6 +61,16 @@ test("an account change voids lookups and availability that are under way", asyn
     assert.equal(available, true);
 });
 
+test("a song is wanted while any list shows it", () => {
+    const leaveFirst = searchMatchStore.want(["a", "b"]);
+    const leaveSecond = searchMatchStore.want(["b"]);
+    leaveFirst();
+    assert.equal(searchMatchStore.isWanted("a"), false);
+    assert.equal(searchMatchStore.isWanted("b"), true);
+    leaveSecond();
+    assert.equal(searchMatchStore.isWanted("b"), false);
+});
+
 test("a watcher learns that the listener changed", () => {
     const isCurrent = searchMatchStore.watch();
     assert.equal(isCurrent(), true);

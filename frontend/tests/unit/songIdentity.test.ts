@@ -76,6 +76,11 @@ const different: [string, SongFacts, SongFacts][] = [
         song("Hurt (Live 1995-11-2)", "A"),
     ],
     [
+        "a remastered clean version",
+        song("Hurt (Clean Version, 2024 Remaster)", "A"),
+        song("Hurt", "A"),
+    ],
+    [
         "a clean version",
         song("Hurt (Clean)", "A"),
         song("Hurt [Explicit]", "A"),

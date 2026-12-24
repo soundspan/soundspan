@@ -17,7 +17,11 @@ const GUEST = /^(?:feat|ft|featuring)\b/i;
 const SAME_LENGTH_SECONDS = 7;
 
 function isEdition(text: string): boolean {
-    return EDITION.test(text.trim()) && !OTHER_VERSION.test(text);
+    return (
+        EDITION.test(text.trim()) &&
+        !OTHER_VERSION.test(text) &&
+        !/\bclean\b/i.test(text)
+    );
 }
 
 function isGuestCredit(text: string): boolean {
