@@ -72,7 +72,8 @@ export const CatalogAlbumCard = memo(function CatalogAlbumCard({
             {kind && (
                 <button
                     type="button"
-                    disabled={isBusy}
+                    // A disabled button would lose the focus of a remote.
+                    aria-disabled={isBusy}
                     onClick={() => void run(addAlbum)}
                     data-tv-card
                     data-tv-card-index={index}

@@ -219,7 +219,7 @@ describe("musicBrainzService", () => {
         ).resolves.toBe(true);
         expect(mockHttpGet).toHaveBeenCalledWith("/recording", {
             params: {
-                query: 'recording:"Hurt" AND rgid:rg-1',
+                query: 'recording:"Hurt" AND rgid:rg-1 AND video:false',
                 limit: 25,
                 fmt: "json",
             },
@@ -243,7 +243,7 @@ describe("musicBrainzService", () => {
         ).resolves.toBe(true);
         expect(mockHttpGet).toHaveBeenLastCalledWith("/recording", {
             params: expect.objectContaining({
-                query: 'recording:"Hurt" AND rgid:rg-1',
+                query: 'recording:"Hurt" AND rgid:rg-1 AND video:false',
             }),
         });
     });

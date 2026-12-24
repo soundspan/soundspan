@@ -236,6 +236,18 @@ test("the last selected album opens, also when it was pending already", async ()
     assert.deepEqual(state.routed, ["/album/rg-first"]);
 });
 
+test("the add button keeps the focus while it works", async () => {
+    const answer = holdLookups();
+    const { container, add, click } = await showAlbum();
+    document.body.append(container);
+    add.focus();
+    await click(add);
+    assert.equal(add.getAttribute("aria-disabled"), "true");
+    assert.equal(document.activeElement, add);
+    await answer(0, "rg-1");
+    container.remove();
+});
+
 test("a double click asks and requests once", async () => {
     const { add } = await showAlbum();
     await React.act(async () => {

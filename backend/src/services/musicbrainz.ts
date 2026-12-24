@@ -364,11 +364,12 @@ class MusicBrainzService {
         const phrase = this.escapeLucene(
             this.normalizeForSearch(songNameOf(title)) || title,
         );
-        const query = `recording:"${phrase}" AND rgid:${rgMbid}`;
+        // A bonus video does not bring the song.
+        const query = `recording:"${phrase}" AND rgid:${rgMbid} AND video:false`;
         const recordings = await this.cachedArrayRequest<
             Partial<RecordingName>
         >(
-            `mb:search:recording-in-group:${rgMbid}:${phrase}`,
+            `mb:search:audio-in-group:${rgMbid}:${phrase}`,
             async () => {
                 const response = await this.client.get("/recording", {
                     params: { query, limit: 25, fmt: "json" },
