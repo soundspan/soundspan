@@ -9,6 +9,7 @@ import {
 import { BRAND_USER_AGENT } from "../config/brand";
 import { isValidMbid } from "../utils/musicIds";
 import { asPlainObject, isPlainObject } from "../utils/plainObject";
+import { isWantedRecording, type RecordingName } from "./recordingTitleMatch";
 
 export { isValidMbid } from "../utils/musicIds";
 
@@ -349,26 +350,36 @@ class MusicBrainzService {
     }
 
     /**
-     * Report whether a release group has a recording of this title. Request
+     * Report whether a release group has this song in this version. Request
      * failures propagate.
      */
     async releaseGroupHasRecording(
         rgMbid: string,
         title: string,
     ): Promise<boolean> {
-        const phrase = this.escapeLucene(this.normalizeForSearch(title));
+        const phrase = this.escapeLucene(
+            this.normalizeForSearch(title) || title,
+        );
         const query = `recording:"${phrase}" AND rgid:${rgMbid}`;
-        const recordings = await this.cachedArrayRequest<unknown>(
+        const recordings = await this.cachedArrayRequest<
+            Partial<RecordingName>
+        >(
             `mb:search:recording-in-group:${rgMbid}:${phrase}`,
             async () => {
                 const response = await this.client.get("/recording", {
-                    params: { query, limit: 1, fmt: "json" },
+                    params: { query, limit: 25, fmt: "json" },
                 });
                 return response.data.recordings || [];
             },
             { strict: true },
         );
-        return recordings.length > 0;
+        // The search also finds longer titles and other versions.
+        return recordings.some((found) =>
+            isWantedRecording(title, {
+                title: String(found.title ?? ""),
+                disambiguation: String(found.disambiguation ?? ""),
+            }),
+        );
     }
 
     async getArtist(mbid: string, includes: string[] = ["url-rels", "tags"]) {

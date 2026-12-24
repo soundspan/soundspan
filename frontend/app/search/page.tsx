@@ -507,6 +507,7 @@ export default function SearchPage() {
                     !isPodcastTab &&
                     (sectionView === null || isAlbumsView) && (
                         <CatalogAlbums
+                            query={query}
                             albums={moreAlbums}
                             pages={catalogAlbums}
                             showAll={isAlbumsView}

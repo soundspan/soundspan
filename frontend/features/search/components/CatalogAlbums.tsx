@@ -10,6 +10,8 @@ import { ShowAllLink } from "./ShowAllLink";
 const PREVIEW_ALBUMS = 10;
 
 interface CatalogAlbumsProps {
+    /** The search text. */
+    query: string;
     albums: ExternalAlbum[];
     pages: CatalogPages;
     /** Show every album and load more on scroll, instead of a preview. */
@@ -19,12 +21,13 @@ interface CatalogAlbumsProps {
 
 /** The search page's albums from outside the library. */
 export function CatalogAlbums({
+    query,
     albums,
     pages,
     showAll,
     showAllHref,
 }: CatalogAlbumsProps) {
-    const actions = useExternalAlbums();
+    const actions = useExternalAlbums(query);
     const canLoad =
         showAll && pages.hasMore && !pages.isLoadingMore && !pages.isHolding;
     const end = useLoadMoreOnScroll(canLoad, albums.length, pages.loadMore);

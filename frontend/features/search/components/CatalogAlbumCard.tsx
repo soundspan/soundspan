@@ -31,6 +31,8 @@ export const CatalogAlbumCard = memo(function CatalogAlbumCard({
         setIsBusy(true);
         await action(album).finally(() => setIsBusy(false));
     };
+    // Select a pending album again, so that it opens and not a later one.
+    const open = () => void (isBusy ? openAlbum(album) : run(openAlbum));
     const verb = kind === "request-album" ? "Request" : "Add to library:";
     const details = releaseDetails(album);
     const addLabel = `${verb} ${album.title} by ${album.artist}${details && `, ${details}`}`;
@@ -39,7 +41,7 @@ export const CatalogAlbumCard = memo(function CatalogAlbumCard({
         <div className="group relative h-full rounded-lg bg-surface-sunken p-4 transition-all hover:bg-surface-elevated">
             <button
                 type="button"
-                onClick={() => void run(openAlbum)}
+                onClick={open}
                 aria-busy={isBusy}
                 data-tv-card
                 data-tv-card-index={index}

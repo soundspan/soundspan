@@ -189,7 +189,11 @@ export function pickCertainAlbumMatch(
     const groups = new Set(fitting.map(({ rgMbid }) => rgMbid));
     const [first] = fitting;
     // Look for a rival first. A weak score does not make the other one certain.
-    return groups.size === 1 && first && scoreIsEligible(first.score)
+    // A broadcast or an unknown kind is never a certain album.
+    return groups.size === 1 &&
+        first &&
+        typeOf(first) &&
+        scoreIsEligible(first.score)
         ? first.rgMbid
         : null;
 }

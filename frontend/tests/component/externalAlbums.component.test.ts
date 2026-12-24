@@ -89,23 +89,26 @@ beforeEach(() => {
         list.length = 0;
 });
 
-async function showAlbum() {
+async function showAlbums(albums = [album]) {
     const { createRoot } = await import("react-dom/client");
     const { CatalogAlbums } =
         await import("../../features/search/components/CatalogAlbums");
     const container = document.createElement("div");
     const root = createRoot(container);
-    await React.act(async () =>
-        root.render(
-            React.createElement(CatalogAlbums, {
-                albums: [album],
-                pages,
-                showAll: false,
-                showAllHref: "/search",
-            }),
-        ),
-    );
-    const [open, add] = [...container.querySelectorAll("button")];
+    const search = (query: string) =>
+        React.act(async () =>
+            root.render(
+                React.createElement(CatalogAlbums, {
+                    query,
+                    albums,
+                    pages,
+                    showAll: false,
+                    showAllHref: "/search",
+                }),
+            ),
+        );
+    await search("artist");
+    const buttons = [...container.querySelectorAll("button")];
     const click = (button: HTMLElement) =>
         React.act(async () => {
             button.click();
@@ -113,7 +116,24 @@ async function showAlbum() {
             await new Promise((resolve) => setTimeout(resolve, 5));
         });
     const leave = () => React.act(async () => root.unmount());
-    return { container, open, add, click, leave };
+    return { container, buttons, click, leave, search };
+}
+
+async function showAlbum() {
+    const page = await showAlbums();
+    const [open, add] = page.buttons;
+    return { ...page, open, add };
+}
+
+/** Hold every lookup until the test answers it. */
+function holdLookups() {
+    const answers: ((id: string) => void)[] = [];
+    state.match = () =>
+        new Promise((resolve) => {
+            answers.push((rgMbid) => resolve({ rgMbid, inLibrary: false }));
+        });
+    return (index: number, id: string) =>
+        React.act(async () => answers[index](id));
 }
 
 test("nothing is looked up before a click, and a click opens the album page", async () => {
@@ -173,17 +193,34 @@ test("an album without a certain match, or one that is owned, is never requested
     assert.deepEqual(state.acquired, []);
 });
 
-test("only the last selected album opens, and none after leaving", async () => {
-    const answers: ((id: string) => void)[] = [];
-    state.match = () =>
-        new Promise((resolve) => {
-            answers.push((rgMbid) => resolve({ rgMbid, inLibrary: false }));
-        });
-    const first = await showAlbum();
-    await first.click(first.open);
-    await first.leave();
-    await React.act(async () => answers[0]("rg-left"));
+test("no album opens after the listener left or searched again", async () => {
+    const answer = holdLookups();
+    const left = await showAlbum();
+    await left.click(left.open);
+    await left.leave();
+    await answer(0, "rg-left");
+
+    const searched = await showAlbum();
+    await searched.click(searched.open);
+    await searched.search("someone else");
+    await answer(1, "rg-old-search");
     assert.deepEqual(state.routed, []);
+});
+
+test("the last selected album opens, also when it was pending already", async () => {
+    const answer = holdLookups();
+    const other = { ...album, id: "deezer:2", title: "Other" };
+    const { buttons, click } = await showAlbums([album, other]);
+    const [openFirst, , openSecond] = buttons;
+    await click(openFirst);
+    await click(openSecond);
+    await click(openFirst);
+    assert.equal(state.lookups.length, 2);
+
+    await answer(1, "rg-second");
+    assert.deepEqual(state.routed, []);
+    await answer(0, "rg-first");
+    assert.deepEqual(state.routed, ["/album/rg-first"]);
 });
 
 test("a double click asks and requests once", async () => {

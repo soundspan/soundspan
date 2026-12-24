@@ -202,8 +202,14 @@ describe("musicBrainzService", () => {
 
     it("asks for a recording inside one release group", async () => {
         mockHttpGet
-            .mockResolvedValueOnce({ data: { recordings: [{ id: "r" }] } })
-            .mockResolvedValueOnce({ data: { recordings: [] } });
+            .mockResolvedValueOnce({
+                data: { recordings: [{ title: "Hurt Me" }, { title: "Hurt" }] },
+            })
+            .mockResolvedValueOnce({
+                data: {
+                    recordings: [{ title: "Other", disambiguation: "live" }],
+                },
+            });
 
         await expect(
             musicBrainzService.releaseGroupHasRecording(
@@ -214,7 +220,7 @@ describe("musicBrainzService", () => {
         expect(mockHttpGet).toHaveBeenCalledWith("/recording", {
             params: {
                 query: 'recording:"Hurt" AND rgid:rg-1',
-                limit: 1,
+                limit: 25,
                 fmt: "json",
             },
         });

@@ -69,6 +69,7 @@ describe("matchExternalAlbum", () => {
     it.each([
         ["another artist", [group("Debut", "Someone Else")]],
         ["another title", [group("Debut Live", "Björk")]],
+        ["a broadcast", [group("Debut", "Björk", RG, "Broadcast")]],
         [
             "two equal candidates",
             [group("Debut", "Björk"), group("Debut", "Björk", OTHER_RG)],

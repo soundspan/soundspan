@@ -19,14 +19,21 @@ interface NamedAlbum {
 
 const KNOWN_KINDS = new Set(["album", "ep", "single"]);
 // A lookup takes seconds. A second click must not start a second download.
-const running = new Set<string>();
+const adding = new Set<string>();
 
 const songKey = (song: SongDownload): string =>
     song.kind === "download-tidal"
         ? `tidal:${song.tidalTrackId}`
         : `youtube:${song.videoId}`;
 
-async function runOnce(key: string, run: () => Promise<void>): Promise<void> {
+const albumKey = ({ artist, title, kind }: NamedAlbum): string =>
+    `album:${artist}:${title}:${kind}`;
+
+async function runOnce(
+    running: Set<string>,
+    key: string,
+    run: () => Promise<void>,
+): Promise<void> {
     if (running.has(key)) return;
     running.add(key);
     await run().finally(() => running.delete(key));
@@ -72,28 +79,35 @@ async function matchAlbum(album: NamedAlbum): Promise<FoundAlbum> {
 
 /**
  * Open external albums and bring them into the library. MusicBrainz is asked
- * only when the listener selects an album or an action.
+ * only when the listener selects an album or an action. A selection made for an
+ * earlier search no longer opens.
  */
-export function useExternalAlbums() {
+export function useExternalAlbums(search = "") {
     const router = useRouter();
     const { policy, acquire } = useRemoteTrackAcquisition();
     const kind = albumAcquisitionKind(policy);
 
     // A lookup takes seconds. Only the last selected album may still open, and
-    // none after the listener has left the page.
-    const selection = useRef(0);
+    // none after the listener has left the page or searched for something else.
+    const selected = useRef<string | null>(null);
+    const opening = useRef(new Set<string>());
     useEffect(
         () => () => {
-            selection.current += 1;
+            selected.current = null;
         },
-        [],
+        [search],
     );
     const openAlbum = useCallback(
         async (album: NamedAlbum) => {
-            const selected = ++selection.current;
-            const found = await findAlbum(album.title, () => matchAlbum(album));
-            if (found && selected === selection.current)
-                router.push(`/album/${found.rgMbid}`);
+            const key = albumKey(album);
+            selected.current = key;
+            await runOnce(opening.current, key, async () => {
+                const found = await findAlbum(album.title, () =>
+                    matchAlbum(album),
+                );
+                if (found && selected.current === key)
+                    router.push(`/album/${found.rgMbid}`);
+            });
         },
         [router],
     );
@@ -116,17 +130,14 @@ export function useExternalAlbums() {
     );
     const addAlbum = useCallback(
         (album: NamedAlbum) =>
-            runOnce(
-                `album:${album.artist}:${album.title}:${album.kind}`,
-                async () =>
-                    addFound(
-                        await findAlbum(album.title, () => matchAlbum(album)),
-                    ),
+            runOnce(adding, albumKey(album), async () =>
+                addFound(await findAlbum(album.title, () => matchAlbum(album))),
             ),
         [addFound],
     );
     const addSong = useCallback(
-        (song: SongDownload) => runOnce(songKey(song), () => acquire(song)),
+        (song: SongDownload) =>
+            runOnce(adding, songKey(song), () => acquire(song)),
         [acquire],
     );
 
