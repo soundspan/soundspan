@@ -38,6 +38,10 @@ const different = [
     ["Hurt (feat. B, Piano Version)", "Hurt"],
     ["Hurt (feat. B, DJ A Rework)", "Hurt (feat. B, Piano Version)"],
     ["Hurt (feat. B Remix)", "Hurt"],
+    [
+        "Hurt (feat. B, Live at Wembley, 1992)",
+        "Hurt (feat. B, Live at Wembley, 1993)",
+    ],
     ["Hurt (feat. Little Mix) [Live]", "Hurt"],
     ["Hurt (feat. B - Take 1)", "Hurt (feat. B - Take 2)"],
     ["Hurt (Take 2, 2024 Remaster)", "Hurt"],

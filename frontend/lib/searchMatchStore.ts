@@ -57,17 +57,23 @@ export const searchMatchStore = {
         const stored = matches.get(key);
         return stored !== undefined && stored.expiresAt > Date.now();
     },
-    /** Keep final matches for the session. Others are asked again later. */
+    /**
+     * Keep final matches for the session. Others are asked again later. Two
+     * lookups can overlap, so a miss never replaces a match that is still fresh.
+     */
     save(
         found: Iterable<readonly [string, SearchProviderMatch | null]>,
         { isFinal = true } = {},
     ): void {
-        const expiresAt = Date.now() + RECHECK_MS;
-        for (const [key, match] of found)
+        const now = Date.now();
+        for (const [key, match] of found) {
+            const known = matches.get(key);
+            if (!match && known?.match && known.expiresAt > now) continue;
             matches.set(key, {
                 match,
-                expiresAt: match && isFinal ? Infinity : expiresAt,
+                expiresAt: match && isFinal ? Infinity : now + RECHECK_MS,
             });
+        }
         publish();
     },
     isPending: (key: string): boolean => pending.has(key),
@@ -78,10 +84,14 @@ export const searchMatchStore = {
      */
     claim(keys: readonly string[]): (done?: readonly string[]) => boolean {
         const claimed = generation;
+        const own = new Set(keys);
         keys.forEach((key) => pending.add(key));
         return (done = keys) => {
             if (claimed !== generation) return false;
-            done.forEach((key) => pending.delete(key));
+            // Another lookup can have claimed one of the other keys.
+            done.filter((key) => own.has(key)).forEach((key) =>
+                pending.delete(key),
+            );
             return true;
         };
     },

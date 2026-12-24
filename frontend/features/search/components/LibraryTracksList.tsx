@@ -203,6 +203,7 @@ export function LibraryTracksList({
 
     return (
         <TrackList
+            tvSection="search-library-tracks"
             items={visibleTracks}
             toRowItem={toRowItem}
             onPlay={handlePlay}
