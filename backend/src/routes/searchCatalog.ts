@@ -18,6 +18,7 @@ import {
     CATALOG_RESULT_TYPES,
     MAX_CATALOG_PAGE,
 } from "../services/catalogSearch/types";
+import { isYtMusicEnabled } from "../services/youtubeMusicCredentials";
 import { logger as rootLogger } from "../utils/logger";
 import { sendRouteError } from "../utils/routeErrorResponse";
 import { BudgetExpiredError } from "../utils/withTimeout";
@@ -32,11 +33,16 @@ const catalogRequest = z.object({
     page: z.coerce.number().int().min(1).max(MAX_CATALOG_PAGE).default(1),
 });
 
-/** YouTube Music throttles a server that asks too often, so share its limit. */
-function limitYouTube(req: Request, res: Response, next: NextFunction) {
+/**
+ * YouTube Music throttles a server that asks too often, so share its limit. A
+ * search that never asks YouTube Music does not count.
+ */
+async function limitYouTube(req: Request, res: Response, next: NextFunction) {
     if (req.params.provider !== "youtube" || req.query.type === "artists")
         return next();
-    return ytMusicSearchLimiter(req, res, next);
+    // The search itself reports settings that cannot be read.
+    const isEnabled = await isYtMusicEnabled().catch(() => true);
+    return isEnabled ? ytMusicSearchLimiter(req, res, next) : next();
 }
 
 function sendCatalogFailure(res: Response, provider: string, error: unknown) {

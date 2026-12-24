@@ -3,12 +3,16 @@ import request from "supertest";
 
 const mockSearchCatalog = jest.fn();
 const mockFindArtists = jest.fn();
+const mockYouTubeEnabled = jest.fn();
 const mockYouTubeLimiter = jest.fn(
     (_req: Request, _res: Response, next: NextFunction) => next(),
 );
 
 jest.mock("../../services/catalogSearch/catalogSearch", () => ({
     searchCatalog: mockSearchCatalog,
+}));
+jest.mock("../../services/youtubeMusicCredentials", () => ({
+    isYtMusicEnabled: mockYouTubeEnabled,
 }));
 jest.mock("../../utils/db", () => ({
     prisma: { artist: { findMany: mockFindArtists } },
@@ -34,6 +38,7 @@ const app = createRouteTestApp("/api/search", router);
 beforeEach(() => {
     jest.clearAllMocks();
     mockFindArtists.mockResolvedValue([]);
+    mockYouTubeEnabled.mockResolvedValue(true);
 });
 
 describe("GET /api/search/catalog/:provider", () => {
@@ -46,9 +51,14 @@ describe("GET /api/search/catalog/:provider", () => {
 
         await search("deezer");
         await search("youtube?type=artists");
+        mockYouTubeEnabled.mockResolvedValueOnce(false);
+        await search("youtube");
         expect(mockYouTubeLimiter).not.toHaveBeenCalled();
         await search("youtube");
         expect(mockYouTubeLimiter).toHaveBeenCalledTimes(1);
+        mockYouTubeEnabled.mockRejectedValueOnce(new Error("down"));
+        await search("youtube");
+        expect(mockYouTubeLimiter).toHaveBeenCalledTimes(2);
     });
 
     it("returns a page of songs for the listener", async () => {
