@@ -54,6 +54,8 @@ export const searchMatchStore = {
     /** The last known match. It stays playable until a new lookup replaces it. */
     read: (key: string): SearchProviderMatch | null =>
         matches.get(key)?.match ?? null,
+    /** Tells a song that no service has from one that was never looked up. */
+    isKnown: (key: string): boolean => matches.has(key),
     /** False when the song needs a lookup, for the first time or again. */
     isFresh(key: string): boolean {
         const stored = matches.get(key);

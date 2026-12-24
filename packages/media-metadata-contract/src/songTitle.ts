@@ -84,10 +84,18 @@ function versionParts(label: string): { kept: string[]; dropped: string[] } {
     return { kept, dropped };
 }
 
+/** Report whether a text ends inside a label that a dash opened. */
+function endsInDashLabel(text: string): boolean {
+    const lastOf = (marks: string[]) =>
+        Math.max(...marks.map((mark) => text.lastIndexOf(mark)));
+    return lastOf([" - ", " – ", " — "]) > lastOf(["(", ")", "[", "]"]);
+}
+
 /** Put a guest credit of the plain text into brackets, up to the next label. */
 function bracketGuest(title: string): string {
     const found = title.search(PLAIN_GUEST);
-    if (found < 0) return title;
+    // A label is read as a whole: "Live feat. B at Wembley" names a concert.
+    if (found < 0 || endsInDashLabel(title.slice(0, found + 1))) return title;
     const start = found + 2;
     const rest = title.slice(start);
     const end = rest.search(LABEL_START);
