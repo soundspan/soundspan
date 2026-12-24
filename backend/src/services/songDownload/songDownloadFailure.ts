@@ -1,11 +1,10 @@
 /** End a song job that the queue has given up on. */
 import type { DownloadJob } from "@prisma/client";
-import { config } from "../../config";
 import { prisma } from "../../utils/db";
 import { ACTIVE_DOWNLOAD_JOB_STATUSES } from "../downloadJobStatus";
-import { releaseClaims } from "../songUpgrade/retireYoutubeCopy";
 import { SongDownloadError } from "./songDownloadError";
 import { isSongDownloadQueueOwned } from "./songDownloadOwnership";
+import { parseSongKey } from "./songKey";
 import { saveSongProgress } from "./songJobProgress";
 import { readUpgradeTarget } from "./songUpgradeTarget";
 
@@ -35,8 +34,13 @@ export async function failSongDownload(
     const job = await loadActiveSongJob(jobId);
     if (!job) return;
     const target = readUpgradeTarget(job.metadata);
-    if (target)
-        await releaseClaims({ job, target, musicPath: config.music.musicPath });
+    const song = parseSongKey(job.targetMbid);
+    if (target && song?.provider === "tidal") {
+        // Only an upgrade needs this module and everything that it loads.
+        const { settleFailedUpgrade } =
+            await import("../songUpgrade/songUpgrade");
+        await settleFailedUpgrade({ job, target, trackId: song.trackId });
+    }
     await saveSongProgress(
         job,
         { statusText: "Failed" },

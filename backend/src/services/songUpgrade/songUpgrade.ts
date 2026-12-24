@@ -177,12 +177,12 @@ async function readReplacement(
 
 /**
  * The track points at a file that is gone. Give it the YouTube file back if any
- * attempt still has it, and fail in a way that the queue retries.
+ * attempt still has it.
  */
 async function recoverYoutubeCopy(
     upgrade: SongUpgrade,
     newPath: string,
-): Promise<never> {
+): Promise<void> {
     const { job, target } = upgrade;
     const oldPath = await restoreYoutubeCopy(oldFileOf(upgrade));
     const copy =
@@ -200,7 +200,20 @@ async function recoverYoutubeCopy(
             outcome,
         });
     }
-    throw new SongDownloadError("The TIDAL file disappeared", true);
+}
+
+/**
+ * Leave the library playable when the queue gives up on an upgrade. Files held
+ * under private names become visible, and a track whose TIDAL file is gone gets
+ * its YouTube file back.
+ */
+export async function settleFailedUpgrade(upgrade: SongUpgrade): Promise<void> {
+    const newPath = await findRepointedPath(upgrade);
+    if (newPath) {
+        const { kind } = await readReplacement(upgrade, newPath);
+        if (kind === "gone") return recoverYoutubeCopy(upgrade, newPath);
+    }
+    await releaseClaims(oldFileOf(upgrade));
 }
 
 /** The track uses the new file. Hide the old one and index the new one. */
@@ -211,7 +224,11 @@ async function finishReplacement(
     const { job } = upgrade;
     // An interrupted attempt can resume long after its download.
     const { kind } = await readReplacement(upgrade, newPath);
-    if (kind === "gone") return recoverYoutubeCopy(upgrade, newPath);
+    if (kind === "gone") {
+        await recoverYoutubeCopy(upgrade, newPath);
+        // The queue tries again and downloads the song once more.
+        throw new SongDownloadError("The TIDAL file disappeared", true);
+    }
     if (kind === "different") {
         await releaseClaims(oldFileOf(upgrade));
         await requestSongScan(job, newPath);

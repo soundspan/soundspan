@@ -685,14 +685,14 @@ function redeliveryTests() {
         await expectYoutubeCopyKept(track);
     });
 
-    it("shows a half-restored file when the job fails for good", async () => {
-        const { jobId } = await startUpgrade();
+    it("restores the song when the job fails for good", async () => {
+        const { jobId, track } = await startUpgrade();
         await crashDuringRestore(jobId);
         await finalizeSongDownloadFailure(
             { data: { jobId } } as unknown as Job<unknown>,
             new Error("lost"),
         );
-        await expect(readLibrary(YOUTUBE_PATH)).resolves.toEqual(youtubeBytes);
+        await expectYoutubeCopyKept(track);
     });
 
     it("leaves a held song job to its own recovery during stale cleanup", async () => {
