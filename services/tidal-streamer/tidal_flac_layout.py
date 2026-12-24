@@ -16,7 +16,8 @@ _SEEKTABLE_BLOCK = 3
 _LAST_BLOCK_FLAG = 0x80
 _MAX_BLOCK_SIZE = 0xFFFF
 _TOTAL_SAMPLES_MASK = (1 << 36) - 1
-_BYTE_RANGE = re.compile(r"bytes=([0-9]{0,18})-([0-9]{0,18})", re.IGNORECASE)
+# Some players send the largest 64-bit number, which has 20 digits, as the end.
+_BYTE_RANGE = re.compile(r"bytes=([0-9]{0,20})-([0-9]{0,20})", re.IGNORECASE)
 
 
 class UnsupportedLayoutError(ValueError):
