@@ -60,14 +60,17 @@ function withoutLabels(title: string): string {
     return base.trim() || title;
 }
 
-const FULL_DATE = /\b(\d{4})[-./](\d{1,2})[-./](\d{1,2})\b/g;
+// A full date with the year first or last, such as 1995-02-18 or 2/18/1995.
+const FULL_DATE =
+    /\b(?:(\d{4})[-./](\d{1,2})[-./](\d{1,2})|(\d{1,2})[-./](\d{1,2})[-./](\d{4}))\b/g;
 
 /** Write full dates with fixed digits, or 1995-1-12 would read like 1995-11-2. */
 function withFixedDates(text: string): string {
-    return text.replace(
-        FULL_DATE,
-        (_date, year: string, month: string, day: string) =>
-            year + month.padStart(2, "0") + day.padStart(2, "0"),
+    return text.replace(FULL_DATE, (_date, ...parts: (string | undefined)[]) =>
+        parts
+            .slice(0, 6)
+            .map((part) => part?.padStart(2, "0") ?? "")
+            .join(""),
     );
 }
 

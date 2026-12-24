@@ -78,6 +78,10 @@ describe("matchExternalAlbum", () => {
             matchExternalAlbum({ title, artist: "Phish" });
 
         await expect(find("Live 1995-1-12")).resolves.toBeNull();
+        mockSearchReleaseGroups.mockResolvedValueOnce([
+            group("Live 11/2/1995", "Phish"),
+        ]);
+        await expect(find("Live 1/12/1995")).resolves.toBeNull();
         await expect(find("Live 1995-11-02")).resolves.toMatchObject({
             rgMbid: RG,
         });

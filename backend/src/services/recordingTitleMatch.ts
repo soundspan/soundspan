@@ -18,7 +18,7 @@ const VERSION_WORDS =
 const GUEST_CREDIT = /\s*[([](?:feat|ft|featuring)\b[^()[\]]*[)\]]/gi;
 // A label is a part in brackets or after a dash. Other words are the song name.
 const LABEL = /\s*[([]([^()[\]]*)[)\]]|\s-\s+(.+)$/g;
-const CLEAN_LABEL = /(?:[([]\s*|\s-\s+)clean(?:\s+version)?\s*(?:[)\]]|$)/i;
+const CLEAN_LABEL = /(?:[([]|\s-\s)[^()[\]]*\bclean\b/i;
 // Words of a live label that name no place or date.
 const FILLER = new Set(["a", "at", "from", "in", "on", "the", "version"]);
 
@@ -31,6 +31,11 @@ function withoutGuests(title: string): string {
     return title.replace(GUEST_CREDIT, (credit) =>
         versionWords(credit).length > 0 ? credit : "",
     );
+}
+
+/** Report whether a label says "clean", alone or beside an edition. */
+function namesClean(title: string): boolean {
+    return CLEAN_LABEL.test(withoutGuests(title));
 }
 
 function titleKey(title: string): string {
@@ -88,9 +93,8 @@ export function isWantedRecording(
     { title, disambiguation }: RecordingName,
 ): boolean {
     // Edition labels are ignored, but clean and explicit songs must not mix.
-    const isClean =
-        CLEAN_LABEL.test(title) || /\bclean\b/i.test(disambiguation);
-    if (CLEAN_LABEL.test(wanted) !== isClean) return false;
+    const isClean = namesClean(title) || /\bclean\b/i.test(disambiguation);
+    if (namesClean(wanted) !== isClean) return false;
     const { name, label } = splitVersion(wanted);
     const labelled = versionWords(label);
     const hasOtherVersion = versionWords(disambiguation).some(
