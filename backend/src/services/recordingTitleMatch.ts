@@ -12,11 +12,9 @@ export interface RecordingName {
     disambiguation: string;
 }
 
-// Words of a comment that name no other recording.
+// Words of a comment that name no other recording. "Clean" is checked apart.
 const USUAL_WORD =
-    /^(?:album|edition|main|mono|original|standard|stereo|studio|the|version)$/;
-// Any other sign than those inside names ends a field of a comment.
-const FIELD_END = /[^\p{L}\p{N}\p{M}\s'’&.+#‑-]|\s[-–—]\s/u;
+    /^(?:album|anniversary|censored|clean|deluxe|digital|edition|expanded|explicit|main|master(?:ed)?|mono|original|remaster(?:ed)?|standard|stereo|studio|the|version)$/;
 // Words of a label that a comment can leave out.
 const FILLER = /^(?:a|at|from|in|on|the|version)$/;
 
@@ -31,28 +29,26 @@ function wordsOf(text: string): string[] {
     return normalizeForFuzzyMatch(spaced).split(" ").filter(Boolean);
 }
 
+/** The words of the labels and guests: all words but those of the song name. */
+function labelWords(title: string, name: string): string[] {
+    const words = wordsOf(title);
+    for (const word of wordsOf(name)) {
+        const index = words.indexOf(word);
+        if (index >= 0) words.splice(index, 1);
+    }
+    return words;
+}
+
 /** Report a year or a full date. Other numbers can count takes or versions. */
 const isDate = (word: string): boolean =>
     /^(?:(?:19|20)\d{2}|\d{8})$/.test(word);
 
-/** Read each field of a comment by itself. A guest never hides the next one. */
-function readComment(comment: string): { words: string[]; isClean: boolean } {
-    const fields = withFixedDates(comment)
-        .replace(/\bcensored\b/gi, "clean")
-        .split(FIELD_END)
-        .map((field) => readSongTitle(`x (${field.trim()})`));
-    return {
-        words: fields.flatMap(({ versions }) => versions.flatMap(wordsOf)),
-        isClean: fields.some(({ isClean }) => isClean),
-    };
-}
-
-/** Report whether a comment adds nothing that the wanted label does not say. */
-function isUnderstood(comment: string[], label: string[]): boolean {
-    const hasDate = label.some(isDate);
+/** Report whether a comment adds nothing that the wanted labels do not say. */
+function isUnderstood(comment: string[], labels: string[]): boolean {
+    const hasDate = labels.some(isDate);
     return comment.every(
         (word) =>
-            label.includes(word) ||
+            labels.includes(word) ||
             USUAL_WORD.test(word) ||
             (isDate(word) && !hasDate),
     );
@@ -61,7 +57,8 @@ function isUnderstood(comment: string[], label: string[]): boolean {
 /**
  * Report whether a recording is the wanted song in the wanted version. The
  * version stands in its title or in its comment. Any word of the comment that
- * the wanted title does not explain is a doubt, and then this is not the song.
+ * the labels of the wanted title do not explain is a doubt, also the name of a
+ * guest, and then this is not the song.
  */
 export function isWantedRecording(
     wanted: string,
@@ -69,14 +66,20 @@ export function isWantedRecording(
 ): boolean {
     const want = readSongTitle(wanted);
     const found = readSongTitle(title);
-    const comment = readComment(disambiguation);
-    if (want.isClean !== (found.isClean || comment.isClean)) return false;
+    const comment = wordsOf(disambiguation);
+    const isClean =
+        found.isClean ||
+        comment.includes("clean") ||
+        comment.includes("censored");
+    if (want.isClean !== isClean) return false;
 
-    const label = want.versions.flatMap(wordsOf);
-    if (!isUnderstood(comment.words, label)) return false;
+    const labels = labelWords(wanted, want.name);
+    if (!isUnderstood(comment, labels)) return false;
     if (foldText(found.text) === foldText(want.text)) return true;
     return (
         foldText(found.text) === foldText(want.name) &&
-        label.every((word) => FILLER.test(word) || comment.words.includes(word))
+        want.versions
+            .flatMap(wordsOf)
+            .every((word) => FILLER.test(word) || comment.includes(word))
     );
 }
