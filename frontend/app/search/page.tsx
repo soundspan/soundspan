@@ -35,7 +35,7 @@ import {
     normalizeArtistName,
 } from "@/features/search/discoverySelection";
 import { AliasResolutionBanner } from "@/features/search/components/AliasResolutionBanner";
-import { SoulseekSongsList } from "@/features/search/components/SoulseekSongsList";
+import { SoulseekResults } from "@/features/search/components/SoulseekResults";
 import { TVSearchInput } from "@/features/search/components/TVSearchInput";
 import { useAuth } from "@/lib/auth-context";
 import type { FilterTab } from "@/features/search/types";
@@ -209,7 +209,6 @@ export default function SearchPage() {
     const hasTracks =
         libraryTracks.length > 0 ||
         streamingTracks.length > 0 ||
-        soulseekResults.length > 0 ||
         unownedDiscoverTracks.length > 0;
     const show2ColumnLayout =
         hasSearched &&
@@ -375,75 +374,23 @@ export default function SearchPage() {
 
                         {/* Right Column: Songs */}
                         <div>
-                            <h2 className="text-2xl font-bold text-white mb-6 flex items-center gap-3">
-                                {showSoulseek && soulseekResults.length > 0 ? (
-                                    "Songs"
-                                ) : showSoulseek &&
-                                  (isSoulseekSearching || isSoulseekPolling) ? (
-                                    <>
-                                        <span>Songs</span>
-                                        <span className="inline-flex items-center gap-2 text-sm font-normal text-gray-400">
-                                            <svg
-                                                className="w-4 h-4 animate-spin"
-                                                viewBox="0 0 24 24"
-                                            >
-                                                <circle
-                                                    cx="12"
-                                                    cy="12"
-                                                    r="10"
-                                                    fill="none"
-                                                    stroke="currentColor"
-                                                    strokeWidth="2"
-                                                    strokeDasharray="40 20"
-                                                />
-                                            </svg>
-                                            Searching...
-                                        </span>
-                                    </>
-                                ) : (
-                                    <Link
-                                        href={sectionViewLinks.tracks}
-                                        className="hover:underline"
-                                    >
-                                        Songs
-                                    </Link>
-                                )}
+                            <h2 className="text-2xl font-bold text-white mb-6">
+                                <Link
+                                    href={sectionViewLinks.tracks}
+                                    className="hover:underline"
+                                >
+                                    Songs
+                                </Link>
                             </h2>
-                            {showSoulseek && soulseekResults.length > 0 ? (
-                                <SoulseekSongsList
-                                    soulseekResults={soulseekResults}
-                                    downloadingFiles={downloadingFiles}
-                                    onDownload={handleDownload}
-                                />
-                            ) : showSoulseek &&
-                              (isSoulseekSearching || isSoulseekPolling) ? (
-                                <div className="space-y-2">
-                                    {[1, 2, 3].map((i) => (
-                                        <div
-                                            key={i}
-                                            className="flex items-center gap-4 p-3 rounded-lg bg-white/5 animate-pulse"
-                                        >
-                                            <div className="w-10 h-10 rounded bg-white/10" />
-                                            <div className="flex-1 space-y-2">
-                                                <div className="h-4 bg-white/10 rounded w-3/4" />
-                                                <div className="h-3 bg-white/10 rounded w-1/2" />
-                                            </div>
-                                        </div>
-                                    ))}
-                                </div>
-                            ) : (
-                                <>
-                                    <SongResults
-                                        groups={songGroups}
-                                        catalogPages={catalogPages}
-                                        acquisition={acquisition}
-                                        showLibrary={showLibrary}
-                                        showDiscover={showDiscover}
-                                        showAll={isTracksView}
-                                        showAllHref={sectionViewLinks.tracks}
-                                    />
-                                </>
-                            )}
+                            <SongResults
+                                groups={songGroups}
+                                catalogPages={catalogPages}
+                                acquisition={acquisition}
+                                showLibrary={showLibrary}
+                                showDiscover={showDiscover}
+                                showAll={isTracksView}
+                                showAllHref={sectionViewLinks.tracks}
+                            />
                         </div>
                     </div>
                 ) : (
@@ -462,62 +409,6 @@ export default function SearchPage() {
                                         }
                                     />
                                 </div>
-                            )}
-
-                        {/* Soulseek Songs */}
-                        {hasSearched &&
-                            showSoulseek &&
-                            soulseekResults.length > 0 && (
-                                <section>
-                                    <SoulseekSongsList
-                                        soulseekResults={soulseekResults}
-                                        downloadingFiles={downloadingFiles}
-                                        onDownload={handleDownload}
-                                    />
-                                </section>
-                            )}
-
-                        {/* Soulseek Loading State */}
-                        {hasSearched &&
-                            showSoulseek &&
-                            soulseekResults.length === 0 &&
-                            (isSoulseekSearching || isSoulseekPolling) && (
-                                <section>
-                                    <h2 className="text-2xl font-bold text-white mb-6 flex items-center gap-3">
-                                        <span>Soulseek</span>
-                                        <span className="inline-flex items-center gap-2 text-sm font-normal text-gray-400">
-                                            <svg
-                                                className="w-4 h-4 animate-spin"
-                                                viewBox="0 0 24 24"
-                                            >
-                                                <circle
-                                                    cx="12"
-                                                    cy="12"
-                                                    r="10"
-                                                    fill="none"
-                                                    stroke="currentColor"
-                                                    strokeWidth="2"
-                                                    strokeDasharray="40 20"
-                                                />
-                                            </svg>
-                                            Searching P2P network... (~45s)
-                                        </span>
-                                    </h2>
-                                    <div className="space-y-2">
-                                        {[1, 2, 3].map((i) => (
-                                            <div
-                                                key={i}
-                                                className="flex items-center gap-4 p-3 rounded-lg bg-white/5 animate-pulse"
-                                            >
-                                                <div className="w-10 h-10 rounded bg-white/10" />
-                                                <div className="flex-1 space-y-2">
-                                                    <div className="h-4 bg-white/10 rounded w-3/4" />
-                                                    <div className="h-3 bg-white/10 rounded w-1/2" />
-                                                </div>
-                                            </div>
-                                        ))}
-                                    </div>
-                                </section>
                             )}
 
                         {/* Songs — owned results with unowned continuation */}
@@ -555,6 +446,20 @@ export default function SearchPage() {
                             )}
                     </>
                 )}
+
+                {/* Soulseek files follow the songs, so they never replace them */}
+                {hasSearched &&
+                    showSoulseek &&
+                    (!isSectionView || filterTab === "soulseek") && (
+                        <SoulseekResults
+                            results={soulseekResults}
+                            isSearching={
+                                isSoulseekSearching || isSoulseekPolling
+                            }
+                            downloadingFiles={downloadingFiles}
+                            onDownload={handleDownload}
+                        />
+                    )}
 
                 {/* Library Albums */}
                 {hasSearched &&

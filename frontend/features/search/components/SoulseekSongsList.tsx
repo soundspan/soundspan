@@ -75,7 +75,7 @@ export function SoulseekSongsList({
 
     return (
         <section>
-            <SectionHeader title="Songs" />
+            <SectionHeader title="Soulseek" />
             <div className="space-y-2" data-tv-section="search-results-songs">
                 {soulseekResults.slice(0, 5).map((result, index) => {
                     const parsed = result.parsedArtist
