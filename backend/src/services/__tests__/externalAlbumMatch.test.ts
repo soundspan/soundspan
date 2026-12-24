@@ -121,6 +121,18 @@ describe("matchExternalAlbum", () => {
         await expect(find()).resolves.toMatchObject({ rgMbid: RG });
     });
 
+    it("keeps the year of a date in front of an edition", async () => {
+        mockSearchReleaseGroups.mockResolvedValue([
+            group("Live - 12/31/1996 Remastered", "Phish"),
+        ]);
+        await expect(
+            matchExternalAlbum({
+                title: "Live - 12/31/1995 Remastered",
+                artist: "Phish",
+            }),
+        ).resolves.toBeNull();
+    });
+
     it("asks once for a title without an edition", async () => {
         mockSearchReleaseGroups.mockResolvedValue([]);
 

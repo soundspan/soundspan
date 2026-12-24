@@ -3,7 +3,8 @@ const EDITION_WORD =
     /^(?:deluxe|super|expanded|re-?master(?:ed)?|anniversary|bonus|tracks?|explicit|clean|mono|stereo|edition|version|special|collector(?:['’]?s)?|limited|digital|standard|\d{4}|\d+(?:st|nd|rd|th))$/i;
 // A label in brackets or after a dash.
 const LABEL = /[([][^()[\]]*[)\]]| - [^()[\]]*/g;
-const SEPARATOR = /([,;/]| [-&+] )/;
+// A slash between digits belongs to a date.
+const SEPARATOR = /([,;]|(?<!\d)\/|\/(?!\d)| [-&+] )/;
 
 function isEdition(text: string): boolean {
     const words = text.trim().split(/\s+/);
