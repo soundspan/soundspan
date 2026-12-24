@@ -19,6 +19,13 @@ const VERSION_WORDS =
 const GUEST_CREDIT = /\s*[([](?:feat|ft|featuring)\b[^()[\]]*[)\]]/gi;
 // A label is a part in brackets or after a dash. Other words are the song name.
 const LABEL = /\s*[([]([^()[\]]*)[)\]]|\s-\s+(.+)$/g;
+// Words of a comment that name no other recording. "Clean" is checked apart.
+const USUAL_WORDS = new Set(
+    "album clean censored digital edition explicit main master mastered mono original remaster remastered single standard stereo studio the version".split(
+        " ",
+    ),
+);
+const PLAIN_GUEST = /\b(?:feat|ft|featuring)\b\.? [^,;:]*/gi;
 // Words of a live label that name no place or date.
 const FILLER = new Set(["a", "at", "from", "in", "on", "the", "version"]);
 
@@ -104,6 +111,19 @@ function confirmsLiveLabel(label: string, comment: string): boolean {
 }
 
 /**
+ * Report whether a comment says more than the usual words and the labels of the
+ * wanted title. Such a comment can name another version, so it is a doubt.
+ */
+function namesUnknown(comment: string, wanted: string): boolean {
+    const labels = [...wanted.matchAll(LABEL)].map(([label]) => label);
+    const known = new Set(detailWords(labels.join(" ")));
+    return detailWords(comment.replace(PLAIN_GUEST, "")).some(
+        (word) =>
+            !USUAL_WORDS.has(word) && !/^\d/.test(word) && !known.has(word),
+    );
+}
+
+/**
  * Report whether a recording is the wanted song in the wanted version. Most
  * versions stand in the title. MusicBrainz names a live one in the comment.
  */
@@ -113,13 +133,15 @@ export function isWantedRecording(
 ): boolean {
     // Edition labels are ignored, but clean and explicit songs must not mix.
     const isClean =
-        CLEAN_LABEL.test(title) || /\bclean\b/i.test(disambiguation);
+        CLEAN_LABEL.test(title) ||
+        /\b(?:clean|censored)\b/i.test(disambiguation);
     if (CLEAN_LABEL.test(wanted) !== isClean) return false;
     const { name, label } = splitVersion(wanted);
     const labelled = versionWords(label);
-    const hasOtherVersion = versionWords(disambiguation).some(
-        (word) => !labelled.includes(word),
-    );
+    // A live comment names places and dates, so look only for version words.
+    const hasOtherVersion = labelled.includes("live")
+        ? versionWords(disambiguation).some((word) => !labelled.includes(word))
+        : namesUnknown(disambiguation, wanted);
     if (hasOtherVersion) return false;
     return (
         titleKey(title) === titleKey(wanted) ||

@@ -855,8 +855,11 @@ class TidalStreamingService {
         if (!candidates.length) return null;
 
         // Scoring drops square brackets, which can name a version.
+        // Request text has no limit of its own, so limit it before the pattern.
         const withRoundBrackets = (title: string) =>
-            title.replace(/\[([^\[\]]*)\]/g, "($1)");
+            title
+                .slice(0, MAX_MATCH_QUERY_INPUT_LENGTH)
+                .replace(/\[([^\[\]]*)\]/g, "($1)");
         const wanted = { ...track, title: withRoundBrackets(track.title) };
         const ranked = candidates
             .map((candidate) => ({

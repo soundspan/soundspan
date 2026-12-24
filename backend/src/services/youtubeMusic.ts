@@ -130,12 +130,10 @@ export interface YtMusicMixPreview {
 const MAX_MATCH_TRACKS = 50;
 // A label in brackets or after a dash that names another recording of a song.
 const NAMED_VERSION =
-    /(?:[([]|\s-\s)[^()[\]]*\b(?:live|remix|mix|edit|acoustic|demo|instrumental|session|unplugged|re-?recorded)\b/i;
-// Version labels that VERSION_MISMATCH_TERMS lacks. A guest can be Clean Bandit.
-const LABELS_ONLY = [
-    /(?:[([]|\s-\s)(?!\s*(?:feat|ft)\b)[^()[\]]*\bmix\b/i,
-    CLEAN_LABEL,
-];
+    /(?:[([]|\s-\s)[^()[\]]*\b(?:live|remix|mix|edit|acoustic|demo|instrumental|session|unplugged|re-?record(?:ed|ing)|alternat(?:e|ive)|take|outtake|rehearsal)\b/i;
+const LABEL = /[([]([^()[\]]*)[)\]]|\s-\s(.+)$/g;
+const GUEST_OR_EDITION =
+    /^\s*(?:feat|ft|featuring|with)\b|\b(?:re-?master(?:ed)?|deluxe|explicit|album version|official)\b/i;
 const CLEAN_ENDING = /(?:\s-|,)\s*clean(?: version)?\s*$/i;
 type FoundTrack = {
     videoId: string;
@@ -818,6 +816,16 @@ class YouTubeMusicService {
         return this.normaliseLoose(text).includes(term);
     }
 
+    /** Labels that can name another recording, such as "take 2" or "demo". */
+    private versionLabels(title: string): string {
+        return [...title.matchAll(LABEL)]
+            .map(([, bracketed, dashed]) => bracketed ?? dashed ?? "")
+            .filter((label) => !GUEST_OR_EDITION.test(label))
+            .map((label) => label.replace(/\bversion\b/i, " "))
+            .map((label) => this.normaliseLoose(label))
+            .join(" ");
+    }
+
     private mismatchPenalty(
         expectedTitle: string,
         candidateTitle: string,
@@ -844,10 +852,16 @@ class YouTubeMusicService {
                 penalty += 0.08;
             }
         }
-        for (const label of LABELS_ONLY) {
-            if (label.test(expectedTitle) !== label.test(candidateTitle)) {
-                penalty += 0.08;
-            }
+        if (
+            CLEAN_LABEL.test(expectedTitle) !== CLEAN_LABEL.test(candidateTitle)
+        ) {
+            penalty += 0.08;
+        }
+        if (
+            this.versionLabels(expectedTitle) !==
+            this.versionLabels(candidateTitle)
+        ) {
+            penalty += 0.08;
         }
 
         return Math.min(0.45, penalty);
@@ -920,9 +934,14 @@ class YouTubeMusicService {
     }
 
     private scoreCandidate(track: YtMusicMatchInput, candidate: any): number {
-        const [wantedTitle, foundTitle] = this.comparableTitles(
+        // Request text has no limit of its own. The patterns need one.
+        const [expectedTitle, candidateTitle] = [
             track.title,
-            candidate?.title || "",
+            String(candidate?.title || ""),
+        ].map((title) => title.slice(0, MAX_MATCH_QUERY_INPUT_LENGTH));
+        const [wantedTitle, foundTitle] = this.comparableTitles(
+            expectedTitle,
+            candidateTitle,
         );
         const titleScore = this.textSimilarity(wantedTitle, foundTitle);
         const artistCandidates = this.extractCandidateArtists(candidate);
@@ -965,7 +984,7 @@ class YouTubeMusicService {
                       0,
                   ) / totalWeight
                 : 0;
-        score -= this.mismatchPenalty(track.title, candidate?.title || "");
+        score -= this.mismatchPenalty(expectedTitle, candidateTitle);
 
         if (candidate?.type && candidate.type !== "song") {
             score -= 0.25;

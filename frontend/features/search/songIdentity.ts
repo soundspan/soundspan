@@ -6,9 +6,12 @@ export interface SongFacts {
     isrc?: string | null;
 }
 
-// Labels that providers add to the same recording.
-const EDITION =
-    /\b(?:re-?master(?:ed)?|deluxe|(?:anniversary|expanded) (?:edition|version)|album version)\b|^(?:explicit|clean)(?: version)?$/i;
+// Labels that providers add to the same recording. Every word must be one of
+// these. Any other word can name a different recording, such as "take 2".
+const EDITION_WORD =
+    /^(?:re|master(?:ed)?|remaster(?:ed)?|deluxe|expanded|anniversary|explicit|clean|album|digital|edition|version|\d{4}|\d+(?:st|nd|rd|th))$/;
+const EDITION_NAME =
+    /master|deluxe|explicit|clean|album version|(?:anniversary|expanded) (?:edition|version)/;
 // Words that name a different recording, even next to an edition label.
 const OTHER_VERSION =
     /\b(?:live|remix|mix|edit|acoustic|demo|instrumental|karaoke|session|unplugged|re-?record(?:ed|ing)|alternat(?:e|ive)|outtake|rehearsal|nightcore|sped[ -]up|slowed)\b/i;
@@ -19,7 +22,11 @@ const GUEST = /^(?:feat|ft|featuring)\b/i;
 const SAME_LENGTH_SECONDS = 7;
 
 function isEdition(text: string): boolean {
-    return EDITION.test(text.trim()) && !OTHER_VERSION.test(text);
+    const words = text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+    return (
+        words.every((word) => EDITION_WORD.test(word)) &&
+        EDITION_NAME.test(words.join(" "))
+    );
 }
 
 function isGuestCredit(text: string): boolean {
