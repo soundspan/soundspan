@@ -26,8 +26,8 @@ const songKey = (song: SongDownload): string =>
         ? `tidal:${song.tidalTrackId}`
         : `youtube:${song.videoId}`;
 
-const albumKey = ({ artist, title, kind }: NamedAlbum): string =>
-    `album:${artist}:${title}:${kind}`;
+const albumKey = ({ artist, title, kind, track }: NamedAlbum): string =>
+    JSON.stringify(["album", artist, title, kind, track]);
 
 async function runOnce(
     running: Set<string>,
@@ -119,12 +119,15 @@ export function useExternalAlbums(search = "") {
                 toast.info(`"${found.title}" is already in the library`);
                 return;
             }
-            await acquire({
-                kind,
-                rgMbid: found.rgMbid,
-                albumTitle: found.title,
-                artistName: found.artist,
-            });
+            // Two songs can lead to the same album.
+            await runOnce(adding, `group:${found.rgMbid}`, () =>
+                acquire({
+                    kind,
+                    rgMbid: found.rgMbid,
+                    albumTitle: found.title,
+                    artistName: found.artist,
+                }),
+            );
         },
         [acquire, kind],
     );

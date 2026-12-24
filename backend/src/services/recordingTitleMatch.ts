@@ -37,7 +37,7 @@ const isDate = (word: string): boolean =>
 function readComment(comment: string): { words: string[]; isClean: boolean } {
     const fields = comment
         .replace(/\bcensored\b/gi, "clean")
-        .split(/[,:;()[\]]|\s[-–—]\s/)
+        .split(/[,:;/()[\]]|\s[-–—]\s/)
         .map((field) => readSongTitle(`x (${field.trim()})`));
     return {
         words: fields.flatMap(({ versions }) => versions.flatMap(wordsOf)),

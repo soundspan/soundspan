@@ -34,6 +34,7 @@ const state = {
     match: async () => ({ rgMbid: "rg-1", inLibrary: false }),
     lookups: [] as string[],
     acquired: [] as Record<string, unknown>[],
+    acquiring: Promise.resolve() as Promise<void>,
     routed: [] as string[],
     toasts: [] as string[],
 };
@@ -59,6 +60,7 @@ mock.module("@/features/library/hooks/useRemoteTrackAcquisition", {
             policy: state.policy,
             acquire: async (action: Record<string, unknown>) => {
                 state.acquired.push(action);
+                await state.acquiring;
             },
         }),
     },
@@ -242,6 +244,37 @@ test("a double click asks and requests once", async () => {
     });
     assert.equal(state.lookups.length, 1);
     assert.equal(state.acquired.length, 1);
+});
+
+test("two songs of one album are looked up apart and add it once", async () => {
+    const answer = holdLookups();
+    let finish = () => {};
+    state.acquiring = new Promise((resolve) => (finish = resolve));
+    const { useExternalAlbums } =
+        await import("../../features/search/hooks/useExternalAlbums");
+    let actions!: ReturnType<typeof useExternalAlbums>;
+    const Probe = () => {
+        const current = useExternalAlbums();
+        React.useEffect(() => {
+            actions = current;
+        });
+        return null;
+    };
+    const { createRoot } = await import("react-dom/client");
+    const root = createRoot(document.createElement("div"));
+    await React.act(async () => root.render(React.createElement(Probe)));
+    const added = ["One", "Two"].map((track) =>
+        actions.addAlbum({ artist: "Artist", title: "Record", track }),
+    );
+    assert.equal(state.lookups.length, 2);
+
+    await answer(0, "rg-1");
+    await answer(1, "rg-1");
+    assert.equal(state.acquired.length, 1);
+    finish();
+    state.acquiring = Promise.resolve();
+    await React.act(async () => void (await Promise.all(added)));
+    await React.act(async () => root.unmount());
 });
 
 test("an outage is not reported as a missing album", async () => {
