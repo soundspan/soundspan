@@ -31,9 +31,12 @@ export function CatalogAlbums({
     const canLoad =
         showAll && pages.hasMore && !pages.isLoadingMore && !pages.isHolding;
     const end = useLoadMoreOnScroll(canLoad, albums.length, pages.loadMore);
+    // The albums above can hold the whole first page. Later pages then still
+    // need the link to the full list.
+    const hasLaterAlbums = pages.hasMore && !pages.isHolding;
     const hasNews = showAll
         ? hasCatalogActivity(pages)
-        : pages.failedProviders.length > 0;
+        : hasLaterAlbums || pages.failedProviders.length > 0;
     if (albums.length === 0 && !hasNews) return null;
 
     const hasMoreToShow =

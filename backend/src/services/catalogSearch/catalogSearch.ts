@@ -16,6 +16,7 @@ import {
     loadTidalArtists,
     loadTidalSongs,
     tidalAccountKey,
+    type TidalSearcher,
     withTidalListener,
 } from "./tidalCatalog";
 import type {
@@ -46,17 +47,6 @@ type Page =
     | CatalogPage<CatalogAlbum>;
 
 const NO_RESULTS: Page = { items: [], hasMore: false };
-
-const DEEZER_LOADS = {
-    songs: loadDeezerSongs,
-    artists: loadDeezerArtists,
-    albums: loadDeezerAlbums,
-} as const;
-const TIDAL_LOADS = {
-    songs: loadTidalSongs,
-    artists: loadTidalArtists,
-    albums: loadTidalAlbums,
-} as const;
 
 /** One catalog lookup for one listener. */
 export interface CatalogSearchRequest extends CatalogPageRequest {
@@ -140,12 +130,35 @@ async function searchLastFm(
         : page;
 }
 
+function loadDeezer(request: CatalogSearchRequest): Promise<Page> {
+    switch (request.type) {
+        case "songs":
+            return loadDeezerSongs(request);
+        case "artists":
+            return loadDeezerArtists(request);
+        case "albums":
+            return loadDeezerAlbums(request);
+    }
+}
+
 async function searchDeezer(
     request: CatalogSearchRequest,
 ): Promise<Page | null> {
-    return loadCached(cacheKey(request, "all"), () =>
-        DEEZER_LOADS[request.type](request),
-    );
+    return loadCached(cacheKey(request, "all"), () => loadDeezer(request));
+}
+
+function loadTidal(
+    searcher: TidalSearcher,
+    request: CatalogSearchRequest,
+): Promise<Page> {
+    switch (request.type) {
+        case "songs":
+            return loadTidalSongs(searcher, request);
+        case "artists":
+            return loadTidalArtists(searcher, request);
+        case "albums":
+            return loadTidalAlbums(searcher, request);
+    }
 }
 
 async function searchTidal(
@@ -154,7 +167,7 @@ async function searchTidal(
     return withTidalListener(request.userId, async (listener) => {
         const account = await tidalAccountKey(listener);
         return loadCached(cacheKey(request, account), () =>
-            TIDAL_LOADS[request.type]({ listener, account }, request),
+            loadTidal({ listener, account }, request),
         );
     });
 }

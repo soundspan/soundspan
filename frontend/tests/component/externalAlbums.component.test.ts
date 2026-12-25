@@ -212,6 +212,19 @@ test("the preview names a failed catalog when it has no albums", async () => {
     assert.match(short.container.textContent ?? "", /No answer from Deezer/);
 });
 
+test("the preview links to later pages when the first page adds no album", async () => {
+    const later = await showAlbums([], { ...pages, hasMore: true });
+    const link = later.container.querySelector("a");
+    assert.equal(link?.textContent, "Show all");
+    // The first answers can still bring albums while they wait for others.
+    const held = await showAlbums([], {
+        ...pages,
+        hasMore: true,
+        isHolding: true,
+    });
+    assert.equal(held.container.textContent, "");
+});
+
 test("no album opens after the listener left or searched again", async () => {
     const answer = holdLookups();
     const left = await showAlbum();
