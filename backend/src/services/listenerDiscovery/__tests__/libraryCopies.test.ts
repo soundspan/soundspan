@@ -82,6 +82,19 @@ describe("rankCopies", () => {
         expect(copies).toEqual(["b-exact", "a-other"]);
     });
 
+    it("refuses the right ISRC on another cut", () => {
+        const wrongTag = track("mix", { isrc: SONG.isrc, duration: 420 });
+        expect(rankCopies(SONG, [wrongTag])).toEqual([]);
+    });
+
+    it("prefers a known length over an unknown one", () => {
+        const copies = rankCopies(SONG, [
+            track("a-unknown", { duration: 0 }),
+            track("b-known", { duration: 299 }),
+        ]);
+        expect(copies).toEqual(["b-known", "a-unknown"]);
+    });
+
     it("finds a recording under another artist by ISRC", () => {
         const copies = rankCopies(SONG, [
             track("soundtrack", {
@@ -98,6 +111,7 @@ describe("rankCopies", () => {
         ["Heroes", "“Heroes”"],
         ["You (Drive Me) Crazy", "You [Drive Me] Crazy"],
         ["luther (with SZA)", "luther"],
+        ["... Ready For It?", "...Ready for It?"],
         ["Für Elise", "Fur Elise"],
         ["夜に駆ける", "夜に駆ける"],
     ])("reads %s and %s as one title", (title, stored) => {

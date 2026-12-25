@@ -182,7 +182,11 @@ test("concerts with a guest stay apart in every spelling", () => {
 
 test("a guest credited as (with A) names the same song", () => {
     const key = songTitleKey("luther");
-    for (const title of ["luther (with SZA)", "luther [With SZA & B]"])
+    for (const title of [
+        "luther (with SZA)",
+        "luther [With SZA & B]",
+        "luther (with Little Mix)",
+    ])
         assert.equal(songTitleKey(title), key);
     assert.equal(
         songTitleKey("Song (with B) [Live]"),
@@ -193,6 +197,9 @@ test("a guest credited as (with A) names the same song", () => {
         "luther (with Strings)",
         "luther (with the London Symphony Orchestra)",
         "luther (With Lyrics)",
+        "luther (with Acoustic Guitar)",
+        "luther (with Live Audience)",
+        "luther (with Instrumental Backing)",
     ])
         assert.notEqual(songTitleKey(title), key);
     assert.equal(

@@ -59,7 +59,7 @@ function mergeFacts(
     const known = stored && !isOtherRecording(entry, stored) ? stored : null;
     return {
         ...entry,
-        artistMbid: entry.artistMbid ?? known?.artistMbid ?? null,
+        artistMbid: entry.artistMbid ?? stored?.artistMbid ?? null,
         durationSec: entry.durationSec ?? known?.durationSec ?? null,
         album: known?.album ?? null,
         isrc: known?.isrc ?? null,
@@ -105,7 +105,7 @@ function pickSong(
     const gapOf = ({ durationSec }: CatalogSong): number =>
         song.durationSec && durationSec
             ? Math.abs(song.durationSec - durationSec)
-            : 0;
+            : MAX_LENGTH_GAP_SECONDS;
     return rows
         .filter(
             (row) =>

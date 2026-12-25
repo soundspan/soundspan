@@ -159,7 +159,6 @@ function isSameSong(
 ): boolean {
     return (
         candidate.foldedTitle.includes(firstWord) &&
-        (lengthGap(song, candidate) ?? 0) <= MAX_LENGTH_GAP_SECONDS &&
         songTitleKey(candidate.title) === songTitleKey(song.title) &&
         isSameArtist(song, candidate)
     );
@@ -173,16 +172,22 @@ export function rankCopies(
     song: WantedSong,
     candidates: readonly Comparable[],
 ): string[] {
-    const [word] = readSongTitle(song.title).name.split(" ");
-    const firstWord = foldText(word);
+    const words = readSongTitle(song.title).name.split(" ");
+    // A title can start with a sign, as in "... Ready For It?".
+    const firstWord = foldText(
+        words.find((word) => /[\p{L}\p{N}]/u.test(word)) ?? "",
+    );
     const hasIsrc = (candidate: Comparable) =>
         song.isrc !== null && candidate.plainIsrc === song.isrc;
     const isPeer = ({ origin }: Candidate) => Number(origin !== "LOCAL");
-    const gapOf = (candidate: Candidate) => lengthGap(song, candidate) ?? 0;
+    const gapOf = (candidate: Candidate) =>
+        lengthGap(song, candidate) ?? MAX_LENGTH_GAP_SECONDS;
     const ids = candidates
         .filter(
             (candidate) =>
-                hasIsrc(candidate) || isSameSong(song, firstWord, candidate),
+                // A file can carry the ISRC of another cut by mistake.
+                gapOf(candidate) <= MAX_LENGTH_GAP_SECONDS &&
+                (hasIsrc(candidate) || isSameSong(song, firstWord, candidate)),
         )
         .sort(
             (left, right) =>

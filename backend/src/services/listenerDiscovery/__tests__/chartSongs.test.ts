@@ -153,13 +153,14 @@ describe("fillSongFacts", () => {
         mockFindMany.mockResolvedValue([
             stored("Air", "Sexy Boy", { durationSec: 298 }),
         ]);
-        const row = (durationSec: number, album: string) => ({
+        const row = (durationSec: number | null, album: string) => ({
             ...deezer("Air", "Sexy Boy"),
             durationSec,
             album,
         });
         mockDeezer.mockResolvedValueOnce([
             row(420, "Mixes"),
+            row(null, "Unknown"),
             row(310, "Edit"),
             row(299, "Album"),
         ]);
