@@ -363,6 +363,48 @@ test("hides a release from Release Radar and undoes it", async () => {
     assert.equal(unhideRelease.mock.calls[0].arguments[0], "one");
 });
 
+test("a list that was read before hiding cannot bring the release back", async () => {
+    let finishHiding: () => void = () => undefined;
+    hideRelease.mock.mockImplementationOnce(
+        () =>
+            new Promise((resolve) => {
+                finishHiding = () => resolve(undefined);
+            }),
+    );
+    const { useReleaseRadarQuery } =
+        await import("../../features/releases/hooks/useReleases");
+    let answerOld: (list: ReleaseRadar) => void = () => undefined;
+    getReleaseRadar.mock.mockImplementationOnce(
+        () =>
+            new Promise((resolve) => {
+                answerOld = resolve;
+            }),
+    );
+    getReleaseRadar.mock.mockImplementation(async () => radar());
+    const { ReleaseCollection } =
+        await import("../../features/releases/components/ReleaseCollection");
+    const Both = () => {
+        const { data } = useReleaseRadarQuery();
+        return React.createElement(
+            React.Fragment,
+            null,
+            React.createElement(ReleaseCollection, {
+                label: "Shelf",
+                layout: "grid",
+                releases: [release()],
+            }),
+            React.createElement("output", null, data?.recent.length ?? "none"),
+        );
+    };
+    const host = await render(React.createElement(Both));
+    await click(host, "Not interested in Moon Safari");
+    await React.act(async () => finishHiding());
+    await settle();
+    await React.act(async () => answerOld(radar({ recent: [release()] })));
+    await settle();
+    assert.equal(host.querySelector("output")?.textContent, "0");
+});
+
 test("Release Radar tells waiting, empty and failed apart", async () => {
     const cases: [() => Promise<ReleaseRadar>, RegExp][] = [
         [async () => radar({ isPending: true }), /Looking for releases/],

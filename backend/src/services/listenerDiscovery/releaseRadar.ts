@@ -85,27 +85,41 @@ async function countSimilarArtists(
     ).length;
 }
 
-/** Calendar releases with a disliked artist, also a featured one. */
-async function findDisliked(
-    releases: readonly CalendarRelease[],
-    avoidedMbids: ReadonlySet<string>,
-): Promise<Set<string>> {
-    if (avoidedMbids.size === 0) return new Set();
-    // Lidarr names one artist only. The stored release knows all of them.
-    const stored = await prisma.recentRelease.findMany({
-        where: {
-            rgMbid: { in: releases.map(({ albumMbid }) => albumMbid) },
-            artistMbids: { hasSome: [...avoidedMbids] },
-        },
-        select: { rgMbid: true },
+/** What MusicBrainz says about calendar releases. Lidarr says less. */
+async function loadStoredReleases(rgMbids: string[]) {
+    const rows = await prisma.recentRelease.findMany({
+        where: { rgMbid: { in: rgMbids } },
+        select: { rgMbid: true, primaryType: true, artistMbids: true },
     });
-    const byMainArtist = releases.filter(({ artistMbid }) =>
-        avoidedMbids.has(artistMbid ?? ""),
+    return new Map(rows.map((row) => [row.rgMbid, row]));
+}
+
+/** Calendar releases with normalized ids, all known artists and the type. */
+async function describeCalendar(releases: readonly CalendarRelease[]) {
+    const known = releases
+        .filter(({ albumMbid }) => albumMbid)
+        .map((release) => ({
+            ...release,
+            albumMbid: release.albumMbid.toLowerCase(),
+        }));
+    const stored = await loadStoredReleases(
+        known.map(({ albumMbid }) => albumMbid),
     );
-    return new Set([
-        ...stored.map(({ rgMbid }) => rgMbid),
-        ...byMainArtist.map(({ albumMbid }) => albumMbid),
-    ]);
+    return known.map((release) => {
+        const { albumMbid, title, artistName, artistMbid } = release;
+        const match = stored.get(albumMbid);
+        const own = artistMbid ? [artistMbid.toLowerCase()] : [];
+        return {
+            release,
+            identity: {
+                rgMbid: albumMbid,
+                title,
+                artistName,
+                artistMbids: [...own, ...(match?.artistMbids ?? [])],
+                primaryType: match?.primaryType ?? null,
+            },
+        };
+    });
 }
 
 async function toCalendarItems(
@@ -114,31 +128,24 @@ async function toCalendarItems(
     avoidedMbids: ReadonlySet<string>,
     now: Date,
 ): Promise<ReleaseRadarItem[]> {
-    const known = releases
-        .filter(({ albumMbid }) => albumMbid)
-        .map((release) => ({
-            ...release,
-            albumMbid: release.albumMbid.toLowerCase(),
-        }));
-    const rgMbids = known.map(({ albumMbid }) => albumMbid);
-    const [owned, hidden, disliked] = await Promise.all([
-        findOwnedReleases(
-            known.map(({ albumMbid, title, artistName }) => ({
-                rgMbid: albumMbid,
-                title,
-                artistName,
-                primaryType: null,
-            })),
+    const entries = (await describeCalendar(releases)).filter(
+        ({ identity }) =>
+            !identity.artistMbids.some((mbid) => avoidedMbids.has(mbid)),
+    );
+    const identities = entries.map(({ identity }) => identity);
+    const [owned, hidden] = await Promise.all([
+        findOwnedReleases(identities),
+        findHiddenReleases(
+            userId,
+            identities.map(({ rgMbid }) => rgMbid),
         ),
-        findHiddenReleases(userId, rgMbids),
-        findDisliked(known, avoidedMbids),
     ]);
-    return known
-        .filter(
-            ({ albumMbid }) =>
-                !hidden.has(albumMbid) && !disliked.has(albumMbid),
-        )
-        .map((release) => mapCalendarReleaseToRadarItem(release, now, owned));
+    return entries
+        .filter(({ identity }) => !hidden.has(identity.rgMbid))
+        .map(({ release, identity }) => ({
+            ...mapCalendarReleaseToRadarItem(release, now, owned),
+            type: identity.primaryType,
+        }));
 }
 
 async function loadFollowed(userId: string, window: ReleaseWindow, now: Date) {

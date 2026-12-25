@@ -94,7 +94,7 @@ function addSignal(tallies: Map<string, Tally>, signal: TasteSignal): void {
     tally.origin = strongerOrigin(tally.origin, signal.origin);
 }
 
-/** Real MusicBrainz ids of the named artists that pass `isWanted`. */
+/** Real MusicBrainz ids of the artists that pass `isWanted`, in lower case. */
 function collectMbids(
     signals: readonly TasteSignal[],
     isWanted: (key: string) => boolean,
@@ -103,7 +103,7 @@ function collectMbids(
         signals.flatMap(({ name, mbid }) => {
             const key = artistKey(name);
             if (!mbid || !key || !isRealArtistMbid(mbid)) return [];
-            return isWanted(key) ? [mbid] : [];
+            return isWanted(key) ? [mbid.toLowerCase()] : [];
         }),
     );
 }

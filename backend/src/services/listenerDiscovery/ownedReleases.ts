@@ -9,7 +9,8 @@ import {
     LIBRARY_SURFACE_ALBUM_LOCATIONS,
     TRACK_BROWSE_WHERE,
 } from "../../utils/librarySorting";
-import { rgMbidKind } from "../../utils/musicIds";
+import { decodeFederationIdentity } from "../../utils/federationDedup";
+import { isValidMbid } from "../../utils/musicIds";
 import { artistKey } from "../listenerTaste/tasteProfilePolicy";
 
 /** The identity of a release. */
@@ -17,6 +18,8 @@ export interface ReleaseIdentity {
     rgMbid: string;
     title: string;
     artistName: string;
+    /** Every credited artist that the source names. */
+    artistMbids: string[];
     /** Album, EP or Single. Null when the source does not say. */
     primaryType: string | null;
 }
@@ -65,6 +68,10 @@ export async function findOwnedReleases(
     const artists = releases.flatMap(
         ({ artistName }) => artistKey(artistName) ?? [],
     );
+    const isCredited = [
+        { normalizedName: { in: artists } },
+        { mbid: { in: releases.flatMap(({ artistMbids }) => artistMbids) } },
+    ];
     const albums = await prisma.album.findMany({
         where: {
             AND: [
@@ -76,7 +83,7 @@ export async function findOwnedReleases(
                         {
                             AND: [
                                 HAS_SYNTHETIC_ID,
-                                { artist: { normalizedName: { in: artists } } },
+                                { artist: { OR: isCredited } },
                             ],
                         },
                     ],
@@ -91,12 +98,13 @@ export async function findOwnedReleases(
             artist: { select: { name: true } },
         },
     });
-    const ids = new Set(
-        albums.flatMap((album) => [album.rgMbid, album.matchedRgMbid]),
-    );
+    const ids = new Set<string | null>();
     const untagged = new Map<string, AlbumRow[]>();
     for (const album of albums) {
-        if (rgMbidKind(album.rgMbid) === "musicbrainz") continue;
+        // An album of a peer can carry the real id in an encoded form.
+        const rgMbid = decodeFederationIdentity(album.rgMbid);
+        ids.add(rgMbid.toLowerCase()).add(album.matchedRgMbid);
+        if (isValidMbid(rgMbid)) continue;
         const key = nameKey(album.artist.name, album.title);
         untagged.set(key, [...(untagged.get(key) ?? []), album]);
     }

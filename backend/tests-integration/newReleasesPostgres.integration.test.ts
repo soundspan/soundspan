@@ -256,6 +256,28 @@ function testLookups() {
         expect(await findDueArtists([AIR], NOW)).toEqual([]);
     });
 
+    it("keeps a newer credit that an older answer does not know", async () => {
+        answer(
+            group({
+                id: rg(1),
+                artists: [
+                    [AIR, "Air"],
+                    [MOBY, "Moby"],
+                ],
+            }),
+        );
+        await refreshReleases([MOBY], NOW);
+        answer(group({ id: rg(1) }), group({ id: rg(2) }));
+        await refreshReleases([AIR], new Date(NOW.getTime() - 60_000));
+        const rows = await prisma.recentRelease.findMany({
+            orderBy: { rgMbid: "asc" },
+        });
+        expect(rows.map(({ artistMbids }) => artistMbids)).toEqual([
+            [AIR, MOBY],
+            [AIR],
+        ]);
+    });
+
     it("keeps a newer answer for a shared release", async () => {
         const both: GroupSeed["artists"] = [
             [AIR, "Air"],

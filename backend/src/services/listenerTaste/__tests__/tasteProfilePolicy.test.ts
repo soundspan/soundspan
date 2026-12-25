@@ -79,7 +79,7 @@ describe("buildTasteProfile", () => {
         const loud = "0383dadf-2a4e-4d10-a46a-e9e041da8eb3";
         const fine = loud.replace("0", "1");
         const { avoidedMbids } = buildTasteProfile([
-            { ...disliked("Loud"), mbid: loud },
+            { ...disliked("Loud"), mbid: loud.toUpperCase() },
             { ...disliked("Fine"), mbid: fine },
             ...played("Fine", 5),
         ]);

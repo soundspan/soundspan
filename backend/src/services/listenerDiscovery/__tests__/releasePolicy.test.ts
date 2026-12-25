@@ -157,13 +157,15 @@ describe("drawReleases", () => {
         expect(shelf.at(-1)?.rgMbid).toBe("d");
     });
 
-    it("limits a followed artist who is only featured", () => {
+    it("limits an artist who shares every release, followed or not", () => {
         const releases = ["a", "b", "c"].map((id) => ({
             ...release(id),
-            artistMbids: [id, "guest"],
+            artistMbids: [id, "shared"],
         }));
-        const weights = new Map([["guest", 1]]);
-        expect(draw({ releases, weights, size: 10 })).toHaveLength(2);
+        for (const ids of [["shared"], ["a", "b", "c"]]) {
+            const weights = new Map(ids.map((id) => [id, 1]));
+            expect(draw({ releases, weights, size: 10 })).toHaveLength(2);
+        }
     });
 });
 

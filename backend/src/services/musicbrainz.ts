@@ -242,10 +242,14 @@ function parseReleaseGroupPage(value: unknown): MusicBrainzReleaseGroupPage {
     const releaseGroups = parseReleaseGroupsWithCredits(entries);
     const received = (entries as unknown[]).length;
     const { count } = page;
+    // A caller may delete what a complete answer lacks, so never guess.
+    if (!Number.isSafeInteger(count)) {
+        throw new TypeError("Invalid MusicBrainz release-group count");
+    }
     return {
         releaseGroups,
         received,
-        total: Number.isSafeInteger(count) ? (count as number) : received,
+        total: count as number,
         pageSize: MUSICBRAINZ_RELEASE_PAGE_SIZE,
     };
 }

@@ -56,7 +56,10 @@ describe("refreshReleases", () => {
         expect(storedArtists()).toEqual([["a"]]);
         // Rows outside the partial answer stay.
         expect(mockTx.recentRelease.deleteMany).toHaveBeenCalledWith({
-            where: { rgMbid: { in: [] } },
+            where: {
+                OR: [{ rgMbid: { in: [] } }],
+                NOT: { artistMbids: { hasSome: [] } },
+            },
         });
     });
 

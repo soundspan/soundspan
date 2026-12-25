@@ -29,7 +29,12 @@ export function useHideWithUndo<T>({
     remove,
 }: HideWithUndoOptions<T>) {
     const client = useQueryClient();
-    const refresh = () => client.invalidateQueries({ queryKey: listKey });
+    // A list that was read before the change must not arrive after it.
+    const dropReads = () => client.cancelQueries({ queryKey: listKey });
+    const refresh = async () => {
+        await dropReads();
+        await client.invalidateQueries({ queryKey: listKey });
+    };
     const undo = useMutation({
         mutationFn: unhide,
         networkMode: "always",
@@ -41,7 +46,8 @@ export function useHideWithUndo<T>({
         mutationFn: hide,
         networkMode: "always",
         onMutate: () => ({ isCurrent: api.captureSession() }),
-        onSuccess: (_result, item: T, { isCurrent }) => {
+        onSuccess: async (_result, item: T, { isCurrent }) => {
+            await dropReads();
             if (!isCurrent()) return;
             remove(client, item);
             toast.success(`${nameOf(item)} will not be suggested again`, {

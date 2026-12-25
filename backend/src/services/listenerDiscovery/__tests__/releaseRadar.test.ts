@@ -177,18 +177,51 @@ describe("loadReleaseRadar", () => {
         expect((await load()).recent[0].inLibrary).toBe(true);
         mockAlbums.mockResolvedValue([{ ...album, title: "Other" }]);
         expect((await load()).recent[0].inLibrary).toBe(false);
+        mockAlbums.mockResolvedValue([{ ...album, primaryType: "Single" }]);
+        mockStored.mockResolvedValue([
+            { rgMbid: "rg-1", primaryType: "Album", artistMbids: [] },
+        ]);
+        expect((await load()).recent[0]).toMatchObject({
+            inLibrary: false,
+            type: "Album",
+        });
+    });
+
+    it("reads the real id that an album of a peer carries", async () => {
+        const id = "0383dadf-2a4e-4d10-a46a-e9e041da8eb3";
+        mockCalendar.mockResolvedValue([
+            calendar(id, -1),
+            calendar("rg-2", -1, { title: "Same" }),
+        ]);
+        const encoded = Buffer.from(id).toString("base64url");
+        mockAlbums.mockResolvedValue([
+            {
+                rgMbid: `federation:peer:${encoded}`,
+                title: "Same",
+                primaryType: "Album",
+                artist: { name: "Air" },
+            },
+        ]);
+        const { recent } = await load();
+        expect(recent.map((entry) => entry.inLibrary)).toEqual([true, false]);
     });
 
     it("leaves out hidden releases and disliked artists", async () => {
         mockCalendar.mockResolvedValue([
             calendar("keep", -1),
             calendar("hidden", -1),
-            calendar("disliked", -1, { artistMbid: "loud" }),
+            calendar("disliked", -1, { artistMbid: "LOUD" }),
             calendar("featured", -1),
         ]);
         mockHidden.mockResolvedValue(new Set(["hidden"]));
         mockProfile.mockResolvedValue({ avoidedMbids: new Set(["loud"]) });
-        mockStored.mockResolvedValue([{ rgMbid: "featured" }]);
+        mockStored.mockResolvedValue([
+            {
+                rgMbid: "featured",
+                primaryType: "Album",
+                artistMbids: ["artist-1", "loud"],
+            },
+        ]);
         const names = async () =>
             (await load()).recent.map(({ albumMbid }) => albumMbid);
         expect(await names()).toEqual(["keep"]);

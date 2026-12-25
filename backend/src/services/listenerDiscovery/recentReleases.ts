@@ -114,14 +114,18 @@ async function storeLookup(
                     !release.artistMbids.some((mbid) => newer.includes(mbid)),
             );
             const isListed = { rgMbid: { in: wanted.map((r) => r.rgMbid) } };
-            const isTheirs = {
-                artistMbids: { hasSome: artists },
-                NOT: { artistMbids: { hasSome: newer } },
-            };
+            const isTheirs = { artistMbids: { hasSome: artists } };
             await tx.recentRelease.deleteMany({
-                where: isComplete ? { OR: [isListed, isTheirs] } : isListed,
+                where: {
+                    OR: isComplete ? [isListed, isTheirs] : [isListed],
+                    NOT: { artistMbids: { hasSome: newer } },
+                },
             });
-            await tx.recentRelease.createMany({ data: wanted });
+            // A row that is still there has a newer credit with other artists.
+            await tx.recentRelease.createMany({
+                data: wanted,
+                skipDuplicates: true,
+            });
             await tx.releaseArtistCheck.deleteMany({
                 where: { artistMbid: { in: artists } },
             });
