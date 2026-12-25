@@ -42,7 +42,7 @@ WARNING: Do not feed the hints to Discover Weekly or to any other path that can 
 
 `tastePolicy.ts`, `tasteSelection.ts`, `preferencePlan.ts` and `pickerPages.ts` hold the pure rules. The genre catalog reads the same fields that the genre station matches, so each offered genre selects tracks.
 
-`tasteProfile.ts` answers which artists steer a listener's suggestions. `loadTasteProfile(userId)` weighs plays and likes from every source, dislikes and saved picks per artist, and also returns every artist the listener already knows. The rules are in `tasteProfilePolicy.ts`.
+`tasteProfile.ts` answers which artists steer a listener's suggestions. `loadTasteProfile(userId)` weighs plays and likes from every source, dislikes and saved picks per artist, and also returns every artist the listener already knows. The rules are in `tasteProfilePolicy.ts`. `genreTracks.ts` keeps the random songs that stand for picked genres for one day in Redis, so every page and the worker follow the same artists.
 
 ## Artist suggestions
 
