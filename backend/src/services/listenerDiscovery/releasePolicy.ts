@@ -2,9 +2,9 @@
  * Pure rules for new releases: which MusicBrainz release groups count, how well
  * a release fits a listener, and which ones one day's shelf shows.
  */
-import { createHash } from "node:crypto";
 import { isValidMbid } from "../../utils/musicIds";
 import { isPlainObject } from "../../utils/plainObject";
+import { getSeededRandom } from "../artistSlotAllocation";
 import {
     artistKey,
     type TasteProfile,
@@ -191,10 +191,16 @@ export interface ReleaseDraw {
     size: number;
 }
 
-/** A stable number between 0 and 1 for a seed, without 0 itself. */
+/**
+ * A stable number above 0 and up to 1 for a seed. The mixing steps (the
+ * finalizer of MurmurHash3) spread seeds that differ in the date only.
+ */
 function seededShare(seed: string): number {
-    const digest = createHash("sha256").update(seed).digest();
-    return (digest.readUInt32BE(0) + 1) / 2 ** 32;
+    let bits = getSeededRandom(seed);
+    bits = Math.imul(bits ^ (bits >>> 16), 0x85ebca6b);
+    bits = Math.imul(bits ^ (bits >>> 13), 0xc2b2ae35);
+    bits ^= bits >>> 16;
+    return ((bits >>> 0) + 1) / 2 ** 32;
 }
 
 /**

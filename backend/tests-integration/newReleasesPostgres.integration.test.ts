@@ -498,6 +498,38 @@ function testShelf() {
         expect(await shelf()).toEqual([rg(3)]);
     });
 
+    it("recognizes a peer album with encoded ids and another artist name", async () => {
+        await prisma.federationPeer.create({
+            data: {
+                id: "peer",
+                name: "Peer",
+                direction: "CONSUMER",
+                createdById: "alice",
+                outboundStatus: "ACTIVE",
+            },
+        });
+        const encode = (id: string) =>
+            `federation:peer:${Buffer.from(id).toString("base64url")}`;
+        await seedArtist({
+            id: "of-peer",
+            name: "Spelled Otherwise",
+            mbid: encode(AIR),
+            location: "FEDERATED",
+            peerId: "peer",
+        });
+        await prisma.album.update({
+            where: { id: "of-peer" },
+            data: { rgMbid: encode(rg(1)) },
+        });
+        try {
+            await store(group({ id: rg(1) }), group({ id: rg(2) }));
+            expect(await shelf()).toEqual([rg(2)]);
+        } finally {
+            await prisma.artist.delete({ where: { id: "of-peer" } });
+            await prisma.federationPeer.delete({ where: { id: "peer" } });
+        }
+    });
+
     it("recognizes an untagged album of a renamed artist", async () => {
         await prisma.artist.create({
             data: {

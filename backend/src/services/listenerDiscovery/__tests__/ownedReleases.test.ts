@@ -1,6 +1,6 @@
 const mockAlbums = jest.fn();
 jest.mock("../../../utils/db", () => ({
-    prisma: { album: { findMany: mockAlbums } },
+    prisma: { album: { findMany: mockAlbums }, $queryRaw: async () => [] },
 }));
 
 import { findOwnedReleases } from "../ownedReleases";

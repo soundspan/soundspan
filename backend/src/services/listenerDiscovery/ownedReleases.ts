@@ -96,8 +96,22 @@ const inBothCases = (ids: readonly string[]): string[] => [
     ...new Set(ids.flatMap((id) => [id, id.toUpperCase()])),
 ];
 
+/**
+ * Albums of peers that carry one of the ids in the encoded form, which
+ * `decodeFederationIdentity` reads. Their artist can have another name here.
+ */
+async function findEncodedAlbums(rgMbids: readonly string[]) {
+    const encoded = rgMbids.map((id) => Buffer.from(id).toString("base64url"));
+    const rows = await prisma.$queryRaw<{ id: string }[]>`
+        SELECT id FROM "Album"
+        WHERE "rgMbid" LIKE 'federation:%'
+            AND split_part("rgMbid", ':', 3) = ANY(${encoded}::text[])
+    `;
+    return rows.map(({ id }) => id);
+}
+
 /** Library albums that share an id or an artist with one of the releases. */
-function loadCandidates(
+async function loadCandidates(
     releases: readonly ReleaseIdentity[],
 ): Promise<AlbumRow[]> {
     const rgMbids = inBothCases(releases.map(({ rgMbid }) => rgMbid));
@@ -122,6 +136,7 @@ function loadCandidates(
                     OR: [
                         { rgMbid: { in: rgMbids } },
                         { matchedRgMbid: { in: rgMbids } },
+                        { id: { in: await findEncodedAlbums(rgMbids) } },
                         isUntagged,
                     ],
                 },
