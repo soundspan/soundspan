@@ -30,6 +30,19 @@ export interface CatalogArtist {
     listeners: number | null;
 }
 
+/** An album from an external catalog. */
+export interface CatalogAlbum {
+    provider: CatalogProvider;
+    id: string;
+    title: string;
+    artist: string;
+    image: string | null;
+    /** Release kind in lower case, for example "album", "ep" or "single". */
+    kind: string | null;
+    year: number | null;
+    trackCount: number | null;
+}
+
 /** One page from one catalog. */
 export interface CatalogPage<Row> {
     provider: CatalogProvider;

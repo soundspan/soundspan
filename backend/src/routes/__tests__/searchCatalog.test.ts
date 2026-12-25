@@ -51,6 +51,7 @@ describe("GET /api/search/catalog/:provider", () => {
 
         await search("deezer");
         await search("youtube?type=artists");
+        await search("youtube?type=albums");
         mockYouTubeEnabled.mockResolvedValueOnce(false);
         await search("youtube");
         expect(mockYouTubeLimiter).not.toHaveBeenCalled();

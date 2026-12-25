@@ -10,7 +10,7 @@ export const CATALOG_PROVIDERS = [
 export type CatalogProvider = (typeof CATALOG_PROVIDERS)[number];
 
 /** Result lists that a catalog can return. */
-export const CATALOG_RESULT_TYPES = ["songs", "artists"] as const;
+export const CATALOG_RESULT_TYPES = ["songs", "artists", "albums"] as const;
 
 /** One kind of catalog result. */
 export type CatalogResultType = (typeof CATALOG_RESULT_TYPES)[number];
@@ -41,6 +41,19 @@ export interface CatalogArtist {
     listeners: number | null;
 }
 
+/** An album found in an external catalog. */
+export interface CatalogAlbum {
+    provider: CatalogProvider;
+    id: string;
+    title: string;
+    artist: string;
+    image: string | null;
+    /** Release kind in lower case, for example "album", "ep" or "single". */
+    kind: string | null;
+    year: number | null;
+    trackCount: number | null;
+}
+
 /** A spelling correction that changed the search text. */
 export interface CatalogAlias {
     original: string;
@@ -62,14 +75,14 @@ export interface CatalogPageRequest {
     userId: string;
 }
 
-/** Highest song page that any catalog serves. */
+/** Highest song or album page that any catalog serves. */
 export const MAX_CATALOG_PAGE = 6;
-/** Rows per song page for catalogs with real paging. */
-export const SONG_PAGE_SIZE = 50;
+/** Rows per song or album page for catalogs with real paging. */
+export const CATALOG_PAGE_SIZE = 50;
 /** Artists per search. Artists have a single page. */
 export const ARTIST_LIMIT = 30;
 
 /** Report another page only while the catalog fills its pages. */
 export function hasNextPage(rowCount: number, page: number): boolean {
-    return rowCount >= SONG_PAGE_SIZE && page < MAX_CATALOG_PAGE;
+    return rowCount >= CATALOG_PAGE_SIZE && page < MAX_CATALOG_PAGE;
 }

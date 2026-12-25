@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { prisma } from "../../utils/db";
+import { coalesceInFlightByKey } from "../../utils/singleflight";
 import { readTidalSession, TidalUnavailableError } from "../tidalCredentials";
 import { qualifiedTidalTitle } from "../tidalTitle";
 import { isTidalShared, SHARED_TIDAL_LISTENER } from "../tidalSharing";
@@ -10,15 +11,17 @@ import {
     optionalIsrc,
     optionalText,
     parseRows,
+    releaseKind,
 } from "./parseRows";
 import {
     ARTIST_LIMIT,
+    type CatalogAlbum,
     type CatalogArtist,
     type CatalogPage,
     type CatalogPageRequest,
     type CatalogSong,
     hasNextPage,
-    SONG_PAGE_SIZE,
+    CATALOG_PAGE_SIZE,
 } from "./types";
 
 const tidalId = z.coerce.number().int().positive();
@@ -71,8 +74,30 @@ const artistRow = z
         listeners: null,
     }));
 
+const albumRow = z
+    .object({
+        id: tidalId,
+        title: z.string().trim().min(1),
+        artist: knownArtist,
+        cover: optionalText,
+        type: releaseKind,
+        releaseDate: optionalText,
+        numberOfTracks: optionalCount,
+    })
+    .transform((row): CatalogAlbum => ({
+        provider: "tidal",
+        id: `tidal:${row.id}`,
+        title: row.title,
+        artist: row.artist,
+        image: pictureUrl(row.cover),
+        kind: row.type,
+        year: Number(/^\d{4}/.exec(row.releaseDate ?? "")?.[0]) || null,
+        trackCount: row.numberOfTracks,
+    }));
+
 const searchReply = z.object({
     tracks: z.array(z.unknown()),
+    albums: z.array(z.unknown()),
     artists: z.array(z.unknown()),
 });
 
@@ -127,17 +152,51 @@ export async function tidalAccountKey(listener: string): Promise<string> {
         .slice(0, 32);
 }
 
+/** The session that searches, and the account behind it. */
+export interface TidalSearcher {
+    listener: string;
+    account: string;
+}
+
+const running = new Map<string, Promise<z.infer<typeof searchReply>>>();
+
+/** Load one reply. Search asks for songs and albums at once, and one has both. */
+async function searchPage(
+    { listener, account }: TidalSearcher,
+    { query, page }: CatalogPageRequest,
+    limit = CATALOG_PAGE_SIZE,
+) {
+    const offset = (page - 1) * limit;
+    const key = JSON.stringify([account, query, limit, offset]);
+    return coalesceInFlightByKey(running, key, async () =>
+        searchReply.parse(
+            await tidalStreamingService.search(listener, query, {
+                limit,
+                offset,
+            }),
+        ),
+    );
+}
+
+/** Load one page of TIDAL albums for a session. */
+export async function loadTidalAlbums(
+    searcher: TidalSearcher,
+    request: CatalogPageRequest,
+): Promise<CatalogPage<CatalogAlbum>> {
+    const reply = await searchPage(searcher, request);
+    return {
+        items: parseRows(reply.albums, albumRow),
+        hasMore: hasNextPage(reply.albums.length, request.page),
+    };
+}
+
 /** Load one page of TIDAL songs for a session. */
 export async function loadTidalSongs(
-    listener: string,
-    { query, page }: CatalogPageRequest,
+    searcher: TidalSearcher,
+    request: CatalogPageRequest,
 ): Promise<CatalogPage<CatalogSong>> {
-    const reply = searchReply.parse(
-        await tidalStreamingService.search(listener, query, {
-            limit: SONG_PAGE_SIZE,
-            offset: (page - 1) * SONG_PAGE_SIZE,
-        }),
-    );
+    const { page } = request;
+    const reply = await searchPage(searcher, request);
     return {
         items: parseRows(reply.tracks, songRow),
         hasMore: hasNextPage(reply.tracks.length, page),
@@ -146,14 +205,10 @@ export async function loadTidalSongs(
 
 /** Load the TIDAL artists for a search. */
 export async function loadTidalArtists(
-    listener: string,
-    { query }: CatalogPageRequest,
+    searcher: TidalSearcher,
+    { query, userId }: CatalogPageRequest,
 ): Promise<CatalogPage<CatalogArtist>> {
-    const reply = searchReply.parse(
-        await tidalStreamingService.search(listener, query, {
-            limit: ARTIST_LIMIT,
-            offset: 0,
-        }),
-    );
+    const request = { query, userId, page: 1 };
+    const reply = await searchPage(searcher, request, ARTIST_LIMIT);
     return { items: parseRows(reply.artists, artistRow), hasMore: false };
 }

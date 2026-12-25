@@ -51,6 +51,7 @@ export interface AlbumSearchResult {
     artistName: string;
     year: number | null;
     coverUrl: string | null;
+    primaryType: string;
     rank: number;
     source?: "local" | "federated";
     peer?: SearchPeerResult | null;
@@ -304,7 +305,7 @@ export class SearchService {
             >
         >`
             SELECT a.id, a.title, a."artistId", ar.name AS "artistName",
-                   a.year, a."coverUrl",
+                   a.year, a."coverUrl", a."primaryType",
                    CASE WHEN a."peerId" IS NOT NULL THEN 'federated' END AS source,
                    ${peerSql} AS peer,
                    similarity(a.title, ${query}) AS rank
@@ -354,7 +355,7 @@ export class SearchService {
             const includeEmpty = source !== "peers";
             const results = await prisma.$queryRaw<AlbumSearchResult[]>`
         SELECT * FROM (
-          SELECT DISTINCT ON (id) id, title, "artistId", "artistName", year, "coverUrl", source, peer, rank
+          SELECT DISTINCT ON (id) id, title, "artistId", "artistName", year, "coverUrl", "primaryType", source, peer, rank
           FROM (
             SELECT
               a.id,
@@ -363,6 +364,7 @@ export class SearchService {
               ar.name as "artistName",
               a.year,
               a."coverUrl",
+              a."primaryType",
               CASE WHEN a."peerId" IS NOT NULL THEN 'federated' ELSE 'local' END AS source,
               ${peerSql} AS peer,
               ts_rank(a."searchVector", to_tsquery('english', ${tsquery})) AS rank
@@ -385,6 +387,7 @@ export class SearchService {
               ar.name as "artistName",
               a.year,
               a."coverUrl",
+              a."primaryType",
               CASE WHEN a."peerId" IS NOT NULL THEN 'federated' ELSE 'local' END AS source,
               ${peerSql} AS peer,
               ts_rank(ar."searchVector", to_tsquery('english', ${tsquery})) AS rank

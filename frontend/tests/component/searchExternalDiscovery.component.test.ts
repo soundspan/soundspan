@@ -6,6 +6,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 mock.module("lucide-react", {
     namedExports: {
         Music: () => React.createElement("svg", { "data-icon": "music" }),
+        Download: () => null,
+        Send: () => null,
         Play: () => React.createElement("svg", { "data-icon": "play" }),
     },
 });
@@ -17,6 +19,7 @@ mock.module("next/image", {
 
 mock.module("@/lib/api", {
     namedExports: {
+        hasApiErrorStatus: () => false,
         api: {
             getCoverArtUrl: (url: string) => `/proxied/${url}`,
             getTidalStreamingStatus: async () => ({
@@ -40,6 +43,18 @@ mock.module("@/lib/api", {
 
 mock.module("@/lib/auth-context", {
     namedExports: { useAuth: () => ({ user: { id: "listener" } }) },
+});
+mock.module("@/features/library/hooks/useRemoteTrackAcquisition", {
+    namedExports: {
+        useRemoteTrackAcquisition: () => ({
+            policy: {
+                downloadsEnabled: false,
+                tidalDownloadsEnabled: false,
+                requestsEnabled: false,
+            },
+            acquire: async () => undefined,
+        }),
+    },
 });
 mock.module("@/lib/features-context", {
     namedExports: {
@@ -73,6 +88,7 @@ mock.module("@/components/ui/YouTubeBadge", {
 });
 mock.module("@/components/ui/TrackOverflowMenu", {
     namedExports: {
+        TrackMenuButton: () => null,
         TrackOverflowMenu: () =>
             React.createElement("button", { "aria-haspopup": "menu" }),
     },

@@ -180,13 +180,13 @@ without a linked account, subject to sidecar availability and provider behavior.
 
 ## Search catalogs
 
-Search looks for songs and artists outside the library in up to four catalogs at the same time:
+Search looks for songs, artists and albums outside the library in up to four catalogs at the same time:
 
-| Catalog       | Finds          | Works when                                                                  | Songs per search |
+| Catalog       | Finds          | Works when                                                                  | Songs or albums per search |
 | ------------- | -------------- | --------------------------------------------------------------------------- | ---------------- |
-| Deezer        | Songs, artists | Always. It needs no account or key                                          | Up to 300        |
+| Deezer        | Songs, artists, albums | Always. It needs no account or key                                          | Up to 300        |
 | Last.fm       | Songs, artists | A Last.fm API key is set. It also corrects the spelling of artist names     | Up to 300        |
-| TIDAL         | Songs, artists | TIDAL is enabled and the user has a linked account or uses the [shared one](#share-one-tidal-account) | Up to 300        |
+| TIDAL         | Songs, artists, albums | TIDAL is enabled and the user has a linked account or uses the [shared one](#share-one-tidal-account) | Up to 300        |
 | YouTube Music | Songs          | YouTube Music is enabled                                                    | Up to 100        |
 
 > **Privacy:** soundspan sends the search text to each of these catalogs. Deezer receives it on every server.
@@ -195,6 +195,8 @@ Search looks for songs and artists outside the library in up to four catalogs at
 - Results are cached for 15 minutes. Failures are not cached. TIDAL results are cached per TIDAL account, because accounts can see different catalogs. At most 20 searches run at once per catalog.
 - The admin setting **Playback Sources** decides which service plays a song that both TIDAL and YouTube Music have.
 - A song that only Deezer or Last.fm found is matched to TIDAL and YouTube Music by artist, title, length and ISRC when it appears on screen. A song that only your second streaming service listed is matched to the first one in the same way.
+
+Opening, downloading or requesting an album from another catalog needs its MusicBrainz release group. soundspan looks it up on the click, and accepts only a match of both artist and title that leaves no doubt. An album with exactly the same title comes first. Only when there is none, edition labels such as `(Deluxe Edition)` are ignored. MusicBrainz allows one request per second, so a lookup can take a few seconds. API clients can use `GET /api/metadata/album-match`, and send the full title with its edition label.
 
 API clients can read one catalog at a time with `GET /api/search/catalog/{provider}`. `GET /api/search/discover` returns Last.fm and podcast results in one reply.
 

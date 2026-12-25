@@ -1,27 +1,16 @@
 import { useMemo } from "react";
-import { useInfiniteQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import type { CatalogProvider } from "@/lib/api/catalogSearch";
 import { queryKeys } from "@/lib/queryKeys";
 import { mergeCatalogSongs } from "../catalogMerge";
 import type { DiscoverResult } from "../types";
-import {
-    catalogFreshness,
-    stampArrival,
-    useSettledArrivals,
-} from "./useCatalogArrivals";
+import { type CatalogPages, describePages } from "./catalogPages";
+import { useSettledArrivals } from "./useCatalogArrivals";
+import { useProviderPages } from "./useProviderPages";
 
 /** Songs from every catalog, merged and loaded page by page. */
-export interface CatalogSongs {
+export interface CatalogSongs extends CatalogPages {
     songs: DiscoverResult[];
-    /** True while the first answers wait for others to rank with them. */
-    isHolding: boolean;
-    /** True until every catalog has answered or failed for the first page. */
-    isSearching: boolean;
-    hasMore: boolean;
-    isLoadingMore: boolean;
-    loadMore: () => void;
-    failedProviders: CatalogProvider[];
 }
 
 function useProviderSongs(
@@ -29,20 +18,11 @@ function useProviderSongs(
     query: string,
     enabled: boolean,
 ) {
-    return useInfiniteQuery({
-        queryKey: queryKeys.catalogSongs(provider, query),
-        queryFn: ({ pageParam, signal }) =>
-            stampArrival(
-                api.searchCatalogSongs(provider, query, pageParam, signal),
-                pageParam,
-            ),
-        initialPageParam: 1,
-        getNextPageParam: (last, _pages, page) =>
-            last.hasMore ? page + 1 : undefined,
+    return useProviderPages(
+        queryKeys.catalogSongs(provider, query),
+        (page, signal) => api.searchCatalogSongs(provider, query, page, signal),
         enabled,
-        staleTime: ({ state }) => catalogFreshness(state.data?.pages[0]),
-        refetchOnReconnect: false,
-    });
+    );
 }
 
 /** Search every song catalog at once and show each one as it answers. */
@@ -51,9 +31,6 @@ export function useCatalogSongs(query: string, enabled: boolean): CatalogSongs {
     const tidal = useProviderSongs("tidal", query, enabled);
     const youtube = useProviderSongs("youtube", query, enabled);
     const lastfm = useProviderSongs("lastfm", query, enabled);
-    const searches = { deezer, tidal, youtube, lastfm };
-    const all = Object.values(searches);
-    const isSearching = all.some((search) => search.isLoading);
 
     // A disabled query keeps its cached pages, which must not show elsewhere.
     const arrivals = useMemo(
@@ -65,36 +42,16 @@ export function useCatalogSongs(query: string, enabled: boolean): CatalogSongs {
                 : [],
         [enabled, deezer.data, tidal.data, youtube.data, lastfm.data],
     );
-    const { settled, isHolding } = useSettledArrivals(arrivals, isSearching);
+    const { settled, isHolding } = useSettledArrivals(
+        arrivals,
+        [deezer, tidal, youtube, lastfm].some((search) => search.isLoading),
+    );
     const songs = useMemo(
         () => mergeCatalogSongs(settled, query),
         [settled, query],
     );
-
-    // The default single retry stays on. It joins the load that is still running
-    // on the server, so an answer just after the time limit still counts.
-    // A failed page ends that catalog. Asking again on each scroll check would
-    // repeat the failure without end.
-    const unfinished = all.filter(
-        (search) => search.hasNextPage && !search.isError,
-    );
-    const loadMore = () => {
-        // The first page is not on screen yet, so its end is not either.
-        if (isHolding) return;
-        for (const search of unfinished)
-            if (!search.isFetching)
-                void search.fetchNextPage({ cancelRefetch: false });
-    };
-
     return {
         songs,
-        isHolding,
-        isSearching,
-        hasMore: unfinished.length > 0,
-        isLoadingMore: all.some((search) => search.isFetchingNextPage),
-        loadMore,
-        failedProviders: (
-            Object.keys(searches) as (keyof typeof searches)[]
-        ).filter((provider) => searches[provider].isError),
+        ...describePages({ deezer, tidal, youtube, lastfm }, isHolding),
     };
 }

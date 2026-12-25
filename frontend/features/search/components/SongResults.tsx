@@ -1,6 +1,6 @@
 import type { useRemoteTrackAcquisition } from "@/features/library/hooks/useRemoteTrackAcquisition";
 import type { selectSearchSongGroups } from "../searchSongGroups";
-import type { CatalogSongs as CatalogSongPages } from "../hooks/useCatalogSongs";
+import type { CatalogPages } from "../hooks/catalogPages";
 import { CatalogSongs, PREVIEW_ROWS } from "./CatalogSongs";
 import { LibraryTracksList } from "./LibraryTracksList";
 import { ShowAllLink } from "./ShowAllLink";
@@ -14,7 +14,7 @@ import { StreamingLikesList } from "./StreamingLikesList";
  */
 export function offersCatalogSongs(
     songCount: number,
-    pages: Omit<CatalogSongPages, "songs">,
+    pages: CatalogPages,
     { showDiscover, showAll }: { showDiscover: boolean; showAll: boolean },
 ): boolean {
     if (songCount > 0) return true;
@@ -27,7 +27,7 @@ export function offersCatalogSongs(
 
 interface SongResultsProps {
     groups: ReturnType<typeof selectSearchSongGroups>;
-    catalogPages: Omit<CatalogSongPages, "songs">;
+    catalogPages: CatalogPages;
     acquisition: ReturnType<typeof useRemoteTrackAcquisition>;
     showLibrary: boolean;
     showDiscover: boolean;

@@ -96,6 +96,19 @@ describeWithPostgres("search relevance PostgreSQL behavior", () => {
         expect(results[0]?.rank).toBeGreaterThan(0);
     });
 
+    it.each([
+        ["full text", "pablo"],
+        ["the artist name", "radiohead"],
+        ["the typo fallback", "pabo hony"],
+    ])(
+        "returns the release kind of an album found by %s",
+        async (_by, query) => {
+            const [album] = await searchService.searchAlbums({ query });
+
+            expect(album).toMatchObject({ id: ALBUM_ID, primaryType: "Album" });
+        },
+    );
+
     it("orders fallback matches by similarity before title", async () => {
         const results = await searchService.searchTracks({ query: "AC/DC" });
 

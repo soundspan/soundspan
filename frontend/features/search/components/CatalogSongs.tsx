@@ -1,4 +1,4 @@
-import type { CatalogSongs as CatalogSongPages } from "../hooks/useCatalogSongs";
+import type { CatalogPages } from "../hooks/catalogPages";
 import { useLoadMoreOnScroll } from "../hooks/useLoadMoreOnScroll";
 import type { DiscoverResult } from "../types";
 import { CatalogStatus } from "./CatalogStatus";
@@ -10,7 +10,7 @@ export const PREVIEW_ROWS = 10;
 interface CatalogSongsProps {
     /** Songs to show, without those that the library already lists. */
     songs: DiscoverResult[];
-    pages: Omit<CatalogSongPages, "songs">;
+    pages: CatalogPages;
     /** Show every song and load more on scroll, instead of a preview. */
     showAll: boolean;
 }

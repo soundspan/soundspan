@@ -5,15 +5,22 @@ import { withinBudget } from "../../utils/withTimeout";
 import { lastFmService } from "../lastfm";
 import { normalizeCacheQuery } from "../search";
 import { isYtMusicEnabled } from "../youtubeMusicCredentials";
-import { loadDeezerArtists, loadDeezerSongs } from "./deezerCatalog";
+import {
+    loadDeezerAlbums,
+    loadDeezerArtists,
+    loadDeezerSongs,
+} from "./deezerCatalog";
 import { loadLastFmArtists, loadLastFmSongs } from "./lastFmCatalog";
 import {
+    loadTidalAlbums,
     loadTidalArtists,
     loadTidalSongs,
     tidalAccountKey,
+    type TidalSearcher,
     withTidalListener,
 } from "./tidalCatalog";
 import type {
+    CatalogAlbum,
     CatalogArtist,
     CatalogPage,
     CatalogPageRequest,
@@ -34,7 +41,12 @@ const LATER_PAGE_MS = 10_000;
 // the queue that a burst of different searches can build behind one provider.
 const MAX_LOADS_PER_PROVIDER = 20;
 
-type Page = CatalogPage<CatalogSong> | CatalogPage<CatalogArtist>;
+type Page =
+    | CatalogPage<CatalogSong>
+    | CatalogPage<CatalogArtist>
+    | CatalogPage<CatalogAlbum>;
+
+const NO_RESULTS: Page = { items: [], hasMore: false };
 
 /** One catalog lookup for one listener. */
 export interface CatalogSearchRequest extends CatalogPageRequest {
@@ -106,6 +118,7 @@ async function searchLastFm(
     request: CatalogSearchRequest,
 ): Promise<Page | null> {
     if (!(await lastFmService.isConfigured())) return null;
+    if (request.type === "albums") return NO_RESULTS;
     const page = await loadCached(cacheKey(request, "all"), () =>
         request.type === "songs"
             ? loadLastFmSongs(request)
@@ -117,33 +130,53 @@ async function searchLastFm(
         : page;
 }
 
+function loadDeezer(request: CatalogSearchRequest): Promise<Page> {
+    switch (request.type) {
+        case "songs":
+            return loadDeezerSongs(request);
+        case "artists":
+            return loadDeezerArtists(request);
+        case "albums":
+            return loadDeezerAlbums(request);
+    }
+}
+
 async function searchDeezer(
     request: CatalogSearchRequest,
 ): Promise<Page | null> {
-    return loadCached(cacheKey(request, "all"), () =>
-        request.type === "songs"
-            ? loadDeezerSongs(request)
-            : loadDeezerArtists(request),
-    );
+    return loadCached(cacheKey(request, "all"), () => loadDeezer(request));
+}
+
+function loadTidal(
+    searcher: TidalSearcher,
+    request: CatalogSearchRequest,
+): Promise<Page> {
+    switch (request.type) {
+        case "songs":
+            return loadTidalSongs(searcher, request);
+        case "artists":
+            return loadTidalArtists(searcher, request);
+        case "albums":
+            return loadTidalAlbums(searcher, request);
+    }
 }
 
 async function searchTidal(
     request: CatalogSearchRequest,
 ): Promise<Page | null> {
-    return withTidalListener(request.userId, async (listener) =>
-        loadCached(cacheKey(request, await tidalAccountKey(listener)), () =>
-            request.type === "songs"
-                ? loadTidalSongs(listener, request)
-                : loadTidalArtists(listener, request),
-        ),
-    );
+    return withTidalListener(request.userId, async (listener) => {
+        const account = await tidalAccountKey(listener);
+        return loadCached(cacheKey(request, account), () =>
+            loadTidal({ listener, account }, request),
+        );
+    });
 }
 
 async function searchYouTube(
     request: CatalogSearchRequest,
 ): Promise<Page | null> {
     if (!(await isYtMusicEnabled())) return null;
-    if (request.type !== "songs") return { items: [], hasMore: false };
+    if (request.type !== "songs") return NO_RESULTS;
     return loadCached(cacheKey(request, "all"), () =>
         loadYouTubeSongs(request),
     );

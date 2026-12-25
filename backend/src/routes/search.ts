@@ -187,6 +187,7 @@ function transformSearchResults(serviceResults: SearchResults) {
             artistId: album.artistId,
             year: album.year,
             coverUrl: album.coverUrl,
+            primaryType: album.primaryType,
             source: album.source,
             peer: album.peer,
             artist: {

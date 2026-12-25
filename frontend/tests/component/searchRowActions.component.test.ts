@@ -20,6 +20,7 @@ const state = {
     youtubeAvailable: false,
     tidalAnswer: Promise.resolve() as Promise<void>,
     youtubeTitles: [] as string[],
+    downloadsEnabled: false,
     youtubeAnswer: Promise.resolve() as Promise<void>,
     serviceOrder: ["tidal", "ytmusic"],
     matchRequests: [] as string[],
@@ -39,6 +40,8 @@ const state = {
 mock.module("lucide-react", {
     namedExports: {
         ChevronRight: trackOverflowIcon,
+        Download: trackOverflowIcon,
+        Send: trackOverflowIcon,
         Play: trackOverflowIcon,
         Pause: trackOverflowIcon,
         Music: trackOverflowIcon,
@@ -80,6 +83,7 @@ mock.module("@/lib/audio-playback-context", {
 
 mock.module("@/lib/api", {
     namedExports: {
+        hasApiErrorStatus: () => false,
         api: {
             getCoverArtUrl: (url: string) => url,
             addTrackToPlaylist: async () => undefined,
@@ -128,6 +132,18 @@ mock.module("@/lib/api", {
 
 mock.module("@/lib/auth-context", {
     namedExports: { useAuth: () => ({ user: { id: state.userId } }) },
+});
+mock.module("@/features/library/hooks/useRemoteTrackAcquisition", {
+    namedExports: {
+        useRemoteTrackAcquisition: () => ({
+            policy: {
+                downloadsEnabled: state.downloadsEnabled,
+                tidalDownloadsEnabled: false,
+                requestsEnabled: false,
+            },
+            acquire: async () => undefined,
+        }),
+    },
 });
 mock.module("@/lib/features-context", {
     namedExports: {
@@ -227,6 +243,7 @@ beforeEach(() => {
     state.youtubeAvailable = false;
     state.tidalAnswer = Promise.resolve();
     state.youtubeTitles.length = 0;
+    state.downloadsEnabled = false;
     state.youtubeAnswer = Promise.resolve();
 });
 
@@ -944,6 +961,46 @@ test("discover rows always carry an overflow menu trigger", async () => {
     // The server can share only library songs.
     await React.act(async () => trigger.click());
     assert.doesNotMatch(document.body.textContent ?? "", /Share/);
+    unmount();
+});
+
+test("a late match does not move the download items of an open menu", async () => {
+    state.downloadsEnabled = true;
+    let answer = () => {};
+    state.tidalAnswer = new Promise((resolve) => (answer = resolve));
+    state.tidalMatches = [
+        { id: 81, title: "Late Match", artist: "Artist", duration: 1 },
+    ];
+    const { DiscoverTracksList } =
+        await import("../../features/search/components/DiscoverTracksList");
+    const { container, unmount } = await render(
+        React.createElement(DiscoverTracksList, {
+            tracks: [
+                {
+                    type: "track" as const,
+                    name: "Late Match",
+                    artist: "Artist",
+                    album: "Record",
+                },
+            ],
+        }),
+    );
+    await React.act(async () =>
+        container.querySelector<HTMLElement>('[aria-haspopup="menu"]')!.click(),
+    );
+    const items = () =>
+        [...container.querySelectorAll('[role="menu"] button')].map(
+            (item) => item.textContent,
+        );
+    const [first] = items();
+    assert.match(first ?? "", /album/i);
+
+    await React.act(async () => {
+        answer();
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    });
+    assert.ok(items().includes("Play next"));
+    assert.equal(items()[0], first);
     unmount();
 });
 

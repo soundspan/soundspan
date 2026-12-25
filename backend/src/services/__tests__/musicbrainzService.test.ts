@@ -200,6 +200,32 @@ describe("musicBrainzService", () => {
         );
     });
 
+    it("asks for a recording inside one release group", async () => {
+        const recordings = [{ title: "Hurt Me" }, { title: "Hurt" }];
+        mockHttpGet.mockResolvedValue({ data: { recordings } });
+
+        for (const [title, phrases] of [
+            ["Hurt", '"Hurt"'],
+            ["Hurt - 2011 Remaster", '"Hurt"'],
+            ["Hurt - Live", '"Hurt" OR "Hurt Live"'],
+            [
+                "You (Drive Me) Crazy - 2011 Remaster",
+                '"You Crazy" OR "You Drive Me Crazy"',
+            ],
+        ]) {
+            await expect(
+                musicBrainzService.searchRecordingsInGroup("rg-1", title),
+            ).resolves.toEqual(recordings);
+            expect(mockHttpGet).toHaveBeenLastCalledWith("/recording", {
+                params: {
+                    query: `recording:(${phrases}) AND rgid:rg-1 AND video:false`,
+                    limit: 25,
+                    fmt: "json",
+                },
+            });
+        }
+    });
+
     it("rethrows strict release-group search failures without caching a fallback", async () => {
         const error = new Error("MusicBrainz unavailable");
         mockRateLimiterExecute.mockRejectedValueOnce(error);

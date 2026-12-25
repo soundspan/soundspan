@@ -38,8 +38,8 @@ const catalogRequest = z.object({
  * search that never asks YouTube Music does not count.
  */
 async function limitYouTube(req: Request, res: Response, next: NextFunction) {
-    if (req.params.provider !== "youtube" || req.query.type === "artists")
-        return next();
+    const { type = "songs" } = req.query;
+    if (req.params.provider !== "youtube" || type !== "songs") return next();
     // The search itself reports settings that cannot be read.
     const isEnabled = await isYtMusicEnabled().catch(() => true);
     return isEnabled ? ytMusicSearchLimiter(req, res, next) : next();
@@ -63,8 +63,8 @@ function sendCatalogFailure(res: Response, provider: string, error: unknown) {
  *   get:
  *     summary: Search one external music catalog
  *     description: >-
- *       Returns one page of songs, or the matching artists that are not in the
- *       library. Call it once per provider to show each catalog as it answers.
+ *       Returns one page of songs or albums, or the matching artists that are
+ *       not in the library. Call it once per provider to show each catalog as it answers.
  *       Last.fm needs an API key, TIDAL needs a session for the user or the
  *       shared account, and YouTube Music needs the integration to be enabled.
  *       `available` is false when the user cannot use the provider.
@@ -73,7 +73,7 @@ function sendCatalogFailure(res: Response, provider: string, error: unknown) {
  *     parameters:
  *       - { in: path, name: provider, required: true, schema: { type: string, enum: [lastfm, deezer, tidal, youtube] } }
  *       - { in: query, name: q, required: true, schema: { type: string, minLength: 1, maxLength: 200 } }
- *       - { in: query, name: type, schema: { type: string, enum: [songs, artists], default: songs } }
+ *       - { in: query, name: type, schema: { type: string, enum: [songs, artists, albums], default: songs } }
  *       - { in: query, name: page, schema: { type: integer, minimum: 1, maximum: 6, default: 1 } }
  *     responses:
  *       200:
@@ -103,13 +103,16 @@ function sendCatalogFailure(res: Response, provider: string, error: unknown) {
  *                     properties:
  *                       provider: { type: string }
  *                       id: { type: string }
- *                       title: { type: string, description: Songs only }
- *                       artist: { type: string, description: Songs only }
+ *                       title: { type: string, description: Songs and albums }
+ *                       artist: { type: string, description: Songs and albums }
  *                       album: { type: string, nullable: true, description: Songs only }
  *                       durationSec: { type: number, nullable: true, description: Songs only }
  *                       isrc: { type: string, nullable: true, description: Songs only }
  *                       tidalTrackId: { type: integer, description: TIDAL songs only }
  *                       youtubeVideoId: { type: string, description: YouTube Music songs only }
+ *                       kind: { type: string, nullable: true, description: Albums only }
+ *                       year: { type: integer, nullable: true, description: Albums only }
+ *                       trackCount: { type: integer, nullable: true, description: Albums only }
  *                       name: { type: string, description: Artists only }
  *                       image: { type: string, nullable: true }
  *                       mbid: { type: string, nullable: true }

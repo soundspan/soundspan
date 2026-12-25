@@ -1,9 +1,11 @@
 import { foldText } from "@soundspan/media-metadata-contract";
 import type {
+    CatalogAlbum,
     CatalogArtist,
     CatalogProvider,
     CatalogSong,
 } from "@/lib/api/catalogSearch";
+import { releaseKey } from "./albumIdentity";
 import { toSongFacts } from "./songDedup";
 import { SongIndex } from "./songIdentity";
 import type { DiscoverResult } from "./types";
@@ -70,19 +72,30 @@ export function groupArrivals<Row>(
     return groups;
 }
 
-interface MergeRules<Row> {
-    toResult(row: Row): DiscoverResult;
-    isExact(result: DiscoverResult): boolean;
+interface MergeRules<Row, Result> {
+    toResult(row: Row): Result;
+    isExact(result: Result): boolean;
+    /**
+     * Fill the facts that a row still lacks. Facts that it has never change.
+     * Steps count the groups of answers that the page shows one after the other.
+     */
+    enrich(target: Result, extra: Result, step: number): void;
+    /** Runs once for each row, before it is shown. */
+    onRanked?(row: Result, step: number): void;
     createIndex(): {
-        find(result: DiscoverResult): DiscoverResult | undefined;
-        add(result: DiscoverResult): void;
+        find(result: Result): Result | undefined;
+        add(result: Result): void;
         /** Take in the facts that a listed row gained. */
-        learn?(result: DiscoverResult): void;
+        learn?(result: Result): void;
     };
 }
 
-/** Fill the facts that a row still lacks. Facts that it has never change. */
-function enrich(target: DiscoverResult, extra: DiscoverResult): void {
+function enrichDiscovery(
+    target: DiscoverResult,
+    extra: DiscoverResult,
+    step: number,
+): void {
+    if (!target.durationSec && extra.durationSec) target.lengthStep = step;
     target.mbid ||= extra.mbid;
     target.image ||= extra.image;
     target.album ||= extra.album;
@@ -107,24 +120,22 @@ function copiesOf(song: CatalogSong): DiscoverResult["copies"] {
  * and then rows that ranked high or that several providers found. A later group
  * only adds facts to shown rows and appends rows below them.
  */
-function mergeArrivals<Row>(
+function mergeArrivals<Row, Result>(
     arrivals: readonly CatalogArrival<Row>[],
-    rules: MergeRules<Row>,
-): DiscoverResult[] {
+    rules: MergeRules<Row, Result>,
+): Result[] {
     const index = rules.createIndex();
-    const merged: DiscoverResult[] = [];
+    const merged: Result[] = [];
     groupArrivals(arrivals).forEach((group, step) => {
-        const scores = new Map<DiscoverResult, number>();
-        const exact = new Set<DiscoverResult>();
+        const scores = new Map<Result, number>();
+        const exact = new Set<Result>();
         for (const { items } of group.arrivals) {
-            const listed = new Set<DiscoverResult>();
+            const listed = new Set<Result>();
             items.forEach((item, rank) => {
                 const found = rules.toResult(item);
                 const known = index.find(found);
                 if (known) {
-                    if (!known.durationSec && found.durationSec)
-                        known.lengthStep = step;
-                    enrich(known, found);
+                    rules.enrich(known, found, step);
                     index.learn?.(known);
                 } else index.add(found);
                 const row = known ?? found;
@@ -139,20 +150,16 @@ function mergeArrivals<Row>(
             });
         }
         const ranked = rankGroup(scores, exact);
-        for (const row of ranked)
-            if (row.type === "track") {
-                row.step = step;
-                row.firstFacts = toSongFacts(row);
-            }
+        ranked.forEach((row) => rules.onRanked?.(row, step));
         merged.push(...ranked);
     });
     return merged;
 }
 
-function rankGroup(
-    scores: Map<DiscoverResult, number>,
-    exact: ReadonlySet<DiscoverResult>,
-): DiscoverResult[] {
+function rankGroup<Result>(
+    scores: Map<Result, number>,
+    exact: ReadonlySet<Result>,
+): Result[] {
     return [...scores]
         .map(([row, score]) => ({ row, score, exact: exact.has(row) ? 1 : 0 }))
         .sort((a, b) => b.exact - a.exact || b.score - a.score)
@@ -165,6 +172,15 @@ function createSongIndex() {
         find: (result: DiscoverResult) => songs.find(toSongFacts(result)),
         add: (result: DiscoverResult) => songs.add(result),
         learn: (result: DiscoverResult) => songs.learn(result),
+    };
+}
+
+/** Find rows by one text key. */
+function createKeyIndex<Result>(keyOf: (result: Result) => string) {
+    const rows = new Map<string, Result>();
+    return {
+        find: (result: Result) => rows.get(keyOf(result)),
+        add: (result: Result) => void rows.set(keyOf(result), result),
     };
 }
 
@@ -191,6 +207,11 @@ export function mergeCatalogSongs(
             [name, artist, artist + name, name + artist].some(
                 (text) => foldText(text) === wanted,
             ),
+        enrich: enrichDiscovery,
+        onRanked: (row, step) => {
+            row.step = step;
+            row.firstFacts = toSongFacts(row);
+        },
         createIndex: createSongIndex,
     });
 }
@@ -210,12 +231,34 @@ export function mergeCatalogArtists(
             listeners: artist.listeners ?? undefined,
         }),
         isExact: ({ name }) => foldText(name) === wanted,
-        createIndex: () => {
-            const byName = new Map<string, DiscoverResult>();
-            return {
-                find: ({ name }) => byName.get(foldText(name)),
-                add: (result) => void byName.set(foldText(result.name), result),
-            };
+        enrich: enrichDiscovery,
+        createIndex: () => createKeyIndex(({ name }) => foldText(name)),
+    });
+}
+
+/** An album from outside the library. */
+export type ExternalAlbum = Omit<CatalogAlbum, "provider">;
+
+/** Merge album pages from every catalog for one search. */
+export function mergeCatalogAlbums(
+    arrivals: readonly CatalogArrival<CatalogAlbum>[],
+    query: string,
+): ExternalAlbum[] {
+    const wanted = foldText(query);
+    return mergeArrivals<CatalogAlbum, ExternalAlbum>(arrivals, {
+        toResult: ({ provider: _provider, ...album }) => album,
+        isExact: ({ title, artist }) =>
+            [title, artist, artist + title, title + artist].some(
+                (text) => foldText(text) === wanted,
+            ),
+        enrich: (album, extra) => {
+            album.image ??= extra.image;
+            album.kind ??= extra.kind;
+            // Another edition has its own year and its own songs.
+            if (foldText(album.title) !== foldText(extra.title)) return;
+            album.year ??= extra.year;
+            album.trackCount ??= extra.trackCount;
         },
+        createIndex: () => createKeyIndex<ExternalAlbum>(releaseKey),
     });
 }

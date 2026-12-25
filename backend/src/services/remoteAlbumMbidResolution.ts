@@ -212,6 +212,30 @@ function creditArtistNameMatches(
     });
 }
 
+/**
+ * Compare every main artist of a release, so that a solo artist does not match a
+ * joint album. Catalogs join artists as "A & B" and leave guests out.
+ */
+function mainCreditMatches(
+    credits: readonly MusicBrainzArtistCredit[],
+    artistName: string,
+): boolean {
+    const beforeGuests = credits.findIndex(({ joinphrase }) =>
+        /\b(?:feat|ft|featuring)\b/i.test(joinphrase ?? ""),
+    );
+    const main =
+        beforeGuests < 0 ? credits : credits.slice(0, beforeGuests + 1);
+    // An artist can be credited under another name than their usual one.
+    const spellings = [
+        main.map(({ artist, name }) => artist?.name ?? name ?? ""),
+        main.map(({ artist, name }) => name ?? artist?.name ?? ""),
+    ];
+    const wanted = normalizeForExactKey(artistName);
+    return spellings.some(
+        (names) => normalizeForExactKey(names.join(" & ")) === wanted,
+    );
+}
+
 function numericScore(value: unknown): number | undefined {
     if (value === undefined) return undefined;
     if (typeof value === "number" || typeof value === "string") {
@@ -237,28 +261,50 @@ function mapReleaseGroup(
     };
 }
 
-async function searchMusicBrainzMatch(
-    album: RemoteAlbumCandidate,
-    artistMbid: string | null,
-    allowSingle: boolean,
-): Promise<RemoteAlbumMbidMatch | null> {
+/** Report whether a MusicBrainz entry names this artist, alone or with others. */
+export function isCreditedTo(
+    entry: unknown,
+    artistName: string,
+): entry is Record<string, unknown> {
+    const credits = isRecord(entry) ? entry["artist-credit"] : null;
+    return (
+        Array.isArray(credits) &&
+        credits.every(isValidArtistCredit) &&
+        (creditArtistNameMatches(credits, artistName) ||
+            mainCreditMatches(credits, artistName))
+    );
+}
+
+/** Search MusicBrainz for release groups of an album. Request failures propagate. */
+export async function searchReleaseGroupCandidates(
+    title: string,
+    artist: { name: string; mbid: string | null },
+    { wholeCredit = false } = {},
+): Promise<RemoteAlbumMbidCandidate[]> {
     const rawGroups: unknown = await musicBrainzService.searchReleaseGroups(
-        album.title,
-        album.artist.name,
+        title,
+        artist.name,
         SEARCH_RESULT_LIMIT,
         { strict: true },
     );
     const groups = parseSearchReleaseGroups(rawGroups);
-    const candidates = groups.map((group) => {
-        const artistMatches = artistMbid
-            ? creditArtistIdMatches(group["artist-credit"], artistMbid)
-            : creditArtistNameMatches(
-                  group["artist-credit"],
-                  album.artist.name,
-              );
+    return groups.map((group) => {
+        const artistMatches = artist.mbid
+            ? creditArtistIdMatches(group["artist-credit"], artist.mbid)
+            : wholeCredit
+              ? mainCreditMatches(group["artist-credit"], artist.name)
+              : creditArtistNameMatches(group["artist-credit"], artist.name);
         return mapReleaseGroup(group, artistMatches, true);
     });
-    return pickRemoteAlbumMbidMatch(album.title, candidates, { allowSingle });
+}
+
+async function searchMusicBrainzMatch(
+    title: string,
+    artist: { name: string; mbid: string | null },
+    allowSingle: boolean,
+): Promise<RemoteAlbumMbidMatch | null> {
+    const candidates = await searchReleaseGroupCandidates(title, artist);
+    return pickRemoteAlbumMbidMatch(title, candidates, { allowSingle });
 }
 
 function browseCandidates(
@@ -289,7 +335,11 @@ async function browseMusicBrainzMatch(
         100,
     );
     if (groups.length >= 100) {
-        return searchMusicBrainzMatch(album, artistMbid, allowSingle);
+        return searchMusicBrainzMatch(
+            album.title,
+            { name: album.artist.name, mbid: artistMbid },
+            allowSingle,
+        );
     }
     return pickRemoteAlbumMbidMatch(
         album.title,
@@ -316,7 +366,11 @@ function findMusicBrainzMatch(
     const allowSingle = allowsSingleMatch(album);
     return artistMbid !== null && isRealArtistMbid(artistMbid)
         ? browseMusicBrainzMatch(album, artistMbid, allowSingle)
-        : searchMusicBrainzMatch(album, null, allowSingle);
+        : searchMusicBrainzMatch(
+              album.title,
+              { name: album.artist.name, mbid: null },
+              allowSingle,
+          );
 }
 
 function isVariousArtists(album: RemoteAlbumCandidate): boolean {

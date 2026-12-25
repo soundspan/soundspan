@@ -101,6 +101,7 @@ function tidalReply(count: number) {
             isrc: null,
             thumbnailUrl: null,
         })),
+        albums: [],
         artists: [
             { id: 5, name: "Artist", picture: "aa-bb" },
             { id: 6, name: "Unknown", picture: null },
@@ -302,6 +303,7 @@ describe("TIDAL", () => {
         const [track] = tidalReply(1).tracks;
         mockTidalSearch.mockResolvedValueOnce({
             artists: [],
+            albums: [],
             tracks: [
                 { ...track, version: "Remix" },
                 { ...track, id: 2, title: "Song (Live)", version: "Live" },
@@ -419,6 +421,83 @@ describe("YouTube Music", () => {
     });
 });
 
+describe("albums", () => {
+    it("reads Deezer albums page by page", async () => {
+        mockDeezerSearch.mockResolvedValueOnce([
+            {
+                id: 9,
+                title: "Record",
+                artist: { name: "Artist" },
+                cover_medium: "https://img/a.jpg",
+                record_type: "EP",
+                nb_tracks: 4,
+            },
+        ]);
+
+        const page = await searchCatalog(
+            request("deezer", { type: "albums", page: 2 }),
+        );
+
+        expect(mockDeezerSearch).toHaveBeenCalledWith("album", "Song", {
+            limit: 50,
+            index: 50,
+        });
+        expect(page?.items).toEqual([
+            {
+                provider: "deezer",
+                id: "deezer:9",
+                title: "Record",
+                artist: "Artist",
+                image: "https://img/a.jpg",
+                kind: "ep",
+                year: null,
+                trackCount: 4,
+            },
+        ]);
+    });
+
+    it("maps TIDAL albums", async () => {
+        mockTidalSearch.mockResolvedValueOnce({
+            ...tidalReply(0),
+            albums: [
+                {
+                    id: 3,
+                    title: "Record",
+                    artist: "Artist",
+                    cover: "aa-bb",
+                    type: "ALBUM",
+                    releaseDate: "1997-05-21",
+                    numberOfTracks: 12,
+                },
+            ],
+        });
+
+        const page = await searchCatalog(request("tidal", { type: "albums" }));
+
+        expect(page?.items).toEqual([
+            {
+                provider: "tidal",
+                id: "tidal:3",
+                title: "Record",
+                artist: "Artist",
+                image: "https://resources.tidal.com/images/aa/bb/320x320.jpg",
+                kind: "album",
+                year: 1997,
+                trackCount: 12,
+            },
+        ]);
+    });
+
+    it.each(["lastfm", "youtube"] as const)(
+        "has no album results from %s",
+        async (provider) => {
+            await expect(
+                searchCatalog(request(provider, { type: "albums" })),
+            ).resolves.toEqual({ items: [], hasMore: false });
+        },
+    );
+});
+
 describe("caching and time limits", () => {
     it("reuses a cached page", async () => {
         mockDeezerSearch.mockResolvedValue([deezerRow(1)]);
@@ -453,6 +532,24 @@ describe("caching and time limits", () => {
         ]);
 
         expect(mockDeezerSearch).toHaveBeenCalledTimes(1);
+    });
+
+    it("asks TIDAL once for the songs and the albums of a search", async () => {
+        mockTidalSearch.mockResolvedValue({ ...tidalReply(1), albums: [] });
+
+        const [songs, albums] = await Promise.all([
+            searchCatalog(request("tidal")),
+            searchCatalog(request("tidal", { type: "albums" })),
+        ]);
+        expect(songs?.items).toHaveLength(1);
+        expect(albums?.items).toEqual([]);
+        expect(mockTidalSearch).toHaveBeenCalledTimes(1);
+
+        await Promise.all([
+            searchCatalog(request("tidal", { query: "one" })),
+            searchCatalog(request("tidal", { query: "two", type: "albums" })),
+        ]);
+        expect(mockTidalSearch).toHaveBeenCalledTimes(3);
     });
 
     it("stops waiting after three seconds and keeps the late answer", async () => {

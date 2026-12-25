@@ -1,3 +1,5 @@
+import { releaseKey } from "./albumIdentity";
+import type { ExternalAlbum } from "./catalogMerge";
 import type { Album, SearchResult } from "./types";
 
 /** Inputs that decide which album groups the search page shows. */
@@ -26,4 +28,21 @@ export function selectSearchAlbumGroups(input: SearchAlbumGroupsInput): {
         (album) => !libraryIds.has(album.id),
     );
     return { libraryAlbums, streamingAlbums };
+}
+
+/** Drop external albums that one of the shown album groups already has. */
+export function withoutShownAlbums(
+    external: ExternalAlbum[],
+    shown: readonly Album[],
+): ExternalAlbum[] {
+    const keys = new Set(
+        shown.map(({ title, artist, primaryType }) =>
+            releaseKey({
+                title,
+                artist: artist?.name ?? "",
+                kind: primaryType?.toLowerCase() ?? null,
+            }),
+        ),
+    );
+    return external.filter((album) => !keys.has(releaseKey(album)));
 }

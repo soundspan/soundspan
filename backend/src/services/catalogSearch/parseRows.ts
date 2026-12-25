@@ -26,6 +26,11 @@ export const optionalCount = z.coerce
     .nullable()
     .catch(null);
 
+/** Release kind in lower case. */
+export const releaseKind = optionalText.transform(
+    (kind) => kind?.toLowerCase() ?? null,
+);
+
 /** Refuse a reply whose rows are all broken. It must not look like an empty one. */
 export function requireUsable<Row>(rows: unknown[], usable: Row[]): Row[] {
     if (rows.length > 0 && usable.length === 0)

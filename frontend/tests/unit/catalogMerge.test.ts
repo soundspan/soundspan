@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
     ARRIVAL_WINDOW_MS,
+    mergeCatalogAlbums,
     mergeCatalogArtists,
     mergeCatalogSongs,
 } from "../../features/search/catalogMerge";
@@ -11,7 +12,9 @@ import {
 } from "../../features/search/discoverTrackPlayback";
 import { toAddToPlaylistRef } from "../../lib/trackRef";
 import { dedupeDiscoverTracks } from "../../features/search/songDedup";
+import { withoutShownAlbums } from "../../features/search/searchAlbumGroups";
 import type {
+    CatalogAlbum,
     CatalogArtist,
     CatalogProvider,
     CatalogSong,
@@ -337,6 +340,126 @@ test("joins artists by name and keeps the best facts", () => {
     assert.equal(rows[0].mbid, "m1");
     assert.equal(rows[0].image, "face");
     assert.equal(rows[0].listeners, 9);
+});
+
+function album(
+    provider: CatalogProvider,
+    title: string,
+    changes: Partial<CatalogAlbum> = {},
+): CatalogAlbum {
+    return {
+        provider,
+        id: `${provider}:${title}`,
+        title,
+        artist: "Artist",
+        image: null,
+        kind: null,
+        year: null,
+        trackCount: null,
+        ...changes,
+    };
+}
+
+test("joins editions of an album and keeps live albums apart", () => {
+    const rows = mergeCatalogAlbums(
+        [
+            arrival("deezer", [
+                album("deezer", "Record", { image: "cover" }),
+                album("deezer", "Record (Live)"),
+            ]),
+            arrival("tidal", [
+                album("tidal", "Record (Special Edition)", { year: 2017 }),
+                album("tidal", "Record", { year: 1997 }),
+                album("tidal", "Record - 25th Anniversary Edition"),
+                album("tidal", "Record – Deluxe Edition"),
+                album("tidal", "Record (Deluxe Edition, 2011 Remaster)"),
+                album("tidal", "Record (Deluxe Edition - 2011 Remaster)"),
+                album("tidal", "Record [Deluxe Edition – 2011 Remaster]"),
+                album("tidal", "Record - Deluxe Edition - 2011 Remaster"),
+                album("tidal", "Record (Live, 2011 Remaster)"),
+                album("tidal", "Record (Live / 2011 Remaster)"),
+                album("tidal", "Record (Live – 2011 Remaster)"),
+                album("tidal", "Record - Live, 2011 Remaster"),
+                album("tidal", "Record (Live, Wembley, 1992)"),
+            ]),
+        ],
+        "query",
+    );
+
+    assert.deepEqual(
+        rows.map(({ title, image, year }) => [title, image, year]),
+        [
+            ["Record", "cover", 1997],
+            ["Record (Live)", null, null],
+            ["Record (Live, Wembley, 1992)", null, null],
+        ],
+    );
+});
+
+test("keeps remastered concerts of different years apart", () => {
+    const rows = mergeCatalogAlbums(
+        [
+            arrival("deezer", [
+                album("deezer", "Live at Wembley - 1986 - 2011 Remaster"),
+                album("deezer", "Live at Wembley - 1992 - 2011 Remaster"),
+            ]),
+            arrival("tidal", [album("tidal", "Live at Wembley - 1986")]),
+        ],
+        "query",
+    );
+    assert.equal(rows.length, 2);
+});
+
+test("keeps a single apart from the album of the same name", () => {
+    const rows = mergeCatalogAlbums(
+        [
+            arrival("deezer", [
+                album("deezer", "Creep", { kind: "single" }),
+                album("deezer", "Creep", { id: "deezer:2", kind: "album" }),
+            ]),
+            arrival("tidal", [album("tidal", "Creep", { kind: "single" })]),
+        ],
+        "query",
+    );
+
+    assert.deepEqual(
+        rows.map(({ kind }) => kind),
+        ["single", "album"],
+    );
+    const owned = [{ id: "1", title: "Creep", artist: { name: "Artist" } }];
+    assert.deepEqual(
+        withoutShownAlbums(rows, owned).map(({ kind }) => kind),
+        ["single"],
+    );
+    const ownedSingle = [{ ...owned[0], primaryType: "Single" }];
+    assert.deepEqual(
+        withoutShownAlbums(rows, ownedSingle).map(({ kind }) => kind),
+        ["album"],
+    );
+});
+
+test("leaves out albums that the library already shows", () => {
+    const external = mergeCatalogAlbums(
+        [
+            arrival("deezer", [
+                album("deezer", "Record"),
+                album("deezer", "New"),
+            ]),
+        ],
+        "query",
+    );
+    const shown = [
+        {
+            id: "1",
+            title: "Record (2011 Remaster)",
+            artist: { name: "ARTIST" },
+        },
+    ];
+
+    assert.deepEqual(
+        withoutShownAlbums(external, shown).map(({ title }) => title),
+        ["New"],
+    );
 });
 
 test("a joined row plays and saves a copy under the facts of its service", () => {

@@ -5,15 +5,17 @@ import {
     optionalIsrc,
     optionalText,
     parseRows,
+    releaseKind,
 } from "./parseRows";
 import {
     ARTIST_LIMIT,
+    type CatalogAlbum,
     type CatalogArtist,
     type CatalogPage,
     type CatalogPageRequest,
     type CatalogSong,
     hasNextPage,
-    SONG_PAGE_SIZE,
+    CATALOG_PAGE_SIZE,
 } from "./types";
 
 const deezerId = z.union([z.string().min(1), z.number()]).transform(String);
@@ -58,17 +60,58 @@ const artistRow = z
         listeners: null,
     }));
 
+const albumRow = z
+    .object({
+        id: deezerId,
+        title: z.string().trim().min(1),
+        artist: z.object({ name: z.string().trim().min(1) }),
+        cover_medium: optionalText,
+        record_type: releaseKind,
+        nb_tracks: optionalCount,
+    })
+    .transform((row): CatalogAlbum => ({
+        provider: "deezer",
+        id: `deezer:${row.id}`,
+        title: row.title,
+        artist: row.artist.name,
+        image: row.cover_medium,
+        kind: row.record_type,
+        year: null,
+        trackCount: row.nb_tracks,
+    }));
+
+function pageBounds(page: number) {
+    return { limit: CATALOG_PAGE_SIZE, index: (page - 1) * CATALOG_PAGE_SIZE };
+}
+
 /** Load one page of Deezer songs. */
 export async function loadDeezerSongs({
     query,
     page,
 }: CatalogPageRequest): Promise<CatalogPage<CatalogSong>> {
-    const rows = await deezerService.searchCatalog("track", query, {
-        limit: SONG_PAGE_SIZE,
-        index: (page - 1) * SONG_PAGE_SIZE,
-    });
+    const rows = await deezerService.searchCatalog(
+        "track",
+        query,
+        pageBounds(page),
+    );
     return {
         items: parseRows(rows, songRow),
+        hasMore: hasNextPage(rows.length, page),
+    };
+}
+
+/** Load one page of Deezer albums. */
+export async function loadDeezerAlbums({
+    query,
+    page,
+}: CatalogPageRequest): Promise<CatalogPage<CatalogAlbum>> {
+    const rows = await deezerService.searchCatalog(
+        "album",
+        query,
+        pageBounds(page),
+    );
+    return {
+        items: parseRows(rows, albumRow),
         hasMore: hasNextPage(rows.length, page),
     };
 }

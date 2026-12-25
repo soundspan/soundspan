@@ -1,4 +1,5 @@
 import type {
+    CatalogAlbum,
     CatalogArtist,
     CatalogPage,
     CatalogProvider,
@@ -208,6 +209,24 @@ export function WithDiscover<TBase extends ApiClientConstructor>(Base: TBase) {
         ) {
             const params = new URLSearchParams({ q: query, page: `${page}` });
             return this.request<CatalogPage<CatalogSong>>(
+                `/search/catalog/${provider}?${params}`,
+                { signal },
+            );
+        }
+
+        /** Read one page of albums from one external catalog. */
+        async searchCatalogAlbums(
+            provider: CatalogProvider,
+            query: string,
+            page: number,
+            signal?: AbortSignal,
+        ) {
+            const params = new URLSearchParams({
+                q: query,
+                type: "albums",
+                page: `${page}`,
+            });
+            return this.request<CatalogPage<CatalogAlbum>>(
                 `/search/catalog/${provider}?${params}`,
                 { signal },
             );

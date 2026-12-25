@@ -12,6 +12,12 @@ export interface TrackAlbumResolution {
     source: "musicbrainz-album" | "musicbrainz-recording" | "lastfm" | "deezer";
 }
 
+/** MusicBrainz release group of an external album. */
+export interface AlbumMatch {
+    rgMbid: string;
+    inLibrary: boolean;
+}
+
 /** Add metadata-domain operations to an API client base class. */
 export function WithMetadata<TBase extends ApiClientConstructor>(Base: TBase) {
     abstract class MetadataApi extends Base {
@@ -22,6 +28,17 @@ export function WithMetadata<TBase extends ApiClientConstructor>(Base: TBase) {
         ): Promise<TrackAlbumResolution> {
             const query = toSearchParams({ artist, title, album });
             return this.request(`/metadata/track-album?${query.toString()}`);
+        }
+
+        /** Match an external album. Rejects with 404 when there is no certain match. */
+        async matchAlbum(album: {
+            artist: string;
+            title: string;
+            kind?: string;
+            track?: string;
+        }): Promise<AlbumMatch> {
+            const query = toSearchParams(album);
+            return this.request(`/metadata/album-match?${query.toString()}`);
         }
 
         async updateArtistMetadata(

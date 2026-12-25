@@ -35,6 +35,8 @@ mock.module("@/lib/api", {
                 if (provider === "tidal") throw new Error("late");
                 return page(provider);
             },
+            searchCatalogAlbums: async (provider: string) =>
+                page(provider, provider === "deezer" ? [album] : []),
             searchCatalogSongs: async (provider: string) => {
                 asked.push(provider);
                 return page(provider, provider === "deezer" ? [song] : []);
@@ -43,12 +45,19 @@ mock.module("@/lib/api", {
     },
 });
 
+const album = {
+    provider: "deezer",
+    id: "deezer:9",
+    title: "Record",
+    artist: "Artist",
+};
+
 const pause = (ms: number) =>
     React.act(
         () => new Promise<void>((resolve) => setTimeout(() => resolve(), ms)),
     );
 
-test("external songs wait for the library and leave the podcast tab", async () => {
+test("external music waits for the library and leaves the podcast tab", async () => {
     const { createRoot } = await import("react-dom/client");
     const { useSearchData: useData } =
         await import("../../features/search/hooks/useSearchData");
@@ -86,11 +95,13 @@ test("external songs wait for the library and leave the podcast tab", async () =
     await show("all");
     await pause(20);
     assert.equal(songs().length, 0);
+    assert.equal(latest!.catalogAlbums.albums.length, 0);
     assert.equal(latest!.catalogPages.isHolding, true);
 
     library.resolve({ tracks: [] });
     await pause(20);
     assert.equal(songs().length, 1);
+    assert.equal(latest!.catalogAlbums.albums.length, 1);
     assert.equal(latest!.aliasInfo?.canonical, "Q");
     // The songs of a catalog can arrive although its artists do not.
     assert.deepEqual(latest!.artistPages.failedProviders, ["tidal"]);
@@ -99,6 +110,7 @@ test("external songs wait for the library and leave the podcast tab", async () =
     await show("podcasts");
     await pause(20);
     assert.equal(songs().length, 0);
+    assert.equal(latest!.catalogAlbums.albums.length, 0);
     assert.equal(latest!.aliasInfo, null);
 
     // The catalogs reject longer text. The library still searches for it.

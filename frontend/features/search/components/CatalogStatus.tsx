@@ -13,7 +13,7 @@ interface CatalogStatusProps {
         isLoadingMore?: boolean;
         failedProviders: CatalogProvider[];
     };
-    what: "songs" | "artists";
+    what: "songs" | "albums" | "artists";
 }
 
 /** Say that a full list still loads, or which catalogs did not answer. */

@@ -1,3 +1,7 @@
+import {
+    withFixedDates,
+    withoutAlbumEditions,
+} from "@soundspan/media-metadata-contract";
 import { normalizeForExactKey } from "../utils/artistNormalization";
 import { isValidMbid } from "../utils/musicIds";
 
@@ -148,4 +152,88 @@ export function pickRemoteAlbumMbidMatch(
         if (match !== undefined) return match;
     }
     return null;
+}
+
+// Catalogs disagree on what is an EP and what is an album. A single is neither,
+// and a listener who picks one must not get the other.
+function isKindConflict(
+    wanted: SupportedPrimaryType | null,
+    found: SupportedPrimaryType | null,
+): boolean {
+    return (
+        wanted !== null &&
+        found !== null &&
+        (wanted === "Single") !== (found === "Single")
+    );
+}
+
+function sameTitled(
+    albumTitle: string,
+    candidates: readonly RemoteAlbumMbidCandidate[],
+    readTitle = (title: string) => title,
+): RemoteAlbumMbidCandidate[] {
+    const keyOf = (title: string) => {
+        const key = exactKey(withFixedDates(readTitle(title))) ?? "";
+        const name = withoutAlbumEditions(title);
+        // Names such as "?" have no letters, so compare them as written.
+        return exactKey(name) ? key : `${name} ${key}`;
+    };
+    const wanted = keyOf(albumTitle);
+    return candidates.filter(
+        ({ artistMatches, rgMbid, title }) =>
+            artistMatches && isValidMbid(rgMbid) && keyOf(title) === wanted,
+    );
+}
+
+/** Report whether a group has exactly this title, with its edition. */
+export function hasExactAlbumTitle(
+    albumTitle: string,
+    candidates: readonly RemoteAlbumMbidCandidate[],
+): boolean {
+    return sameTitled(albumTitle, candidates).length > 0;
+}
+
+/** Find the groups with this title, or else those that differ in the edition. */
+function closestCandidates(
+    albumTitle: string,
+    candidates: readonly RemoteAlbumMbidCandidate[],
+): RemoteAlbumMbidCandidate[] {
+    const exact = sameTitled(albumTitle, candidates);
+    return exact.length > 0
+        ? exact
+        : sameTitled(albumTitle, candidates, withoutAlbumEditions);
+}
+
+/**
+ * Select a release group only when nothing else fits. An album and a single can
+ * share a title, so the release kind decides when the caller knows it.
+ */
+export function pickCertainAlbumMatch(
+    albumTitle: string,
+    candidates: readonly RemoteAlbumMbidCandidate[],
+    kind: string | null,
+): string | null {
+    const closest = closestCandidates(albumTitle, candidates);
+    const wantedType = kind ? supportedPrimaryType(kind) : null;
+    const typeOf = (candidate: RemoteAlbumMbidCandidate) =>
+        supportedPrimaryType(candidate.primaryType);
+    const sameKind = closest.filter(
+        (candidate) => wantedType !== null && typeOf(candidate) === wantedType,
+    );
+    const fitting =
+        sameKind.length > 0
+            ? sameKind
+            : closest.filter(
+                  (candidate) => !isKindConflict(wantedType, typeOf(candidate)),
+              );
+    const groups = new Set(fitting.map(({ rgMbid }) => rgMbid));
+    const [first] = fitting;
+    // Look for a rival first. A weak score does not make the other one certain.
+    // A broadcast or an unknown kind is never a certain album.
+    return groups.size === 1 &&
+        first &&
+        typeOf(first) &&
+        fitting.some(({ score }) => scoreIsEligible(score))
+        ? first.rgMbid
+        : null;
 }

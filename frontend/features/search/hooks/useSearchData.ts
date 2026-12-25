@@ -6,11 +6,13 @@ import {
 } from "@/hooks/useQueries";
 import type { SearchResult, DiscoverResult, AliasInfo } from "../types";
 import { deriveDiscoverySelection } from "../discoverySelection";
+import { type CatalogAlbums, useCatalogAlbums } from "./useCatalogAlbums";
 import { useCatalogArtists } from "./useCatalogArtists";
 import { type CatalogSongs, useCatalogSongs } from "./useCatalogSongs";
 import { useMemo } from "react";
 
 const PODCAST_LIMIT = 20;
+const NO_ALBUMS: CatalogAlbums["albums"] = [];
 
 interface UseSearchDataProps {
     query: string;
@@ -27,6 +29,8 @@ interface UseSearchDataReturn {
     discoverResults: DiscoverResult[];
     /** Loading state of the external songs in `discoverResults`. */
     catalogPages: Omit<CatalogSongs, "songs">;
+    /** Albums from outside the library, with their loading state. */
+    catalogAlbums: CatalogAlbums;
     /** Loading state of the external artists in `discoverResults`. */
     artistPages: Pick<CatalogSongs, "isSearching" | "failedProviders">;
     similarArtists: DiscoverResult[];
@@ -59,11 +63,21 @@ export function useSearchData({
         searchText.length >= 2 &&
         searchText.length <= MAX_CATALOG_QUERY_LENGTH;
     const { songs, ...songPages } = useCatalogSongs(searchText, searchesMusic);
-    // Library songs remove their external copies. Show external songs only once
-    // the library has answered, so that no row disappears from the screen.
+    const { albums, ...albumPages } = useCatalogAlbums(
+        searchText,
+        searchesMusic,
+    );
+    // Library music removes its external copies. Show external songs and albums
+    // only once the library has answered, so that nothing disappears from the
+    // screen.
     const catalogPages = {
         ...songPages,
         isHolding: songPages.isHolding || isLibrarySearching,
+    };
+    const catalogAlbums = {
+        ...albumPages,
+        albums: isLibrarySearching ? NO_ALBUMS : albums,
+        isHolding: albumPages.isHolding || isLibrarySearching,
     };
     const { artists, ...artistPages } = useCatalogArtists(
         searchText,
@@ -113,6 +127,7 @@ export function useSearchData({
         libraryResults: libraryResults || null,
         discoverResults,
         catalogPages,
+        catalogAlbums,
         artistPages,
         similarArtists,
         aliasInfo,
@@ -120,6 +135,7 @@ export function useSearchData({
         isDiscoverSearching:
             catalogPages.isSearching ||
             artistPages.isSearching ||
+            catalogAlbums.isSearching ||
             isPodcastFetching,
         hasSearched,
     };

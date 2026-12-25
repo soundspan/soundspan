@@ -2,13 +2,11 @@ import axios, { AxiosInstance } from "axios";
 import { logger } from "../utils/logger";
 import { redisClient } from "../utils/redis";
 import { rateLimiter } from "./rateLimiter";
-import {
-    normalizeFullwidth,
-    normalizeQuotes,
-} from "../utils/stringNormalization";
+import { normalizeForSearch } from "../utils/musicSearchName";
 import { BRAND_USER_AGENT } from "../config/brand";
 import { isValidMbid } from "../utils/musicIds";
 import { asPlainObject, isPlainObject } from "../utils/plainObject";
+import { searchNamesOf } from "./recordingTitleMatch";
 
 export { isValidMbid } from "../utils/musicIds";
 
@@ -28,6 +26,8 @@ export interface MusicBrainzArtistSearchResult {
 export interface MusicBrainzArtistCredit {
     name?: string;
     artist?: { id?: string; name?: string };
+    /** Text between this artist and the next, for example " feat. ". */
+    joinphrase?: string;
 }
 
 /** Release-group fields returned by MusicBrainz search. */
@@ -346,6 +346,32 @@ class MusicBrainzService {
         );
     }
 
+    /**
+     * Search the audio recordings of a release group by song name. The answer
+     * can hold longer titles and other versions. Request failures propagate.
+     */
+    async searchRecordingsInGroup(
+        rgMbid: string,
+        title: string,
+    ): Promise<unknown[]> {
+        const phrases = searchNamesOf(title)
+            .map((name) => this.normalizeForSearch(name) || name)
+            .map((name) => `"${this.escapeLucene(name)}"`)
+            .join(" OR ");
+        // A bonus video does not bring the song.
+        const query = `recording:(${phrases}) AND rgid:${rgMbid} AND video:false`;
+        return this.cachedArrayRequest<unknown>(
+            `mb:search:audio-in-group:${rgMbid}:${phrases}`,
+            async () => {
+                const response = await this.client.get("/recording", {
+                    params: { query, limit: 25, fmt: "json" },
+                });
+                return response.data.recordings || [];
+            },
+            { strict: true },
+        );
+    }
+
     async getArtist(mbid: string, includes: string[] = ["url-rels", "tags"]) {
         const artistMbid = encodeMbidPathSegment(mbid, "artist");
         const cacheKey = `mb:artist:${artistMbid}:${includes.join(",")}`;
@@ -521,27 +547,8 @@ class MusicBrainzService {
         return str.replace(/([+\-&|!(){}[\]^"~*?:\\/])/g, "\\$1");
     }
 
-    /**
-     * Normalize album/artist names for better matching
-     * Removes common suffixes and cleans up the string
-     */
-    private normalizeForSearch(str: string): string {
-        const normalizedInput = normalizeFullwidth(normalizeQuotes(str));
-
-        return (
-            normalizedInput
-                .replace(/\s*\([^)]*\)\s*/g, " ") // Remove parenthetical content
-                .replace(/\s*\[[^\]]*\]\s*/g, " ") // Remove bracketed content
-                // Remove "- YEAR Remaster", "- Remastered YEAR", "- Deluxe Edition", etc.
-                .replace(
-                    /\s*-\s*(\d{4}\s+)?(deluxe|remastered|remaster|edition|version|expanded|bonus|explicit|clean|single|radio edit|remix|acoustic|live|mono|stereo)(\s+\d{4})?\s*(edition|version|mix)?\s*/gi,
-                    " ",
-                )
-                // Also catch standalone year suffixes like "- 2011"
-                .replace(/\s*-\s*\d{4}\s*$/gi, " ")
-                .replace(/\s+/g, " ")
-                .trim()
-        );
+    private normalizeForSearch(name: string): string {
+        return normalizeForSearch(name);
     }
 
     /**
