@@ -145,7 +145,7 @@ router.get("/radar", async (req, res) => {
  * @openapi
  * /api/releases/{rgMbid}/cover:
  *   get:
- *     summary: Look up the cover of a recent or upcoming release
+ *     summary: Look up the cover of a release
  *     description: Contacts the cover providers when no result is cached.
  *     tags: [Releases]
  *     security:
@@ -174,15 +174,12 @@ router.get("/radar", async (req, res) => {
  *         description: Invalid release group id
  *       401:
  *         description: Not authenticated
- *       404:
- *         description: No stored release has this id
  */
 async function handleReleaseCover(req: Request, res: Response) {
     const { rgMbid } = req.params;
     if (!isValidMbid(rgMbid)) return sendInvalidId(res);
-    const cover = await findReleaseCover(rgMbid.toLowerCase());
-    if (!cover) return sendRouteError(res, 404, "Release not found");
-    return res.json(cover);
+    const coverUrl = await findReleaseCover(rgMbid.toLowerCase());
+    return res.json({ coverUrl });
 }
 router.get("/:rgMbid/cover", asyncHandler(handleReleaseCover));
 

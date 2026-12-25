@@ -134,13 +134,14 @@ describe("releases router auth mount", () => {
             ]);
         });
 
-        it("returns a cover, or 404 for an unknown release", async () => {
-            mockFindCover.mockResolvedValueOnce({ coverUrl: null });
-            const found = await call("get", `/${RG}/cover`);
-            expect(found.body).toEqual({ coverUrl: null });
+        it("answers alike with and without a cover", async () => {
+            for (const coverUrl of ["https://img/1", null]) {
+                mockFindCover.mockResolvedValueOnce(coverUrl);
+                const res = await call("get", `/${RG}/cover`);
+                expect(res.status).toBe(200);
+                expect(res.body).toEqual({ coverUrl });
+            }
             expect(mockFindCover).toHaveBeenCalledWith(lower);
-            mockFindCover.mockResolvedValueOnce(null);
-            expect((await call("get", `/${RG}/cover`)).status).toBe(404);
         });
 
         it("rejects an id that is not a MusicBrainz id", async () => {

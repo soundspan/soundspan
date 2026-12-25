@@ -70,6 +70,7 @@ Suggestions need a Last.fm key on the server. They grow while soundspan collects
 
 Explore lists albums, EPs and singles of the last 90 days by the artists you play, like or picked. It leaves out what the library already has.
 
+- If your artists released nothing new, the artists with the most songs in the library join in. Artists you mostly dislike are never listed.
 - `Download` gets a release if you are an admin. Everyone else sees `Request` instead.
 - Up to 20 releases show at a time, newest first. The selection changes every day. Favorite artists and newer releases show more often.
 - Select the `X` on a card (`Not interested`) to never see that release again. Select `Undo` in the message to take it back.

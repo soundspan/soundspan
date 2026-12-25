@@ -89,6 +89,17 @@ function parseCredit(value: unknown): Credit | null {
     return { artistName, artistCredit: artistCredit.trim(), artistMbids };
 }
 
+/** Tell whether an entry names its id, title and artists. */
+export function isReadableGroup(
+    group: MusicBrainzReleaseGroupSearchResult,
+): boolean {
+    return (
+        isValidMbid(group.id) &&
+        group.title.trim() !== "" &&
+        parseCredit(group["artist-credit"]) !== null
+    );
+}
+
 /**
  * Turn a MusicBrainz search result into a release, or null when it is not a
  * studio album, EP or single with a complete date inside the window.
@@ -100,7 +111,7 @@ export function toReleaseEntry(
     const primaryType = group["primary-type"] ?? "";
     const releaseDate = parseReleaseDay(group["first-release-date"]);
     const credit = parseCredit(group["artist-credit"]);
-    if (!isValidMbid(group.id) || !group.title.trim()) return null;
+    if (!isReadableGroup(group)) return null;
     if (!releaseDate || releaseDate < from || releaseDate > to) return null;
     if (!credit || !RELEASE_TYPES.has(primaryType)) return null;
     if (filterLibraryArtistReleaseGroups([group]).length === 0) return null;

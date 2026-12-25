@@ -48,7 +48,10 @@ async function lookUpArtists(
     let checked = 0;
     for (const batch of chunkArray([...artistMbids], ARTISTS_PER_LOOKUP)) {
         try {
-            await withinBudget(() => refreshReleases(batch, now), deadlineMs);
+            await withinBudget(
+                () => refreshReleases(batch, now, deadlineMs),
+                deadlineMs,
+            );
         } catch (error) {
             log.warn("Release lookup stopped early", { checked, error });
             return checked;

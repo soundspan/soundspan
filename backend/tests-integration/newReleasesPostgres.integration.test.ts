@@ -12,6 +12,7 @@ import {
 const mockSearch = jest.fn();
 const mockPeek = jest.fn();
 const mockResolve = jest.fn();
+const mockArchive = jest.fn();
 const mockAdd = jest.fn();
 const mockAddBulk = jest.fn();
 const mockCalendar = jest.fn();
@@ -41,6 +42,9 @@ jest.mock("../src/services/musicbrainz", () => ({
     musicBrainzService: {
         searchArtistReleaseGroups: (query: unknown) => mockSearch(query),
     },
+}));
+jest.mock("../src/services/coverArt", () => ({
+    coverArtService: { getCoverArt: (id: string) => mockArchive(id) },
 }));
 jest.mock("../src/services/lidarr", () => ({
     lidarrService: {
@@ -495,6 +499,8 @@ function testShelf() {
             data: { rgMbid: "temp-single" },
         });
         expect(await shelf()).toEqual([rg(2)]);
+        await store(group({ id: rg(3), title: "Same", type: "EP" }));
+        expect(await shelf()).toEqual([rg(3)]);
     });
 
     it("skips releases with a disliked artist", async () => {
@@ -693,6 +699,21 @@ function testRadar() {
         });
     });
 
+    it("shows library releases next to an announced one, like the shelf", async () => {
+        await store(
+            group({ id: rg(1), daysAgo: -10 }),
+            group({ id: rg(2), artists: [[BIG, "Big"]] }),
+        );
+        const { recent, upcoming } = await loadReleaseRadar(
+            "alice",
+            RANGE,
+            NOW,
+        );
+        expect(recent.map(({ id }) => id)).toEqual(await shelf());
+        expect(recent.map(({ id }) => id)).toEqual([rg(2)]);
+        expect(upcoming.map(({ id }) => id)).toEqual([rg(1)]);
+    });
+
     it("joins the Lidarr calendar and honors hidden releases", async () => {
         mockMonitored.mockResolvedValue([{ id: 1, name: "Big", mbid: BIG }]);
         mockCalendar.mockResolvedValue([
@@ -807,13 +828,14 @@ function testWorker() {
         ]);
     });
 
-    it("looks up the cover of a stored release only", async () => {
+    it("looks up a cover by name for a stored release and by id for others", async () => {
         await store(group({ id: rg(1) }));
         mockResolve.mockResolvedValue({ url: "https://covers.test/1.jpg" });
-        expect(await findReleaseCover(rg(1))).toEqual({
-            coverUrl: "https://covers.test/1.jpg",
-        });
-        expect(await findReleaseCover(rg(9))).toBeNull();
+        mockArchive.mockResolvedValue("https://archive.test/9.jpg");
+        expect(await findReleaseCover(rg(1))).toBe("https://covers.test/1.jpg");
+        expect(await findReleaseCover(rg(9))).toBe(
+            "https://archive.test/9.jpg",
+        );
         expect(mockResolve).toHaveBeenCalledTimes(1);
     });
 }

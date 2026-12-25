@@ -49,14 +49,13 @@ type AlbumRow = {
 
 /**
  * Tell whether an untagged album of the same name can be the release. Files
- * often name no type, so `Album` can be anything. A single or EP is no album.
+ * often name no type, so `Album` can be anything. Other types must match.
  * Two artists can share a name, but then their MusicBrainz ids differ.
  */
 function canBe(album: AlbumRow, release: ReleaseIdentity): boolean {
-    if (album.primaryType !== "Album" && release.primaryType === "Album") {
-        return false;
-    }
-    const { artistMbids } = release;
+    const { artistMbids, primaryType } = release;
+    const isOtherType = primaryType && primaryType !== album.primaryType;
+    if (isOtherType && album.primaryType !== "Album") return false;
     return (
         artistMbids.length === 0 ||
         !isRealArtistMbid(album.artist.mbid) ||

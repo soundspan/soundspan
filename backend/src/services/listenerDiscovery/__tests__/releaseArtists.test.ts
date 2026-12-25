@@ -47,6 +47,16 @@ describe("loadArtistWeights", () => {
         expect(await weigh(seed("air", 2))).toEqual([]);
     });
 
+    it("reads the real id that an artist of a peer carries", async () => {
+        const encoded = Buffer.from(AIR).toString("base64url");
+        const ofPeer = row("p", "air", `federation:peer:${encoded}`);
+        mockFindMany.mockResolvedValue([ofPeer]);
+        expect(await weigh(seed("air", 2, "p"))).toEqual([[AIR, 2]]);
+        // The same artist on both servers is no namesake.
+        mockFindMany.mockResolvedValue([ofPeer, row("a", "air", AIR)]);
+        expect(await weigh(seed("air", 2))).toEqual([[AIR, 2]]);
+    });
+
     it("keeps the larger weight of two spellings and skips unknown artists", async () => {
         mockFindMany.mockResolvedValue([row("a", "air", AIR)]);
         expect(

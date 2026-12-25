@@ -3,6 +3,7 @@
  * only, so a page load never waits for MusicBrainz.
  */
 import { prisma } from "../../utils/db";
+import { coverArtService } from "../coverArt";
 import {
     loadLibrarySeeds,
     loadTasteProfile,
@@ -110,7 +111,7 @@ async function readFreshness(
 
 /**
  * Load the releases inside the window by the artists that the listener follows.
- * The largest artists of the library stand in when those have none.
+ * The largest artists of the library join in when those have released nothing.
  */
 export async function loadFollowedReleases(
     userId: string,
@@ -125,7 +126,9 @@ export async function loadFollowedReleases(
     // and not as an artist without releases.
     const { needsLookup, hasNewArtist } = await readFreshness(weights, now);
     const releases = await find(weights);
-    if (releases.length > 0 || hasNewArtist) {
+    const day = suggestionDay(now);
+    const hasReleased = releases.some(({ releaseDate }) => releaseDate <= day);
+    if (hasReleased || hasNewArtist) {
         const isPending = hasNewArtist;
         return { releases, weights, needsLookup, isPending };
     }
@@ -133,9 +136,11 @@ export async function loadFollowedReleases(
         await loadLibrarySeeds(profile.knownKeys),
     );
     const library = await readFreshness(libraryWeights, now);
+    const all = [...releases, ...(await find(libraryWeights))];
+    const distinct = new Map(all.map((release) => [release.rgMbid, release]));
     return {
-        releases: await find(libraryWeights),
-        weights: libraryWeights,
+        releases: [...distinct.values()],
+        weights: new Map([...libraryWeights, ...weights]),
         needsLookup: needsLookup || library.needsLookup,
         isPending: library.hasNewArtist,
     };
@@ -297,14 +302,15 @@ export async function setReleaseHidden(
     });
 }
 
-/** Look up the cover of a stored release. Null means an unknown release. */
-export async function findReleaseCover(
-    rgMbid: string,
-): Promise<{ coverUrl: string | null } | null> {
+/**
+ * Look up the cover of a release. An id that is not stored gets an answer too,
+ * because a refusal would tell which artists other listeners follow.
+ */
+export async function findReleaseCover(rgMbid: string): Promise<string | null> {
     const release = await prisma.recentRelease.findUnique({
         where: { rgMbid },
     });
-    if (!release) return null;
+    if (!release) return coverArtService.getCoverArt(rgMbid);
     const cover = await resolveAlbumCover(toCoverInput(release));
-    return { coverUrl: cover?.url ?? null };
+    return cover?.url ?? null;
 }

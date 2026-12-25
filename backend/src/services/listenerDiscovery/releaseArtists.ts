@@ -1,5 +1,6 @@
 /** Finds the MusicBrainz ids of the artists whose releases a listener follows. */
 import { prisma } from "../../utils/db";
+import { decodeFederationIdentity } from "../../utils/federationDedup";
 import { isRealArtistMbid } from "../../utils/musicIds";
 import type { TasteSeed } from "../listenerTaste/tasteProfilePolicy";
 
@@ -12,8 +13,9 @@ type ArtistRow = { id: string; normalizedName: string; mbid: string };
 function indexByName(rows: readonly ArtistRow[]): Map<string, string | null> {
     const byName = new Map<string, string | null>();
     for (const { normalizedName, mbid } of rows) {
-        const isFirst = !byName.has(normalizedName);
-        byName.set(normalizedName, isFirst ? mbid : null);
+        const isSame = (byName.get(normalizedName) ?? mbid) === mbid;
+        const isShared = byName.get(normalizedName) === null || !isSame;
+        byName.set(normalizedName, isShared ? null : mbid);
     }
     return byName;
 }
@@ -38,8 +40,12 @@ export async function loadArtistWeights(
         select: { id: true, normalizedName: true, mbid: true },
     });
     const real = rows
-        .filter(({ mbid }) => isRealArtistMbid(mbid))
-        .map((row) => ({ ...row, mbid: row.mbid.toLowerCase() }));
+        .map((row) => ({
+            ...row,
+            // An artist of a peer can carry the real id in an encoded form.
+            mbid: decodeFederationIdentity(row.mbid).toLowerCase(),
+        }))
+        .filter(({ mbid }) => isRealArtistMbid(mbid));
     const ownIds = new Map(real.map((row) => [row.id, row.mbid]));
     const namesakes = indexByName(real);
     const weights = new Map<string, number>();

@@ -5,10 +5,12 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../../utils/db";
 import { acquireRecentReleasesLock } from "../../utils/advisoryLocks";
+import { BudgetExpiredError } from "../../utils/withTimeout";
 import { LIBRARY_DISCOGRAPHY_EXCLUDED_TYPES } from "../metadata/discographyFiltering";
 import { musicBrainzService } from "../musicbrainz";
 import {
     addDays,
+    isReadableGroup,
     releaseLookupWindow,
     toDateText,
     toReleaseEntry,
@@ -56,11 +58,16 @@ interface LookupResult {
 async function lookUpReleases(
     artistMbids: readonly string[],
     window: ReleaseWindow,
+    deadlineMs: number,
 ): Promise<LookupResult | null> {
     const found = new Map<string, ReleaseEntry>();
     let offset = 0;
     let isReadable = true;
     for (let page = 0; page < MAX_PAGES; page += 1) {
+        // The caller may have stopped waiting, so start no further query.
+        if (Date.now() >= deadlineMs) {
+            throw new BudgetExpiredError("Release lookup out of time");
+        }
         const result = await musicBrainzService.searchArtistReleaseGroups({
             artistMbids,
             from: toDateText(window.from),
@@ -75,7 +82,9 @@ async function lookUpReleases(
             if (release) found.set(release.rgMbid, release);
         }
         // An entry that cannot be read may be a stored release, so keep that.
-        isReadable &&= result.releaseGroups.length === result.received;
+        isReadable &&=
+            result.releaseGroups.length === result.received &&
+            result.releaseGroups.every(isReadableGroup);
         offset += result.received;
         if (offset >= result.total) {
             return {
@@ -150,17 +159,19 @@ async function storeLookup(
  * Ask MusicBrainz for the releases of at most {@link ARTISTS_PER_LOOKUP}
  * artists and store the answer. Artists with too many releases for one answer
  * are asked for in smaller groups. A failed lookup keeps the stored releases.
+ * No query starts after the deadline.
  */
 export async function refreshReleases(
     artistMbids: readonly string[],
     now: Date,
+    deadlineMs = Number.POSITIVE_INFINITY,
 ): Promise<void> {
     const window = releaseLookupWindow(suggestionDay(now));
     const groups = [[...new Set(artistMbids)].slice(0, ARTISTS_PER_LOOKUP)];
     // Every split makes the groups smaller, so this ends at single artists.
     for (let group = groups.pop(); group; group = groups.pop()) {
         if (group.length === 0) continue;
-        const result = await lookUpReleases(group, window);
+        const result = await lookUpReleases(group, window, deadlineMs);
         if (result) {
             await storeLookup(group, result, now);
             continue;

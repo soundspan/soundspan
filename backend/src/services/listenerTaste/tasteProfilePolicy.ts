@@ -7,6 +7,7 @@ import {
     normalizeArtistName,
     VARIOUS_ARTISTS_CANONICAL,
 } from "../../utils/artistNormalization";
+import { decodeFederationIdentity } from "../../utils/federationDedup";
 import { isRealArtistMbid } from "../../utils/musicIds";
 
 /** Why an artist steers suggestions, strongest evidence first. */
@@ -102,8 +103,10 @@ function collectMbids(
     return new Set(
         signals.flatMap(({ name, mbid }) => {
             const key = artistKey(name);
-            if (!mbid || !key || !isRealArtistMbid(mbid)) return [];
-            return isWanted(key) ? [mbid.toLowerCase()] : [];
+            // An artist of a peer can carry the real id in an encoded form.
+            const id = decodeFederationIdentity(mbid ?? "");
+            if (!key || !isRealArtistMbid(id)) return [];
+            return isWanted(key) ? [id.toLowerCase()] : [];
         }),
     );
 }

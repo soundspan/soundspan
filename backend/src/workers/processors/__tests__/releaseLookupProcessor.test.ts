@@ -50,8 +50,8 @@ describe("processReleaseLookup", () => {
             NOW,
         );
         expect(mockRefresh.mock.calls).toEqual([
-            [["a", "b"], NOW],
-            [["c"], NOW],
+            [["a", "b"], NOW, expect.any(Number)],
+            [["c"], NOW, expect.any(Number)],
         ]);
         expect(mockResolve).toHaveBeenCalledTimes(2);
     });

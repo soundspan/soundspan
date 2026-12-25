@@ -84,6 +84,11 @@ describe("buildTasteProfile", () => {
             ...played("Fine", 5),
         ]);
         expect([...avoidedMbids]).toEqual([loud]);
+        const encoded = Buffer.from(loud).toString("base64url");
+        const ofPeer = buildTasteProfile([
+            { ...disliked("Loud"), mbid: `federation:peer:${encoded}` },
+        ]);
+        expect([...ofPeer.avoidedMbids]).toEqual([loud]);
     });
 
     it("never starts from an artist that was only disliked", () => {
