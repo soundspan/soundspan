@@ -199,8 +199,8 @@ router.delete("/for-you/:id/hidden", asyncHandler(setHidden(false)));
  *     description: >
  *       Albums, EPs and singles of the last 90 days by the artists that the
  *       caller plays, likes or picked. The selection changes once a day. The
- *       request reads stored data only. When the worker has not looked up the
- *       caller's artists yet, it starts that lookup and `isPending` is true.
+ *       request reads stored data only. While one of the caller's artists waits
+ *       for its first lookup, `isPending` is true and more releases can follow.
  *     tags: [Recommendations]
  *     security:
  *       - apiKeyAuth: []

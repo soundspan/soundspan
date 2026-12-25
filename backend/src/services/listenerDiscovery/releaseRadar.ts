@@ -33,7 +33,7 @@ const MAX_SIMILAR_ARTISTS = 50;
 export interface ReleaseRadar {
     upcoming: ReleaseRadarItem[];
     recent: ReleaseRadarItem[];
-    /** True while the first lookup for this listener has not finished. */
+    /** True while an artist waits for its first lookup, so more can follow. */
     isPending: boolean;
     monitoredArtistCount: number;
     similarArtistCount: number;

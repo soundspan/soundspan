@@ -48,7 +48,7 @@ export async function findDueArtists(
 
 interface LookupResult {
     releases: ReleaseEntry[];
-    /** False when MusicBrainz has more matches than were read. */
+    /** False when MusicBrainz has matches that were not read. */
     isComplete: boolean;
 }
 
@@ -59,6 +59,7 @@ async function lookUpReleases(
 ): Promise<LookupResult | null> {
     const found = new Map<string, ReleaseEntry>();
     let offset = 0;
+    let isReadable = true;
     for (let page = 0; page < MAX_PAGES; page += 1) {
         const result = await musicBrainzService.searchArtistReleaseGroups({
             artistMbids,
@@ -73,9 +74,14 @@ async function lookUpReleases(
             const release = toReleaseEntry(group, window);
             if (release) found.set(release.rgMbid, release);
         }
+        // An entry that cannot be read may be a stored release, so keep that.
+        isReadable &&= result.releaseGroups.length === result.received;
         offset += result.received;
         if (offset >= result.total) {
-            return { releases: [...found.values()], isComplete: true };
+            return {
+                releases: [...found.values()],
+                isComplete: isReadable,
+            };
         }
         if (result.received === 0) break;
     }

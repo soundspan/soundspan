@@ -21,7 +21,7 @@ type ReleaseList = NewReleases | ReleaseRadar;
 /** A list and how many answers in a row said that it is not ready. */
 type Counted<T extends ReleaseList> = T & { pendingAnswers: number };
 
-/** Count the answers that came while the server prepared the first list. */
+/** Count the answers that came while the server still looked up artists. */
 export function countPending<T extends ReleaseList>(
     list: T,
     previous: { pendingAnswers: number } | undefined,
@@ -30,7 +30,7 @@ export function countPending<T extends ReleaseList>(
     return { ...list, pendingAnswers: list.isPending ? before + 1 : 0 };
 }
 
-/** Ask again soon while the server prepares the first list, else hourly. */
+/** Ask again soon while the server still looks up artists, else hourly. */
 export function nextReleaseRefresh(pendingAnswers = 0): number {
     const isWaiting =
         pendingAnswers > 0 && pendingAnswers < MAX_PENDING_ANSWERS;

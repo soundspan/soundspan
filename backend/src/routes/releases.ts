@@ -122,7 +122,7 @@ const sendInvalidId = (res: Response) =>
  *                   items: { $ref: "#/components/schemas/RadarRelease" }
  *                 isPending:
  *                   type: boolean
- *                   description: True while the first lookup for the caller runs
+ *                   description: True while one of the caller's artists waits for its first lookup
  *                 monitoredArtistCount:
  *                   type: integer
  *                 similarArtistCount:

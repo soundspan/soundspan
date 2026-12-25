@@ -47,7 +47,7 @@ export interface ReleaseItem {
 /** New releases that fit the listener. */
 export interface NewReleases {
     releases: ReleaseItem[];
-    /** True while the server looks up the listener's artists. */
+    /** True while the server looks up an artist for the first time. */
     isPending: boolean;
 }
 
@@ -55,7 +55,7 @@ export interface NewReleases {
 export interface ReleaseRadar {
     upcoming: ReleaseItem[];
     recent: ReleaseItem[];
-    /** True while the server looks up the listener's artists. */
+    /** True while the server looks up an artist for the first time. */
     isPending: boolean;
     monitoredArtistCount: number;
 }

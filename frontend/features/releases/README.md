@@ -10,7 +10,7 @@ one row, and Release Radar (`/releases`) shows everything. Data comes from
 | Path | Role |
 | --- | --- |
 | `releaseText.ts` | Release day in the listener's calendar, and the text under a title |
-| `hooks/useReleases.ts` | Both lists, hiding a release, and lazy covers. A list asks again every 15 seconds while the server runs the first lookup |
+| `hooks/useReleases.ts` | Both lists, hiding a release, and lazy covers. A list asks again every 15 seconds while the server looks up an artist for the first time |
 | `hooks/useReleaseAcquisition.ts` | The one action of a card: download for admins, request for everyone else |
 | `components/ReleaseCard.tsx` | One release. A missing cover loads when the card comes near the viewport |
 | `components/ReleaseCollection.tsx` | Cards in one row or in a grid |

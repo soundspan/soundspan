@@ -41,7 +41,7 @@ interface FollowedReleases {
     weights: Map<string, number>;
     /** True while an artist was never looked up, or not for days. */
     needsLookup: boolean;
-    /** True while there is nothing to show before the first lookup ends. */
+    /** True while an artist waits for its first lookup, so more can follow. */
     isPending: boolean;
 }
 
@@ -126,19 +126,18 @@ export async function loadFollowedReleases(
     const { needsLookup, hasNewArtist } = await readFreshness(weights, now);
     const releases = await find(weights);
     if (releases.length > 0 || hasNewArtist) {
-        const isPending = releases.length === 0;
+        const isPending = hasNewArtist;
         return { releases, weights, needsLookup, isPending };
     }
     const libraryWeights = await loadArtistWeights(
         await loadLibrarySeeds(profile.knownKeys),
     );
     const library = await readFreshness(libraryWeights, now);
-    const libraryReleases = await find(libraryWeights);
     return {
-        releases: libraryReleases,
+        releases: await find(libraryWeights),
         weights: libraryWeights,
         needsLookup: needsLookup || library.needsLookup,
-        isPending: library.hasNewArtist && libraryReleases.length === 0,
+        isPending: library.hasNewArtist,
     };
 }
 

@@ -142,7 +142,11 @@ describe("loadReleaseRadar", () => {
             })),
         );
         mockAlbums.mockResolvedValue([
-            { rgMbid: "rg-owned", title: "Any", artist: { name: "Air" } },
+            {
+                rgMbid: "RG-OWNED",
+                title: "Any",
+                artist: { name: "Air", mbid: "temp-1" },
+            },
         ]);
         const radar = await load();
         expect(radar).toMatchObject({
@@ -171,11 +175,16 @@ describe("loadReleaseRadar", () => {
             rgMbid: "temp-1",
             title: "Title RG-1 (Deluxe Edition)",
             primaryType: "Album",
-            artist: { name: "AIR" },
+            artist: { name: "AIR", mbid: "temp-1" },
         };
         mockAlbums.mockResolvedValue([album]);
         expect((await load()).recent[0].inLibrary).toBe(true);
         mockAlbums.mockResolvedValue([{ ...album, title: "Other" }]);
+        expect((await load()).recent[0].inLibrary).toBe(false);
+        const namesake = "0383dadf-2a4e-4d10-a46a-e9e041da8eb3";
+        mockAlbums.mockResolvedValue([
+            { ...album, artist: { name: "Air", mbid: namesake } },
+        ]);
         expect((await load()).recent[0].inLibrary).toBe(false);
         mockAlbums.mockResolvedValue([{ ...album, primaryType: "Single" }]);
         mockStored.mockResolvedValue([
@@ -199,7 +208,7 @@ describe("loadReleaseRadar", () => {
                 rgMbid: `federation:peer:${encoded}`,
                 title: "Same",
                 primaryType: "Album",
-                artist: { name: "Air" },
+                artist: { name: "Air", mbid: "temp-1" },
             },
         ]);
         const { recent } = await load();

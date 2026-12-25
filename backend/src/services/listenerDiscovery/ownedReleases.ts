@@ -10,7 +10,7 @@ import {
     TRACK_BROWSE_WHERE,
 } from "../../utils/librarySorting";
 import { decodeFederationIdentity } from "../../utils/federationDedup";
-import { isValidMbid } from "../../utils/musicIds";
+import { isRealArtistMbid, isValidMbid } from "../../utils/musicIds";
 import { artistKey } from "../listenerTaste/tasteProfilePolicy";
 
 /** The identity of a release. */
@@ -44,15 +44,24 @@ type AlbumRow = {
     rgMbid: string;
     title: string;
     primaryType: string;
-    artist: { name: string };
+    artist: { name: string; mbid: string };
 };
 
 /**
  * Tell whether an untagged album of the same name can be the release. Files
  * often name no type, so `Album` can be anything. A single or EP is no album.
+ * Two artists can share a name, but then their MusicBrainz ids differ.
  */
 function canBe(album: AlbumRow, release: ReleaseIdentity): boolean {
-    return album.primaryType === "Album" || release.primaryType !== "Album";
+    if (album.primaryType !== "Album" && release.primaryType === "Album") {
+        return false;
+    }
+    const { artistMbids } = release;
+    return (
+        artistMbids.length === 0 ||
+        !isRealArtistMbid(album.artist.mbid) ||
+        artistMbids.includes(album.artist.mbid.toLowerCase())
+    );
 }
 
 /**
@@ -64,7 +73,11 @@ export async function findOwnedReleases(
     releases: readonly ReleaseIdentity[],
 ): Promise<Set<string>> {
     if (releases.length === 0) return new Set();
-    const rgMbids = releases.map(({ rgMbid }) => rgMbid);
+    // File tags can write an id in upper case.
+    const rgMbids = releases.flatMap(({ rgMbid }) => [
+        rgMbid,
+        rgMbid.toUpperCase(),
+    ]);
     const artists = releases.flatMap(
         ({ artistName }) => artistKey(artistName) ?? [],
     );
@@ -95,15 +108,16 @@ export async function findOwnedReleases(
             matchedRgMbid: true,
             title: true,
             primaryType: true,
-            artist: { select: { name: true } },
+            artist: { select: { name: true, mbid: true } },
         },
     });
-    const ids = new Set<string | null>();
+    const ids = new Set<string | undefined>();
     const untagged = new Map<string, AlbumRow[]>();
     for (const album of albums) {
         // An album of a peer can carry the real id in an encoded form.
         const rgMbid = decodeFederationIdentity(album.rgMbid);
-        ids.add(rgMbid.toLowerCase()).add(album.matchedRgMbid);
+        ids.add(rgMbid.toLowerCase());
+        ids.add(album.matchedRgMbid?.toLowerCase());
         if (isValidMbid(rgMbid)) continue;
         const key = nameKey(album.artist.name, album.title);
         untagged.set(key, [...(untagged.get(key) ?? []), album]);

@@ -87,6 +87,8 @@ const AIR = uuid(1, 1);
 const MOBY = uuid(1, 2);
 const BIG = uuid(1, 3);
 const rg = (number: number) => uuid(2, number);
+/** A release-group id with letters. */
+const TAGGED = "0383dadf-2a4e-4d10-a46a-e9e041da8eb3";
 
 interface GroupSeed {
     id: string;
@@ -400,6 +402,19 @@ function testShelf() {
         expect((await listNewReleases("alice", 20, NOW)).isPending).toBe(true);
     });
 
+    it("says that more can follow while an artist is new", async () => {
+        await play("alice", "moby");
+        answer(group({ id: rg(1) }));
+        await refreshReleases([AIR], NOW);
+        const partial = await listNewReleases("alice", 20, NOW);
+        expect(partial).toMatchObject({
+            releases: [{ id: rg(1) }],
+            isPending: true,
+        });
+        await refreshReleases([MOBY], NOW);
+        expect((await listNewReleases("alice", 20, NOW)).isPending).toBe(false);
+    });
+
     it("looks up old data again while it still shows it", async () => {
         await store(group({ id: rg(1) }));
         const later = await listNewReleases("alice", 20, inDays(3));
@@ -412,7 +427,8 @@ function testShelf() {
         await seedArtist({ id: "owned" });
         await prisma.album.update({
             where: { id: "owned" },
-            data: { rgMbid: rg(1) },
+            // File tags can write the id in upper case.
+            data: { rgMbid: TAGGED.toUpperCase() },
         });
         await prisma.album.create({
             data: {
@@ -443,7 +459,7 @@ function testShelf() {
             },
         });
         await store(
-            group({ id: rg(1) }),
+            group({ id: TAGGED }),
             group({ id: rg(2), title: "Moon Safari" }),
             group({ id: rg(3), title: "Listed" }),
         );

@@ -25,9 +25,9 @@ const hoursAgo = (hours: number) =>
     new Date(NOW.getTime() - hours * 60 * 60 * 1000);
 
 /** Answer with `perArtist` matches for each artist and one entry per page. */
-const answer = (perArtist: number) =>
+const answer = (perArtist: number, releaseGroups: object[] = [{ id: "?", title: "" }]) =>
     mockSearch.mockImplementation(async ({ artistMbids }) => ({
-        releaseGroups: [],
+        releaseGroups,
         received: 1,
         total: artistMbids.length * perArtist,
         pageSize: 1,
@@ -61,6 +61,18 @@ describe("refreshReleases", () => {
                 NOT: { artistMbids: { hasSome: [] } },
             },
         });
+    });
+
+    it("deletes nothing for an answer that it cannot read fully", async () => {
+        const deleted = () =>
+            mockTx.recentRelease.deleteMany.mock.calls[0][0].where.OR.length;
+        answer(1, []);
+        await refreshReleases(["a"], NOW);
+        expect(deleted()).toBe(1);
+        jest.clearAllMocks();
+        answer(1, [{ id: "?", title: "" }]);
+        await refreshReleases(["a"], NOW);
+        expect(deleted()).toBe(2);
     });
 
     it("stores nothing when a query fails or nobody is asked for", async () => {
