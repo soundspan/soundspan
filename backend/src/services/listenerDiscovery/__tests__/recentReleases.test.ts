@@ -25,7 +25,10 @@ const hoursAgo = (hours: number) =>
     new Date(NOW.getTime() - hours * 60 * 60 * 1000);
 
 /** Answer with `perArtist` matches for each artist and one entry per page. */
-const answer = (perArtist: number, releaseGroups: object[] = [{ id: "?", title: "" }]) =>
+const answer = (
+    perArtist: number,
+    releaseGroups: object[] = [{ id: "?", title: "" }],
+) =>
     mockSearch.mockImplementation(async ({ artistMbids }) => ({
         releaseGroups,
         received: 1,

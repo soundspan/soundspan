@@ -526,7 +526,9 @@ describe("musicBrainzService", () => {
             await expect(
                 musicBrainzService.searchArtistReleaseGroups(query),
             ).rejects.toThrow("Invalid MusicBrainz release-groups response");
-            mockHttpGet.mockResolvedValueOnce({ data: { "release-groups": [] } });
+            mockHttpGet.mockResolvedValueOnce({
+                data: { "release-groups": [] },
+            });
             await expect(
                 musicBrainzService.searchArtistReleaseGroups(query),
             ).rejects.toThrow("Invalid MusicBrainz release-group count");

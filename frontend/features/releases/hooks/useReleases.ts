@@ -1,6 +1,10 @@
 /** Loads new releases, hides them and looks up missing covers. */
 
-import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import {
+    useQuery,
+    useQueryClient,
+    type QueryClient,
+} from "@tanstack/react-query";
 import { useHideWithUndo } from "@/hooks/useHideWithUndo";
 import { api } from "@/lib/api";
 import type {
