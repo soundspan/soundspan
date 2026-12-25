@@ -295,15 +295,18 @@ async function discardMissingTrack(
     player.setCurrentIndex(0);
 }
 
-/** Resolve the full selection before publishing any part of a saved server queue. */
-export async function restorePlayback(request: Restore): Promise<void> {
+/**
+ * Resolve the full selection before publishing any part of a saved server queue.
+ * Returns true when the server was read and the selection in this browser stays.
+ */
+export async function restorePlayback(request: Restore): Promise<boolean> {
     const { player, storage, active, startup } = request;
     const lastSave = savedAt(storage.keys);
     if (
         (!startup && shouldSkipPlaybackStatePoll(lastSave)) ||
         wasCleared(request)
     )
-        return;
+        return false;
     // Another tab may have saved or cleared this listener's queue during either read.
     const clearedAt = readStorage(storage.keys.QUEUE_CLEARED_AT);
     const stillCurrent = () =>
@@ -311,15 +314,19 @@ export async function restorePlayback(request: Restore): Promise<void> {
         savedAt(storage.keys) === lastSave &&
         readStorage(storage.keys.QUEUE_CLEARED_AT) === clearedAt;
     const result: unknown = await api.getPlaybackState();
-    if (!stillCurrent()) return;
+    if (!stillCurrent()) return false;
     const server = parseSnapshot(result);
-    if (!server || !shouldApply(request, server, lastSave)) return;
+    if (!server || !shouldApply(request, server, lastSave)) return true;
     const media = await resolveMedia(server);
-    if (!stillCurrent() || !media) return;
-    if (media === "missing") return discardMissingTrack(request, stillCurrent);
+    if (!stillCurrent() || !media) return false;
+    if (media === "missing") {
+        await discardMissingTrack(request, stillCurrent);
+        return false;
+    }
     if (startup || !player.playbackType) restoreTime(storage.keys, server);
     applyIntent(request, server);
     selectMedia(player, media);
     applyQueue(request, server);
     if (!startup) player.setLastServerSync(new Date(server.updatedAtMs));
+    return false;
 }
