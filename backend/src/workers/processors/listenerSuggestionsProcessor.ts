@@ -6,6 +6,7 @@
 import type { Artist } from "@prisma/client";
 import pLimit from "p-limit";
 import { config } from "../../config";
+import { loadActiveListeners } from "../../services/listenerDiscovery/activeListeners";
 import {
     MAX_SEEDS,
     prepareArtistSuggestions,
@@ -19,9 +20,6 @@ import { BudgetExpiredError, withinBudget } from "../../utils/withTimeout";
 import { refreshSimilarArtists } from "../artistEnrichment";
 
 const log = logger.child("ListenerSuggestions");
-const DAY_MS = 24 * 60 * 60 * 1000;
-const ACTIVE_DAYS = 30;
-const MAX_LISTENERS = 500;
 const LOOKUP_CONCURRENCY = 2;
 /** Other maintenance jobs wait for this one, so it stops after ten minutes. */
 const RUN_BUDGET_MS = 10 * 60 * 1000;
@@ -35,20 +33,6 @@ interface SuggestionRun {
 }
 
 const isOver = (run: SuggestionRun): boolean => Date.now() >= run.deadlineMs;
-
-/** Listeners with a recent play, most recent first. */
-async function loadActiveListeners(now: Date): Promise<string[]> {
-    const rows = await prisma.play.groupBy({
-        by: ["userId"],
-        where: {
-            playedAt: { gte: new Date(now.getTime() - ACTIVE_DAYS * DAY_MS) },
-        },
-        _max: { playedAt: true },
-        orderBy: { _max: { playedAt: "desc" } },
-        take: MAX_LISTENERS,
-    });
-    return rows.map((row) => row.userId);
-}
 
 /**
  * Run lookups until the budget ends. A lookup that is still running then is left

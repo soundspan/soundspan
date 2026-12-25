@@ -58,6 +58,25 @@ interface MusicBrainzAlbumTrack {
     duration?: number;
 }
 
+/** One page of a release-group search. */
+export interface MusicBrainzReleaseGroupPage {
+    releaseGroups: MusicBrainzReleaseGroupSearchResult[];
+    /** Entries that the server sent, malformed ones included. */
+    received: number;
+    /** Entries that match on the server. */
+    total: number;
+}
+
+/** Artists, dates and types of a release-group search. */
+export interface ArtistReleaseGroupQuery {
+    artistMbids: readonly string[];
+    /** First and last day as `YYYY-MM-DD`, both included. */
+    from: string;
+    to: string;
+    excludedSecondaryTypes: Iterable<string>;
+    offset: number;
+}
+
 const MUSICBRAINZ_RELEASE_PAGE_SIZE = 100;
 const MAX_RELEASE_GROUP_PAGES = 100;
 const MAX_RELEASE_MEDIA = 100;
@@ -197,6 +216,35 @@ function flattenAlbumTracks(value: unknown): MusicBrainzAlbumTrack[] {
         }
     }
     return tracks;
+}
+
+function artistReleaseGroupLucene(query: ArtistReleaseGroupQuery): string {
+    const anyOf = (values: Iterable<string>) =>
+        [...values].map((value) => `"${value}"`).join(" OR ");
+    const artists = query.artistMbids.map((mbid) =>
+        validateMbid(mbid, "artist"),
+    );
+    return [
+        `arid:(${anyOf(artists)})`,
+        `firstreleasedate:[${query.from} TO ${query.to}]`,
+        `primarytype:(${anyOf(["Album", "EP", "Single"])})`,
+        // Leaves out bootlegs and promotional copies.
+        "status:official",
+        `NOT secondarytype:(${anyOf(query.excludedSecondaryTypes)})`,
+    ].join(" AND ");
+}
+
+function parseReleaseGroupPage(value: unknown): MusicBrainzReleaseGroupPage {
+    const page = asPlainObject(value);
+    const entries = page["release-groups"];
+    const releaseGroups = parseReleaseGroupsWithCredits(entries);
+    const received = (entries as unknown[]).length;
+    const { count } = page;
+    return {
+        releaseGroups,
+        received,
+        total: Number.isSafeInteger(count) ? (count as number) : received,
+    };
 }
 
 // Strict lookups back a weekly recheck, so their cache must expire sooner.
@@ -455,6 +503,28 @@ class MusicBrainzService {
             2592000,
         );
         return parseReleaseGroupsWithCredits(releaseGroups);
+    }
+
+    /**
+     * Search the official albums, EPs and singles that several artists first
+     * released between two days. One query covers all artists. The result is
+     * not cached, because the caller stores it. Failures reach the caller.
+     */
+    async searchArtistReleaseGroups(
+        query: ArtistReleaseGroupQuery,
+    ): Promise<MusicBrainzReleaseGroupPage> {
+        const lucene = artistReleaseGroupLucene(query);
+        return rateLimiter.execute("musicbrainz", async () => {
+            const response = await this.client.get("/release-group", {
+                params: {
+                    query: lucene,
+                    limit: MUSICBRAINZ_RELEASE_PAGE_SIZE,
+                    offset: query.offset,
+                    fmt: "json",
+                },
+            });
+            return parseReleaseGroupPage(response.data);
+        });
     }
 
     async getReleaseGroup(rgMbid: string) {

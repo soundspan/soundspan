@@ -199,6 +199,18 @@ export const songDownloadQueue = new Bull("song-download", {
     settings: defaultQueueSettings,
 });
 
+/** Lookups of new releases, one job per listener. */
+export const releaseLookupQueue = new Bull("release-lookup", {
+    redis: redisConfig,
+    defaultJobOptions: {
+        // The next schedule or visit tries again, so failures are not retried.
+        attempts: 1,
+        removeOnComplete: true,
+        removeOnFail: true,
+    },
+    settings: defaultQueueSettings,
+});
+
 // Export all queues for monitoring
 export const queues = [
     scanQueue,
@@ -214,6 +226,7 @@ export const queues = [
     artistExpansionQueue,
     scrobbleQueue,
     songDownloadQueue,
+    releaseLookupQueue,
 ];
 
 /** Bull appends the limiter group, here the user id, to a grouped job id. */

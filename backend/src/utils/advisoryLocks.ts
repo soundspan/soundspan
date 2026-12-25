@@ -6,6 +6,9 @@ type AdvisoryLockTransaction = Pick<Prisma.TransactionClient, "$executeRaw">;
 // First signed 64 bits of SHA-256("oidc-role-sync").
 const ROLE_GUARD_LOCK_KEY = 8_025_773_003_692_380_079n;
 
+// First signed 64 bits of SHA-256("recent-releases").
+const RECENT_RELEASES_LOCK_KEY = 8_340_001_837_001_997_510n;
+
 /** Namespaces for per-user transaction locks. */
 export const USER_LOCK_NAMESPACES = {
     identityUnlink: "identity-unlink",
@@ -34,6 +37,13 @@ export async function acquireRoleGuardLock(
     tx: AdvisoryLockTransaction,
 ): Promise<void> {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(${ROLE_GUARD_LOCK_KEY})`;
+}
+
+/** Acquires the shared transaction lock for changes to the recent releases. */
+export async function acquireRecentReleasesLock(
+    tx: AdvisoryLockTransaction,
+): Promise<void> {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(${RECENT_RELEASES_LOCK_KEY})`;
 }
 
 /** Acquires a namespaced per-user transaction lock. */

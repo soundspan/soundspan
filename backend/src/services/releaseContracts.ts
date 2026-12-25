@@ -20,12 +20,19 @@ export interface InteractiveReleaseResponseItem {
 export interface ReleaseRadarItem {
     id: number | string;
     title: string;
+    /** First credited artist. Downloads and requests use this name. */
     artistName: string;
+    /** All credited artists as printed. */
+    artistCredit: string;
     artistMbid?: string;
     albumMbid: string;
+    /** Album, EP or Single. Null when the source does not say. */
+    type: string | null;
     releaseDate: string;
     coverUrl: string | null;
-    source: "lidarr" | "similar";
+    /** True while no lookup has decided whether a cover exists. */
+    coverPending: boolean;
+    source: "lidarr" | "musicbrainz";
     status: "upcoming" | "released" | "available";
     inLibrary: boolean;
     canDownload: boolean;
@@ -91,10 +98,13 @@ export function mapCalendarReleaseToRadarItem(
         id: release.id,
         title: release.title,
         artistName: release.artistName,
+        artistCredit: release.artistName,
         artistMbid: release.artistMbid,
         albumMbid: release.albumMbid,
+        type: null,
         releaseDate: release.releaseDate,
         coverUrl: release.coverUrl,
+        coverPending: false,
         source: "lidarr",
         status: isUpcoming ? "upcoming" : inLibrary ? "available" : "released",
         inLibrary,

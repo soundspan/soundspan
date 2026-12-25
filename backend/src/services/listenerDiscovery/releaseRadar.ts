@@ -1,0 +1,180 @@
+/**
+ * Release Radar: releases of the artists that a listener follows, joined with
+ * the calendar of Lidarr when Lidarr is set up.
+ */
+import { config } from "../../config";
+import { prisma } from "../../utils/db";
+import { logger } from "../../utils/logger";
+import { withinBudget } from "../../utils/withTimeout";
+import { lidarrService, type CalendarRelease } from "../lidarr";
+import { loadTasteProfile } from "../listenerTaste/tasteProfile";
+import {
+    mapCalendarReleaseToRadarItem,
+    sortByReleaseDateAsc,
+    sortByReleaseDateDesc,
+    type ReleaseRadarItem,
+} from "../releaseContracts";
+import {
+    findHiddenReleases,
+    loadFollowedReleases,
+    toRadarItems,
+} from "./newReleases";
+import { findOwnedReleases } from "./ownedReleases";
+import { requestReleaseLookup } from "./releaseLookupJobs";
+import { addDays, type ReleaseWindow } from "./releasePolicy";
+import { suggestionDay } from "./suggestionPolicy";
+
+const log = logger.child("ReleaseRadar");
+/** The page shows stored releases without Lidarr when Lidarr is slower. */
+const LIDARR_BUDGET_MS = 8_000;
+const MAX_SIMILAR_ARTISTS = 50;
+
+/** Response of `GET /api/releases/radar`. */
+export interface ReleaseRadar {
+    upcoming: ReleaseRadarItem[];
+    recent: ReleaseRadarItem[];
+    /** True while the first lookup for this listener has not finished. */
+    isPending: boolean;
+    monitoredArtistCount: number;
+    similarArtistCount: number;
+}
+
+interface LidarrData {
+    releases: CalendarRelease[];
+    monitoredMbids: Set<string>;
+}
+
+async function loadLidarr({ from, to }: ReleaseWindow): Promise<LidarrData> {
+    try {
+        const [releases, artists] = await withinBudget(
+            () =>
+                Promise.all([
+                    lidarrService.getCalendar(from, to),
+                    lidarrService.getMonitoredArtists(),
+                ]),
+            Date.now() + LIDARR_BUDGET_MS,
+        );
+        return {
+            releases,
+            monitoredMbids: new Set(artists.map(({ mbid }) => mbid)),
+        };
+    } catch (error) {
+        log.warn("Release Radar goes on without Lidarr", { error });
+        return { releases: [], monitoredMbids: new Set() };
+    }
+}
+
+/** Similar artists of the library that Lidarr does not monitor. */
+async function countSimilarArtists(
+    monitoredMbids: ReadonlySet<string>,
+): Promise<number> {
+    const similar = await prisma.similarArtist.findMany({
+        where: {
+            fromArtist: { albums: { some: {} } },
+            toArtist: { albums: { none: {} } },
+        },
+        select: { toArtist: { select: { mbid: true } } },
+        orderBy: { weight: "desc" },
+        take: MAX_SIMILAR_ARTISTS,
+    });
+    return similar.filter(
+        ({ toArtist: { mbid } }) => mbid && !monitoredMbids.has(mbid),
+    ).length;
+}
+
+async function toCalendarItems(
+    userId: string,
+    releases: readonly CalendarRelease[],
+    now: Date,
+): Promise<ReleaseRadarItem[]> {
+    const known = releases
+        .filter(({ albumMbid }) => albumMbid)
+        .map((release) => ({
+            ...release,
+            albumMbid: release.albumMbid.toLowerCase(),
+        }));
+    const rgMbids = known.map(({ albumMbid }) => albumMbid);
+    const [owned, hidden] = await Promise.all([
+        findOwnedReleases(
+            known.map(({ albumMbid, title, artistName }) => ({
+                rgMbid: albumMbid,
+                title,
+                artistName,
+            })),
+        ),
+        findHiddenReleases(userId, rgMbids),
+    ]);
+    return known
+        .filter(({ albumMbid }) => !hidden.has(albumMbid))
+        .map((release) => mapCalendarReleaseToRadarItem(release, now, owned));
+}
+
+async function loadFollowed(userId: string, window: ReleaseWindow, now: Date) {
+    if (!config.features.discovery) return { items: [], isPending: false };
+    const day = suggestionDay(now);
+    const { releases, needsLookup } = await loadFollowedReleases(
+        userId,
+        await loadTasteProfile(userId, now),
+        window,
+        day,
+    );
+    if (needsLookup) await requestReleaseLookup(userId);
+    return {
+        items: await toRadarItems(releases, day),
+        isPending: needsLookup && releases.length === 0,
+    };
+}
+
+/**
+ * Join both sources. Lidarr knows what it already has, and the other source
+ * knows the type and all credited artists.
+ */
+export function mergeRadarItems(
+    calendar: readonly ReleaseRadarItem[],
+    followed: readonly ReleaseRadarItem[],
+): ReleaseRadarItem[] {
+    const byMbid = new Map(followed.map((item) => [item.albumMbid, item]));
+    const joined = calendar.map((item) => {
+        const match = byMbid.get(item.albumMbid);
+        if (!match) return item;
+        byMbid.delete(item.albumMbid);
+        const { type, artistCredit, coverUrl, coverPending } = match;
+        return item.coverUrl
+            ? { ...item, type, artistCredit }
+            : { ...item, type, artistCredit, coverUrl, coverPending };
+    });
+    return [...joined, ...byMbid.values()];
+}
+
+/** Load the radar of one listener for a number of days around today. */
+export async function loadReleaseRadar(
+    userId: string,
+    { daysBack, daysAhead }: { daysBack: number; daysAhead: number },
+    now: Date = new Date(),
+): Promise<ReleaseRadar> {
+    const day = suggestionDay(now);
+    const window = {
+        from: addDays(day, -daysBack),
+        to: addDays(day, daysAhead),
+    };
+    const [lidarr, followed] = await Promise.all([
+        loadLidarr(window),
+        loadFollowed(userId, window, now),
+    ]);
+    const [calendar, similarArtistCount] = await Promise.all([
+        toCalendarItems(userId, lidarr.releases, now),
+        countSimilarArtists(lidarr.monitoredMbids),
+    ]);
+    const items = mergeRadarItems(calendar, followed.items);
+    return {
+        upcoming: sortByReleaseDateAsc(
+            items.filter(({ status }) => status === "upcoming"),
+        ),
+        recent: sortByReleaseDateDesc(
+            items.filter(({ status }) => status !== "upcoming"),
+        ),
+        isPending: followed.isPending,
+        monitoredArtistCount: lidarr.monitoredMbids.size,
+        similarArtistCount,
+    };
+}

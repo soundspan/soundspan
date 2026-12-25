@@ -6,6 +6,10 @@ import {
     MAX_SUGGESTIONS,
     setSuggestionHidden,
 } from "../services/listenerDiscovery/artistSuggestions";
+import {
+    listNewReleases,
+    MAX_NEW_RELEASES,
+} from "../services/listenerDiscovery/newReleases";
 import { loadTrackRecommendations } from "../services/trackRecommendations";
 import { logger } from "../utils/logger";
 import { prismaErrorSummary } from "../utils/prismaErrors";
@@ -186,6 +190,56 @@ const setHidden = (hidden: boolean) => async (req: Request, res: Response) => {
  */
 router.put("/for-you/:id/hidden", asyncHandler(setHidden(true)));
 router.delete("/for-you/:id/hidden", asyncHandler(setHidden(false)));
+
+/**
+ * @openapi
+ * /api/recommendations/releases:
+ *   get:
+ *     summary: Get new releases that fit the caller and are not in the library
+ *     description: >
+ *       Albums, EPs and singles of the last 90 days by the artists that the
+ *       caller plays, likes or picked. The selection changes once a day. The
+ *       request reads stored data only. When the worker has not looked up the
+ *       caller's artists yet, it starts that lookup and `isPending` is true.
+ *     tags: [Recommendations]
+ *     security:
+ *       - apiKeyAuth: []
+ *     parameters:
+ *       - in: query
+ *         name: limit
+ *         schema:
+ *           type: integer
+ *           default: 20
+ *           minimum: 1
+ *           maximum: 20
+ *         description: Maximum number of releases to return
+ *     responses:
+ *       200:
+ *         description: New releases, newest first
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               required: [releases, isPending]
+ *               properties:
+ *                 releases:
+ *                   type: array
+ *                   items: { $ref: "#/components/schemas/RadarRelease" }
+ *                 isPending:
+ *                   type: boolean
+ *       401:
+ *         description: Not authenticated
+ */
+async function handleNewReleases(req: Request, res: Response) {
+    const limit = parseBoundedInt(
+        req.query.limit,
+        MAX_NEW_RELEASES,
+        1,
+        MAX_NEW_RELEASES,
+    );
+    res.json(await listNewReleases(req.user!.id, limit));
+}
+router.get("/releases", asyncHandler(handleNewReleases));
 
 /**
  * @openapi

@@ -1,0 +1,300 @@
+/**
+ * Serves the releases of artists that a listener follows. It reads stored rows
+ * only, so a page load never waits for MusicBrainz.
+ */
+import { prisma } from "../../utils/db";
+import {
+    loadLibrarySeeds,
+    loadTasteProfile,
+} from "../listenerTaste/tasteProfile";
+import type { TasteProfile } from "../listenerTaste/tasteProfilePolicy";
+import {
+    peekAlbumCovers,
+    resolveAlbumCover,
+    type AlbumCoverInput,
+} from "../metadata/albumCoverResolver";
+import type { ReleaseRadarItem } from "../releaseContracts";
+import { findOwnedReleases } from "./ownedReleases";
+import { loadArtistWeights } from "./releaseArtists";
+import { requestReleaseLookup } from "./releaseLookupJobs";
+import {
+    addDays,
+    drawReleases,
+    NEW_RELEASE_DAYS,
+    startsRun,
+    toDateText,
+    type ReleaseEntry,
+    type ReleaseWindow,
+} from "./releasePolicy";
+import { REST_DAYS, suggestionDay } from "./suggestionPolicy";
+
+/** Most releases that one shelf can show. */
+export const MAX_NEW_RELEASES = 20;
+/** The schedule looks up artists daily, so older data means it was missed. */
+const FRESH_DAYS = 2;
+
+/** Releases that fit a listener, not in the library and not hidden. */
+interface FollowedReleases {
+    releases: ReleaseEntry[];
+    weights: Map<string, number>;
+    /** True while an artist was never looked up, or not for days. */
+    needsLookup: boolean;
+}
+
+async function findReleases(
+    userId: string,
+    weights: ReadonlyMap<string, number>,
+    avoidedMbids: ReadonlySet<string>,
+    { from, to }: ReleaseWindow,
+): Promise<ReleaseEntry[]> {
+    const releases = await prisma.recentRelease.findMany({
+        where: {
+            releaseDate: { gte: from, lte: to },
+            artistMbids: { hasSome: [...weights.keys()] },
+        },
+    });
+    const wanted = releases.filter(
+        ({ artistMbids }) => !artistMbids.some((id) => avoidedMbids.has(id)),
+    );
+    const [owned, hidden] = await Promise.all([
+        findOwnedReleases(wanted),
+        findHiddenReleases(
+            userId,
+            wanted.map(({ rgMbid }) => rgMbid),
+        ),
+    ]);
+    return wanted.filter(
+        ({ rgMbid }) => !owned.has(rgMbid) && !hidden.has(rgMbid),
+    );
+}
+
+/** Release-group ids among `rgMbids` that the listener hid. */
+export async function findHiddenReleases(
+    userId: string,
+    rgMbids: readonly string[],
+): Promise<Set<string>> {
+    const rows = await prisma.listenerRelease.findMany({
+        where: {
+            userId,
+            rgMbid: { in: [...rgMbids] },
+            hiddenAt: { not: null },
+        },
+        select: { rgMbid: true },
+    });
+    return new Set(rows.map(({ rgMbid }) => rgMbid));
+}
+
+async function hasStaleArtist(
+    weights: ReadonlyMap<string, number>,
+    day: Date,
+): Promise<boolean> {
+    const checked = await prisma.releaseArtistCheck.count({
+        where: {
+            artistMbid: { in: [...weights.keys()] },
+            checkedAt: { gte: addDays(day, -FRESH_DAYS) },
+        },
+    });
+    return checked < weights.size;
+}
+
+/**
+ * Load the releases inside the window by the artists that the listener follows.
+ * The largest artists of the library stand in when those have none.
+ */
+export async function loadFollowedReleases(
+    userId: string,
+    profile: TasteProfile,
+    window: ReleaseWindow,
+    day: Date,
+): Promise<FollowedReleases> {
+    const find = (weights: ReadonlyMap<string, number>) =>
+        findReleases(userId, weights, profile.avoidedMbids, window);
+    const weights = await loadArtistWeights(profile.seeds);
+    const [releases, needsLookup] = await Promise.all([
+        find(weights),
+        hasStaleArtist(weights, day),
+    ]);
+    if (releases.length > 0 || needsLookup) {
+        return { releases, weights, needsLookup };
+    }
+    const libraryWeights = await loadArtistWeights(
+        await loadLibrarySeeds(profile.knownKeys),
+    );
+    return {
+        releases: await find(libraryWeights),
+        weights: libraryWeights,
+        needsLookup: await hasStaleArtist(libraryWeights, day),
+    };
+}
+
+const toCoverInput = (release: ReleaseEntry): AlbumCoverInput => ({
+    artistName: release.artistName,
+    albumTitle: release.title,
+    rgMbid: release.rgMbid,
+});
+
+/** Turn releases into API items. Covers come from the cache only. */
+export async function toRadarItems(
+    releases: readonly ReleaseEntry[],
+    day: Date,
+): Promise<ReleaseRadarItem[]> {
+    const covers = await peekAlbumCovers(releases.map(toCoverInput));
+    return releases.map((release, index) => {
+        const isUpcoming = release.releaseDate > day;
+        return {
+            id: release.rgMbid,
+            title: release.title,
+            artistName: release.artistName,
+            artistCredit: release.artistCredit,
+            artistMbid: release.artistMbids[0],
+            albumMbid: release.rgMbid,
+            type: release.primaryType,
+            releaseDate: toDateText(release.releaseDate),
+            coverUrl: covers[index] ?? null,
+            coverPending: covers[index] === undefined,
+            source: "musicbrainz",
+            status: isUpcoming ? "upcoming" : "released",
+            inLibrary: false,
+            canDownload: !isUpcoming,
+        };
+    });
+}
+
+async function loadShownDays(
+    userId: string,
+    releases: readonly ReleaseEntry[],
+): Promise<Map<string, Date>> {
+    const rows = await prisma.listenerRelease.findMany({
+        where: {
+            userId,
+            rgMbid: { in: releases.map(({ rgMbid }) => rgMbid) },
+        },
+    });
+    return new Map(
+        rows.flatMap(({ rgMbid, shownOn }) =>
+            shownOn ? [[rgMbid, shownOn] as const] : [],
+        ),
+    );
+}
+
+/** Remember the day on which each release starts its run on the shelf. */
+async function markShown(
+    userId: string,
+    rgMbids: readonly string[],
+    day: Date,
+): Promise<void> {
+    if (rgMbids.length === 0) return;
+    await prisma.listenerRelease.createMany({
+        data: rgMbids.map((rgMbid) => ({ userId, rgMbid, shownOn: day })),
+        skipDuplicates: true,
+    });
+    await prisma.listenerRelease.updateMany({
+        where: {
+            userId,
+            rgMbid: { in: [...rgMbids] },
+            OR: [
+                { shownOn: null },
+                { shownOn: { lte: addDays(day, -REST_DAYS) } },
+            ],
+        },
+        data: { shownOn: day },
+    });
+}
+
+/** Draw today's shelf of new releases without marking them as shown. */
+async function drawShelf(
+    userId: string,
+    profile: TasteProfile,
+    day: Date,
+    size: number,
+) {
+    const { releases, weights, needsLookup } = await loadFollowedReleases(
+        userId,
+        profile,
+        { from: addDays(day, -NEW_RELEASE_DAYS), to: day },
+        day,
+    );
+    const shownOn = await loadShownDays(userId, releases);
+    const shelf = drawReleases({
+        releases,
+        weights,
+        shownOn,
+        userId,
+        day,
+        size,
+    });
+    return { shelf, shownOn, needsLookup };
+}
+
+/** Today's new releases for the listener. */
+export async function listNewReleases(
+    userId: string,
+    limit: number,
+    now: Date = new Date(),
+): Promise<{ releases: ReleaseRadarItem[]; isPending: boolean }> {
+    const day = suggestionDay(now);
+    const profile = await loadTasteProfile(userId, now);
+    const { shelf, shownOn, needsLookup } = await drawShelf(
+        userId,
+        profile,
+        day,
+        limit,
+    );
+    const started = shelf
+        .map(({ rgMbid }) => rgMbid)
+        .filter((rgMbid) => startsRun(shownOn.get(rgMbid), day));
+    const [releases] = await Promise.all([
+        toRadarItems(shelf, day),
+        markShown(userId, started, day),
+        needsLookup ? requestReleaseLookup(userId) : undefined,
+    ]);
+    return { releases, isPending: needsLookup && releases.length === 0 };
+}
+
+/** Albums whose covers the next visit needs. */
+export async function listShelfCovers(
+    userId: string,
+    profile: TasteProfile,
+    now: Date,
+): Promise<AlbumCoverInput[]> {
+    const { shelf } = await drawShelf(
+        userId,
+        profile,
+        suggestionDay(now),
+        MAX_NEW_RELEASES,
+    );
+    return shelf.map(toCoverInput);
+}
+
+/** Hide a release from the listener for good, or show it again. */
+export async function setReleaseHidden(
+    userId: string,
+    rgMbid: string,
+    hidden: boolean,
+): Promise<void> {
+    if (!hidden) {
+        await prisma.listenerRelease.updateMany({
+            where: { userId, rgMbid },
+            data: { hiddenAt: null },
+        });
+        return;
+    }
+    const hiddenAt = new Date();
+    await prisma.listenerRelease.upsert({
+        where: { userId_rgMbid: { userId, rgMbid } },
+        create: { userId, rgMbid, hiddenAt },
+        update: { hiddenAt },
+    });
+}
+
+/** Look up the cover of a stored release. Null means an unknown release. */
+export async function findReleaseCover(
+    rgMbid: string,
+): Promise<{ coverUrl: string | null } | null> {
+    const release = await prisma.recentRelease.findUnique({
+        where: { rgMbid },
+    });
+    if (!release) return null;
+    const cover = await resolveAlbumCover(toCoverInput(release));
+    return { coverUrl: cover?.url ?? null };
+}

@@ -91,6 +91,24 @@ async function readCache(
     }
 }
 
+/**
+ * Read already resolved covers without contacting a provider, in the order of
+ * `albums`. Null means that no provider has a cover. Undefined means that
+ * nobody looked.
+ */
+export function peekAlbumCovers(
+    albums: readonly AlbumCoverInput[],
+): Promise<(string | null | undefined)[]> {
+    const deadlineMs = Date.now() + CACHE_OPERATION_BUDGET_MS;
+    return Promise.all(
+        albums.map(async ({ artistName, albumTitle }) => {
+            const key = cacheKeyFor(artistName, albumTitle);
+            const lookup = await readCache(key, deadlineMs);
+            return lookup.found ? (lookup.value?.url ?? null) : undefined;
+        }),
+    );
+}
+
 async function writeCache(
     key: string,
     value: AlbumCoverResolution | null,

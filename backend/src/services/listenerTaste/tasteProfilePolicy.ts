@@ -50,6 +50,8 @@ export interface TasteProfile {
     knownKeys: Set<string>;
     /** Their MusicBrainz ids, because providers can spell a name differently. */
     knownMbids: Set<string>;
+    /** MusicBrainz ids of known artists that steer nothing, such as disliked ones. */
+    avoidedMbids: Set<string>;
 }
 
 type Tally = Omit<TasteSeed, "origin"> & { origin: SeedOrigin | null };
@@ -92,6 +94,20 @@ function addSignal(tallies: Map<string, Tally>, signal: TasteSignal): void {
     tally.origin = strongerOrigin(tally.origin, signal.origin);
 }
 
+/** Real MusicBrainz ids of the named artists that pass `isWanted`. */
+function collectMbids(
+    signals: readonly TasteSignal[],
+    isWanted: (key: string) => boolean,
+): Set<string> {
+    return new Set(
+        signals.flatMap(({ name, mbid }) => {
+            const key = artistKey(name);
+            if (!mbid || !key || !isRealArtistMbid(mbid)) return [];
+            return isWanted(key) ? [mbid] : [];
+        }),
+    );
+}
+
 /**
  * Combine evidence per artist. An artist whose dislikes reach or outweigh the
  * plays, likes and picks steers nothing, but stays known.
@@ -109,13 +125,11 @@ export function buildTasteProfile(
             (left, right) =>
                 right.weight - left.weight || left.key.localeCompare(right.key),
         );
+    const seedKeys = new Set(seeds.map(({ key }) => key));
     return {
         seeds,
         knownKeys: new Set(tallies.keys()),
-        knownMbids: new Set(
-            signals.flatMap(({ name, mbid }) =>
-                mbid && isRealArtistMbid(mbid) && artistKey(name) ? [mbid] : [],
-            ),
-        ),
+        knownMbids: collectMbids(signals, () => true),
+        avoidedMbids: collectMbids(signals, (key) => !seedKeys.has(key)),
     };
 }
