@@ -6,14 +6,13 @@ import { useUserSettingsExplorePrefs } from "@/features/explore/hooks/useUserSet
 import { HomeHero } from "@/features/home/components/HomeHero";
 import { SectionHeader } from "@/components/layout/SectionHeader";
 import { LibraryRadioStations } from "@/features/home/components/LibraryRadioStations";
-import { PopularArtistsGrid } from "@/features/home/components/PopularArtistsGrid";
 import { RecommendedArtistsGrid } from "@/features/home/components/RecommendedArtistsGrid";
 import { ReleaseCollection } from "@/features/releases/components/ReleaseCollection";
 import { MadeForYouSection } from "@/features/explore/components/MadeForYouSection";
 import { ExploreDegradedNotice } from "@/features/explore/components/ExploreDegradedNotice";
+import { TrendingSongs } from "@/features/explore/components/TrendingSongs";
 import { MoodPills } from "@/features/explore/components/MoodPills";
 import { ProviderTabSection } from "@/features/explore/components/ProviderTabSection";
-import { LastFmBadge } from "@/components/ui/LastFmBadge";
 import { LibraryBadge } from "@/components/ui/LibraryBadge";
 import { mapYtMusicChartsToFeaturedPlaylists } from "@/hooks/useQueries";
 import { useTidalExploreEnabled } from "@/features/explore/hooks/useTidalExploreEnabled";
@@ -34,7 +33,7 @@ export default function ExplorePage() {
         newReleases,
         homeShelves,
         charts,
-        popularArtists,
+        trending,
         quickStartStations,
         genreStations,
         decadeStations,
@@ -153,14 +152,11 @@ export default function ExplorePage() {
                         providerFailures={providerFailures}
                     />
 
-                    {/* Popular Artists */}
-                    {popularArtists.length > 0 && (
+                    {/* Trending Now */}
+                    {trending.length > 0 && (
                         <section>
-                            <SectionHeader
-                                title="Popular Artists"
-                                badge={<LastFmBadge />}
-                            />
-                            <PopularArtistsGrid artists={popularArtists} />
+                            <SectionHeader title="Trending Now" />
+                            <TrendingSongs songs={trending} />
                         </section>
                     )}
 

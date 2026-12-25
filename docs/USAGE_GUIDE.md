@@ -66,6 +66,18 @@ Home and Explore suggest artists that the library does not have. Each card says 
 
 Suggestions need a Last.fm key on the server. They grow while soundspan collects details about the artists in the library.
 
+### Trending Now
+
+Explore shows up to 20 songs that people play on Last.fm right now.
+
+- Songs of artists you play or like, or of similar artists, come first. Their order changes every day. The other songs follow in chart order.
+- Select a song to play it. The songs after it follow.
+- A song in the library plays from there. Next come linked servers, and then TIDAL or YouTube Music in the order that the admin set. If no source has the song, selecting it opens the artist.
+- Songs you dislike are left out. So are artists you mostly dislike, and artists you hid with `Not interested` in Recommended For You.
+- One artist can have two songs in the row.
+
+The row needs a Last.fm key on the server. The server reads the chart every six hours, so the row can take that long to appear after an admin adds the key.
+
 ### New Releases For You
 
 Explore lists albums, EPs and singles of the last 90 days by the artists you play, like or picked. It leaves out what the library already has.

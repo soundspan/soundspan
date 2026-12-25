@@ -92,6 +92,7 @@ import { processRemoteAlbumMbidResolution } from "./processors/remoteAlbumMbidRe
 import { processRequestFulfillmentBatch } from "./processors/requestFulfillmentProcessor";
 import { processCatalogRetention } from "./processors/catalogRetentionProcessor";
 import { processListenerSuggestions } from "./processors/listenerSuggestionsProcessor";
+import { processTrendingChart } from "./processors/trendingChartProcessor";
 import { queueReleaseLookups } from "../services/listenerDiscovery/releaseLookupJobs";
 import {
     REQUEST_FULFILLMENT_INTERVAL_MS,
@@ -971,6 +972,8 @@ async function processMaintenanceSchedulerJob(
             return processListenerSuggestionsJob();
         case SCHEDULER_JOB_TYPES.releaseLookups:
             return processReleaseLookupSchedule();
+        case SCHEDULER_JOB_TYPES.trendingChart:
+            return processTrendingChart();
         case REQUEST_FULFILLMENT_JOB_NAME:
             if (config.features.requests) {
                 await processRequestFulfillmentBatch();

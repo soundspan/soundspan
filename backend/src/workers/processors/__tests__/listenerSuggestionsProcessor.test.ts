@@ -21,8 +21,10 @@ jest.mock("../../../utils/logger", () => {
 jest.mock("../../../services/listenerTaste/tasteProfile", () => ({
     loadTasteProfile: mockLoadProfile,
 }));
-jest.mock("../../../services/listenerDiscovery/artistSuggestions", () => ({
+jest.mock("../../../services/listenerDiscovery/seedNeighbors", () => ({
     MAX_SEEDS: 2,
+}));
+jest.mock("../../../services/listenerDiscovery/artistSuggestions", () => ({
     prepareArtistSuggestions: mockPrepare,
     pruneArtistSuggestions: mockPrune,
 }));

@@ -84,6 +84,22 @@ function pageBounds(page: number) {
     return { limit: CATALOG_PAGE_SIZE, index: (page - 1) * CATALOG_PAGE_SIZE };
 }
 
+/**
+ * Find the best Deezer matches for one known song. It sends plain text, because
+ * a search by field misses well-known songs.
+ */
+export async function findDeezerSong(
+    artist: string,
+    title: string,
+): Promise<CatalogSong[]> {
+    const rows = await deezerService.searchCatalog(
+        "track",
+        `${artist} ${title}`,
+        { limit: 10, index: 0 },
+    );
+    return parseRows(rows, songRow);
+}
+
 /** Load one page of Deezer songs. */
 export async function loadDeezerSongs({
     query,

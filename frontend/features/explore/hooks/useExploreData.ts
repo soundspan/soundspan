@@ -9,10 +9,15 @@ import { frontendLogger as log } from "@/lib/logger";
 import { useAuth } from "@/lib/auth-context";
 import { useFeatures } from "@/lib/features-context";
 import { api } from "@/lib/api";
-import type { ReleaseItem, SuggestedArtist } from "@/lib/api/recommendations";
+import type {
+    ReleaseItem,
+    SuggestedArtist,
+    TrendingSong,
+} from "@/lib/api/recommendations";
 import { useNewReleasesQuery } from "@/features/releases/hooks/useReleases";
+import { useTrendingSongsQuery } from "./useTrendingSongs";
 import { toast } from "sonner";
-import type { Mix, PopularArtist } from "@/features/home/types";
+import type { Mix } from "@/features/home/types";
 import {
     useLibraryRadioData,
     type RadioStation,
@@ -22,7 +27,6 @@ import {
     useLikedPlaylistQuery,
     useDiscoverWeeklySummaryQuery,
     useMixesQuery,
-    usePopularArtistsQuery,
     useRefreshMixesMutation,
     useYtMusicHomeShelvesQuery,
     useYtMusicChartsQuery,
@@ -90,8 +94,8 @@ export interface UseExploreDataReturn {
     homeShelves: YtMusicHomeShelf[];
     /** YT Music charts by section. */
     charts: Record<string, YtMusicChartEntry[]>;
-    /** Popular artists from Last.fm. */
-    popularArtists: PopularArtist[];
+    /** Global song chart, songs that fit the listener first. */
+    trending: TrendingSong[];
     /** Static library radio stations. */
     quickStartStations: RadioStation[];
     /** Library-derived genre radio stations. */
@@ -146,7 +150,7 @@ export interface UseExploreDataReturn {
  * - Featured Shelves: YT Music shelves
  * - Charts: YT Music charts
  * - Moods & Genres: YT Music categories (split into moods vs genres)
- * - Popular Artists: Last.fm
+ * - Trending Now: the global song chart, ranked for the listener
  */
 export function useExploreData(options?: {
     showYtMusicExplore?: boolean;
@@ -190,10 +194,9 @@ export function useExploreData(options?: {
     const chartsQuery = useYtMusicChartsQuery({
         enabled: showYtMusicExplore,
     });
-    const popularQuery = usePopularArtistsQuery(20);
+    const trendingQuery = useTrendingSongsQuery(discovery);
     const { data: shelvesData } = shelvesQuery;
     const { data: chartsData } = chartsQuery;
-    const { data: popularData } = popularQuery;
 
     // ── Moods & Genres queries ───────────────────────────────────────────
     const categoriesQuery = useYtMusicCategoriesQuery({
@@ -250,7 +253,7 @@ export function useExploreData(options?: {
             enabled: discovery,
             query: newReleasesQuery,
         },
-        { key: "popularArtists", enabled: true, query: popularQuery },
+        { key: "trending", enabled: discovery, query: trendingQuery },
         {
             key: "libraryGenres",
             enabled: true,
@@ -396,7 +399,7 @@ export function useExploreData(options?: {
         newReleases: discovery ? (newReleasesQuery.data?.releases ?? []) : [],
         homeShelves: shelvesData ?? [],
         charts: chartsData ?? {},
-        popularArtists: popularData?.artists ?? [],
+        trending: discovery ? (trendingQuery.data?.songs ?? []) : [],
         quickStartStations: libraryRadioData.quickStartStations,
         genreStations: libraryRadioData.genreStations,
         decadeStations: libraryRadioData.decadeStations,

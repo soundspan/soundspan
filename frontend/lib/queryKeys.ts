@@ -69,6 +69,7 @@ export const queryKeys = {
     recommendations: (limit?: number) =>
         ["recommendations", "for-you", limit] as const,
     suggestionImage: (id: string) => ["recommendations", "image", id] as const,
+    trendingSongs: () => ["recommendations", "trending"] as const,
     releaseLists: () => ["releases", "lists"] as const,
     newReleases: () => ["releases", "lists", "for-you"] as const,
     releaseRadar: () => ["releases", "lists", "radar"] as const,

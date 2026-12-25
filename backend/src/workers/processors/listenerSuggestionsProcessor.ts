@@ -8,10 +8,10 @@ import pLimit from "p-limit";
 import { config } from "../../config";
 import { loadActiveListeners } from "../../services/listenerDiscovery/activeListeners";
 import {
-    MAX_SEEDS,
     prepareArtistSuggestions,
     pruneArtistSuggestions,
 } from "../../services/listenerDiscovery/artistSuggestions";
+import { MAX_SEEDS } from "../../services/listenerDiscovery/seedNeighbors";
 import { loadTasteProfile } from "../../services/listenerTaste/tasteProfile";
 import { resolveArtistImage } from "../../services/metadata/artistImageResolver";
 import { prisma } from "../../utils/db";

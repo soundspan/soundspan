@@ -6,6 +6,7 @@ import type {
     MoodType,
     SavedMoodMixResponse,
 } from "../api";
+import type { Track } from "../audio-state-context";
 import { type ApiClientConstructor, type ApiData } from "./core";
 
 /** One artist outside the library, suggested to the listener. */
@@ -60,6 +61,19 @@ export interface ReleaseRadar {
     monitoredArtistCount: number;
 }
 
+/** One song of the global chart. */
+export interface TrendingSong {
+    id: string;
+    title: string;
+    artist: string;
+    album: string | null;
+    durationSec: number | null;
+    isrc: string | null;
+    coverUrl: string | null;
+    /** The copy in the library or on a linked server, ready to play. */
+    libraryTrack: Track | null;
+}
+
 /** Days before and after today that Release Radar covers. */
 const RADAR_DAYS = 90;
 
@@ -101,6 +115,13 @@ export function WithRecommendations<TBase extends ApiClientConstructor>(
         async getNewReleases(limit = 20, signal?: AbortSignal) {
             return this.request<NewReleases>(
                 `/recommendations/releases?limit=${limit}`,
+                { signal },
+            );
+        }
+
+        async getTrendingSongs(limit = 20, signal?: AbortSignal) {
+            return this.request<{ songs: TrendingSong[] }>(
+                `/recommendations/trending?limit=${limit}`,
                 { signal },
             );
         }

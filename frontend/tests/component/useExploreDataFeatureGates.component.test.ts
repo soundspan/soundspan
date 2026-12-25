@@ -25,6 +25,7 @@ const queryCalls = {
     discoverWeekly: [] as unknown[][],
     mixes: [] as unknown[][],
     newReleases: [] as unknown[][],
+    trending: [] as unknown[][],
 };
 const failedQueries = new Set<string>();
 const refetchErrorQueries = new Set<string>();
@@ -134,6 +135,15 @@ mock.module("@/features/releases/hooks/useReleases", {
     },
 });
 
+mock.module("@/features/explore/hooks/useTrendingSongs", {
+    namedExports: {
+        useTrendingSongsQuery: (enabled: boolean) => {
+            queryCalls.trending.push([enabled]);
+            return queryResult("trending", { songs: [{ id: "song-1" }] });
+        },
+    },
+});
+
 mock.module("@/hooks/useQueries", {
     namedExports: {
         useRecommendationsQuery: (limit: number, enabled: boolean) => {
@@ -157,8 +167,6 @@ mock.module("@/hooks/useQueries", {
         },
         useLikedPlaylistQuery: () =>
             queryResult("liked", { total: 3, tracks: [] }),
-        usePopularArtistsQuery: () =>
-            queryResult("popularArtists", { artists: [] }),
         useRefreshMixesMutation: () => ({
             mutateAsync: async () => undefined,
             isPending: false,
@@ -210,6 +218,7 @@ beforeEach(() => {
     queryCalls.discoverWeekly.length = 0;
     queryCalls.mixes.length = 0;
     queryCalls.newReleases.length = 0;
+    queryCalls.trending.length = 0;
     failedQueries.clear();
     refetchErrorQueries.clear();
     refetchCalls.length = 0;
@@ -222,6 +231,8 @@ test("explore data enables gated queries and passes data through when flags are 
     assert.deepEqual(queryCalls.discoverWeekly, [[true]]);
     assert.deepEqual(queryCalls.mixes, [[true]]);
     assert.deepEqual(queryCalls.newReleases, [[true]]);
+    assert.deepEqual(queryCalls.trending, [[true]]);
+    assert.equal(result.trending.length, 1);
     assert.equal(result.newReleases.length, 1);
     assert.equal(result.recommended.length, 1);
     assert.equal(result.mixes.length, 1);
@@ -236,6 +247,8 @@ test("explore data disables discovery queries and hides their data when discover
     assert.deepEqual(queryCalls.discoverWeekly, [[false]]);
     assert.deepEqual(result.recommended, []);
     assert.deepEqual(queryCalls.newReleases, [[false]]);
+    assert.deepEqual(queryCalls.trending, [[false]]);
+    assert.deepEqual(result.trending, []);
     assert.deepEqual(result.newReleases, []);
     assert.equal(result.discoverWeekly, null);
     // autoPlaylists is untouched
