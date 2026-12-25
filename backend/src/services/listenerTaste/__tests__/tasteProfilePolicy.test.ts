@@ -75,14 +75,18 @@ describe("buildTasteProfile", () => {
         expect([...knownMbids]).toEqual([mbid]);
     });
 
-    it("avoids the MusicBrainz ids of artists that steer nothing", () => {
+    it("avoids disliked artists by name and MusicBrainz id", () => {
         const loud = "0383dadf-2a4e-4d10-a46a-e9e041da8eb3";
         const fine = loud.replace("0", "1");
-        const { avoidedMbids } = buildTasteProfile([
+        const { avoidedKeys, avoidedMbids } = buildTasteProfile([
             { ...disliked("Loud"), mbid: loud.toUpperCase() },
             { ...disliked("Fine"), mbid: fine },
             ...played("Fine", 5),
+            { ...disliked("Untagged"), mbid: "temp-1" },
+            // A guest that the listener merely heard is not avoided.
+            { name: "Guest", weight: 0 },
         ]);
+        expect([...avoidedKeys]).toEqual(["loud", "untagged"]);
         expect([...avoidedMbids]).toEqual([loud]);
         const encoded = Buffer.from(loud).toString("base64url");
         const ofPeer = buildTasteProfile([

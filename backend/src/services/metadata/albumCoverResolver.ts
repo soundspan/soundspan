@@ -266,3 +266,22 @@ export async function resolveAlbumCover(
         if (inFlight.get(cacheKey) === task) inFlight.delete(cacheKey);
     }
 }
+
+/**
+ * Look up the cover for an id and names that a client sent. A wrong pair must
+ * not end up in the cache that is shared by name, so this keeps no result. The
+ * providers have their own caches.
+ */
+export async function lookUpAlbumCover(
+    input: AlbumCoverInput,
+): Promise<string | null> {
+    try {
+        const deadlineMs = Date.now() + OVERALL_BUDGET_MS;
+        const result = await runLadder(input, deadlineMs);
+        return result.status === "resolved" ? result.value.url : null;
+    } catch (error) {
+        if (!(error instanceof BudgetExpiredError)) throw error;
+        log.debug("Album cover lookup budget expired");
+        return null;
+    }
+}

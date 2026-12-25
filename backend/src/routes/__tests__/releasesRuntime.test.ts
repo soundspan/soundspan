@@ -53,7 +53,9 @@ jest.mock("../../services/listenerDiscovery/releaseRadar", () => ({
 }));
 jest.mock("../../services/listenerDiscovery/newReleases", () => ({
     setReleaseHidden: (...args: unknown[]) => mockSetHidden(...args),
-    findReleaseCover: (...args: unknown[]) => mockFindCover(...args),
+}));
+jest.mock("../../services/metadata/albumCoverResolver", () => ({
+    lookUpAlbumCover: (...args: unknown[]) => mockFindCover(...args),
 }));
 
 import releasesRouter from "../releases";
@@ -144,9 +146,10 @@ describe("releases router auth mount", () => {
                 expect(res.status).toBe(200);
                 expect(res.body).toEqual({ coverUrl });
             }
-            expect(mockFindCover).toHaveBeenCalledWith(lower, {
+            expect(mockFindCover).toHaveBeenCalledWith({
                 artistName: "AC/DC",
                 albumTitle: "Power & Up",
+                rgMbid: lower,
             });
         });
 

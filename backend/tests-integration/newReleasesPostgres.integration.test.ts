@@ -12,7 +12,6 @@ import {
 const mockSearch = jest.fn();
 const mockPeek = jest.fn();
 const mockResolve = jest.fn();
-const mockArchive = jest.fn();
 const mockAdd = jest.fn();
 const mockAddBulk = jest.fn();
 const mockCalendar = jest.fn();
@@ -43,9 +42,6 @@ jest.mock("../src/services/musicbrainz", () => ({
         searchArtistReleaseGroups: (query: unknown) => mockSearch(query),
     },
 }));
-jest.mock("../src/services/coverArt", () => ({
-    coverArtService: { getCoverArt: (id: string) => mockArchive(id) },
-}));
 jest.mock("../src/services/lidarr", () => ({
     lidarrService: {
         getCalendar: () => mockCalendar(),
@@ -60,7 +56,6 @@ jest.mock("../src/services/metadata/albumCoverResolver", () => ({
 import { config } from "../src/config";
 import { prisma } from "../src/utils/db";
 import {
-    findReleaseCover,
     listNewReleases,
     setReleaseHidden,
 } from "../src/services/listenerDiscovery/newReleases";
@@ -731,7 +726,10 @@ function testRadar() {
         );
         expect(monitoredArtistCount).toBe(1);
         expect(upcoming).toEqual([
-            expect.objectContaining({ id: 7, type: null }),
+            expect.objectContaining({
+                id: 7,
+                type: null,
+            }),
             expect.objectContaining({
                 id: 8,
                 type: "EP",
@@ -826,23 +824,6 @@ function testWorker() {
         expect(mockAddBulk.mock.calls[0][0]).toEqual([
             expect.objectContaining({ data: { userId: "alice" } }),
         ]);
-    });
-
-    it("looks up a cover by id and then by name", async () => {
-        const name = { artistName: "Air", albumTitle: "One" };
-        mockArchive.mockResolvedValueOnce("https://archive.test/1.jpg");
-        expect(await findReleaseCover(rg(1), name)).toBe(
-            "https://archive.test/1.jpg",
-        );
-        expect(mockResolve).not.toHaveBeenCalled();
-        mockArchive.mockResolvedValue(null);
-        mockResolve.mockResolvedValueOnce({ url: "https://covers.test/1.jpg" });
-        expect(await findReleaseCover(rg(1), name)).toBe(
-            "https://covers.test/1.jpg",
-        );
-        expect(await findReleaseCover(rg(1), name)).toBeNull();
-        // The id stays out of the cache that is shared by name.
-        expect(mockResolve).toHaveBeenCalledWith(name);
     });
 }
 

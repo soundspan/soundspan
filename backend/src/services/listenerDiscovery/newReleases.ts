@@ -3,7 +3,6 @@
  * only, so a page load never waits for MusicBrainz.
  */
 import { prisma } from "../../utils/db";
-import { coverArtService } from "../coverArt";
 import {
     loadLibrarySeeds,
     loadTasteProfile,
@@ -11,7 +10,6 @@ import {
 import type { TasteProfile } from "../listenerTaste/tasteProfilePolicy";
 import {
     peekAlbumCovers,
-    resolveAlbumCover,
     type AlbumCoverInput,
 } from "../metadata/albumCoverResolver";
 import type { ReleaseRadarItem } from "../releaseContracts";
@@ -21,9 +19,11 @@ import { requestReleaseLookup } from "./releaseLookupJobs";
 import {
     addDays,
     drawReleases,
+    hasAvoidedArtist,
     NEW_RELEASE_DAYS,
     startsRun,
     toDateText,
+    type AvoidedArtists,
     type ReleaseEntry,
     type ReleaseWindow,
 } from "./releasePolicy";
@@ -49,7 +49,7 @@ interface FollowedReleases {
 async function findReleases(
     userId: string,
     weights: ReadonlyMap<string, number>,
-    avoidedMbids: ReadonlySet<string>,
+    avoided: AvoidedArtists,
     { from, to }: ReleaseWindow,
 ): Promise<ReleaseEntry[]> {
     const releases = await prisma.recentRelease.findMany({
@@ -61,7 +61,7 @@ async function findReleases(
         take: MAX_LISTED,
     });
     const wanted = releases.filter(
-        ({ artistMbids }) => !artistMbids.some((id) => avoidedMbids.has(id)),
+        (release) => !hasAvoidedArtist(release, avoided),
     );
     const [owned, hidden] = await Promise.all([
         findOwnedReleases(wanted),
@@ -120,7 +120,7 @@ export async function loadFollowedReleases(
     now: Date,
 ): Promise<FollowedReleases> {
     const find = (weights: ReadonlyMap<string, number>) =>
-        findReleases(userId, weights, profile.avoidedMbids, window);
+        findReleases(userId, weights, profile, window);
     const weights = await loadArtistWeights(profile.seeds);
     // Read this first. A lookup that ends in between then shows up as pending,
     // and not as an artist without releases.
@@ -300,18 +300,4 @@ export async function setReleaseHidden(
         create: { userId, rgMbid, hiddenAt },
         update: { hiddenAt },
     });
-}
-
-/**
- * Look up the cover of a release by its id, then by its name. The stored
- * releases are left out of it, because the answer could then tell which artists
- * other listeners follow. The name is looked up alone, so a wrong pair of id and
- * name cannot end up in the shared cover cache.
- */
-export async function findReleaseCover(
-    rgMbid: string,
-    name: { artistName: string; albumTitle: string },
-): Promise<string | null> {
-    const cover = await coverArtService.getCoverArt(rgMbid);
-    return cover ?? (await resolveAlbumCover(name))?.url ?? null;
 }

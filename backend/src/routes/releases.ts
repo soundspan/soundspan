@@ -8,10 +8,8 @@ import { prisma } from "../utils/db";
 import { parseBoundedInt } from "../utils/queryParams";
 import { asyncHandler } from "../middleware/asyncHandler";
 import { requireAuth } from "../middleware/auth";
-import {
-    findReleaseCover,
-    setReleaseHidden,
-} from "../services/listenerDiscovery/newReleases";
+import { setReleaseHidden } from "../services/listenerDiscovery/newReleases";
+import { lookUpAlbumCover } from "../services/metadata/albumCoverResolver";
 import { loadReleaseRadar } from "../services/listenerDiscovery/releaseRadar";
 import { isValidMbid } from "../utils/musicIds";
 import { sendRouteError } from "../utils/routeErrorResponse";
@@ -206,8 +204,11 @@ async function handleReleaseCover(req: Request, res: Response) {
     if (!artistName || !albumTitle) {
         return sendRouteError(res, 400, "Artist and title are required");
     }
-    const id = rgMbid.toLowerCase();
-    const coverUrl = await findReleaseCover(id, { artistName, albumTitle });
+    const coverUrl = await lookUpAlbumCover({
+        artistName,
+        albumTitle,
+        rgMbid: rgMbid.toLowerCase(),
+    });
     return res.json({ coverUrl });
 }
 router.get("/:rgMbid/cover", asyncHandler(handleReleaseCover));

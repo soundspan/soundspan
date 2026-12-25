@@ -35,7 +35,11 @@ jest.mock("../../../utils/logger", () => ({
     },
 }));
 
-import { peekAlbumCovers, resolveAlbumCover } from "../albumCoverResolver";
+import {
+    lookUpAlbumCover,
+    peekAlbumCovers,
+    resolveAlbumCover,
+} from "../albumCoverResolver";
 
 const REAL_RG_MBID = "0383dadf-2a4e-4d10-a46a-e9e041da8eb3";
 const INPUT = {
@@ -231,6 +235,35 @@ describe("resolveAlbumCover", () => {
             },
         ]);
         expect(mockCoverArtGet).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe("lookUpAlbumCover", () => {
+    beforeEach(() => jest.resetAllMocks());
+
+    it("asks every provider and keeps nothing by name", async () => {
+        mockFanartAlbumCover.mockResolvedValueOnce("https://fanart/1");
+        expect(await lookUpAlbumCover(INPUT)).toBe("https://fanart/1");
+        expect(await lookUpAlbumCover(INPUT)).toBeNull();
+        expect(mockCoverArtGet).toHaveBeenCalledWith(REAL_RG_MBID);
+        expect(mockDeezerAlbumCover).toHaveBeenCalledWith(
+            "Radiohead",
+            "In Rainbows",
+        );
+        expect(mockRedisGet).not.toHaveBeenCalled();
+        expect(mockRedisSetEx).not.toHaveBeenCalled();
+    });
+
+    it("gives up after eight seconds", async () => {
+        jest.useFakeTimers();
+        try {
+            mockCoverArtGet.mockReturnValue(new Promise(() => undefined));
+            const cover = lookUpAlbumCover(INPUT);
+            await jest.advanceTimersByTimeAsync(8_000);
+            expect(await cover).toBeNull();
+        } finally {
+            jest.useRealTimers();
+        }
     });
 });
 

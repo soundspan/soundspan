@@ -1,5 +1,6 @@
 import {
     drawReleases,
+    hasAvoidedArtist,
     releaseLookupWindow,
     startsRun,
     toReleaseEntry,
@@ -56,6 +57,7 @@ describe("toReleaseEntry", () => {
         ["an empty title", { title: "  " }],
         ["no credit", { "artist-credit": [] }],
         ["a credit without an id", { "artist-credit": [{ name: "Air" }] }],
+        ["a credit that is no object", { "artist-credit": [null] }],
         [
             "a guest without an id",
             {
@@ -175,6 +177,22 @@ describe("drawReleases", () => {
             const weights = new Map(ids.map((id) => [id, 1]));
             expect(draw({ releases, weights, size: 10 })).toHaveLength(2);
         }
+    });
+});
+
+describe("hasAvoidedArtist", () => {
+    const avoided = {
+        avoidedKeys: new Set(["loud"]),
+        avoidedMbids: new Set([GUEST]),
+    };
+
+    it.each([
+        ["Air", [ARTIST], false],
+        ["LOUD", [ARTIST], true],
+        ["Air", [ARTIST, GUEST], true],
+    ])("%s with %j: %s", (artistName, artistMbids, expected) => {
+        const release = { artistName, artistMbids };
+        expect(hasAvoidedArtist(release, avoided)).toBe(expected);
     });
 });
 

@@ -4,6 +4,11 @@
  */
 import { createHash } from "node:crypto";
 import { isValidMbid } from "../../utils/musicIds";
+import { isPlainObject } from "../../utils/plainObject";
+import {
+    artistKey,
+    type TasteProfile,
+} from "../listenerTaste/tasteProfilePolicy";
 import { filterLibraryArtistReleaseGroups } from "../metadata/discographyFiltering";
 import type { MusicBrainzReleaseGroupSearchResult } from "../musicbrainz";
 import { REST_DAYS, restShare } from "./suggestionPolicy";
@@ -41,6 +46,9 @@ export interface ReleaseEntry {
     releaseDate: Date;
 }
 
+/** The part of a taste profile that rules releases out. */
+export type AvoidedArtists = Pick<TasteProfile, "avoidedKeys" | "avoidedMbids">;
+
 /** Move a UTC day by a number of days. */
 export function addDays(day: Date, days: number): Date {
     return new Date(day.getTime() + days * DAY_MS);
@@ -70,7 +78,7 @@ function parseReleaseDay(value: unknown): Date | null {
 type Credit = Pick<ReleaseEntry, "artistName" | "artistCredit" | "artistMbids">;
 
 function parseCredit(value: unknown): Credit | null {
-    if (!Array.isArray(value)) return null;
+    if (!Array.isArray(value) || !value.every(isPlainObject)) return null;
     const credits = value as {
         name?: string;
         joinphrase?: string;
@@ -123,6 +131,23 @@ export function toReleaseEntry(
         primaryType,
         releaseDate,
     };
+}
+
+/**
+ * Tell whether a release has an artist that the listener dislikes. The first
+ * artist is also compared by name, because untagged songs carry no real id.
+ */
+export function hasAvoidedArtist(
+    {
+        artistName,
+        artistMbids,
+    }: Pick<ReleaseEntry, "artistName" | "artistMbids">,
+    { avoidedKeys, avoidedMbids }: AvoidedArtists,
+): boolean {
+    return (
+        avoidedKeys.has(artistKey(artistName) ?? "") ||
+        artistMbids.some((mbid) => avoidedMbids.has(mbid))
+    );
 }
 
 /** How strongly the listener follows the credited artists. */

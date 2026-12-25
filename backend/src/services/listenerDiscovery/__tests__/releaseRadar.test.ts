@@ -121,7 +121,10 @@ describe("loadReleaseRadar", () => {
         mockStored.mockResolvedValue([]);
         mockHidden.mockResolvedValue(new Set());
         mockItems.mockResolvedValue([]);
-        mockProfile.mockResolvedValue({ avoidedMbids: new Set() });
+        mockProfile.mockResolvedValue({
+            avoidedKeys: new Set(),
+            avoidedMbids: new Set(),
+        });
         mockFollowed.mockResolvedValue({
             releases: [],
             needsLookup: false,
@@ -195,7 +198,8 @@ describe("loadReleaseRadar", () => {
         ]);
         expect((await load()).recent[0]).toMatchObject({
             inLibrary: false,
-            type: "Album",
+            // Only the listener's own releases may name the stored type.
+            type: null,
         });
     });
 
@@ -224,9 +228,13 @@ describe("loadReleaseRadar", () => {
             calendar("hidden", -1),
             calendar("disliked", -1, { artistMbid: "LOUD" }),
             calendar("featured", -1),
+            calendar("by-name", -1, { artistName: "Untagged" }),
         ]);
         mockHidden.mockResolvedValue(new Set(["hidden"]));
-        mockProfile.mockResolvedValue({ avoidedMbids: new Set(["loud"]) });
+        mockProfile.mockResolvedValue({
+            avoidedKeys: new Set(["untagged"]),
+            avoidedMbids: new Set(["loud"]),
+        });
         mockStored.mockResolvedValue([
             {
                 rgMbid: "featured",

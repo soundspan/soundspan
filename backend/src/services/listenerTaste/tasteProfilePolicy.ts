@@ -51,7 +51,9 @@ export interface TasteProfile {
     knownKeys: Set<string>;
     /** Their MusicBrainz ids, because providers can spell a name differently. */
     knownMbids: Set<string>;
-    /** MusicBrainz ids of known artists that steer nothing, such as disliked ones. */
+    /** Artists whose dislikes reach or outweigh everything else. */
+    avoidedKeys: Set<string>;
+    /** Their MusicBrainz ids. */
     avoidedMbids: Set<string>;
 }
 
@@ -129,10 +131,17 @@ export function buildTasteProfile(
                 right.weight - left.weight || left.key.localeCompare(right.key),
         );
     const seedKeys = new Set(seeds.map(({ key }) => key));
+    const avoidedKeys = new Set(
+        signals
+            .filter(({ weight }) => weight < 0)
+            .flatMap(({ name }) => artistKey(name) ?? [])
+            .filter((key) => !seedKeys.has(key)),
+    );
     return {
         seeds,
         knownKeys: new Set(tallies.keys()),
         knownMbids: collectMbids(signals, () => true),
-        avoidedMbids: collectMbids(signals, (key) => !seedKeys.has(key)),
+        avoidedKeys,
+        avoidedMbids: collectMbids(signals, (key) => avoidedKeys.has(key)),
     };
 }
