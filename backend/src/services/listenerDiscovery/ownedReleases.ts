@@ -69,21 +69,25 @@ function canBe(album: AlbumRow, release: ReleaseIdentity): boolean {
     return isSameArtist(album, release);
 }
 
+/** File tags can write an id in upper case, and the database compares exactly. */
+const inBothCases = (ids: readonly string[]): string[] => [
+    ...new Set(ids.flatMap((id) => [id, id.toUpperCase()])),
+];
+
 /** Library albums that share an id or an artist with one of the releases. */
 function loadCandidates(
     releases: readonly ReleaseIdentity[],
 ): Promise<AlbumRow[]> {
-    // File tags can write an id in upper case.
-    const rgMbids = releases.flatMap(({ rgMbid }) => [
-        rgMbid,
-        rgMbid.toUpperCase(),
-    ]);
-    const artists = releases.flatMap(
+    const rgMbids = inBothCases(releases.map(({ rgMbid }) => rgMbid));
+    const artistMbids = inBothCases(
+        releases.flatMap((release) => release.artistMbids),
+    );
+    const names = releases.flatMap(
         ({ artistName }) => artistKey(artistName) ?? [],
     );
     const isCredited = [
-        { normalizedName: { in: artists } },
-        { mbid: { in: releases.flatMap(({ artistMbids }) => artistMbids) } },
+        { normalizedName: { in: [...new Set(names)] } },
+        { mbid: { in: artistMbids } },
     ];
     const isUntagged = {
         AND: [HAS_SYNTHETIC_ID, { artist: { OR: isCredited } }],

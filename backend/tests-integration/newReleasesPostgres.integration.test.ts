@@ -498,6 +498,44 @@ function testShelf() {
         expect(await shelf()).toEqual([rg(3)]);
     });
 
+    it("recognizes an untagged album of a renamed artist", async () => {
+        await prisma.artist.create({
+            data: {
+                name: "Former Name",
+                normalizedName: "former name",
+                mbid: TAGGED.toUpperCase(),
+                albums: {
+                    create: {
+                        rgMbid: "temp-renamed",
+                        title: "Moon Safari",
+                        primaryType: "Album",
+                        tracks: {
+                            create: {
+                                title: "Song",
+                                trackNo: 1,
+                                duration: 1,
+                                fileModified: NOW,
+                                fileSize: 1,
+                            },
+                        },
+                    },
+                },
+            },
+        });
+        await store(
+            group({
+                id: rg(1),
+                title: "Moon Safari",
+                artists: [
+                    [TAGGED, "Current Name"],
+                    [AIR, "Air"],
+                ],
+            }),
+            group({ id: rg(2) }),
+        );
+        expect(await shelf()).toEqual([rg(2)]);
+    });
+
     it("skips releases with a disliked artist", async () => {
         await applyTrackPreferenceSignalToTrackIds(
             prisma,

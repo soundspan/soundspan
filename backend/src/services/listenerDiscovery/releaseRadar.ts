@@ -33,6 +33,8 @@ const log = logger.child("ReleaseRadar");
 /** The page shows stored releases without Lidarr when Lidarr is slower. */
 const LIDARR_BUDGET_MS = 8_000;
 const MAX_SIMILAR_ARTISTS = 50;
+/** Most calendar releases that are listed, those closest to today first. */
+const MAX_CALENDAR_RELEASES = 1_000;
 
 /** Response of `GET /api/releases/radar`. */
 export interface ReleaseRadar {
@@ -103,9 +105,16 @@ async function loadStoredReleases(rgMbids: string[]) {
 }
 
 /** Calendar releases with normalized ids, all known artists and the type. */
-async function describeCalendar(releases: readonly CalendarRelease[]) {
+async function describeCalendar(
+    releases: readonly CalendarRelease[],
+    now: Date,
+) {
+    const distance = ({ releaseDate }: CalendarRelease) =>
+        Math.abs(new Date(releaseDate).getTime() - now.getTime());
     const known = releases
         .filter(({ albumMbid }) => albumMbid)
+        .sort((left, right) => distance(left) - distance(right))
+        .slice(0, MAX_CALENDAR_RELEASES)
         .map((release) => ({
             ...release,
             albumMbid: release.albumMbid.toLowerCase(),
@@ -136,7 +145,7 @@ async function toCalendarItems(
     avoided: AvoidedArtists,
     now: Date,
 ): Promise<ReleaseRadarItem[]> {
-    const entries = (await describeCalendar(releases)).filter(
+    const entries = (await describeCalendar(releases, now)).filter(
         ({ identity }) => !hasAvoidedArtist(identity, avoided),
     );
     const identities = entries.map(({ identity }) => identity);
