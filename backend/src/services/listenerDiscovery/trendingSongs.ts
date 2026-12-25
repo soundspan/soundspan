@@ -12,7 +12,6 @@ import {
 import { listChartSongs } from "./chartSongs";
 import { findLibraryCopies, type PlayableTrack } from "./libraryCopies";
 import type { AvoidedArtists } from "./releasePolicy";
-import { inBothCases } from "./libraryIdentity";
 import { loadNeighbors } from "./seedNeighbors";
 import { suggestionDay } from "./suggestionPolicy";
 import { orderChart, scoreArtists } from "./trendingPolicy";
@@ -49,7 +48,7 @@ async function loadExcluded(
             hiddenAt: { not: null },
             OR: [
                 { artistKey: { in: keys } },
-                { artistMbid: { in: inBothCases(mbids) } },
+                { artistMbid: { in: mbids, mode: "insensitive" } },
             ],
         },
         select: { artistKey: true, artistMbid: true },

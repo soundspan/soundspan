@@ -16,7 +16,6 @@ import { addDays } from "./releasePolicy";
 import {
     MAX_LENGTH_GAP_SECONDS,
     parseChart,
-    withGuestCredit,
     type ChartEntry,
 } from "./trendingPolicy";
 
@@ -60,6 +59,7 @@ function mergeFacts(
     const known = stored && !isOtherRecording(entry, stored) ? stored : null;
     return {
         ...entry,
+        artistMbid: entry.artistMbid ?? known?.artistMbid ?? null,
         durationSec: entry.durationSec ?? known?.durationSec ?? null,
         album: known?.album ?? null,
         isrc: known?.isrc ?? null,
@@ -111,7 +111,7 @@ function pickSong(
             (row) =>
                 artistKey(row.artist) === artist &&
                 gapOf(row) <= MAX_LENGTH_GAP_SECONDS &&
-                compareTitles(song.title, withGuestCredit(row.title)).isSame,
+                compareTitles(song.title, row.title).isSame,
         )
         .sort((left, right) => gapOf(left) - gapOf(right))[0];
 }
@@ -134,7 +134,8 @@ async function lookUpFacts(
             factsCheckedAt: now,
             ...(found && {
                 album: found.album,
-                durationSec: found.durationSec ?? song.durationSec,
+                // The chart knows which cut it lists.
+                durationSec: song.durationSec ?? found.durationSec,
                 isrc: found.isrc,
                 coverUrl: found.image,
             }),

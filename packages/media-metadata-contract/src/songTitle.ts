@@ -122,6 +122,10 @@ function endsInDashLabel(text: string): boolean {
     return lastOf([" - ", " – ", " — "]) > lastOf(["(", ")", "[", "]"]);
 }
 
+// "(with A)" credits a guest. With one of these words it names an arrangement.
+const WITH_GUEST =
+    /([([])with (?![^()[\]]*\b(?:strings|orchestras?|philharmonic|symphony|ensemble|choir|band|piano|drums|vocals?|lyrics|intro|outro|commentary|interview)\b)(?=[^()[\]]+[)\]])/gi;
+
 /** Put a guest credit of the plain text into brackets, up to the next label. */
 function bracketGuest(title: string): string {
     const found = title.search(PLAIN_GUEST);
@@ -153,7 +157,8 @@ function readLabels(title: string, hasVersion: boolean): SongTitle {
         return ` ${kept.join(" ")} `;
     };
     const spaced = title.trim().split(/\s+/).join(" ");
-    const [name, ...tails] = bracketGuest(spaced).split(LABELS);
+    const credited = spaced.replace(WITH_GUEST, "$1feat. ");
+    const [name, ...tails] = bracketGuest(credited).split(LABELS);
     const plain = [name];
     const rest = tails.map((part) => {
         if (/^[([]/.test(part)) return readLabel(part.slice(1, -1));

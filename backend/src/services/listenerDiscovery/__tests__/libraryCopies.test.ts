@@ -74,6 +74,14 @@ describe("rankCopies", () => {
         expect(copies).toEqual(["old-id"]);
     });
 
+    it("prefers the exact recording over one with the same length", () => {
+        const copies = rankCopies(SONG, [
+            track("a-other", { isrc: "GBAYE9700105" }),
+            track("b-exact", { isrc: SONG.isrc, duration: 301 }),
+        ]);
+        expect(copies).toEqual(["b-exact", "a-other"]);
+    });
+
     it("finds a recording under another artist by ISRC", () => {
         const copies = rankCopies(SONG, [
             track("soundtrack", {
@@ -88,6 +96,8 @@ describe("rankCopies", () => {
     it.each([
         ["Dont Stop", "Don’t Stop"],
         ["Heroes", "“Heroes”"],
+        ["You (Drive Me) Crazy", "You [Drive Me] Crazy"],
+        ["luther (with SZA)", "luther"],
         ["Für Elise", "Fur Elise"],
         ["夜に駆ける", "夜に駆ける"],
     ])("reads %s and %s as one title", (title, stored) => {

@@ -22,7 +22,7 @@ import {
     isrcSpellings,
     plainIsrc,
 } from "./libraryIdentity";
-import { MAX_LENGTH_GAP_SECONDS, withGuestCredit } from "./trendingPolicy";
+import { MAX_LENGTH_GAP_SECONDS } from "./trendingPolicy";
 
 /** The facts that identify a song. */
 export type WantedSong = Pick<
@@ -127,9 +127,6 @@ export const toComparable = (candidate: Candidate): Comparable => ({
     plainIsrc: candidate.isrc && plainIsrc(candidate.isrc),
 });
 
-const titleKey = (title: string): string =>
-    songTitleKey(withGuestCredit(title));
-
 /** Seconds between two lengths, or null when one is unknown. */
 function lengthGap(song: WantedSong, { duration }: Candidate): number | null {
     if (!song.durationSec || duration <= 0) return null;
@@ -153,38 +150,44 @@ function isSameArtist(song: WantedSong, candidate: Candidate): boolean {
 
 /**
  * Tell whether the track is the song in the same version. Every edition of a
- * song contains its plain name, so that quick check comes first.
+ * song contains its first word, so that quick check comes first.
  */
 function isSameSong(
     song: WantedSong,
-    plainName: string,
+    firstWord: string,
     candidate: Comparable,
 ): boolean {
     return (
-        candidate.foldedTitle.includes(plainName) &&
+        candidate.foldedTitle.includes(firstWord) &&
         (lengthGap(song, candidate) ?? 0) <= MAX_LENGTH_GAP_SECONDS &&
-        titleKey(candidate.title) === titleKey(song.title) &&
+        songTitleKey(candidate.title) === songTitleKey(song.title) &&
         isSameArtist(song, candidate)
     );
 }
 
-/** Ids of every copy of a song: local files first, then the closest length. */
+/**
+ * Ids of every copy of a song: local files first, then the exact recording, then
+ * the closest length.
+ */
 export function rankCopies(
     song: WantedSong,
     candidates: readonly Comparable[],
 ): string[] {
-    const plainName = foldText(readSongTitle(song.title).name);
+    const [word] = readSongTitle(song.title).name.split(" ");
+    const firstWord = foldText(word);
+    const hasIsrc = (candidate: Comparable) =>
+        song.isrc !== null && candidate.plainIsrc === song.isrc;
     const isPeer = ({ origin }: Candidate) => Number(origin !== "LOCAL");
     const gapOf = (candidate: Candidate) => lengthGap(song, candidate) ?? 0;
     const ids = candidates
         .filter(
             (candidate) =>
-                (song.isrc !== null && candidate.plainIsrc === song.isrc) ||
-                isSameSong(song, plainName, candidate),
+                hasIsrc(candidate) || isSameSong(song, firstWord, candidate),
         )
         .sort(
             (left, right) =>
                 isPeer(left) - isPeer(right) ||
+                Number(hasIsrc(right)) - Number(hasIsrc(left)) ||
                 gapOf(left) - gapOf(right) ||
                 left.id.localeCompare(right.id),
         )

@@ -81,7 +81,7 @@ describe("parseChart", () => {
             row("U2", "With or Without You"),
         ]);
         expect(songs.map(({ title }) => title)).toEqual([
-            "luther (feat. SZA)",
+            "luther (with SZA)",
             "With or Without You",
         ]);
     });
@@ -166,6 +166,14 @@ describe("orderChart", () => {
                 })[0],
         ).filter((title) => title === "Song 6");
         expect(leads.length).toBeGreaterThan(40);
+    });
+
+    it("counts an artist under every spelling of its name", () => {
+        const songs = CHART.slice(3).map((song) => ({
+            ...song,
+            artistMbid: "one-artist",
+        }));
+        expect(order({ songs })).toEqual(["Song 4", "Song 5"]);
     });
 
     it("leaves out excluded artists by name and by MusicBrainz id", () => {

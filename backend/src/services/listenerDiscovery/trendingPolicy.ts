@@ -43,14 +43,6 @@ const chartRow = z.object({
     duration: optionalCount,
 });
 
-/**
- * Write "(with A)" as "(feat. A)". Title matching knows only the second form as
- * a guest and would take the first one for another version of the song.
- */
-export function withGuestCredit(title: string): string {
-    return title.replace(/([([])with (?=[^()[\]]+[)\]])/i, "$1feat. ");
-}
-
 /** Identity of a song in the chart, or null for a placeholder artist. */
 function toSongKey(artistName: string, title: string): string | null {
     const artist = artistKey(artistName);
@@ -61,14 +53,13 @@ function toSongKey(artistName: string, title: string): string | null {
 export function parseChart(rows: unknown[]): ChartEntry[] {
     const entries = new Map<string, ChartEntry>();
     for (const { name, artist, duration } of parseRows(rows, chartRow)) {
-        const title = withGuestCredit(name);
-        const songKey = toSongKey(artist.name, title);
+        const songKey = toSongKey(artist.name, name);
         if (!songKey || entries.has(songKey)) continue;
         const { mbid } = artist;
         entries.set(songKey, {
             songKey,
             rank: entries.size + 1,
-            title,
+            title: name,
             artistName: artist.name,
             artistMbid:
                 mbid && isRealArtistMbid(mbid) ? mbid.toLowerCase() : null,
@@ -110,11 +101,13 @@ export interface ChartOrder<Song extends ChartEntry> {
 const keyOf = ({ artistName }: ChartEntry): string =>
     artistKey(artistName) ?? "";
 
+/** Count an artist by name and by id, because the chart can vary the name. */
 function capPerArtist<Song extends ChartEntry>(songs: readonly Song[]): Song[] {
     const counts = new Map<string, number>();
     return songs.filter((song) => {
-        const count = counts.get(keyOf(song)) ?? 0;
-        counts.set(keyOf(song), count + 1);
+        const identities = [keyOf(song), song.artistMbid ?? keyOf(song)];
+        const count = Math.max(...identities.map((id) => counts.get(id) ?? 0));
+        for (const id of identities) counts.set(id, count + 1);
         return count < MAX_PER_ARTIST;
     });
 }

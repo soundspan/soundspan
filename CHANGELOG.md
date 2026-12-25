@@ -35,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Songs with a guest written as `(with A)` match everywhere.** Search and Trending Now treat `luther (with SZA)` and `luther` as one song, like they do with `(feat. SZA)`. They play from the library or a streaming service, whichever spelling it uses. Arrangements such as `(with Strings)` stay songs of their own.
 - `Play next`, `Add to queue` and `Add to playlist` in the menu of an external search result use the streaming copy of the song.
 - Search keeps live versions and remixes of songs that you own. It hid them as duplicates.
 - Search follows the `Playback Sources` order when it looks for a streaming copy. It always tried TIDAL first.

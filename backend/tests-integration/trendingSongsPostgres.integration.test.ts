@@ -173,7 +173,10 @@ function testOrder() {
         // The chart can spell a hidden artist in another way.
         await chart(songs);
         await prisma.listenerSuggestion.updateMany({
-            data: { artistKey: "o.t.h.e.r", artistMbid: MBID.toUpperCase() },
+            data: {
+                artistKey: "o.t.h.e.r",
+                artistMbid: `${MBID.slice(0, 9).toUpperCase()}${MBID.slice(9)}`,
+            },
         });
         await prisma.chartSong.updateMany({
             where: { title: "Tune" },

@@ -99,6 +99,16 @@ describe("refreshChart", () => {
         },
     );
 
+    it("remembers the artist id while the chart leaves it out", async () => {
+        mockChart.mockResolvedValue([row("Air", "Sexy")]);
+        mockTx.chartSong.findMany.mockResolvedValue([
+            stored("Air", "Sexy", { artistMbid: AIR }),
+        ]);
+        await refreshChart(NOW, LATER);
+        const [{ data }] = mockTx.chartSong.createMany.mock.calls[0];
+        expect(data[0].artistMbid).toBe(AIR);
+    });
+
     it.each([
         ["fails", () => mockChart.mockRejectedValue(new Error("down"))],
         ["has no song", () => mockChart.mockResolvedValue([])],
@@ -128,6 +138,15 @@ describe("fillSongFacts", () => {
                 coverUrl: "https://covers/1.jpg",
             },
         });
+    });
+
+    it("keeps the length that the chart names", async () => {
+        mockFindMany.mockResolvedValue([
+            stored("Air", "Sexy Boy", { durationSec: 280 }),
+        ]);
+        mockDeezer.mockResolvedValue([deezer("Air", "Sexy Boy")]);
+        await fillSongFacts(NOW, LATER);
+        expect(mockUpdateMany.mock.calls[0][0].data.durationSec).toBe(280);
     });
 
     it("prefers the closest length and refuses another cut", async () => {
