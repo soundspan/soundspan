@@ -261,9 +261,10 @@ describe("loadReleaseRadar", () => {
 
     it("lists the closest releases of a very long calendar", async () => {
         const days = Array.from({ length: 1_200 }, (_, index) => index + 1);
-        mockCalendar.mockResolvedValue(
-            days.reverse().map((day) => calendar(`rg-${day}`, day)),
-        );
+        mockCalendar.mockResolvedValue([
+            calendar("no-date", 0, { releaseDate: undefined }),
+            ...days.reverse().map((day) => calendar(`rg-${day}`, day)),
+        ]);
         const { upcoming } = await load();
         expect(upcoming).toHaveLength(1_000);
         expect(upcoming[0].albumMbid).toBe("rg-1");

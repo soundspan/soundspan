@@ -112,7 +112,10 @@ async function describeCalendar(
     const distance = ({ releaseDate }: CalendarRelease) =>
         Math.abs(new Date(releaseDate).getTime() - now.getTime());
     const known = releases
-        .filter(({ albumMbid }) => albumMbid)
+        .filter(
+            ({ albumMbid, releaseDate }) =>
+                albumMbid && !Number.isNaN(Date.parse(releaseDate)),
+        )
         .sort((left, right) => distance(left) - distance(right))
         .slice(0, MAX_CALENDAR_RELEASES)
         .map((release) => ({

@@ -61,7 +61,9 @@ async function lookUpReleases(
 ): Promise<LookupResult | null> {
     const found = new Map<string, ReleaseEntry>();
     let offset = 0;
-    let isReadable = true;
+    // Every entry must be read once. A gap or a repeated entry can stand for a
+    // stored release that is missing here, so nothing is deleted then.
+    const listed = new Set<string>();
     for (let page = 0; page < MAX_PAGES; page += 1) {
         const result = await musicBrainzService.searchArtistReleaseGroups({
             artistMbids,
@@ -74,18 +76,15 @@ async function lookUpReleases(
         const isTooLong = result.total > MAX_PAGES * result.pageSize;
         if (isTooLong && artistMbids.length > 1) return null;
         for (const group of result.releaseGroups) {
+            if (isReadableGroup(group)) listed.add(group.id);
             const release = toReleaseEntry(group, window);
             if (release) found.set(release.rgMbid, release);
         }
-        // An entry that cannot be read may be a stored release, so keep that.
-        isReadable &&=
-            result.releaseGroups.length === result.received &&
-            result.releaseGroups.every(isReadableGroup);
         offset += result.received;
         if (offset >= result.total) {
             return {
                 releases: [...found.values()],
-                isComplete: isReadable,
+                isComplete: listed.size === offset,
             };
         }
         if (result.received === 0) break;

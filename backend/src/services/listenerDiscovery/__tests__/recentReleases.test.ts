@@ -78,6 +78,11 @@ describe("refreshReleases", () => {
             expect(replaceable()).toHaveLength(1);
             jest.clearAllMocks();
         }
+        // The index changed between two pages, so one entry came twice.
+        answer(2);
+        await refreshReleases(["a"], NOW);
+        expect(replaceable()).toHaveLength(1);
+        jest.clearAllMocks();
         answer(1);
         await refreshReleases(["a"], NOW);
         expect(replaceable()).toHaveLength(2);

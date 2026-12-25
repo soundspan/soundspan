@@ -105,6 +105,10 @@ export function useTrackPreference(
             queryClient.invalidateQueries({
                 queryKey: queryKeys.likedPlaylistAll(),
             });
+            // Likes and dislikes decide which releases the listener sees.
+            queryClient.invalidateQueries({
+                queryKey: queryKeys.releaseLists(),
+            });
             invalidateLibraryAfterRemoteLike(queryClient, [
                 trackId ?? "",
                 data.trackId,
