@@ -5,10 +5,13 @@
 import { createHash } from "node:crypto";
 import { logger } from "../../utils/logger";
 import { redisClient } from "../../utils/redis";
+import { withinBudget } from "../../utils/withTimeout";
 import { selectTasteTrackIds } from "./tasteHints";
 
 const log = logger.child("GenreTracks");
 const DAY_SECONDS = 24 * 60 * 60;
+/** A page does not wait longer for Redis. */
+const CACHE_BUDGET_MS = 250;
 /** Songs sampled to find artists of the picked genres. */
 const GENRE_TRACKS = 20;
 
@@ -22,7 +25,11 @@ function cacheKey(userId: string, genres: readonly string[], now: Date) {
 
 async function readTracks(key: string): Promise<string[] | null> {
     try {
-        const stored: unknown = JSON.parse((await redisClient.get(key)) ?? "");
+        const raw = await withinBudget(
+            () => redisClient.get(key),
+            Date.now() + CACHE_BUDGET_MS,
+        );
+        const stored: unknown = JSON.parse(raw ?? "");
         const isValid =
             Array.isArray(stored) &&
             stored.every((id) => typeof id === "string");
@@ -30,6 +37,24 @@ async function readTracks(key: string): Promise<string[] | null> {
     } catch {
         // Missing, damaged or out of reach. The caller selects again.
         return null;
+    }
+}
+
+/** Keep a selection. Returns false when another request kept one before. */
+async function keepTracks(key: string, trackIds: string[]): Promise<boolean> {
+    try {
+        const kept = await withinBudget(
+            () =>
+                redisClient.set(key, JSON.stringify(trackIds), {
+                    NX: true,
+                    EX: DAY_SECONDS,
+                }),
+            Date.now() + CACHE_BUDGET_MS,
+        );
+        return kept !== null;
+    } catch {
+        log.debug("Could not keep the songs of the picked genres");
+        return true;
     }
 }
 
@@ -47,10 +72,6 @@ export async function loadGenreTrackIds(
         choices: { artistIds: [], genres },
         limit: GENRE_TRACKS,
     });
-    try {
-        await redisClient.setEx(key, DAY_SECONDS, JSON.stringify(trackIds));
-    } catch {
-        log.debug("Could not keep the songs of the picked genres");
-    }
-    return trackIds;
+    if (await keepTracks(key, trackIds)) return trackIds;
+    return (await readTracks(key)) ?? trackIds;
 }

@@ -1,4 +1,4 @@
-import type { MouseEvent } from "react";
+import { useState, type MouseEvent } from "react";
 import { toast } from "sonner";
 import { useDownloadActions } from "@/features/artist/hooks/useDownloadActions";
 import {
@@ -30,28 +30,26 @@ export interface ReleaseAcquisition {
 function useReleaseRequests() {
     const { requestsEnabled } = useRequestsGate();
     const mine = useMyOpenMusicRequests(requestsEnabled);
-    const { mutate, isPending, variables } = useCreateMusicRequest();
+    const { mutateAsync } = useCreateMusicRequest();
+    // Several requests can run at once, so every card has its own state.
+    const [running, setRunning] = useState<readonly string[]>([]);
     const open = openRequestRgMbids(mine.data);
-    const request = (release: ReleaseItem) => {
+    const request = async (release: ReleaseItem) => {
         const { title, artistName, artistMbid, albumMbid } = release;
-        mutate(
-            {
+        setRunning((ids) => [...ids, albumMbid]);
+        try {
+            await mutateAsync({
                 artistName,
                 albumTitle: title,
                 rgMbid: albumMbid,
                 ...(artistMbid ? { artistMbid } : {}),
-            },
-            {
-                onSuccess: () =>
-                    toast.success(
-                        `Requested ${title} — an admin will review it`,
-                    ),
-                onError: (error) =>
-                    toast.error(
-                        describeRequestSubmitError(error, formatRequestDate),
-                    ),
-            },
-        );
+            });
+            toast.success(`Requested ${title} — an admin will review it`);
+        } catch (error) {
+            toast.error(describeRequestSubmitError(error, formatRequestDate));
+        } finally {
+            setRunning((ids) => ids.filter((id) => id !== albumMbid));
+        }
     };
     return {
         requestsEnabled,
@@ -59,7 +57,7 @@ function useReleaseRequests() {
         isRequested: ({ albumMbid }: ReleaseItem) =>
             open.has(albumMbid.toLowerCase()),
         isRequesting: ({ albumMbid }: ReleaseItem) =>
-            isPending && variables.rgMbid === albumMbid,
+            running.includes(albumMbid),
     };
 }
 
@@ -85,6 +83,6 @@ export function useReleaseAcquisition(): ReleaseAcquisition {
                 artistName,
                 event,
             ),
-        request: requests.request,
+        request: (release) => void requests.request(release),
     };
 }

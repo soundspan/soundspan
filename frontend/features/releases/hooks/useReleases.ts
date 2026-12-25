@@ -1,6 +1,6 @@
 /** Loads new releases, hides them and looks up missing covers. */
 
-import { useQuery, type Query, type QueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useHideWithUndo } from "@/hooks/useHideWithUndo";
 import { api } from "@/lib/api";
 import type {
@@ -18,44 +18,60 @@ const MAX_PENDING_ANSWERS = 20;
 const MISSING_COVER_STALE_MS = 10 * 60 * 1000;
 
 type ReleaseList = NewReleases | ReleaseRadar;
+/** A list and how many answers in a row said that it is not ready. */
+type Counted<T extends ReleaseList> = T & { pendingAnswers: number };
 
-/** Ask again soon while the server prepares the first list, else hourly. */
-export function nextReleaseRefresh(
-    isPending: boolean | undefined,
-    answers: number,
-): number {
-    return isPending && answers < MAX_PENDING_ANSWERS
-        ? PENDING_REFRESH_MS
-        : REFRESH_MS;
+/** Count the answers that came while the server prepared the first list. */
+export function countPending<T extends ReleaseList>(
+    list: T,
+    previous: { pendingAnswers: number } | undefined,
+): Counted<T> {
+    const before = previous?.pendingAnswers ?? 0;
+    return { ...list, pendingAnswers: list.isPending ? before + 1 : 0 };
 }
 
-const listOptions = {
-    staleTime: STALE_MS,
-    refetchOnWindowFocus: true,
-};
+/** Ask again soon while the server prepares the first list, else hourly. */
+export function nextReleaseRefresh(pendingAnswers = 0): number {
+    const isWaiting =
+        pendingAnswers > 0 && pendingAnswers < MAX_PENDING_ANSWERS;
+    return isWaiting ? PENDING_REFRESH_MS : REFRESH_MS;
+}
 
-const refreshOf = <T extends ReleaseList>({ state }: Query<T>) =>
-    nextReleaseRefresh(state.data?.isPending, state.dataUpdateCount);
+function useReleaseList<T extends ReleaseList>(
+    queryKey: readonly string[],
+    load: (signal: AbortSignal) => Promise<T>,
+    enabled = true,
+) {
+    const client = useQueryClient();
+    return useQuery<Counted<T>>({
+        queryKey,
+        queryFn: async ({ signal }) =>
+            countPending(
+                await load(signal),
+                client.getQueryData<Counted<T>>(queryKey),
+            ),
+        staleTime: STALE_MS,
+        refetchOnWindowFocus: true,
+        refetchInterval: ({ state }) =>
+            nextReleaseRefresh(state.data?.pendingAnswers),
+        enabled,
+    });
+}
 
 /** New releases of the artists that the listener follows. */
 export function useNewReleasesQuery(enabled: boolean) {
-    return useQuery<NewReleases>({
-        queryKey: queryKeys.newReleases(),
-        queryFn: ({ signal }) => api.getNewReleases(20, signal),
-        refetchInterval: refreshOf,
+    return useReleaseList<NewReleases>(
+        queryKeys.newReleases(),
+        (signal) => api.getNewReleases(20, signal),
         enabled,
-        ...listOptions,
-    });
+    );
 }
 
 /** Everything that Release Radar shows. */
 export function useReleaseRadarQuery() {
-    return useQuery<ReleaseRadar>({
-        queryKey: queryKeys.releaseRadar(),
-        queryFn: ({ signal }) => api.getReleaseRadar(signal),
-        refetchInterval: refreshOf,
-        ...listOptions,
-    });
+    return useReleaseList<ReleaseRadar>(queryKeys.releaseRadar(), (signal) =>
+        api.getReleaseRadar(signal),
+    );
 }
 
 function removeFromLists(client: QueryClient, { albumMbid }: ReleaseItem) {

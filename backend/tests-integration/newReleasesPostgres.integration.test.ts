@@ -256,6 +256,23 @@ function testLookups() {
         expect(await findDueArtists([AIR], NOW)).toEqual([]);
     });
 
+    it("keeps a newer answer for a shared release", async () => {
+        const both: GroupSeed["artists"] = [
+            [AIR, "Air"],
+            [MOBY, "Moby"],
+        ];
+        answer(group({ id: rg(1), artists: both, title: "New title" }));
+        await refreshReleases([MOBY], NOW);
+        answer(group({ id: rg(1), artists: both, title: "Old title" }));
+        const earlier = new Date(NOW.getTime() - 60_000);
+        await refreshReleases([AIR], earlier);
+        answer();
+        await refreshReleases([AIR], earlier);
+        expect(await prisma.recentRelease.findMany()).toEqual([
+            expect.objectContaining({ title: "New title" }),
+        ]);
+    });
+
     it("lists new artists first and leaves out artists checked today", async () => {
         answer();
         await refreshReleases([AIR], inDays(-2));
@@ -355,6 +372,10 @@ function testShelf() {
         mockRedis.clear();
         mockAdd.mockRejectedValue(new Error("redis down"));
         expect((await listNewReleases("alice", 20, NOW)).isPending).toBe(true);
+        // A queue that never answers must not hold up the page either.
+        mockRedis.clear();
+        mockAdd.mockReturnValue(new Promise(() => undefined));
+        expect((await listNewReleases("alice", 20, NOW)).isPending).toBe(true);
     });
 
     it("looks up old data again while it still shows it", async () => {
@@ -429,6 +450,12 @@ function testShelf() {
             group({ id: rg(1), title: "Same", type: "Single" }),
             group({ id: rg(2), title: "Same" }),
         );
+        expect(await shelf()).toEqual([rg(2)]);
+        // The same holds for a single whose files carry no MusicBrainz id.
+        await prisma.album.updateMany({
+            where: { rgMbid: rg(1) },
+            data: { rgMbid: "temp-single" },
+        });
         expect(await shelf()).toEqual([rg(2)]);
     });
 
@@ -511,7 +538,12 @@ function testShelf() {
             artists: [],
             genres: ["rock"],
         });
-        const first = [...(await followedBy("bob")).weights.keys()];
+        const [one, two] = await Promise.all([
+            followedBy("bob"),
+            followedBy("bob"),
+        ]);
+        const first = [...one.weights.keys()];
+        expect([...two.weights.keys()].sort()).toEqual([...first].sort());
         expect(first.length).toBeGreaterThan(5);
         expect([...(await followedBy("bob")).weights.keys()].sort()).toEqual(
             first.sort(),
@@ -521,6 +553,12 @@ function testShelf() {
     it("falls back to the largest library artists", async () => {
         await store(group({ id: rg(1), artists: [[BIG, "Big"]] }));
         expect(await shelf()).toEqual([rg(1)]);
+        // Old data of the listener's own artist changes nothing.
+        expect(await listNewReleases("alice", 20, inDays(3))).toMatchObject({
+            releases: [{ id: rg(1) }],
+            isPending: false,
+        });
+        expect(mockAdd).toHaveBeenCalledTimes(1);
     });
 }
 
@@ -665,8 +703,19 @@ function testRadar() {
                 ],
             }),
         );
-        const { upcoming } = await loadReleaseRadar("alice", RANGE, NOW);
-        expect(upcoming.map(({ id }) => id)).toEqual([7]);
+        mockMonitored.mockRejectedValue(new Error("slow"));
+        const ids = async () =>
+            (await loadReleaseRadar("alice", RANGE, NOW)).upcoming.map(
+                ({ id }) => id,
+            );
+        expect(await ids()).toEqual([7]);
+        const { discovery } = config.features;
+        Object.assign(config.features, { discovery: false });
+        try {
+            expect(await ids()).toEqual([7]);
+        } finally {
+            Object.assign(config.features, { discovery });
+        }
     });
 
     it("goes on when Lidarr fails and leaves the lookup out when discovery is off", async () => {

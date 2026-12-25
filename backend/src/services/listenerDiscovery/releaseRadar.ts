@@ -44,24 +44,27 @@ interface LidarrData {
     monitoredMbids: Set<string>;
 }
 
-async function loadLidarr({ from, to }: ReleaseWindow): Promise<LidarrData> {
+/** Ask Lidarr one thing. The answer is empty when Lidarr fails or is slow. */
+async function askLidarr<T>(question: () => Promise<T[]>): Promise<T[]> {
     try {
-        const [releases, artists] = await withinBudget(
-            () =>
-                Promise.all([
-                    lidarrService.getCalendar(from, to),
-                    lidarrService.getMonitoredArtists(),
-                ]),
-            Date.now() + LIDARR_BUDGET_MS,
-        );
-        return {
-            releases,
-            monitoredMbids: new Set(artists.map(({ mbid }) => mbid)),
-        };
+        return await withinBudget(question, Date.now() + LIDARR_BUDGET_MS);
     } catch (error) {
-        log.warn("Release Radar goes on without Lidarr", { error });
-        return { releases: [], monitoredMbids: new Set() };
+        log.warn("Release Radar goes on without an answer from Lidarr", {
+            error,
+        });
+        return [];
     }
+}
+
+async function loadLidarr({ from, to }: ReleaseWindow): Promise<LidarrData> {
+    const [releases, artists] = await Promise.all([
+        askLidarr(() => lidarrService.getCalendar(from, to)),
+        askLidarr(() => lidarrService.getMonitoredArtists()),
+    ]);
+    return {
+        releases,
+        monitoredMbids: new Set(artists.map(({ mbid }) => mbid)),
+    };
 }
 
 /** Similar artists of the library that Lidarr does not monitor. */
@@ -124,6 +127,7 @@ async function toCalendarItems(
                 rgMbid: albumMbid,
                 title,
                 artistName,
+                primaryType: null,
             })),
         ),
         findHiddenReleases(userId, rgMbids),
@@ -138,23 +142,20 @@ async function toCalendarItems(
 }
 
 async function loadFollowed(userId: string, window: ReleaseWindow, now: Date) {
-    if (!config.features.discovery) {
-        return { items: [], isPending: false, avoidedMbids: new Set<string>() };
-    }
-    const day = suggestionDay(now);
     const profile = await loadTasteProfile(userId, now);
-    const { releases, needsLookup } = await loadFollowedReleases(
+    const { avoidedMbids } = profile;
+    if (!config.features.discovery) {
+        return { items: [], isPending: false, avoidedMbids };
+    }
+    const { releases, needsLookup, isPending } = await loadFollowedReleases(
         userId,
         profile,
         window,
         now,
     );
     if (needsLookup) await requestReleaseLookup(userId);
-    return {
-        items: await toRadarItems(releases, day),
-        isPending: needsLookup && releases.length === 0,
-        avoidedMbids: profile.avoidedMbids,
-    };
+    const items = await toRadarItems(releases, suggestionDay(now));
+    return { items, isPending, avoidedMbids };
 }
 
 /**

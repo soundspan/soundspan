@@ -103,21 +103,7 @@ mock.module("@/hooks/useMusicRequests", {
         useRequestsGate: () => ({ requestsEnabled: viewer.requests }),
         useMyOpenMusicRequests: () => ({ data: ["asked"] }),
         openRequestRgMbids: (ids: string[]) => new Set(ids),
-        useCreateMusicRequest: () => ({
-            isPending: false,
-            variables: undefined,
-            mutate: (
-                input: unknown,
-                options: {
-                    onSuccess: () => void;
-                    onError: (error: unknown) => void;
-                },
-            ) =>
-                void createRequest(input).then(
-                    options.onSuccess,
-                    options.onError,
-                ),
-        }),
+        useCreateMusicRequest: () => ({ mutateAsync: createRequest }),
     },
 });
 mock.module("@/components/ui/HorizontalCarousel", {
@@ -307,6 +293,27 @@ test("requests a release and reports a refusal", async () => {
     assert.equal(toastError.mock.callCount(), 1);
 });
 
+test("keeps two running requests apart", async () => {
+    const answers: (() => void)[] = [];
+    const wait = () =>
+        new Promise<object>((resolve) => answers.push(() => resolve({})));
+    createRequest.mock.mockImplementationOnce(wait, 0);
+    createRequest.mock.mockImplementationOnce(wait, 1);
+    const host = await renderShelf([
+        release(),
+        release({ albumMbid: "two", title: "Two" }),
+    ]);
+    await click(host, "Request");
+    await click(host, "Request");
+    assert.deepEqual(actionsOf(host), ["Requesting...", "Requesting..."]);
+    await React.act(async () => answers[0]());
+    await settle();
+    assert.deepEqual(actionsOf(host), ["Request", "Requesting..."]);
+    await React.act(async () => answers[1]());
+    await settle();
+    assert.equal(toastSuccess.mock.callCount(), 2);
+});
+
 test("looks up a missing cover only once the card comes near", async () => {
     const host = await renderShelf([
         release({ coverUrl: null, coverPending: true }),
@@ -378,11 +385,21 @@ test("Release Radar tells waiting, empty and failed apart", async () => {
 });
 
 test("asks again soon while the first lookup runs, but not forever", async () => {
-    const { nextReleaseRefresh } =
+    const { countPending, nextReleaseRefresh } =
         await import("../../features/releases/hooks/useReleases");
+    const waiting = { releases: [], isPending: true };
+    const ready = { releases: [], isPending: false };
     const hour = 60 * 60 * 1000;
-    assert.equal(nextReleaseRefresh(true, 1), 15_000);
-    assert.equal(nextReleaseRefresh(true, 20), hour);
-    assert.equal(nextReleaseRefresh(false, 1), hour);
-    assert.equal(nextReleaseRefresh(undefined, 0), hour);
+    let list = countPending(waiting, undefined);
+    for (let answers = 1; answers < 20; answers += 1) {
+        assert.equal(nextReleaseRefresh(list.pendingAnswers), 15_000);
+        list = countPending(waiting, list);
+    }
+    assert.equal(nextReleaseRefresh(list.pendingAnswers), hour);
+    // A later wait, such as after new picks, starts from zero.
+    list = countPending(ready, list);
+    assert.equal(nextReleaseRefresh(list.pendingAnswers), hour);
+    list = countPending(waiting, list);
+    assert.equal(nextReleaseRefresh(list.pendingAnswers), 15_000);
+    assert.equal(nextReleaseRefresh(undefined), hour);
 });

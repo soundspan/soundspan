@@ -41,6 +41,8 @@ interface FollowedReleases {
     weights: Map<string, number>;
     /** True while an artist was never looked up, or not for days. */
     needsLookup: boolean;
+    /** True while there is nothing to show before the first lookup ends. */
+    isPending: boolean;
 }
 
 async function findReleases(
@@ -88,17 +90,22 @@ export async function findHiddenReleases(
     return new Set(rows.map(({ rgMbid }) => rgMbid));
 }
 
-async function hasStaleArtist(
+/** How recent the stored releases of the followed artists are. */
+async function readFreshness(
     weights: ReadonlyMap<string, number>,
     now: Date,
-): Promise<boolean> {
-    const checked = await prisma.releaseArtistCheck.count({
-        where: {
-            artistMbid: { in: [...weights.keys()] },
-            checkedAt: { gte: addDays(now, -FRESH_DAYS) },
-        },
+): Promise<{ needsLookup: boolean; hasNewArtist: boolean }> {
+    const checks = await prisma.releaseArtistCheck.findMany({
+        where: { artistMbid: { in: [...weights.keys()] } },
+        select: { checkedAt: true },
     });
-    return checked < weights.size;
+    const oldest = addDays(now, -FRESH_DAYS);
+    const hasNewArtist = checks.length < weights.size;
+    return {
+        hasNewArtist,
+        needsLookup:
+            hasNewArtist || checks.some(({ checkedAt }) => checkedAt < oldest),
+    };
 }
 
 /**
@@ -114,20 +121,24 @@ export async function loadFollowedReleases(
     const find = (weights: ReadonlyMap<string, number>) =>
         findReleases(userId, weights, profile.avoidedMbids, window);
     const weights = await loadArtistWeights(profile.seeds);
-    const [releases, needsLookup] = await Promise.all([
-        find(weights),
-        hasStaleArtist(weights, now),
-    ]);
-    if (releases.length > 0 || needsLookup) {
-        return { releases, weights, needsLookup };
+    // Read this first. A lookup that ends in between then shows up as pending,
+    // and not as an artist without releases.
+    const { needsLookup, hasNewArtist } = await readFreshness(weights, now);
+    const releases = await find(weights);
+    if (releases.length > 0 || hasNewArtist) {
+        const isPending = releases.length === 0;
+        return { releases, weights, needsLookup, isPending };
     }
     const libraryWeights = await loadArtistWeights(
         await loadLibrarySeeds(profile.knownKeys),
     );
+    const library = await readFreshness(libraryWeights, now);
+    const libraryReleases = await find(libraryWeights);
     return {
-        releases: await find(libraryWeights),
+        releases: libraryReleases,
         weights: libraryWeights,
-        needsLookup: await hasStaleArtist(libraryWeights, now),
+        needsLookup: needsLookup || library.needsLookup,
+        isPending: library.hasNewArtist && libraryReleases.length === 0,
     };
 }
 
@@ -213,7 +224,7 @@ async function drawShelf(
     size: number,
 ) {
     const day = suggestionDay(now);
-    const { releases, weights, needsLookup } = await loadFollowedReleases(
+    const { releases, weights, ...state } = await loadFollowedReleases(
         userId,
         profile,
         { from: addDays(day, -NEW_RELEASE_DAYS), to: day },
@@ -228,7 +239,7 @@ async function drawShelf(
         day,
         size,
     });
-    return { shelf, shownOn, needsLookup };
+    return { shelf, shownOn, ...state };
 }
 
 /** Today's new releases for the listener. */
@@ -239,7 +250,7 @@ export async function listNewReleases(
 ): Promise<{ releases: ReleaseRadarItem[]; isPending: boolean }> {
     const day = suggestionDay(now);
     const profile = await loadTasteProfile(userId, now);
-    const { shelf, shownOn, needsLookup } = await drawShelf(
+    const { shelf, shownOn, needsLookup, isPending } = await drawShelf(
         userId,
         profile,
         now,
@@ -253,7 +264,7 @@ export async function listNewReleases(
         markShown(userId, started, day),
         needsLookup ? requestReleaseLookup(userId) : undefined,
     ]);
-    return { releases, isPending: needsLookup && releases.length === 0 };
+    return { releases, isPending };
 }
 
 /** Albums whose covers the next visit needs. */

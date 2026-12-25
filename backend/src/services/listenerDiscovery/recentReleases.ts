@@ -82,23 +82,21 @@ async function lookUpReleases(
     return { releases: [...found.values()], isComplete: false };
 }
 
-/** Artists whose stored answer is older than a lookup that began at `now`. */
-async function dropNewerArtists(
+/** Artists that a lookup which began after `now` has already stored. */
+async function findNewerArtists(
     tx: Prisma.TransactionClient,
-    artistMbids: readonly string[],
     now: Date,
-): Promise<{ artists: string[]; newer: string[] }> {
+): Promise<string[]> {
     const rows = await tx.releaseArtistCheck.findMany({
-        where: { artistMbid: { in: [...artistMbids] }, checkedAt: { gt: now } },
+        where: { checkedAt: { gt: now } },
+        select: { artistMbid: true },
     });
-    const newer = rows.map(({ artistMbid }) => artistMbid);
-    const artists = artistMbids.filter((mbid) => !newer.includes(mbid));
-    return { artists, newer };
+    return rows.map(({ artistMbid }) => artistMbid);
 }
 
 /**
- * Replace the stored releases of the artists in one transaction. An artist that
- * a newer lookup already stored keeps that answer.
+ * Replace the stored releases of the artists in one transaction. A release with
+ * an artist that a newer lookup already stored keeps that answer.
  */
 async function storeLookup(
     artistMbids: readonly string[],
@@ -109,11 +107,8 @@ async function storeLookup(
         async (tx) => {
             // Lookups can overlap, because releases can have several artists.
             await acquireRecentReleasesLock(tx);
-            const { artists, newer } = await dropNewerArtists(
-                tx,
-                artistMbids,
-                now,
-            );
+            const newer = await findNewerArtists(tx, now);
+            const artists = artistMbids.filter((mbid) => !newer.includes(mbid));
             const wanted = releases.filter(
                 (release) =>
                     !release.artistMbids.some((mbid) => newer.includes(mbid)),
