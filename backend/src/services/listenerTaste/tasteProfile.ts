@@ -8,11 +8,11 @@
 import type { Prisma } from "@prisma/client";
 import { extractPrimaryArtist } from "../../utils/artistNormalization";
 import { prisma } from "../../utils/db";
+import { loadGenreTrackIds } from "./genreTracks";
 import { PLAYABLE_ARTIST_WHERE } from "./playableArtists";
 import {
     loadDislikedTrackIds,
     loadTasteHints,
-    selectTasteTrackIds,
     type TasteHints,
 } from "./tasteHints";
 import {
@@ -32,8 +32,6 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const PLAY_WINDOW_DAYS = 180;
 const MAX_PLAYS = 500;
 const MAX_LIKES = 300;
-/** Songs sampled to find artists of the picked genres. */
-const GENRE_TRACKS = 20;
 /** Library artists offered as seeds. Not all of them have stored neighbors. */
 const LIBRARY_ARTISTS = 200;
 
@@ -187,20 +185,26 @@ async function loadDislikeSignals(userId: string): Promise<TasteSignal[]> {
 async function loadGenreSignals(
     userId: string,
     { genres, weight }: TasteHints,
+    now: Date,
 ): Promise<TasteSignal[]> {
     if (genres.length === 0) return [];
+    // The kept songs can be older than a dislike.
+    const [trackIds, dislikedIds] = await Promise.all([
+        loadGenreTrackIds(userId, genres, now),
+        loadDislikedTrackIds(prisma, userId),
+    ]);
+    const disliked = new Set(dislikedIds);
     const artists = await loadTrackArtists(
-        await selectTasteTrackIds({
-            userId,
-            choices: { artistIds: [], genres },
-            limit: GENRE_TRACKS,
-        }),
+        trackIds.filter((id) => !disliked.has(id)),
     );
     return artists.map((artist) => toSignal(artist, weight, "library"));
 }
 
 /** Saved picks. They fade as the listener builds up history. */
-async function loadPickSignals(userId: string): Promise<TasteSignal[]> {
+async function loadPickSignals(
+    userId: string,
+    now: Date,
+): Promise<TasteSignal[]> {
     const hints = await loadTasteHints(userId);
     if (hints.weight <= 0) return [];
     const [artists, byGenre] = await Promise.all([
@@ -208,7 +212,7 @@ async function loadPickSignals(userId: string): Promise<TasteSignal[]> {
             where: { id: { in: hints.artistIds } },
             ...artistSelect,
         }),
-        loadGenreSignals(userId, hints),
+        loadGenreSignals(userId, hints, now),
     ]);
     return [
         ...artists.map((artist) =>
@@ -257,7 +261,7 @@ export async function loadTasteProfile(
             loadPlaySignals(userId, now),
             loadLikeSignals(userId),
             loadDislikeSignals(userId),
-            loadPickSignals(userId),
+            loadPickSignals(userId, now),
         ])
     ).flat();
     const profile = buildTasteProfile(signals);

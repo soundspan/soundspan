@@ -8,6 +8,7 @@ import { SectionHeader } from "@/components/layout/SectionHeader";
 import { LibraryRadioStations } from "@/features/home/components/LibraryRadioStations";
 import { PopularArtistsGrid } from "@/features/home/components/PopularArtistsGrid";
 import { RecommendedArtistsGrid } from "@/features/home/components/RecommendedArtistsGrid";
+import { ReleaseCollection } from "@/features/releases/components/ReleaseCollection";
 import { MadeForYouSection } from "@/features/explore/components/MadeForYouSection";
 import { ExploreDegradedNotice } from "@/features/explore/components/ExploreDegradedNotice";
 import { MoodPills } from "@/features/explore/components/MoodPills";
@@ -30,6 +31,7 @@ export default function ExplorePage() {
         discoverWeekly,
         mixes,
         recommended,
+        newReleases,
         homeShelves,
         charts,
         popularArtists,
@@ -167,6 +169,21 @@ export default function ExplorePage() {
                         <section>
                             <SectionHeader title="Recommended For You" />
                             <RecommendedArtistsGrid artists={recommended} />
+                        </section>
+                    )}
+
+                    {/* New Releases For You */}
+                    {newReleases.length > 0 && (
+                        <section>
+                            <SectionHeader
+                                title="New Releases For You"
+                                showAllHref="/releases"
+                            />
+                            <ReleaseCollection
+                                label="New releases"
+                                layout="carousel"
+                                releases={newReleases}
+                            />
                         </section>
                     )}
                 </div>

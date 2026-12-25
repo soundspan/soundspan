@@ -9,7 +9,8 @@ import { frontendLogger as log } from "@/lib/logger";
 import { useAuth } from "@/lib/auth-context";
 import { useFeatures } from "@/lib/features-context";
 import { api } from "@/lib/api";
-import type { SuggestedArtist } from "@/lib/api/recommendations";
+import type { ReleaseItem, SuggestedArtist } from "@/lib/api/recommendations";
+import { useNewReleasesQuery } from "@/features/releases/hooks/useReleases";
 import { toast } from "sonner";
 import type { Mix, PopularArtist } from "@/features/home/types";
 import {
@@ -83,6 +84,8 @@ export interface UseExploreDataReturn {
     mixes: Mix[];
     /** Suggested artists outside the library. */
     recommended: SuggestedArtist[];
+    /** New releases of followed artists that the library lacks. */
+    newReleases: ReleaseItem[];
     /** YT Music home shelves. */
     homeShelves: YtMusicHomeShelf[];
     /** YT Music charts by section. */
@@ -171,6 +174,7 @@ export function useExploreData(options?: {
     const discoverQuery = useDiscoverWeeklySummaryQuery(discovery);
     const mixesQuery = useMixesQuery(autoPlaylists);
     const recommendedQuery = useRecommendationsQuery(20, discovery);
+    const newReleasesQuery = useNewReleasesQuery(discovery);
     const { data: likedData } = likedQuery;
     const { data: discoverData } = discoverQuery;
     const { data: mixesData, isLoading: isLoadingMixes } = mixesQuery;
@@ -240,6 +244,11 @@ export function useExploreData(options?: {
             key: "recommendations",
             enabled: discovery,
             query: recommendedQuery,
+        },
+        {
+            key: "newReleases",
+            enabled: discovery,
+            query: newReleasesQuery,
         },
         { key: "popularArtists", enabled: true, query: popularQuery },
         {
@@ -384,6 +393,7 @@ export function useExploreData(options?: {
         discoverWeekly,
         mixes: autoPlaylists && Array.isArray(mixesData) ? mixesData : [],
         recommended: discovery ? (recommendedData?.artists ?? []) : [],
+        newReleases: discovery ? (newReleasesQuery.data?.releases ?? []) : [],
         homeShelves: shelvesData ?? [],
         charts: chartsData ?? {},
         popularArtists: popularData?.artists ?? [],

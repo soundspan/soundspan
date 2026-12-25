@@ -22,6 +22,10 @@ import {
     startSongDownloadWorker,
     stopSongDownloadWorker,
 } from "./songDownloadWorker";
+import {
+    startReleaseLookupWorker,
+    stopReleaseLookupWorker,
+} from "./releaseLookupWorker";
 import { processScan } from "./processors/scanProcessor";
 import {
     processDiscoverWeekly,
@@ -88,6 +92,7 @@ import { processRemoteAlbumMbidResolution } from "./processors/remoteAlbumMbidRe
 import { processRequestFulfillmentBatch } from "./processors/requestFulfillmentProcessor";
 import { processCatalogRetention } from "./processors/catalogRetentionProcessor";
 import { processListenerSuggestions } from "./processors/listenerSuggestionsProcessor";
+import { queueReleaseLookups } from "../services/listenerDiscovery/releaseLookupJobs";
 import {
     REQUEST_FULFILLMENT_INTERVAL_MS,
     REQUEST_FULFILLMENT_JOB_ID,
@@ -415,6 +420,17 @@ async function processListenerSuggestionsJob(): Promise<boolean> {
         30 * ONE_MINUTE_MS,
         "listener suggestions",
         () => processListenerSuggestions(),
+    );
+    return claim.acquired;
+}
+
+async function processReleaseLookupSchedule(): Promise<boolean> {
+    if (!config.features.discovery) return false;
+    const claim = await runWithSchedulerClaim(
+        "scheduler-claim:release-lookups",
+        10 * ONE_MINUTE_MS,
+        "release lookups",
+        () => queueReleaseLookups(),
     );
     return claim.acquired;
 }
@@ -953,6 +969,8 @@ async function processMaintenanceSchedulerJob(
             return processRemoteAlbumMbidResolution();
         case SCHEDULER_JOB_TYPES.listenerSuggestions:
             return processListenerSuggestionsJob();
+        case SCHEDULER_JOB_TYPES.releaseLookups:
+            return processReleaseLookupSchedule();
         case REQUEST_FULFILLMENT_JOB_NAME:
             if (config.features.requests) {
                 await processRequestFulfillmentBatch();
@@ -1361,6 +1379,9 @@ export function startWorkers(): void {
     registerMediaQueueEvents();
     registerImportQueueEvents();
     startSongDownloadWorker(recordQueueProcessorEvent);
+    if (config.features.discovery) {
+        startReleaseLookupWorker(recordQueueProcessorEvent);
+    }
     registerSchedulerQueueEvents();
     log.debug("Worker processors registered and event handlers attached");
     startWorkerSchedules();
@@ -1392,6 +1413,7 @@ export async function shutdownWorkers(): Promise<void> {
 
     // Song downloads request scans, so drain them before the scan queue.
     await stopSongDownloadWorker();
+    await stopReleaseLookupWorker();
 
     // Drain scan jobs and their settlement follow-ups before listener removal.
     await scanQueue.close();

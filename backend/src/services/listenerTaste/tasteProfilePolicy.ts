@@ -7,6 +7,7 @@ import {
     normalizeArtistName,
     VARIOUS_ARTISTS_CANONICAL,
 } from "../../utils/artistNormalization";
+import { decodeFederationIdentity } from "../../utils/federationDedup";
 import { isRealArtistMbid } from "../../utils/musicIds";
 
 /** Why an artist steers suggestions, strongest evidence first. */
@@ -50,6 +51,10 @@ export interface TasteProfile {
     knownKeys: Set<string>;
     /** Their MusicBrainz ids, because providers can spell a name differently. */
     knownMbids: Set<string>;
+    /** Artists whose dislikes reach or outweigh everything else. */
+    avoidedKeys: Set<string>;
+    /** Their MusicBrainz ids. */
+    avoidedMbids: Set<string>;
 }
 
 type Tally = Omit<TasteSeed, "origin"> & { origin: SeedOrigin | null };
@@ -92,6 +97,22 @@ function addSignal(tallies: Map<string, Tally>, signal: TasteSignal): void {
     tally.origin = strongerOrigin(tally.origin, signal.origin);
 }
 
+/** Real MusicBrainz ids of the artists that pass `isWanted`, in lower case. */
+function collectMbids(
+    signals: readonly TasteSignal[],
+    isWanted: (key: string) => boolean,
+): Set<string> {
+    return new Set(
+        signals.flatMap(({ name, mbid }) => {
+            const key = artistKey(name);
+            // An artist of a peer can carry the real id in an encoded form.
+            const id = decodeFederationIdentity(mbid ?? "");
+            if (!key || !isRealArtistMbid(id)) return [];
+            return isWanted(key) ? [id.toLowerCase()] : [];
+        }),
+    );
+}
+
 /**
  * Combine evidence per artist. An artist whose dislikes reach or outweigh the
  * plays, likes and picks steers nothing, but stays known.
@@ -109,13 +130,18 @@ export function buildTasteProfile(
             (left, right) =>
                 right.weight - left.weight || left.key.localeCompare(right.key),
         );
+    const seedKeys = new Set(seeds.map(({ key }) => key));
+    const avoidedKeys = new Set(
+        signals
+            .filter(({ weight }) => weight < 0)
+            .flatMap(({ name }) => artistKey(name) ?? [])
+            .filter((key) => !seedKeys.has(key)),
+    );
     return {
         seeds,
         knownKeys: new Set(tallies.keys()),
-        knownMbids: new Set(
-            signals.flatMap(({ name, mbid }) =>
-                mbid && isRealArtistMbid(mbid) && artistKey(name) ? [mbid] : [],
-            ),
-        ),
+        knownMbids: collectMbids(signals, () => true),
+        avoidedKeys,
+        avoidedMbids: collectMbids(signals, (key) => avoidedKeys.has(key)),
     };
 }

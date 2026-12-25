@@ -24,6 +24,7 @@ const queryCalls = {
     recommendations: [] as unknown[][],
     discoverWeekly: [] as unknown[][],
     mixes: [] as unknown[][],
+    newReleases: [] as unknown[][],
 };
 const failedQueries = new Set<string>();
 const refetchErrorQueries = new Set<string>();
@@ -122,6 +123,17 @@ mock.module("sonner", {
     },
 });
 
+mock.module("@/features/releases/hooks/useReleases", {
+    namedExports: {
+        useNewReleasesQuery: (enabled: boolean) => {
+            queryCalls.newReleases.push([enabled]);
+            return queryResult("newReleases", {
+                releases: [{ albumMbid: "release-1" }],
+            });
+        },
+    },
+});
+
 mock.module("@/hooks/useQueries", {
     namedExports: {
         useRecommendationsQuery: (limit: number, enabled: boolean) => {
@@ -197,6 +209,7 @@ beforeEach(() => {
     queryCalls.recommendations.length = 0;
     queryCalls.discoverWeekly.length = 0;
     queryCalls.mixes.length = 0;
+    queryCalls.newReleases.length = 0;
     failedQueries.clear();
     refetchErrorQueries.clear();
     refetchCalls.length = 0;
@@ -208,6 +221,8 @@ test("explore data enables gated queries and passes data through when flags are 
     assert.deepEqual(queryCalls.recommendations, [[20, true]]);
     assert.deepEqual(queryCalls.discoverWeekly, [[true]]);
     assert.deepEqual(queryCalls.mixes, [[true]]);
+    assert.deepEqual(queryCalls.newReleases, [[true]]);
+    assert.equal(result.newReleases.length, 1);
     assert.equal(result.recommended.length, 1);
     assert.equal(result.mixes.length, 1);
     assert.notEqual(result.discoverWeekly, null);
@@ -220,6 +235,8 @@ test("explore data disables discovery queries and hides their data when discover
     assert.deepEqual(queryCalls.recommendations, [[20, false]]);
     assert.deepEqual(queryCalls.discoverWeekly, [[false]]);
     assert.deepEqual(result.recommended, []);
+    assert.deepEqual(queryCalls.newReleases, [[false]]);
+    assert.deepEqual(result.newReleases, []);
     assert.equal(result.discoverWeekly, null);
     // autoPlaylists is untouched
     assert.equal(result.mixes.length, 1);

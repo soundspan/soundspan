@@ -253,7 +253,7 @@
         {
             "id": "listening-preferences",
             "name": "Listening Preferences",
-            "description": "Optional, private artist and genre choices for new listeners: a Home prompt, a searchable editor with a playable preview, and hints that shape Favorites radio and Recommended For You until listening history takes over",
+            "description": "Optional, private artist and genre choices for new listeners: a Home prompt, a searchable editor with a playable preview, and hints that shape Favorites radio, Recommended For You and New Releases For You until listening history takes over",
             "frontend": {
                 "feature_dirs": ["listening-preferences", "home", "settings"],
                 "routes": ["/listening-preferences", "/", "/settings"]
@@ -1028,6 +1028,26 @@
                     "downloadsReleasesCompat.test.ts",
                     "soulseekRuntime.test.ts",
                     "webhooksRuntime.test.ts"
+                ],
+                "backend_contract": []
+            }
+        },
+        {
+            "id": "new-releases",
+            "name": "New Releases and Release Radar",
+            "description": "Recent and announced releases by the artists a listener follows, from MusicBrainz and the optional Lidarr calendar: a row on Explore and the /releases page",
+            "frontend": {
+                "feature_dirs": ["releases"],
+                "routes": ["/releases", "/explore"]
+            },
+            "backend": {
+                "routes": ["releases.ts", "recommendations.ts"],
+                "services": ["listenerDiscovery/", "releaseContracts.ts"]
+            },
+            "tests": {
+                "backend_route": [
+                    "releasesRuntime.test.ts",
+                    "recommendationsRuntime.test.ts"
                 ],
                 "backend_contract": []
             }

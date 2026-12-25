@@ -42,13 +42,24 @@ WARNING: Do not feed the hints to Discover Weekly or to any other path that can 
 
 `tastePolicy.ts`, `tasteSelection.ts`, `preferencePlan.ts` and `pickerPages.ts` hold the pure rules. The genre catalog reads the same fields that the genre station matches, so each offered genre selects tracks.
 
-`tasteProfile.ts` answers which artists steer a listener's suggestions. `loadTasteProfile(userId)` weighs plays and likes from every source, dislikes and saved picks per artist, and also returns every artist the listener already knows. The rules are in `tasteProfilePolicy.ts`.
+`tasteProfile.ts` answers which artists steer a listener's suggestions. `loadTasteProfile(userId)` weighs plays and likes from every source, dislikes and saved picks per artist, and also returns every artist the listener already knows. The rules are in `tasteProfilePolicy.ts`. `genreTracks.ts` keeps the random songs that stand for picked genres for one day in Redis, so every page and the worker follow the same artists.
 
 ## Artist suggestions
 
 `backend/src/services/listenerDiscovery/artistSuggestions.ts` serves Recommended For You. The first read of a UTC day draws the shelf from the similar artists stored in `Artist.similarArtistsJson` and keeps it in `ListenerSuggestion`. `suggestionPolicy.ts` holds the pure scoring, resting and drawing rules.
 
 Reading a shelf never contacts a provider. The worker job in `backend/src/workers/processors/listenerSuggestionsProcessor.ts` runs every six hours for listeners who played something in the last 30 days. It refreshes similar artists, draws the shelf and looks up pictures, for at most ten minutes. Only the picture route looks up a picture that is still missing.
+
+## New releases
+
+New Releases For You and Release Radar share the modules in `backend/src/services/listenerDiscovery/`:
+
+- `recentReleases.ts` asks MusicBrainz for the releases of up to 25 artists in one query and stores them in `RecentRelease` for all listeners. Only the worker calls it.
+- `newReleases.ts` personalizes the stored releases when a page loads. `releaseArtists.ts` maps the taste profile to MusicBrainz ids, `ownedReleases.ts` removes what the library has, and `releasePolicy.ts` holds the pure rules.
+- `releaseRadar.ts` joins them with the Lidarr calendar. Lidarr gets eight seconds, and the radar goes on without it.
+- `releaseLookupJobs.ts` queues the lookups. A visit queues one when an artist of the listener has no lookup of the last two days, at most every two minutes.
+
+`backend/src/workers/processors/releaseLookupProcessor.ts` runs one lookup. It stops at the first failed query, because MusicBrainz answers every client with an error while it is busy. The next job continues with the artists that waited longest.
 
 ## Personal station
 

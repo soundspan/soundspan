@@ -66,6 +66,20 @@ Home and Explore suggest artists that the library does not have. Each card says 
 
 Suggestions need a Last.fm key on the server. They grow while soundspan collects details about the artists in the library.
 
+### New Releases For You
+
+Explore lists albums, EPs and singles of the last 90 days by the artists you play, like or picked. It leaves out what the library already has.
+
+- If your artists released nothing new, the artists with the most songs in the library join in. Artists you mostly dislike are never listed.
+- `Download` gets a release if you are an admin. Everyone else sees `Request` instead.
+- Up to 20 releases show at a time, newest first. The selection changes every day. Favorite artists and newer releases show more often.
+- Select the `X` on a card (`Not interested`) to never see that release again. Select `Undo` in the message to take it back.
+- Select `Show all` to open Release Radar. It lists every release of the last 90 days and the announced releases of the next 90 days.
+- On your first visit, the server has to look up your artists. The section appears when that is done.
+- Releases with a year or month but no exact day are not listed, and neither are live albums, compilations and remixes.
+
+Release dates come from MusicBrainz and need no account or key. If the server uses Lidarr, Release Radar also shows the calendar of the artists that Lidarr monitors.
+
 ### Your personal station
 
 `My station` plays a mix of songs you know and songs you have not played. It adds more songs before the queue ends, so the music keeps going.
@@ -350,7 +364,7 @@ Non-admin users cannot download music directly. Instead, they can ask for it.
 
 ### Asking for an album
 
-- Open an album that is not in the library. A `Request` button appears where admins see `Download`. Artist pages and Release Radar offer the same request.
+- Open an album that is not in the library. A `Request` button appears where admins see `Download`. Artist pages, `New Releases For You` on Explore and Release Radar offer the same request.
 - Click `Request`. The button changes to `Requested`, and the admins are notified.
 
 ### Following your request

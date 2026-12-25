@@ -1,21 +1,19 @@
 import { logger } from "../utils/logger";
 
-/**
- * Release Radar API
- *
- * Provides upcoming and recent releases from:
- * 1. Lidarr monitored artists (via calendar API)
- * 2. Similar artists from user's library (Last.fm similar artists)
- */
+/** Release Radar API: recent and upcoming releases for the caller. */
 
-import { Router } from "express";
+import { Router, type Request, type Response } from "express";
 import { lidarrService } from "../services/lidarr";
 import { prisma } from "../utils/db";
 import { parseBoundedInt } from "../utils/queryParams";
+import { asyncHandler } from "../middleware/asyncHandler";
 import { requireAuth } from "../middleware/auth";
+import { setReleaseHidden } from "../services/listenerDiscovery/newReleases";
+import { lookUpAlbumCover } from "../services/metadata/albumCoverResolver";
+import { loadReleaseRadar } from "../services/listenerDiscovery/releaseRadar";
+import { isValidMbid } from "../utils/musicIds";
+import { sendRouteError } from "../utils/routeErrorResponse";
 import {
-    mapCalendarReleaseToRadarItem,
-    ReleaseRadarItem,
     sortByReleaseDateAsc,
     sortByReleaseDateDesc,
 } from "../services/releaseContracts";
@@ -28,18 +26,77 @@ const router = Router();
 // needs the same tier (authenticated user), so mount once rather than per-route.
 router.use(requireAuth);
 
-interface ReleaseRadarResponse {
-    upcoming: ReleaseRadarItem[];
-    recent: ReleaseRadarItem[];
-    monitoredArtistCount: number;
-    similarArtistCount: number;
+const MAX_NAME_LENGTH = 500;
+
+/** Read an artist or album name from the query. */
+function readName(value: unknown): string | null {
+    if (typeof value !== "string" || value.length > MAX_NAME_LENGTH) {
+        return null;
+    }
+    return value.trim() || null;
 }
+
+const sendInvalidId = (res: Response) =>
+    sendRouteError(res, 400, "Invalid release group id");
+
+/**
+ * @openapi
+ * components:
+ *   schemas:
+ *     RadarRelease:
+ *       type: object
+ *       required: [id, title, artistName, artistCredit, albumMbid, type, releaseDate, coverUrl, coverPending, source, status, inLibrary, canDownload]
+ *       properties:
+ *         id:
+ *           oneOf: [{ type: string }, { type: integer }]
+ *         title:
+ *           type: string
+ *         artistName:
+ *           type: string
+ *           description: First credited artist
+ *         artistCredit:
+ *           type: string
+ *           description: All credited artists as printed
+ *         artistMbid:
+ *           type: string
+ *         albumMbid:
+ *           type: string
+ *           description: MusicBrainz release group id
+ *         type:
+ *           type: string
+ *           nullable: true
+ *           description: Album, EP or Single, when the source says
+ *         releaseDate:
+ *           type: string
+ *         coverUrl:
+ *           type: string
+ *           nullable: true
+ *         coverPending:
+ *           type: boolean
+ *           description: True while no lookup has decided whether a cover exists
+ *         source:
+ *           type: string
+ *           enum: [lidarr, musicbrainz]
+ *         status:
+ *           type: string
+ *           enum: [upcoming, released, available]
+ *         inLibrary:
+ *           type: boolean
+ *         canDownload:
+ *           type: boolean
+ */
 
 /**
  * @openapi
  * /api/releases/radar:
  *   get:
- *     summary: Get upcoming and recent releases for monitored and similar artists
+ *     summary: Get recent and upcoming releases for the caller
+ *     description: >
+ *       Lists releases by the artists that the caller plays, likes or picked,
+ *       joined with the Lidarr calendar when Lidarr is set up. Releases that
+ *       the caller hid are left out. Releases from MusicBrainz
+ *       are stored for 90 days in both directions. The request reads stored
+ *       data and never waits for MusicBrainz.
  *     tags: [Releases]
  *     security:
  *       - apiKeyAuth: []
@@ -59,111 +116,156 @@ interface ReleaseRadarResponse {
  *     responses:
  *       200:
  *         description: Upcoming and recent releases with artist counts
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               required: [upcoming, recent, isPending, monitoredArtistCount, similarArtistCount]
+ *               properties:
+ *                 upcoming:
+ *                   type: array
+ *                   items: { $ref: "#/components/schemas/RadarRelease" }
+ *                 recent:
+ *                   type: array
+ *                   items: { $ref: "#/components/schemas/RadarRelease" }
+ *                 isPending:
+ *                   type: boolean
+ *                   description: True while one of the caller's artists waits for its first lookup
+ *                 monitoredArtistCount:
+ *                   type: integer
+ *                 similarArtistCount:
+ *                   type: integer
  *       401:
  *         description: Not authenticated
  */
 router.get("/radar", async (req, res) => {
     try {
-        const now = new Date();
         const daysBack = parseBoundedInt(req.query.daysBack, 30, 1, 365);
         const daysAhead = parseBoundedInt(req.query.daysAhead, 90, 1, 365);
-
-        // Calculate date range
-        const startDate = new Date(now);
-        startDate.setDate(startDate.getDate() - daysBack);
-
-        const endDate = new Date(now);
-        endDate.setDate(endDate.getDate() + daysAhead);
-
-        logger.debug(
-            `[Releases] Fetching radar: ${daysBack} days back, ${daysAhead} days ahead`,
-        );
-
-        // 1. Get releases from Lidarr calendar (monitored artists)
-        const lidarrReleases = await lidarrService.getCalendar(
-            startDate,
-            endDate,
-        );
-
-        // 2. Get monitored artists from Lidarr
-        const monitoredArtists = await lidarrService.getMonitoredArtists();
-        const monitoredMbids = new Set(monitoredArtists.map((a) => a.mbid));
-
-        // 3. Get similar artists from user's library that aren't monitored
-        const similarArtists = await prisma.similarArtist.findMany({
-            where: {
-                // Source artist is in the library (has albums)
-                fromArtist: {
-                    albums: { some: {} },
-                },
-                // Target artist is NOT in library (no albums)
-                toArtist: {
-                    albums: { none: {} },
-                },
-            },
-            select: {
-                toArtist: {
-                    select: {
-                        id: true,
-                        name: true,
-                        mbid: true,
-                    },
-                },
-                weight: true,
-            },
-            orderBy: { weight: "desc" },
-            take: 50, // Top 50 similar artists
-        });
-
-        // Filter out any that are already monitored in Lidarr
-        const unmonitoredSimilar = similarArtists.filter(
-            (sa) => sa.toArtist.mbid && !monitoredMbids.has(sa.toArtist.mbid),
-        );
-
-        logger.debug(
-            `[Releases] Found ${lidarrReleases.length} Lidarr releases`,
-        );
-        logger.debug(
-            `[Releases] Found ${unmonitoredSimilar.length} unmonitored similar artists`,
-        );
-
-        // 4. Get albums in library to check what user already has
-        const libraryAlbums = await prisma.album.findMany({
-            select: {
-                rgMbid: true,
-            },
-        });
-        const libraryAlbumMbids = new Set(
-            libraryAlbums.map((a) => a.rgMbid).filter(Boolean),
-        );
-
-        // 5. Transform Lidarr releases
-        const releases = lidarrReleases.map((release) =>
-            mapCalendarReleaseToRadarItem(release, now, libraryAlbumMbids),
-        );
-
-        // 6. Split into upcoming and recent
-        const upcoming = sortByReleaseDateAsc(
-            releases.filter((release) => release.status === "upcoming"),
-        );
-
-        const recent = sortByReleaseDateDesc(
-            releases.filter((release) => release.status !== "upcoming"),
-        );
-
-        const response: ReleaseRadarResponse = {
-            upcoming,
-            recent,
-            monitoredArtistCount: monitoredArtists.length,
-            similarArtistCount: unmonitoredSimilar.length,
-        };
-
-        res.json(response);
-    } catch (error: any) {
-        logger.error("[Releases] Radar error:", error.message);
+        res.json(await loadReleaseRadar(req.user!.id, { daysBack, daysAhead }));
+    } catch (error) {
+        logger.error("[Releases] Radar error:", error);
         res.status(500).json({ error: "Failed to fetch release radar" });
     }
 });
+
+/**
+ * @openapi
+ * /api/releases/{rgMbid}/cover:
+ *   get:
+ *     summary: Look up the cover of a release
+ *     description: Contacts the cover providers when no result is cached.
+ *     tags: [Releases]
+ *     security:
+ *       - apiKeyAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: rgMbid
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *         description: MusicBrainz release group id
+ *       - in: query
+ *         name: artist
+ *         required: true
+ *         schema:
+ *           type: string
+ *           maxLength: 500
+ *         description: First credited artist
+ *       - in: query
+ *         name: title
+ *         required: true
+ *         schema:
+ *           type: string
+ *           maxLength: 500
+ *     responses:
+ *       200:
+ *         description: The cover, or null when no provider has one
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               required: [coverUrl]
+ *               properties:
+ *                 coverUrl:
+ *                   type: string
+ *                   nullable: true
+ *       400:
+ *         description: Invalid release group id, or no artist or title
+ *       401:
+ *         description: Not authenticated
+ */
+async function handleReleaseCover(req: Request, res: Response) {
+    const { rgMbid } = req.params;
+    if (!isValidMbid(rgMbid)) return sendInvalidId(res);
+    const artistName = readName(req.query.artist);
+    const albumTitle = readName(req.query.title);
+    if (!artistName || !albumTitle) {
+        return sendRouteError(res, 400, "Artist and title are required");
+    }
+    const coverUrl = await lookUpAlbumCover({
+        artistName,
+        albumTitle,
+        rgMbid: rgMbid.toLowerCase(),
+    });
+    return res.json({ coverUrl });
+}
+router.get("/:rgMbid/cover", asyncHandler(handleReleaseCover));
+
+const setHidden = (hidden: boolean) => async (req: Request, res: Response) => {
+    const { rgMbid } = req.params;
+    if (!isValidMbid(rgMbid)) return sendInvalidId(res);
+    await setReleaseHidden(req.user!.id, rgMbid.toLowerCase(), hidden);
+    return res.status(204).end();
+};
+
+/**
+ * @openapi
+ * /api/releases/{rgMbid}/hidden:
+ *   put:
+ *     summary: Never list this release for the caller again
+ *     tags: [Releases]
+ *     security:
+ *       - apiKeyAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: rgMbid
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *         description: MusicBrainz release group id
+ *     responses:
+ *       204:
+ *         description: The release is hidden
+ *       400:
+ *         description: Invalid release group id
+ *       401:
+ *         description: Not authenticated
+ *   delete:
+ *     summary: Undo hiding a release
+ *     tags: [Releases]
+ *     security:
+ *       - apiKeyAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: rgMbid
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *         description: MusicBrainz release group id
+ *     responses:
+ *       204:
+ *         description: The release can be listed again
+ *       400:
+ *         description: Invalid release group id
+ *       401:
+ *         description: Not authenticated
+ */
+router.put("/:rgMbid/hidden", asyncHandler(setHidden(true)));
+router.delete("/:rgMbid/hidden", asyncHandler(setHidden(false)));
 
 /**
  * @openapi

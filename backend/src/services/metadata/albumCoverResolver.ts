@@ -68,26 +68,58 @@ function isResolution(value: unknown): value is AlbumCoverResolution {
     );
 }
 
+function parseCached(raw: string | null | undefined): CacheLookup {
+    if (!raw) return { found: false };
+    const parsed: unknown = JSON.parse(raw);
+    if ((parsed as { status?: unknown })?.status === "miss") {
+        return { found: true, value: null };
+    }
+    const value = (parsed as { value?: unknown })?.value;
+    return isResolution(value) ? { found: true, value } : { found: false };
+}
+
 async function readCache(
     key: string,
     deadlineMs: number,
 ): Promise<CacheLookup> {
     try {
-        const raw = await withinBudget(
-            () => redisClient.get(key),
-            deadlineMs,
-            CACHE_OPERATION_BUDGET_MS,
+        return parseCached(
+            await withinBudget(
+                () => redisClient.get(key),
+                deadlineMs,
+                CACHE_OPERATION_BUDGET_MS,
+            ),
         );
-        if (!raw) return { found: false };
-        const parsed: unknown = JSON.parse(raw);
-        if ((parsed as { status?: unknown })?.status === "miss") {
-            return { found: true, value: null };
-        }
-        const value = (parsed as { value?: unknown })?.value;
-        return isResolution(value) ? { found: true, value } : { found: false };
     } catch {
         log.debug("Album cover cache read failed");
         return { found: false };
+    }
+}
+
+/**
+ * Read already resolved covers without contacting a provider, in the order of
+ * `albums`. Null means that no provider has a cover. Undefined means that
+ * nobody looked.
+ */
+export async function peekAlbumCovers(
+    albums: readonly AlbumCoverInput[],
+): Promise<(string | null | undefined)[]> {
+    if (albums.length === 0) return [];
+    const keys = albums.map(({ artistName, albumTitle }) =>
+        cacheKeyFor(artistName, albumTitle),
+    );
+    try {
+        const stored = await withinBudget(
+            () => redisClient.mGet(keys),
+            Date.now() + CACHE_OPERATION_BUDGET_MS,
+        );
+        return stored.map((raw) => {
+            const lookup = parseCached(raw);
+            return lookup.found ? (lookup.value?.url ?? null) : undefined;
+        });
+    } catch {
+        log.debug("Album cover cache read failed");
+        return albums.map(() => undefined);
     }
 }
 
@@ -232,5 +264,24 @@ export async function resolveAlbumCover(
         return await task;
     } finally {
         if (inFlight.get(cacheKey) === task) inFlight.delete(cacheKey);
+    }
+}
+
+/**
+ * Look up the cover for an id and names that a client sent. A wrong pair must
+ * not end up in the cache that is shared by name, so this keeps no result. The
+ * providers have their own caches.
+ */
+export async function lookUpAlbumCover(
+    input: AlbumCoverInput,
+): Promise<string | null> {
+    try {
+        const deadlineMs = Date.now() + OVERALL_BUDGET_MS;
+        const result = await runLadder(input, deadlineMs);
+        return result.status === "resolved" ? result.value.url : null;
+    } catch (error) {
+        if (!(error instanceof BudgetExpiredError)) throw error;
+        log.debug("Album cover lookup budget expired");
+        return null;
     }
 }

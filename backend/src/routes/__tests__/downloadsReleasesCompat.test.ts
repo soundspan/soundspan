@@ -123,9 +123,7 @@ import { lidarrService } from "../../services/lidarr";
 
 const mockDownloadFindMany = prisma.downloadJob.findMany as jest.Mock;
 const mockAlbumFindMany = prisma.album.findMany as jest.Mock;
-const mockSimilarArtistFindMany = prisma.similarArtist.findMany as jest.Mock;
 const mockGetCalendar = lidarrService.getCalendar as jest.Mock;
-const mockGetMonitoredArtists = lidarrService.getMonitoredArtists as jest.Mock;
 
 function getRouteHandler(
     router: any,
@@ -147,7 +145,6 @@ function getRouteHandler(
 
 describe("downloads/release compatibility regressions", () => {
     const listDownloadsHandler = getRouteHandler(downloadsRouter, "/", "get");
-    const radarHandler = getRouteHandler(releasesRouter, "/radar", "get");
     const upcomingHandler = getRouteHandler(releasesRouter, "/upcoming", "get");
     const recentHandler = getRouteHandler(releasesRouter, "/recent", "get");
 
@@ -216,100 +213,6 @@ describe("downloads/release compatibility regressions", () => {
 
         expect(res.statusCode).toBe(200);
         expect(res.body).toHaveLength(2);
-    });
-
-    it("classifies release radar status and downloadability correctly", async () => {
-        const now = Date.now();
-        const oneDay = 24 * 60 * 60 * 1000;
-
-        mockGetCalendar.mockResolvedValue([
-            {
-                id: 1,
-                title: "Future Release",
-                artistName: "Artist One",
-                artistMbid: "artist-1",
-                albumMbid: "rg-future",
-                releaseDate: new Date(now + oneDay).toISOString(),
-                coverUrl: null,
-                hasFile: false,
-            },
-            {
-                id: 2,
-                title: "Already Owned",
-                artistName: "Artist Two",
-                artistMbid: "artist-2",
-                albumMbid: "rg-owned",
-                releaseDate: new Date(now - oneDay).toISOString(),
-                coverUrl: null,
-                hasFile: false,
-            },
-            {
-                id: 3,
-                title: "Ready To Download",
-                artistName: "Artist Three",
-                artistMbid: "artist-3",
-                albumMbid: "rg-missing",
-                releaseDate: new Date(now - 2 * oneDay).toISOString(),
-                coverUrl: null,
-                hasFile: false,
-            },
-        ]);
-        mockGetMonitoredArtists.mockResolvedValue([{ mbid: "artist-1" }]);
-        mockSimilarArtistFindMany.mockResolvedValue([
-            {
-                toArtist: {
-                    id: "artist-9",
-                    name: "Similar Unmonitored",
-                    mbid: "artist-9",
-                },
-                weight: 0.9,
-            },
-            {
-                toArtist: {
-                    id: "artist-1",
-                    name: "Already Monitored",
-                    mbid: "artist-1",
-                },
-                weight: 0.8,
-            },
-        ]);
-        mockAlbumFindMany.mockResolvedValue([{ rgMbid: "rg-owned" }]);
-
-        const req = {
-            query: {},
-            user: { id: "user-1" },
-        } as any;
-        const res = createRes();
-
-        await radarHandler(req, res);
-
-        expect(res.statusCode).toBe(200);
-        expect(res.body.monitoredArtistCount).toBe(1);
-        expect(res.body.similarArtistCount).toBe(1);
-        expect(res.body.upcoming).toEqual([
-            expect.objectContaining({
-                albumMbid: "rg-future",
-                status: "upcoming",
-                inLibrary: false,
-                canDownload: false,
-            }),
-        ]);
-        expect(res.body.recent).toEqual(
-            expect.arrayContaining([
-                expect.objectContaining({
-                    albumMbid: "rg-owned",
-                    status: "available",
-                    inLibrary: true,
-                    canDownload: false,
-                }),
-                expect.objectContaining({
-                    albumMbid: "rg-missing",
-                    status: "released",
-                    inLibrary: false,
-                    canDownload: true,
-                }),
-            ]),
-        );
     });
 
     it("defaults upcoming days and returns releases in ascending order with count", async () => {

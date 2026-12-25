@@ -1,415 +1,131 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import {
-    Calendar,
-    Clock,
-    Download,
-    Music2,
-    Disc,
-    ArrowRight,
-    CheckCircle2,
-    Loader2,
-    Send,
-} from "lucide-react";
-import { toast } from "sonner";
-import { cn } from "@/utils/cn";
-import { GradientSpinner } from "@/components/ui/GradientSpinner";
+import type { ReactNode } from "react";
+import { Calendar, Clock, Disc, Music2 } from "lucide-react";
 import { PageHeader } from "@/components/layout/PageHeader";
-import { useDownloadContext } from "@/lib/download-context";
-import {
-    openRequestRgMbids,
-    useCreateMusicRequest,
-    useMyOpenMusicRequests,
-    useRequestsGate,
-} from "@/hooks/useMusicRequests";
-import { api } from "@/lib/api";
-import Link from "next/link";
-import Image from "next/image";
-import { frontendLogger as sharedFrontendLogger } from "@/lib/logger";
-import { formatRelativeDate } from "@/utils/formatTime";
 import { SectionHeader } from "@/components/layout/SectionHeader";
-import {
-    describeRequestSubmitError,
-    formatRequestDate,
-} from "@/lib/musicRequests";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { GradientSpinner } from "@/components/ui/GradientSpinner";
+import { ReleaseCollection } from "@/features/releases/components/ReleaseCollection";
+import { useReleaseRadarQuery } from "@/features/releases/hooks/useReleases";
+import type { ReleaseItem, ReleaseRadar } from "@/lib/api/recommendations";
 
-interface ReleaseItem {
-    id: number | string;
-    title: string;
-    artistName: string;
-    artistMbid?: string;
-    albumMbid: string;
-    releaseDate: string;
-    coverUrl: string | null;
-    source: "lidarr" | "similar";
-    status: "upcoming" | "released" | "available";
-    inLibrary: boolean;
-    canDownload: boolean;
+function describeCounts(radar: ReleaseRadar): string {
+    const { upcoming, recent, monitoredArtistCount } = radar;
+    return [
+        ...(monitoredArtistCount > 0
+            ? [`${monitoredArtistCount} monitored artists`]
+            : []),
+        `${upcoming.length} upcoming`,
+        `${recent.length} recent releases`,
+    ].join(" • ");
 }
 
-interface ReleaseRadarData {
-    upcoming: ReleaseItem[];
-    recent: ReleaseItem[];
-    monitoredArtistCount: number;
-    similarArtistCount: number;
-}
-
-function releaseAcquireErrorMessage(
-    error: unknown,
-    downloadsEnabled: boolean,
-): string {
-    if (!downloadsEnabled) {
-        return describeRequestSubmitError(error, formatRequestDate);
-    }
-    return error instanceof Error ? error.message : "Something went wrong";
-}
-
-/**
- * Renders the ReleasesPage component.
- */
-export default function ReleasesPage() {
-    const [data, setData] = useState<ReleaseRadarData | null>(null);
-    const [loading, setLoading] = useState(true);
-    const [downloadingId, setDownloadingId] = useState<string | number | null>(
-        null,
-    );
-    const [error, setError] = useState<string | null>(null);
-    const { downloadsEnabled } = useDownloadContext();
-    const { requestsEnabled } = useRequestsGate();
-    const myRequests = useMyOpenMusicRequests(requestsEnabled);
-    const createRequest = useCreateMusicRequest();
-    const requestedRgMbids = openRequestRgMbids(myRequests.data);
-
-    const fetchReleases = async () => {
-        try {
-            setLoading(true);
-            const json = await api.request<ReleaseRadarData>(
-                "/releases/radar?daysBack=30&daysAhead=90",
-                { timeoutMs: 20_000 },
-            );
-            setData(json);
-        } catch (err: unknown) {
-            setError(
-                err instanceof Error ? err.message : "Failed to fetch releases",
-            );
-        } finally {
-            setLoading(false);
-        }
-    };
-
-    useEffect(() => {
-        fetchReleases();
-    }, []);
-
-    const handleAcquire = async (release: ReleaseItem) => {
-        const toastId = `release-acquire-${release.id}`;
-        try {
-            setDownloadingId(release.id);
-            if (downloadsEnabled) {
-                toast.loading(`Downloading ${release.title}...`, {
-                    id: toastId,
-                });
-                await api.downloadAlbum(
-                    release.artistName,
-                    release.title,
-                    release.albumMbid,
-                );
-                toast.success(`Download started for ${release.title}`, {
-                    id: toastId,
-                });
-                await fetchReleases();
-                return;
-            }
-            toast.loading(`Requesting ${release.title}...`, { id: toastId });
-            await createRequest.mutateAsync({
-                artistName: release.artistName,
-                albumTitle: release.title,
-                rgMbid: release.albumMbid,
-                ...(release.artistMbid
-                    ? { artistMbid: release.artistMbid }
-                    : {}),
-            });
-            toast.success(
-                `Requested ${release.title} — an admin will review it`,
-                { id: toastId },
-            );
-        } catch (err) {
-            sharedFrontendLogger.error("Release acquisition failed:", err);
-            toast.error(releaseAcquireErrorMessage(err, downloadsEnabled), {
-                id: toastId,
-            });
-        } finally {
-            setDownloadingId(null);
-        }
-    };
-
-    if (loading) {
-        return (
-            <div className="flex items-center justify-center min-h-screen">
-                <GradientSpinner size="md" />
-            </div>
-        );
-    }
-
-    if (error) {
-        return (
-            <div className="flex flex-col items-center justify-center min-h-screen text-white/60">
-                <Music2 className="w-12 h-12 mb-4 opacity-40" />
-                <p>Failed to load releases</p>
-                <p className="text-sm">{error}</p>
-            </div>
-        );
-    }
-
+function RadarHeader({ radar }: { radar: ReleaseRadar }) {
     return (
-        <div className="min-h-screen pb-32">
-            {/* Hero Section */}
-            <div className="relative h-64 md:h-80 overflow-hidden">
-                <div className="absolute inset-0 bg-gradient-to-br from-amber-500/20 via-orange-600/10 to-transparent" />
-                <div className="absolute inset-0 bg-gradient-to-t from-surface via-transparent to-transparent" />
-
-                <div className="relative h-full flex flex-col justify-end p-6 md:p-8">
-                    <PageHeader
-                        title="New & Upcoming"
-                        subtitle={`${data?.monitoredArtistCount || 0} monitored artists • ${
-                            data?.upcoming.length || 0
-                        } upcoming • ${data?.recent.length || 0} recent releases`}
-                        icon={Calendar}
-                        iconClassName="text-amber-400"
-                        badge={
-                            <span className="text-amber-400 text-sm font-medium uppercase tracking-wider">
-                                Release Radar
-                            </span>
-                        }
-                        className="mb-0"
-                    />
-                </div>
-            </div>
-
-            <div className="px-4 md:px-8 space-y-10">
-                {/* Upcoming Releases */}
-                {data?.upcoming && data.upcoming.length > 0 && (
-                    <section>
-                        <SectionHeader
-                            title={
-                                <span className="flex items-center gap-3">
-                                    <Clock className="w-5 h-5 text-amber-400" />
-                                    Coming Soon
-                                    <span className="text-white/40 text-sm font-normal">
-                                        ({data.upcoming.length})
-                                    </span>
-                                </span>
-                            }
-                        />
-
-                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
-                            {data.upcoming.map((release) => (
-                                <ReleaseCard
-                                    key={`${release.albumMbid}-${release.id}`}
-                                    release={release}
-                                    formatDate={formatRelativeDate}
-                                    onAcquire={handleAcquire}
-                                    isDownloading={downloadingId === release.id}
-                                    mode={
-                                        downloadsEnabled
-                                            ? "download"
-                                            : requestsEnabled
-                                              ? "request"
-                                              : "none"
-                                    }
-                                    isRequested={requestedRgMbids.has(
-                                        release.albumMbid.toLowerCase(),
-                                    )}
-                                />
-                            ))}
-                        </div>
-                    </section>
-                )}
-
-                {/* Recently Released */}
-                {data?.recent && data.recent.length > 0 && (
-                    <section>
-                        <SectionHeader
-                            title={
-                                <span className="flex items-center gap-3">
-                                    <Disc className="w-5 h-5 text-emerald-400" />
-                                    Just Dropped
-                                    <span className="text-white/40 text-sm font-normal">
-                                        ({data.recent.length})
-                                    </span>
-                                </span>
-                            }
-                        />
-
-                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
-                            {data.recent.map((release) => (
-                                <ReleaseCard
-                                    key={`${release.albumMbid}-${release.id}`}
-                                    release={release}
-                                    formatDate={formatRelativeDate}
-                                    onAcquire={handleAcquire}
-                                    isDownloading={downloadingId === release.id}
-                                    mode={
-                                        downloadsEnabled
-                                            ? "download"
-                                            : requestsEnabled
-                                              ? "request"
-                                              : "none"
-                                    }
-                                    isRequested={requestedRgMbids.has(
-                                        release.albumMbid.toLowerCase(),
-                                    )}
-                                />
-                            ))}
-                        </div>
-                    </section>
-                )}
-
-                {/* Empty State */}
-                {!data?.upcoming?.length && !data?.recent?.length && (
-                    <div className="flex flex-col items-center justify-center py-20 text-center">
-                        <Calendar className="w-16 h-16 text-white/20 mb-6" />
-                        <h3 className="text-xl font-medium text-white mb-2">
-                            No releases found
-                        </h3>
-                        <p className="text-white/50 max-w-md mb-6">
-                            Add artists to Lidarr and enable monitoring to see
-                            their upcoming and recent releases here.
-                        </p>
-                        <Link
-                            href="/settings"
-                            className="inline-flex items-center gap-2 px-4 py-2 bg-amber-500/20 text-amber-400 rounded-lg hover:bg-amber-500/30 transition-colors"
-                        >
-                            Configure Lidarr
-                            <ArrowRight className="w-4 h-4" />
-                        </Link>
-                    </div>
-                )}
+        <div className="relative h-64 md:h-80 overflow-hidden">
+            <div className="absolute inset-0 bg-gradient-to-br from-amber-500/20 via-orange-600/10 to-transparent" />
+            <div className="absolute inset-0 bg-gradient-to-t from-surface via-transparent to-transparent" />
+            <div className="relative h-full flex flex-col justify-end p-6 md:p-8">
+                <PageHeader
+                    title="New & Upcoming"
+                    subtitle={describeCounts(radar)}
+                    icon={Calendar}
+                    iconClassName="text-amber-400"
+                    badge={
+                        <span className="text-amber-400 text-sm font-medium uppercase tracking-wider">
+                            Release Radar
+                        </span>
+                    }
+                    className="mb-0"
+                />
             </div>
         </div>
     );
 }
 
-function ReleaseCard({
-    release,
-    formatDate,
-    onAcquire,
-    isDownloading,
-    mode,
-    isRequested,
+function RadarSection({
+    title,
+    icon,
+    releases,
 }: {
-    release: ReleaseItem;
-    formatDate: (date: string) => string;
-    onAcquire: (release: ReleaseItem) => void;
-    isDownloading: boolean;
-    mode: "download" | "request" | "none";
-    isRequested: boolean;
+    title: string;
+    icon: ReactNode;
+    releases: ReleaseItem[];
 }) {
-    const isUpcoming = release.status === "upcoming";
-    const hasIt = release.inLibrary;
-
+    if (releases.length === 0) return null;
     return (
-        <div className="group relative">
-            {/* Cover Art */}
-            <div className="aspect-square rounded-lg overflow-hidden bg-white/5 mb-3 relative">
-                {release.coverUrl ? (
-                    <Image
-                        src={release.coverUrl}
-                        alt={release.title}
-                        fill
-                        sizes="(max-width: 640px) 50vw, (max-width: 768px) 33vw, (max-width: 1024px) 25vw, (max-width: 1280px) 20vw, 16vw"
-                        className="object-cover group-hover:scale-105 transition-transform duration-300"
-                        unoptimized
+        <section>
+            <SectionHeader
+                title={
+                    <span className="flex items-center gap-3">
+                        {icon}
+                        {title}
+                        <span className="text-white/40 text-sm font-normal">
+                            ({releases.length})
+                        </span>
+                    </span>
+                }
+            />
+            <ReleaseCollection
+                label={title}
+                layout="grid"
+                releases={releases}
+            />
+        </section>
+    );
+}
+
+function EmptyRadar({ isPending }: { isPending: boolean }) {
+    return isPending ? (
+        <EmptyState
+            icon={<GradientSpinner size="md" />}
+            title="Looking for releases"
+            description="The first look at your artists takes a moment. This page updates by itself."
+        />
+    ) : (
+        <EmptyState
+            icon={<Calendar className="w-16 h-16 text-white/20" />}
+            title="No releases found"
+            description="New and upcoming releases by the artists you play, like or picked appear here."
+        />
+    );
+}
+
+/** Release Radar: recent and upcoming releases for the listener. */
+export default function ReleasesPage() {
+    const { data: radar, isError } = useReleaseRadarQuery();
+    if (!radar) {
+        return (
+            <div className="flex items-center justify-center min-h-screen">
+                {isError ? (
+                    <EmptyState
+                        icon={<Music2 className="w-12 h-12 opacity-40" />}
+                        title="Failed to load releases"
+                        description="Check your connection. This page tries again by itself."
                     />
                 ) : (
-                    <div className="w-full h-full flex items-center justify-center">
-                        <Disc className="w-12 h-12 text-white/20" />
-                    </div>
-                )}
-
-                {/* Status Badge */}
-                <div
-                    className={cn(
-                        "absolute top-2 left-2 px-2 py-1 rounded text-xs font-medium",
-                        isUpcoming
-                            ? "bg-amber-500/90 text-black"
-                            : hasIt
-                              ? "bg-emerald-500/90 text-black"
-                              : "bg-white/20 text-white",
-                    )}
-                >
-                    {isUpcoming
-                        ? formatDate(release.releaseDate)
-                        : hasIt
-                          ? "In Library"
-                          : "Available"}
-                </div>
-
-                {/* Acquire Overlay: admins download, everyone else requests */}
-                {mode !== "none" && release.canDownload && !hasIt && (
-                    <button
-                        onClick={() => onAcquire(release)}
-                        disabled={isDownloading || isRequested}
-                        title={
-                            isRequested
-                                ? "Already requested"
-                                : mode === "download"
-                                  ? "Download this release"
-                                  : "Request this release"
-                        }
-                        className={cn(
-                            "absolute inset-0 flex items-center justify-center",
-                            "bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity",
-                            (isDownloading || isRequested) && "opacity-100",
-                        )}
-                    >
-                        {isDownloading ? (
-                            <Loader2 className="w-8 h-8 text-white animate-spin" />
-                        ) : isRequested ? (
-                            <CheckCircle2 className="w-8 h-8 text-white" />
-                        ) : mode === "download" ? (
-                            <Download className="w-8 h-8 text-white" />
-                        ) : (
-                            <Send className="w-8 h-8 text-white" />
-                        )}
-                    </button>
-                )}
-
-                {/* In Library Indicator */}
-                {hasIt && (
-                    <div className="absolute bottom-2 right-2">
-                        <CheckCircle2 className="w-5 h-5 text-emerald-400" />
-                    </div>
+                    <GradientSpinner size="md" />
                 )}
             </div>
-
-            {/* Info */}
-            <div className="space-y-1">
-                <h3
-                    className="text-sm font-medium text-white truncate"
-                    title={release.title}
-                >
-                    {release.title}
-                </h3>
-                <p
-                    className="text-xs text-white/50 truncate"
-                    title={release.artistName}
-                >
-                    {release.artistName}
-                </p>
-                {isUpcoming && (
-                    <p className="text-xs text-amber-400/80">
-                        {new Date(release.releaseDate).toLocaleDateString(
-                            "en-US",
-                            {
-                                month: "short",
-                                day: "numeric",
-                                year: "numeric",
-                            },
-                        )}
-                    </p>
-                )}
+        );
+    }
+    const isEmpty = radar.upcoming.length + radar.recent.length === 0;
+    return (
+        <div className="min-h-screen pb-32">
+            <RadarHeader radar={radar} />
+            <div className="px-4 md:px-8 space-y-10">
+                <RadarSection
+                    title="Coming Soon"
+                    icon={<Clock className="w-5 h-5 text-amber-400" />}
+                    releases={radar.upcoming}
+                />
+                <RadarSection
+                    title="Just Dropped"
+                    icon={<Disc className="w-5 h-5 text-emerald-400" />}
+                    releases={radar.recent}
+                />
+                {isEmpty && <EmptyRadar isPending={radar.isPending} />}
             </div>
         </div>
     );

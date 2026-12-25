@@ -71,6 +71,7 @@ model User {
   artistPreferences         ListenerArtistPreference[]
   genrePreferences          ListenerGenrePreference[]
   suggestions               ListenerSuggestion[]
+  listenerReleases          ListenerRelease[]
   stationSettings           PersonalStationSettings?
 }
 
@@ -180,6 +181,45 @@ model ListenerSuggestion {
   @@unique([userId, artistKey])
   @@index([userId, shelfDay])
   @@index([shelfDay])
+}
+
+/// An album, EP or single with a release date near today. Shared by all listeners.
+model RecentRelease {
+  rgMbid       String   @id
+  title        String
+  /// First credited artist
+  artistName   String
+  /// All credited artists as MusicBrainz prints them
+  artistCredit String
+  artistMbids  String[]
+  /// Album, EP or Single
+  primaryType  String
+  releaseDate  DateTime @db.Date
+
+  @@index([releaseDate])
+  @@index([artistMbids], type: Gin)
+}
+
+/// When MusicBrainz last answered for the releases of an artist.
+model ReleaseArtistCheck {
+  artistMbid String   @id
+  checkedAt  DateTime
+
+  @@index([checkedAt])
+}
+
+/// What one listener saw or hid of the new releases.
+model ListenerRelease {
+  userId   String
+  rgMbid   String
+  /// UTC day on which its current run on the shelf began. It rests afterwards.
+  shownOn  DateTime? @db.Date
+  /// Set when the listener is not interested. A hidden release never returns.
+  hiddenAt DateTime?
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, rgMbid])
+  @@index([shownOn])
 }
 
 model InviteCode {

@@ -18,6 +18,7 @@ export const SCHEDULER_JOB_TYPES = {
     remoteTrackMetadataRefresh: "remote-track-metadata-refresh",
     remoteAlbumMbidResolution: "remote-album-mbid-resolution",
     listenerSuggestions: "listener-suggestions",
+    releaseLookups: "release-lookups",
 } as const;
 
 /** Persisted scheduler job name accepted by the canonical dispatcher. */

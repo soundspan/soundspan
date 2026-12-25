@@ -2,7 +2,8 @@ interface ReleaseGroupWithSecondaryTypes {
     "secondary-types"?: readonly string[];
 }
 
-const LIBRARY_DISCOGRAPHY_EXCLUDED_TYPES = new Set([
+/** Secondary release types that do not count as studio releases. */
+export const LIBRARY_DISCOGRAPHY_EXCLUDED_TYPES: ReadonlySet<string> = new Set([
     "Live",
     "Compilation",
     "Soundtrack",

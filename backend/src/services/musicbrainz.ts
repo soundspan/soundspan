@@ -5,6 +5,7 @@ import { rateLimiter } from "./rateLimiter";
 import { normalizeForSearch } from "../utils/musicSearchName";
 import { BRAND_USER_AGENT } from "../config/brand";
 import { isValidMbid } from "../utils/musicIds";
+import { BudgetExpiredError } from "../utils/withTimeout";
 import { asPlainObject, isPlainObject } from "../utils/plainObject";
 import { searchNamesOf } from "./recordingTitleMatch";
 
@@ -56,6 +57,29 @@ interface MusicBrainzAlbumTrack {
     title: string;
     position?: number;
     duration?: number;
+}
+
+/** One page of a release-group search. */
+export interface MusicBrainzReleaseGroupPage {
+    releaseGroups: MusicBrainzReleaseGroupSearchResult[];
+    /** Entries that the server sent, malformed ones included. */
+    received: number;
+    /** Entries that match on the server. */
+    total: number;
+    /** Most entries that one page holds. */
+    pageSize: number;
+}
+
+/** Artists, dates and types of a release-group search. */
+export interface ArtistReleaseGroupQuery {
+    artistMbids: readonly string[];
+    /** First and last day as `YYYY-MM-DD`, both included. */
+    from: string;
+    to: string;
+    excludedSecondaryTypes: Iterable<string>;
+    offset: number;
+    /** No request starts after this time, not even a waiting or repeated one. */
+    deadlineMs: number;
 }
 
 const MUSICBRAINZ_RELEASE_PAGE_SIZE = 100;
@@ -197,6 +221,40 @@ function flattenAlbumTracks(value: unknown): MusicBrainzAlbumTrack[] {
         }
     }
     return tracks;
+}
+
+function artistReleaseGroupLucene(query: ArtistReleaseGroupQuery): string {
+    const anyOf = (values: Iterable<string>) =>
+        [...values].map((value) => `"${value}"`).join(" OR ");
+    const artists = query.artistMbids.map((mbid) =>
+        validateMbid(mbid, "artist"),
+    );
+    return [
+        `arid:(${anyOf(artists)})`,
+        `firstreleasedate:[${query.from} TO ${query.to}]`,
+        `primarytype:(${anyOf(["Album", "EP", "Single"])})`,
+        // Leaves out bootlegs and promotional copies.
+        "status:official",
+        `NOT secondarytype:(${anyOf(query.excludedSecondaryTypes)})`,
+    ].join(" AND ");
+}
+
+function parseReleaseGroupPage(value: unknown): MusicBrainzReleaseGroupPage {
+    const page = asPlainObject(value);
+    const entries = page["release-groups"];
+    const releaseGroups = parseReleaseGroupsWithCredits(entries);
+    const received = (entries as unknown[]).length;
+    const { count } = page;
+    // A caller may delete what a complete answer lacks, so never guess.
+    if (!Number.isSafeInteger(count)) {
+        throw new TypeError("Invalid MusicBrainz release-group count");
+    }
+    return {
+        releaseGroups,
+        received,
+        total: count as number,
+        pageSize: MUSICBRAINZ_RELEASE_PAGE_SIZE,
+    };
 }
 
 // Strict lookups back a weekly recheck, so their cache must expire sooner.
@@ -455,6 +513,31 @@ class MusicBrainzService {
             2592000,
         );
         return parseReleaseGroupsWithCredits(releaseGroups);
+    }
+
+    /**
+     * Search the official albums, EPs and singles that several artists first
+     * released between two days. One query covers all artists. The result is
+     * not cached, because the caller stores it. Failures reach the caller.
+     */
+    async searchArtistReleaseGroups(
+        query: ArtistReleaseGroupQuery,
+    ): Promise<MusicBrainzReleaseGroupPage> {
+        const lucene = artistReleaseGroupLucene(query);
+        return rateLimiter.execute("musicbrainz", async () => {
+            if (Date.now() >= query.deadlineMs) {
+                throw new BudgetExpiredError("Release lookup out of time");
+            }
+            const response = await this.client.get("/release-group", {
+                params: {
+                    query: lucene,
+                    limit: MUSICBRAINZ_RELEASE_PAGE_SIZE,
+                    offset: query.offset,
+                    fmt: "json",
+                },
+            });
+            return parseReleaseGroupPage(response.data);
+        });
     }
 
     async getReleaseGroup(rgMbid: string) {

@@ -46,6 +46,8 @@ export const SCHEDULER_JOB_IDS = {
         "scheduler:remote-album-mbid-resolution:repeat",
     listenerSuggestionsStartup: "scheduler:listener-suggestions:startup",
     listenerSuggestionsRepeat: "scheduler:listener-suggestions:repeat",
+    releaseLookupsStartup: "scheduler:release-lookups:startup",
+    releaseLookupsRepeat: "scheduler:release-lookups:repeat",
 } as const;
 
 type SchedulerRegistration = {
@@ -73,16 +75,19 @@ function analysisBackfillStartupJob(
     };
 }
 
-/** Prepare listener suggestions after startup and then every six hours. */
-function listenerSuggestionJobs(): SchedulerRegistration[] {
-    const type = SCHEDULER_JOB_TYPES.listenerSuggestions;
+/** Run a listener job after startup and then every six hours. */
+function listenerJobs(
+    type: SchedulerRegistration["type"],
+    startupId: string,
+    repeatId: string,
+): SchedulerRegistration[] {
     const cleanup = { removeOnComplete: true, removeOnFail: 10 };
     return [
         {
             type,
             data: { mode: "startup" },
             opts: {
-                jobId: SCHEDULER_JOB_IDS.listenerSuggestionsStartup,
+                jobId: startupId,
                 delay: 10 * ONE_MINUTE_MS,
                 ...cleanup,
             },
@@ -91,7 +96,7 @@ function listenerSuggestionJobs(): SchedulerRegistration[] {
             type,
             data: { mode: "repeat" },
             opts: {
-                jobId: SCHEDULER_JOB_IDS.listenerSuggestionsRepeat,
+                jobId: repeatId,
                 repeat: { every: 6 * ONE_HOUR_MS },
                 ...cleanup,
             },
@@ -377,6 +382,16 @@ export function buildSchedulerJobs(): SchedulerRegistration[] {
                 removeOnFail: 10,
             },
         },
-        ...listenerSuggestionJobs(),
+        // Queueing the lookups is quick, so it goes before the long job.
+        ...listenerJobs(
+            SCHEDULER_JOB_TYPES.releaseLookups,
+            SCHEDULER_JOB_IDS.releaseLookupsStartup,
+            SCHEDULER_JOB_IDS.releaseLookupsRepeat,
+        ),
+        ...listenerJobs(
+            SCHEDULER_JOB_TYPES.listenerSuggestions,
+            SCHEDULER_JOB_IDS.listenerSuggestionsStartup,
+            SCHEDULER_JOB_IDS.listenerSuggestionsRepeat,
+        ),
     ];
 }

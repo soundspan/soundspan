@@ -28,7 +28,7 @@ Start-here guide for `frontend/features/home`.
 | `components/PopularArtistsGrid.tsx` | components |
 | `components/RecommendedArtistsGrid.tsx` | Recommended For You cards on Home and Explore. A missing picture loads when its card comes near the viewport. |
 | `components/StaticPlaylistCard.tsx` | components |
-| `hooks/useArtistSuggestions.ts` | Hides a suggested artist, undoes it and looks up missing pictures |
+| `hooks/useArtistSuggestions.ts` | Hides a suggested artist and looks up missing pictures |
 | `hooks/useHomeData.ts` | hooks |
 | `types.ts` | root |
 

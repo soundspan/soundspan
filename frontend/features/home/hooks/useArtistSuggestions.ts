@@ -1,12 +1,7 @@
 /** Actions and lazy pictures of the "Recommended For You" shelf. */
 
-import {
-    useMutation,
-    useQuery,
-    useQueryClient,
-    type QueryClient,
-} from "@tanstack/react-query";
-import { toast } from "sonner";
+import { useQuery, type QueryClient } from "@tanstack/react-query";
+import { useHideWithUndo } from "@/hooks/useHideWithUndo";
 import { api } from "@/lib/api";
 import type { SuggestedArtist } from "@/lib/api/recommendations";
 import { queryKeys } from "@/lib/queryKeys";
@@ -14,9 +9,6 @@ import { queryKeys } from "@/lib/queryKeys";
 const MISSING_PICTURE_STALE_MS = 10 * 60 * 1000;
 
 type Shelf = { artists: SuggestedArtist[] };
-
-const refreshShelf = (client: QueryClient) =>
-    client.invalidateQueries({ queryKey: queryKeys.forYou() });
 
 function removeFromShelf(client: QueryClient, id: string): void {
     client.setQueriesData<Shelf>({ queryKey: queryKeys.forYou() }, (shelf) =>
@@ -28,27 +20,12 @@ function removeFromShelf(client: QueryClient, id: string): void {
 
 /** Hide a suggested artist for good. The toast offers to undo it. */
 export function useHideSuggestion() {
-    const client = useQueryClient();
-    const undo = useMutation({
-        mutationFn: (artist: SuggestedArtist) =>
-            api.unhideSuggestion(artist.id),
-        networkMode: "always",
-        onError: (_error, artist) =>
-            toast.error(`Could not bring back ${artist.name}`),
-        onSettled: () => refreshShelf(client),
-    });
-    return useMutation({
-        mutationFn: (artist: SuggestedArtist) => api.hideSuggestion(artist.id),
-        networkMode: "always",
-        onSuccess: (_result, artist) => {
-            removeFromShelf(client, artist.id);
-            toast.success(`${artist.name} will not be suggested again`, {
-                action: { label: "Undo", onClick: () => undo.mutate(artist) },
-            });
-        },
-        onError: (_error, artist) =>
-            toast.error(`Could not hide ${artist.name}`),
-        onSettled: () => refreshShelf(client),
+    return useHideWithUndo<SuggestedArtist>({
+        hide: ({ id }) => api.hideSuggestion(id),
+        unhide: ({ id }) => api.unhideSuggestion(id),
+        nameOf: ({ name }) => name,
+        listKey: queryKeys.forYou(),
+        remove: (client, { id }) => removeFromShelf(client, id),
     });
 }
 

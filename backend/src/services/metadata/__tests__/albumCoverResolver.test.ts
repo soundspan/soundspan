@@ -4,6 +4,7 @@ const mockDeezerAlbumCover = jest.fn();
 const mockFanartAlbumCover = jest.fn();
 const mockRedisGet = jest.fn();
 const mockRedisSetEx = jest.fn();
+const mockRedisMGet = jest.fn();
 
 jest.mock("../../coverArt", () => ({
     coverArtService: { getCoverArt: mockCoverArtGet },
@@ -20,6 +21,7 @@ jest.mock("../../fanart", () => ({
 jest.mock("../../../utils/redis", () => ({
     redisClient: {
         get: mockRedisGet,
+        mGet: mockRedisMGet,
         setEx: mockRedisSetEx,
     },
 }));
@@ -33,7 +35,11 @@ jest.mock("../../../utils/logger", () => ({
     },
 }));
 
-import { resolveAlbumCover } from "../albumCoverResolver";
+import {
+    lookUpAlbumCover,
+    peekAlbumCovers,
+    resolveAlbumCover,
+} from "../albumCoverResolver";
 
 const REAL_RG_MBID = "0383dadf-2a4e-4d10-a46a-e9e041da8eb3";
 const INPUT = {
@@ -229,5 +235,66 @@ describe("resolveAlbumCover", () => {
             },
         ]);
         expect(mockCoverArtGet).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe("lookUpAlbumCover", () => {
+    beforeEach(() => jest.resetAllMocks());
+
+    it("asks every provider and keeps nothing by name", async () => {
+        mockFanartAlbumCover.mockResolvedValueOnce("https://fanart/1");
+        expect(await lookUpAlbumCover(INPUT)).toBe("https://fanart/1");
+        expect(await lookUpAlbumCover(INPUT)).toBeNull();
+        expect(mockCoverArtGet).toHaveBeenCalledWith(REAL_RG_MBID);
+        expect(mockDeezerAlbumCover).toHaveBeenCalledWith(
+            "Radiohead",
+            "In Rainbows",
+        );
+        expect(mockRedisGet).not.toHaveBeenCalled();
+        expect(mockRedisSetEx).not.toHaveBeenCalled();
+    });
+
+    it("gives up after eight seconds", async () => {
+        jest.useFakeTimers();
+        try {
+            mockCoverArtGet.mockReturnValue(new Promise(() => undefined));
+            const cover = lookUpAlbumCover(INPUT);
+            await jest.advanceTimersByTimeAsync(8_000);
+            expect(await cover).toBeNull();
+        } finally {
+            jest.useRealTimers();
+        }
+    });
+});
+
+describe("peekAlbumCovers", () => {
+    const albums = ["In Rainbows", "Kid A", "New"].map((albumTitle) => ({
+        artistName: "Radiohead",
+        albumTitle,
+    }));
+
+    it("tells a known cover, a known miss and an unknown album apart", async () => {
+        const cached: Record<string, string> = {
+            "in%20rainbows": JSON.stringify({
+                status: "hit",
+                value: { url: "https://img/1", source: "deezer" },
+            }),
+            "kid%20a": JSON.stringify({ status: "miss" }),
+        };
+        mockRedisMGet.mockImplementation(async (keys: string[]) =>
+            keys.map((key) => cached[key.split("::").pop()!] ?? null),
+        );
+        expect(await peekAlbumCovers(albums)).toEqual([
+            "https://img/1",
+            null,
+            undefined,
+        ]);
+        expect(mockDeezerAlbumCover).not.toHaveBeenCalled();
+    });
+
+    it("treats a Redis failure as unknown", async () => {
+        mockRedisMGet.mockRejectedValue(new Error("down"));
+        expect(await peekAlbumCovers(albums.slice(0, 1))).toEqual([undefined]);
+        expect(await peekAlbumCovers([])).toEqual([]);
     });
 });

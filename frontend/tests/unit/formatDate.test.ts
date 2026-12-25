@@ -19,11 +19,14 @@ test("formatRelativeDate labels today and tomorrow", () => {
 });
 
 test("formatRelativeDate counts near-future and near-past days", () => {
-    const now = new Date();
-    const inThree = new Date(now.getTime() + 3 * 24 * 60 * 60 * 1000);
-    assert.equal(formatRelativeDate(inThree), "In 3 days");
-    const twoAgo = new Date(now.getTime() - 2 * 24 * 60 * 60 * 1000 - 60000);
-    assert.equal(formatRelativeDate(twoAgo), "2 days ago");
+    const inDays = (days: number) => {
+        const date = new Date();
+        date.setDate(date.getDate() + days);
+        return formatRelativeDate(date);
+    };
+    assert.equal(inDays(3), "In 3 days");
+    assert.equal(inDays(-2), "2 days ago");
+    assert.equal(inDays(-1), "Yesterday");
 });
 
 test("formatRelativeDate falls back to a calendar date beyond a week", () => {
