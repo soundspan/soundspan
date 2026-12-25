@@ -125,7 +125,7 @@ function endsInDashLabel(text: string): boolean {
 const WITH_LABEL = /([([])with ([^()[\]]+)(?=[)\]])/gi;
 // With one of these words, "(with A)" names an arrangement.
 const ARRANGEMENT =
-    /\b(?:strings|orchestras?|orchestral|philharmonic|symphony|ensemble|choir|chorus|band|piano|guitars?|drums|beats|backing|audience|vocals?|lyrics|intro|outro|dialogue|commentary|interview)\b/i;
+    /\b(?:strings|orchestras?|orchestral|philharmonic|symphony|ensemble|choir|chorus|band|section|piano|keys|organ|synths?|guitars?|ukulele|banjo|harp|violins?|cellos?|flute|horns?|brass|trumpet|sax(?:ophone)?|bass|drums|percussion|beats|reverb|echo|effects|rain|sounds?|backing|audience|vocals?|lyrics|intro|outro|dialogue|commentary|interview)\b/i;
 
 /** Write "(with A)" as a guest credit, unless it names another recording. */
 function creditWithGuest(title: string): string {

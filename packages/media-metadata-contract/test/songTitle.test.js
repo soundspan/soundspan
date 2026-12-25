@@ -199,6 +199,9 @@ test("a guest credited as (with A) names the same song", () => {
         "luther (With Lyrics)",
         "luther (with Acoustic Guitar)",
         "luther (with Live Audience)",
+        "luther (with Horns)",
+        "luther [with Saxophone]",
+        "luther (with Reverb)",
         "luther (with Instrumental Backing)",
     ])
         assert.notEqual(songTitleKey(title), key);

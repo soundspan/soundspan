@@ -74,6 +74,8 @@ async function findArtistIds(songs: readonly WantedSong[]): Promise<string[]> {
     const encoded = await encodeForPeers(mbids);
     const filters: Prisma.ArtistWhereInput[] = [
         { normalizedName: { in: names } },
+        // A corrected name can differ from its stored key.
+        { name: { in: songs.map((song) => song.artistName) } },
         { mbid: { in: mbids } },
         ...chunkArray(encoded, IDENTITIES_PER_QUERY).map((batch) => ({
             mbid: { in: batch },

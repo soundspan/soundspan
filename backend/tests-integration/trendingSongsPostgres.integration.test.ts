@@ -238,6 +238,16 @@ function testCopies() {
         },
     );
 
+    it("finds an artist whose name was corrected after the import", async () => {
+        await seedArtist({ id: "Air" });
+        await prisma.artist.update({
+            where: { id: "Air" },
+            data: { normalizedName: "the old key" },
+        });
+        await chart([song]);
+        expect((await list())[0].libraryTrack?.id).toBe("Air-0");
+    });
+
     it("leaves out a disliked song and keeps others of its artist", async () => {
         await seedArtist({ id: "Air", tracks: 3 });
         await play("alice", "Air", 10);
