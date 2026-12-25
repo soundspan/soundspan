@@ -188,8 +188,14 @@ async function loadGenreSignals(
     now: Date,
 ): Promise<TasteSignal[]> {
     if (genres.length === 0) return [];
+    // The kept songs can be older than a dislike.
+    const [trackIds, dislikedIds] = await Promise.all([
+        loadGenreTrackIds(userId, genres, now),
+        loadDislikedTrackIds(prisma, userId),
+    ]);
+    const disliked = new Set(dislikedIds);
     const artists = await loadTrackArtists(
-        await loadGenreTrackIds(userId, genres, now),
+        trackIds.filter((id) => !disliked.has(id)),
     );
     return artists.map((artist) => toSignal(artist, weight, "library"));
 }

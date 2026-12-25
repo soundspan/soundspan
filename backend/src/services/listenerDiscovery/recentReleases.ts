@@ -93,16 +93,20 @@ async function lookUpReleases(
     return { releases: [...found.values()], isComplete: false };
 }
 
-/** Artists that a lookup which began after `now` has already stored. */
+/** Artists of the rows that a newer lookup than the one of `now` stored. */
 async function findNewerArtists(
     tx: Prisma.TransactionClient,
+    artistMbids: Iterable<string>,
     now: Date,
-): Promise<string[]> {
+): Promise<Set<string>> {
     const rows = await tx.releaseArtistCheck.findMany({
-        where: { checkedAt: { gt: now } },
+        where: {
+            artistMbid: { in: [...new Set(artistMbids)] },
+            checkedAt: { gt: now },
+        },
         select: { artistMbid: true },
     });
-    return rows.map(({ artistMbid }) => artistMbid);
+    return new Set(rows.map(({ artistMbid }) => artistMbid));
 }
 
 /**
@@ -114,27 +118,35 @@ async function storeLookup(
     { releases, isComplete }: LookupResult,
     now: Date,
 ): Promise<void> {
+    const isListed = { rgMbid: { in: releases.map((r) => r.rgMbid) } };
+    const isTheirs = { artistMbids: { hasSome: [...artistMbids] } };
+    const isAffected = { OR: isComplete ? [isListed, isTheirs] : [isListed] };
     await prisma.$transaction(
         async (tx) => {
             // Lookups can overlap, because releases can have several artists.
             await acquireRecentReleasesLock(tx);
-            const newer = await findNewerArtists(tx, now);
-            const artists = artistMbids.filter((mbid) => !newer.includes(mbid));
-            const wanted = releases.filter(
-                (release) =>
-                    !release.artistMbids.some((mbid) => newer.includes(mbid)),
+            const stored = await tx.recentRelease.findMany({
+                where: isAffected,
+                select: { rgMbid: true, artistMbids: true },
+            });
+            const credited = [...stored, ...releases].flatMap(
+                (release) => release.artistMbids,
             );
-            const isListed = { rgMbid: { in: wanted.map((r) => r.rgMbid) } };
-            const isTheirs = { artistMbids: { hasSome: artists } };
+            const newer = await findNewerArtists(
+                tx,
+                [...artistMbids, ...credited],
+                now,
+            );
+            const isOpen = (release: { artistMbids: string[] }) =>
+                !release.artistMbids.some((mbid) => newer.has(mbid));
+            const artists = artistMbids.filter((mbid) => !newer.has(mbid));
+            const replaced = stored.filter(isOpen).map((r) => r.rgMbid);
             await tx.recentRelease.deleteMany({
-                where: {
-                    OR: isComplete ? [isListed, isTheirs] : [isListed],
-                    NOT: { artistMbids: { hasSome: newer } },
-                },
+                where: { rgMbid: { in: replaced } },
             });
             // A row that is still there has a newer credit with other artists.
             await tx.recentRelease.createMany({
-                data: wanted,
+                data: releases.filter(isOpen),
                 skipDuplicates: true,
             });
             await tx.releaseArtistCheck.deleteMany({

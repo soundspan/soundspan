@@ -184,6 +184,15 @@ describe("loadReleaseRadar", () => {
         expect((await load()).recent[0].inLibrary).toBe(true);
         mockAlbums.mockResolvedValue([{ ...album, title: "Other" }]);
         expect((await load()).recent[0].inLibrary).toBe(false);
+        const mbid = "f59c5520-5f46-4d2c-b2c4-822eabf53419";
+        mockAlbums.mockResolvedValue([
+            { ...album, artist: { name: "Former name", mbid } },
+        ]);
+        expect((await load()).recent[0].inLibrary).toBe(false);
+        mockCalendar.mockResolvedValue([
+            calendar("rg-1", -1, { artistMbid: mbid }),
+        ]);
+        expect((await load()).recent[0].inLibrary).toBe(true);
         const namesake = "0383dadf-2a4e-4d10-a46a-e9e041da8eb3";
         const ofPeer = Buffer.from(namesake).toString("base64url");
         for (const mbid of [namesake, `federation:peer:${ofPeer}`]) {

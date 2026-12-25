@@ -2,7 +2,7 @@ const mockSearch = jest.fn();
 const mockChecks = jest.fn();
 const table = () => ({ deleteMany: jest.fn(), createMany: jest.fn() });
 const mockTx = {
-    recentRelease: table(),
+    recentRelease: { ...table(), findMany: jest.fn() },
     releaseArtistCheck: { ...table(), findMany: jest.fn() },
 };
 jest.mock("../../../utils/db", () => ({
@@ -40,6 +40,9 @@ const answer = (perArtist: number, releaseGroups: object[] = [ENTRY]) =>
         total: artistMbids.length * perArtist,
         pageSize: 1,
     }));
+/** Conditions that select the stored rows which an answer may replace. */
+const replaceable = () =>
+    mockTx.recentRelease.findMany.mock.calls[0][0].where.OR;
 const storedArtists = () =>
     mockTx.releaseArtistCheck.createMany.mock.calls.map(([{ data }]) =>
         data.map(({ artistMbid }: { artistMbid: string }) => artistMbid),
@@ -49,6 +52,7 @@ describe("refreshReleases", () => {
     beforeEach(() => {
         jest.clearAllMocks();
         mockTx.releaseArtistCheck.findMany.mockResolvedValue([]);
+        mockTx.recentRelease.findMany.mockResolvedValue([]);
     });
 
     it("halves the group until every answer fits", async () => {
@@ -63,27 +67,20 @@ describe("refreshReleases", () => {
         expect(mockSearch).toHaveBeenCalledTimes(5);
         expect(storedArtists()).toEqual([["a"]]);
         // Rows outside the partial answer stay.
-        expect(mockTx.recentRelease.deleteMany).toHaveBeenCalledWith({
-            where: {
-                OR: [{ rgMbid: { in: [] } }],
-                NOT: { artistMbids: { hasSome: [] } },
-            },
-        });
+        expect(replaceable()).toEqual([{ rgMbid: { in: [] } }]);
     });
 
     it("deletes nothing for an answer that it cannot read fully", async () => {
-        const deleted = () =>
-            mockTx.recentRelease.deleteMany.mock.calls[0][0].where.OR.length;
         const { "artist-credit": _credit, ...withoutCredit } = ENTRY;
         for (const entries of [[], [withoutCredit]]) {
             answer(1, entries);
             await refreshReleases(["a"], NOW);
-            expect(deleted()).toBe(1);
+            expect(replaceable()).toHaveLength(1);
             jest.clearAllMocks();
         }
         answer(1);
         await refreshReleases(["a"], NOW);
-        expect(deleted()).toBe(2);
+        expect(replaceable()).toHaveLength(2);
     });
 
     it("passes the deadline on to every query", async () => {

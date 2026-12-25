@@ -35,44 +35,44 @@ const HAS_SYNTHETIC_ID = {
     })),
 } satisfies Prisma.AlbumWhereInput;
 
-function nameKey(artistName: string, title: string): string {
-    const album = normalizeAlbumTitle(stripAlbumEdition(title));
-    return `${artistKey(artistName) ?? ""}\0${album}`;
-}
+const titleKey = (title: string): string =>
+    normalizeAlbumTitle(stripAlbumEdition(title));
 
 type AlbumRow = {
     rgMbid: string;
+    matchedRgMbid: string | null;
     title: string;
     primaryType: string;
     artist: { name: string; mbid: string };
 };
 
-/**
- * Tell whether an untagged album of the same name can be the release. Files
- * often name no type, so `Album` can be anything. Other types must match.
- * Two artists can share a name, but then their MusicBrainz ids differ.
- */
-function canBe(album: AlbumRow, release: ReleaseIdentity): boolean {
-    const { artistMbids, primaryType } = release;
-    const isOtherType = primaryType && primaryType !== album.primaryType;
-    if (isOtherType && album.primaryType !== "Album") return false;
-    const artistMbid = decodeFederationIdentity(album.artist.mbid);
-    return (
-        artistMbids.length === 0 ||
-        !isRealArtistMbid(artistMbid) ||
-        artistMbids.includes(artistMbid.toLowerCase())
-    );
+/** Compare artists by MusicBrainz id, or by name when a side has no real id. */
+function isSameArtist(
+    { artist }: AlbumRow,
+    { artistName, artistMbids }: ReleaseIdentity,
+): boolean {
+    const mbid = decodeFederationIdentity(artist.mbid).toLowerCase();
+    if (artistMbids.length > 0 && isRealArtistMbid(mbid)) {
+        return artistMbids.includes(mbid);
+    }
+    return artistKey(artist.name) === artistKey(artistName);
 }
 
 /**
- * Release-group ids among `releases` that the library or a peer has. An album
- * without a MusicBrainz id counts when its artist and title match. A real id
- * decides alone, because a single often shares its title with the album.
+ * Tell whether an untagged album of the same title can be the release. Files
+ * often name no type, so `Album` can be anything. Other types must match.
  */
-export async function findOwnedReleases(
+function canBe(album: AlbumRow, release: ReleaseIdentity): boolean {
+    const { primaryType } = release;
+    const isOtherType = primaryType && primaryType !== album.primaryType;
+    if (isOtherType && album.primaryType !== "Album") return false;
+    return isSameArtist(album, release);
+}
+
+/** Library albums that share an id or an artist with one of the releases. */
+function loadCandidates(
     releases: readonly ReleaseIdentity[],
-): Promise<Set<string>> {
-    if (releases.length === 0) return new Set();
+): Promise<AlbumRow[]> {
     // File tags can write an id in upper case.
     const rgMbids = releases.flatMap(({ rgMbid }) => [
         rgMbid,
@@ -85,7 +85,10 @@ export async function findOwnedReleases(
         { normalizedName: { in: artists } },
         { mbid: { in: releases.flatMap(({ artistMbids }) => artistMbids) } },
     ];
-    const albums = await prisma.album.findMany({
+    const isUntagged = {
+        AND: [HAS_SYNTHETIC_ID, { artist: { OR: isCredited } }],
+    };
+    return prisma.album.findMany({
         where: {
             AND: [
                 IN_LIBRARY,
@@ -93,12 +96,7 @@ export async function findOwnedReleases(
                     OR: [
                         { rgMbid: { in: rgMbids } },
                         { matchedRgMbid: { in: rgMbids } },
-                        {
-                            AND: [
-                                HAS_SYNTHETIC_ID,
-                                { artist: { OR: isCredited } },
-                            ],
-                        },
+                        isUntagged,
                     ],
                 },
             ],
@@ -111,20 +109,31 @@ export async function findOwnedReleases(
             artist: { select: { name: true, mbid: true } },
         },
     });
+}
+
+/**
+ * Release-group ids among `releases` that the library or a peer has. An album
+ * without a MusicBrainz id counts when its artist and title match. A real id
+ * decides alone, because a single often shares its title with the album.
+ */
+export async function findOwnedReleases(
+    releases: readonly ReleaseIdentity[],
+): Promise<Set<string>> {
+    if (releases.length === 0) return new Set();
     const ids = new Set<string | undefined>();
     const untagged = new Map<string, AlbumRow[]>();
-    for (const album of albums) {
+    for (const album of await loadCandidates(releases)) {
         // An album of a peer can carry the real id in an encoded form.
         const rgMbid = decodeFederationIdentity(album.rgMbid);
         ids.add(rgMbid.toLowerCase());
         ids.add(album.matchedRgMbid?.toLowerCase());
         if (isValidMbid(rgMbid)) continue;
-        const key = nameKey(album.artist.name, album.title);
+        const key = titleKey(album.title);
         untagged.set(key, [...(untagged.get(key) ?? []), album]);
     }
     const hasByName = (release: ReleaseIdentity) =>
-        (untagged.get(nameKey(release.artistName, release.title)) ?? []).some(
-            (album) => canBe(album, release),
+        (untagged.get(titleKey(release.title)) ?? []).some((album) =>
+            canBe(album, release),
         );
     return new Set(
         releases

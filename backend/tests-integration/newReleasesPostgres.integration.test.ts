@@ -585,8 +585,21 @@ function testShelf() {
         expect([...two.weights.keys()].sort()).toEqual([...first].sort());
         expect(first.length).toBeGreaterThan(5);
         expect([...(await followedBy("bob")).weights.keys()].sort()).toEqual(
-            first.sort(),
+            [...first].sort(),
         );
+        // A dislike counts at once, although the songs are kept for the day.
+        const { seeds } = await loadTasteProfile("bob", NOW);
+        const [{ artistId, key }] = seeds;
+        await applyTrackPreferenceSignalToTrackIds(
+            prisma,
+            "bob",
+            [`${artistId}-0`],
+            "thumbs_down",
+            NOW,
+        );
+        const after = await loadTasteProfile("bob", NOW);
+        expect(after.seeds.map((seed) => seed.key)).not.toContain(key);
+        expect(after.seeds).toHaveLength(seeds.length - 1);
     });
 
     it("falls back to the largest library artists", async () => {
