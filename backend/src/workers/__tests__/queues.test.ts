@@ -50,7 +50,7 @@ describe("workers/queues", () => {
             "rediss://user:pass@cache.example:6381/2",
         );
 
-        expect(bullCtor).toHaveBeenCalledTimes(13);
+        expect(bullCtor).toHaveBeenCalledTimes(14);
         const firstCallArgs = bullCtor.mock.calls[0];
         const firstQueueOptions = firstCallArgs[1];
 
@@ -65,7 +65,7 @@ describe("workers/queues", () => {
                 tls: {},
             }),
         );
-        expect(queuesModule.queues).toHaveLength(13);
+        expect(queuesModule.queues).toHaveLength(14);
         expect(bullCtor.mock.calls.map((call) => call[0])).toEqual([
             "library-scan",
             "discover-weekly",
@@ -80,6 +80,7 @@ describe("workers/queues", () => {
             "worker-artist-expansion",
             "scrobble-forwarding",
             "song-download",
+            "release-lookup",
         ]);
         expect(logger.debug.mock.calls).toEqual([
             ["Bull queues initialized with stability settings"],

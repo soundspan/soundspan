@@ -28,6 +28,7 @@ const state = {
     showTidalExplore: false,
     mixes: [{ id: "mix-1" }],
     recommended: [{ id: "artist-2" }],
+    newReleases: [{ albumMbid: "release-1" }],
     homeShelves: [{ title: "shelf-1" }],
     charts: { songs: [{ videoId: "v1", title: "Song 1" }] },
     popularArtists: [{ id: "artist-3" }],
@@ -56,6 +57,7 @@ mock.module("@/features/explore/hooks/useExploreData", {
             },
             mixes: state.mixes,
             recommended: state.recommended,
+            newReleases: state.newReleases,
             homeShelves: state.homeShelves,
             charts: state.charts,
             popularArtists: state.popularArtists,
@@ -118,8 +120,13 @@ mock.module("@/features/home/components/HomeHero", {
 
 mock.module("@/components/layout/SectionHeader", {
     namedExports: {
-        SectionHeader: ({ title }: { title: string }) =>
-            React.createElement("h2", null, title),
+        SectionHeader: ({
+            title,
+            showAllHref,
+        }: {
+            title: string;
+            showAllHref?: string;
+        }) => React.createElement("h2", { "data-href": showAllHref }, title),
     },
 });
 
@@ -127,6 +134,10 @@ mock.module("@/features/home/components/RecommendedArtistsGrid", {
     namedExports: {
         RecommendedArtistsGrid: marker("recommended-artists-grid"),
     },
+});
+
+mock.module("@/features/releases/components/ReleaseCollection", {
+    namedExports: { ReleaseCollection: marker("release-collection") },
 });
 
 mock.module("@/features/home/components/PopularArtistsGrid", {
@@ -202,6 +213,7 @@ beforeEach(() => {
     state.showTidalExplore = false;
     state.mixes = [{ id: "mix-1" }];
     state.recommended = [{ id: "artist-2" }];
+    state.newReleases = [{ albumMbid: "release-1" }];
     state.homeShelves = [{ title: "shelf-1" }];
     state.charts = { songs: [{ videoId: "v1", title: "Song 1" }] };
     state.popularArtists = [{ id: "artist-3" }];
@@ -228,6 +240,8 @@ test("explore page renders all sections when data is populated", async () => {
     assert.match(html, /provider-tab-section/);
     assert.match(html, /Recommended For You/);
     assert.match(html, /recommended-artists-grid/);
+    assert.match(html, /data-href="\/releases">New Releases For You/);
+    assert.match(html, /release-collection/);
     assert.match(html, /Popular Artists/);
     assert.match(html, /popular-artists-grid/);
 });
@@ -248,6 +262,14 @@ test("explore page hides recommended section when empty", async () => {
     const html = renderToStaticMarkup(React.createElement(ExplorePage));
 
     assert.doesNotMatch(html, /Recommended For You/);
+});
+
+test("explore page hides new releases when empty", async () => {
+    state.newReleases = [];
+    const ExplorePage = (await import("../../app/explore/page")).default;
+    const html = renderToStaticMarkup(React.createElement(ExplorePage));
+
+    assert.doesNotMatch(html, /New Releases For You/);
 });
 
 test("explore page hides popular artists section when empty", async () => {

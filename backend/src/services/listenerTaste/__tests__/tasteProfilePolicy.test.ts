@@ -75,6 +75,17 @@ describe("buildTasteProfile", () => {
         expect([...knownMbids]).toEqual([mbid]);
     });
 
+    it("avoids the MusicBrainz ids of artists that steer nothing", () => {
+        const loud = "0383dadf-2a4e-4d10-a46a-e9e041da8eb3";
+        const fine = loud.replace("0", "1");
+        const { avoidedMbids } = buildTasteProfile([
+            { ...disliked("Loud"), mbid: loud },
+            { ...disliked("Fine"), mbid: fine },
+            ...played("Fine", 5),
+        ]);
+        expect([...avoidedMbids]).toEqual([loud]);
+    });
+
     it("never starts from an artist that was only disliked", () => {
         expect(seedNames(disliked("Loud"))).toEqual([]);
     });

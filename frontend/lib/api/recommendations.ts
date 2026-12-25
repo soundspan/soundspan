@@ -22,6 +22,47 @@ export interface SuggestedArtist {
     reasonArtist: string;
 }
 
+/** One recent or upcoming album, EP or single. */
+export interface ReleaseItem {
+    id: number | string;
+    title: string;
+    /** First credited artist. Downloads and requests use this name. */
+    artistName: string;
+    /** All credited artists as printed. */
+    artistCredit: string;
+    artistMbid?: string;
+    /** MusicBrainz release group id. */
+    albumMbid: string;
+    /** Album, EP or Single, when the server knows it. */
+    type: string | null;
+    releaseDate: string;
+    coverUrl: string | null;
+    /** True while the server has not looked for a cover yet. */
+    coverPending: boolean;
+    status: "upcoming" | "released" | "available";
+    inLibrary: boolean;
+    canDownload: boolean;
+}
+
+/** New releases that fit the listener. */
+export interface NewReleases {
+    releases: ReleaseItem[];
+    /** True while the server looks up the listener's artists. */
+    isPending: boolean;
+}
+
+/** Everything that Release Radar shows. */
+export interface ReleaseRadar {
+    upcoming: ReleaseItem[];
+    recent: ReleaseItem[];
+    /** True while the server looks up the listener's artists. */
+    isPending: boolean;
+    monitoredArtistCount: number;
+}
+
+/** Days before and after today that Release Radar covers. */
+const RADAR_DAYS = 90;
+
 /** Add recommendation-domain operations to an API client base class. */
 export function WithRecommendations<TBase extends ApiClientConstructor>(
     Base: TBase,
@@ -52,6 +93,42 @@ export function WithRecommendations<TBase extends ApiClientConstructor>(
         async unhideSuggestion(id: string) {
             return this.request<void>(
                 `/recommendations/for-you/${encodeURIComponent(id)}/hidden`,
+                { method: "DELETE" },
+            );
+        }
+
+        // New releases
+        async getNewReleases(limit = 20, signal?: AbortSignal) {
+            return this.request<NewReleases>(
+                `/recommendations/releases?limit=${limit}`,
+                { signal },
+            );
+        }
+
+        async getReleaseRadar(signal?: AbortSignal) {
+            return this.request<ReleaseRadar>(
+                `/releases/radar?daysBack=${RADAR_DAYS}&daysAhead=${RADAR_DAYS}`,
+                { signal, timeoutMs: 20_000 },
+            );
+        }
+
+        async getReleaseCover(albumMbid: string, signal?: AbortSignal) {
+            return this.request<{ coverUrl: string | null }>(
+                `/releases/${encodeURIComponent(albumMbid)}/cover`,
+                { signal },
+            );
+        }
+
+        async hideRelease(albumMbid: string) {
+            return this.request<void>(
+                `/releases/${encodeURIComponent(albumMbid)}/hidden`,
+                { method: "PUT" },
+            );
+        }
+
+        async unhideRelease(albumMbid: string) {
+            return this.request<void>(
+                `/releases/${encodeURIComponent(albumMbid)}/hidden`,
                 { method: "DELETE" },
             );
         }

@@ -474,6 +474,60 @@ describe("musicBrainzService", () => {
         );
     });
 
+    describe("searchArtistReleaseGroups", () => {
+        const query = {
+            artistMbids: [VALID_ARTIST_MBID, VALID_RELEASE_MBID],
+            from: "2026-02-09",
+            to: "2026-08-08",
+            excludedSecondaryTypes: ["Live", "DJ-mix"],
+            offset: 100,
+        };
+
+        it("asks for all artists in one uncached query", async () => {
+            const group = { id: "rg-1", title: "One" };
+            mockHttpGet.mockResolvedValueOnce({
+                data: { count: 102, "release-groups": [group, { id: 7 }] },
+            });
+            expect(
+                await musicBrainzService.searchArtistReleaseGroups(query),
+            ).toEqual({ releaseGroups: [group], received: 2, total: 102 });
+            expect(mockHttpGet).toHaveBeenCalledWith("/release-group", {
+                params: {
+                    query: [
+                        `arid:("${VALID_ARTIST_MBID}" OR "${VALID_RELEASE_MBID}")`,
+                        "firstreleasedate:[2026-02-09 TO 2026-08-08]",
+                        'primarytype:("Album" OR "EP" OR "Single")',
+                        "status:official",
+                        'NOT secondarytype:("Live" OR "DJ-mix")',
+                    ].join(" AND "),
+                    limit: 100,
+                    offset: 100,
+                    fmt: "json",
+                },
+            });
+            expect(mockRedisGet).not.toHaveBeenCalled();
+            expect(mockRedisSetEx).not.toHaveBeenCalled();
+        });
+
+        it("rejects invalid ids, bad payloads and failures", async () => {
+            await expect(
+                musicBrainzService.searchArtistReleaseGroups({
+                    ...query,
+                    artistMbids: ['x" OR arid:*'],
+                }),
+            ).rejects.toThrow("Invalid artist MBID");
+            expect(mockHttpGet).not.toHaveBeenCalled();
+            mockHttpGet.mockResolvedValueOnce({ data: "busy" });
+            await expect(
+                musicBrainzService.searchArtistReleaseGroups(query),
+            ).rejects.toThrow("Invalid MusicBrainz release-groups response");
+            mockRateLimiterExecute.mockRejectedValueOnce(new Error("503"));
+            await expect(
+                musicBrainzService.searchArtistReleaseGroups(query),
+            ).rejects.toThrow("503");
+        });
+    });
+
     it("propagates release-group browse failures without caching an empty discography", async () => {
         const error = new Error("MusicBrainz unavailable");
         mockRateLimiterExecute.mockRejectedValueOnce(error);

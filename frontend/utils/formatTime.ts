@@ -62,6 +62,7 @@ export function formatRelativeDate(dateInput: string | number | Date): string {
 
     if (diffDays === 0) return "Today";
     if (diffDays === 1) return "Tomorrow";
+    if (diffDays === -1) return "Yesterday";
     if (diffDays > 0 && diffDays <= 7) return `In ${diffDays} days`;
     if (diffDays < 0 && diffDays >= -7) return `${Math.abs(diffDays)} days ago`;
 

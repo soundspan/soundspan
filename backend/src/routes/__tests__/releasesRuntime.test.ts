@@ -45,6 +45,17 @@ jest.mock("../../services/lidarr", () => ({
     },
 }));
 
+const mockRadar = jest.fn();
+const mockSetHidden = jest.fn();
+const mockFindCover = jest.fn();
+jest.mock("../../services/listenerDiscovery/releaseRadar", () => ({
+    loadReleaseRadar: (...args: unknown[]) => mockRadar(...args),
+}));
+jest.mock("../../services/listenerDiscovery/newReleases", () => ({
+    setReleaseHidden: (...args: unknown[]) => mockSetHidden(...args),
+    findReleaseCover: (...args: unknown[]) => mockFindCover(...args),
+}));
+
 import releasesRouter from "../releases";
 import { generateToken } from "../../middleware/auth";
 import { lidarrService } from "../../services/lidarr";
@@ -87,5 +98,61 @@ describe("releases router auth mount", () => {
 
         expect(res.status).toBe(200);
         expect(mockGetCalendar).toHaveBeenCalledTimes(1);
+    });
+
+    describe("for the signed-in listener", () => {
+        const RG = "6B9A9E04-abd7-4666-86ba-bb220ef4c3b2";
+        const lower = RG.toLowerCase();
+        const call = (method: "get" | "put" | "delete", path: string) =>
+            request(app)
+                [method](`/api/releases${path}`)
+                .set("Authorization", `Bearer ${generateToken(testUser)}`);
+
+        beforeEach(() => mockFindUniqueUser.mockResolvedValue(testUser));
+
+        it("loads the radar for the asked days", async () => {
+            const radar = { upcoming: [], recent: [], isPending: false };
+            mockRadar.mockResolvedValue(radar);
+            const res = await call("get", "/radar?daysBack=90&daysAhead=900");
+            expect(res.body).toEqual(radar);
+            expect(mockRadar).toHaveBeenCalledWith("user-1", {
+                daysBack: 90,
+                daysAhead: 365,
+            });
+            mockRadar.mockRejectedValue(new Error("secret detail"));
+            const failed = await call("get", "/radar");
+            expect(failed.status).toBe(500);
+            expect(failed.text).not.toContain("secret detail");
+        });
+
+        it("hides a release and brings it back", async () => {
+            expect((await call("put", `/${RG}/hidden`)).status).toBe(204);
+            expect((await call("delete", `/${RG}/hidden`)).status).toBe(204);
+            expect(mockSetHidden.mock.calls).toEqual([
+                ["user-1", lower, true],
+                ["user-1", lower, false],
+            ]);
+        });
+
+        it("returns a cover, or 404 for an unknown release", async () => {
+            mockFindCover.mockResolvedValueOnce({ coverUrl: null });
+            const found = await call("get", `/${RG}/cover`);
+            expect(found.body).toEqual({ coverUrl: null });
+            expect(mockFindCover).toHaveBeenCalledWith(lower);
+            mockFindCover.mockResolvedValueOnce(null);
+            expect((await call("get", `/${RG}/cover`)).status).toBe(404);
+        });
+
+        it("rejects an id that is not a MusicBrainz id", async () => {
+            for (const [method, path] of [
+                ["put", "/temp-1/hidden"],
+                ["delete", "/temp-1/hidden"],
+                ["get", "/temp-1/cover"],
+            ] as const) {
+                expect((await call(method, path)).status).toBe(400);
+            }
+            expect(mockSetHidden).not.toHaveBeenCalled();
+            expect(mockFindCover).not.toHaveBeenCalled();
+        });
     });
 });

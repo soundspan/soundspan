@@ -52,6 +52,12 @@ jest.mock("../../services/listenerDiscovery/artistSuggestions", () => ({
     findSuggestionImage: (...args: unknown[]) => mockFindImage(...args),
 }));
 
+const mockListReleases = jest.fn();
+jest.mock("../../services/listenerDiscovery/newReleases", () => ({
+    MAX_NEW_RELEASES: 20,
+    listNewReleases: (...args: unknown[]) => mockListReleases(...args),
+}));
+
 import router from "../recommendations";
 import { prisma } from "../../utils/db";
 import { logger } from "../../utils/logger";
@@ -172,6 +178,20 @@ describe("recommendations routes runtime", () => {
             expect(res.body).toEqual({ coverArt: "https://img/1" });
             expect(mockFindImage).toHaveBeenCalledWith("u1", "s1");
         });
+    });
+
+    it.each([
+        [undefined, 20],
+        ["0", 1],
+        ["900", 20],
+    ])("with limit %s asks for %i new releases", async (limit, expected) => {
+        const shelf = { releases: [], isPending: true };
+        mockListReleases.mockResolvedValue(shelf);
+        const res = createRes();
+        const req = { user: { id: "u1" }, query: { limit } } as any;
+        await getGetHandler("/releases")(req, res);
+        expect(mockListReleases).toHaveBeenCalledWith("u1", expected);
+        expect(res.body).toEqual(shelf);
     });
 
     it("validates seedArtistId for /recommendations", async () => {

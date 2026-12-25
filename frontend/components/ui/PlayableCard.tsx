@@ -25,6 +25,8 @@ export interface PlayableCardProps extends Omit<CardProps, "onPlay"> {
     coverArt?: string | null;
     title: string;
     subtitle?: string;
+    /** Second muted line, for a detail that must stay visible. */
+    detail?: string;
     placeholderIcon?: ReactNode;
     isPlaying?: boolean;
     onPlay?: (e: React.MouseEvent) => void;
@@ -45,6 +47,7 @@ const PlayableCard = memo(function PlayableCard({
     coverArt,
     title,
     subtitle,
+    detail,
     placeholderIcon,
     isPlaying = false,
     onPlay,
@@ -260,6 +263,11 @@ const PlayableCard = memo(function PlayableCard({
             {subtitle && (
                 <p className="text-xs text-gray-400 truncate mt-0.5">
                     {subtitle}
+                </p>
+            )}
+            {detail && (
+                <p className="text-xs text-gray-400 truncate mt-0.5">
+                    {detail}
                 </p>
             )}
         </>

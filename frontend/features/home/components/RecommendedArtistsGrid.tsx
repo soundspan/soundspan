@@ -3,11 +3,12 @@
 import Image from "next/image";
 import Link from "next/link";
 import { memo, useCallback, useRef } from "react";
-import { Music, X } from "lucide-react";
+import { Music } from "lucide-react";
 import {
     CarouselItem,
     HorizontalCarousel,
 } from "@/components/ui/HorizontalCarousel";
+import { NotInterestedButton } from "@/components/ui/NotInterestedButton";
 import { useNearViewport } from "@/hooks/useNearViewport";
 import { api } from "@/lib/api";
 import type { SuggestedArtist } from "@/lib/api/recommendations";
@@ -94,15 +95,10 @@ const SuggestionCard = memo(function SuggestionCard({
                         {reason}
                     </p>
                 </Link>
-                <button
-                    type="button"
+                <NotInterestedButton
+                    name={artist.name}
                     onClick={() => onHide(artist)}
-                    aria-label={`Not interested in ${artist.name}`}
-                    title="Not interested"
-                    className="absolute top-2 right-2 w-8 h-8 rounded-full bg-black/70 text-gray-200 hover:text-white hover:bg-black flex items-center justify-center transition-opacity [@media(hover:hover)]:opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
-                >
-                    <X className="w-4 h-4" />
-                </button>
+                />
             </div>
         </CarouselItem>
     );

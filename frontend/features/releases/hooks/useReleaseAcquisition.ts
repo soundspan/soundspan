@@ -1,0 +1,90 @@
+import type { MouseEvent } from "react";
+import { toast } from "sonner";
+import { useDownloadActions } from "@/features/artist/hooks/useDownloadActions";
+import {
+    openRequestRgMbids,
+    useCreateMusicRequest,
+    useMyOpenMusicRequests,
+    useRequestsGate,
+} from "@/hooks/useMusicRequests";
+import type { ReleaseItem } from "@/lib/api/recommendations";
+import { useDownloadContext } from "@/lib/download-context";
+import {
+    describeRequestSubmitError,
+    formatRequestDate,
+} from "@/lib/musicRequests";
+
+/** The one action that a release card offers. */
+export type ReleaseAction =
+    "owned" | "upcoming" | "download" | "request" | "requested" | null;
+
+/** What the viewer can do with releases. */
+export interface ReleaseAcquisition {
+    actionOf: (release: ReleaseItem) => ReleaseAction;
+    isDownloading: (release: ReleaseItem) => boolean;
+    isRequesting: (release: ReleaseItem) => boolean;
+    download: (release: ReleaseItem, event: MouseEvent) => void;
+    request: (release: ReleaseItem) => void;
+}
+
+function useReleaseRequests() {
+    const { requestsEnabled } = useRequestsGate();
+    const mine = useMyOpenMusicRequests(requestsEnabled);
+    const { mutate, isPending, variables } = useCreateMusicRequest();
+    const open = openRequestRgMbids(mine.data);
+    const request = (release: ReleaseItem) => {
+        const { title, artistName, artistMbid, albumMbid } = release;
+        mutate(
+            {
+                artistName,
+                albumTitle: title,
+                rgMbid: albumMbid,
+                ...(artistMbid ? { artistMbid } : {}),
+            },
+            {
+                onSuccess: () =>
+                    toast.success(
+                        `Requested ${title} — an admin will review it`,
+                    ),
+                onError: (error) =>
+                    toast.error(
+                        describeRequestSubmitError(error, formatRequestDate),
+                    ),
+            },
+        );
+    };
+    return {
+        requestsEnabled,
+        request,
+        isRequested: ({ albumMbid }: ReleaseItem) =>
+            open.has(albumMbid.toLowerCase()),
+        isRequesting: ({ albumMbid }: ReleaseItem) =>
+            isPending && variables.rgMbid === albumMbid,
+    };
+}
+
+/** Download for admins, request for everyone else. */
+export function useReleaseAcquisition(): ReleaseAcquisition {
+    const { downloadsEnabled, isPendingByMbid } = useDownloadContext();
+    const { downloadAlbum } = useDownloadActions();
+    const requests = useReleaseRequests();
+    const actionOf = (release: ReleaseItem): ReleaseAction => {
+        if (release.inLibrary) return "owned";
+        if (release.status === "upcoming") return "upcoming";
+        if (downloadsEnabled) return "download";
+        if (!requests.requestsEnabled) return null;
+        return requests.isRequested(release) ? "requested" : "request";
+    };
+    return {
+        actionOf,
+        isDownloading: ({ albumMbid }) => isPendingByMbid(albumMbid),
+        isRequesting: requests.isRequesting,
+        download: ({ albumMbid, title, artistName }, event) =>
+            void downloadAlbum(
+                { id: albumMbid, title, rgMbid: albumMbid },
+                artistName,
+                event,
+            ),
+        request: requests.request,
+    };
+}

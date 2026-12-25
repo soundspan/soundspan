@@ -55,6 +55,7 @@ function mockQueues() {
     const artistExpansionQueue = createQueueMock();
     const scrobbleQueue = createQueueMock();
     const songDownloadQueue = createQueueMock();
+    const releaseLookupQueue = createQueueMock();
     const registerFederationProcessors = jest.fn();
     const registerFederationSchedules = jest.fn(async () => undefined);
     jest.doMock("../queues", () => ({
@@ -70,6 +71,7 @@ function mockQueues() {
         artistExpansionQueue,
         scrobbleQueue,
         songDownloadQueue,
+        releaseLookupQueue,
     }));
     jest.doMock("../federationJobs", () => ({
         registerFederationProcessors,
@@ -89,6 +91,7 @@ function mockQueues() {
         artistExpansionQueue,
         scrobbleQueue,
         songDownloadQueue,
+        releaseLookupQueue,
         registerFederationProcessors,
         registerFederationSchedules,
     };
@@ -235,6 +238,14 @@ function mockMaintenanceProcessors() {
     jest.doMock("../processors/listenerSuggestionsProcessor", () => ({
         processListenerSuggestions,
     }));
+    jest.doMock("../processors/releaseLookupProcessor", () => ({
+        processReleaseLookup: jest.fn(async () => 0),
+    }));
+    const queueReleaseLookups = jest.fn(async () => 0);
+    jest.doMock("../../services/listenerDiscovery/releaseLookupJobs", () => ({
+        RELEASE_LOOKUP_JOB_NAME: "release-lookup",
+        queueReleaseLookups,
+    }));
     jest.doMock("../../services/genericImportJobRunner", () => ({
         RUN_JOB_NAME: "generic-import-run",
         RECOVERY_JOB_NAME: "generic-import-recover",
@@ -248,6 +259,7 @@ function mockMaintenanceProcessors() {
         processLoudnessBackfill,
         processRequestFulfillmentBatch,
         processCatalogRetention,
+        queueReleaseLookups,
         registerRecoveryJobs,
     };
 }
@@ -666,6 +678,16 @@ describe("workers runtime behavior", () => {
             {
                 jobId: "scheduler:listener-suggestions:repeat",
                 repeat: { every: 6 * 60 * 60_000 },
+                removeOnComplete: true,
+                removeOnFail: 10,
+            },
+        );
+        expect(mocks.schedulerMaintenanceQueue.add).toHaveBeenCalledWith(
+            "release-lookups",
+            { mode: "startup" },
+            {
+                jobId: "scheduler:release-lookups:startup",
+                delay: 10 * 60_000,
                 removeOnComplete: true,
                 removeOnFail: 10,
             },

@@ -24,6 +24,8 @@ test("formatRelativeDate counts near-future and near-past days", () => {
     assert.equal(formatRelativeDate(inThree), "In 3 days");
     const twoAgo = new Date(now.getTime() - 2 * 24 * 60 * 60 * 1000 - 60000);
     assert.equal(formatRelativeDate(twoAgo), "2 days ago");
+    const oneAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000 - 60000);
+    assert.equal(formatRelativeDate(oneAgo), "Yesterday");
 });
 
 test("formatRelativeDate falls back to a calendar date beyond a week", () => {
