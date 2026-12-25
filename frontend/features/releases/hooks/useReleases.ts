@@ -14,7 +14,8 @@ import type {
 } from "@/lib/api/recommendations";
 import { queryKeys } from "@/lib/queryKeys";
 
-const STALE_MS = 5 * 60 * 1000;
+/** Every like, dislike and import can change a list, and a read is cheap. */
+const STALE_MS = 30 * 1000;
 const REFRESH_MS = 60 * 60 * 1000;
 const PENDING_REFRESH_MS = 15 * 1000;
 /** Answers after which an open page stops waiting for the first lookup. */

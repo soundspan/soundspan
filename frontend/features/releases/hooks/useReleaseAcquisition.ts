@@ -1,4 +1,5 @@
-import { useState, type MouseEvent } from "react";
+import { useEffect, useState, type MouseEvent } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useDownloadActions } from "@/features/artist/hooks/useDownloadActions";
 import {
@@ -13,6 +14,7 @@ import {
     describeRequestSubmitError,
     formatRequestDate,
 } from "@/lib/musicRequests";
+import { queryKeys } from "@/lib/queryKeys";
 
 /** The one action that a release card offers. */
 export type ReleaseAction =
@@ -61,13 +63,29 @@ function useReleaseRequests() {
     };
 }
 
+/** Tell which releases were just downloaded, and refresh the lists for them. */
+function useFinishedDownloads(): (release: ReleaseItem) => boolean {
+    const client = useQueryClient();
+    const { recentDownloads } = useDownloadContext().downloadStatus;
+    const finished = recentDownloads
+        .filter(({ status }) => status === "completed")
+        .map(({ targetMbid }) => targetMbid.toLowerCase());
+    const signature = finished.sort().join();
+    useEffect(() => {
+        if (!signature) return;
+        void client.invalidateQueries({ queryKey: queryKeys.releaseLists() });
+    }, [client, signature]);
+    return ({ albumMbid }) => finished.includes(albumMbid.toLowerCase());
+}
+
 /** Download for admins, request for everyone else. */
 export function useReleaseAcquisition(): ReleaseAcquisition {
     const { downloadsEnabled, isPendingByMbid } = useDownloadContext();
     const { downloadAlbum } = useDownloadActions();
     const requests = useReleaseRequests();
+    const isFinished = useFinishedDownloads();
     const actionOf = (release: ReleaseItem): ReleaseAction => {
-        if (release.inLibrary) return "owned";
+        if (release.inLibrary || isFinished(release)) return "owned";
         if (release.status === "upcoming") return "upcoming";
         if (downloadsEnabled) return "download";
         if (!requests.requestsEnabled) return null;

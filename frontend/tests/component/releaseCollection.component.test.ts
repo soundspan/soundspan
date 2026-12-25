@@ -23,7 +23,12 @@ class FakeObserver {
     disconnect() {}
 }
 
-const viewer = { downloads: false, requests: true, pending: "" };
+const viewer = {
+    downloads: false,
+    requests: true,
+    pending: "",
+    jobs: [] as { targetMbid: string; status: string }[],
+};
 const session = { id: 1 };
 const hideRelease = mock.fn(async (_id: string) => undefined);
 const unhideRelease = mock.fn(async (_id: string) => undefined);
@@ -91,6 +96,7 @@ mock.module("@/lib/download-context", {
     namedExports: {
         useDownloadContext: () => ({
             downloadsEnabled: viewer.downloads,
+            downloadStatus: { recentDownloads: viewer.jobs },
             isPendingByMbid: (mbid: string) => mbid === viewer.pending,
         }),
     },
@@ -212,7 +218,12 @@ const actionsOf = (host: HTMLElement) =>
 beforeEach(() => {
     observers.length = 0;
     Reflect.set(globalThis, "IntersectionObserver", FakeObserver);
-    Object.assign(viewer, { downloads: false, requests: true, pending: "" });
+    Object.assign(viewer, {
+        downloads: false,
+        requests: true,
+        pending: "",
+        jobs: [],
+    });
     for (const fn of [
         hideRelease,
         unhideRelease,
@@ -274,6 +285,21 @@ test("downloads under the first artist's name", async () => {
         { id: "one", title: "Moon Safari", rgMbid: "one" },
         "Air",
     ]);
+});
+
+test("does not offer a release again after its download", async () => {
+    viewer.downloads = true;
+    viewer.jobs = [
+        { targetMbid: "ONE", status: "completed" },
+        { targetMbid: "two", status: "failed" },
+    ];
+    getReleaseRadar.mock.mockImplementation(async () =>
+        radar({ recent: [release(), release({ albumMbid: "two" })] }),
+    );
+    const host = await renderPage();
+    assert.deepEqual(actionsOf(host), ["Owned", "Download"]);
+    // The first read, and one more because of the finished download.
+    assert.equal(getReleaseRadar.mock.callCount(), 2);
 });
 
 test("requests a release and reports a refusal", async () => {
