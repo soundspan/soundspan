@@ -47,10 +47,12 @@ jest.mock("../coalescedLibraryScan", () => ({
 }));
 
 const mockGetExpectedTrackCount = jest.fn();
+const mockGetReleaseGroup = jest.fn();
 jest.mock("../musicbrainz", () => ({
     musicBrainzService: {
         getExpectedTrackCount: (...args: unknown[]) =>
             mockGetExpectedTrackCount(...args),
+        getReleaseGroup: (...args: unknown[]) => mockGetReleaseGroup(...args),
     },
 }));
 
@@ -119,6 +121,7 @@ describe("youtubeLibraryDownload", () => {
         mockFallback.mockResolvedValue({ success: true });
         mockScan.mockResolvedValue(undefined);
         mockGetExpectedTrackCount.mockResolvedValue(9);
+        mockGetReleaseGroup.mockResolvedValue(null);
     });
 
     it("retires an expired TIDAL submission before starting YouTube", async () => {
@@ -344,6 +347,7 @@ describe("youtubeLibraryDownload", () => {
             {
                 artistName: "Artist",
                 albumTitle: "Album",
+                releaseKind: null,
                 candidateCount: 2,
                 queryCount: 1,
             },
@@ -436,6 +440,40 @@ describe("youtubeLibraryDownload", () => {
                 findAlbumBrowseId("Artist", "Album"),
             ).resolves.toBeNull();
             expect(mockStartAlbum).not.toHaveBeenCalled();
+        },
+    );
+
+    it.each([
+        ["Single", ["album", "ep", "single"], "MPRE3"],
+        ["Single", ["album", "ep"], "MPRE2"],
+        ["Single", ["album"], null],
+        ["EP", ["single", "album", "ep"], "MPRE3"],
+        ["EP", ["single"], "MPRE1"],
+        ["Album", ["single", "ep", "album"], "MPRE3"],
+        ["Album", ["single"], null],
+        ["Single", [null], "MPRE1"],
+        ["Broadcast", ["album", "single"], "MPRE1"],
+        [undefined, ["album", "single"], "MPRE1"],
+    ] as const)(
+        "for a MusicBrainz %s downloads from the kinds %j the album %s",
+        async (primaryType, kinds, browseId) => {
+            mockGetReleaseGroup.mockResolvedValue({
+                "primary-type": primaryType,
+            });
+            mockSearch.mockResolvedValue(
+                kinds.map((releaseKind, index) => ({
+                    browseId: `MPRE${index + 1}`,
+                    title: "Royals",
+                    artists: ["Lorde"],
+                    releaseKind,
+                })),
+            );
+
+            await processYoutubeDownload("job-1", "Lorde", "Royals", "user-1");
+
+            expect(mockStartAlbum.mock.calls).toEqual(
+                browseId === null ? [] : [[browseId]],
+            );
         },
     );
 

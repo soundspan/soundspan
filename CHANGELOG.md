@@ -34,6 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- TIDAL and YouTube Music downloads respect the kind of the album you pick. A single could bring the album of the same name, because both searched by artist and title only. A single and an album never replace each other. An EP is the second choice for both, because services disagree on what is an EP. When the kind is not known, artist and title decide. See [Albums, EPs and singles](docs/INTEGRATIONS.md#albums-eps-and-singles).
 - `Play next`, `Add to queue` and `Add to playlist` in the menu of an external search result use the streaming copy of the song.
 - Search keeps live versions and remixes of songs that you own. It hid them as duplicates.
 - Search follows the `Playback Sources` order when it looks for a streaming copy. It always tried TIDAL first.

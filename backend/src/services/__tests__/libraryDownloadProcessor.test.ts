@@ -37,10 +37,12 @@ jest.mock("../coalescedLibraryScan", () => ({
 }));
 
 const mockGetExpectedTrackCount = jest.fn();
+const mockGetReleaseGroup = jest.fn();
 jest.mock("../musicbrainz", () => ({
     musicBrainzService: {
         getExpectedTrackCount: (...args: unknown[]) =>
             mockGetExpectedTrackCount(...args),
+        getReleaseGroup: (...args: unknown[]) => mockGetReleaseGroup(...args),
     },
 }));
 
@@ -48,6 +50,7 @@ import { prisma } from "../../utils/db";
 import { getSystemSettings } from "../../utils/systemSettings";
 import { requestCoalescedLibraryScan } from "../coalescedLibraryScan";
 import { classifyDownloadCompleteness } from "../albumDownloadCompleteness";
+import type { AlbumReleaseKind } from "../albumReleaseKind";
 import {
     type LibraryAlbumDownloadOptions,
     type LibraryDownloadProcessorConfig,
@@ -66,7 +69,8 @@ const mockFindUnique = prisma.downloadJob.findUnique as jest.Mock;
 const mockUpdate = prisma.downloadJob.updateMany as jest.Mock;
 const mockSettings = getSystemSettings as jest.Mock;
 const mockScan = requestCoalescedLibraryScan as jest.Mock;
-const findMatch = jest.fn<Promise<FakeMatch | null>, [string, string]>();
+type FindMatchArgs = [string, string, AlbumReleaseKind | null];
+const findMatch = jest.fn<Promise<FakeMatch | null>, FindMatchArgs>();
 const download = jest.fn<Promise<FakeResult>, [FakeMatch, unknown]>();
 type PeerRunArgs = [
     string,
@@ -115,6 +119,7 @@ describe("libraryDownloadProcessor", () => {
         fallbackPeer.mockResolvedValue(undefined);
         mockScan.mockResolvedValue(undefined);
         mockGetExpectedTrackCount.mockResolvedValue(3);
+        mockGetReleaseGroup.mockResolvedValue({ "primary-type": "Album" });
     });
 
     it("ignores a job that no longer belongs to an active attempt", async () => {
@@ -211,7 +216,7 @@ describe("libraryDownloadProcessor", () => {
 
     it("marks a forwarded peer attempt as fallback and stops after both providers miss", async () => {
         const siblingFindMatch = jest
-            .fn<Promise<FakeMatch | null>, [string, string]>()
+            .fn<Promise<FakeMatch | null>, FindMatchArgs>()
             .mockResolvedValue(null);
         const recursivePeer = jest
             .fn<Promise<void>, PeerRunArgs>()
@@ -235,7 +240,7 @@ describe("libraryDownloadProcessor", () => {
             },
         );
         const primaryFindMatch = jest
-            .fn<Promise<FakeMatch | null>, [string, string]>()
+            .fn<Promise<FakeMatch | null>, FindMatchArgs>()
             .mockResolvedValue(null);
         const forwardingConfig: LibraryDownloadProcessorConfig<
             FakeMatch,
@@ -476,6 +481,102 @@ describe("libraryDownloadProcessor", () => {
         );
 
         expect(mockGetExpectedTrackCount).toHaveBeenCalledWith("rg-legacy");
+    });
+
+    it.each([
+        ["Album", "album"],
+        ["EP", "ep"],
+        ["Single", "single"],
+        ["Broadcast", null],
+        [null, null],
+    ])(
+        "searches a MusicBrainz %s as the kind %s",
+        async (primaryType, releaseKind) => {
+            mockGetReleaseGroup.mockResolvedValueOnce({
+                "primary-type": primaryType,
+            });
+
+            await runLibraryAlbumDownload(
+                processorConfig,
+                "job-1",
+                "Artist",
+                "Album",
+                "user-1",
+            );
+
+            expect(mockGetReleaseGroup).toHaveBeenCalledWith("rg-target");
+            expect(findMatch).toHaveBeenCalledWith(
+                "Artist",
+                "Album",
+                releaseKind,
+            );
+        },
+    );
+
+    it("searches without a kind when MusicBrainz does not answer", async () => {
+        mockGetReleaseGroup.mockRejectedValueOnce(new Error("offline"));
+
+        await runLibraryAlbumDownload(
+            processorConfig,
+            "job-1",
+            "Artist",
+            "Album",
+            "user-1",
+        );
+
+        expect(findMatch).toHaveBeenCalledWith("Artist", "Album", null);
+        expect(mockUpdate).toHaveBeenLastCalledWith(
+            expect.objectContaining({
+                data: expect.objectContaining({ status: "completed" }),
+            }),
+        );
+    });
+
+    it("searches without a kind when the job has no release group", async () => {
+        mockFindUnique.mockResolvedValueOnce({ targetMbid: "", metadata: {} });
+
+        await runLibraryAlbumDownload(
+            processorConfig,
+            "job-1",
+            "Artist",
+            "Album",
+            "user-1",
+        );
+
+        expect(mockGetReleaseGroup).not.toHaveBeenCalled();
+        expect(findMatch).toHaveBeenCalledWith("Artist", "Album", null);
+    });
+
+    it("does not search when the job ends during the kind lookup", async () => {
+        mockGetReleaseGroup.mockImplementationOnce(async () => {
+            mockUpdate.mockResolvedValue({ count: 0 });
+            mockFindUnique.mockResolvedValue(null);
+            return { "primary-type": "Album" };
+        });
+
+        await runLibraryAlbumDownload(
+            processorConfig,
+            "job-1",
+            "Artist",
+            "Album",
+            "user-1",
+        );
+
+        expect(mockGetReleaseGroup).toHaveBeenCalledTimes(1);
+        expect(findMatch).not.toHaveBeenCalled();
+    });
+
+    it("does not look up the kind when it resumes a transfer", async () => {
+        await runLibraryAlbumDownload(
+            { ...processorConfig, resumeMatch: () => ({ id: "receipt" }) },
+            "job-1",
+            "Artist",
+            "Album",
+            "user-1",
+        );
+
+        expect(mockGetReleaseGroup).not.toHaveBeenCalled();
+        expect(findMatch).not.toHaveBeenCalled();
     });
 
     it("completes when a deluxe provider result exceeds the minimum", async () => {

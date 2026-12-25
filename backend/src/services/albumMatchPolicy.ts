@@ -3,17 +3,25 @@ import {
     normalizeForFuzzyMatch,
     stripAlbumEdition,
 } from "../utils/artistNormalization";
+import {
+    type AlbumReleaseKind,
+    isReleaseKindConflict,
+} from "./albumReleaseKind";
 
-/** Requested artist and album title used to verify provider search results. */
+/** Requested artist, album title and kind used to verify provider results. */
 export interface AlbumMatchRequest {
     artistName: string;
     albumTitle: string;
+    /** Leave out or set to null when the kind is not known. */
+    releaseKind?: AlbumReleaseKind | null;
 }
 
 /** Provider candidate fields required by the album-match policy. */
 export interface AlbumMatchCandidate {
     artistName: string;
     albumTitle: string;
+    /** Leave out or set to null when the provider does not tell the kind. */
+    releaseKind?: AlbumReleaseKind | null;
 }
 
 type TitleMatchTier = "exact" | "edition" | "folded";
@@ -165,21 +173,32 @@ function findInTier<T>(
     read: (candidate: T) => AlbumMatchCandidate,
     tier: TitleMatchTier,
 ): T | null {
-    return (
+    const pickByKind = (
+        acceptsKind: (found: AlbumReleaseKind | null) => boolean,
+    ) =>
         candidates.find((candidate) => {
             const fields = read(candidate);
             return (
                 titleMatchTier(request.albumTitle, fields.albumTitle) ===
-                    tier && artistMatches(request.artistName, fields.artistName)
+                    tier &&
+                artistMatches(request.artistName, fields.artistName) &&
+                acceptsKind(fields.releaseKind ?? null)
             );
-        }) ?? null
+        });
+    const wantedKind = request.releaseKind ?? null;
+    if (wantedKind === null) return pickByKind(() => true) ?? null;
+    return (
+        pickByKind((found) => found === wantedKind) ??
+        pickByKind((found) => !isReleaseKindConflict(wantedKind, found)) ??
+        null
     );
 }
 
 /**
  * Pick the first acceptable provider candidate in the strongest title tier.
  * Exact and edition-stripped matches take precedence over folded matches.
- * Provider order is retained within each tier.
+ * A single and an album never match each other. Within a tier a candidate of the
+ * requested kind comes first, then provider order decides.
  */
 export function pickBestAlbumMatch<T>(
     request: AlbumMatchRequest,

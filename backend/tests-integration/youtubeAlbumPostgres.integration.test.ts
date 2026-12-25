@@ -29,7 +29,10 @@ jest.mock("../src/services/simpleDownloadManager", () => ({
     simpleDownloadManager: { startDownload: jest.fn() },
 }));
 jest.mock("../src/services/musicbrainz", () => ({
-    musicBrainzService: { getExpectedTrackCount: jest.fn(async () => 2) },
+    musicBrainzService: {
+        getExpectedTrackCount: jest.fn(async () => 2),
+        getReleaseGroup: jest.fn(async () => ({ "primary-type": "Album" })),
+    },
 }));
 
 import type { Client } from "pg";
@@ -116,7 +119,7 @@ function runWorker() {
 
 function mockProvider() {
     jest.spyOn(provider, "searchAlbums").mockResolvedValue([
-        { browseId, title: "Album", artists: ["Artist"] },
+        { browseId, title: "Album", artists: ["Artist"], releaseKind: "album" },
     ]);
     jest.spyOn(provider, "startAlbumDownload").mockResolvedValue({
         jobId: sidecarId,
@@ -553,7 +556,14 @@ function testRecovery() {
         jest.mocked(provider.searchAlbums).mockImplementation(async () => {
             if (++searches === 2) signal();
             await waiting;
-            return [{ browseId, title: "Album", artists: ["Artist"] }];
+            return [
+                {
+                    browseId,
+                    title: "Album",
+                    artists: ["Artist"],
+                    releaseKind: "album",
+                },
+            ];
         });
         await Promise.all([runWorker(), runWorker()]);
         expect(provider.startAlbumDownload).toHaveBeenCalledTimes(1);

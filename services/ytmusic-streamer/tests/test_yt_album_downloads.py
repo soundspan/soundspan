@@ -56,8 +56,10 @@ async def test_album_search_normalizes_public_results(
                 {
                     "browseId": "MPREexact",
                     "title": "Album",
+                    "type": "Single",
                     "artists": [{"name": "Artist"}, {"name": "Guest"}],
                 },
+                {"browseId": "MPREuntold", "title": "Album", "type": None, "artists": []},
                 {"title": "Missing browse id", "artists": [{"name": "Artist"}]},
             ]
 
@@ -72,7 +74,9 @@ async def test_album_search_normalizes_public_results(
                 "browse_id": "MPREexact",
                 "title": "Album",
                 "artists": ["Artist", "Guest"],
-            }
+                "type": "Single",
+            },
+            {"browse_id": "MPREuntold", "title": "Album", "artists": [], "type": None},
         ]
     }
 

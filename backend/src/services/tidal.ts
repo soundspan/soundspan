@@ -27,7 +27,11 @@ import {
     savedSongError,
 } from "./download/tidalTrackTransfer";
 import type { SongFile } from "./songDownload/songFile";
-import { pickBestAlbumMatch } from "./albumMatchPolicy";
+import { type AlbumMatchRequest, pickBestAlbumMatch } from "./albumMatchPolicy";
+import {
+    type AlbumReleaseKind,
+    readAlbumReleaseKind,
+} from "./albumReleaseKind";
 import { buildAlbumSearchQueries } from "./albumSearchQueries";
 
 const tidalLogger = logger.child("TidalService");
@@ -459,12 +463,13 @@ class TidalService {
     // ── Download ───────────────────────────────────────────────────
 
     /**
-     * Search TIDAL for an album by artist + album title.
+     * Search TIDAL for an album by artist, album title and, when known, kind.
      * Returns the best-matching album ID, or null if not found.
      */
     async findAlbum(
         artistName: string,
         albumTitle: string,
+        releaseKind: AlbumReleaseKind | null = null,
     ): Promise<{
         albumId: number;
         title: string;
@@ -475,11 +480,11 @@ class TidalService {
             const queries = buildAlbumSearchQueries(artistName, albumTitle);
             let candidateCount = 0;
             for (const query of queries) {
-                const attempt = await this.findAlbumForQuery(
-                    query,
+                const attempt = await this.findAlbumForQuery(query, {
                     artistName,
                     albumTitle,
-                );
+                    releaseKind,
+                });
                 candidateCount += attempt.candidateCount;
                 if (attempt.match) {
                     return {
@@ -493,6 +498,7 @@ class TidalService {
             tidalLogger.debug("No acceptable album match found", {
                 artistName,
                 albumTitle,
+                releaseKind,
                 candidateCount,
                 queryCount: queries.length,
             });
@@ -505,19 +511,15 @@ class TidalService {
 
     private async findAlbumForQuery(
         query: string,
-        artistName: string,
-        albumTitle: string,
+        request: AlbumMatchRequest,
     ): Promise<TidalAlbumSearchAttempt> {
         const results = await this.search(query);
         const albums = results.albums ?? [];
-        const match = pickBestAlbumMatch(
-            { artistName, albumTitle },
-            albums,
-            (album) => ({
-                artistName: album.artist,
-                albumTitle: album.title,
-            }),
-        );
+        const match = pickBestAlbumMatch(request, albums, (album) => ({
+            artistName: album.artist,
+            albumTitle: album.title,
+            releaseKind: readAlbumReleaseKind(album.type),
+        }));
         return { match, candidateCount: albums.length };
     }
 
