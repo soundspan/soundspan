@@ -88,7 +88,7 @@ Explore lists albums, EPs and singles of the last 90 days by the artists you pla
 - `Download` gets a release if you are an admin. Everyone else sees `Request` instead.
 - Up to 20 releases show at a time, newest first. The selection changes every day. Favorite artists and newer releases show more often.
 - Select the `X` on a card (`Not interested`) to never see that release again. Select `Undo` in the message to take it back.
-- Select `Show all` to open Release Radar. It lists every release of the last 90 days and the announced releases of the next 90 days.
+- Select `Show all`, or `Release Radar` in the menu, to open Release Radar. It lists every release of the last 90 days and the announced releases of the next 90 days.
 - On your first visit, the server has to look up your artists. The section appears when that is done.
 - Releases with a year or month but no exact day are not listed, and neither are live albums, compilations and remixes.
 

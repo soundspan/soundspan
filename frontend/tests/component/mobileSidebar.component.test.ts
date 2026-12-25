@@ -49,6 +49,7 @@ mock.module("lucide-react", {
         RefreshCw: Icon,
         LogOut: Icon,
         MonitorDown: Icon,
+        Calendar: Icon,
         Compass: Icon,
         Heart: Icon,
         X: Icon,
