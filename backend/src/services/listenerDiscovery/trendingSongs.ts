@@ -10,7 +10,11 @@ import {
     type TasteProfile,
 } from "../listenerTaste/tasteProfilePolicy";
 import { listChartSongs } from "./chartSongs";
-import { findLibraryCopies, type PlayableTrack } from "./libraryCopies";
+import {
+    findDislikedSongs,
+    findLibraryCopies,
+    type PlayableTrack,
+} from "./libraryCopies";
 import type { AvoidedArtists } from "./releasePolicy";
 import { loadNeighbors } from "./seedNeighbors";
 import { suggestionDay } from "./suggestionPolicy";
@@ -18,8 +22,6 @@ import { orderChart, scoreArtists } from "./trendingPolicy";
 
 /** Most songs that one row can show. */
 export const MAX_TRENDING_SONGS = 20;
-/** Songs checked per shown song. The surplus replaces disliked ones. */
-const SURPLUS = 2;
 
 /** One song of the chart as the API returns it. */
 export interface TrendingSong {
@@ -71,32 +73,31 @@ export async function listTrendingSongs(
     limit: number,
     now: Date = new Date(),
 ): Promise<TrendingSong[]> {
-    const songs = await listChartSongs(now);
-    if (songs.length === 0) return [];
+    const chart = await listChartSongs(now);
+    if (chart.length === 0) return [];
     const profile = await loadTasteProfile(userId, now);
-    const [neighbors, excluded] = await Promise.all([
+    const [neighbors, excluded, disliked] = await Promise.all([
         loadNeighbors(profile.seeds),
-        loadExcluded(userId, songs, profile),
+        loadExcluded(userId, chart, profile),
+        findDislikedSongs(userId, chart),
     ]);
     const picked = orderChart({
-        songs,
+        // An artist's other songs take the places of the disliked ones.
+        songs: chart.filter(({ songKey }) => !disliked.has(songKey)),
         scores: scoreArtists(profile.seeds, neighbors),
         excluded,
         userId,
         day: suggestionDay(now),
-    }).slice(0, limit * SURPLUS);
-    const copies = await findLibraryCopies(userId, picked);
-    return picked
-        .filter(({ songKey }) => !copies.get(songKey)?.isDisliked)
-        .slice(0, limit)
-        .map((song) => ({
-            id: song.songKey,
-            title: song.title,
-            artist: song.artistName,
-            album: song.album,
-            durationSec: song.durationSec,
-            isrc: song.isrc,
-            coverUrl: song.coverUrl,
-            libraryTrack: copies.get(song.songKey)?.track ?? null,
-        }));
+    }).slice(0, limit);
+    const copies = await findLibraryCopies(picked);
+    return picked.map((song) => ({
+        id: song.songKey,
+        title: song.title,
+        artist: song.artistName,
+        album: song.album,
+        durationSec: song.durationSec,
+        isrc: song.isrc,
+        coverUrl: song.coverUrl,
+        libraryTrack: copies.get(song.songKey) ?? null,
+    }));
 }

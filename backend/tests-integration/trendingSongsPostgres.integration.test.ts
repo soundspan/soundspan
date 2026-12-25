@@ -257,6 +257,15 @@ function testCopies() {
         expect(await titles("bob")).toHaveLength(2);
     });
 
+    it("fills the places of disliked songs with others of the artist", async () => {
+        await seedArtist({ id: "Air", tracks: 4 });
+        await play("alice", "Air", 20);
+        await dislike("Air-0");
+        await dislike("Air-1");
+        await chart([0, 1, 2, 3].map((n): Song => ["Air", `Air ${n}`]));
+        expect(new Set(await titles())).toEqual(new Set(["Air 2", "Air 3"]));
+    });
+
     it("keeps a removed song disliked and never plays its lost file", async () => {
         await seedArtist({ id: "Air", removed: true });
         await play("alice", "Air", 10);

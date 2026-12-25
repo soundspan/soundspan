@@ -12,8 +12,10 @@ import { chunkArray } from "../../utils/async";
 import { prisma } from "../../utils/db";
 import { decodeFederationIdentity } from "../../utils/federationDedup";
 import { isRealArtistMbid } from "../../utils/musicIds";
-import { buildTrackPreferenceScoreMapForUser } from "../libraryTrackPreferences";
-import { selectableTrackWhere } from "../listenerTaste/tasteHints";
+import {
+    loadDislikedTrackIds,
+    selectableTrackWhere,
+} from "../listenerTaste/tasteHints";
 import { loadPlayableTracks } from "../listenerTaste/tastePreview";
 import { artistKey } from "../listenerTaste/tasteProfilePolicy";
 import {
@@ -34,14 +36,6 @@ export type WantedSong = Pick<
 export type PlayableTrack = Awaited<
     ReturnType<typeof loadPlayableTracks>
 >[number];
-
-/** What the library and the listener say about one song. */
-export interface LibraryCopy {
-    /** The copy to play, or null when none can play now. */
-    track: PlayableTrack | null;
-    /** True when the listener dislikes any copy. */
-    isDisliked: boolean;
-}
 
 /** Artists whose tracks one query reads. */
 const ARTISTS_PER_QUERY = 5;
@@ -213,31 +207,45 @@ async function loadTracksById(
     return new Map(tracks.map((track) => [track.id, track]));
 }
 
-/** Find the library copy of each song, by song key. */
-export async function findLibraryCopies(
+/**
+ * Keys of the songs that the listener dislikes. A dislike of any copy counts,
+ * also when that copy has left the library.
+ */
+export async function findDislikedSongs(
     userId: string,
     songs: readonly WantedSong[],
-): Promise<Map<string, LibraryCopy>> {
+): Promise<Set<string>> {
+    const disliked: Comparable[] = [];
+    const ids = await loadDislikedTrackIds(prisma, userId);
+    for (const batch of chunkArray(ids, IDENTITIES_PER_QUERY)) {
+        const rows = await prisma.track.findMany({
+            where: { id: { in: batch } },
+            select: candidateSelect,
+        });
+        disliked.push(...rows.map(toComparable));
+    }
+    return new Set(
+        songs
+            .filter((song) => rankCopies(song, disliked).length > 0)
+            .map(({ songKey }) => songKey),
+    );
+}
+
+/** Find a copy of each song that can play now, by song key. */
+export async function findLibraryCopies(
+    songs: readonly WantedSong[],
+): Promise<Map<string, PlayableTrack>> {
     const candidates = (await findCandidates(songs)).map(toComparable);
     const copies = songs.map((song) => ({
         songKey: song.songKey,
         ids: rankCopies(song, candidates),
     }));
-    const ids = copies.flatMap((copy) => copy.ids);
-    const [tracks, scores] = await Promise.all([
-        loadTracksById(ids),
-        buildTrackPreferenceScoreMapForUser(userId, ids),
-    ]);
+    const tracks = await loadTracksById(copies.flatMap(({ ids }) => ids));
     return new Map(
-        copies.map((copy) => {
-            const id = copy.ids.find((candidate) => tracks.has(candidate));
-            return [
-                copy.songKey,
-                {
-                    track: (id && tracks.get(id)) || null,
-                    isDisliked: copy.ids.some((c) => (scores.get(c) ?? 0) < 0),
-                },
-            ];
+        copies.flatMap(({ songKey, ids }) => {
+            const id = ids.find((copy) => tracks.has(copy));
+            const track = id && tracks.get(id);
+            return track ? [[songKey, track] as const] : [];
         }),
     );
 }
