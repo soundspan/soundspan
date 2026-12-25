@@ -19,7 +19,7 @@ jest.mock("../../../utils/db", () => ({
     prisma: {
         similarArtist: { findMany: mockSimilar },
         album: { findMany: mockAlbums },
-        $queryRaw: async () => [],
+        federationPeer: { findMany: async () => [] },
         recentRelease: { findMany: mockStored },
     },
 }));

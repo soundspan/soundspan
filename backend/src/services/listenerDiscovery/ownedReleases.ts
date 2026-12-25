@@ -1,6 +1,7 @@
 /** Tells which releases the library has, whatever id its album row carries. */
 import type { Prisma } from "@prisma/client";
 import { normalizeAlbumTitle } from "../../utils/artistNormalization";
+import { chunkArray } from "../../utils/async";
 import { prisma } from "../../utils/db";
 import {
     LIBRARY_SURFACE_ALBUM_LOCATIONS,
@@ -26,6 +27,10 @@ const IN_LIBRARY = {
     location: { in: [...LIBRARY_SURFACE_ALBUM_LOCATIONS] },
     tracks: { some: { removedAt: null, ...TRACK_BROWSE_WHERE } },
 } satisfies Prisma.AlbumWhereInput;
+
+/** The federation jobs serve no more peers either. */
+const MAX_PEERS = 500;
+const IDENTITIES_PER_QUERY = 5_000;
 
 const HAS_SYNTHETIC_ID = {
     OR: ["temp-", "remote:", "federation:"].map((prefix) => ({
@@ -101,13 +106,23 @@ const inBothCases = (ids: readonly string[]): string[] => [
  * `decodeFederationIdentity` reads. Their artist can have another name here.
  */
 async function findEncodedAlbums(rgMbids: readonly string[]) {
+    const peers = await prisma.federationPeer.findMany({
+        select: { id: true },
+        take: MAX_PEERS,
+    });
     const encoded = rgMbids.map((id) => Buffer.from(id).toString("base64url"));
-    const rows = await prisma.$queryRaw<{ id: string }[]>`
-        SELECT id FROM "Album"
-        WHERE "rgMbid" LIKE 'federation:%'
-            AND split_part("rgMbid", ':', 3) = ANY(${encoded}::text[])
-    `;
-    return rows.map(({ id }) => id);
+    const identities = peers.flatMap(({ id }) =>
+        encoded.map((value) => `federation:${id}:${value}`),
+    );
+    const found: string[] = [];
+    for (const batch of chunkArray(identities, IDENTITIES_PER_QUERY)) {
+        const rows = await prisma.album.findMany({
+            where: { rgMbid: { in: batch } },
+            select: { id: true },
+        });
+        found.push(...rows.map(({ id }) => id));
+    }
+    return found;
 }
 
 /** Library albums that share an id or an artist with one of the releases. */
