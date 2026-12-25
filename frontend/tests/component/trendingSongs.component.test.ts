@@ -225,19 +225,33 @@ test("offers library actions for library songs only", async () => {
     assert.ok(otherMenu?.extraItemsBefore);
 });
 
-test("looks up the other songs when the listener asks for more", async () => {
+test("shows nine songs first, and all of them on request", async () => {
     const { container } = await render(
         Array.from({ length: 12 }, (_, index) => song(`Song ${index}`)),
     );
     const rows = () => container.querySelectorAll("[data-tv-card]").length;
     const toggle = () =>
         container.querySelector<HTMLButtonElement>("button[aria-expanded]")!;
-    assert.deepEqual([rows(), state.asked.length], [9, 9]);
+    assert.equal(rows(), 9);
     act(() => toggle().click());
-    assert.deepEqual([rows(), state.asked.length], [12, 12]);
+    assert.equal(rows(), 12);
     assert.equal(toggle().textContent, "Show less");
     act(() => toggle().click());
     assert.equal(rows(), 9);
+});
+
+test("goes on with the songs that the short list does not show", async () => {
+    state.matches.set("Song 11", { source: "tidal", tidalTrackId: 7 });
+    const { click } = await render(
+        Array.from({ length: 12 }, (_, index) =>
+            song(`Song ${index}`, index === 8 ? owned("Song 8") : null),
+        ),
+    );
+    click("Play Song 8 by Air");
+    assert.deepEqual(
+        state.played[0].tracks.map(({ title }) => title),
+        ["Song 8", "Song 11"],
+    );
 });
 
 test("needs no button for a short list", async () => {

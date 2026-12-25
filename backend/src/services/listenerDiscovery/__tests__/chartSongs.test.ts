@@ -26,6 +26,8 @@ import { fillSongFacts, refreshChart } from "../chartSongs";
 
 const NOW = new Date("2026-05-10T12:00:00Z");
 const LATER = Date.now() + 60_000;
+const AIR = "f59c5520-5f46-4d2c-b2c4-822eabf53419";
+const OTHER = "0383dadf-2a4e-4d10-a46a-e9e041da8eb3";
 const row = (artist: string, name: string) => ({
     name,
     artist: { name: artist },
@@ -34,6 +36,7 @@ const stored = (artistName: string, title: string, extra: object = {}) => ({
     songKey: `${artistName}|${title}`.toLowerCase(),
     title,
     artistName,
+    artistMbid: null,
     durationSec: null,
     ...extra,
 });
@@ -72,6 +75,29 @@ describe("refreshChart", () => {
             }),
         ]);
     });
+
+    it.each([
+        ["another artist", { mbid: OTHER }, 0],
+        ["another length", { mbid: AIR }, 420],
+    ])(
+        "looks a song up again when the chart names %s",
+        async (_n, mbid, duration) => {
+            mockChart.mockResolvedValue([
+                { name: "Sexy", artist: { name: "Air", ...mbid }, duration },
+            ]);
+            mockTx.chartSong.findMany.mockResolvedValue([
+                stored("Air", "Sexy", {
+                    artistMbid: AIR,
+                    durationSec: 298,
+                    isrc: "FRZ119800010",
+                    factsCheckedAt: NOW,
+                }),
+            ]);
+            await refreshChart(NOW, LATER);
+            const [{ data }] = mockTx.chartSong.createMany.mock.calls[0];
+            expect(data[0]).toMatchObject({ isrc: null, factsCheckedAt: null });
+        },
+    );
 
     it.each([
         ["fails", () => mockChart.mockRejectedValue(new Error("down"))],

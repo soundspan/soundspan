@@ -38,12 +38,26 @@ export async function listChartSongs(now: Date): Promise<ChartSong[]> {
     });
 }
 
+/** Tell whether the chart now names another artist or cut under the same title. */
+function isOtherRecording(entry: ChartEntry, known: ChartSong): boolean {
+    const hasOtherArtist =
+        entry.artistMbid !== null &&
+        known.artistMbid !== null &&
+        entry.artistMbid !== known.artistMbid;
+    const gap =
+        entry.durationSec && known.durationSec
+            ? Math.abs(entry.durationSec - known.durationSec)
+            : 0;
+    return hasOtherArtist || gap > MAX_LENGTH_GAP_SECONDS;
+}
+
 /** Keep what earlier lookups found about a song that is still in the chart. */
 function mergeFacts(
     entry: ChartEntry,
-    known: ChartSong | undefined,
+    stored: ChartSong | undefined,
     now: Date,
 ): ChartSong {
+    const known = stored && !isOtherRecording(entry, stored) ? stored : null;
     return {
         ...entry,
         durationSec: entry.durationSec ?? known?.durationSec ?? null,

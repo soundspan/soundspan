@@ -41,6 +41,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const inDays = (days: number) => new Date(NOW.getTime() + days * DAY_MS);
 const LATER = Date.now() + 60 * 60 * 1000;
 
+const MBID = "0383dadf-2a4e-4d10-a46a-e9e041da8eb3";
+
 type Song = [artist: string, title: string];
 const chart = async (songs: Song[], now = NOW) => {
     mockChart.mockResolvedValue(
@@ -168,7 +170,15 @@ function testOrder() {
                 hiddenAt: NOW,
             },
         });
+        // The chart can spell a hidden artist in another way.
         await chart(songs);
+        await prisma.listenerSuggestion.updateMany({
+            data: { artistKey: "o.t.h.e.r", artistMbid: MBID.toUpperCase() },
+        });
+        await prisma.chartSong.updateMany({
+            where: { title: "Tune" },
+            data: { artistMbid: MBID },
+        });
         expect(await titles()).toEqual(["Two", "One"]);
         expect(await titles("bob")).toHaveLength(4);
     });
@@ -183,7 +193,7 @@ function testCopies() {
         await seedArtist({ id: "Soundtrack" });
         await prisma.track.update({
             where: { id: "Soundtrack-0" },
-            data: { isrc: "FRZ119800010" },
+            data: { isrc: "FR-Z11-98-00010" },
         });
         await chart([song, ["Moby", "Theme"], ["Beck", "Loser"]]);
         await prisma.chartSong.updateMany({
@@ -202,21 +212,28 @@ function testCopies() {
         );
     });
 
-    it("finds the copy of a peer that encodes the artist's id", async () => {
-        const mbid = "f59c5520-5f46-4d2c-b2c4-822eabf53419";
-        config.features.federation = true;
-        await seedPeer("ACTIVE");
-        const encoded = Buffer.from(mbid).toString("base64url");
-        await seedArtist({
-            id: "Air",
-            name: "Spelled Otherwise",
-            mbid: `federation:peer:${encoded}`,
-            peerId: "peer",
-        });
-        await chart([song]);
-        await prisma.chartSong.updateMany({ data: { artistMbid: mbid } });
-        expect((await list())[0].libraryTrack?.id).toBe("Air-0");
-    });
+    it.each([
+        "f59c5520-5f46-4d2c-b2c4-822eabf53419",
+        "F59C5520-5F46-4D2C-B2C4-822EABF53419",
+    ])(
+        "finds the copy of a peer that encodes the artist id %s",
+        async (mbid) => {
+            config.features.federation = true;
+            await seedPeer("ACTIVE");
+            const encoded = Buffer.from(mbid).toString("base64url");
+            await seedArtist({
+                id: "Air",
+                name: "Spelled Otherwise",
+                mbid: `federation:peer:${encoded}`,
+                peerId: "peer",
+            });
+            await chart([song]);
+            await prisma.chartSong.updateMany({
+                data: { artistMbid: mbid.toLowerCase() },
+            });
+            expect((await list())[0].libraryTrack?.id).toBe("Air-0");
+        },
+    );
 
     it("leaves out a disliked song and keeps others of its artist", async () => {
         await seedArtist({ id: "Air", tracks: 3 });

@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { queryKeys } from "@/lib/queryKeys";
 
-/** Every like and dislike can change the row, and a read is cheap. */
+/** Every play and like can change the row, and a read is cheap. */
 const STALE_MS = 30 * 1000;
 const REFRESH_MS = 60 * 60 * 1000;
 

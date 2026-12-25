@@ -8,6 +8,7 @@ import {
     readSongTitle,
     songTitleKey,
 } from "@soundspan/media-metadata-contract";
+import { chunkArray } from "../../utils/async";
 import { prisma } from "../../utils/db";
 import { decodeFederationIdentity } from "../../utils/federationDedup";
 import { isRealArtistMbid } from "../../utils/musicIds";
@@ -15,7 +16,12 @@ import { buildTrackPreferenceScoreMapForUser } from "../libraryTrackPreferences"
 import { selectableTrackWhere } from "../listenerTaste/tasteHints";
 import { loadPlayableTracks } from "../listenerTaste/tastePreview";
 import { artistKey } from "../listenerTaste/tasteProfilePolicy";
-import { encodeForPeers, inBothCases } from "./libraryIdentity";
+import {
+    encodeForPeers,
+    inBothCases,
+    isrcSpellings,
+    plainIsrc,
+} from "./libraryIdentity";
 import { MAX_LENGTH_GAP_SECONDS, withGuestCredit } from "./trendingPolicy";
 
 /** The facts that identify a song. */
@@ -37,8 +43,11 @@ export interface LibraryCopy {
     isDisliked: boolean;
 }
 
-/** Most tracks compared per page load. */
-const MAX_CANDIDATES = 20_000;
+/** Artists whose tracks one query reads. */
+const ARTISTS_PER_QUERY = 5;
+/** Most tracks read per query, so 4,000 per artist on average. */
+const MAX_TRACKS_PER_QUERY = 20_000;
+const IDENTITIES_PER_QUERY = 5_000;
 
 /** Lengths that agree this closely are the same recording. */
 const SAME_LENGTH_SECONDS = 3;
@@ -61,47 +70,61 @@ type Candidate = Prisma.TrackGetPayload<{ select: typeof candidateSelect }>;
 /** Artists that a song can be filed under, whatever id their row carries. */
 async function findArtistIds(songs: readonly WantedSong[]): Promise<string[]> {
     const names = songs.flatMap((song) => artistKey(song.artistName) ?? []);
-    const mbids = songs.flatMap(({ artistMbid }) => artistMbid ?? []);
-    const rows = await prisma.artist.findMany({
-        where: {
-            OR: [
-                { normalizedName: { in: names } },
-                { mbid: { in: inBothCases(mbids) } },
-                { mbid: { in: await encodeForPeers(mbids) } },
-            ],
-        },
-        select: { id: true },
-    });
-    return rows.map(({ id }) => id);
+    const mbids = inBothCases(songs.flatMap((song) => song.artistMbid ?? []));
+    const encoded = await encodeForPeers(mbids);
+    const filters: Prisma.ArtistWhereInput[] = [
+        { normalizedName: { in: names } },
+        { mbid: { in: mbids } },
+        ...chunkArray(encoded, IDENTITIES_PER_QUERY).map((batch) => ({
+            mbid: { in: batch },
+        })),
+    ];
+    const ids = new Set<string>();
+    for (const where of filters) {
+        const rows = await prisma.artist.findMany({
+            where,
+            select: { id: true },
+        });
+        rows.forEach(({ id }) => ids.add(id));
+    }
+    return [...ids];
 }
 
 async function findCandidates(
     songs: readonly WantedSong[],
 ): Promise<Candidate[]> {
-    const find = (where: Prisma.TrackWhereInput) =>
-        prisma.track.findMany({
+    const isrcs = isrcSpellings(songs.flatMap(({ isrc }) => isrc ?? []));
+    const filters: Prisma.TrackWhereInput[] = [
+        // The recording can be filed under another artist, as on a soundtrack.
+        { isrc: { in: isrcs } },
+        ...chunkArray(await findArtistIds(songs), ARTISTS_PER_QUERY).map(
+            (artistIds) => ({ album: { artistId: { in: artistIds } } }),
+        ),
+    ];
+    const found: Candidate[] = [];
+    for (const where of filters) {
+        const rows = await prisma.track.findMany({
             where,
             select: candidateSelect,
             orderBy: { id: "asc" },
-            take: MAX_CANDIDATES,
+            take: MAX_TRACKS_PER_QUERY,
         });
-    const artistIds = await findArtistIds(songs);
-    // The same recording can be filed under another artist, as on a soundtrack.
-    const isrcs = songs.flatMap(({ isrc }) => isrc ?? []);
-    const found = await Promise.all([
-        find({ album: { artistId: { in: artistIds } } }),
-        find({ isrc: { in: isrcs } }),
-    ]);
-    return found.flat();
+        found.push(...rows);
+    }
+    return found;
 }
 
-/** A candidate with its folded title, which is slow to compute per pair. */
-type Comparable = Candidate & { foldedTitle: string };
+/** A candidate with the facts that are slow to compute per pair. */
+type Comparable = Candidate & {
+    foldedTitle: string;
+    plainIsrc: string | null;
+};
 
 /** Prepare a library track for {@link rankCopies}. */
 export const toComparable = (candidate: Candidate): Comparable => ({
     ...candidate,
     foldedTitle: foldText(candidate.title),
+    plainIsrc: candidate.isrc && plainIsrc(candidate.isrc),
 });
 
 const titleKey = (title: string): string =>
@@ -156,7 +179,7 @@ export function rankCopies(
     const ids = candidates
         .filter(
             (candidate) =>
-                (song.isrc !== null && candidate.isrc === song.isrc) ||
+                (song.isrc !== null && candidate.plainIsrc === song.isrc) ||
                 isSameSong(song, plainName, candidate),
         )
         .sort(

@@ -1,6 +1,7 @@
 const mockIsConfigured = jest.fn();
 const mockRefresh = jest.fn();
 const mockRefreshKey = jest.fn();
+const mockSettings = jest.fn();
 const mockFill = jest.fn();
 const mockClaim = jest.fn();
 const mockConfig = { features: { discovery: true } };
@@ -15,6 +16,9 @@ jest.mock("../../../services/lastfm", () => ({
 jest.mock("../../../services/listenerDiscovery/chartSongs", () => ({
     refreshChart: mockRefresh,
     fillSongFacts: mockFill,
+}));
+jest.mock("../../../utils/systemSettings", () => ({
+    getSystemSettings: mockSettings,
 }));
 jest.mock("../../../utils/schedulerClaim", () => ({
     runWithSchedulerClaim: mockClaim,
@@ -52,6 +56,8 @@ describe("processTrendingChart", () => {
             async () => mockRefreshKey.mock.calls.length > 0,
         );
         await expect(processTrendingChart()).resolves.toBe(true);
+        // Settings are cached for a minute, so the read has to skip the cache.
+        expect(mockSettings).toHaveBeenCalledWith(true);
     });
 
     it("does nothing without a Last.fm key or with discovery off", async () => {

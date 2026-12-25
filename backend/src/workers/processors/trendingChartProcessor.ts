@@ -7,6 +7,7 @@ import {
 } from "../../services/listenerDiscovery/chartSongs";
 import { logger } from "../../utils/logger";
 import { runWithSchedulerClaim } from "../../utils/schedulerClaim";
+import { getSystemSettings } from "../../utils/systemSettings";
 
 const log = logger.child("TrendingChart");
 /** Other maintenance jobs wait for this one. */
@@ -27,6 +28,7 @@ async function updateChart(): Promise<void> {
 export async function processTrendingChart(): Promise<boolean> {
     if (!config.features.discovery) return false;
     // An admin can add the key while the worker runs.
+    await getSystemSettings(true);
     await lastFmService.refreshApiKey();
     if (!(await lastFmService.isConfigured())) return false;
     const claim = await runWithSchedulerClaim(

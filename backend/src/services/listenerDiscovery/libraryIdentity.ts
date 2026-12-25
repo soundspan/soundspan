@@ -1,7 +1,7 @@
 /**
- * Lists the forms in which library rows can carry a MusicBrainz id. File tags
- * can write it in upper case, and rows of peers can encode it. For the way back,
- * `decodeFederationIdentity` reads the encoded form.
+ * Lists the forms in which library rows can carry an id. File tags can write a
+ * MusicBrainz id in upper case and an ISRC with hyphens. Rows of peers can encode
+ * a MusicBrainz id, which `decodeFederationIdentity` reads.
  */
 import { prisma } from "../../utils/db";
 
@@ -24,3 +24,17 @@ export async function encodeForPeers(ids: readonly string[]) {
         encoded.map((value) => `federation:${id}:${value}`),
     );
 }
+
+/** The plain form of an ISRC. File tags can use hyphens and lower case. */
+export const plainIsrc = (isrc: string): string =>
+    isrc.replace(/[^a-z0-9]/gi, "").toUpperCase();
+
+/** The usual spellings of each plain ISRC, because tags are stored as written. */
+export const isrcSpellings = (isrcs: readonly string[]): string[] =>
+    isrcs.flatMap((isrc) => {
+        const hyphenated = isrc.replace(
+            /^(.{2})(.{3})(.{2})(.{5})$/,
+            "$1-$2-$3-$4",
+        );
+        return [isrc, hyphenated].flatMap((text) => [text, text.toLowerCase()]);
+    });

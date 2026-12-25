@@ -79,7 +79,7 @@ describe("rankCopies", () => {
             track("soundtrack", {
                 artist: "Various Artists",
                 title: "Theme",
-                isrc: SONG.isrc,
+                isrc: "fr-z11-98-00010",
             }),
         ]);
         expect(copies).toEqual(["soundtrack"]);

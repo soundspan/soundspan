@@ -43,21 +43,16 @@ function toDiscoverRow(song: TrendingSong): DiscoverRow {
 
 /**
  * Songs of the chart. A song plays from the library, a linked server or a
- * streaming service, and the ones after it follow. Streaming copies are looked
- * up for the songs on display once they come near the viewport.
+ * streaming service, and the ones after it follow, also those that the short
+ * list does not show. Streaming copies are looked up near the viewport.
  */
 export function TrendingSongs({ songs }: { songs: TrendingSong[] }) {
     const router = useRouter();
     const { playTracks } = useAudioControls();
     const { ref, isNear } = useNearViewport<HTMLDivElement>(true);
     const [isExpanded, setIsExpanded] = useState(false);
-    const rows = useMemo(
-        () =>
-            songs
-                .slice(0, isExpanded ? songs.length : COLLAPSED_COUNT)
-                .map(toDiscoverRow),
-        [songs, isExpanded],
-    );
+    const rows = useMemo(() => songs.map(toDiscoverRow), [songs]);
+    const shown = isExpanded ? rows : rows.slice(0, COLLAPSED_COUNT);
     const matchOf = useStreamingMatches(isNear ? rows : NO_ROWS);
 
     const activate = (
@@ -83,7 +78,7 @@ export function TrendingSongs({ songs }: { songs: TrendingSong[] }) {
     return (
         <div ref={ref}>
             <div className="grid grid-cols-1 gap-x-4 md:grid-cols-2 xl:grid-cols-3">
-                {rows.map(({ track, key }, index) => (
+                {shown.map(({ track, key }, index) => (
                     <DiscoverTrackRow
                         key={key}
                         track={track}
