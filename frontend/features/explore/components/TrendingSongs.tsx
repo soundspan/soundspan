@@ -1,11 +1,8 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import {
-    CarouselItem,
-    HorizontalCarousel,
-} from "@/components/ui/HorizontalCarousel";
+import { Button } from "@/components/ui/Button";
 import { DiscoverTrackRow } from "@/features/search/components/DiscoverTrackRow";
 import {
     discoverArtistHref,
@@ -20,8 +17,10 @@ import type { DiscoverResult } from "@/features/search/types";
 import { useNearViewport } from "@/hooks/useNearViewport";
 import type { TrendingSong } from "@/lib/api/recommendations";
 import { useAudioControls } from "@/lib/audio-controls-context";
+import type { SearchProviderMatch } from "@/lib/searchMatchStore";
 
-const ROWS_PER_COLUMN = 4;
+/** Three rows of three songs on a wide screen. */
+const COLLAPSED_COUNT = 9;
 const NO_ROWS: DiscoverRow[] = [];
 
 function toDiscoverRow(song: TrendingSong): DiscoverRow {
@@ -42,39 +41,39 @@ function toDiscoverRow(song: TrendingSong): DiscoverRow {
     };
 }
 
-function toColumns(rows: DiscoverRow[]): DiscoverRow[][] {
-    const count = Math.ceil(rows.length / ROWS_PER_COLUMN);
-    return Array.from({ length: count }, (_, column) =>
-        rows.slice(column * ROWS_PER_COLUMN, (column + 1) * ROWS_PER_COLUMN),
-    );
-}
-
 /**
- * Songs of the chart in columns that scroll sideways. A song plays from the
- * library, a linked server or a streaming service, and the ones after it follow.
- * Streaming copies are looked up when the row comes near the viewport.
+ * Songs of the chart. A song plays from the library, a linked server or a
+ * streaming service, and the ones after it follow. Streaming copies are looked
+ * up for the songs on display once they come near the viewport.
  */
 export function TrendingSongs({ songs }: { songs: TrendingSong[] }) {
     const router = useRouter();
     const { playTracks } = useAudioControls();
     const { ref, isNear } = useNearViewport<HTMLDivElement>(true);
-    const rows = useMemo(() => songs.map(toDiscoverRow), [songs]);
+    const [isExpanded, setIsExpanded] = useState(false);
+    const rows = useMemo(
+        () =>
+            songs
+                .slice(0, isExpanded ? songs.length : COLLAPSED_COUNT)
+                .map(toDiscoverRow),
+        [songs, isExpanded],
+    );
     const matchOf = useStreamingMatches(isNear ? rows : NO_ROWS);
 
-    const activate = (track: DiscoverResult, rowKey: string) => {
-        const playable = rows.filter((row) =>
-            isPlayableRow(row.track, matchOf(row.track, row.key)),
-        );
-        const start = playable.findIndex(({ key }) => key === rowKey);
-        if (start >= 0) {
-            const queue = playable.map((row) =>
-                toDiscoverPlaybackTrack(
-                    row.track,
-                    row.key,
-                    matchOf(row.track, row.key),
-                ),
-            );
-            playTracks(queue, start);
+    const activate = (
+        track: DiscoverResult,
+        rowKey: string,
+        match: SearchProviderMatch | null,
+    ) => {
+        if (isPlayableRow(track, match)) {
+            const start = rows.findIndex(({ key }) => key === rowKey);
+            const queue = rows.slice(start).flatMap((row) => {
+                const copy = matchOf(row.track, row.key);
+                return isPlayableRow(row.track, copy)
+                    ? [toDiscoverPlaybackTrack(row.track, row.key, copy)]
+                    : [];
+            });
+            playTracks(queue, 0);
             return;
         }
         const artistHref = discoverArtistHref(track);
@@ -83,25 +82,28 @@ export function TrendingSongs({ songs }: { songs: TrendingSong[] }) {
 
     return (
         <div ref={ref}>
-            <HorizontalCarousel>
-                {toColumns(rows).map((column, columnIndex) => (
-                    <CarouselItem
-                        key={column[0].key}
-                        className="w-[85%] sm:w-[340px] md:w-[360px] lg:w-[380px]"
-                    >
-                        {column.map(({ track, key }, index) => (
-                            <DiscoverTrackRow
-                                key={key}
-                                track={track}
-                                rowKey={key}
-                                index={columnIndex * ROWS_PER_COLUMN + index}
-                                match={matchOf(track, key)}
-                                onActivate={activate}
-                            />
-                        ))}
-                    </CarouselItem>
+            <div className="grid grid-cols-1 gap-x-4 md:grid-cols-2 xl:grid-cols-3">
+                {rows.map(({ track, key }, index) => (
+                    <DiscoverTrackRow
+                        key={key}
+                        track={track}
+                        rowKey={key}
+                        index={index}
+                        match={matchOf(track, key)}
+                        onActivate={activate}
+                    />
                 ))}
-            </HorizontalCarousel>
+            </div>
+            {songs.length > COLLAPSED_COUNT && (
+                <Button
+                    variant="ghost"
+                    className="mt-1 text-sm"
+                    aria-expanded={isExpanded}
+                    onClick={() => setIsExpanded((current) => !current)}
+                >
+                    {isExpanded ? "Show less" : "Show more"}
+                </Button>
+            )}
         </div>
     );
 }

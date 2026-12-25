@@ -27,6 +27,9 @@ const SIMILAR_SHARE = 0.5;
 /** Most songs of one artist. A chart can hold a whole new album. */
 const MAX_PER_ARTIST = 2;
 
+/** A longer gap means another cut, such as an extended mix without a label. */
+export const MAX_LENGTH_GAP_SECONDS = 30;
+
 /** What the chart itself says about a song. */
 export type ChartEntry = Pick<
     ChartSong,

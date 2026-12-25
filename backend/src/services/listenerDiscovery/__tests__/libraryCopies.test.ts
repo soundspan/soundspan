@@ -2,32 +2,33 @@ jest.mock("../../../utils/db", () => ({ prisma: {} }));
 jest.mock("../../listenerTaste/tasteHints", () => ({}));
 jest.mock("../../listenerTaste/tastePreview", () => ({}));
 
-import { plainStart, rankCopies, type WantedSong } from "../libraryCopies";
+import { rankCopies, toComparable, type WantedSong } from "../libraryCopies";
 
+const AIR = "f59c5520-5f46-4d2c-b2c4-822eabf53419";
+const OTHER = "0383dadf-2a4e-4d10-a46a-e9e041da8eb3";
 const SONG: WantedSong = {
     songKey: "air|sexyboy",
     title: "Sexy Boy",
     artistName: "Air",
-    artistMbid: "mbid-air",
+    artistMbid: AIR,
     durationSec: 298,
     isrc: "FRZ119800010",
 };
-type Candidate = Parameters<typeof rankCopies>[1][number];
+type Candidate = Parameters<typeof toComparable>[0];
+type TrackSeed = Partial<Candidate> & { artist?: string; mbid?: string };
 const track = (
     id: string,
-    {
-        artist = "air",
-        ...overrides
-    }: Partial<Candidate> & { artist?: string } = {},
-): Candidate => ({
-    id,
-    title: "Sexy Boy",
-    duration: 298,
-    isrc: null,
-    origin: "LOCAL",
-    album: { artist: { name: artist, normalizedName: artist, mbid: artist } },
-    ...overrides,
-});
+    { artist = "Air", mbid = "temp-1", ...overrides }: TrackSeed = {},
+) =>
+    toComparable({
+        id,
+        title: "Sexy Boy",
+        duration: 298,
+        isrc: null,
+        origin: "LOCAL",
+        album: { artist: { name: artist, mbid } },
+        ...overrides,
+    });
 
 describe("rankCopies", () => {
     it("prefers local files, then the closest length", () => {
@@ -51,16 +52,49 @@ describe("rankCopies", () => {
         expect(copies).toEqual(["guest", "remaster"]);
     });
 
-    it("finds an artist by MusicBrainz id and a recording by ISRC", () => {
+    it("finds an artist by any form of its MusicBrainz id", () => {
+        const encoded = Buffer.from(AIR).toString("base64url");
         const copies = rankCopies(SONG, [
-            track("other-spelling", { artist: "mbid-air" }),
+            track("tagged", { artist: "AIR [FR]", mbid: AIR.toUpperCase() }),
+            track("peer", {
+                artist: "Air (band)",
+                mbid: `federation:peer:${encoded}`,
+                origin: "FEDERATED",
+            }),
+        ]);
+        expect(copies).toEqual(["tagged", "peer"]);
+    });
+
+    it("accepts a namesake with another id only when the lengths agree", () => {
+        const copies = rankCopies(SONG, [
+            track("old-id", { mbid: OTHER, duration: 299 }),
+            track("namesake", { mbid: OTHER, duration: 310 }),
+            track("unknown-length", { mbid: OTHER, duration: 0 }),
+        ]);
+        expect(copies).toEqual(["old-id"]);
+    });
+
+    it("finds a recording under another artist by ISRC", () => {
+        const copies = rankCopies(SONG, [
             track("soundtrack", {
-                artist: "various artists",
+                artist: "Various Artists",
                 title: "Theme",
                 isrc: SONG.isrc,
             }),
         ]);
-        expect(copies).toEqual(["other-spelling", "soundtrack"]);
+        expect(copies).toEqual(["soundtrack"]);
+    });
+
+    it.each([
+        ["Dont Stop", "Don’t Stop"],
+        ["Heroes", "“Heroes”"],
+        ["Für Elise", "Fur Elise"],
+        ["夜に駆ける", "夜に駆ける"],
+    ])("reads %s and %s as one title", (title, stored) => {
+        const song = { ...SONG, title, isrc: null };
+        expect(rankCopies(song, [track("copy", { title: stored })])).toEqual([
+            "copy",
+        ]);
     });
 
     it("accepts any length while the length of the song is unknown", () => {
@@ -68,16 +102,5 @@ describe("rankCopies", () => {
             track("any", { duration: 420 }),
         ]);
         expect(copies).toEqual(["any"]);
-    });
-});
-
-describe("plainStart", () => {
-    it.each([
-        ["Don’t Stop", "Don"],
-        ["Good Luck, Babe!", "Good Luck"],
-        ["(I Can't Get No) Satisfaction", ""],
-        ["夜に駆ける", ""],
-    ])("reads %s as %s", (title, start) => {
-        expect(plainStart(title)).toBe(start);
     });
 });

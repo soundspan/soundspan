@@ -25,7 +25,7 @@ jest.mock("../../catalogSearch/deezerCatalog", () => ({
 import { fillSongFacts, refreshChart } from "../chartSongs";
 
 const NOW = new Date("2026-05-10T12:00:00Z");
-const LATER = Number.POSITIVE_INFINITY;
+const LATER = Date.now() + 60_000;
 const row = (artist: string, name: string) => ({
     name,
     artist: { name: artist },
@@ -61,7 +61,7 @@ describe("refreshChart", () => {
         mockTx.chartSong.findMany.mockResolvedValue([
             stored("Air", "Sexy", facts),
         ]);
-        await expect(refreshChart(NOW)).resolves.toBe(2);
+        await expect(refreshChart(NOW, LATER)).resolves.toBe(2);
         const [{ data }] = mockTx.chartSong.createMany.mock.calls[0];
         expect(data).toEqual([
             expect.objectContaining({ rank: 1, listedAt: NOW, ...facts }),
@@ -78,7 +78,7 @@ describe("refreshChart", () => {
         ["has no song", () => mockChart.mockResolvedValue([])],
     ])("keeps the stored chart when the request %s", async (_name, answer) => {
         answer();
-        await expect(refreshChart(NOW)).rejects.toThrow();
+        await expect(refreshChart(NOW, LATER)).rejects.toThrow();
         expect(mockTx.chartSong.deleteMany).not.toHaveBeenCalled();
     });
 });
@@ -102,6 +102,41 @@ describe("fillSongFacts", () => {
                 coverUrl: "https://covers/1.jpg",
             },
         });
+    });
+
+    it("prefers the closest length and refuses another cut", async () => {
+        mockFindMany.mockResolvedValue([
+            stored("Air", "Sexy Boy", { durationSec: 298 }),
+        ]);
+        const row = (durationSec: number, album: string) => ({
+            ...deezer("Air", "Sexy Boy"),
+            durationSec,
+            album,
+        });
+        mockDeezer.mockResolvedValueOnce([
+            row(420, "Mixes"),
+            row(310, "Edit"),
+            row(299, "Album"),
+        ]);
+        await fillSongFacts(NOW, LATER);
+        expect(mockUpdateMany.mock.calls[0][0].data.album).toBe("Album");
+
+        mockDeezer.mockResolvedValueOnce([row(420, "Mixes")]);
+        await fillSongFacts(NOW, LATER);
+        expect(mockUpdateMany.mock.calls[1][0].data).toEqual({
+            factsCheckedAt: NOW,
+        });
+    });
+
+    it("stops waiting for a provider at the deadline", async () => {
+        mockFindMany.mockResolvedValue([stored("Air", "Sexy Boy")]);
+        mockDeezer.mockReturnValue(new Promise(() => {}));
+        await expect(fillSongFacts(NOW, Date.now() + 30)).resolves.toBe(0);
+        expect(mockUpdateMany).not.toHaveBeenCalled();
+
+        mockChart.mockReturnValue(new Promise(() => {}));
+        await expect(refreshChart(NOW, Date.now() + 30)).rejects.toThrow();
+        expect(mockTx.chartSong.deleteMany).not.toHaveBeenCalled();
     });
 
     it("searches without labels and remembers a miss", async () => {

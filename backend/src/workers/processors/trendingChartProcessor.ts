@@ -16,19 +16,18 @@ const CLAIM_TTL_MS = 10 * 60 * 1000;
 async function updateChart(): Promise<void> {
     const now = new Date();
     const deadlineMs = now.getTime() + RUN_BUDGET_MS;
-    try {
-        await refreshChart(now);
-    } catch (error) {
-        // The stored songs can still lack covers.
-        log.warn("Could not refresh the chart", { error });
-    }
+    const [refresh] = await Promise.allSettled([refreshChart(now, deadlineMs)]);
+    // The stored songs can still lack covers when the chart cannot be read.
     const filled = await fillSongFacts(now, deadlineMs);
-    log.info("Trending chart updated", { filled });
+    log.info("Chart songs looked up", { filled });
+    if (refresh.status === "rejected") throw refresh.reason;
 }
 
 /** Update the stored chart. Returns false when the job had nothing to do. */
 export async function processTrendingChart(): Promise<boolean> {
     if (!config.features.discovery) return false;
+    // An admin can add the key while the worker runs.
+    await lastFmService.refreshApiKey();
     if (!(await lastFmService.isConfigured())) return false;
     const claim = await runWithSchedulerClaim(
         "scheduler-claim:trending-chart",

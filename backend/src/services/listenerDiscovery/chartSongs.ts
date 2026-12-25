@@ -5,6 +5,7 @@
 import type { ChartSong } from "@prisma/client";
 import { prisma } from "../../utils/db";
 import { logger } from "../../utils/logger";
+import { withinBudget } from "../../utils/withTimeout";
 import { findDeezerSong } from "../catalogSearch/deezerCatalog";
 import type { CatalogSong } from "../catalogSearch/types";
 import { lastFmService } from "../lastfm";
@@ -12,7 +13,12 @@ import { artistKey } from "../listenerTaste/tasteProfilePolicy";
 import { compareTitles } from "../matchTitles";
 import { searchNamesOf } from "../recordingTitleMatch";
 import { addDays } from "./releasePolicy";
-import { parseChart, withGuestCredit, type ChartEntry } from "./trendingPolicy";
+import {
+    MAX_LENGTH_GAP_SECONDS,
+    parseChart,
+    withGuestCredit,
+    type ChartEntry,
+} from "./trendingPolicy";
 
 const log = logger.child("ChartSongs");
 /** Songs read from the chart. */
@@ -49,9 +55,16 @@ function mergeFacts(
     };
 }
 
-/** Replace the stored chart. A failed request keeps it. */
-export async function refreshChart(now: Date): Promise<number> {
-    const entries = parseChart(await lastFmService.getChartTracks(CHART_SIZE));
+/** Replace the stored chart. A failed or late request keeps it. */
+export async function refreshChart(
+    now: Date,
+    deadlineMs: number,
+): Promise<number> {
+    const rows = await withinBudget(
+        () => lastFmService.getChartTracks(CHART_SIZE),
+        deadlineMs,
+    );
+    const entries = parseChart(rows);
     if (entries.length === 0) throw new Error("The chart has no usable song");
     await prisma.$transaction(async (tx) => {
         const stored = await tx.chartSong.findMany();
@@ -66,22 +79,41 @@ export async function refreshChart(now: Date): Promise<number> {
     return entries.length;
 }
 
-/** Pick the row that is the same version of the song by the same artist. */
+/**
+ * Pick the row that is the same version of the song by the same artist, and
+ * closest in length. A row with a clearly different length is another cut.
+ */
 function pickSong(
     song: ChartSong,
     rows: readonly CatalogSong[],
 ): CatalogSong | undefined {
     const artist = artistKey(song.artistName);
-    return rows.find(
-        (row) =>
-            artistKey(row.artist) === artist &&
-            compareTitles(song.title, withGuestCredit(row.title)).isSame,
-    );
+    const gapOf = ({ durationSec }: CatalogSong): number =>
+        song.durationSec && durationSec
+            ? Math.abs(song.durationSec - durationSec)
+            : 0;
+    return rows
+        .filter(
+            (row) =>
+                artistKey(row.artist) === artist &&
+                gapOf(row) <= MAX_LENGTH_GAP_SECONDS &&
+                compareTitles(song.title, withGuestCredit(row.title)).isSame,
+        )
+        .sort((left, right) => gapOf(left) - gapOf(right))[0];
 }
 
-async function lookUpFacts(song: ChartSong, now: Date): Promise<void> {
+async function lookUpFacts(
+    song: ChartSong,
+    now: Date,
+    deadlineMs: number,
+): Promise<void> {
     const [name] = searchNamesOf(song.title);
-    const found = pickSong(song, await findDeezerSong(song.artistName, name));
+    // The provider can ask to wait for longer than the job may take.
+    const rows = await withinBudget(
+        () => findDeezerSong(song.artistName, name),
+        deadlineMs,
+    );
+    const found = pickSong(song, rows);
     await prisma.chartSong.updateMany({
         where: { songKey: song.songKey },
         data: {
@@ -118,7 +150,7 @@ export async function fillSongFacts(
     for (const song of due) {
         if (failed >= MAX_FAILURES || Date.now() >= deadlineMs) break;
         try {
-            await lookUpFacts(song, now);
+            await lookUpFacts(song, now, deadlineMs);
             filled += 1;
         } catch (error) {
             failed += 1;

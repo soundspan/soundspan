@@ -3,13 +3,20 @@
  * reads stored rows only.
  */
 import type { ChartSong, Prisma } from "@prisma/client";
-import { songTitleKey } from "@soundspan/media-metadata-contract";
+import {
+    foldText,
+    readSongTitle,
+    songTitleKey,
+} from "@soundspan/media-metadata-contract";
 import { prisma } from "../../utils/db";
+import { decodeFederationIdentity } from "../../utils/federationDedup";
+import { isRealArtistMbid } from "../../utils/musicIds";
 import { buildTrackPreferenceScoreMapForUser } from "../libraryTrackPreferences";
 import { selectableTrackWhere } from "../listenerTaste/tasteHints";
 import { loadPlayableTracks } from "../listenerTaste/tastePreview";
 import { artistKey } from "../listenerTaste/tasteProfilePolicy";
-import { withGuestCredit } from "./trendingPolicy";
+import { encodeForPeers, inBothCases } from "./libraryIdentity";
+import { MAX_LENGTH_GAP_SECONDS, withGuestCredit } from "./trendingPolicy";
 
 /** The facts that identify a song. */
 export type WantedSong = Pick<
@@ -31,9 +38,10 @@ export interface LibraryCopy {
 }
 
 /** Most tracks compared per page load. */
-const MAX_CANDIDATES = 5_000;
-/** A longer gap means another cut, such as an extended mix without a label. */
-const MAX_LENGTH_GAP_SECONDS = 30;
+const MAX_CANDIDATES = 20_000;
+
+/** Lengths that agree this closely are the same recording. */
+const SAME_LENGTH_SECONDS = 3;
 
 const candidateSelect = {
     id: true,
@@ -43,100 +51,118 @@ const candidateSelect = {
     origin: true,
     album: {
         select: {
-            artist: {
-                select: { name: true, normalizedName: true, mbid: true },
-            },
+            artist: { select: { name: true, mbid: true } },
         },
     },
 } satisfies Prisma.TrackSelect;
 
 type Candidate = Prisma.TrackGetPayload<{ select: typeof candidateSelect }>;
 
-/**
- * The start of a title up to the first sign that can be written in another way,
- * such as an apostrophe or an accent. It narrows the query, not the match.
- */
-export function plainStart(title: string): string {
-    return /^[a-z0-9 ]*/i.exec(title.trim())?.[0].trim() ?? "";
-}
-
-function titleFilter(songs: readonly WantedSong[]): Prisma.TrackWhereInput {
-    const starts = [...new Set(songs.map(({ title }) => plainStart(title)))];
-    // A title without a plain start can only be compared after the query.
-    if (starts.includes("")) return {};
-    return {
-        OR: starts.map((start) => ({
-            title: { startsWith: start, mode: "insensitive" },
-        })),
-    };
+/** Artists that a song can be filed under, whatever id their row carries. */
+async function findArtistIds(songs: readonly WantedSong[]): Promise<string[]> {
+    const names = songs.flatMap((song) => artistKey(song.artistName) ?? []);
+    const mbids = songs.flatMap(({ artistMbid }) => artistMbid ?? []);
+    const rows = await prisma.artist.findMany({
+        where: {
+            OR: [
+                { normalizedName: { in: names } },
+                { mbid: { in: inBothCases(mbids) } },
+                { mbid: { in: await encodeForPeers(mbids) } },
+            ],
+        },
+        select: { id: true },
+    });
+    return rows.map(({ id }) => id);
 }
 
 async function findCandidates(
     songs: readonly WantedSong[],
 ): Promise<Candidate[]> {
-    const artists = await prisma.artist.findMany({
-        where: {
-            OR: [
-                {
-                    normalizedName: {
-                        in: songs.flatMap((s) => artistKey(s.artistName) ?? []),
-                    },
-                },
-                { mbid: { in: songs.flatMap((s) => s.artistMbid ?? []) } },
-            ],
-        },
-        select: { id: true },
-    });
-    const byArtist = prisma.track.findMany({
-        where: {
-            album: { artistId: { in: artists.map(({ id }) => id) } },
-            ...titleFilter(songs),
-        },
-        select: candidateSelect,
-        orderBy: { id: "asc" },
-        take: MAX_CANDIDATES,
-    });
+    const find = (where: Prisma.TrackWhereInput) =>
+        prisma.track.findMany({
+            where,
+            select: candidateSelect,
+            orderBy: { id: "asc" },
+            take: MAX_CANDIDATES,
+        });
+    const artistIds = await findArtistIds(songs);
     // The same recording can be filed under another artist, as on a soundtrack.
-    const byIsrc = prisma.track.findMany({
-        where: { isrc: { in: songs.flatMap(({ isrc }) => isrc ?? []) } },
-        select: candidateSelect,
-        orderBy: { id: "asc" },
-        take: MAX_CANDIDATES,
-    });
-    return (await Promise.all([byArtist, byIsrc])).flat();
+    const isrcs = songs.flatMap(({ isrc }) => isrc ?? []);
+    const found = await Promise.all([
+        find({ album: { artistId: { in: artistIds } } }),
+        find({ isrc: { in: isrcs } }),
+    ]);
+    return found.flat();
 }
 
-function lengthGap(song: WantedSong, { duration }: Candidate): number {
-    if (!song.durationSec || duration <= 0) return 0;
+/** A candidate with its folded title, which is slow to compute per pair. */
+type Comparable = Candidate & { foldedTitle: string };
+
+/** Prepare a library track for {@link rankCopies}. */
+export const toComparable = (candidate: Candidate): Comparable => ({
+    ...candidate,
+    foldedTitle: foldText(candidate.title),
+});
+
+const titleKey = (title: string): string =>
+    songTitleKey(withGuestCredit(title));
+
+/** Seconds between two lengths, or null when one is unknown. */
+function lengthGap(song: WantedSong, { duration }: Candidate): number | null {
+    if (!song.durationSec || duration <= 0) return null;
     return Math.abs(song.durationSec - duration);
 }
 
-function isCopy(song: WantedSong, candidate: Candidate): boolean {
-    if (song.isrc && candidate.isrc === song.isrc) return true;
-    const { artist } = candidate.album;
-    const isArtist =
-        artist.normalizedName === artistKey(song.artistName) ||
-        (song.artistMbid !== null && artist.mbid === song.artistMbid);
+/**
+ * Tell whether the song and the track have the same artist. The chart can name
+ * an old MusicBrainz id, and two artists can share a name. A name with another
+ * id counts only when the lengths agree too.
+ */
+function isSameArtist(song: WantedSong, candidate: Candidate): boolean {
+    const { name, mbid } = candidate.album.artist;
+    const id = decodeFederationIdentity(mbid).toLowerCase();
+    if (id === song.artistMbid) return true;
+    if (artistKey(name) !== artistKey(song.artistName)) return false;
+    if (song.artistMbid === null || !isRealArtistMbid(id)) return true;
+    const gap = lengthGap(song, candidate);
+    return gap !== null && gap <= SAME_LENGTH_SECONDS;
+}
+
+/**
+ * Tell whether the track is the song in the same version. Every edition of a
+ * song contains its plain name, so that quick check comes first.
+ */
+function isSameSong(
+    song: WantedSong,
+    plainName: string,
+    candidate: Comparable,
+): boolean {
     return (
-        isArtist &&
-        lengthGap(song, candidate) <= MAX_LENGTH_GAP_SECONDS &&
-        songTitleKey(withGuestCredit(candidate.title)) ===
-            songTitleKey(song.title)
+        candidate.foldedTitle.includes(plainName) &&
+        (lengthGap(song, candidate) ?? 0) <= MAX_LENGTH_GAP_SECONDS &&
+        titleKey(candidate.title) === titleKey(song.title) &&
+        isSameArtist(song, candidate)
     );
 }
 
 /** Ids of every copy of a song: local files first, then the closest length. */
 export function rankCopies(
     song: WantedSong,
-    candidates: readonly Candidate[],
+    candidates: readonly Comparable[],
 ): string[] {
+    const plainName = foldText(readSongTitle(song.title).name);
     const isPeer = ({ origin }: Candidate) => Number(origin !== "LOCAL");
+    const gapOf = (candidate: Candidate) => lengthGap(song, candidate) ?? 0;
     const ids = candidates
-        .filter((candidate) => isCopy(song, candidate))
+        .filter(
+            (candidate) =>
+                (song.isrc !== null && candidate.isrc === song.isrc) ||
+                isSameSong(song, plainName, candidate),
+        )
         .sort(
             (left, right) =>
                 isPeer(left) - isPeer(right) ||
-                lengthGap(song, left) - lengthGap(song, right) ||
+                gapOf(left) - gapOf(right) ||
                 left.id.localeCompare(right.id),
         )
         .map(({ id }) => id);
@@ -159,7 +185,7 @@ export async function findLibraryCopies(
     userId: string,
     songs: readonly WantedSong[],
 ): Promise<Map<string, LibraryCopy>> {
-    const candidates = await findCandidates(songs);
+    const candidates = (await findCandidates(songs)).map(toComparable);
     const copies = songs.map((song) => ({
         songKey: song.songKey,
         ids: rankCopies(song, candidates),

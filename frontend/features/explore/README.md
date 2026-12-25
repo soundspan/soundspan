@@ -30,7 +30,7 @@ Start-here guide for `frontend/features/explore`.
 | `components/TidalFeaturedShelvesSection.tsx` | components |
 | `components/TidalMixesSection.tsx` | components |
 | `components/TidalMoodsGenresSection.tsx` | components |
-| `components/TrendingSongs.tsx` | Trending Now: chart songs in columns, with the row and the matching of [search](../search/README.md). Asks streaming services only near the viewport |
+| `components/TrendingSongs.tsx` | Trending Now: chart songs in a grid, with the row and the matching of [search](../search/README.md). Asks streaming services only near the viewport |
 | `components/YtMusicMixesSection.tsx` | components |
 | `genreClassification.ts` | root |
 | `hooks/useExploreData.ts` | hooks |

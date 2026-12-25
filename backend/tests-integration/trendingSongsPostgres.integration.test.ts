@@ -39,14 +39,14 @@ const suite = url && db ? describe : describe.skip;
 const NOW = new Date("2026-05-10T12:00:00Z");
 const DAY_MS = 24 * 60 * 60 * 1000;
 const inDays = (days: number) => new Date(NOW.getTime() + days * DAY_MS);
-const LATER = Number.POSITIVE_INFINITY;
+const LATER = Date.now() + 60 * 60 * 1000;
 
 type Song = [artist: string, title: string];
 const chart = async (songs: Song[], now = NOW) => {
     mockChart.mockResolvedValue(
         songs.map(([artist, name]) => ({ name, artist: { name: artist } })),
     );
-    await refreshChart(now);
+    await refreshChart(now, LATER);
 };
 const list = (userId = "alice", limit = 20, now = NOW) =>
     listTrendingSongs(userId, limit, now);
@@ -118,7 +118,7 @@ function testStorage() {
     it("keeps the chart when a refresh fails and drops it after a week", async () => {
         await chart([["Air", "One"]]);
         mockChart.mockRejectedValue(new Error("down"));
-        await expect(refreshChart(inDays(1))).rejects.toThrow("down");
+        await expect(refreshChart(inDays(1), LATER)).rejects.toThrow("down");
         expect(await titles("alice", 20, inDays(6))).toEqual(["One"]);
         expect(await titles("alice", 20, inDays(8))).toEqual([]);
     });
@@ -200,6 +200,22 @@ function testCopies() {
                 ["Loser", null],
             ]),
         );
+    });
+
+    it("finds the copy of a peer that encodes the artist's id", async () => {
+        const mbid = "f59c5520-5f46-4d2c-b2c4-822eabf53419";
+        config.features.federation = true;
+        await seedPeer("ACTIVE");
+        const encoded = Buffer.from(mbid).toString("base64url");
+        await seedArtist({
+            id: "Air",
+            name: "Spelled Otherwise",
+            mbid: `federation:peer:${encoded}`,
+            peerId: "peer",
+        });
+        await chart([song]);
+        await prisma.chartSong.updateMany({ data: { artistMbid: mbid } });
+        expect((await list())[0].libraryTrack?.id).toBe("Air-0");
     });
 
     it("leaves out a disliked song and keeps others of its artist", async () => {

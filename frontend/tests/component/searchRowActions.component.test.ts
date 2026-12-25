@@ -811,7 +811,7 @@ test("a match never swaps in another version of a song", async () => {
         (row) => row.getAttribute("aria-label"),
     );
     assert.deepEqual(labels, [
-        "Go to Artist",
+        "Versioned Song: go to Artist",
         "Play Versioned Song (Live) by Artist",
     ]);
     unmount();
@@ -864,7 +864,7 @@ test("a song never plays from another artist", async () => {
         }),
     );
     assert.ok(
-        container.querySelector('[aria-label="Go to Nine Inch Nails"]'),
+        container.querySelector('[aria-label$=": go to Nine Inch Nails"]'),
         "the row must not play",
     );
     unmount();

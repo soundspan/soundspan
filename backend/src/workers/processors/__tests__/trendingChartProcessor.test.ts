@@ -1,12 +1,16 @@
 const mockIsConfigured = jest.fn();
 const mockRefresh = jest.fn();
+const mockRefreshKey = jest.fn();
 const mockFill = jest.fn();
 const mockClaim = jest.fn();
 const mockConfig = { features: { discovery: true } };
 
 jest.mock("../../../config", () => ({ config: mockConfig }));
 jest.mock("../../../services/lastfm", () => ({
-    lastFmService: { isConfigured: mockIsConfigured },
+    lastFmService: {
+        isConfigured: mockIsConfigured,
+        refreshApiKey: mockRefreshKey,
+    },
 }));
 jest.mock("../../../services/listenerDiscovery/chartSongs", () => ({
     refreshChart: mockRefresh,
@@ -37,10 +41,17 @@ describe("processTrendingChart", () => {
         expect(deadlineMs - now.getTime()).toBe(5 * 60_000);
     });
 
-    it("still fills facts when the chart cannot be read", async () => {
+    it("still fills facts when the chart cannot be read, and then fails", async () => {
         mockRefresh.mockRejectedValue(new Error("down"));
-        await expect(processTrendingChart()).resolves.toBe(true);
+        await expect(processTrendingChart()).rejects.toThrow("down");
         expect(mockFill).toHaveBeenCalledTimes(1);
+    });
+
+    it("reads the key again, because an admin can add it at any time", async () => {
+        mockIsConfigured.mockImplementation(
+            async () => mockRefreshKey.mock.calls.length > 0,
+        );
+        await expect(processTrendingChart()).resolves.toBe(true);
     });
 
     it("does nothing without a Last.fm key or with discovery off", async () => {

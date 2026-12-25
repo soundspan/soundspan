@@ -172,11 +172,12 @@ test("asks no service before the row comes near the viewport", async () => {
     assert.match(container.textContent ?? "", /Other/);
 });
 
-test("plays the library copy and then every playable song after it", async () => {
+test("plays the clicked song and only the playable songs after it", async () => {
     state.matches.set("Streamed", { source: "tidal", tidalTrackId: 7 });
     const { click } = await render([
-        song("Nowhere"),
+        song("Before", owned("Before")),
         song("Owned", owned("Owned")),
+        song("Nowhere"),
         song("Streamed"),
     ]);
     click("Play Owned by Air");
@@ -194,7 +195,7 @@ test("plays the library copy and then every playable song after it", async () =>
 
 test("opens the artist when no source has the song", async () => {
     const { click } = await render([song("Nowhere")]);
-    click("Go to Air");
+    click("Nowhere: go to Air");
     assert.deepEqual(state.played, []);
     assert.deepEqual(state.routed, ["/artist/Air"]);
 });
@@ -224,14 +225,22 @@ test("offers library actions for library songs only", async () => {
     assert.ok(otherMenu?.extraItemsBefore);
 });
 
-test("splits the songs into columns of four", async () => {
+test("looks up the other songs when the listener asks for more", async () => {
     const { container } = await render(
-        Array.from({ length: 6 }, (_, index) => song(`Song ${index}`)),
+        Array.from({ length: 12 }, (_, index) => song(`Song ${index}`)),
     );
-    const rows = [...container.querySelectorAll("[data-tv-card]")];
-    const columns = new Set(rows.map((row) => row.parentElement));
-    assert.deepEqual(
-        [...columns].map((column) => column?.childElementCount),
-        [4, 2],
-    );
+    const rows = () => container.querySelectorAll("[data-tv-card]").length;
+    const toggle = () =>
+        container.querySelector<HTMLButtonElement>("button[aria-expanded]")!;
+    assert.deepEqual([rows(), state.asked.length], [9, 9]);
+    act(() => toggle().click());
+    assert.deepEqual([rows(), state.asked.length], [12, 12]);
+    assert.equal(toggle().textContent, "Show less");
+    act(() => toggle().click());
+    assert.equal(rows(), 9);
+});
+
+test("needs no button for a short list", async () => {
+    const { container } = await render([song("Only")]);
+    assert.equal(container.querySelector("button[aria-expanded]"), null);
 });

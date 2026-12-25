@@ -88,7 +88,7 @@ export const DiscoverTrackRow = memo(function DiscoverTrackRow({
             aria-label={
                 playable
                     ? `Play ${track.name} by ${track.artist ?? ""}`
-                    : `Go to ${track.artist ?? "artist"}`
+                    : `${track.name}: go to ${track.artist ?? "artist"}`
             }
         >
             <RowCover track={track} playable={playable} />

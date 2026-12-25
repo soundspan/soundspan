@@ -71,10 +71,12 @@ Suggestions need a Last.fm key on the server. They grow while soundspan collects
 Explore shows up to 20 songs that people play on Last.fm right now.
 
 - Songs of artists you play or like, or of similar artists, come first. Their order changes every day. The other songs follow in chart order.
+- Before you have a listening history, the row follows your [listening preferences](#listening-preferences). Without those, it follows the artists with the most songs in the library.
 - Select a song to play it. The songs after it follow.
 - A song in the library plays from there. Next come linked servers, and then TIDAL or YouTube Music in the order that the admin set. If no source has the song, selecting it opens the artist.
 - Songs you dislike are left out. So are artists you mostly dislike, and artists you hid with `Not interested` in Recommended For You.
 - One artist can have two songs in the row.
+- Select `Show more` to see the whole selection.
 
 The row needs a Last.fm key on the server. The server reads the chart every six hours, so the row can take that long to appear after an admin adds the key.
 
