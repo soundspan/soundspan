@@ -196,7 +196,7 @@ Search looks for songs, artists and albums outside the library in up to four cat
 - The admin setting **Playback Sources** decides which service plays a song that both TIDAL and YouTube Music have.
 - A song that only Deezer or Last.fm found is matched to TIDAL and YouTube Music by artist, title, length and ISRC when it appears on screen. A song that only your second streaming service listed is matched to the first one in the same way.
 
-Opening, downloading or requesting an album from another catalog needs its MusicBrainz release group. soundspan looks it up on the click, and accepts only a match of both artist and title that leaves no doubt. Edition labels such as `(Deluxe Edition)` are ignored. MusicBrainz allows one request per second, so a lookup can take a few seconds. API clients can use `GET /api/metadata/album-match`.
+Opening, downloading or requesting an album from another catalog needs its MusicBrainz release group. soundspan looks it up on the click, and accepts only a match of both artist and title that leaves no doubt. An album with exactly the same title comes first. Only when there is none, edition labels such as `(Deluxe Edition)` are ignored. MusicBrainz allows one request per second, so a lookup can take a few seconds. API clients can use `GET /api/metadata/album-match`, and send the full title with its edition label.
 
 API clients can read one catalog at a time with `GET /api/search/catalog/{provider}`. `GET /api/search/discover` returns Last.fm and podcast results in one reply.
 

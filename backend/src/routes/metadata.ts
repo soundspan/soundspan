@@ -36,7 +36,9 @@ router.use(requireAuth);
  *     summary: Match an album from another catalog to its MusicBrainz release group
  *     description: >-
  *       Returns a match only when the artist and the title fit one release
- *       group without doubt. Edition labels in the title are ignored.
+ *       group without doubt. Send the full title with its edition label. A
+ *       group with exactly that title comes first. Only when there is none,
+ *       edition labels are ignored.
  *     tags: [Metadata]
  *     security: [{ bearerAuth: [] }, { apiKeyAuth: [] }]
  *     parameters:
