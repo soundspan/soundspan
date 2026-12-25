@@ -50,6 +50,17 @@ WARNING: Do not feed the hints to Discover Weekly or to any other path that can 
 
 Reading a shelf never contacts a provider. The worker job in `backend/src/workers/processors/listenerSuggestionsProcessor.ts` runs every six hours for listeners who played something in the last 30 days. It refreshes similar artists, draws the shelf and looks up pictures, for at most ten minutes. Only the picture route looks up a picture that is still missing.
 
+## New releases
+
+New Releases For You and Release Radar share the modules in `backend/src/services/listenerDiscovery/`:
+
+- `recentReleases.ts` asks MusicBrainz for the releases of up to 25 artists in one query and stores them in `RecentRelease` for all listeners. Only the worker calls it.
+- `newReleases.ts` personalizes the stored releases when a page loads. `releaseArtists.ts` maps the taste profile to MusicBrainz ids, `ownedReleases.ts` removes what the library has, and `releasePolicy.ts` holds the pure rules.
+- `releaseRadar.ts` joins them with the Lidarr calendar. Lidarr gets eight seconds, and the radar goes on without it.
+- `releaseLookupJobs.ts` queues the lookups. A visit queues one when the listener's artists have no lookup of the last two days.
+
+`backend/src/workers/processors/releaseLookupProcessor.ts` runs one lookup. It stops at the first failed query, because MusicBrainz answers every client with an error while it is busy. The next job continues with the artists that waited longest.
+
 ## Personal station
 
 `backend/src/services/personalStation/personalStation.ts` serves the next batch. `stationPool.ts` coordinates the reads in `stationLibrary.ts`, `stationProviders.ts`, `stationHistory.ts`, `stationDislikes.ts` and `recordingLinks.ts`. `stationRanker.ts`, `stationBaseline.ts`, `stationCandidates.ts` and `recordingIdentity.ts` are pure. [The design](../../../docs/designs/personal-station.md) lists the pool, the ranking, the relaxation order and the rollout thresholds.

@@ -26,6 +26,7 @@ Start-here index for domain modules under `frontend/features`.
 | `library-health` | `frontend/features/library-health/README.md` | `frontend/app/admin/page.tsx`                                                                                             |
 | `listening-preferences` | `frontend/features/listening-preferences/README.md` | `frontend/app/listening-preferences/page.tsx`<br>`frontend/app/page.tsx` |
 | `podcast`   | `frontend/features/podcast/README.md`   | `frontend/app/podcasts/page.tsx`                                                                                               |
+| `releases`  | `frontend/features/releases/README.md`  | `frontend/app/releases/page.tsx`<br>`frontend/app/explore/page.tsx`                                                            |
 | `requests`  | `frontend/features/requests/README.md`  | `frontend/app/requests/page.tsx`                                                                                               |
 | `search`    | `frontend/features/search/README.md`    | `frontend/app/playlists/page.tsx`<br>`frontend/app/search/page.tsx`                                                            |
 | `social`    | `frontend/features/social/README.md`    | `frontend/app/page.tsx`<br>`frontend/app/peer-playlists/[peerId]/[remoteId]/page.tsx`                                          |

@@ -557,6 +557,7 @@ Budget the sum of per-process limits across all replicas, including rollout over
 | `album-download`       | backend-worker | Durable Bull queue with two attempts and exponential backoff. One processor per worker plus a renewable Redis claim serializes provider dispatch across replicas; claim contention is re-enqueued with a delay. |
 | `song-download`        | backend-worker | Durable Bull queue for `song-download` and `song-save` jobs. Two attempts with exponential backoff, one job at a time per worker, and at most one job start every three seconds. A refusal that a retry cannot fix ends after one attempt. |
 | `scrobble-forwarding`  | backend-worker | Durable, per-user-rate-limited Bull queue for Last.fm and ListenBrainz. Four processors consume secret-free jobs with three bounded attempts; invalid credentials disable only the exact connection that failed. |
+| `release-lookup`       | backend-worker | Durable Bull queue with one job per listener, queued every six hours for active listeners and by a visit that finds no recent lookup. One attempt, one job at a time per worker, five minutes per job. Several workers can store the same releases safely. |
 
 Scheduled and serialized worker operations share
 `utils/schedulerClaim.ts`. The primitive acquires Redis `NX`/expiry leases with
