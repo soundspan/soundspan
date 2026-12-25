@@ -12,6 +12,8 @@ const log = logger.child("ReleaseLookupJobs");
 const REQUEST_PAUSE_SECONDS = 2 * 60;
 /** A page does not wait longer for Redis. */
 const REQUEST_BUDGET_MS = 500;
+/** Other scheduled jobs wait for this one. */
+const SCHEDULE_BUDGET_MS = 30_000;
 
 /** Bull name of a lookup for one listener. */
 export const RELEASE_LOOKUP_JOB_NAME = "release-lookup";
@@ -58,15 +60,14 @@ export async function queueReleaseLookups(
 ): Promise<number> {
     await pruneReleases(now);
     const listeners = await loadActiveListeners(now);
-    await releaseLookupQueue.addBulk(
-        listeners.map((userId) => ({
-            name: RELEASE_LOOKUP_JOB_NAME,
-            data: { userId },
-            opts: {
-                jobId: `release-lookup:scheduled:${userId}`,
-                priority: 10,
-            },
-        })),
+    const jobs = listeners.map((userId) => ({
+        name: RELEASE_LOOKUP_JOB_NAME,
+        data: { userId },
+        opts: { jobId: `release-lookup:scheduled:${userId}`, priority: 10 },
+    }));
+    await withinBudget(
+        () => releaseLookupQueue.addBulk(jobs),
+        Date.now() + SCHEDULE_BUDGET_MS,
     );
     return listeners.length;
 }

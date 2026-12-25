@@ -10,11 +10,18 @@ export function parseReleaseDay(releaseDate: string): Date {
     return new Date(year, month - 1, day);
 }
 
-/** Say what a release is and when it came out, such as `EP • 3 days ago`. */
+/**
+ * Say what a release is and when it came out, such as `EP • 3 days ago`. The
+ * server counts days in UTC, so a release can be out while the listener's own
+ * calendar still shows the day before.
+ */
 export function describeRelease({
     type,
     releaseDate,
-}: Pick<ReleaseItem, "type" | "releaseDate">): string {
-    const day = formatRelativeDate(parseReleaseDay(releaseDate));
+    status,
+}: Pick<ReleaseItem, "type" | "releaseDate" | "status">): string {
+    const date = parseReleaseDay(releaseDate);
+    const isAhead = status !== "upcoming" && date > new Date();
+    const day = formatRelativeDate(isAhead ? new Date() : date);
     return type ? `${type} • ${day}` : day;
 }

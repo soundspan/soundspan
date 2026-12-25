@@ -63,6 +63,19 @@ describe("requestReleaseLookup", () => {
 describe("queueReleaseLookups", () => {
     beforeEach(() => jest.resetAllMocks());
 
+    it("fails instead of holding up other jobs when Redis hangs", async () => {
+        mockGroupBy.mockResolvedValue([{ userId: "alice" }]);
+        mockAddBulk.mockReturnValue(new Promise(() => undefined));
+        jest.useFakeTimers();
+        try {
+            const queued = expect(queueReleaseLookups()).rejects.toThrow();
+            await jest.advanceTimersByTimeAsync(30_000);
+            await queued;
+        } finally {
+            jest.useRealTimers();
+        }
+    });
+
     it("prunes first and then queues the active listeners behind visits", async () => {
         const now = new Date("2026-05-10T12:00:00Z");
         mockGroupBy.mockResolvedValue([{ userId: "alice" }, { userId: "bob" }]);

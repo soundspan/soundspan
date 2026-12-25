@@ -1,9 +1,6 @@
 /** Tells which releases the library has, whatever id its album row carries. */
 import type { Prisma } from "@prisma/client";
-import {
-    normalizeAlbumTitle,
-    stripAlbumEdition,
-} from "../../utils/artistNormalization";
+import { normalizeAlbumTitle } from "../../utils/artistNormalization";
 import { prisma } from "../../utils/db";
 import {
     LIBRARY_SURFACE_ALBUM_LOCATIONS,
@@ -11,6 +8,7 @@ import {
 } from "../../utils/librarySorting";
 import { decodeFederationIdentity } from "../../utils/federationDedup";
 import { isRealArtistMbid, isValidMbid } from "../../utils/musicIds";
+import { stripDelimitedSegments } from "../../utils/stripDelimitedSegments";
 import { artistKey } from "../listenerTaste/tasteProfilePolicy";
 
 /** The identity of a release. */
@@ -35,8 +33,32 @@ const HAS_SYNTHETIC_ID = {
     })),
 } satisfies Prisma.AlbumWhereInput;
 
-const titleKey = (title: string): string =>
-    normalizeAlbumTitle(stripAlbumEdition(title));
+/** Words that name another package of the same recording. */
+const EDITION =
+    /\b(?:deluxe|expanded|anniversary|bonus|special|limited|collector'?s?|platinum|remaster(?:ed)?|edition|explicit|clean)\b/i;
+/** Words that name another recording, also inside an edition. */
+const OTHER_RECORDING =
+    /\b(?:live|acoustic|unplugged|instrumental|demos?|remix(?:es|ed)?)\b/i;
+
+const isEdition = (segment: string): boolean =>
+    EDITION.test(segment) && !OTHER_RECORDING.test(segment);
+
+/**
+ * Compare titles without a named edition. A new recording, such as a live album
+ * or `Fearless (Taylor's Version)`, is another release.
+ */
+function titleKey(title: string): string {
+    const withoutParentheses = stripDelimitedSegments(
+        title,
+        "(",
+        ")",
+        isEdition,
+        " ",
+    );
+    return normalizeAlbumTitle(
+        stripDelimitedSegments(withoutParentheses, "[", "]", isEdition, " "),
+    ).replace(/\s+/g, " ");
+}
 
 type AlbumRow = {
     rgMbid: string;

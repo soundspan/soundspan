@@ -15,7 +15,7 @@ test("names the day in the listener's calendar at any hour", () => {
     for (const hours of [0, 12, 23]) {
         setClock(hours);
         const day = (releaseDate: string) =>
-            describeRelease({ type: null, releaseDate });
+            describeRelease({ type: null, releaseDate, status: "upcoming" });
         assert.equal(day("2026-05-10"), "Today");
         assert.equal(day("2026-05-09"), "Yesterday");
         assert.equal(day("2026-05-07"), "3 days ago");
@@ -43,6 +43,7 @@ test("counts calendar days when the clock changes", () => {
             const text = (date: Date) =>
                 describeRelease({
                     type: null,
+                    status: "upcoming",
                     releaseDate: [
                         date.getFullYear(),
                         String(date.getMonth() + 1).padStart(2, "0"),
@@ -63,7 +64,25 @@ test("counts calendar days when the clock changes", () => {
 test("puts the type before the day", () => {
     setClock(12);
     assert.equal(
-        describeRelease({ type: "EP", releaseDate: "2026-05-09" }),
+        describeRelease({
+            type: "EP",
+            releaseDate: "2026-05-09",
+            status: "released",
+        }),
         "EP • Yesterday",
+    );
+});
+
+test("never calls a release that is out a coming one", () => {
+    // Evening in New York is the next day in UTC.
+    setClock(20);
+    const release = { type: "EP", releaseDate: "2026-05-11" };
+    assert.equal(
+        describeRelease({ ...release, status: "released" }),
+        "EP • Today",
+    );
+    assert.equal(
+        describeRelease({ ...release, status: "upcoming" }),
+        "EP • Tomorrow",
     );
 });
