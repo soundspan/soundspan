@@ -2,10 +2,7 @@ import axios, { AxiosInstance } from "axios";
 import { logger } from "../utils/logger";
 import { redisClient } from "../utils/redis";
 import { rateLimiter } from "./rateLimiter";
-import {
-    normalizeFullwidth,
-    normalizeQuotes,
-} from "../utils/stringNormalization";
+import { normalizeForSearch } from "../utils/musicSearchName";
 import { BRAND_USER_AGENT } from "../config/brand";
 import { isValidMbid } from "../utils/musicIds";
 import { asPlainObject, isPlainObject } from "../utils/plainObject";
@@ -550,27 +547,8 @@ class MusicBrainzService {
         return str.replace(/([+\-&|!(){}[\]^"~*?:\\/])/g, "\\$1");
     }
 
-    /**
-     * Normalize album/artist names for better matching
-     * Removes common suffixes and cleans up the string
-     */
-    private normalizeForSearch(str: string): string {
-        const normalizedInput = normalizeFullwidth(normalizeQuotes(str));
-
-        return (
-            normalizedInput
-                .replace(/\s*\([^)]*\)\s*/g, " ") // Remove parenthetical content
-                .replace(/\s*\[[^\]]*\]\s*/g, " ") // Remove bracketed content
-                // Remove "- YEAR Remaster", "- Remastered YEAR", "- Deluxe Edition", etc.
-                .replace(
-                    /\s*-\s*(\d{4}\s+)?(deluxe|remastered|remaster|edition|version|expanded|bonus|explicit|clean|single|radio edit|remix|acoustic|live|mono|stereo)(\s+\d{4})?\s*(edition|version|mix)?\s*/gi,
-                    " ",
-                )
-                // Also catch standalone year suffixes like "- 2011"
-                .replace(/\s*-\s*\d{4}\s*$/gi, " ")
-                .replace(/\s+/g, " ")
-                .trim()
-        );
+    private normalizeForSearch(name: string): string {
+        return normalizeForSearch(name);
     }
 
     /**
