@@ -303,14 +303,15 @@ export async function setReleaseHidden(
 }
 
 /**
- * Look up the cover of a release. An id that is not stored gets an answer too,
- * because a refusal would tell which artists other listeners follow.
+ * Look up the cover of a release by its id, then by its name. The stored
+ * releases are left out of it, because the answer could then tell which artists
+ * other listeners follow. The name is looked up alone, so a wrong pair of id and
+ * name cannot end up in the shared cover cache.
  */
-export async function findReleaseCover(rgMbid: string): Promise<string | null> {
-    const release = await prisma.recentRelease.findUnique({
-        where: { rgMbid },
-    });
-    if (!release) return coverArtService.getCoverArt(rgMbid);
-    const cover = await resolveAlbumCover(toCoverInput(release));
-    return cover?.url ?? null;
+export async function findReleaseCover(
+    rgMbid: string,
+    name: { artistName: string; albumTitle: string },
+): Promise<string | null> {
+    const cover = await coverArtService.getCoverArt(rgMbid);
+    return cover ?? (await resolveAlbumCover(name))?.url ?? null;
 }

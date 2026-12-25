@@ -828,15 +828,21 @@ function testWorker() {
         ]);
     });
 
-    it("looks up a cover by name for a stored release and by id for others", async () => {
-        await store(group({ id: rg(1) }));
-        mockResolve.mockResolvedValue({ url: "https://covers.test/1.jpg" });
-        mockArchive.mockResolvedValue("https://archive.test/9.jpg");
-        expect(await findReleaseCover(rg(1))).toBe("https://covers.test/1.jpg");
-        expect(await findReleaseCover(rg(9))).toBe(
-            "https://archive.test/9.jpg",
+    it("looks up a cover by id and then by name", async () => {
+        const name = { artistName: "Air", albumTitle: "One" };
+        mockArchive.mockResolvedValueOnce("https://archive.test/1.jpg");
+        expect(await findReleaseCover(rg(1), name)).toBe(
+            "https://archive.test/1.jpg",
         );
-        expect(mockResolve).toHaveBeenCalledTimes(1);
+        expect(mockResolve).not.toHaveBeenCalled();
+        mockArchive.mockResolvedValue(null);
+        mockResolve.mockResolvedValueOnce({ url: "https://covers.test/1.jpg" });
+        expect(await findReleaseCover(rg(1), name)).toBe(
+            "https://covers.test/1.jpg",
+        );
+        expect(await findReleaseCover(rg(1), name)).toBeNull();
+        // The id stays out of the cache that is shared by name.
+        expect(mockResolve).toHaveBeenCalledWith(name);
     });
 }
 

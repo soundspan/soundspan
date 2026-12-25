@@ -5,7 +5,6 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../../utils/db";
 import { acquireRecentReleasesLock } from "../../utils/advisoryLocks";
-import { BudgetExpiredError } from "../../utils/withTimeout";
 import { LIBRARY_DISCOGRAPHY_EXCLUDED_TYPES } from "../metadata/discographyFiltering";
 import { musicBrainzService } from "../musicbrainz";
 import {
@@ -64,16 +63,13 @@ async function lookUpReleases(
     let offset = 0;
     let isReadable = true;
     for (let page = 0; page < MAX_PAGES; page += 1) {
-        // The caller may have stopped waiting, so start no further query.
-        if (Date.now() >= deadlineMs) {
-            throw new BudgetExpiredError("Release lookup out of time");
-        }
         const result = await musicBrainzService.searchArtistReleaseGroups({
             artistMbids,
             from: toDateText(window.from),
             to: toDateText(window.to),
             excludedSecondaryTypes: LIBRARY_DISCOGRAPHY_EXCLUDED_TYPES,
             offset,
+            deadlineMs,
         });
         const isTooLong = result.total > MAX_PAGES * result.pageSize;
         if (isTooLong && artistMbids.length > 1) return null;

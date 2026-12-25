@@ -86,24 +86,13 @@ describe("refreshReleases", () => {
         expect(deleted()).toBe(2);
     });
 
-    it("starts no query after the deadline", async () => {
-        const deadline = Date.now() + 1_000;
-        const clock = jest.spyOn(Date, "now").mockReturnValue(deadline - 1);
-        mockSearch.mockImplementation(async () => {
-            clock.mockReturnValue(deadline);
-            return {
-                releaseGroups: [ENTRY],
-                received: 1,
-                total: 3,
-                pageSize: 1,
-            };
-        });
-        await expect(refreshReleases(["a"], NOW, deadline)).rejects.toThrow(
-            "out of time",
+    it("passes the deadline on to every query", async () => {
+        answer(2);
+        await refreshReleases(["a", "b", "c"], NOW, 1234);
+        const deadlines = mockSearch.mock.calls.map(([query]) => query);
+        expect(new Set(deadlines.map((query) => query.deadlineMs))).toEqual(
+            new Set([1234]),
         );
-        clock.mockRestore();
-        expect(mockSearch).toHaveBeenCalledTimes(1);
-        expect(storedArtists()).toEqual([]);
     });
 
     it("stores nothing when a query fails or nobody is asked for", async () => {

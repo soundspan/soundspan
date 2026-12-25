@@ -27,7 +27,7 @@ const viewer = { downloads: false, requests: true, pending: "" };
 const session = { id: 1 };
 const hideRelease = mock.fn(async (_id: string) => undefined);
 const unhideRelease = mock.fn(async (_id: string) => undefined);
-const getReleaseCover = mock.fn(async (_id: string) => ({
+const getReleaseCover = mock.fn(async (_release: ReleaseItem) => ({
     coverUrl: "found.jpg" as string | null,
 }));
 const getReleaseRadar = mock.fn(async (): Promise<ReleaseRadar> => radar());

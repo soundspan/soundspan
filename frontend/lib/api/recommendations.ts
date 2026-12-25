@@ -112,9 +112,17 @@ export function WithRecommendations<TBase extends ApiClientConstructor>(
             );
         }
 
-        async getReleaseCover(albumMbid: string, signal?: AbortSignal) {
+        async getReleaseCover(
+            {
+                albumMbid,
+                artistName,
+                title,
+            }: Pick<ReleaseItem, "albumMbid" | "artistName" | "title">,
+            signal?: AbortSignal,
+        ) {
+            const name = new URLSearchParams({ artist: artistName, title });
             return this.request<{ coverUrl: string | null }>(
-                `/releases/${encodeURIComponent(albumMbid)}/cover`,
+                `/releases/${encodeURIComponent(albumMbid)}/cover?${name}`,
                 { signal },
             );
         }

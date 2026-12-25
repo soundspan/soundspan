@@ -182,10 +182,13 @@ describe("loadReleaseRadar", () => {
         mockAlbums.mockResolvedValue([{ ...album, title: "Other" }]);
         expect((await load()).recent[0].inLibrary).toBe(false);
         const namesake = "0383dadf-2a4e-4d10-a46a-e9e041da8eb3";
-        mockAlbums.mockResolvedValue([
-            { ...album, artist: { name: "Air", mbid: namesake } },
-        ]);
-        expect((await load()).recent[0].inLibrary).toBe(false);
+        const ofPeer = Buffer.from(namesake).toString("base64url");
+        for (const mbid of [namesake, `federation:peer:${ofPeer}`]) {
+            mockAlbums.mockResolvedValue([
+                { ...album, artist: { name: "Air", mbid } },
+            ]);
+            expect((await load()).recent[0].inLibrary).toBe(false);
+        }
         mockAlbums.mockResolvedValue([{ ...album, primaryType: "Single" }]);
         mockStored.mockResolvedValue([
             { rgMbid: "rg-1", primaryType: "Album", artistMbids: [] },

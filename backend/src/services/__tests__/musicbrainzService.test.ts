@@ -481,6 +481,7 @@ describe("musicBrainzService", () => {
             to: "2026-08-08",
             excludedSecondaryTypes: ["Live", "DJ-mix"],
             offset: 100,
+            deadlineMs: Number.POSITIVE_INFINITY,
         };
 
         it("asks for all artists in one uncached query", async () => {
@@ -512,6 +513,16 @@ describe("musicBrainzService", () => {
             });
             expect(mockRedisGet).not.toHaveBeenCalled();
             expect(mockRedisSetEx).not.toHaveBeenCalled();
+        });
+
+        it("sends nothing when its turn comes after the deadline", async () => {
+            await expect(
+                musicBrainzService.searchArtistReleaseGroups({
+                    ...query,
+                    deadlineMs: Date.now(),
+                }),
+            ).rejects.toThrow("out of time");
+            expect(mockHttpGet).not.toHaveBeenCalled();
         });
 
         it("rejects invalid ids, bad payloads and failures", async () => {

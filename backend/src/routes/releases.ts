@@ -28,6 +28,16 @@ const router = Router();
 // needs the same tier (authenticated user), so mount once rather than per-route.
 router.use(requireAuth);
 
+const MAX_NAME_LENGTH = 500;
+
+/** Read an artist or album name from the query. */
+function readName(value: unknown): string | null {
+    if (typeof value !== "string" || value.length > MAX_NAME_LENGTH) {
+        return null;
+    }
+    return value.trim() || null;
+}
+
 const sendInvalidId = (res: Response) =>
     sendRouteError(res, 400, "Invalid release group id");
 
@@ -158,6 +168,19 @@ router.get("/radar", async (req, res) => {
  *           type: string
  *           format: uuid
  *         description: MusicBrainz release group id
+ *       - in: query
+ *         name: artist
+ *         required: true
+ *         schema:
+ *           type: string
+ *           maxLength: 500
+ *         description: First credited artist
+ *       - in: query
+ *         name: title
+ *         required: true
+ *         schema:
+ *           type: string
+ *           maxLength: 500
  *     responses:
  *       200:
  *         description: The cover, or null when no provider has one
@@ -171,14 +194,20 @@ router.get("/radar", async (req, res) => {
  *                   type: string
  *                   nullable: true
  *       400:
- *         description: Invalid release group id
+ *         description: Invalid release group id, or no artist or title
  *       401:
  *         description: Not authenticated
  */
 async function handleReleaseCover(req: Request, res: Response) {
     const { rgMbid } = req.params;
     if (!isValidMbid(rgMbid)) return sendInvalidId(res);
-    const coverUrl = await findReleaseCover(rgMbid.toLowerCase());
+    const artistName = readName(req.query.artist);
+    const albumTitle = readName(req.query.title);
+    if (!artistName || !albumTitle) {
+        return sendRouteError(res, 400, "Artist and title are required");
+    }
+    const id = rgMbid.toLowerCase();
+    const coverUrl = await findReleaseCover(id, { artistName, albumTitle });
     return res.json({ coverUrl });
 }
 router.get("/:rgMbid/cover", asyncHandler(handleReleaseCover));

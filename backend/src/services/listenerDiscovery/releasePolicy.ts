@@ -80,7 +80,8 @@ function parseCredit(value: unknown): Credit | null {
     const artistMbids = credits.flatMap(({ artist }) =>
         isValidMbid(artist?.id) ? artist.id.toLowerCase() : [],
     );
-    if (!artistName || artistMbids.length === 0) return null;
+    // A credit with a gap could hide an artist that the listener dislikes.
+    if (!artistName || artistMbids.length < credits.length) return null;
     const artistCredit = credits
         .map(({ name, artist, joinphrase }) =>
             [name ?? artist?.name ?? "", joinphrase ?? ""].join(""),

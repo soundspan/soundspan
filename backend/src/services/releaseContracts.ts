@@ -104,7 +104,7 @@ export function mapCalendarReleaseToRadarItem(
         type: null,
         releaseDate: release.releaseDate,
         coverUrl: release.coverUrl,
-        coverPending: false,
+        coverPending: !release.coverUrl,
         source: "lidarr",
         status: isUpcoming ? "upcoming" : inLibrary ? "available" : "released",
         inLibrary,

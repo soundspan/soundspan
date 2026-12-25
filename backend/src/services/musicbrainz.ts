@@ -5,6 +5,7 @@ import { rateLimiter } from "./rateLimiter";
 import { normalizeForSearch } from "../utils/musicSearchName";
 import { BRAND_USER_AGENT } from "../config/brand";
 import { isValidMbid } from "../utils/musicIds";
+import { BudgetExpiredError } from "../utils/withTimeout";
 import { asPlainObject, isPlainObject } from "../utils/plainObject";
 import { searchNamesOf } from "./recordingTitleMatch";
 
@@ -77,6 +78,8 @@ export interface ArtistReleaseGroupQuery {
     to: string;
     excludedSecondaryTypes: Iterable<string>;
     offset: number;
+    /** No request starts after this time, not even a waiting or repeated one. */
+    deadlineMs: number;
 }
 
 const MUSICBRAINZ_RELEASE_PAGE_SIZE = 100;
@@ -522,6 +525,9 @@ class MusicBrainzService {
     ): Promise<MusicBrainzReleaseGroupPage> {
         const lucene = artistReleaseGroupLucene(query);
         return rateLimiter.execute("musicbrainz", async () => {
+            if (Date.now() >= query.deadlineMs) {
+                throw new BudgetExpiredError("Release lookup out of time");
+            }
             const response = await this.client.get("/release-group", {
                 params: {
                     query: lucene,

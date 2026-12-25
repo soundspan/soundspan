@@ -137,18 +137,28 @@ describe("releases router auth mount", () => {
         it("answers alike with and without a cover", async () => {
             for (const coverUrl of ["https://img/1", null]) {
                 mockFindCover.mockResolvedValueOnce(coverUrl);
-                const res = await call("get", `/${RG}/cover`);
+                const res = await call(
+                    "get",
+                    `/${RG}/cover?artist=AC%2FDC&title=Power%20%26%20Up`,
+                );
                 expect(res.status).toBe(200);
                 expect(res.body).toEqual({ coverUrl });
             }
-            expect(mockFindCover).toHaveBeenCalledWith(lower);
+            expect(mockFindCover).toHaveBeenCalledWith(lower, {
+                artistName: "AC/DC",
+                albumTitle: "Power & Up",
+            });
         });
 
-        it("rejects an id that is not a MusicBrainz id", async () => {
+        it("rejects invalid ids and names", async () => {
             for (const [method, path] of [
                 ["put", "/temp-1/hidden"],
                 ["delete", "/temp-1/hidden"],
-                ["get", "/temp-1/cover"],
+                ["get", "/temp-1/cover?artist=a&title=b"],
+                ["get", `/${RG}/cover?artist=a`],
+                ["get", `/${RG}/cover?artist=a&title=%20`],
+                ["get", `/${RG}/cover?artist=a&title=b&title=c`],
+                ["get", `/${RG}/cover?artist=a&title=${"b".repeat(501)}`],
             ] as const) {
                 expect((await call(method, path)).status).toBe(400);
             }

@@ -56,6 +56,15 @@ describe("toReleaseEntry", () => {
         ["an empty title", { title: "  " }],
         ["no credit", { "artist-credit": [] }],
         ["a credit without an id", { "artist-credit": [{ name: "Air" }] }],
+        [
+            "a guest without an id",
+            {
+                "artist-credit": [
+                    { artist: { id: ARTIST, name: "Air" } },
+                    { name: "Beth" },
+                ],
+            },
+        ],
     ])("rejects %s", (_reason, over) => {
         expect(toReleaseEntry(group(over), window)).toBeNull();
     });

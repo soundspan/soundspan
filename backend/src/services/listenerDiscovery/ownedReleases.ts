@@ -56,10 +56,11 @@ function canBe(album: AlbumRow, release: ReleaseIdentity): boolean {
     const { artistMbids, primaryType } = release;
     const isOtherType = primaryType && primaryType !== album.primaryType;
     if (isOtherType && album.primaryType !== "Album") return false;
+    const artistMbid = decodeFederationIdentity(album.artist.mbid);
     return (
         artistMbids.length === 0 ||
-        !isRealArtistMbid(album.artist.mbid) ||
-        artistMbids.includes(album.artist.mbid.toLowerCase())
+        !isRealArtistMbid(artistMbid) ||
+        artistMbids.includes(artistMbid.toLowerCase())
     );
 }
 

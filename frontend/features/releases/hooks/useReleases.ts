@@ -114,7 +114,7 @@ export function useReleaseCover(
 ): string | null {
     const { data } = useQuery({
         queryKey: queryKeys.releaseCover(release.albumMbid),
-        queryFn: ({ signal }) => api.getReleaseCover(release.albumMbid, signal),
+        queryFn: ({ signal }) => api.getReleaseCover(release, signal),
         enabled: enabled && release.coverPending,
         // The server may have missed a cover because a provider was down.
         staleTime: ({ state }) =>
