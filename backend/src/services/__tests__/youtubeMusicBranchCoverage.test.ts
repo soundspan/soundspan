@@ -270,7 +270,12 @@ describe("youtubeMusic service branch coverage", () => {
 
         const matches = await ytMusicService.findMatchesForAlbum("u1", tracks);
         expect(matches).toEqual([
-            { videoId: "v-a", title: "Song A", duration: 181 },
+            {
+                videoId: "v-a",
+                title: "Song A",
+                artist: "Artist A",
+                duration: 181,
+            },
             null,
         ]);
     });

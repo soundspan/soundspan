@@ -599,8 +599,19 @@ describe("youtubeMusic service", () => {
         ]);
 
         expect(matches).toEqual([
-            { videoId: "first-match", title: "Track One", duration: 199 },
-            { videoId: "second-match", title: "Track Two", duration: 200 },
+            {
+                videoId: "first-match",
+                title: "Track One",
+                artist: "Artist One",
+                duration: 199,
+            },
+            {
+                videoId: "second-match",
+                title: "Track Two",
+                artist: "Artist Two",
+                album: "Album Two",
+                duration: 200,
+            },
         ]);
 
         expect(searchBatchSpy).toHaveBeenCalledTimes(2);
@@ -660,7 +671,7 @@ describe("youtubeMusic service", () => {
         ]);
 
         expect(result).toEqual([
-            { videoId: "m1", title: "Song One", duration: 210 },
+            { videoId: "m1", title: "Song One", artist: "A1", duration: 210 },
             null,
         ]);
         expect(
@@ -706,6 +717,7 @@ describe("youtubeMusic service", () => {
         ).resolves.toEqual({
             videoId: "good",
             title: "Song Title",
+            artist: "Exact Artist",
             duration: 201,
         });
         expect(searchSpy).toHaveBeenCalledTimes(1);
@@ -746,6 +758,8 @@ describe("youtubeMusic service", () => {
         ).resolves.toEqual({
             videoId: "third-try",
             title: "Final Song",
+            artist: "Right Artist",
+            album: "Final Album",
             duration: 225,
         });
         expect(searchSpy).toHaveBeenCalledTimes(3);
@@ -824,6 +838,7 @@ describe("youtubeMusic service", () => {
         ).resolves.toEqual({
             videoId: "dur-num",
             title: "Exact Track",
+            artist: "Exact Artist",
             duration: 212,
         });
     });
@@ -906,7 +921,12 @@ describe("youtubeMusic service", () => {
 
         const result = await ytMusicService.findMatchesForAlbum("u1", tracks);
         expect(result).toEqual([
-            { videoId: "first", title: "Track One", duration: 190 },
+            {
+                videoId: "first",
+                title: "Track One",
+                artist: "Artist One",
+                duration: 190,
+            },
             null,
         ]);
         expect(searchBatchSpy).toHaveBeenCalledTimes(2);
@@ -957,5 +977,155 @@ describe("youtubeMusic service", () => {
         expect(logger.warn).toHaveBeenCalledWith(
             "All track search attempts failed",
         );
+    });
+
+    it("passes a requested result count to the search sidecar", async () => {
+        mockClient.post.mockResolvedValueOnce({
+            data: { results: [], total: 0 },
+        });
+
+        await ytMusicService.searchCanonical("u1", "song", "songs", {
+            limit: 60,
+        });
+
+        expect(mockClient.post).toHaveBeenLastCalledWith(
+            "/search",
+            { query: "song", filter: "songs", limit: 60 },
+            expect.objectContaining({ params: { user_id: "u1" } }),
+        );
+    });
+
+    it.each([
+        ["Heroes", "studio"],
+        ["Heroes (Live)", "live"],
+        ["Heroes [Live]", "live"],
+    ])("prefers the asked version for %s", async (title, videoId) => {
+        const song = { artist: "David Bowie", duration: 370 };
+        const live = { ...song, videoId: "live", title: "Heroes (Live)" };
+        const studio = { ...song, videoId: "studio", title: "Heroes" };
+        const results = videoId === "live" ? [studio, live] : [live, studio];
+        jest.spyOn(ytMusicService, "searchBatch").mockResolvedValueOnce([
+            { results, total: 2, error: null },
+        ] as never);
+
+        const [match] = await ytMusicService.findMatchesForAlbum("u1", [
+            { artist: "David Bowie", title },
+        ]);
+
+        expect(match?.videoId).toBe(videoId);
+    });
+
+    it.each([
+        ["Song (A Remix)", "a"],
+        ["Song (B Remix)", "b"],
+        ["Song [B Remix]", "b"],
+        ["Song (C Remix)", "c"],
+        ["Song", "plain"],
+        ["Song (Clean)", "clean"],
+        ["Song (Alternate Take)", "alternate"],
+        ["Song (Take 2)", "take2"],
+        ["Song (Demo)", "demo"],
+        ["Song (Club Mix)", "club"],
+        ["Song (Radio Mix)", "radio"],
+    ])("tells remixes apart for %s", async (title, videoId) => {
+        const song = { artist: "Artist", duration: 200 };
+        const a = { ...song, videoId: "a", title: "Song (A Remix)" };
+        const b = { ...song, videoId: "b", title: "Song (B Remix)" };
+        const c = { ...song, videoId: "c", title: "Song - C Remix" };
+        const club = { ...song, videoId: "club", title: "Song (Club Mix)" };
+        const radio = { ...song, videoId: "radio", title: "Song (Radio Mix)" };
+        const plain = { ...song, videoId: "plain", title: "Song" };
+        const clean = { ...song, videoId: "clean", title: "Song (Clean)" };
+        const others = ["Alternate Take", "Take 1", "Take 2", "Demo"].map(
+            (label) => ({
+                ...song,
+                videoId: label.toLowerCase().replace(/ take$| /g, ""),
+                title: `Song (${label})`,
+            }),
+        );
+        const all = [...others, a, b, c, club, radio, plain, clean];
+        for (const results of [all, [...all].reverse()]) {
+            jest.spyOn(ytMusicService, "searchBatch").mockResolvedValueOnce([
+                { results, total: 2, error: null },
+            ] as never);
+            const [match] = await ytMusicService.findMatchesForAlbum("u1", [
+                { artist: "Artist", title },
+            ]);
+            expect(match?.videoId).toBe(videoId);
+        }
+    });
+
+    it.each(["Song - Clean", "Song (feat. B - Clean Version)"])(
+        "finds a clean version written as %s",
+        async (cleanTitle) => {
+            const song = { artist: "Artist", duration: 200 };
+            const rows = [
+                { ...song, videoId: "plain", title: "Song" },
+                { ...song, videoId: "guest", title: "Song (ft. Clean Bandit)" },
+                { ...song, videoId: "clean", title: cleanTitle },
+            ];
+            for (const results of [rows, [...rows].reverse()]) {
+                jest.spyOn(ytMusicService, "searchBatch").mockResolvedValueOnce(
+                    [{ results, total: 3, error: null }] as never,
+                );
+                const [match] = await ytMusicService.findMatchesForAlbum("u1", [
+                    { artist: "Artist", title: "Song (Clean)" },
+                ]);
+                expect(match?.videoId).toBe("clean");
+            }
+        },
+    );
+
+    it.each(["2017 Remaster", "Album Version"])(
+        "prefers the %s to other recordings",
+        async (edition) => {
+            const song = { artist: "David Bowie", duration: 370 };
+            const rows = [
+                { ...song, videoId: "live", title: "Heroes (Live)" },
+                { ...song, videoId: "remaster", title: `Heroes (${edition})` },
+                { ...song, videoId: "demo", title: "Heroes (Demo)" },
+            ];
+            for (const results of [rows, [...rows].reverse()]) {
+                jest.spyOn(ytMusicService, "searchBatch").mockResolvedValueOnce(
+                    [{ results, total: 2, error: null }] as never,
+                );
+                const [match] = await ytMusicService.findMatchesForAlbum("u1", [
+                    { artist: "David Bowie", title: "Heroes" },
+                ]);
+                expect(match?.videoId).toBe("remaster");
+            }
+        },
+    );
+
+    it("limits the title before it looks for versions", async () => {
+        const song = { artist: "Artist", duration: 200 };
+        jest.spyOn(ytMusicService, "searchBatch").mockResolvedValueOnce([
+            {
+                results: [{ ...song, videoId: "v", title: "Song" }],
+                total: 1,
+                error: null,
+            },
+        ] as never);
+        const started = Date.now();
+        await ytMusicService.findMatchesForAlbum("u1", [
+            { artist: "Artist", title: "Song" + " - (clean".repeat(80_000) },
+        ]);
+        expect(Date.now() - started).toBeLessThan(1_000);
+    });
+
+    it("keeps the version when it looks up one song", async () => {
+        const song = { artist: "Artist", duration: 200 };
+        const search = jest.spyOn(ytMusicService, "search").mockResolvedValue({
+            results: [
+                { ...song, videoId: "studio", title: "Song" },
+                { ...song, videoId: "live", title: "Song (Live)" },
+            ],
+            total: 2,
+        } as never);
+
+        await expect(
+            ytMusicService.findMatchForTrack("u1", "Artist", "Song [Live]"),
+        ).resolves.toMatchObject({ videoId: "live" });
+        search.mockRestore();
     });
 });

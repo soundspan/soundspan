@@ -8,6 +8,7 @@ import { fanartService } from "./fanart";
 import { deezerService } from "./deezer";
 import { rateLimiter } from "./rateLimiter";
 import { normalizeToArray } from "../utils/normalize";
+import { withinBudget } from "../utils/withTimeout";
 import { stripAlbumEdition } from "../utils/artistNormalization";
 import { LASTFM_API_URL } from "./lastfmApi";
 
@@ -17,6 +18,8 @@ interface SimilarArtist {
     match: number; // 0-1 similarity score
     url: string;
 }
+
+const CORRECTION_CACHE_READ_MS = 500;
 
 class LastFmService {
     private client: AxiosInstance;
@@ -759,6 +762,146 @@ class LastFmService {
         };
     }
 
+    /** Drop weak and repeated name matches, then put the best known artists first. */
+    private rankArtists(query: string, artists: any[]): any[] {
+        const queryLower = query.toLowerCase().trim();
+        const words = queryLower.split(/\s+/).filter(Boolean);
+        const minWordMatches =
+            words.length <= 2 ? words.length : Math.max(1, words.length - 1);
+
+        const escapeRegex = (text: string) =>
+            text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const wordMatchers = words.map((word) => {
+            if (word.length <= 2) {
+                return (candidate: string) => candidate.includes(word);
+            }
+            const regex = new RegExp(`\\b${escapeRegex(word)}\\b`);
+            return (candidate: string) => regex.test(candidate);
+        });
+
+        const scoredArtists = artists
+            .map((artist: any) => {
+                const normalizedName = this.normalizeName(artist.name);
+                const similarity = fuzz.token_set_ratio(
+                    queryLower,
+                    normalizedName,
+                );
+                const listeners = parseInt(artist.listeners || "0", 10);
+                const hasMbid = Boolean(artist.mbid);
+                const wordMatches = wordMatchers.filter((matcher) =>
+                    matcher(normalizedName),
+                ).length;
+
+                return {
+                    artist,
+                    similarity,
+                    listeners,
+                    hasMbid,
+                    wordMatches,
+                };
+            })
+            .filter(
+                ({
+                    similarity,
+                    wordMatches,
+                }: {
+                    similarity: number;
+                    wordMatches: number;
+                }) => {
+                    if (!queryLower) return true;
+                    return similarity >= 75 || wordMatches >= minWordMatches;
+                },
+            )
+            .sort((a: any, b: any) => {
+                return (
+                    Number(b.hasMbid) - Number(a.hasMbid) ||
+                    b.wordMatches - a.wordMatches ||
+                    b.listeners - a.listeners ||
+                    b.similarity - a.similarity
+                );
+            });
+
+        const uniqueArtists: any[] = [];
+
+        for (const entry of scoredArtists) {
+            const artist = entry.artist;
+            if (this.isDuplicateArtist(uniqueArtists, artist)) {
+                continue;
+            }
+
+            uniqueArtists.push(artist);
+        }
+
+        return uniqueArtists;
+    }
+
+    /** Report whether an API key is available. */
+    async isConfigured(): Promise<boolean> {
+        await this.ensureInitialized();
+        return Boolean(this.apiKey);
+    }
+
+    /**
+     * Read the matches of a search. Last.fm reports some failures in a normal
+     * reply without them. A search that finds nothing still names an empty list.
+     */
+    private async requestCatalog(
+        list: "track" | "artist",
+        params: Record<string, unknown>,
+    ): Promise<any[]> {
+        await this.ensureInitialized();
+        const data = await this.request({
+            ...params,
+            api_key: this.apiKey,
+            format: "json",
+        });
+        const found = data?.results?.[`${list}matches`]?.[list];
+        const rows: any[] = normalizeToArray(found);
+        const isEmpty =
+            (Array.isArray(found) && found.length === 0) ||
+            data?.results?.["opensearch:totalResults"] === "0";
+        // Only songs carry the name of an artist next to their own.
+        const isUsable = (row: any) =>
+            row?.name && (list === "artist" || row.artist?.trim?.());
+        if (!isEmpty && !rows.some(isUsable))
+            throw new Error("Last.fm search returned no results");
+        return rows;
+    }
+
+    /**
+     * Read one page of raw song results. Request failures propagate. `received`
+     * counts the rows before unusable artists are dropped.
+     */
+    async searchCatalogTracks(
+        query: string,
+        page: { limit: number; page: number },
+    ): Promise<{ rows: unknown[]; received: number }> {
+        const tracks = await this.requestCatalog("track", {
+            method: "track.search",
+            track: query,
+            ...page,
+        });
+        return {
+            rows: tracks.filter(
+                (track) => !this.isInvalidArtistName(track?.artist),
+            ),
+            received: tracks.length,
+        };
+    }
+
+    /** Read raw artist results in ranked order. Request failures propagate. */
+    async searchCatalogArtists(
+        query: string,
+        limit: number,
+    ): Promise<unknown[]> {
+        const artists = await this.requestCatalog("artist", {
+            method: "artist.search",
+            artist: query,
+            limit,
+        });
+        return this.rankArtists(query, artists);
+    }
+
     /**
      * Search for artists on Last.fm and fetch their detailed info with images
      */
@@ -778,78 +921,7 @@ class LastFmService {
                 `\n [LAST.FM SEARCH] Found ${artists.length} artists (before filtering)`,
             );
 
-            const queryLower = query.toLowerCase().trim();
-            const words = queryLower.split(/\s+/).filter(Boolean);
-            const minWordMatches =
-                words.length <= 2
-                    ? words.length
-                    : Math.max(1, words.length - 1);
-
-            const escapeRegex = (text: string) =>
-                text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-            const wordMatchers = words.map((word) => {
-                if (word.length <= 2) {
-                    return (candidate: string) => candidate.includes(word);
-                }
-                const regex = new RegExp(`\\b${escapeRegex(word)}\\b`);
-                return (candidate: string) => regex.test(candidate);
-            });
-
-            const scoredArtists = artists
-                .map((artist: any) => {
-                    const normalizedName = this.normalizeName(artist.name);
-                    const similarity = fuzz.token_set_ratio(
-                        queryLower,
-                        normalizedName,
-                    );
-                    const listeners = parseInt(artist.listeners || "0", 10);
-                    const hasMbid = Boolean(artist.mbid);
-                    const wordMatches = wordMatchers.filter((matcher) =>
-                        matcher(normalizedName),
-                    ).length;
-
-                    return {
-                        artist,
-                        similarity,
-                        listeners,
-                        hasMbid,
-                        wordMatches,
-                    };
-                })
-                .filter(
-                    ({
-                        similarity,
-                        wordMatches,
-                    }: {
-                        similarity: number;
-                        wordMatches: number;
-                    }) => {
-                        if (!queryLower) return true;
-                        return (
-                            similarity >= 75 || wordMatches >= minWordMatches
-                        );
-                    },
-                )
-                .sort((a: any, b: any) => {
-                    return (
-                        Number(b.hasMbid) - Number(a.hasMbid) ||
-                        b.wordMatches - a.wordMatches ||
-                        b.listeners - a.listeners ||
-                        b.similarity - a.similarity
-                    );
-                });
-
-            const uniqueArtists: any[] = [];
-
-            for (const entry of scoredArtists) {
-                const artist = entry.artist;
-                if (this.isDuplicateArtist(uniqueArtists, artist)) {
-                    continue;
-                }
-
-                uniqueArtists.push(artist);
-            }
-
+            const uniqueArtists = this.rankArtists(query, artists);
             const limitedArtists = uniqueArtists.slice(0, limit);
 
             logger.debug(
@@ -983,7 +1055,26 @@ class LastFmService {
      * getArtistCorrection("of mice") // Returns { corrected: true, canonicalName: "Of Mice & Men", mbid: "..." }
      * getArtistCorrection("bjork")   // Returns { corrected: true, canonicalName: "Björk", mbid: "..." }
      */
-    async getArtistCorrection(artistName: string): Promise<{
+    async getArtistCorrection(artistName: string) {
+        try {
+            return await this.lookUpArtistCorrection(artistName);
+        } catch (error) {
+            logger.error(`Last.fm correction error for ${artistName}:`, error);
+            return null;
+        }
+    }
+
+    /** Store a correction for 30 days. A cache outage must not hold up a search. */
+    private rememberCorrection(cacheKey: string, result: object | null): void {
+        // The client queues commands without a limit while it reconnects.
+        if (redisClient.isReady === false) return;
+        redisClient
+            .setEx(cacheKey, 2592000, JSON.stringify(result))
+            .catch((err) => logger.warn("Redis set error:", err));
+    }
+
+    /** Look up a corrected artist name. Request failures propagate. */
+    async lookUpArtistCorrection(artistName: string): Promise<{
         corrected: boolean;
         canonicalName: string;
         mbid?: string;
@@ -992,7 +1083,13 @@ class LastFmService {
 
         // Check cache first (30-day TTL)
         try {
-            const cached = await redisClient.get(cacheKey);
+            const cached =
+                redisClient.isReady === false
+                    ? null
+                    : await withinBudget(
+                          () => redisClient.get(cacheKey),
+                          Date.now() + CORRECTION_CACHE_READ_MS,
+                      );
             if (cached) {
                 return cached === "null" ? null : JSON.parse(cached);
             }
@@ -1008,11 +1105,16 @@ class LastFmService {
                 format: "json",
             });
 
+            // Last.fm can report a failure in a normal reply. Error 6 means that
+            // it does not know the artist. Other replies name the corrections,
+            // also when there are none.
+            if (data?.error !== 6 && data?.corrections === undefined)
+                throw new Error("Last.fm rejected the spelling lookup");
             const correction = data.corrections?.correction?.artist;
 
             if (!correction || !correction.name) {
                 // Cache null result
-                await redisClient.setEx(cacheKey, 2592000, "null");
+                this.rememberCorrection(cacheKey, null);
                 return null;
             }
 
@@ -1024,17 +1126,16 @@ class LastFmService {
             };
 
             // Cache for 30 days
-            await redisClient.setEx(cacheKey, 2592000, JSON.stringify(result));
+            this.rememberCorrection(cacheKey, result);
 
             return result;
         } catch (error: any) {
             // Error 6 = "Artist not found" - cache negative result
             if (error.response?.data?.error === 6) {
-                await redisClient.setEx(cacheKey, 2592000, "null");
+                this.rememberCorrection(cacheKey, null);
                 return null;
             }
-            logger.error(`Last.fm correction error for ${artistName}:`, error);
-            return null;
+            throw error;
         }
     }
 

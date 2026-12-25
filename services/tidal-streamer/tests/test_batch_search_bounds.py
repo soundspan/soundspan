@@ -16,8 +16,10 @@ def _search_results(query: str) -> SimpleNamespace:
         id=query,
         title=f"Result for {query}",
         artists=[SimpleNamespace(name="Test Artist")],
+        album=SimpleNamespace(title="Test Album"),
         duration=180,
         isrc=f"ISRC-{query}",
+        version="Live",
     )
     return SimpleNamespace(tracks=SimpleNamespace(items=[track]))
 
@@ -122,8 +124,10 @@ async def test_batch_search_returns_shaped_results_in_order(
                         "id": "first",
                         "title": "Result for first",
                         "artist": "Test Artist",
+                        "album": {"title": "Test Album"},
                         "duration": 180,
                         "isrc": "ISRC-first",
+                        "version": "Live",
                     }
                 ],
             },
@@ -134,8 +138,10 @@ async def test_batch_search_returns_shaped_results_in_order(
                         "id": "second",
                         "title": "Result for second",
                         "artist": "Test Artist",
+                        "album": {"title": "Test Album"},
                         "duration": 180,
                         "isrc": "ISRC-second",
+                        "version": "Live",
                     }
                 ],
             },

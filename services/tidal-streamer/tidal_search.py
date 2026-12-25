@@ -6,15 +6,24 @@ from typing import Any
 from fastapi import Depends, HTTPException, Query
 from tidal_album_artist import _album_artist_credit
 from tidal_auth import _run_user_api_call, require_admin_credentials
-from tidal_models import AdminCredentials, BatchSearchQuery, SearchRequest
-from tidal_runtime import JsonObject, _build_api, _sanitized_http_error, app, log
+from tidal_models import AdminCredentials, BatchSearchQuery, SearchRequest, UserSearchRequest
+from tidal_runtime import (
+    JsonObject,
+    TidalAPIProtocol,
+    _build_api,
+    _sanitized_http_error,
+    app,
+    log,
+)
 from tidal_serializers import _tidal_image_url
 from tiddl.core.api import ApiError
+from tiddl.core.api.api import DO_NOT_CACHE, Search
 
 from services.common.logging_utils import private_exception
 
 _BATCH_SEARCH_MAX_QUERIES = 50
 _BATCH_SEARCH_CONCURRENCY = 5
+_DEFAULT_ROWS = 20
 
 
 def _serialize_admin_search(results: Any) -> JsonObject:
@@ -53,8 +62,10 @@ def _serialize_admin_search(results: Any) -> JsonObject:
     }
 
 
-def _serialize_user_search(results: Any) -> JsonObject:
-    """Serialize the established per-user search response shape."""
+def _serialize_user_search(results: Any, limit: int | None = None) -> JsonObject:
+    """Serialize the per-user search response. A page keeps up to `limit` rows per type."""
+    row_count = limit or _DEFAULT_ROWS
+    artist_count = limit or 10
     return {
         "tracks": [
             {
@@ -67,8 +78,11 @@ def _serialize_user_search(results: Any) -> JsonObject:
                 "quality": track.audioQuality,
                 "isrc": track.isrc,
                 "explicit": track.explicit,
+                # TIDAL names a remix or live version here, not in the title.
+                "version": getattr(track, "version", None),
+                "thumbnailUrl": _tidal_image_url(getattr(track.album, "cover", None), 320, 320),
             }
-            for track in results.tracks.items[:20]
+            for track in results.tracks.items[:row_count]
         ],
         "albums": [
             {
@@ -81,13 +95,30 @@ def _serialize_user_search(results: Any) -> JsonObject:
                 "quality": album.audioQuality,
                 "cover": album.cover,
             }
-            for album in results.albums.items[:20]
+            for album in results.albums.items[:row_count]
         ],
         "artists": [
             {"id": artist.id, "name": artist.name, "picture": artist.picture}
-            for artist in results.artists.items[:10]
+            for artist in results.artists.items[:artist_count]
         ],
     }
+
+
+def _search_catalog(api: TidalAPIProtocol, req: UserSearchRequest) -> Any:
+    """Run the default search, or fetch one page. tiddl's own search takes no page size."""
+    if req.limit is None and not req.offset:
+        return api.get_search(req.query)
+    return api.client.fetch(
+        Search,
+        "search",
+        {
+            "countryCode": api.country_code,
+            "query": req.query,
+            "limit": req.limit or _DEFAULT_ROWS,
+            "offset": req.offset,
+        },
+        expire_after=DO_NOT_CACHE,
+    )
 
 
 @app.post("/search")
@@ -111,17 +142,17 @@ async def search(
 
 @app.post("/user/search")
 async def user_search(
-    req: SearchRequest,
+    req: UserSearchRequest,
     user_id: str = Query(...),
 ) -> JsonObject:
     """Search TIDAL using a user's own credentials."""
     try:
         results = await _run_user_api_call(
             user_id,
-            lambda current_api: current_api.get_search(req.query),
+            lambda current_api: _search_catalog(current_api, req),
             operation="search",
         )
-        return _serialize_user_search(results)
+        return _serialize_user_search(results, req.limit)
     except ApiError as error:
         raise _sanitized_http_error(
             "TIDAL user search",
@@ -150,8 +181,10 @@ async def _run_batch_search_query(
                 "id": track.id,
                 "title": track.title,
                 "artist": track.artists[0].name if track.artists else "Unknown",
+                "album": {"title": track.album.title},
                 "duration": track.duration,
                 "isrc": track.isrc,
+                "version": getattr(track, "version", None),
             }
             for track in results.tracks.items[: query.limit]
         ]

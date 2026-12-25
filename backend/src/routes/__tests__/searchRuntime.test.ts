@@ -63,6 +63,12 @@ jest.mock("../../services/search", () => ({
     normalizeCacheQuery: (query: string) => query.trim().toLowerCase(),
 }));
 
+// Covered by searchCatalog.test.ts.
+jest.mock("../searchCatalog", () => ({
+    __esModule: true,
+    default: jest.fn(),
+}));
+
 jest.mock("../../services/remoteLibrary/remoteLibrarySearch", () => ({
     searchRemoteLibrary: jest.fn(),
 }));

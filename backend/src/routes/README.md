@@ -120,6 +120,7 @@ route file is intentionally incremental (per touched file), not a big-bang.
 | `backend/src/routes/audiobookRouteResponses.ts` | Audiobook response serializers; not a router                                                          |
 | `backend/src/routes/routeParamName.ts`     | Shared route-parameter name helper; not a router                                                      |
 | `backend/src/routes/search.ts`             | `/api/search`                                                                                         |
+| `backend/src/routes/searchCatalog.ts`      | `/api/search/catalog` (one external music catalog per request, mounted by `search.ts`)                 |
 | `backend/src/routes/scrobbling.ts`         | `/api/scrobbling` (per-user Last.fm and ListenBrainz connection lifecycle)                            |
 | `backend/src/routes/settings.ts`           | `/api/settings` (listener preferences and profile metadata, excludes stored provider credentials)       |
 | `backend/src/routes/shareLinks.ts`         | `/api/share-links`                                                                                    |

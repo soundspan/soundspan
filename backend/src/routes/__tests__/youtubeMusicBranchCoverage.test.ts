@@ -1,6 +1,7 @@
 import { PassThrough } from "node:stream";
 import type { NextFunction, Request, Response } from "express";
 import request from "supertest";
+import { trackMappingService } from "../../services/trackMappingService";
 
 function passthroughAuth(req: Request, _res: Response, next: NextFunction) {
     req.user = {
@@ -301,6 +302,49 @@ describe("youtubeMusic routes branch coverage", () => {
             .post("/api/ytmusic/match-batch")
             .send({ tracks: tooManyTracks });
         expect(invalidBatch.status).toBe(400);
+    });
+
+    it("saves a matched cover under its own artist", async () => {
+        ytMusicService.findMatchesForAlbum.mockResolvedValueOnce([
+            {
+                videoId: "v1",
+                title: "Hurt",
+                artist: "Johnny Cash",
+                duration: 1,
+            },
+            { videoId: "v2", title: "Closer", duration: 1 },
+        ]);
+
+        const res = await request(app)
+            .post("/api/ytmusic/match-batch")
+            .send({
+                tracks: [
+                    {
+                        artist: "Nine Inch Nails",
+                        title: "Hurt",
+                        albumTitle: "The Downward Spiral",
+                    },
+                    {
+                        artist: "Nine Inch Nails",
+                        title: "Closer",
+                        albumTitle: "The Downward Spiral",
+                    },
+                ],
+            });
+        await new Promise((resolve) => setImmediate(resolve));
+
+        expect(res.status).toBe(200);
+        const saved = (
+            trackMappingService.upsertTrackYtMusic as jest.Mock
+        ).mock.calls.map(([track]) => [
+            track.videoId,
+            track.artist,
+            track.album,
+        ]);
+        expect(saved).toEqual([
+            ["v1", "Johnny Cash", ""],
+            ["v2", "Nine Inch Nails", "The Downward Spiral"],
+        ]);
     });
 
     it("forwards only available stream proxy headers", async () => {

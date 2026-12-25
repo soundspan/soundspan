@@ -1,3 +1,9 @@
+import type {
+    CatalogArtist,
+    CatalogPage,
+    CatalogProvider,
+    CatalogSong,
+} from "./catalogSearch";
 import {
     toSearchParams,
     type ApiClientConstructor,
@@ -189,6 +195,33 @@ export function WithDiscover<TBase extends ApiClientConstructor>(Base: TBase) {
                 } | null;
             }>(
                 `/search/discover?q=${encodeURIComponent(query)}&type=${type}&limit=${limit}`,
+                { signal },
+            );
+        }
+
+        /** Read one page of songs from one external catalog. */
+        async searchCatalogSongs(
+            provider: CatalogProvider,
+            query: string,
+            page: number,
+            signal?: AbortSignal,
+        ) {
+            const params = new URLSearchParams({ q: query, page: `${page}` });
+            return this.request<CatalogPage<CatalogSong>>(
+                `/search/catalog/${provider}?${params}`,
+                { signal },
+            );
+        }
+
+        /** Read the matching artists from one external catalog. */
+        async searchCatalogArtists(
+            provider: CatalogProvider,
+            query: string,
+            signal?: AbortSignal,
+        ) {
+            const params = new URLSearchParams({ q: query, type: "artists" });
+            return this.request<CatalogPage<CatalogArtist>>(
+                `/search/catalog/${provider}?${params}`,
                 { signal },
             );
         }

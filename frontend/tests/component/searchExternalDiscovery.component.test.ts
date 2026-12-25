@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 mock.module("lucide-react", {
     namedExports: {
         Music: () => React.createElement("svg", { "data-icon": "music" }),
+        Play: () => React.createElement("svg", { "data-icon": "play" }),
     },
 });
 
@@ -34,6 +35,15 @@ mock.module("@/lib/api", {
             matchYtMusicBatch: async () => ({ matches: [] }),
             addTrackToPlaylist: async () => undefined,
         },
+    },
+});
+
+mock.module("@/lib/auth-context", {
+    namedExports: { useAuth: () => ({ user: { id: "listener" } }) },
+});
+mock.module("@/lib/features-context", {
+    namedExports: {
+        useFeatures: () => ({ streamingServiceOrder: ["tidal", "ytmusic"] }),
     },
 });
 

@@ -520,6 +520,24 @@ class DeezerService {
             return null;
         }
     }
+
+    /**
+     * Read one page of a Deezer catalog search. Deezer reports a used-up quota
+     * as a normal reply without rows, so a reply without rows is a failure.
+     */
+    async searchCatalog(
+        kind: "track" | "artist",
+        query: string,
+        page: { limit: number; index: number },
+    ): Promise<unknown[]> {
+        const { data: reply } = await this.get(`${DEEZER_API}/search/${kind}`, {
+            params: { q: query, ...page },
+            timeout: 5000,
+        });
+        if (!Array.isArray(reply?.data))
+            throw new Error("Deezer search returned no result list");
+        return reply.data;
+    }
 }
 
 export const deezerService = new DeezerService();

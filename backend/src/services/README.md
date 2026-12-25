@@ -86,6 +86,7 @@ WARNING: Station pools are private to one listener. Do not store them in `librar
 | `backend/src/services/coverArt.ts` | Core |
 | `backend/src/services/coverArtExtractor.ts` | Core |
 | `backend/src/services/coverArtResize.ts` | Core |
+| `backend/src/services/catalogSearch/` | External song and artist search: one adapter per catalog, listener access, time limits, page cache, and the filter for artists already in the library |
 | `backend/src/services/curatedVibeMixDefinitions.ts` | Data-driven curated vibe mix catalog |
 | `backend/src/services/dataCache.ts` | Core |
 | `backend/src/services/deezer.ts` | Core |
@@ -130,6 +131,7 @@ WARNING: Station pools are private to one listener. Do not store them in `librar
 | `backend/src/services/download/youtubeAlbumTransfer.ts` | YouTube Music album transfer identity, receipt and status validation |
 | `backend/src/services/download/youtubeSongTransfer.ts` | YouTube Music song lookup, receipt and status validation |
 | `backend/src/services/download/tidalTrackTransfer.ts` | TIDAL track download options, reply validation and final refusals |
+| `backend/src/services/matchTitles.ts` | Song title comparison for the TIDAL and YouTube Music matchers |
 | `backend/src/services/songDownload/` | Durable single-song downloads: target keys, jobs, queue admission and recovery, provider downloads, completion, admin start and retry |
 | `backend/src/services/songSave/` | Save finished provider plays: isolated trigger, pure policy, library matching, decision and request storage |
 | `backend/src/services/songUpgrade/` | Replace a YouTube copy with a lossless TIDAL file: eligibility, file identity, track re-point and the hidden folder for replaced files |
@@ -365,6 +367,7 @@ WARNING: Station pools are private to one listener. Do not store them in `librar
 | `backend/src/services/tidalSharing.ts` | Sharing mode, session choice and quality mapping for the shared TIDAL account |
 | `backend/src/services/tidalSharingSettings.ts` | Checks and applies saved changes to TIDAL sharing |
 | `backend/src/services/tidalStreaming.ts` | Core |
+| `backend/src/services/tidalTitle.ts` | TIDAL song title with its separate version label |
 | `backend/src/services/trackMappingService.ts` | Core |
 | `backend/src/services/trackAlbumResolution.ts` | Bounded external-track to MusicBrainz release-group resolution |
 | `backend/src/services/trackBatch.ts` | Fixed worker pools for ordered playlist import, Soulseek track batches and Soulseek batch searches |

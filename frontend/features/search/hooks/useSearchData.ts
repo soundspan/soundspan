@@ -1,3 +1,4 @@
+import { MAX_CATALOG_QUERY_LENGTH } from "@/lib/api/catalogSearch";
 import {
     useSearchQuery,
     useDiscoverSearchQuery,
@@ -5,7 +6,11 @@ import {
 } from "@/hooks/useQueries";
 import type { SearchResult, DiscoverResult, AliasInfo } from "../types";
 import { deriveDiscoverySelection } from "../discoverySelection";
+import { useCatalogArtists } from "./useCatalogArtists";
+import { type CatalogSongs, useCatalogSongs } from "./useCatalogSongs";
 import { useMemo } from "react";
+
+const PODCAST_LIMIT = 20;
 
 interface UseSearchDataProps {
     query: string;
@@ -13,7 +18,6 @@ interface UseSearchDataProps {
         "all" | "artists" | "albums" | "tracks" | "audiobooks" | "podcasts";
     discoverType?: "music" | "podcasts" | "all";
     libraryLimit?: number;
-    discoverLimit?: number;
     similarArtistsLimit?: number;
     source?: "all" | "local" | "peers";
 }
@@ -21,6 +25,10 @@ interface UseSearchDataProps {
 interface UseSearchDataReturn {
     libraryResults: SearchResult | null;
     discoverResults: DiscoverResult[];
+    /** Loading state of the external songs in `discoverResults`. */
+    catalogPages: Omit<CatalogSongs, "songs">;
+    /** Loading state of the external artists in `discoverResults`. */
+    artistPages: Pick<CatalogSongs, "isSearching" | "failedProviders">;
     similarArtists: DiscoverResult[];
     aliasInfo: AliasInfo | null;
     isLibrarySearching: boolean;
@@ -36,7 +44,6 @@ export function useSearchData({
     libraryType = "all",
     discoverType = "all",
     libraryLimit = 20,
-    discoverLimit = 20,
     similarArtistsLimit = 6,
     source = "all",
 }: UseSearchDataProps): UseSearchDataReturn {
@@ -46,19 +53,34 @@ export function useSearchData({
         isFetching: isLibraryFetching,
     } = useSearchQuery(query, libraryType, libraryLimit, source);
 
-    const {
-        data: discoverData,
-        isLoading: isDiscoverSearching,
-        isFetching: isDiscoverFetching,
-    } = useDiscoverSearchQuery(query, discoverType, discoverLimit);
+    const searchText = query.trim();
+    const searchesMusic =
+        discoverType !== "podcasts" &&
+        searchText.length >= 2 &&
+        searchText.length <= MAX_CATALOG_QUERY_LENGTH;
+    const { songs, ...songPages } = useCatalogSongs(searchText, searchesMusic);
+    // Library songs remove their external copies. Show external songs only once
+    // the library has answered, so that no row disappears from the screen.
+    const catalogPages = {
+        ...songPages,
+        isHolding: songPages.isHolding || isLibrarySearching,
+    };
+    const { artists, ...artistPages } = useCatalogArtists(
+        searchText,
+        searchesMusic,
+    );
+    const aliasInfo = artistPages.alias;
+    const { data: podcastData, isFetching: isPodcastFetching } =
+        useDiscoverSearchQuery(query, "podcasts", PODCAST_LIMIT);
 
-    const discoverResults = useMemo(() => {
-        return discoverData?.results || [];
-    }, [discoverData]);
-
-    const aliasInfo = useMemo(() => {
-        return discoverData?.aliasInfo || null;
-    }, [discoverData]);
+    const discoverResults = useMemo<DiscoverResult[]>(
+        () => [
+            ...artists,
+            ...(isLibrarySearching ? [] : songs),
+            ...(podcastData?.results ?? []),
+        ],
+        [artists, isLibrarySearching, songs, podcastData],
+    );
 
     // Derive top artist for the similar artists query, using the same
     // exact-match-aware selection the search page shows as the top result.
@@ -90,10 +112,15 @@ export function useSearchData({
     return {
         libraryResults: libraryResults || null,
         discoverResults,
+        catalogPages,
+        artistPages,
         similarArtists,
         aliasInfo,
         isLibrarySearching: isLibrarySearching || isLibraryFetching,
-        isDiscoverSearching: isDiscoverSearching || isDiscoverFetching,
+        isDiscoverSearching:
+            catalogPages.isSearching ||
+            artistPages.isSearching ||
+            isPodcastFetching,
         hasSearched,
     };
 }

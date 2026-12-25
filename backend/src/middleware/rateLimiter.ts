@@ -303,6 +303,18 @@ export const ytMusicSearchLimiter = rateLimit({
     ...trustProxyValidation,
 });
 
+// One catalog search sends a request per provider and result type, and one more
+// per provider for each page that the listener scrolls to.
+export const catalogSearchLimiter = rateLimit({
+    windowMs: 1 * 60 * 1000, // 1 minute
+    max: 240,
+    message: "Too many catalog searches. Please slow down.",
+    standardHeaders: true,
+    legacyHeaders: false,
+    keyGenerator: (req) => req.user?.id || "unresolved-user",
+    ...trustProxyValidation,
+});
+
 // YT Music stream extraction limiter (20 extractions/minute per IP).
 // Each stream request triggers a yt-dlp extraction (unless cached).
 // This is the most detectable operation — yt-dlp makes multiple HTTP

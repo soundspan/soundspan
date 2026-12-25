@@ -12,6 +12,7 @@
 import axios, { AxiosInstance } from "axios";
 import http from "node:http";
 import type { Readable } from "node:stream";
+import { compareTitles } from "./matchTitles";
 import {
     requireYoutubeVideoId,
     youtubeVideoIdSchema,
@@ -30,6 +31,7 @@ import {
 } from "./remoteProviders/youtubeRetry";
 import {
     readYouTubeSearch,
+    UNNAMED_YOUTUBE_ARTISTS,
     readYouTubeBatch,
 } from "./remoteProviders/youtubeSearchResponse";
 import { readYouTubeStreamInfo } from "./remoteProviders/youtubeStreamInfo";
@@ -126,7 +128,15 @@ export interface YtMusicMixPreview {
 
 // The route and the YouTube Music batch endpoint accept at most 50 queries.
 const MAX_MATCH_TRACKS = 50;
-type TrackMatch = { videoId: string; title: string; duration: number } | null;
+type FoundTrack = {
+    videoId: string;
+    title: string;
+    /** Missing when YouTube Music names no artist. */
+    artist?: string;
+    album?: string;
+    duration: number;
+};
+type TrackMatch = FoundTrack | null;
 
 function canChangeQuery(error: unknown) {
     if (error instanceof YouTubeReadStopped && error.reason === "pause")
@@ -410,13 +420,14 @@ class YouTubeMusicService {
         query: string,
         filter?: "songs" | "albums" | "artists" | "videos",
         signal?: AbortSignal,
+        limit?: number,
     ): Promise<YtMusicSearchResult> {
         const data = await readYouTubeWithRetry(
             "search",
             async (transport) => {
                 const res = await this.client.post<unknown>(
                     "/search",
-                    { query, filter },
+                    { query, filter, limit },
                     { ...transport, params: { user_id: userId } },
                 );
                 return res.data;
@@ -430,8 +441,15 @@ class YouTubeMusicService {
         userId: string,
         query: string,
         filter?: "songs" | "albums" | "artists" | "videos",
+        options: { limit?: number; signal?: AbortSignal } = {},
     ): Promise<YtMusicCanonicalSearchResponse> {
-        const rawResult = await this.search(userId, query, filter);
+        const rawResult = await this.search(
+            userId,
+            query,
+            filter,
+            options.signal,
+            options.limit,
+        );
         const canonicalResults = Array.isArray(rawResult.results)
             ? rawResult.results
                   .map((item) => toCanonicalSearchResultItem(item))
@@ -808,7 +826,7 @@ class YouTubeMusicService {
 
         for (const term of YouTubeMusicService.VERSION_MISMATCH_TERMS) {
             if (
-                !this.hasTerm(expectedTitle, term) &&
+                this.hasTerm(expectedTitle, term) !==
                 this.hasTerm(candidateTitle, term)
             ) {
                 penalty += 0.08;
@@ -872,10 +890,9 @@ class YouTubeMusicService {
     }
 
     private scoreCandidate(track: YtMusicMatchInput, candidate: any): number {
-        const titleScore = this.textSimilarity(
-            track.title,
-            candidate?.title || "",
-        );
+        const candidateTitle = String(candidate?.title || "");
+        const titles = compareTitles(track.title, candidateTitle);
+        const titleScore = this.textSimilarity(titles.wanted, titles.found);
         const artistCandidates = this.extractCandidateArtists(candidate);
         const artistScore = artistCandidates.length
             ? Math.max(
@@ -916,18 +933,14 @@ class YouTubeMusicService {
                       0,
                   ) / totalWeight
                 : 0;
-        score -= this.mismatchPenalty(track.title, candidate?.title || "");
+        score -= this.mismatchPenalty(titles.wantedText, titles.foundText);
+        if (titles.isOtherVersion) score -= 0.08;
 
         if (candidate?.type && candidate.type !== "song") {
             score -= 0.25;
         }
 
-        if (
-            this.normaliseCompact(track.title) ===
-            this.normaliseCompact(candidate?.title || "")
-        ) {
-            score += 0.08;
-        }
+        if (titles.isSame) score += 0.08;
 
         if (
             artistCandidates.some(
@@ -968,13 +981,15 @@ class YouTubeMusicService {
         return best.candidate;
     }
 
-    private toMatchResult(
-        candidate: any,
-        fallbackTitle: string,
-    ): { videoId: string; title: string; duration: number } {
+    private toMatchResult(candidate: any, fallbackTitle: string): FoundTrack {
+        const artist = resolvePrimaryArtist(candidate);
+        const album = this.extractCandidateAlbum(candidate);
         return {
             videoId: candidate.videoId,
             title: candidate.title || fallbackTitle,
+            // Callers can check the match. The scorer weighs the artist only.
+            ...(UNNAMED_YOUTUBE_ARTISTS.has(artist) ? {} : { artist }),
+            ...(album && { album }),
             duration: parseDuration(candidate),
         };
     }
@@ -1002,12 +1017,9 @@ class YouTubeMusicService {
         track: YtMusicMatchInput,
         group?: AbortController,
     ): Promise<TrackMatch> {
-        const source = {
-            ...track,
-            artist: this.sanitizeQuery(track.artist),
-            title: this.sanitizeQuery(track.title),
-        };
-        const short = source.artist + " " + source.title;
+        // The search text has no version, but the choice between results needs it.
+        const source = { ...track, artist: this.sanitizeQuery(track.artist) };
+        const short = source.artist + " " + this.sanitizeQuery(track.title);
         let allServerErrors = true;
         for (const tier of ["songs", "unfiltered", "album"] as const) {
             if (group?.signal.aborted) return null;

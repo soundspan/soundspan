@@ -13,16 +13,19 @@ import { useYouTubePlaylist } from "@/features/search/hooks/useYouTubePlaylist";
 import { YouTubePlaylistPreviewCard } from "@/features/search/components/YouTubePlaylistPreviewCard";
 import { SearchFilters } from "@/features/search/components/SearchFilters";
 import { TopResult } from "@/features/search/components/TopResult";
+import { CatalogStatus } from "@/features/search/components/CatalogStatus";
+import { TopResultAndSongs } from "@/features/search/components/TopResultAndSongs";
 import { EmptyState } from "@/features/search/components/EmptyState";
 import { LibraryAlbumsGrid } from "@/features/search/components/LibraryAlbumsGrid";
 import { LibraryPodcastsGrid } from "@/features/search/components/LibraryPodcastsGrid";
 import { DiscoverPodcastsGrid } from "@/features/search/components/DiscoverPodcastsGrid";
 import { LibraryAudiobooksGrid } from "@/features/search/components/LibraryAudiobooksGrid";
-import { LibraryTracksList } from "@/features/search/components/LibraryTracksList";
+import { ShowAllLink } from "@/features/search/components/ShowAllLink";
 import { SimilarArtistsGrid } from "@/features/search/components/SimilarArtistsGrid";
-import { DiscoverTracksList } from "@/features/search/components/DiscoverTracksList";
-import { StreamingLikesList } from "@/features/search/components/StreamingLikesList";
-import { SongsSubheading } from "@/features/search/components/SongsSubheading";
+import {
+    offersCatalogSongs,
+    SongResults,
+} from "@/features/search/components/SongResults";
 import { selectSearchSongGroups } from "@/features/search/searchSongGroups";
 import { selectSearchAlbumGroups } from "@/features/search/searchAlbumGroups";
 import { useRemoteTrackAcquisition } from "@/features/library/hooks/useRemoteTrackAcquisition";
@@ -31,11 +34,14 @@ import {
     normalizeArtistName,
 } from "@/features/search/discoverySelection";
 import { AliasResolutionBanner } from "@/features/search/components/AliasResolutionBanner";
-import { SoulseekSongsList } from "@/features/search/components/SoulseekSongsList";
+import { SoulseekResults } from "@/features/search/components/SoulseekResults";
 import { TVSearchInput } from "@/features/search/components/TVSearchInput";
 import { useAuth } from "@/lib/auth-context";
 import type { FilterTab } from "@/features/search/types";
 import { useFeatures } from "@/lib/features-context";
+
+// One full row on the widest grid.
+const ARTIST_PREVIEW = 10;
 
 type SearchSectionView = "tracks" | "albums" | "artists" | null;
 
@@ -50,8 +56,7 @@ export default function SearchPage() {
     const { user } = useAuth();
     const { federation } = useFeatures();
     const canDownloadYouTube = user?.role === "admin";
-    const { policy: acquisitionPolicy, acquire: acquireRemoteTrack } =
-        useRemoteTrackAcquisition();
+    const acquisition = useRemoteTrackAcquisition();
     const [filterTab, setFilterTab] = useState<FilterTab>("all");
     const [query, setQuery] = useState(() => searchParams.get("q") ?? "");
     const isPodcastTab = filterTab === "podcasts";
@@ -78,6 +83,8 @@ export default function SearchPage() {
     const {
         libraryResults,
         discoverResults,
+        catalogPages,
+        artistPages,
         similarArtists,
         aliasInfo,
         isLibrarySearching,
@@ -88,7 +95,6 @@ export default function SearchPage() {
         libraryType: librarySearchType,
         discoverType: discoverSearchType,
         libraryLimit: isTracksView || isAlbumsView ? 100 : 20,
-        discoverLimit: 20,
         similarArtistsLimit: isArtistsView ? 50 : 6,
         source: filterTab === "peers" ? "peers" : "all",
     });
@@ -171,14 +177,15 @@ export default function SearchPage() {
     );
     // Songs: library songs, then liked streaming songs in their own group,
     // then external matches minus anything already shown.
+    const songGroups = selectSearchSongGroups({
+        filterTab,
+        showLibrary,
+        showDiscover,
+        libraryResults,
+        discoverTracks,
+    });
     const { libraryTracks, streamingTracks, unownedDiscoverTracks } =
-        selectSearchSongGroups({
-            filterTab,
-            showLibrary,
-            showDiscover,
-            libraryResults,
-            discoverTracks,
-        });
+        songGroups;
     // Albums: library albums, then the viewer's streaming-only albums in
     // their own group.
     const { libraryAlbums, streamingAlbums } = selectSearchAlbumGroups({
@@ -195,7 +202,6 @@ export default function SearchPage() {
     const hasTracks =
         libraryTracks.length > 0 ||
         streamingTracks.length > 0 ||
-        soulseekResults.length > 0 ||
         unownedDiscoverTracks.length > 0;
     const show2ColumnLayout =
         hasSearched &&
@@ -204,6 +210,18 @@ export default function SearchPage() {
         (showLibrary || showDiscover) &&
         !isSectionView &&
         !isPodcastTab;
+
+    // Owned results with unowned continuation
+    const showsSongs =
+        hasSearched &&
+        !isPodcastTab &&
+        (sectionView === null || isTracksView) &&
+        ((showLibrary && libraryTracks.length > 0) ||
+            streamingTracks.length > 0 ||
+            offersCatalogSongs(unownedDiscoverTracks.length, catalogPages, {
+                showDiscover,
+                showAll: isTracksView,
+            }));
 
     // Handle TV search
     const handleTVSearch = (searchQuery: string) => {
@@ -347,228 +365,60 @@ export default function SearchPage() {
                         </div>
                     )}
 
-                {/* 2-Column Layout: Top Result (left) + Songs (right) */}
-                {show2ColumnLayout ? (
-                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                        {/* Left Column: Top Result */}
-                        <div>
+                <TopResultAndSongs
+                    sideBySide={!!show2ColumnLayout}
+                    topResult={
+                        hasSearched &&
+                        (showDiscover || showLibrary) &&
+                        hasTopResult &&
+                        !isPodcastTab && (
                             <TopResult
                                 libraryArtist={visibleLibraryTopArtist}
                                 discoveryArtist={topArtist}
                                 preferDiscovery={preferDiscoveryTopResult}
                             />
-                        </div>
-
-                        {/* Right Column: Songs */}
-                        <div>
-                            <h2 className="text-2xl font-bold text-white mb-6 flex items-center gap-3">
-                                {showSoulseek && soulseekResults.length > 0 ? (
-                                    "Songs"
-                                ) : showSoulseek &&
-                                  (isSoulseekSearching || isSoulseekPolling) ? (
-                                    <>
-                                        <span>Songs</span>
-                                        <span className="inline-flex items-center gap-2 text-sm font-normal text-gray-400">
-                                            <svg
-                                                className="w-4 h-4 animate-spin"
-                                                viewBox="0 0 24 24"
-                                            >
-                                                <circle
-                                                    cx="12"
-                                                    cy="12"
-                                                    r="10"
-                                                    fill="none"
-                                                    stroke="currentColor"
-                                                    strokeWidth="2"
-                                                    strokeDasharray="40 20"
-                                                />
-                                            </svg>
-                                            Searching...
-                                        </span>
-                                    </>
-                                ) : (
-                                    <Link
-                                        href={sectionViewLinks.tracks}
-                                        className="hover:underline"
-                                    >
-                                        Songs
-                                    </Link>
-                                )}
-                            </h2>
-                            {showSoulseek && soulseekResults.length > 0 ? (
-                                <SoulseekSongsList
-                                    soulseekResults={soulseekResults}
-                                    downloadingFiles={downloadingFiles}
-                                    onDownload={handleDownload}
-                                />
-                            ) : showSoulseek &&
-                              (isSoulseekSearching || isSoulseekPolling) ? (
-                                <div className="space-y-2">
-                                    {[1, 2, 3].map((i) => (
-                                        <div
-                                            key={i}
-                                            className="flex items-center gap-4 p-3 rounded-lg bg-white/5 animate-pulse"
+                        )
+                    }
+                    songs={
+                        showsSongs && (
+                            <>
+                                <SectionHeader
+                                    title={
+                                        <Link
+                                            href={sectionViewLinks.tracks}
+                                            className="hover:underline"
                                         >
-                                            <div className="w-10 h-10 rounded bg-white/10" />
-                                            <div className="flex-1 space-y-2">
-                                                <div className="h-4 bg-white/10 rounded w-3/4" />
-                                                <div className="h-3 bg-white/10 rounded w-1/2" />
-                                            </div>
-                                        </div>
-                                    ))}
-                                </div>
-                            ) : (
-                                <>
-                                    {showLibrary &&
-                                        libraryTracks.length > 0 && (
-                                            <LibraryTracksList
-                                                tracks={libraryTracks}
-                                                limit={isTracksView ? null : 10}
-                                            />
-                                        )}
-                                    <StreamingLikesList
-                                        tracks={streamingTracks}
-                                        acquisitionPolicy={acquisitionPolicy}
-                                        onAcquire={acquireRemoteTrack}
-                                    />
-                                    {unownedDiscoverTracks.length > 0 && (
-                                        <>
-                                            {streamingTracks.length > 0 && (
-                                                <SongsSubheading>
-                                                    More songs
-                                                </SongsSubheading>
-                                            )}
-                                            <DiscoverTracksList
-                                                tracks={unownedDiscoverTracks}
-                                                limit={5}
-                                            />
-                                        </>
-                                    )}
-                                </>
-                            )}
-                        </div>
-                    </div>
-                ) : (
-                    <>
-                        {/* Original single-column layout when not showing 2-column */}
-                        {hasSearched &&
-                            (showDiscover || showLibrary) &&
-                            hasTopResult &&
-                            !isPodcastTab && (
-                                <div>
-                                    <TopResult
-                                        libraryArtist={visibleLibraryTopArtist}
-                                        discoveryArtist={topArtist}
-                                        preferDiscovery={
-                                            preferDiscoveryTopResult
-                                        }
-                                    />
-                                </div>
-                            )}
+                                            Songs
+                                        </Link>
+                                    }
+                                />
+                                <SongResults
+                                    groups={songGroups}
+                                    catalogPages={catalogPages}
+                                    acquisition={acquisition}
+                                    showLibrary={showLibrary}
+                                    showDiscover={showDiscover}
+                                    showAll={isTracksView}
+                                    showAllHref={sectionViewLinks.tracks}
+                                />
+                            </>
+                        )
+                    }
+                />
 
-                        {/* Soulseek Songs */}
-                        {hasSearched &&
-                            showSoulseek &&
-                            soulseekResults.length > 0 && (
-                                <section>
-                                    <SoulseekSongsList
-                                        soulseekResults={soulseekResults}
-                                        downloadingFiles={downloadingFiles}
-                                        onDownload={handleDownload}
-                                    />
-                                </section>
-                            )}
-
-                        {/* Soulseek Loading State */}
-                        {hasSearched &&
-                            showSoulseek &&
-                            soulseekResults.length === 0 &&
-                            (isSoulseekSearching || isSoulseekPolling) && (
-                                <section>
-                                    <h2 className="text-2xl font-bold text-white mb-6 flex items-center gap-3">
-                                        <span>Soulseek</span>
-                                        <span className="inline-flex items-center gap-2 text-sm font-normal text-gray-400">
-                                            <svg
-                                                className="w-4 h-4 animate-spin"
-                                                viewBox="0 0 24 24"
-                                            >
-                                                <circle
-                                                    cx="12"
-                                                    cy="12"
-                                                    r="10"
-                                                    fill="none"
-                                                    stroke="currentColor"
-                                                    strokeWidth="2"
-                                                    strokeDasharray="40 20"
-                                                />
-                                            </svg>
-                                            Searching P2P network... (~45s)
-                                        </span>
-                                    </h2>
-                                    <div className="space-y-2">
-                                        {[1, 2, 3].map((i) => (
-                                            <div
-                                                key={i}
-                                                className="flex items-center gap-4 p-3 rounded-lg bg-white/5 animate-pulse"
-                                            >
-                                                <div className="w-10 h-10 rounded bg-white/10" />
-                                                <div className="flex-1 space-y-2">
-                                                    <div className="h-4 bg-white/10 rounded w-3/4" />
-                                                    <div className="h-3 bg-white/10 rounded w-1/2" />
-                                                </div>
-                                            </div>
-                                        ))}
-                                    </div>
-                                </section>
-                            )}
-
-                        {/* Songs — owned results with unowned continuation */}
-                        {hasSearched &&
-                            !isPodcastTab &&
-                            (sectionView === null || isTracksView) &&
-                            ((showLibrary && libraryTracks.length > 0) ||
-                                streamingTracks.length > 0 ||
-                                unownedDiscoverTracks.length > 0) && (
-                                <section>
-                                    <SectionHeader
-                                        title={
-                                            <Link
-                                                href={sectionViewLinks.tracks}
-                                                className="hover:underline"
-                                            >
-                                                Songs
-                                            </Link>
-                                        }
-                                    />
-                                    {showLibrary &&
-                                        libraryTracks.length > 0 && (
-                                            <LibraryTracksList
-                                                tracks={libraryTracks}
-                                                limit={isTracksView ? null : 10}
-                                            />
-                                        )}
-                                    <StreamingLikesList
-                                        tracks={streamingTracks}
-                                        acquisitionPolicy={acquisitionPolicy}
-                                        onAcquire={acquireRemoteTrack}
-                                    />
-                                    {unownedDiscoverTracks.length > 0 && (
-                                        <>
-                                            {streamingTracks.length > 0 && (
-                                                <SongsSubheading>
-                                                    More songs
-                                                </SongsSubheading>
-                                            )}
-                                            <DiscoverTracksList
-                                                tracks={unownedDiscoverTracks}
-                                                limit={isTracksView ? null : 5}
-                                            />
-                                        </>
-                                    )}
-                                </section>
-                            )}
-                    </>
-                )}
+                {/* Soulseek files follow the songs, so they never replace them */}
+                {hasSearched &&
+                    showSoulseek &&
+                    (!isSectionView || filterTab === "soulseek") && (
+                        <SoulseekResults
+                            results={soulseekResults}
+                            isSearching={
+                                isSoulseekSearching || isSoulseekPolling
+                            }
+                            downloadingFiles={downloadingFiles}
+                            onDownload={handleDownload}
+                        />
+                    )}
 
                 {/* Library Albums */}
                 {hasSearched &&
@@ -660,8 +510,31 @@ export default function SearchPage() {
                     (sectionView === null || isArtistsView) &&
                     secondaryDiscoverArtists.length > 0 && (
                         <SimilarArtistsGrid
-                            similarArtists={secondaryDiscoverArtists}
+                            similarArtists={
+                                isArtistsView
+                                    ? secondaryDiscoverArtists
+                                    : secondaryDiscoverArtists.slice(
+                                          0,
+                                          ARTIST_PREVIEW,
+                                      )
+                            }
                             title="Artists"
+                            titleHref={sectionViewLinks.artists}
+                        />
+                    )}
+                {hasSearched &&
+                    showDiscover &&
+                    isArtistsView &&
+                    artistPages.failedProviders.length > 0 && (
+                        <CatalogStatus pages={artistPages} what="artists" />
+                    )}
+                {hasSearched &&
+                    showDiscover &&
+                    sectionView === null &&
+                    secondaryDiscoverArtists.length > ARTIST_PREVIEW && (
+                        <ShowAllLink
+                            href={sectionViewLinks.artists}
+                            label="Show all artists"
                         />
                     )}
 

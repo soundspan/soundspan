@@ -11,6 +11,8 @@ after(() => GlobalRegistrator.unregister());
 
 const user = { id: "admin", role: "admin" };
 const refresh = mock.fn();
+const refreshYouTube = mock.fn();
+const forgetCatalogs = mock.fn();
 const sent: object[] = [];
 let saveSystem: () => Promise<unknown>;
 let saveCache: () => Promise<unknown>;
@@ -27,6 +29,12 @@ mock.module("@/lib/logger", {
 });
 mock.module("@/hooks/useTidalStatus", {
     exports: { useRefreshTidalStatus: () => refresh },
+});
+mock.module("@/hooks/useProviderStatus", {
+    exports: {
+        useForgetCatalogResults: () => forgetCatalogs,
+        useRefreshProviderStatus: () => refreshYouTube,
+    },
 });
 mock.module("@/lib/api", {
     exports: {
@@ -80,6 +88,8 @@ const lastSent = () => Reflect.get(sent[sent.length - 1], sharing);
 beforeEach(() => {
     sent.length = 0;
     refresh.mock.resetCalls();
+    refreshYouTube.mock.resetCalls();
+    forgetCatalogs.mock.resetCalls();
     saveSystem = async () => ({});
     saveCache = async () => ({});
 });
@@ -99,6 +109,35 @@ test("a save leaves the sharing mode out unless this admin edited it", async (t)
     await edit({ showVersion: false });
     assert.equal(await save(), true);
     assert.equal(sharing in sent[2], false);
+});
+
+test("another TIDAL country drops what the browser knows about TIDAL", async (t) => {
+    const { edit, save } = await mount(t);
+    await edit({ tidalCountryCode: "DE" });
+    await save();
+    assert.equal(refresh.mock.callCount(), 1);
+});
+
+test("switching YouTube Music drops what the browser knows about it", async (t) => {
+    const { edit, save } = await mount(t);
+    await edit({ showVersion: true });
+    await save();
+    assert.equal(refreshYouTube.mock.callCount(), 0);
+
+    await edit({ ytMusicEnabled: true });
+    await save();
+    assert.equal(refreshYouTube.mock.callCount(), 1);
+});
+
+test("a new Last.fm key drops the catalog results of the browser", async (t) => {
+    const { edit, save } = await mount(t);
+    await edit({ showVersion: true });
+    await save();
+    assert.equal(forgetCatalogs.mock.callCount(), 0);
+
+    await edit({ lastfmApiKey: "changed" });
+    await save();
+    assert.equal(forgetCatalogs.mock.callCount(), 1);
 });
 
 test("an edit made while a save runs is sent by the next save", async (t) => {

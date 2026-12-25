@@ -2290,4 +2290,183 @@ describe("lastFmService", () => {
             },
         ]);
     });
+
+    it("reads one page of catalog songs and counts the rows it dropped", async () => {
+        mockHttpGet.mockResolvedValueOnce({
+            data: {
+                results: {
+                    trackmatches: {
+                        track: [
+                            { name: "One", artist: "Artist" },
+                            { name: "Two", artist: "Various Artists" },
+                        ],
+                    },
+                },
+            },
+        });
+
+        await expect(
+            lastFmService.searchCatalogTracks("song", { limit: 50, page: 3 }),
+        ).resolves.toEqual({
+            rows: [{ name: "One", artist: "Artist" }],
+            received: 2,
+        });
+        expect(mockHttpGet).toHaveBeenCalledWith("/", {
+            params: expect.objectContaining({
+                method: "track.search",
+                track: "song",
+                limit: 50,
+                page: 3,
+                api_key: "test-lastfm-key",
+            }),
+        });
+    });
+
+    it("ranks catalog artists without looking up each one", async () => {
+        mockHttpGet.mockResolvedValueOnce({
+            data: {
+                results: {
+                    artistmatches: {
+                        artist: [
+                            { name: "Radiohead Tribute", listeners: "5" },
+                            { name: "Radiohead", listeners: "900", mbid: "m" },
+                            { name: "Unrelated", listeners: "9999" },
+                        ],
+                    },
+                },
+            },
+        });
+
+        const artists = await lastFmService.searchCatalogArtists(
+            "radiohead",
+            30,
+        );
+
+        expect(artists.map((artist: any) => artist.name)).toEqual([
+            "Radiohead",
+            "Radiohead Tribute",
+        ]);
+        expect(mockHttpGet).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+        ["an error", { error: 29, message: "Rate limit exceeded" }],
+        ["a partial reply", { results: { "opensearch:totalResults": "9" } }],
+        [
+            "a reply without artists",
+            {
+                results: {
+                    trackmatches: { track: [{ name: "A", artist: " " }] },
+                    artistmatches: { artist: [{ mbid: "m" }] },
+                },
+            },
+        ],
+        [
+            "a reply with a broken row",
+            {
+                results: {
+                    trackmatches: { track: {} },
+                    artistmatches: { artist: [{}] },
+                    "opensearch:totalResults": "9",
+                },
+            },
+        ],
+        [
+            "a reply without rows",
+            {
+                results: {
+                    trackmatches: {},
+                    artistmatches: {},
+                    "opensearch:totalResults": "9",
+                },
+            },
+        ],
+    ])("treats %s to a catalog search as a failure", async (_name, data) => {
+        mockHttpGet.mockResolvedValue({ data });
+
+        await expect(
+            lastFmService.searchCatalogTracks("song", { limit: 50, page: 1 }),
+        ).rejects.toThrow("Last.fm search returned no results");
+        await expect(
+            lastFmService.searchCatalogArtists("song", 30),
+        ).rejects.toThrow("Last.fm search returned no results");
+    });
+
+    it.each([
+        ["nothing", { trackmatches: { track: [] } }, 0],
+        ["a count of zero", { "opensearch:totalResults": "0" }, 0],
+        [
+            "one song",
+            { trackmatches: { track: { name: "A", artist: "B" } } },
+            1,
+        ],
+        [
+            "a placeholder artist",
+            {
+                trackmatches: {
+                    track: [{ name: "A", artist: "Various Artists" }],
+                },
+            },
+            1,
+        ],
+    ])("accepts a catalog search with %s", async (_name, results, received) => {
+        mockHttpGet.mockResolvedValueOnce({ data: { results } });
+
+        await expect(
+            lastFmService.searchCatalogTracks("song", { limit: 50, page: 1 }),
+        ).resolves.toMatchObject({ received });
+    });
+
+    it.each([
+        ["an error", { error: 29, message: "Rate limit exceeded" }],
+        ["an empty reply", {}],
+        ["an error page", "<html></html>"],
+    ])("does not remember %s as an unknown artist", async (_name, data) => {
+        mockHttpGet.mockResolvedValue({ data });
+
+        await expect(
+            lastFmService.lookUpArtistCorrection("bjork"),
+        ).rejects.toThrow("Last.fm rejected the spelling lookup");
+        await expect(
+            lastFmService.getArtistCorrection("bjork"),
+        ).resolves.toBeNull();
+        expect(mockRedisSetEx).not.toHaveBeenCalled();
+    });
+
+    it("corrects a spelling while the cache does not answer", async () => {
+        jest.useFakeTimers();
+        const silent = new Promise<never>(() => undefined);
+        mockRedisGet.mockReturnValueOnce(silent);
+        mockRedisSetEx.mockReturnValueOnce(silent);
+        mockHttpGet.mockResolvedValueOnce({
+            data: {
+                corrections: { correction: { artist: { name: "Björk" } } },
+            },
+        });
+
+        const correction = lastFmService.lookUpArtistCorrection("bjork");
+        await jest.advanceTimersByTimeAsync(500);
+
+        await expect(correction).resolves.toMatchObject({
+            canonicalName: "Björk",
+        });
+        jest.useRealTimers();
+    });
+
+    it("does not queue cache commands while Redis reconnects", async () => {
+        const client = redisClient as unknown as { isReady?: boolean };
+        client.isReady = false;
+        mockHttpGet.mockResolvedValueOnce({
+            data: {
+                corrections: { correction: { artist: { name: "Björk" } } },
+            },
+        });
+
+        await expect(
+            lastFmService.lookUpArtistCorrection("bjork"),
+        ).resolves.toMatchObject({ canonicalName: "Björk" });
+        expect(mockRedisGet).not.toHaveBeenCalled();
+        expect(mockRedisSetEx).not.toHaveBeenCalled();
+        delete client.isReady;
+    });
 });

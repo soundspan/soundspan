@@ -24,6 +24,9 @@ JsonObject = dict[str, Any]
 class TidalAPIProtocol(TrackDownloadAPIProtocol, AlbumAPIProtocol, Protocol):
     """Typed boundary for the complete tiddl surface used by the service."""
 
+    client: Any
+    country_code: str
+
     def get_session(self) -> Any: ...
 
     def get_search(self, query: str) -> Any: ...

@@ -13,6 +13,11 @@ import { redisClient } from "../utils/redis";
 import { z } from "zod";
 import { LIBRARY_ORIGIN_VALUES } from "../utils/librarySorting";
 import { searchRemoteLibrary } from "../services/remoteLibrary/remoteLibrarySearch";
+import {
+    foldArtistName,
+    withoutLibraryArtists,
+} from "../services/catalogSearch/libraryArtistFilter";
+import searchCatalogRouter from "./searchCatalog";
 
 const router = Router();
 
@@ -89,10 +94,6 @@ async function loadRemoteSearch(input: RemoteSearchRequest) {
     }
 }
 
-function normalizeDiscoverArtistName(value: unknown): string {
-    return typeof value === "string" ? value.trim().toLowerCase() : "";
-}
-
 function normalizeDiscoverArtistTags(value: unknown): string[] {
     if (!Array.isArray(value)) {
         return [];
@@ -108,7 +109,7 @@ async function getLocalSimilarArtistsFromGraph(
     artistMbid: string,
     limit: number,
 ): Promise<any[]> {
-    const normalizedArtistName = normalizeDiscoverArtistName(artistName);
+    const normalizedArtistName = foldArtistName(artistName);
     const seedFilters: any[] = [
         { name: { equals: artistName, mode: "insensitive" } },
     ];
@@ -155,9 +156,7 @@ async function getLocalSimilarArtistsFromGraph(
     for (const relation of graphSimilar) {
         const target = relation.toArtist;
         const dedupeKey =
-            target.mbid ||
-            target.id ||
-            normalizeDiscoverArtistName(target.name);
+            target.mbid || target.id || foldArtistName(target.name);
         if (!target.name || !dedupeKey || seen.has(dedupeKey)) {
             continue;
         }
@@ -177,52 +176,6 @@ async function getLocalSimilarArtistsFromGraph(
     }
 
     return mapped;
-}
-
-async function filterLibraryArtistsFromDiscoverResults(
-    artists: any[],
-): Promise<any[]> {
-    if (artists.length === 0) {
-        return artists;
-    }
-
-    const candidateNames = Array.from(
-        new Set(
-            artists
-                .map((artist) =>
-                    typeof artist?.name === "string" ? artist.name.trim() : "",
-                )
-                .filter(Boolean),
-        ),
-    );
-
-    if (candidateNames.length === 0) {
-        return artists;
-    }
-
-    const libraryArtists = await prisma.artist.findMany({
-        where: {
-            OR: candidateNames.map((name) => ({
-                name: { equals: name, mode: "insensitive" },
-            })),
-        },
-        select: { name: true },
-    });
-
-    if (libraryArtists.length === 0) {
-        return artists;
-    }
-
-    const libraryArtistNames = new Set(
-        libraryArtists.map((artist) =>
-            normalizeDiscoverArtistName(artist.name),
-        ),
-    );
-
-    return artists.filter(
-        (artist) =>
-            !libraryArtistNames.has(normalizeDiscoverArtistName(artist?.name)),
-    );
 }
 
 function transformSearchResults(serviceResults: SearchResults) {
@@ -305,6 +258,8 @@ async function searchCachedLibrary(
     });
 }
 
+// This router signs requests in itself. Mounted later, it would do so twice.
+router.use(searchCatalogRouter);
 router.use(requireAuth);
 
 /**
@@ -810,8 +765,9 @@ router.get("/discover", async (req, res) => {
             logger.debug(
                 `[SEARCH DISCOVER] Found ${resolved.artists.length} artist results`,
             );
-            const filteredArtists =
-                await filterLibraryArtistsFromDiscoverResults(resolved.artists);
+            const filteredArtists = await withoutLibraryArtists(
+                resolved.artists,
+            );
             logger.debug(
                 `[SEARCH DISCOVER] Filtered to ${filteredArtists.length} new artists not already in library`,
             );

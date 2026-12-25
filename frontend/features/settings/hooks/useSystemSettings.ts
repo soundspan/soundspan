@@ -1,5 +1,9 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { api } from "@/lib/api";
+import {
+    useForgetCatalogResults,
+    useRefreshProviderStatus,
+} from "@/hooks/useProviderStatus";
 import { useRefreshTidalStatus } from "@/hooks/useTidalStatus";
 import { useAuth } from "@/lib/auth-context";
 import { createFrontendLogger } from "@/lib/logger";
@@ -71,6 +75,8 @@ function withoutSharing(settings: SystemSettings): Partial<SystemSettings> {
 export function useSystemSettings() {
     const { isAuthenticated, user } = useAuth();
     const refreshTidalStatus = useRefreshTidalStatus();
+    const refreshYouTubeStatus = useRefreshProviderStatus("youtube");
+    const forgetCatalogResults = useForgetCatalogResults();
     // Initialize as null — settings are only valid once loaded from the DB.
     // This prevents stale frontend defaults from being saved over real values
     // if the API call fails.
@@ -214,9 +220,19 @@ export function useSystemSettings() {
             // The next request can fail. This change is already in effect.
             if (
                 sharingEdited ||
-                originalSettings.tidalEnabled !== settingsToSave.tidalEnabled
+                originalSettings.tidalEnabled !== settingsToSave.tidalEnabled ||
+                // Another country has another catalog.
+                originalSettings.tidalCountryCode !==
+                    settingsToSave.tidalCountryCode
             )
                 refreshTidalStatus();
+            if (
+                originalSettings.ytMusicEnabled !==
+                settingsToSave.ytMusicEnabled
+            )
+                refreshYouTubeStatus();
+            if (originalSettings.lastfmApiKey !== settingsToSave.lastfmApiKey)
+                forgetCatalogResults();
 
             // Also save user cache setting
             await api.updateSettings({

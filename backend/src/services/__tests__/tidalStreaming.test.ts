@@ -1889,6 +1889,7 @@ describe("tidal streaming service", () => {
                 id: 101,
                 title: "Song Name",
                 artist: "Artist Name",
+                album: "Album Name",
                 duration: 210,
                 isrc: "USAB12345678",
             });
@@ -1951,6 +1952,7 @@ describe("tidal streaming service", () => {
                     id: 401,
                     title: "Anthem",
                     artist: "Artist One",
+                    album: "Compilation",
                     duration: 180,
                     isrc: "USAA19990001",
                 },
@@ -1997,6 +1999,159 @@ describe("tidal streaming service", () => {
             }
             expect(result).toHaveLength(60);
             expect(result.every((match) => match === null)).toBe(true);
+        });
+    });
+
+    describe("song versions", () => {
+        const found = (id: number, version: string | null) => ({
+            id,
+            title: "Heroes",
+            artist: "David Bowie",
+            duration: 370,
+            version,
+        });
+        const match = async (title: string, ...results: object[]) => {
+            mockClient.post.mockResolvedValueOnce({
+                data: { results: [{ query: title, results }] },
+            });
+            const [best] = await tidalStreamingService.findMatchesForAlbum(
+                "user-1",
+                [{ artist: "David Bowie", title }],
+            );
+            return best?.id;
+        };
+
+        it("prefers the asked version whatever comes first", async () => {
+            const live = found(1, "Live");
+            const studio = found(2, null);
+            await expect(match("Heroes", live, studio)).resolves.toBe(2);
+            await expect(match("Heroes (Live)", studio, live)).resolves.toBe(1);
+            await expect(match("Heroes [Live]", studio, live)).resolves.toBe(1);
+            const bracketed = { ...found(4, null), title: "Heroes [Live]" };
+            await expect(match("Heroes", bracketed, studio)).resolves.toBe(2);
+        });
+
+        it("prefers a remaster to a live recording", async () => {
+            const live = found(1, "Live");
+            const remaster = found(13, "2017 Remaster");
+            await expect(match("Heroes", live, remaster)).resolves.toBe(13);
+            await expect(match("Heroes", remaster, live)).resolves.toBe(13);
+            const album = found(14, "Album Version");
+            const demo = found(12, "Demo");
+            await expect(match("Heroes", demo, album)).resolves.toBe(14);
+            await expect(match("Heroes", album, demo)).resolves.toBe(14);
+        });
+
+        it("leaves a song unmatched when only a long live version exists", async () => {
+            const live = { ...found(31, "Live at Wembley Stadium 1985") };
+            mockClient.post.mockResolvedValueOnce({
+                data: {
+                    results: [
+                        { query: "q", results: [{ ...live, duration: 310 }] },
+                    ],
+                },
+            });
+            await expect(
+                tidalStreamingService.findMatchesForAlbum("user-1", [
+                    { artist: "David Bowie", title: "Heroes", duration: 240 },
+                ]),
+            ).resolves.toEqual([null]);
+        });
+
+        it("tells titles in other scripts apart beside a shared version", async () => {
+            const other = {
+                id: 32,
+                title: "群青",
+                version: "Live",
+                artist: "ヨアソビ",
+                duration: 330,
+            };
+            mockClient.post.mockResolvedValueOnce({
+                data: { results: [{ query: "q", results: [other] }] },
+            });
+            await expect(
+                tidalStreamingService.findMatchesForAlbum("user-1", [
+                    {
+                        artist: "ヨアソビ",
+                        title: "夜に駆ける (Live)",
+                        duration: 260,
+                    },
+                ]),
+            ).resolves.toEqual([null]);
+        });
+
+        it("matches titles and artists in any script", async () => {
+            const japanese = {
+                id: 21,
+                title: "夜に駆ける",
+                artist: "ヨアソビ",
+                duration: 260,
+            };
+            const other = { ...japanese, id: 22, title: "群青" };
+            for (const results of [
+                [japanese, other],
+                [other, japanese],
+            ]) {
+                mockClient.post.mockResolvedValueOnce({
+                    data: { results: [{ query: "q", results }] },
+                });
+                const [best] = await tidalStreamingService.findMatchesForAlbum(
+                    "user-1",
+                    [{ artist: "ヨアソビ", title: "夜に駆ける" }],
+                );
+                expect(best?.id).toBe(21);
+            }
+        });
+
+        it("tells remixes apart, and keeps the version in a single lookup", async () => {
+            const a = found(5, "A Remix");
+            const b = found(6, "B Remix");
+            await expect(match("Heroes (B Remix)", a, b)).resolves.toBe(6);
+            await expect(match("Heroes (A Remix)", b, a)).resolves.toBe(5);
+            const versions = [
+                found(7, null),
+                found(8, "Club Mix"),
+                found(9, "Radio Mix"),
+                found(10, "Clean"),
+                found(11, "Alternate Take"),
+                found(12, "Demo"),
+            ];
+            for (const rows of [versions, [...versions].reverse()]) {
+                await expect(match("Heroes", ...rows)).resolves.toBe(7);
+                await expect(
+                    match("Heroes (Alternate Take)", ...rows),
+                ).resolves.toBe(11);
+                await expect(match("Heroes (Demo)", ...rows)).resolves.toBe(12);
+                await expect(match("Heroes (Club Mix)", ...rows)).resolves.toBe(
+                    8,
+                );
+                await expect(
+                    match("Heroes (Radio Mix)", ...rows),
+                ).resolves.toBe(9);
+                await expect(match("Heroes (Clean)", ...rows)).resolves.toBe(
+                    10,
+                );
+            }
+
+            const search = jest
+                .spyOn(tidalStreamingService, "search")
+                .mockResolvedValue({
+                    tracks: [found(2, null), found(1, "Live")],
+                } as never);
+            await expect(
+                tidalStreamingService.findMatchForTrack(
+                    "user-1",
+                    "David Bowie",
+                    "Heroes [Live]",
+                ),
+            ).resolves.toMatchObject({ id: 1 });
+            search.mockRestore();
+        });
+
+        it("still accepts a remaster when it is the only copy", async () => {
+            await expect(
+                match("Heroes", found(3, "2017 Remaster")),
+            ).resolves.toBe(3);
         });
     });
 

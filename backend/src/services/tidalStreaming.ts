@@ -14,6 +14,8 @@
 import axios, { AxiosInstance } from "axios";
 import type { Readable } from "node:stream";
 import { requireTidalTrackId } from "./remoteProviders/streamInput";
+import { compareTitles, isSameText } from "./matchTitles";
+import { qualifiedTidalTitle } from "./tidalTitle";
 import { readTidalStreamInfo } from "./remoteProviders/tidalStreamInfo";
 import { getHttpErrorStatus, streamError } from "./remoteProviders/response";
 import { BrowseCacheBusy } from "./browseResultCache";
@@ -195,6 +197,9 @@ export interface TidalMatchResult {
     artist: string;
     duration: number;
     isrc?: string;
+    /** TIDAL names a remix or a live version here, not in the title. */
+    version?: string;
+    album?: string;
 }
 
 interface TidalMatchInput {
@@ -541,12 +546,16 @@ class TidalStreamingService {
     // ── Search ─────────────────────────────────────────────────────
 
     /**
-     * Search TIDAL using a user's session.
+     * Search TIDAL using a user's session. A page selects a part of the results.
      */
-    async search(userId: string, query: string): Promise<any> {
+    async search(
+        userId: string,
+        query: string,
+        page?: { limit: number; offset: number },
+    ): Promise<any> {
         const res = await this.client.post(
             `/user/search?user_id=${encodeURIComponent(userId)}`,
-            { query },
+            { query, ...page },
         );
         return res.data;
     }
@@ -671,14 +680,13 @@ class TidalStreamingService {
     private normaliseLoose(text: string): string {
         return this.sanitizeQuery(text || "")
             .toLowerCase()
+            .normalize("NFKD")
+            .replace(/[\u0300-\u036f]/g, "")
+            .normalize("NFC")
             .replace(/['\u2019]/g, "")
-            .replace(/[^a-z0-9]+/g, " ")
+            .replace(/[^\p{L}\p{N}\p{M}]+/gu, " ")
             .replace(/\s+/g, " ")
             .trim();
-    }
-
-    private normaliseCompact(text: string): string {
-        return this.normaliseLoose(text).replace(/\s+/g, "");
     }
 
     private tokenOverlapScore(a: string, b: string): number {
@@ -778,9 +786,11 @@ class TidalStreamingService {
     }
 
     private scoreCandidate(track: TidalMatchInput, candidate: any): number {
+        const titles = compareTitles(track.title, candidate?.title || "");
+        // The whole text keeps a live recording from filling in for the song.
         const titleScore = this.textSimilarity(
-            track.title,
-            candidate?.title || "",
+            titles.wantedText,
+            titles.foundText,
         );
         const artistScore = this.textSimilarity(
             track.artist,
@@ -815,7 +825,8 @@ class TidalStreamingService {
                       0,
                   ) / totalWeight
                 : 0;
-        score -= this.mismatchPenalty(track.title, candidate?.title || "");
+        score -= this.mismatchPenalty(titles.wantedText, titles.foundText);
+        if (titles.isOtherVersion) score -= 0.08;
 
         const expectedIsrc = this.normaliseIsrc(track.isrc);
         const candidateIsrc = this.normaliseIsrc(candidate?.isrc);
@@ -823,19 +834,9 @@ class TidalStreamingService {
             score += expectedIsrc === candidateIsrc ? 0.35 : -0.2;
         }
 
-        if (
-            this.normaliseCompact(track.title) ===
-            this.normaliseCompact(candidate?.title || "")
-        ) {
-            score += 0.08;
-        }
+        if (titles.isSame) score += 0.08;
 
-        if (
-            this.normaliseCompact(track.artist) ===
-            this.normaliseCompact(candidate?.artist || "")
-        ) {
-            score += 0.06;
-        }
+        if (isSameText(track.artist, candidate?.artist || "")) score += 0.06;
 
         return score;
     }
@@ -846,10 +847,25 @@ class TidalStreamingService {
     ): any | null {
         if (!candidates.length) return null;
 
+        // Scoring drops square brackets, which can name a version.
+        // Request text has no limit of its own, so limit it before the pattern.
+        const withRoundBrackets = (title: string) =>
+            title
+                .slice(0, MAX_MATCH_QUERY_INPUT_LENGTH)
+                .replace(/\[([^\[\]]*)\]/g, "($1)");
+        const wanted = { ...track, title: withRoundBrackets(track.title) };
         const ranked = candidates
             .map((candidate) => ({
                 candidate,
-                score: this.scoreCandidate(track, candidate),
+                score: this.scoreCandidate(wanted, {
+                    ...candidate,
+                    title: withRoundBrackets(
+                        qualifiedTidalTitle(
+                            String(candidate?.title ?? ""),
+                            candidate?.version,
+                        ),
+                    ),
+                }),
             }))
             .sort((a, b) => b.score - a.score);
 
@@ -873,6 +889,8 @@ class TidalStreamingService {
             artist: match.artist,
             duration: match.duration,
             isrc: match.isrc,
+            ...(match.version && { version: String(match.version) }),
+            ...(match.album?.title && { album: String(match.album.title) }),
         };
     }
 
@@ -918,7 +936,8 @@ class TidalStreamingService {
             const match = this.selectBestCandidate(
                 {
                     artist: cleanArtist,
-                    title: cleanTitle,
+                    // The search text has no version, but the choice needs it.
+                    title,
                     albumTitle,
                     duration,
                     isrc,

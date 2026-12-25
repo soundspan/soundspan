@@ -36,6 +36,11 @@ jest.mock("../../services/featureDetection", () => ({
     },
 }));
 
+const mockGetSystemSettings = jest.fn();
+jest.mock("../../utils/systemSettings", () => ({
+    getSystemSettings: mockGetSystemSettings,
+}));
+
 jest.mock("../../utils/db", () => ({
     prisma: {
         systemSettings: {
@@ -70,6 +75,9 @@ describe("system routes integration", () => {
 
     beforeEach(() => {
         jest.clearAllMocks();
+        mockGetSystemSettings.mockResolvedValue({
+            playbackSourceOrder: "library,ytmusic,peers,tidal",
+        });
     });
 
     it.each(["/api/system/features", "/api/system/ui-settings"])(
@@ -117,6 +125,7 @@ describe("system routes integration", () => {
             autoPlaylists: true,
             federation: true,
             loudnessTargetLufs: -18,
+            streamingServiceOrder: ["ytmusic", "tidal"],
         });
         expect(mockGetFeatures).toHaveBeenCalledTimes(1);
     });
@@ -139,6 +148,18 @@ describe("system routes integration", () => {
             federation: true,
             loudnessTargetLufs: -18,
         });
+    });
+
+    it("GET /api/system/features falls back to the default service order", async () => {
+        mockGetFeatures.mockResolvedValueOnce({ musicCNN: true });
+        mockGetSystemSettings.mockRejectedValueOnce(new Error("db down"));
+
+        const res = await request(app)
+            .get("/api/system/features")
+            .set(AUTH_HEADER, AUTH_VALUE);
+
+        expect(res.status).toBe(200);
+        expect(res.body.streamingServiceOrder).toEqual(["tidal", "ytmusic"]);
     });
 
     it("GET /api/system/features handles errors gracefully", async () => {

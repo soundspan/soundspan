@@ -28,6 +28,7 @@ import {
     readYtPlayback,
     saveYtOAuth,
 } from "../services/youtubeMusicCredentials";
+import { normalizeForExactKey } from "../utils/artistNormalization";
 import {
     closeStream,
     getHttpErrorStatus,
@@ -1118,6 +1119,24 @@ router.post(
 // ── Batch Gap-Fill Match ───────────────────────────────────────────
 
 /**
+ * Credits to save for a match. It can be a cover, so keep its own artist, and
+ * take the requested album only when the artist is the requested one.
+ */
+function savedCredits(
+    match: { artist?: string; album?: string },
+    wanted: { artist: string; albumTitle?: string },
+) {
+    const isWantedArtist =
+        !match.artist ||
+        normalizeForExactKey(match.artist) ===
+            normalizeForExactKey(wanted.artist);
+    return {
+        artist: match.artist ?? wanted.artist,
+        album: (isWantedArtist && wanted.albumTitle) || match.album || "",
+    };
+}
+
+/**
  * @openapi
  * /api/ytmusic/match-batch:
  *   post:
@@ -1194,8 +1213,7 @@ router.post(
                         await trackMappingService.upsertTrackYtMusic({
                             videoId: match.videoId,
                             title: match.title,
-                            artist: inputTrack.artist,
-                            album: inputTrack.albumTitle || "",
+                            ...savedCredits(match, inputTrack),
                             duration: match.duration,
                         });
                     }

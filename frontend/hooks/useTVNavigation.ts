@@ -3,6 +3,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useIsTV, DPAD_KEYS } from "@/lib/tv-utils";
 
+const DIRECTION_KEYS: string[] = [
+    DPAD_KEYS.UP,
+    DPAD_KEYS.DOWN,
+    DPAD_KEYS.LEFT,
+    DPAD_KEYS.RIGHT,
+];
+
 interface UseTVNavigationOptions {
     onBack?: () => void;
     onSelect?: (element: HTMLElement) => void;
@@ -289,42 +296,91 @@ export function useTVNavigation(
         ],
     );
 
+    // The page can change and take the focused section with it. Any arrow then
+    // goes to the first card, and Back still leaves the content.
+    const handleKeyOrRecover = useCallback(
+        function handleKeyOrRecover(e: KeyboardEvent) {
+            const sections = getSections();
+            const isLost =
+                enabled &&
+                isTV &&
+                isContentFocused &&
+                sections.length > 0 &&
+                // Another section can take the place of a removed one.
+                (!sections[focusedSectionIndex] ||
+                    document.activeElement === document.body);
+            if (!isLost) return handleKeyDown(e);
+            if (DIRECTION_KEYS.includes(e.key)) {
+                e.preventDefault();
+                focusFirstCard();
+            } else if (e.key === DPAD_KEYS.BACK) {
+                e.preventDefault();
+                onBackRef.current?.();
+                setIsContentFocused(false);
+            }
+        },
+        [
+            enabled,
+            isTV,
+            isContentFocused,
+            focusedSectionIndex,
+            getSections,
+            focusFirstCard,
+            handleKeyDown,
+        ],
+    );
+
     // Track when content receives focus from outside
     useEffect(() => {
         const container = containerRef.current;
         if (!container || !isTV) return;
 
-        const handleFocusIn = (e: FocusEvent) => {
-            const target = e.target as HTMLElement;
-            if (target.hasAttribute("data-tv-card")) {
-                setIsContentFocused(true);
-
-                // Find which section and card index
-                const sections = getSections();
-                for (let sIdx = 0; sIdx < sections.length; sIdx++) {
-                    const cards = getCardsInSection(sections[sIdx]);
-                    const cIdx = cards.indexOf(target);
-                    if (cIdx !== -1) {
-                        setFocusedSectionIndex(sIdx);
-                        setFocusedCardIndex(cIdx);
-                        break;
-                    }
+        // Find which section and card index
+        const locate = (target: HTMLElement) => {
+            const sections = getSections();
+            for (let sIdx = 0; sIdx < sections.length; sIdx++) {
+                const cards = getCardsInSection(sections[sIdx]);
+                const cIdx = cards.indexOf(target);
+                if (cIdx !== -1) {
+                    setFocusedSectionIndex(sIdx);
+                    setFocusedCardIndex(cIdx);
+                    break;
                 }
             }
         };
 
+        const handleFocusIn = (e: FocusEvent) => {
+            const target = e.target as HTMLElement;
+            if (target.hasAttribute("data-tv-card")) {
+                setIsContentFocused(true);
+                locate(target);
+            }
+        };
+
+        // Content that loads late can move the focused card to another place.
+        const observer = new MutationObserver(() => {
+            const focused = document.activeElement as HTMLElement | null;
+            if (focused?.hasAttribute("data-tv-card")) locate(focused);
+        });
+        observer.observe(container, { childList: true, subtree: true });
+
         const handleFocusOut = (e: FocusEvent) => {
             // Check if focus is leaving the container entirely
             const relatedTarget = e.relatedTarget as HTMLElement;
-            if (!container.contains(relatedTarget)) {
-                setIsContentFocused(false);
-            }
+            if (container.contains(relatedTarget)) return;
+            // Some browsers report a removed card this way. The content keeps
+            // the remote then, so that the next key can find another card.
+            const left = e.target as HTMLElement;
+            queueMicrotask(() => {
+                if (left.isConnected) setIsContentFocused(false);
+            });
         };
 
         container.addEventListener("focusin", handleFocusIn);
         container.addEventListener("focusout", handleFocusOut);
 
         return () => {
+            observer.disconnect();
             container.removeEventListener("focusin", handleFocusIn);
             container.removeEventListener("focusout", handleFocusOut);
         };
@@ -336,6 +392,6 @@ export function useTVNavigation(
         focusedCardIndex,
         isContentFocused,
         focusFirstCard,
-        handleKeyDown,
+        handleKeyDown: handleKeyOrRecover,
     };
 }

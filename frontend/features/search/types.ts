@@ -1,4 +1,6 @@
+import type { StreamingCopy } from "@/lib/searchMatchStore";
 import type { Track as LibraryBrowseTrack } from "@/features/library/types";
+import type { SongFacts } from "./songIdentity";
 import type { RemoteBadgeSource } from "@/components/ui/RemoteSourceBadges";
 import type {
     FederatedTrackPeer,
@@ -116,6 +118,20 @@ export interface DiscoverResult {
     genres?: string[];
     trackCount?: number;
     listeners?: number;
+    durationSec?: number | null;
+    /** Facts from when the row was first ranked. They decide whether it shows. */
+    firstFacts?: SongFacts;
+    /** The step of the merge that first ranked the row. */
+    step?: number;
+    /** The later step that added the length, when the row came without one. */
+    lengthStep?: number;
+    isrc?: string | null;
+    /** Set when TIDAL has this song. It then plays without matching. */
+    tidalTrackId?: number;
+    /** Set when YouTube Music has this song. It then plays without matching. */
+    youtubeVideoId?: string;
+    /** What each service calls its copy. A row can show another catalog's facts. */
+    copies?: { tidal?: StreamingCopy; youtube?: StreamingCopy };
 }
 
 export interface AliasInfo {

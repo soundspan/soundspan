@@ -6,6 +6,7 @@ import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import { frontendLogger } from "@/lib/logger";
 import { queryKeys } from "@/lib/queryKeys";
+import { searchMatchStore } from "@/lib/searchMatchStore";
 import {
     isRemoteProviderConnected,
     PROVIDER_STATUS_POSITIVE_TTL_MS,
@@ -108,6 +109,15 @@ export function useProviderStatus(
     };
 }
 
+/** Drop search results of outside catalogs, because a source came or went. */
+export function useForgetCatalogResults() {
+    const client = useQueryClient();
+    return useCallback(
+        () => client.removeQueries({ queryKey: queryKeys.catalogAll() }),
+        [client],
+    );
+}
+
 /** Retire reads and personal data for the changed provider before requesting status again. */
 export function useRefreshProviderStatus(provider: StreamingProvider) {
     const { user } = useAuth();
@@ -127,6 +137,8 @@ export function useRefreshProviderStatus(provider: StreamingProvider) {
         client.removeQueries({
             queryKey: queryKeys.playbackQuality(userId, provider),
         });
+        client.removeQueries({ queryKey: queryKeys.catalogAll() });
+        searchMatchStore.clear();
         void client.resetQueries({
             queryKey: statusKey[provider](userId),
             exact: true,

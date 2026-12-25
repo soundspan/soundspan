@@ -1,9 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-    dedupeDiscoverTracks,
-    normalizeSongKey,
-} from "../../features/search/songDedup";
+import { dedupeDiscoverTracks } from "../../features/search/songDedup";
 import type { DiscoverResult, LibraryTrack } from "../../features/search/types";
 
 function libraryTrack(artist: string, title: string): LibraryTrack {
@@ -24,21 +21,17 @@ function discoverTrack(artist: string, name: string): DiscoverResult {
     return { type: "track", name, artist };
 }
 
-test("normalizeSongKey folds case, punctuation, and trailing qualifiers", () => {
-    assert.equal(
-        normalizeSongKey("AC/DC", "T.N.T. (Live)"),
-        normalizeSongKey("ac dc", "TNT"),
+test("dedupeDiscoverTracks keeps a live version of an owned song", () => {
+    const deduped = dedupeDiscoverTracks(
+        [
+            discoverTrack("AC/DC", "T.N.T. (Live)"),
+            discoverTrack("ac dc", "TNT"),
+        ],
+        [libraryTrack("AC/DC", "T.N.T.")],
     );
-    assert.equal(
-        normalizeSongKey(
-            "Trace Adkins",
-            "Every Light In The House (2003 Remaster)",
-        ),
-        normalizeSongKey("trace adkins", "every light in the house"),
-    );
-    assert.notEqual(
-        normalizeSongKey("Trace Adkins", "Songs About Me"),
-        normalizeSongKey("Trace Adkins", "Chrome"),
+    assert.deepEqual(
+        deduped.map((track) => track.name),
+        ["T.N.T. (Live)"],
     );
 });
 

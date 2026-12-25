@@ -30,6 +30,8 @@ import { canShareTrack } from "@/lib/shareLinks";
 interface TrackOverflowMenuProps {
     track: Track;
     /** Feature flags for which menu items to show */
+    /** False for songs that only a catalog lists. The server cannot share them. */
+    isShareable?: boolean;
     showPlayNext?: boolean;
     showAddToQueue?: boolean;
     showAddToPlaylist?: boolean;
@@ -52,6 +54,7 @@ interface TrackOverflowMenuProps {
  */
 export function TrackOverflowMenu({
     track,
+    isShareable = true,
     showPlayNext = true,
     showAddToQueue = true,
     showAddToPlaylist = true,
@@ -78,7 +81,7 @@ export function TrackOverflowMenu({
     const canReachServer = !useServerUnreachable();
     const effectiveShowMatchVibe = showMatchVibe && !isRemote && canReachServer;
     const effectiveShowVibeMap = showVibeMap && !isRemote && canReachServer;
-    const showShare = canShareTrack(track) && canReachServer;
+    const showShare = isShareable && canShareTrack(track) && canReachServer;
 
     // Artist href
     const artistHref = track.artist

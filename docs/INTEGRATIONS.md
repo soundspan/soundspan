@@ -178,6 +178,26 @@ without a linked account, subject to sidecar availability and provider behavior.
 | Normally works without a linked account (sidecar-dependent) | `GET /api/browse/ytmusic/charts`, `GET /api/browse/ytmusic/categories`, `GET /api/browse/ytmusic/playlist/:id`, `POST /api/ytmusic/search`, `POST /api/ytmusic/match`, `POST /api/ytmusic/match-batch`, `GET /api/ytmusic/stream-info-public/:videoId`, `GET /api/ytmusic/stream-public/:videoId` |
 | Per-user OAuth required                                     | `GET /api/ytmusic/album/:browseId`, `GET /api/ytmusic/artist/:channelId`, `GET /api/ytmusic/song/:videoId`, `GET /api/ytmusic/stream-info/:videoId`, `GET /api/ytmusic/stream/:videoId`, `GET /api/ytmusic/library/songs`, `GET /api/ytmusic/library/albums`                                      |
 
+## Search catalogs
+
+Search looks for songs and artists outside the library in up to four catalogs at the same time:
+
+| Catalog       | Finds          | Works when                                                                  | Songs per search |
+| ------------- | -------------- | --------------------------------------------------------------------------- | ---------------- |
+| Deezer        | Songs, artists | Always. It needs no account or key                                          | Up to 300        |
+| Last.fm       | Songs, artists | A Last.fm API key is set. It also corrects the spelling of artist names     | Up to 300        |
+| TIDAL         | Songs, artists | TIDAL is enabled and the user has a linked account or uses the [shared one](#share-one-tidal-account) | Up to 300        |
+| YouTube Music | Songs          | YouTube Music is enabled                                                    | Up to 100        |
+
+> **Privacy:** soundspan sends the search text to each of these catalogs. Deezer receives it on every server.
+
+- Each catalog has three seconds to answer the first page. A slow or failed catalog does not hold up the others, and the full song list names it.
+- Results are cached for 15 minutes. Failures are not cached. TIDAL results are cached per TIDAL account, because accounts can see different catalogs. At most 20 searches run at once per catalog.
+- The admin setting **Playback Sources** decides which service plays a song that both TIDAL and YouTube Music have.
+- A song that only Deezer or Last.fm found is matched to TIDAL and YouTube Music by artist, title, length and ISRC when it appears on screen. A song that only your second streaming service listed is matched to the first one in the same way.
+
+API clients can read one catalog at a time with `GET /api/search/catalog/{provider}`. `GET /api/search/discover` returns Last.fm and podcast results in one reply.
+
 ## Track Mapping and Playlist Import APIs
 
 Playlist matching and Soulseek downloads use a fixed number of workers and keep results in input order. A batch can contain up to 100,000 entries. Provider limits, upload limits and request size limits still apply.
