@@ -68,23 +68,28 @@ function isResolution(value: unknown): value is AlbumCoverResolution {
     );
 }
 
+function parseCached(raw: string | null | undefined): CacheLookup {
+    if (!raw) return { found: false };
+    const parsed: unknown = JSON.parse(raw);
+    if ((parsed as { status?: unknown })?.status === "miss") {
+        return { found: true, value: null };
+    }
+    const value = (parsed as { value?: unknown })?.value;
+    return isResolution(value) ? { found: true, value } : { found: false };
+}
+
 async function readCache(
     key: string,
     deadlineMs: number,
 ): Promise<CacheLookup> {
     try {
-        const raw = await withinBudget(
-            () => redisClient.get(key),
-            deadlineMs,
-            CACHE_OPERATION_BUDGET_MS,
+        return parseCached(
+            await withinBudget(
+                () => redisClient.get(key),
+                deadlineMs,
+                CACHE_OPERATION_BUDGET_MS,
+            ),
         );
-        if (!raw) return { found: false };
-        const parsed: unknown = JSON.parse(raw);
-        if ((parsed as { status?: unknown })?.status === "miss") {
-            return { found: true, value: null };
-        }
-        const value = (parsed as { value?: unknown })?.value;
-        return isResolution(value) ? { found: true, value } : { found: false };
     } catch {
         log.debug("Album cover cache read failed");
         return { found: false };
@@ -96,17 +101,26 @@ async function readCache(
  * `albums`. Null means that no provider has a cover. Undefined means that
  * nobody looked.
  */
-export function peekAlbumCovers(
+export async function peekAlbumCovers(
     albums: readonly AlbumCoverInput[],
 ): Promise<(string | null | undefined)[]> {
-    const deadlineMs = Date.now() + CACHE_OPERATION_BUDGET_MS;
-    return Promise.all(
-        albums.map(async ({ artistName, albumTitle }) => {
-            const key = cacheKeyFor(artistName, albumTitle);
-            const lookup = await readCache(key, deadlineMs);
-            return lookup.found ? (lookup.value?.url ?? null) : undefined;
-        }),
+    if (albums.length === 0) return [];
+    const keys = albums.map(({ artistName, albumTitle }) =>
+        cacheKeyFor(artistName, albumTitle),
     );
+    try {
+        const stored = await withinBudget(
+            () => redisClient.mGet(keys),
+            Date.now() + CACHE_OPERATION_BUDGET_MS,
+        );
+        return stored.map((raw) => {
+            const lookup = parseCached(raw);
+            return lookup.found ? (lookup.value?.url ?? null) : undefined;
+        });
+    } catch {
+        log.debug("Album cover cache read failed");
+        return albums.map(() => undefined);
+    }
 }
 
 async function writeCache(

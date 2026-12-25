@@ -82,9 +82,33 @@ async function countSimilarArtists(
     ).length;
 }
 
+/** Calendar releases with a disliked artist, also a featured one. */
+async function findDisliked(
+    releases: readonly CalendarRelease[],
+    avoidedMbids: ReadonlySet<string>,
+): Promise<Set<string>> {
+    if (avoidedMbids.size === 0) return new Set();
+    // Lidarr names one artist only. The stored release knows all of them.
+    const stored = await prisma.recentRelease.findMany({
+        where: {
+            rgMbid: { in: releases.map(({ albumMbid }) => albumMbid) },
+            artistMbids: { hasSome: [...avoidedMbids] },
+        },
+        select: { rgMbid: true },
+    });
+    const byMainArtist = releases.filter(({ artistMbid }) =>
+        avoidedMbids.has(artistMbid ?? ""),
+    );
+    return new Set([
+        ...stored.map(({ rgMbid }) => rgMbid),
+        ...byMainArtist.map(({ albumMbid }) => albumMbid),
+    ]);
+}
+
 async function toCalendarItems(
     userId: string,
     releases: readonly CalendarRelease[],
+    avoidedMbids: ReadonlySet<string>,
     now: Date,
 ): Promise<ReleaseRadarItem[]> {
     const known = releases
@@ -94,7 +118,7 @@ async function toCalendarItems(
             albumMbid: release.albumMbid.toLowerCase(),
         }));
     const rgMbids = known.map(({ albumMbid }) => albumMbid);
-    const [owned, hidden] = await Promise.all([
+    const [owned, hidden, disliked] = await Promise.all([
         findOwnedReleases(
             known.map(({ albumMbid, title, artistName }) => ({
                 rgMbid: albumMbid,
@@ -103,25 +127,33 @@ async function toCalendarItems(
             })),
         ),
         findHiddenReleases(userId, rgMbids),
+        findDisliked(known, avoidedMbids),
     ]);
     return known
-        .filter(({ albumMbid }) => !hidden.has(albumMbid))
+        .filter(
+            ({ albumMbid }) =>
+                !hidden.has(albumMbid) && !disliked.has(albumMbid),
+        )
         .map((release) => mapCalendarReleaseToRadarItem(release, now, owned));
 }
 
 async function loadFollowed(userId: string, window: ReleaseWindow, now: Date) {
-    if (!config.features.discovery) return { items: [], isPending: false };
+    if (!config.features.discovery) {
+        return { items: [], isPending: false, avoidedMbids: new Set<string>() };
+    }
     const day = suggestionDay(now);
+    const profile = await loadTasteProfile(userId, now);
     const { releases, needsLookup } = await loadFollowedReleases(
         userId,
-        await loadTasteProfile(userId, now),
+        profile,
         window,
-        day,
+        now,
     );
     if (needsLookup) await requestReleaseLookup(userId);
     return {
         items: await toRadarItems(releases, day),
         isPending: needsLookup && releases.length === 0,
+        avoidedMbids: profile.avoidedMbids,
     };
 }
 
@@ -162,7 +194,7 @@ export async function loadReleaseRadar(
         loadFollowed(userId, window, now),
     ]);
     const [calendar, similarArtistCount] = await Promise.all([
-        toCalendarItems(userId, lidarr.releases, now),
+        toCalendarItems(userId, lidarr.releases, followed.avoidedMbids, now),
         countSimilarArtists(lidarr.monitoredMbids),
     ]);
     const items = mergeRadarItems(calendar, followed.items);

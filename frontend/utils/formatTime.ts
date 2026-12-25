@@ -48,6 +48,14 @@ export function formatDate(dateInput: string | number | Date): string {
     });
 }
 
+/** Number of a local calendar day. A day with a clock change still counts as one. */
+function calendarDay(date: Date): number {
+    return (
+        Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) /
+        (24 * 60 * 60 * 1000)
+    );
+}
+
 /**
  * Format a date relative to today for near dates ("Today", "Tomorrow",
  * "In 3 days", "2 days ago") and as a short calendar date otherwise; the
@@ -56,9 +64,7 @@ export function formatDate(dateInput: string | number | Date): string {
 export function formatRelativeDate(dateInput: string | number | Date): string {
     const date = new Date(dateInput);
     const now = new Date();
-    const diffDays = Math.ceil(
-        (date.getTime() - now.getTime()) / (1000 * 60 * 60 * 24),
-    );
+    const diffDays = calendarDay(date) - calendarDay(now);
 
     if (diffDays === 0) return "Today";
     if (diffDays === 1) return "Tomorrow";

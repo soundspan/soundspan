@@ -24,6 +24,7 @@ class FakeObserver {
 }
 
 const viewer = { downloads: false, requests: true, pending: "" };
+const session = { id: 1 };
 const hideRelease = mock.fn(async (_id: string) => undefined);
 const unhideRelease = mock.fn(async (_id: string) => undefined);
 const getReleaseCover = mock.fn(async (_id: string) => ({
@@ -75,6 +76,10 @@ mock.module("@/lib/api", {
     namedExports: {
         api: {
             getCoverArtUrl: (url: string) => `/proxied/${url}`,
+            captureSession: () => {
+                const started = session.id;
+                return () => started === session.id;
+            },
             hideRelease,
             unhideRelease,
             getReleaseCover,

@@ -32,6 +32,8 @@ import { REST_DAYS, suggestionDay } from "./suggestionPolicy";
 export const MAX_NEW_RELEASES = 20;
 /** The schedule looks up artists daily, so older data means it was missed. */
 const FRESH_DAYS = 2;
+/** Most releases read for one listener, the latest ones first. */
+const MAX_LISTED = 1_000;
 
 /** Releases that fit a listener, not in the library and not hidden. */
 interface FollowedReleases {
@@ -52,6 +54,8 @@ async function findReleases(
             releaseDate: { gte: from, lte: to },
             artistMbids: { hasSome: [...weights.keys()] },
         },
+        orderBy: [{ releaseDate: "desc" }, { rgMbid: "asc" }],
+        take: MAX_LISTED,
     });
     const wanted = releases.filter(
         ({ artistMbids }) => !artistMbids.some((id) => avoidedMbids.has(id)),
@@ -86,12 +90,12 @@ export async function findHiddenReleases(
 
 async function hasStaleArtist(
     weights: ReadonlyMap<string, number>,
-    day: Date,
+    now: Date,
 ): Promise<boolean> {
     const checked = await prisma.releaseArtistCheck.count({
         where: {
             artistMbid: { in: [...weights.keys()] },
-            checkedAt: { gte: addDays(day, -FRESH_DAYS) },
+            checkedAt: { gte: addDays(now, -FRESH_DAYS) },
         },
     });
     return checked < weights.size;
@@ -105,14 +109,14 @@ export async function loadFollowedReleases(
     userId: string,
     profile: TasteProfile,
     window: ReleaseWindow,
-    day: Date,
+    now: Date,
 ): Promise<FollowedReleases> {
     const find = (weights: ReadonlyMap<string, number>) =>
         findReleases(userId, weights, profile.avoidedMbids, window);
     const weights = await loadArtistWeights(profile.seeds);
     const [releases, needsLookup] = await Promise.all([
         find(weights),
-        hasStaleArtist(weights, day),
+        hasStaleArtist(weights, now),
     ]);
     if (releases.length > 0 || needsLookup) {
         return { releases, weights, needsLookup };
@@ -123,7 +127,7 @@ export async function loadFollowedReleases(
     return {
         releases: await find(libraryWeights),
         weights: libraryWeights,
-        needsLookup: await hasStaleArtist(libraryWeights, day),
+        needsLookup: await hasStaleArtist(libraryWeights, now),
     };
 }
 
@@ -205,14 +209,15 @@ async function markShown(
 async function drawShelf(
     userId: string,
     profile: TasteProfile,
-    day: Date,
+    now: Date,
     size: number,
 ) {
+    const day = suggestionDay(now);
     const { releases, weights, needsLookup } = await loadFollowedReleases(
         userId,
         profile,
         { from: addDays(day, -NEW_RELEASE_DAYS), to: day },
-        day,
+        now,
     );
     const shownOn = await loadShownDays(userId, releases);
     const shelf = drawReleases({
@@ -237,7 +242,7 @@ export async function listNewReleases(
     const { shelf, shownOn, needsLookup } = await drawShelf(
         userId,
         profile,
-        day,
+        now,
         limit,
     );
     const started = shelf
@@ -257,12 +262,7 @@ export async function listShelfCovers(
     profile: TasteProfile,
     now: Date,
 ): Promise<AlbumCoverInput[]> {
-    const { shelf } = await drawShelf(
-        userId,
-        profile,
-        suggestionDay(now),
-        MAX_NEW_RELEASES,
-    );
+    const { shelf } = await drawShelf(userId, profile, now, MAX_NEW_RELEASES);
     return shelf.map(toCoverInput);
 }
 

@@ -463,6 +463,18 @@ test("recommendations read before a save cannot replace the new ones", async (t)
     assert.equal(signals[0].aborted, true);
 });
 
+test("a save makes both release lists read again", async (t) => {
+    const { client } = await mount(t, "page");
+    const lists = [queryKeys.newReleases(), queryKeys.releaseRadar()];
+    for (const key of lists) client.setQueryData(key, { releases: [] });
+    server.save = async (choices) => savedFrom(choices);
+    await press("Portishead");
+    await press("Save");
+    const isOutdated = () =>
+        lists.every((key) => client.getQueryState(key)?.isInvalidated);
+    await until(isOutdated, "outdated release lists");
+});
+
 test("Favorites artwork read before a save cannot replace the new one", async (t) => {
     const { RadioStationMosaic } =
         await import("../../app/radio/RadioStationMosaic");

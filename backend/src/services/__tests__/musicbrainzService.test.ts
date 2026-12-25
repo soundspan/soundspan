@@ -490,7 +490,12 @@ describe("musicBrainzService", () => {
             });
             expect(
                 await musicBrainzService.searchArtistReleaseGroups(query),
-            ).toEqual({ releaseGroups: [group], received: 2, total: 102 });
+            ).toEqual({
+                releaseGroups: [group],
+                received: 2,
+                total: 102,
+                pageSize: 100,
+            });
             expect(mockHttpGet).toHaveBeenCalledWith("/release-group", {
                 params: {
                     query: [

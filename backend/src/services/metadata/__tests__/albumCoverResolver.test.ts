@@ -4,6 +4,7 @@ const mockDeezerAlbumCover = jest.fn();
 const mockFanartAlbumCover = jest.fn();
 const mockRedisGet = jest.fn();
 const mockRedisSetEx = jest.fn();
+const mockRedisMGet = jest.fn();
 
 jest.mock("../../coverArt", () => ({
     coverArtService: { getCoverArt: mockCoverArtGet },
@@ -20,6 +21,7 @@ jest.mock("../../fanart", () => ({
 jest.mock("../../../utils/redis", () => ({
     redisClient: {
         get: mockRedisGet,
+        mGet: mockRedisMGet,
         setEx: mockRedisSetEx,
     },
 }));
@@ -246,8 +248,8 @@ describe("peekAlbumCovers", () => {
             }),
             "kid%20a": JSON.stringify({ status: "miss" }),
         };
-        mockRedisGet.mockImplementation(
-            async (key: string) => cached[key.split("::").pop()!] ?? null,
+        mockRedisMGet.mockImplementation(async (keys: string[]) =>
+            keys.map((key) => cached[key.split("::").pop()!] ?? null),
         );
         expect(await peekAlbumCovers(albums)).toEqual([
             "https://img/1",
@@ -258,7 +260,8 @@ describe("peekAlbumCovers", () => {
     });
 
     it("treats a Redis failure as unknown", async () => {
-        mockRedisGet.mockRejectedValue(new Error("down"));
+        mockRedisMGet.mockRejectedValue(new Error("down"));
         expect(await peekAlbumCovers(albums.slice(0, 1))).toEqual([undefined]);
+        expect(await peekAlbumCovers([])).toEqual([]);
     });
 });

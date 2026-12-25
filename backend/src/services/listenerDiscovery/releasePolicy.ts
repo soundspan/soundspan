@@ -177,12 +177,22 @@ function drawOrder(draw: ReleaseDraw, release: ReleaseEntry): number {
     return Math.log(seededShare(seed)) / weight;
 }
 
-function capPerArtist(releases: readonly ReleaseEntry[]): ReleaseEntry[] {
+/** Limit every followed artist, featured ones included. */
+function capPerArtist(
+    releases: readonly ReleaseEntry[],
+    weights: ReadonlyMap<string, number>,
+): ReleaseEntry[] {
     const counts = new Map<string, number>();
-    return releases.filter(({ artistMbids: [artist] }) => {
-        const count = counts.get(artist) ?? 0;
-        counts.set(artist, count + 1);
-        return count < MAX_PER_ARTIST;
+    return releases.filter(({ artistMbids }) => {
+        const followed = artistMbids.filter((mbid) => weights.has(mbid));
+        const isFull = followed.some(
+            (mbid) => (counts.get(mbid) ?? 0) >= MAX_PER_ARTIST,
+        );
+        if (isFull) return false;
+        for (const mbid of followed) {
+            counts.set(mbid, (counts.get(mbid) ?? 0) + 1);
+        }
+        return true;
     });
 }
 
@@ -195,7 +205,7 @@ export function drawReleases(draw: ReleaseDraw): ReleaseEntry[] {
         .map((release) => ({ release, order: drawOrder(draw, release) }))
         .sort((left, right) => right.order - left.order)
         .map(({ release }) => release);
-    return capPerArtist(drawn)
+    return capPerArtist(drawn, draw.weights)
         .slice(0, draw.size)
         .sort(
             (left, right) =>

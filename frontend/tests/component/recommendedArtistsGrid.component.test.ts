@@ -25,6 +25,7 @@ class FakeObserver {
     disconnect() {}
 }
 
+const session = { id: 1 };
 const hideSuggestion = mock.fn(async (_id: string) => undefined);
 const unhideSuggestion = mock.fn(async (_id: string) => undefined);
 const getSuggestionImage = mock.fn(async (_id: string) => ({
@@ -55,6 +56,10 @@ mock.module("@/lib/api", {
     namedExports: {
         api: {
             getCoverArtUrl: (url: string) => `/proxied/${url}`,
+            captureSession: () => {
+                const started = session.id;
+                return () => started === session.id;
+            },
             hideSuggestion,
             unhideSuggestion,
             getSuggestionImage,
@@ -213,6 +218,16 @@ test("hides an artist and undoes it from the toast", async () => {
     await React.act(async () => options.action.onClick());
     await settle();
     assert.equal(unhideSuggestion.mock.calls[0].arguments[0], "s1");
+});
+
+test("leaves the next listener's session alone", async () => {
+    const host = await render([suggestion()]);
+    await clickHide(host);
+    const [, options] = toastSuccess.mock.calls[0].arguments;
+    session.id += 1;
+    await React.act(async () => options.action.onClick());
+    await settle();
+    assert.equal(unhideSuggestion.mock.callCount(), 0);
 });
 
 test("keeps the artist when hiding fails", async () => {

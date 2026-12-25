@@ -156,6 +156,15 @@ describe("drawReleases", () => {
         expect(days).toEqual([...days].sort((left, right) => right - left));
         expect(shelf.at(-1)?.rgMbid).toBe("d");
     });
+
+    it("limits a followed artist who is only featured", () => {
+        const releases = ["a", "b", "c"].map((id) => ({
+            ...release(id),
+            artistMbids: [id, "guest"],
+        }));
+        const weights = new Map([["guest", 1]]);
+        expect(draw({ releases, weights, size: 10 })).toHaveLength(2);
+    });
 });
 
 describe("startsRun", () => {

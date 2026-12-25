@@ -44,6 +44,7 @@ function cancelPreferenceReads(client: QueryClient, userId: string) {
 async function refreshRecommendations(client: QueryClient) {
     const affected = [
         queryKeys.recommendationsAll(),
+        queryKeys.releaseLists(),
         queryKeys.radioMosaicType("favorites"),
     ];
     await Promise.all(

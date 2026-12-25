@@ -27,6 +27,39 @@ test("names the day in the listener's calendar at any hour", () => {
     }
 });
 
+test("counts calendar days when the clock changes", () => {
+    const { TZ } = process.env;
+    process.env.TZ = "America/Los_Angeles";
+    try {
+        // November 1 has 25 hours there, and March 8 has 23.
+        for (const [month, day] of [
+            [10, 1],
+            [2, 8],
+        ]) {
+            mock.timers.enable({
+                apis: ["Date"],
+                now: new Date(2026, month, day, 23, 30),
+            });
+            const text = (date: Date) =>
+                describeRelease({
+                    type: null,
+                    releaseDate: [
+                        date.getFullYear(),
+                        String(date.getMonth() + 1).padStart(2, "0"),
+                        String(date.getDate()).padStart(2, "0"),
+                    ].join("-"),
+                });
+            assert.equal(text(new Date(2026, month, day)), "Today");
+            assert.equal(text(new Date(2026, month, day + 1)), "Tomorrow");
+            assert.equal(text(new Date(2026, month, day - 1)), "Yesterday");
+            mock.timers.reset();
+        }
+    } finally {
+        if (TZ === undefined) delete process.env.TZ;
+        else process.env.TZ = TZ;
+    }
+});
+
 test("puts the type before the day", () => {
     setClock(12);
     assert.equal(

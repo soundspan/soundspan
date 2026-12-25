@@ -16,11 +16,19 @@ const mockAdd = jest.fn();
 const mockAddBulk = jest.fn();
 const mockCalendar = jest.fn();
 const mockMonitored = jest.fn();
+const mockRedis = new Map<string, string>();
 jest.mock("../src/utils/redis", () => ({
     redisClient: {
-        get: async () => null,
-        set: async () => "OK",
-        setEx: async () => "OK",
+        get: async (key: string) => mockRedis.get(key) ?? null,
+        set: async (key: string, value: string, options?: { NX?: boolean }) => {
+            if (options?.NX && mockRedis.has(key)) return null;
+            mockRedis.set(key, value);
+            return "OK";
+        },
+        setEx: async (key: string, _seconds: number, value: string) => {
+            mockRedis.set(key, value);
+            return "OK";
+        },
     },
 }));
 jest.mock("../src/workers/queues", () => ({
@@ -57,9 +65,12 @@ import {
     pruneReleases,
     refreshReleases,
 } from "../src/services/listenerDiscovery/recentReleases";
+import { loadArtistWeights } from "../src/services/listenerDiscovery/releaseArtists";
 import { queueReleaseLookups } from "../src/services/listenerDiscovery/releaseLookupJobs";
 import { loadReleaseRadar } from "../src/services/listenerDiscovery/releaseRadar";
 import { applyTrackPreferenceSignalToTrackIds } from "../src/services/libraryTrackPreferences";
+import { saveListeningPreferences } from "../src/services/listenerTaste/listeningPreferences";
+import { loadTasteProfile } from "../src/services/listenerTaste/tasteProfile";
 import { processReleaseLookup } from "../src/workers/processors/releaseLookupProcessor";
 
 const url = process.env.INTEGRATION_DATABASE_URL;
@@ -109,6 +120,7 @@ function answer(...groups: ReturnType<typeof group>[]) {
         releaseGroups: groups,
         received: groups.length,
         total: groups.length,
+        pageSize: 100,
     });
 }
 
@@ -132,6 +144,14 @@ const play = (userId: string, artistId: string, count = 1) =>
 
 const shelf = async (userId = "alice", now = NOW, limit = 20) =>
     (await listNewReleases(userId, limit, now)).releases.map(({ id }) => id);
+
+/** The artists that steer a listener's releases, without the fallback. */
+async function followedBy(userId: string) {
+    const { seeds } = await loadTasteProfile(userId, NOW);
+    const own = seeds.filter(({ origin }) => origin !== "library");
+    const picked = seeds.filter(({ key }) => key.startsWith("rock"));
+    return { weights: await loadArtistWeights([...own, ...picked]) };
+}
 
 const storedIds = async () =>
     (await prisma.recentRelease.findMany({ orderBy: { rgMbid: "asc" } })).map(
@@ -170,11 +190,61 @@ function testLookups() {
             releaseGroups: [group({ id: rg(10 + offset) })],
             received: 1,
             total: 100,
+            pageSize: 1,
         }));
         await refreshReleases([AIR], NOW);
         expect(mockSearch).toHaveBeenCalledTimes(5);
         expect(await storedIds()).toEqual(
             [1, 10, 11, 12, 13, 14].map((number) => rg(number)),
+        );
+    });
+
+    it("asks for fewer artists when the answer is too long", async () => {
+        const totals: Record<string, number> = { [AIR]: 9, [MOBY]: 1 };
+        mockSearch.mockImplementation(async ({ artistMbids, offset }) => {
+            const total = artistMbids.reduce(
+                (sum: number, id: string) => sum + (totals[id] ?? 0),
+                0,
+            );
+            return {
+                releaseGroups: [
+                    group({
+                        id: rg(offset + (artistMbids[0] === AIR ? 1 : 20)),
+                        artists: [[artistMbids[0], "Any"]],
+                    }),
+                ].slice(0, total),
+                received: Math.min(1, total),
+                total,
+                pageSize: 1,
+            };
+        });
+        await refreshReleases([AIR, MOBY, BIG], NOW);
+        expect(await findDueArtists([AIR, MOBY, BIG], NOW)).toEqual([]);
+        expect(await storedIds()).toEqual([1, 2, 3, 4, 5, 20].map(rg));
+    });
+
+    it("does not replace a newer answer with an older one", async () => {
+        const both: GroupSeed["artists"] = [
+            [AIR, "Air"],
+            [MOBY, "Moby"],
+        ];
+        answer(group({ id: rg(1) }), group({ id: rg(2), artists: both }));
+        await refreshReleases([AIR], NOW);
+        answer(
+            group({ id: rg(3) }),
+            group({ id: rg(4), artists: [[MOBY, "Moby"]] }),
+        );
+        const earlier = new Date(NOW.getTime() - 60_000);
+        await refreshReleases([AIR, MOBY], earlier);
+        expect(await storedIds()).toEqual([1, 2, 4].map(rg));
+        const checks = await prisma.releaseArtistCheck.findMany();
+        expect(
+            new Map(checks.map((row) => [row.artistMbid, row.checkedAt])),
+        ).toEqual(
+            new Map([
+                [AIR, NOW],
+                [MOBY, earlier],
+            ]),
         );
     });
 
@@ -215,6 +285,8 @@ function testLookups() {
     it("prunes old rows and keeps hidden releases", async () => {
         await store(group({ id: rg(1), daysAgo: 80 }), group({ id: rg(2) }));
         await setReleaseHidden("alice", rg(1), true);
+        await setReleaseHidden("alice", rg(7), true);
+        await setReleaseHidden("alice", rg(7), false);
         await shelf();
         await pruneReleases(inDays(20));
         expect(await storedIds()).toEqual([rg(2)]);
@@ -277,6 +349,10 @@ function testShelf() {
             { userId: "alice" },
             expect.objectContaining({ jobId: "release-lookup:visit:alice" }),
         );
+        // An open page asks again soon. The worker gets one job.
+        await listNewReleases("alice", 20, NOW);
+        expect(mockAdd).toHaveBeenCalledTimes(1);
+        mockRedis.clear();
         mockAdd.mockRejectedValue(new Error("redis down"));
         expect((await listNewReleases("alice", 20, NOW)).isPending).toBe(true);
     });
@@ -398,6 +474,48 @@ function testShelf() {
         });
         await store(group({ id: rg(1), artists: [[MOBY, "Moby"]] }));
         expect(await shelf("bob")).toEqual([rg(1)]);
+    });
+
+    it("does not guess between stored artists of the same name", async () => {
+        await seedListener("bob");
+        const twin = uuid(1, 9);
+        await seedArtist({ id: "moby-2", name: "Moby", mbid: twin });
+        await prisma.play.create({
+            data: {
+                user: { connect: { id: "bob" } },
+                source: "TIDAL",
+                playedAt: NOW,
+                recordedArtist: "Moby",
+            },
+        });
+        await store(group({ id: rg(1), artists: [[twin, "Moby"]] }));
+        await prisma.artist.updateMany({
+            where: { id: { in: ["moby", "moby-2"] } },
+            data: { totalTrackCount: 0 },
+        });
+        const { weights } = await followedBy("bob");
+        expect([...weights.keys()]).toEqual([]);
+    });
+
+    it("follows the same artists of a picked genre all day", async () => {
+        await seedListener("bob");
+        const ids = Array.from({ length: 60 }, (_, index) => index);
+        for (const id of ids) {
+            await seedArtist({
+                id: `rock-${id}`,
+                mbid: uuid(3, id),
+                lastfmTags: ["rock"],
+            });
+        }
+        await saveListeningPreferences("bob", {
+            artists: [],
+            genres: ["rock"],
+        });
+        const first = [...(await followedBy("bob")).weights.keys()];
+        expect(first.length).toBeGreaterThan(5);
+        expect([...(await followedBy("bob")).weights.keys()].sort()).toEqual(
+            first.sort(),
+        );
     });
 
     it("falls back to the largest library artists", async () => {
@@ -525,6 +643,32 @@ function testRadar() {
         ]);
     });
 
+    it("leaves disliked artists out of the calendar", async () => {
+        await applyTrackPreferenceSignalToTrackIds(
+            prisma,
+            "alice",
+            ["moby-0"],
+            "thumbs_down",
+            NOW,
+        );
+        mockCalendar.mockResolvedValue([
+            calendarItem(),
+            calendarItem({ id: 8, albumMbid: rg(51), artistMbid: MOBY }),
+            calendarItem({ id: 9, albumMbid: rg(52) }),
+        ]);
+        await store(
+            group({
+                id: rg(52),
+                artists: [
+                    [BIG, "Big"],
+                    [MOBY, "Moby"],
+                ],
+            }),
+        );
+        const { upcoming } = await loadReleaseRadar("alice", RANGE, NOW);
+        expect(upcoming.map(({ id }) => id)).toEqual([7]);
+    });
+
     it("goes on when Lidarr fails and leaves the lookup out when discovery is off", async () => {
         mockCalendar.mockRejectedValue(new Error("down"));
         expect(await loadReleaseRadar("alice", RANGE, NOW)).toMatchObject({
@@ -597,6 +741,7 @@ suite("new releases", () => {
     });
     beforeEach(async () => {
         jest.resetAllMocks();
+        mockRedis.clear();
         mockPeek.mockImplementation(async (albums: unknown[]) =>
             albums.map(() => undefined),
         );

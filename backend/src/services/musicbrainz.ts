@@ -65,6 +65,8 @@ export interface MusicBrainzReleaseGroupPage {
     received: number;
     /** Entries that match on the server. */
     total: number;
+    /** Most entries that one page holds. */
+    pageSize: number;
 }
 
 /** Artists, dates and types of a release-group search. */
@@ -244,6 +246,7 @@ function parseReleaseGroupPage(value: unknown): MusicBrainzReleaseGroupPage {
         releaseGroups,
         received,
         total: Number.isSafeInteger(count) ? (count as number) : received,
+        pageSize: MUSICBRAINZ_RELEASE_PAGE_SIZE,
     };
 }
 

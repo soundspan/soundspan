@@ -8,21 +8,20 @@ export const MAX_FOLLOWED_ARTISTS = 200;
 
 type ArtistRow = { id: string; normalizedName: string; mbid: string };
 
-function groupByName(rows: readonly ArtistRow[]): Map<string, string[]> {
-    const groups = new Map<string, string[]>();
+/** Id per name. A name that several artists share is null. */
+function indexByName(rows: readonly ArtistRow[]): Map<string, string | null> {
+    const byName = new Map<string, string | null>();
     for (const { normalizedName, mbid } of rows) {
-        groups.set(normalizedName, [
-            ...(groups.get(normalizedName) ?? []),
-            mbid,
-        ]);
+        const isFirst = !byName.has(normalizedName);
+        byName.set(normalizedName, isFirst ? mbid : null);
     }
-    return groups;
+    return byName;
 }
 
 /**
  * Map the MusicBrainz id of each followed artist to its weight, strongest
- * first. A streamed artist without a real id of its own uses the ids of stored
- * artists with the same name. Artists without any real id are left out.
+ * first. A streamed artist without a real id of its own uses the id of the only
+ * stored artist with the same name. Artists without a real id are left out.
  */
 export async function loadArtistWeights(
     seeds: readonly TasteSeed[],
@@ -42,13 +41,11 @@ export async function loadArtistWeights(
         .filter(({ mbid }) => isRealArtistMbid(mbid))
         .map((row) => ({ ...row, mbid: row.mbid.toLowerCase() }));
     const ownIds = new Map(real.map((row) => [row.id, row.mbid]));
-    const namesakes = groupByName(real);
+    const namesakes = indexByName(real);
     const weights = new Map<string, number>();
     for (const { artistId, key, weight } of followed) {
-        const own = ownIds.get(artistId ?? "");
-        for (const mbid of own ? [own] : (namesakes.get(key) ?? [])) {
-            weights.set(mbid, Math.max(weight, weights.get(mbid) ?? 0));
-        }
+        const mbid = ownIds.get(artistId ?? "") ?? namesakes.get(key);
+        if (mbid) weights.set(mbid, Math.max(weight, weights.get(mbid) ?? 0));
     }
     return weights;
 }

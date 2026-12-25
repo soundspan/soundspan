@@ -5,6 +5,7 @@ import {
     type QueryKey,
 } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { api } from "@/lib/api";
 
 interface HideWithUndoOptions<T> {
     hide: (item: T) => Promise<unknown>;
@@ -16,7 +17,10 @@ interface HideWithUndoOptions<T> {
     remove: (client: QueryClient, item: T) => void;
 }
 
-/** Hide a suggested item for good. The toast offers to undo it. */
+/**
+ * Hide a suggested item for good. The toast offers to undo it. The toast can
+ * outlast a sign-out, so a later listener's session is left alone.
+ */
 export function useHideWithUndo<T>({
     hide,
     unhide,
@@ -36,10 +40,17 @@ export function useHideWithUndo<T>({
     return useMutation({
         mutationFn: hide,
         networkMode: "always",
-        onSuccess: (_result, item: T) => {
+        onMutate: () => ({ isCurrent: api.captureSession() }),
+        onSuccess: (_result, item: T, { isCurrent }) => {
+            if (!isCurrent()) return;
             remove(client, item);
             toast.success(`${nameOf(item)} will not be suggested again`, {
-                action: { label: "Undo", onClick: () => undo.mutate(item) },
+                action: {
+                    label: "Undo",
+                    onClick: () => {
+                        if (isCurrent()) undo.mutate(item);
+                    },
+                },
             });
         },
         onError: (_error, item: T) =>

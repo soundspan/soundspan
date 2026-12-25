@@ -2,6 +2,7 @@
  * Keeps the recent and announced releases of the artists that listeners follow.
  * All listeners share the stored releases. Only the worker calls MusicBrainz.
  */
+import type { Prisma } from "@prisma/client";
 import { prisma } from "../../utils/db";
 import { acquireRecentReleasesLock } from "../../utils/advisoryLocks";
 import { LIBRARY_DISCOGRAPHY_EXCLUDED_TYPES } from "../metadata/discographyFiltering";
@@ -51,10 +52,11 @@ interface LookupResult {
     isComplete: boolean;
 }
 
+/** Returns null when the answer is too long and fewer artists would help. */
 async function lookUpReleases(
     artistMbids: readonly string[],
     window: ReleaseWindow,
-): Promise<LookupResult> {
+): Promise<LookupResult | null> {
     const found = new Map<string, ReleaseEntry>();
     let offset = 0;
     for (let page = 0; page < MAX_PAGES; page += 1) {
@@ -65,6 +67,8 @@ async function lookUpReleases(
             excludedSecondaryTypes: LIBRARY_DISCOGRAPHY_EXCLUDED_TYPES,
             offset,
         });
+        const isTooLong = result.total > MAX_PAGES * result.pageSize;
+        if (isTooLong && artistMbids.length > 1) return null;
         for (const group of result.releaseGroups) {
             const release = toReleaseEntry(group, window);
             if (release) found.set(release.rgMbid, release);
@@ -78,33 +82,56 @@ async function lookUpReleases(
     return { releases: [...found.values()], isComplete: false };
 }
 
-/** Replace the stored releases of the artists in one transaction. */
+/** Artists whose stored answer is older than a lookup that began at `now`. */
+async function dropNewerArtists(
+    tx: Prisma.TransactionClient,
+    artistMbids: readonly string[],
+    now: Date,
+): Promise<{ artists: string[]; newer: string[] }> {
+    const rows = await tx.releaseArtistCheck.findMany({
+        where: { artistMbid: { in: [...artistMbids] }, checkedAt: { gt: now } },
+    });
+    const newer = rows.map(({ artistMbid }) => artistMbid);
+    const artists = artistMbids.filter((mbid) => !newer.includes(mbid));
+    return { artists, newer };
+}
+
+/**
+ * Replace the stored releases of the artists in one transaction. An artist that
+ * a newer lookup already stored keeps that answer.
+ */
 async function storeLookup(
-    artistMbids: string[],
+    artistMbids: readonly string[],
     { releases, isComplete }: LookupResult,
     now: Date,
 ): Promise<void> {
-    const rgMbids = releases.map(({ rgMbid }) => rgMbid);
     await prisma.$transaction(
         async (tx) => {
             // Lookups can overlap, because releases can have several artists.
             await acquireRecentReleasesLock(tx);
+            const { artists, newer } = await dropNewerArtists(
+                tx,
+                artistMbids,
+                now,
+            );
+            const wanted = releases.filter(
+                (release) =>
+                    !release.artistMbids.some((mbid) => newer.includes(mbid)),
+            );
+            const isListed = { rgMbid: { in: wanted.map((r) => r.rgMbid) } };
+            const isTheirs = {
+                artistMbids: { hasSome: artists },
+                NOT: { artistMbids: { hasSome: newer } },
+            };
             await tx.recentRelease.deleteMany({
-                where: isComplete
-                    ? {
-                          OR: [
-                              { artistMbids: { hasSome: artistMbids } },
-                              { rgMbid: { in: rgMbids } },
-                          ],
-                      }
-                    : { rgMbid: { in: rgMbids } },
+                where: isComplete ? { OR: [isListed, isTheirs] } : isListed,
             });
-            await tx.recentRelease.createMany({ data: releases });
+            await tx.recentRelease.createMany({ data: wanted });
             await tx.releaseArtistCheck.deleteMany({
-                where: { artistMbid: { in: artistMbids } },
+                where: { artistMbid: { in: artists } },
             });
             await tx.releaseArtistCheck.createMany({
-                data: artistMbids.map((artistMbid) => ({
+                data: artists.map((artistMbid) => ({
                     artistMbid,
                     checkedAt: now,
                 })),
@@ -116,16 +143,26 @@ async function storeLookup(
 
 /**
  * Ask MusicBrainz for the releases of at most {@link ARTISTS_PER_LOOKUP}
- * artists and store the answer. A failed lookup keeps the stored releases.
+ * artists and store the answer. Artists with too many releases for one answer
+ * are asked for in smaller groups. A failed lookup keeps the stored releases.
  */
 export async function refreshReleases(
     artistMbids: readonly string[],
     now: Date,
 ): Promise<void> {
-    const artists = [...new Set(artistMbids)].slice(0, ARTISTS_PER_LOOKUP);
-    if (artists.length === 0) return;
     const window = releaseLookupWindow(suggestionDay(now));
-    await storeLookup(artists, await lookUpReleases(artists, window), now);
+    const groups = [[...new Set(artistMbids)].slice(0, ARTISTS_PER_LOOKUP)];
+    // Every split makes the groups smaller, so this ends at single artists.
+    for (let group = groups.pop(); group; group = groups.pop()) {
+        if (group.length === 0) continue;
+        const result = await lookUpReleases(group, window);
+        if (result) {
+            await storeLookup(group, result, now);
+            continue;
+        }
+        const half = Math.ceil(group.length / 2);
+        groups.push(group.slice(half), group.slice(0, half));
+    }
 }
 
 /** Drop releases that are no longer new and artists that nobody follows. */
@@ -140,6 +177,10 @@ export async function pruneReleases(now: Date): Promise<void> {
     });
     // Hidden releases stay. Lidarr can list them for longer.
     await prisma.listenerRelease.deleteMany({
-        where: { hiddenAt: null, shownOn: { lt: from } },
+        where: {
+            hiddenAt: null,
+            // Undoing a hidden release can leave a row without any state.
+            OR: [{ shownOn: null }, { shownOn: { lt: from } }],
+        },
     });
 }
