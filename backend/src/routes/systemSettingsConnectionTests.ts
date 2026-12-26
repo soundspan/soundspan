@@ -22,7 +22,6 @@ const label = z.string().trim().min(1);
 export const connectionReplies = {
     lidarr: z.object({ version: label }),
     openai: z.object({ model: label }),
-    lastfm: z.object({ artist: z.object({}) }),
     audiobookshelf: z.object({ libraries: providerList }),
     fanart: z.union([
         z.object({ mbid: label }),

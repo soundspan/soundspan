@@ -12,7 +12,6 @@
  */
 
 import { logger } from "../utils/logger";
-import type { Prisma } from "@prisma/client";
 import { prisma } from "../utils/db";
 import { enrichSimilarArtist } from "./artistEnrichment";
 import { lastFmService } from "../services/lastfm";
@@ -27,7 +26,7 @@ import { discardIORedis } from "../utils/ioredisShutdown";
 import { createIORedisClient } from "../utils/ioredis";
 import { config } from "../config";
 import { enrichmentStateService } from "../services/enrichmentState";
-import { LOOKUP_FAILED_TAG } from "../utils/moodTagMarkers";
+import { hasMoodTags } from "../utils/moodTagMarkers";
 import { EnrichmentConflict } from "../services/enrichmentCommit";
 import { enrichmentFailureService } from "../services/enrichmentFailureService";
 import { audioAnalysisCleanupService } from "../services/audioAnalysisCleanup";
@@ -42,7 +41,7 @@ import {
 } from "./enrichmentCompletion";
 import pLimit from "p-limit";
 import { enqueueReservedWork } from "./enrichmentQueue";
-import { filterMoodTags } from "./enrichmentMoodTags";
+import { enrichTrackMoodTags, recordTrackTagFailure } from "./trackMoodTags";
 import { withTimeout } from "./enrichmentTimeout";
 import { EnrichmentCycleControl } from "./enrichmentCycleState";
 import {
@@ -779,43 +778,6 @@ async function enrichArtistsBatch(): Promise<number> {
     return processed;
 }
 
-/** Read a song from Last.fm. A key that may not read data finds no song. */
-async function loadTrackInfo(artistName: string, title: string) {
-    try {
-        return await lastFmService.getTrackInfo(artistName, title);
-    } catch (error) {
-        if (error instanceof LastFmAccessError) return null;
-        throw error;
-    }
-}
-
-/**
- * Record a failed tag lookup. A song that keeps failing counts as done, so that
- * it does not hold up the others.
- */
-async function recordTrackTagFailure(
-    track: Prisma.TrackGetPayload<{
-        include: { album: { include: { artist: { select: { name: true } } } } };
-    }>,
-    error: any,
-): Promise<void> {
-    const failure = await enrichmentFailureService.recordFailure({
-        entityType: "track",
-        entityId: track.id,
-        entityName: `${track.album.artist.name} - ${track.title}`,
-        errorMessage: error?.message || String(error),
-        errorCode: error?.message?.includes("Timeout")
-            ? "TIMEOUT_ERROR"
-            : "LASTFM_ERROR",
-        metadata: { albumId: track.albumId, filePath: track.filePath },
-    });
-    if (!failure || failure.retryCount < failure.maxRetries) return;
-    await prisma.track.update({
-        where: { id: track.id },
-        data: { lastfmTags: [LOOKUP_FAILED_TAG] },
-    });
-}
-
 /**
  * Step 2: Enrich track mood tags from Last.fm
  * Note: No longer waits for artist enrichment - runs in parallel
@@ -878,43 +840,13 @@ async function enrichTrackTagsBatch(): Promise<number> {
                 });
 
                 try {
-                    const artistName = track.album.artist.name;
-
-                    // Add timeout to prevent hanging on rate-limited requests
-                    const trackInfo = await withTimeout(
-                        loadTrackInfo(artistName, track.title),
-                        30000, // 30 second max per track
-                        `Timeout enriching track: ${track.title}`,
-                    );
-
-                    if (trackInfo?.toptags?.tag) {
-                        const allTags = trackInfo.toptags.tag.map(
-                            (t: any) => t.name,
+                    const tags = await enrichTrackMoodTags(track);
+                    if (hasMoodTags(tags)) {
+                        log.debug(
+                            `   ✓ ${track.title}: [${tags
+                                .slice(0, 3)
+                                .join(", ")}...]`,
                         );
-                        const moodTags = filterMoodTags(allTags);
-
-                        await prisma.track.update({
-                            where: { id: track.id },
-                            data: {
-                                lastfmTags:
-                                    moodTags.length > 0
-                                        ? moodTags
-                                        : ["_no_mood_tags"],
-                            },
-                        });
-
-                        if (moodTags.length > 0) {
-                            log.debug(
-                                `   ✓ ${track.title}: [${moodTags
-                                    .slice(0, 3)
-                                    .join(", ")}...]`,
-                            );
-                        }
-                    } else {
-                        await prisma.track.update({
-                            where: { id: track.id },
-                            data: { lastfmTags: ["_not_found"] },
-                        });
                     }
 
                     // Small delay between requests

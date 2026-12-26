@@ -194,7 +194,10 @@ WARNING: Station pools are private to one listener. Do not store them in `librar
 | `backend/src/services/importJobStore.ts` | Core |
 | `backend/src/services/itunes.ts` | Core |
 | `backend/src/services/lastfm.ts` | Core |
+| `backend/src/services/lastfmAccess.ts` | Remembers which API keys Last.fm refuses to send data for |
 | `backend/src/services/lastfmApi.ts` | HTTPS endpoint for metadata, connection tests and scrobbling |
+| `backend/src/services/lastfmKeyTest.ts` | Admin test of a Last.fm API key, with and without Pro |
+| `backend/src/services/trackTagRetry.ts` | Resets a song whose mood tag lookup failed for another attempt |
 | `backend/src/services/libraryDownloadProcessor.ts` | Shared provider-backed library album download orchestration and fallback handoff |
 | `backend/src/services/libraryRadioBuilder.ts` | Core |
 | `backend/src/services/libraryRadioCache.ts` | Shared, listener-independent radio pools and genre and decade aggregates in Redis |

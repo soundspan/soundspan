@@ -34,10 +34,10 @@ import {
 } from "../utils/systemSettings";
 import { rateLimiter } from "../services/rateLimiter";
 import { LastFmAccessError } from "../services/lastfmAccess";
+import { resetFailedTrackTags } from "../services/trackTagRetry";
 import { prisma } from "../utils/db";
 import { config } from "../config";
 import { sendFeatureDisabled } from "../utils/featureGate";
-import { hasMoodTags } from "../utils/moodTagMarkers";
 import { parseBoundedInt } from "../utils/queryParams";
 import {
     sendInternalRouteError,
@@ -1326,38 +1326,7 @@ router.post(
                         });
                         queued++;
                     } else if (failure.entityType === "track") {
-                        // Check if track still exists
-                        const track = await prisma.track.findUnique({
-                            where: { id: failure.entityId },
-                            select: { id: true, lastfmTags: true },
-                        });
-
-                        // Entity was deleted or got its tags in the meantime
-                        if (!track || hasMoodTags(track.lastfmTags)) {
-                            await enrichmentFailureService.resolveFailures([
-                                failure.id,
-                            ]);
-                            skipped++;
-                            continue;
-                        }
-
-                        // Reset track tag status, unless a lookup has just
-                        // written tags
-                        const { count } = await prisma.track.updateMany({
-                            where: {
-                                id: failure.entityId,
-                                OR: [
-                                    {
-                                        lastfmTags: {
-                                            equals: track.lastfmTags,
-                                        },
-                                    },
-                                    { lastfmTags: { equals: null } },
-                                ],
-                            },
-                            data: { lastfmTags: [] },
-                        });
-                        if (count > 0) queued++;
+                        if (await resetFailedTrackTags(failure)) queued++;
                         else skipped++;
                     } else if (failure.entityType === "audio") {
                         // Check if track still exists
