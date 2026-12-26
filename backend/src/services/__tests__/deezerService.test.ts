@@ -1021,5 +1021,8 @@ describe("deezerService", () => {
         expect(mockAxiosGet.mock.calls[0][0]).toBe(
             "https://api.deezer.com/artist/1%2F..%2F2%3Fx/top",
         );
+        await expect(
+            deezerService.readList(["artist", "..", "top"], {}),
+        ).rejects.toThrow("Invalid part");
     });
 });

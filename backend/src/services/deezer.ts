@@ -41,6 +41,13 @@ export interface DeezerPlaylist {
     isPublic: boolean;
 }
 
+/** Encode a part of an address, so it cannot select another endpoint. */
+function toPathSegment(part: string): string {
+    if (part === "" || part === "." || part === "..")
+        throw new TypeError("Invalid part of a Deezer address");
+    return encodeURIComponent(part);
+}
+
 class DeezerService {
     private readonly cachePrefix = "deezer:";
     private readonly cacheTTL = 86400; // 24 hours
@@ -538,7 +545,7 @@ class DeezerService {
         path: readonly string[],
         params: Record<string, string | number>,
     ): Promise<unknown[]> {
-        const route = path.map(encodeURIComponent).join("/");
+        const route = path.map((part) => toPathSegment(part)).join("/");
         const { data: reply } = await this.get(`${DEEZER_API}/${route}`, {
             params,
             timeout: 5000,
