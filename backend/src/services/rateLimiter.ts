@@ -25,6 +25,7 @@ interface ServiceConfig {
     lastfm: RateLimitConfig;
     musicbrainz: RateLimitConfig;
     deezer: RateLimitConfig;
+    listenbrainz: RateLimitConfig;
     coverart: RateLimitConfig;
 }
 
@@ -50,6 +51,13 @@ const SERVICE_CONFIGS: ServiceConfig = {
         concurrency: 5,
         maxRetries: 2,
         baseDelay: 500,
+    },
+    listenbrainz: {
+        intervalCap: 20, // ListenBrainz allows 30 requests per 10 seconds
+        interval: 10000,
+        concurrency: 2,
+        maxRetries: 2,
+        baseDelay: 1000,
     },
     coverart: {
         intervalCap: 5, // Cover Art Archive - conservative rate

@@ -8,6 +8,8 @@ import {
     persistCatalogReleaseGroups,
 } from "../services/metadata/catalogPersistence";
 import { musicBrainzService } from "../services/musicbrainz";
+import { findArtistSummary } from "../services/musicData/artistSummary";
+import { findArtistGenres } from "../services/musicData/genres";
 import { getSimilarArtists } from "../services/musicData/similarArtists";
 import { withinPageTime } from "../services/musicData/sources";
 import { logger } from "../utils/logger";
@@ -16,6 +18,7 @@ import { normalizeToArray } from "../utils/normalize";
 /** Albums whose cover is looked up. The others link to the Cover Art Archive. */
 const MAX_COVER_LOOKUPS = 10;
 const SIMILAR_ARTISTS = 10;
+const GENRES = 5;
 const PRIMARY_TYPES: ReadonlySet<string> = new Set(["Album", "EP"]);
 const EXCLUDED_TYPES: ReadonlySet<string> = new Set([
     "Live",
@@ -123,4 +126,48 @@ export async function loadDiscoverySimilarArtists(
             };
         }),
     );
+}
+
+/** Last.fm lists several artists with one name under a text like this. */
+function isDisambiguation(text: string): boolean {
+    const bio = text.toLowerCase();
+    return (
+        (bio.includes("there are") &&
+            (bio.includes("artist") || bio.includes("band")) &&
+            bio.includes("with the name")) ||
+        bio.includes("there is more than one artist") ||
+        bio.includes("multiple artists")
+    );
+}
+
+/** Text about the artist from Last.fm, or else from Wikipedia. */
+export async function loadDiscoverySummary(
+    artistName: string,
+    mbid: string | null,
+    lastFmInfo: LastFmArtist,
+): Promise<string | null> {
+    const bio: string | undefined = lastFmInfo?.bio?.summary;
+    if (bio && !isDisambiguation(bio)) return bio;
+    const [summary] = await withinPageTime(async () => {
+        const text = await findArtistSummary(artistName, mbid);
+        return text ? [text] : [];
+    });
+    return summary ?? null;
+}
+
+/** Genres from Last.fm, or else from the services that need no key. */
+export async function loadDiscoveryGenres(
+    artistName: string,
+    mbid: string | null,
+    lastFmInfo: LastFmArtist,
+): Promise<string[]> {
+    // Last.fm sends a single tag as an object
+    const tags = normalizeToArray(lastFmInfo?.tags?.tag)
+        .map((tag: any) => tag?.name)
+        .filter(Boolean);
+    if (tags.length > 0) return tags;
+    const genres = await withinPageTime(() =>
+        findArtistGenres(artistName, mbid),
+    );
+    return genres.slice(0, GENRES);
 }

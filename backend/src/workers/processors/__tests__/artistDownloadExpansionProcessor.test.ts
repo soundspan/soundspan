@@ -41,6 +41,10 @@ jest.mock("../../../services/lastfm", () => ({
             mockGetArtistCorrection(...args),
     },
 }));
+jest.mock("../../../services/musicData/artistNames", () => {
+    const { lastFmService } = jest.requireMock("../../../services/lastfm");
+    return { getArtistCorrection: lastFmService.getArtistCorrection };
+});
 
 jest.mock("../../../services/albumDownloadQueueService", () => ({
     enqueueAlbumDownloadInBackground: (...args: unknown[]) =>

@@ -87,6 +87,10 @@ jest.mock("../../services/lastfm", () => ({
         getArtistCorrection: jest.fn(),
     },
 }));
+jest.mock("../../services/musicData/artistNames", () => {
+    const { lastFmService } = jest.requireMock("../../services/lastfm");
+    return { getArtistCorrection: lastFmService.getArtistCorrection };
+});
 
 jest.mock("../../services/simpleDownloadManager", () => ({
     simpleDownloadManager: {

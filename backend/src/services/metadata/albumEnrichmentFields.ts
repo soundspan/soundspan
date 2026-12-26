@@ -4,7 +4,9 @@ import { normalizeForExactKey } from "../../utils/artistNormalization";
 import { isRealArtistMbid, rgMbidKind } from "../../utils/musicIds";
 import { downloadAndStoreImage, isNativePath } from "../imageStorage";
 import { lastFmService } from "../lastfm";
+import { findAlbumGenres } from "../musicData/genres";
 import { musicBrainzService } from "../musicbrainz";
+import { lacksGenres } from "./lacksGenres";
 import { resolveAlbumCover } from "./albumCoverResolver";
 
 const log = logger.child("AlbumEnrichmentFields");
@@ -50,6 +52,11 @@ export interface AlbumEnrichmentOptions {
     musicBrainz?: boolean;
     lastFm?: boolean;
     cover?: boolean;
+    /**
+     * Whether genres are missing. Stored ones stem from Last.fm and are finer
+     * than those of the other services, so only missing ones are looked up.
+     */
+    needsGenres?: boolean;
 }
 
 interface ReleaseGroupResolution {
@@ -231,6 +238,25 @@ async function addLastFmFields(
     }
 }
 
+/** Ask other services for genres that Last.fm did not send. */
+async function addFreeGenres(
+    input: AlbumEnrichmentInput,
+    rgMbid: string | null,
+    data: AlbumEnrichmentData,
+): Promise<void> {
+    if (data.genres && data.genres.length > 0) return;
+    const known = rgMbid ?? input.rgMbid;
+    const genres = await findAlbumGenres(
+        input.artist.name,
+        input.title,
+        known && rgMbidKind(known) === "musicbrainz" ? known : null,
+    );
+    if (genres.length === 0) return;
+    data.tags = genres;
+    data.genres = genres.slice(0, MAX_ALBUM_TAGS);
+    data.confidence += 0.2;
+}
+
 async function addCoverField(
     input: AlbumEnrichmentInput,
     rgMbid: string | null,
@@ -250,7 +276,7 @@ async function addCoverField(
     }
 }
 
-/** Resolve MusicBrainz album fields, five Last.fm genres, and canonical cover. */
+/** Resolve MusicBrainz album fields, up to five genres, and canonical cover. */
 export async function resolveAlbumEnrichmentFields(
     input: AlbumEnrichmentInput,
     options: AlbumEnrichmentOptions = {},
@@ -262,7 +288,11 @@ export async function resolveAlbumEnrichmentFields(
             : await resolveReleaseGroup(input);
     Object.assign(data, releaseGroup.data);
     if (releaseGroup.found) data.confidence += 0.5;
-    if (options.lastFm !== false) await addLastFmFields(input, data);
+    if (options.lastFm !== false) {
+        await addLastFmFields(input, data);
+        if (options.needsGenres ?? true)
+            await addFreeGenres(input, releaseGroup.lookupMbid, data);
+    }
     if (options.cover !== false) {
         await addCoverField(input, releaseGroup.lookupMbid, data);
     }
@@ -279,11 +309,14 @@ export async function enrichAlbumFields(
             id: true,
             title: true,
             rgMbid: true,
+            genres: true,
             artist: { select: { name: true, mbid: true } },
         },
     });
     if (!album) throw new Error(`Album ${albumId} not found`);
-    return resolveAlbumEnrichmentFields(album);
+    return resolveAlbumEnrichmentFields(album, {
+        needsGenres: lacksGenres(album.genres),
+    });
 }
 
 async function localAlbumCover(

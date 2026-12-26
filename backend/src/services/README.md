@@ -77,7 +77,12 @@ New Releases For You and Release Radar share the modules in `backend/src/service
 
 - `similarArtists.ts` finds similar artists. `lookUpSimilarArtists` throws on a failure, so callers that store the result can keep the old one. `getSimilarArtists` returns an empty list then.
 - `charts.ts` reads the song chart and the popular artists.
-- `deezerArtists.ts` finds the Deezer entry of an artist by name.
+- `topMusic.ts` finds the best-known songs and albums of an artist and albums of a genre.
+- `genres.ts` finds genres of artists and albums for servers without Last.fm data. `listenBrainzMetadata.ts` reads the ListenBrainz part.
+- `artistNames.ts` corrects how an artist name is written before a download searches for it.
+- `artistSummary.ts` reads the Wikipedia text about an artist.
+- `deezerArtists.ts` finds the Deezer entry of an artist by name, and `deezerGenres.ts` maps fine genres to the broad ones of Deezer.
+- `withinPageTime` in `sources.ts` keeps a slow lookup from holding up a page.
 
 ## Personal station
 
@@ -204,6 +209,7 @@ WARNING: Station pools are private to one listener. Do not store them in `librar
 | `backend/src/services/lastfm.ts` | Core |
 | `backend/src/services/lastfmAccess.ts` | Remembers which API keys Last.fm refuses to send data for |
 | `backend/src/services/lastfmApi.ts` | HTTPS endpoint for metadata, connection tests and scrobbling |
+| `backend/src/services/listenBrainzMetadata.ts` | Genres and albums from the open ListenBrainz metadata |
 | `backend/src/services/lastfmKeyTest.ts` | Admin test of a Last.fm API key, with and without Pro |
 | `backend/src/services/trackTagRetry.ts` | Resets a song whose mood tag lookup failed for another attempt |
 | `backend/src/services/libraryDownloadProcessor.ts` | Shared provider-backed library album download orchestration and fallback handoff |
@@ -290,8 +296,8 @@ WARNING: Station pools are private to one listener. Do not store them in `librar
 | `backend/src/services/lyrics.ts` | Core |
 | `backend/src/services/m3uParser.ts` | Core |
 | `backend/src/services/metadata/albumCoverResolver.ts` | Canonical bounded album-cover provider ladder, cache, and in-flight deduplication |
-| `backend/src/services/metadata/albumEnrichmentFields.ts` | Shared MusicBrainz, Last.fm, cover, and album-column enrichment rules |
-| `backend/src/services/metadata/artistEnrichmentFields.ts` | Shared Wikidata-first bio, Last.fm genre, image, and artist-column enrichment rules |
+| `backend/src/services/metadata/albumEnrichmentFields.ts` | Shared MusicBrainz, genre, cover, and album-column enrichment rules |
+| `backend/src/services/metadata/artistEnrichmentFields.ts` | Shared Wikidata-first bio, genre, image, and artist-column enrichment rules |
 | `backend/src/services/metadata/artistImageResolver.ts` | Canonical bounded artist-image provider ladder, cache, and in-flight deduplication |
 | `backend/src/services/metadata/catalogPersistence.ts` | Kill-switchable write-through and fresh read-first access for MusicBrainz album and track skeletons |
 | `backend/src/services/metadata/discographyFiltering.ts` | Library artist discography secondary-type filtering policy |

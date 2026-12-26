@@ -39,6 +39,11 @@ jest.mock("../../musicData/similarArtists", () => {
     return { getSimilarArtists: lastFmService.getSimilarArtists };
 });
 
+const mockFindArtistGenres = jest.fn();
+jest.mock("../../musicData/genres", () => ({
+    findArtistGenres: mockFindArtistGenres,
+}));
+
 const resolveArtistImage = jest.fn();
 
 jest.mock("../artistImageResolver", () => ({ resolveArtistImage }));
@@ -68,6 +73,7 @@ describe("artist enrichment fields", () => {
         wikidataService.getArtistInfo.mockResolvedValue({});
         lastFmService.getArtistInfo.mockResolvedValue(null);
         lastFmService.getSimilarArtists.mockResolvedValue([]);
+        mockFindArtistGenres.mockResolvedValue([]);
         resolveArtistImage.mockResolvedValue(null);
         downloadAndStoreImage.mockResolvedValue(null);
         isNativePath.mockReturnValue(false);
@@ -126,6 +132,43 @@ describe("artist enrichment fields", () => {
             "Artist One",
             ARTIST_MBID,
         );
+        expect(mockFindArtistGenres).not.toHaveBeenCalled();
+    });
+
+    it("does not replace stored genres with those of other services", async () => {
+        const result = await resolveArtistEnrichmentFields(
+            { id: "artist-1", name: "Artist One", mbid: ARTIST_MBID },
+            { needsGenres: false },
+        );
+        expect(mockFindArtistGenres).not.toHaveBeenCalled();
+        expect(result.genres).toBeUndefined();
+    });
+
+    it.each([
+        ["knows no tags", { bio: { summary: "Text" } }],
+        ["sends nothing", null],
+    ])("asks other services for genres when Last.fm %s", async (_, info) => {
+        lastFmService.getArtistInfo.mockResolvedValueOnce(info);
+        mockFindArtistGenres.mockResolvedValueOnce([
+            "a",
+            "b",
+            "c",
+            "d",
+            "e",
+            "f",
+        ]);
+
+        const result = await resolveArtistEnrichmentFields({
+            id: "artist-1",
+            name: "Artist One",
+            mbid: ARTIST_MBID,
+        });
+
+        expect(mockFindArtistGenres).toHaveBeenCalledWith(
+            "Artist One",
+            ARTIST_MBID,
+        );
+        expect(result.genres).toEqual(["a", "b", "c", "d", "e"]);
     });
 
     it("falls back from Wikidata to Last.fm bio content", async () => {

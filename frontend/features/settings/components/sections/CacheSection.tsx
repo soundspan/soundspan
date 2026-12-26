@@ -673,7 +673,7 @@ export function CacheSection({ settings, onUpdate }: CacheSectionProps) {
                                     <EnrichmentStage
                                         icon={User}
                                         label="Artist Metadata"
-                                        description="Bios, images, and similar artists from Last.fm"
+                                        description="Bios, images, genres, and similar artists"
                                         completed={
                                             enrichmentProgress.artists.completed
                                         }
@@ -710,7 +710,7 @@ export function CacheSection({ settings, onUpdate }: CacheSectionProps) {
                                     <EnrichmentStage
                                         icon={Heart}
                                         label="Mood Tags"
-                                        description="Vibes and mood data from Last.fm"
+                                        description="Vibes and mood data from Last.fm. Needs a key with Pro"
                                         completed={
                                             enrichmentProgress.trackTags
                                                 .enriched
@@ -1220,7 +1220,7 @@ export function CacheSection({ settings, onUpdate }: CacheSectionProps) {
                 {settings.autoEnrichMetadata && (
                     <SettingsRow
                         label="Metadata Fetch Speed"
-                        description="Parallel Last.fm/MusicBrainz requests for artist bios and mood tags. Higher = faster but may trigger rate limits."
+                        description="Parallel requests for artist details and mood tags. Higher = faster but may trigger rate limits."
                     >
                         <div className="flex items-center gap-3">
                             <input

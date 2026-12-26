@@ -83,6 +83,10 @@ const lastFmService = {
 jest.mock("../lastfm", () => ({
     lastFmService,
 }));
+jest.mock("../musicData/artistNames", () => {
+    const { lastFmService } = jest.requireMock("../lastfm");
+    return { getArtistCorrection: lastFmService.getArtistCorrection };
+});
 
 class MockPQueue {
     concurrency: number;

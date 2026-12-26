@@ -16,7 +16,7 @@ soundspan is built for people who want streaming convenience without giving up o
 
 ## Highlights
 
-- Local FLAC, MP3, AAC/M4A, OGG/Opus, WAV, WMA, APE, and WavPack library with automatic MusicBrainz/Last.fm enrichment
+- Local FLAC, MP3, AAC/M4A, OGG/Opus, WAV, WMA, APE, and WavPack library with automatic enrichment from MusicBrainz, Deezer, ListenBrainz and Last.fm
 - YouTube Music and TIDAL gap-fill streaming with per-user OAuth and quality controls, or one [shared TIDAL account](docs/INTEGRATIONS.md#share-one-tidal-account)
 - DCLAP ONNX-powered vibe matching and mood mixer presets
 - Podcast search/subscribe via RSS with resume, played-state tracking, and mobile skip controls
@@ -234,7 +234,7 @@ The audio analyzer and All-in-One images include Essentia MusiCNN models from th
 
 ## Acknowledgments
 
-- [Last.fm](https://www.last.fm/) - artist recommendations and metadata
+- [Last.fm](https://www.last.fm/), [Deezer](https://www.deezer.com/) and [ListenBrainz](https://listenbrainz.org/) - artist recommendations and metadata
 - [MusicBrainz](https://musicbrainz.org/) - music metadata
 - [iTunes Search API](https://developer.apple.com/library/archive/documentation/AudioVideo/Conceptual/iTuneSearchAPI/) - podcast discovery
 - [Deezer](https://developers.deezer.com/) - preview and browse sources

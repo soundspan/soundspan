@@ -42,6 +42,15 @@ jest.mock("../../services/lastfm", () => ({
     },
 }));
 
+const mockGetSimilarArtists = jest.fn();
+jest.mock("../../services/musicData/similarArtists", () => ({
+    getSimilarArtists: mockGetSimilarArtists,
+}));
+
+jest.mock("../../services/musicData/sources", () => ({
+    withinPageTime: (load: () => Promise<unknown>) => load(),
+}));
+
 const mockListSuggestions = jest.fn();
 const mockSetHidden = jest.fn();
 const mockFindImage = jest.fn();
@@ -106,6 +115,7 @@ describe("recommendations routes runtime", () => {
 
     beforeEach(() => {
         jest.clearAllMocks();
+        mockGetSimilarArtists.mockResolvedValue([]);
 
         mockSimilarArtistFindMany.mockResolvedValue([]);
         mockOwnedAlbumFindMany.mockResolvedValue([]);
@@ -548,6 +558,50 @@ describe("recommendations routes runtime", () => {
                 inLibrary: true,
                 recommendationSource: "same-artist-fallback",
                 matchConfidence: 100,
+            }),
+        ]);
+    });
+
+    it("recommends library songs of similar artists without Last.fm", async () => {
+        mockTrackFindUnique.mockResolvedValue({
+            id: "seed-track",
+            title: "Sexy Boy",
+            album: {
+                title: "Moon Safari",
+                artist: { id: "air", name: "Air" },
+            },
+        });
+        mockLastfmSimilarTracks.mockResolvedValue([]);
+        mockGetSimilarArtists.mockResolvedValue([
+            { name: "Röyksopp", match: 1, url: "u" },
+            { name: "Royksopp", match: 0.9, url: "u" },
+            { name: "AIR", match: 0.8, url: "u" },
+            { name: "Unknown", match: 0.5, url: "u" },
+        ]);
+        mockTrackFindMany.mockImplementation(async ({ where }: any) =>
+            where.AND[1].album.artist.normalizedName === "royksopp"
+                ? [
+                      {
+                          id: "eple",
+                          fileSize: 1n,
+                          title: "Eple",
+                          album: { title: "Melody A.M.", artist: {} },
+                      },
+                  ]
+                : [],
+        );
+
+        const res = createRes();
+        await getTrackRecommendations(
+            { query: { seedTrackId: "seed-track" } } as any,
+            res,
+        );
+
+        expect(JSON.parse(JSON.stringify(res.body)).recommendations).toEqual([
+            expect.objectContaining({
+                id: "eple",
+                similarity: 1,
+                recommendationSource: "similar-artist-fallback",
             }),
         ]);
     });

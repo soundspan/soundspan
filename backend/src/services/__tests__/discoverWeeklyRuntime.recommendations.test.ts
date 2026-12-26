@@ -1677,23 +1677,45 @@ describe("discover weekly runtime behavior", () => {
             { name: "Seed With MBID", mbid: "seed-1" },
         ]);
         (lastFmService.getSimilarArtists as jest.Mock).mockResolvedValueOnce([
-            { name: "No MBID Candidate", mbid: null, match: 0.8 },
+            { name: "failed artist", mbid: null, match: 0.8 },
+            // The album shows that this is the failed artist in another spelling.
+            { name: "Fäiled Artist", match: 0.8 },
             {
                 name: "Failed Artist Duplicate",
                 mbid: "artist-failed",
                 match: 0.8,
             },
-            { name: "Candidate Artist", mbid: "artist-candidate" },
+            { name: "Candidate Artist" },
         ]);
-        (lastFmService.getArtistTopAlbums as jest.Mock).mockResolvedValueOnce([
-            { name: "Owned Candidate Album" },
-            { name: "Excluded Candidate Album" },
-            { name: "Valid Candidate Album" },
-        ]);
+        (lastFmService.getArtistTopAlbums as jest.Mock)
+            .mockResolvedValueOnce([{ name: "Another Album" }])
+            .mockResolvedValueOnce([
+                { name: "Owned Candidate Album" },
+                { name: "Excluded Candidate Album" },
+                { name: "Valid Candidate Album" },
+            ]);
         (musicBrainzService.searchAlbum as jest.Mock)
+            .mockResolvedValueOnce({ id: "rg-failed-artist" })
             .mockResolvedValueOnce({ id: "rg-owned-candidate" })
             .mockResolvedValueOnce({ id: "rg-excluded-candidate" })
             .mockResolvedValueOnce({ id: "rg-valid-candidate" });
+        (musicBrainzService.getReleaseGroup as jest.Mock).mockResolvedValueOnce(
+            {
+                "artist-credit": [
+                    { artist: { id: "artist-failed", name: "Failed Artist" } },
+                ],
+            },
+        );
+        (musicBrainzService.getReleaseGroup as jest.Mock).mockResolvedValue({
+            "artist-credit": [
+                {
+                    artist: {
+                        id: "artist-candidate",
+                        name: "Candidate Artist",
+                    },
+                },
+            ],
+        });
         (
             discoveryModule.discoverySeeding.isAlbumOwned as jest.Mock
         ).mockImplementation(
@@ -1729,6 +1751,7 @@ describe("discover weekly runtime behavior", () => {
         ).resolves.toEqual(
             expect.objectContaining({
                 artistName: "Candidate Artist",
+                artistMbid: "artist-candidate",
                 albumTitle: "Valid Candidate Album",
                 albumMbid: "rg-valid-candidate",
                 similarity: 0.5,
@@ -1992,6 +2015,8 @@ describe("discover weekly runtime behavior", () => {
             },
             { name: "Excluded Album", artist: { name: "Excluded Artist" } },
             { name: "Library Album", artist: { name: "Library Artist" } },
+            // This artist already has an album in the batch.
+            { name: "Second Album", artist: { name: "Picked Artist" } },
             { name: "Keep Album", artist: { name: "Keep Artist" } },
             { name: "Post Keep Album", artist: { name: "Post Keep Artist" } },
         ]);
@@ -2037,13 +2062,60 @@ describe("discover weekly runtime behavior", () => {
 
         const recommendations = await (
             discoverWeeklyService as any
-        ).tagExplorationStrategy("user-1", 1, new Set<string>(["rg-seen"]));
+        ).tagExplorationStrategy(
+            "user-1",
+            1,
+            new Set<string>(["rg-seen"]),
+            new Set<string>(["picked artist"]),
+        );
 
         expect(recommendations).toEqual([
             expect.objectContaining({
                 artistName: "Keep Artist",
                 albumTitle: "Keep Album",
                 albumMbid: "rg-keep",
+            }),
+        ]);
+    });
+
+    it("leaves out a library artist that is spelled differently", async () => {
+        const { lastFmService, musicBrainzService } =
+            setupDiscoverWeeklyMocks();
+        (lastFmService.getArtistTopAlbums as jest.Mock).mockResolvedValue([
+            { name: "Homogenic" },
+        ]);
+        (musicBrainzService.searchAlbum as jest.Mock).mockResolvedValue({
+            id: "rg-homogenic",
+        });
+        (musicBrainzService.getReleaseGroup as jest.Mock).mockResolvedValue({
+            "artist-credit": [{ artist: { id: "mbid-bjork", name: "Björk" } }],
+        });
+
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        const { discoverWeeklyService } = require("../discoverWeekly");
+        const service = discoverWeeklyService as any;
+        jest.spyOn(service, "isAlbumOwnedByName").mockResolvedValue(false);
+        jest.spyOn(service, "isAlbumExcluded").mockResolvedValue(false);
+        jest.spyOn(service, "isArtistInLibrary").mockImplementation(
+            async (...args: unknown[]) => args[1] === "mbid-bjork",
+        );
+        // All passes of a run share the albums and artists they have seen.
+        const run = {
+            userId: "user-1",
+            seenAlbums: new Set(),
+            seenArtists: new Set(),
+            membership: undefined,
+        };
+        const pick = (allowOwnedArtists: boolean) =>
+            service.pickAlbums(run, [{ name: "Bjork", match: 0.8 }], 1, {
+                allowOwnedArtists,
+            });
+
+        await expect(pick(false)).resolves.toEqual([]);
+        await expect(pick(true)).resolves.toEqual([
+            expect.objectContaining({
+                artistMbid: "mbid-bjork",
+                albumMbid: "rg-homogenic",
             }),
         ]);
     });

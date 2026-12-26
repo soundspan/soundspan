@@ -14,6 +14,15 @@ jest.mock("../src/services/lastfm", () => ({
 jest.mock("../src/services/musicData/similarArtists", () => ({
     getSimilarArtists: jest.fn(async () => []),
 }));
+jest.mock("../src/services/musicData/topMusic", () => ({
+    getArtistTopSongs: jest.fn(async () => []),
+}));
+jest.mock("../src/services/musicData/genres", () => ({
+    findArtistGenres: jest.fn(async () => []),
+}));
+jest.mock("../src/services/musicData/artistSummary", () => ({
+    findArtistSummary: jest.fn(async () => null),
+}));
 jest.mock("../src/services/musicbrainz", () => ({
     musicBrainzService: {
         getReleaseGroups: mockGetReleaseGroups,

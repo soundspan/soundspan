@@ -19,6 +19,7 @@ import {
     resolveArtistEnrichmentFields,
     resolveArtistMbid,
 } from "../services/metadata/artistEnrichmentFields";
+import { lacksGenres } from "../services/metadata/lacksGenres";
 import { isRealArtistMbid, rgMbidKind } from "../utils/musicIds";
 
 const log = logger.child("ArtistEnrichmentWorker");
@@ -234,7 +235,9 @@ export async function enrichSimilarArtist(artist: Artist): Promise<void> {
     });
     try {
         await upgradeArtistMbid(artist);
-        const fields = await resolveArtistEnrichmentFields(artist);
+        const fields = await resolveArtistEnrichmentFields(artist, {
+            needsGenres: lacksGenres(artist.genres),
+        });
         const similarArtists = await loadSimilarArtists(artist);
         const similarEntries = similarArtistsJson(similarArtists);
         const write = await prepareArtistEnrichmentWrite(artist.id, fields);
@@ -260,10 +263,6 @@ export async function enrichSimilarArtist(artist: Artist): Promise<void> {
     }
 }
 
-function needsGenres(value: Prisma.JsonValue): boolean {
-    return value === null || (Array.isArray(value) && value.length === 0);
-}
-
 function needsReleaseFields(album: AlbumForEnrichment): boolean {
     if (!album.rgMbid || rgMbidKind(album.rgMbid) === "temp") return true;
     return !album.label || album.year === null || album.originalYear === null;
@@ -276,7 +275,7 @@ function missingAlbumFields(
     const write: AlbumEnrichmentWrite = {};
     if (!album.coverUrl && resolved.coverUrl)
         write.coverUrl = resolved.coverUrl;
-    if (needsGenres(album.genres) && resolved.genres) {
+    if (lacksGenres(album.genres) && resolved.genres) {
         write.genres = resolved.genres;
     }
     if (!album.label && resolved.label) write.label = resolved.label;
@@ -316,7 +315,7 @@ async function enrichAlbum(album: AlbumForEnrichment): Promise<boolean> {
     try {
         const fields = await resolveAlbumEnrichmentFields(album, {
             musicBrainz: needsReleaseFields(album),
-            lastFm: needsGenres(album.genres),
+            lastFm: lacksGenres(album.genres),
             cover: !album.coverUrl,
         });
         const resolved = await prepareAlbumEnrichmentWrite(album.id, fields);

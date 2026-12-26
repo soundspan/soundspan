@@ -18,6 +18,7 @@ export function setupDiscoverWeeklyMocks() {
     };
     const musicBrainzService = {
         searchAlbum: jest.fn(async () => null),
+        getReleaseGroup: jest.fn(async () => null),
     };
     const tx = {
         unavailableAlbum: {
@@ -146,12 +147,19 @@ export function setupDiscoverWeeklyMocks() {
     }));
     jest.doMock("../../utils/artistNormalization", () => ({
         normalizeArtistName: jest.fn((name: string) => name),
+        normalizeForExactKey: jest.requireActual(
+            "../../utils/artistNormalization",
+        ).normalizeForExactKey,
     }));
     jest.doMock("axios", () => ({
         __esModule: true,
         default: axiosMock,
     }));
     jest.doMock("../lastfm", () => ({ lastFmService }));
+    jest.doMock("../musicData/topMusic", () => ({
+        getArtistTopAlbums: lastFmService.getArtistTopAlbums,
+        getGenreTopAlbums: lastFmService.getTopAlbumsByTag,
+    }));
     jest.doMock("../musicData/similarArtists", () => ({
         getSimilarArtists: lastFmService.getSimilarArtists,
     }));

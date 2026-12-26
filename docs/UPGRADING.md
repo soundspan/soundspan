@@ -155,12 +155,16 @@ restart, as with any earlier restart. Choose `Add song to library` again.
 ## Unreleased: music data without Last.fm Pro
 
 Last.fm sends data only to API keys whose owner has a Pro subscription. You do
-not need to act. Similar artists, Trending Now and Popular Artists use Deezer
-when Last.fm refuses the key, or when you have none. Scrobbling keeps working
-with a free key. See [Music data sources](INTEGRATIONS.md#music-data-sources).
+not need to act. soundspan uses Deezer and ListenBrainz when Last.fm refuses the
+key, or when you have none. Scrobbling keeps working with a free key. See
+[Music data sources](INTEGRATIONS.md#music-data-sources).
 
-If you filter outgoing traffic, allow `api.deezer.com` for the backend and the
-worker.
+One database migration marks artists without similar artists or genres for
+another lookup. The worker then fills them in the background. This takes a while
+for a large library that never had Last.fm data. Stored data is not removed.
+
+If you filter outgoing traffic, allow `api.deezer.com` and
+`api.listenbrainz.org` for the backend and the worker.
 
 ## 2.9.0: plays are counted when heard, and web plays scrobble
 

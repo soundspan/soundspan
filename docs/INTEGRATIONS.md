@@ -180,15 +180,23 @@ without a linked account, subject to sidecar availability and provider behavior.
 
 ## Music data sources
 
-Discovery needs facts that no library holds, such as which artists are similar. soundspan asks these services in order and takes the first answer:
+Discovery and artist pages need facts that no library holds, such as which artists are similar. soundspan asks these services in order and takes the first answer:
 
 | Data | First, with a [Last.fm Pro key](#lastfm-data) | Then, for everyone |
 | --- | --- | --- |
 | Similar artists | Last.fm | Deezer, up to 20 artists |
 | Song chart behind Trending Now | Last.fm | Deezer |
 | Popular Artists on Home | Last.fm | Deezer, without listener counts |
+| Best-known songs on artist pages | Last.fm | Deezer, without play counts. Songs of the library stand in when no service answers |
+| Best-known albums, for Discover Weekly | Last.fm | Deezer |
+| Albums of a genre, for Discover Weekly | Last.fm | ListenBrainz, then Deezer |
+| Genres of artists and albums | Last.fm | ListenBrainz, then Deezer, which knows broad genres only |
+| Usual spelling of an artist name, for downloads | Last.fm, also for typing errors | Deezer, for accents, case and punctuation only |
+| Artist biographies | Wikipedia, then Last.fm. For artists outside the library, Last.fm goes first | Wikipedia |
+| Similar songs | Last.fm | Library songs of similar artists |
+| Mood tags of songs | Last.fm | None |
 
-There is nothing to set up. Deezer needs no account or key. It receives artist names from your server, never who listens to them.
+There is nothing to set up. Deezer and ListenBrainz need no account or key here. They receive artist, album and genre names or MusicBrainz ids from your server, never who listens to them.
 
 Deezer matches artists by name only. For several artists with the same name, soundspan takes the one with the most fans.
 
@@ -469,7 +477,7 @@ No server configuration is needed.
 
 soundspan works without Last.fm data: see [Music data sources](#music-data-sources). Last.fm sends artist, album, song and chart data only when the owner of the API key has a [Last.fm Pro](https://www.last.fm/pro) subscription. Scrobbling works without Pro. The Pro subscription of a listener does not count, only that of the account that created the key.
 
-When Last.fm refuses the key, soundspan stops asking for data and tries again after an hour. A successful **Test Connection** or a different key ends the wait. Mood tag lookups check the key before each batch of songs. Stored genres and mood tags stay as they are, and Deezer refreshes the similar artists. Search leaves Last.fm out, and **Re-run** for mood tags reports that Last.fm cannot send them.
+When Last.fm refuses the key, soundspan stops asking for data and tries again after an hour. A successful **Test Connection** or a different key ends the wait. Mood tag lookups check the key before each batch of songs. Stored mood tags stay as they are. Search leaves Last.fm out, and **Re-run** for mood tags reports that Last.fm cannot send them.
 
 ### Last.fm setup
 

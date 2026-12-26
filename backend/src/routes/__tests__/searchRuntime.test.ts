@@ -47,6 +47,10 @@ jest.mock("../../services/lastfm", () => ({
         enrichSimilarArtists: jest.fn(),
     },
 }));
+jest.mock("../../services/musicData/artistNames", () => {
+    const { lastFmService } = jest.requireMock("../../services/lastfm");
+    return { getArtistCorrection: lastFmService.getArtistCorrection };
+});
 jest.mock("../../services/musicData/similarArtists", () => {
     const { lastFmService } = jest.requireMock("../../services/lastfm");
     return { getSimilarArtists: lastFmService.getSimilarArtists };

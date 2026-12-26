@@ -1,5 +1,5 @@
 import type { Prisma } from "@prisma/client";
-import { lastFmService } from "./lastfm";
+import { getArtistCorrection } from "./musicData/artistNames";
 import { logger } from "../utils/logger";
 import { ALBUM_DOWNLOAD_QUEUE_OWNER } from "./albumDownloadQueueOwnership";
 import {
@@ -37,7 +37,7 @@ export async function resolveAlbumDownloadArtistName(
 ): Promise<string | undefined> {
     if (!artistName) return artistName;
     try {
-        const correction = await lastFmService.getArtistCorrection(artistName);
+        const correction = await getArtistCorrection(artistName);
         if (correction?.corrected) return correction.canonicalName;
     } catch (error) {
         log.warn(`LastFM correction lookup failed for "${artistName}":`, error);
